@@ -18,6 +18,24 @@ function addAreaStyles(element: Element): Record<string, string> {
   return values;
 }
 
+it("keeps one action column for short and long next steps and wraps the label", () => {
+  const sizes: string[] = [];
+  styles.walkRules(".cmpPodActions .cmpNext", (rule) => {
+    const properties: Record<string, string> = {};
+    rule.walkDecls((declaration) => {
+      properties[declaration.prop] = declaration.value;
+      if (declaration.prop === "inline-size") sizes.push(declaration.value);
+    });
+    expect(properties).toMatchObject({
+      "white-space": "normal",
+      "overflow-wrap": "anywhere",
+      "min-inline-size": "0",
+    });
+    expect(properties).not.toHaveProperty("width");
+  });
+  expect(sizes).toEqual([expect.stringMatching(/^var\(--pod-action-width,/u)]);
+});
+
 it.each([
   ["a collapsed picker", <button aria-expanded="false">Add</button>, "2", "end"],
   ["a hidden field", <input type="hidden" />, "2", "end"],
