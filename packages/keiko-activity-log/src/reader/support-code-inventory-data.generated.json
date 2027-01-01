@@ -4953,6 +4953,7 @@
     "PortableHandoffReceiptError",
     "PortableLaunchRefusal",
     "PortableManagedRegistrationRepairError",
+    "PortableMirrorSettingError",
     "PortableSetupBusyError",
     "PortableSetupFailureRecordedError",
     "PortableSidecarVerificationError",

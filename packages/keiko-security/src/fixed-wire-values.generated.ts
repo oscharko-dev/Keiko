@@ -6957,6 +6957,8 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "minted",
   "mips",
   "mipsel",
+  "mirror",
+  "mirror-setting-invalid",
   "mirrored",
   "mismatch",
   "miss",
