@@ -141,7 +141,7 @@
     }
   ],
   "postCssSha256": "52f46923fbd24893a5ccb8dbad275032100e64b91e47fe4747f82e33bf5306cb",
-  "renderedCssBundleSha256": "0fd1664cceb98620cf0230ca16f91d3bad1ba338a03bd2d06a4bc93f579cbba3",
+  "renderedCssBundleSha256": "00aba85e1225ee28b5591da8c743a4e52e0e83eac36b584a57fed2dfef6df93a",
   "appPath": "packages/keiko-ui/out",
   "route": "/",
   "shotCount": 108,

@@ -152,8 +152,8 @@
     "keiko-editor-tokens.css": "edf2c4201200c23411ed59a2bd8f7e8054708cdf76ff47dec810b45c2452f63c"
   },
   "run": {
-    "generatedAt": "2027-01-01T10:08:08.079Z",
-    "repoHeadSha": "c13b417d222cd3ae2a2d014c2997b79623bb51fe"
+    "generatedAt": "2027-01-01T13:20:43.707Z",
+    "repoHeadSha": "47589024b4c5ea18413198582df5b4302dd6ab8e"
   },
   "tolerance": "≤1 LSB per sRGB channel (canvas-normalised)",
   "tokenFidelity": {
