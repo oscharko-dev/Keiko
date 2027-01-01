@@ -437,6 +437,10 @@ function describeModel(model: CentralEmbeddingModel): EmbeddingMigrationModel {
   };
 }
 
+function endedRunState(state: string | undefined): "failed" | "interrupted" {
+  return state === "failed" ? "failed" : "interrupted";
+}
+
 function currentRun(store: KnowledgeStore, dbPath: string): EmbeddingMigrationRun | undefined {
   const live = STARTING.get(dbPath) ?? RUNS.get(dbPath);
   const record = readEmbeddingMigrationTarget(store);
@@ -448,8 +452,7 @@ function currentRun(store: KnowledgeStore, dbPath: string): EmbeddingMigrationRu
     id: record.runId,
     target: describeModel(record.identity),
     startedAt: record.startedAt,
-    state:
-      live === undefined ? (record.runState === "failed" ? "failed" : "interrupted") : "running",
+    state: live === undefined ? endedRunState(record.runState) : "running",
     ...(record.lastError === undefined ? {} : { lastError: podErrorKind(record.lastError) }),
   };
 }
@@ -684,6 +687,15 @@ function requiresHumanRetry(pod: EmbeddingMigrationPod): boolean {
   return pod.errorCode !== "interrupted" && pod.errorCode !== "unexpected";
 }
 
+// A recovered run leaves the Pods that need a person's retry as attempted.
+function refusedPodIds(
+  enrolled: readonly EmbeddingMigrationPod[],
+  recovering: boolean,
+): Set<string> {
+  const refused = recovering ? enrolled.filter(requiresHumanRetry) : [];
+  return new Set(refused.map((pod) => String(pod.capsuleId)));
+}
+
 async function reembedAndCutOver(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
@@ -697,8 +709,7 @@ async function reembedAndCutOver(
   const isAborted = (): boolean => signal.aborted;
   // Every attempt stays recorded until an observed change reopens that Pod.
   const enrolled = listEmbeddingMigrationPods(store);
-  const refused = recovering ? enrolled.filter(requiresHumanRetry) : [];
-  const attempted = new Set(refused.map((pod) => String(pod.capsuleId)));
+  const attempted = refusedPodIds(enrolled, recovering);
   const enrolledAtStart = new Set(enrolled.map((pod) => String(pod.capsuleId)));
   for (;;) {
     const reachable = await reembedPendingPods({
@@ -1052,6 +1063,15 @@ function isStarting(dbPath: string): boolean {
 }
 
 // Configuration names an endpoint. Only a verified target or a published index knows its space.
+function shownTarget(
+  running: boolean,
+  target: CentralEmbeddingModel | undefined,
+  recorded: CentralEmbeddingModel | undefined,
+  active: CentralEmbeddingModel | undefined,
+): CentralEmbeddingModel | undefined {
+  return running ? (recorded ?? target) : resolvedTarget(target, recorded, active);
+}
+
 function resolvedTarget(
   target: CentralEmbeddingModel | undefined,
   recorded: CentralEmbeddingModel | undefined,
@@ -1124,9 +1144,7 @@ export function embeddingMigrationStatus(
   // the active model may lack.
   const pods = podStatuses(store, {
     active: activeConfigured ? guard : active,
-    target: running
-      ? (recorded ?? target)
-      : resolvedTarget(target, recorded, activeConfigured ? guard : active),
+    target: shownTarget(running, target, recorded, activeConfigured ? guard : active),
     running,
     starting,
   });

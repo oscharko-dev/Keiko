@@ -1037,7 +1037,7 @@ describe("ConnectorGraph — with capsules", () => {
     expect(screen.getByRole("button", { name: "More for My Capsule" })).toBeVisible();
     const warning = within(button).getByText("search model changed");
     expect(warning).toBeVisible();
-    expect(warning).toHaveClass(detailStyles.cmpPodModelChanged);
+    expect(warning).toHaveClass(detailStyles.cmpPodModelChanged ?? "");
     expect(button).toHaveAccessibleName(expect.stringContaining("search model changed"));
   });
 

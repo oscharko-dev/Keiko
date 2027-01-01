@@ -132,7 +132,7 @@ it("keeps a long model name on the disclosure while the caption can shrink", asy
   const name = "chat-".repeat(26);
   renderModels(model({ id: name }), null);
   const control = await screen.findByRole("button", { name: `Model details for ${name}` });
-  expect(within(control).getByText(name)).toHaveClass(styles.cmpModelCaption);
+  expect(within(control).getByText(name)).toHaveClass(styles.cmpModelCaption ?? "");
 });
 
 it("shows cost and speed in the details of an unchecked chat model", async () => {

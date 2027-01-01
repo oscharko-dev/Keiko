@@ -553,8 +553,8 @@ function assessAlignment(state, input) {
     newestTag: split.newestTag,
     tags,
   });
-  failures.push(...split.failures);
   failures.push(
+    ...split.failures,
     ...versionFailures({
       latest,
       next: state.next,

@@ -4413,16 +4413,16 @@ function composerDraftStatus(
   return (
     <>
       {draftNeedsAttention(request.persistence) ? (
-        <div role="group" aria-label={requestLabel}>
+        <fieldset className={styles.cmpDraftGroup} aria-label={requestLabel}>
           <strong>{requestLabel}</strong>
           {requestNotice}
-        </div>
+        </fieldset>
       ) : null}
       {draftNeedsAttention(saved) ? (
-        <div role="group" aria-label={taskLabel}>
+        <fieldset className={styles.cmpDraftGroup} aria-label={taskLabel}>
           <strong>{taskLabel}</strong>
           {savedNotice}
-        </div>
+        </fieldset>
       ) : null}
     </>
   );

@@ -54,7 +54,7 @@ Cloud connectors retain their existing sync and action workflows. See
 ### Create and connect a Pod
 
 In the Local Knowledge window, select **Create Jira Pod**, enter a name, the HTTPS Jira base URL
-(including any context path), and a PAT, then select **Create Jira Pod** once. Keiko saves the
+(including any context path), and a PAT, then select **Connect** once. Keiko saves the
 connection and verifies it automatically before closing the form. Verification checks
 bounded REST-v2 `serverInfo` and `myself` responses and the active identity. A successful check is
 required before Chat can use the Pod. Jira Server or Data Center must report an internally consistent
