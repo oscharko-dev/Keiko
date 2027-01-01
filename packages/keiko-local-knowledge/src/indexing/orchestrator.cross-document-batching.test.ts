@@ -186,6 +186,22 @@ function startedLines(logs: readonly KnowledgeLogEvent[]): readonly KnowledgeLog
 }
 
 describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
+  it("reports a later skip before a waiting document finishes", async () => {
+    const run = await indexFiles(
+      { "a.txt": "New content.", "b.txt": "Unchanged." },
+      recordingAdapter().adapter,
+      { batchSize: 8 },
+      { previous: { "b.txt": "Unchanged." } },
+    );
+    const settled = run.events.filter((event) =>
+      ["document-skipped", "document-embedded"].includes(event.kind),
+    );
+    expect(settled).toMatchObject([
+      { kind: "document-skipped", documentId: idOf("b.txt") },
+      { kind: "document-embedded", documentId: idOf("a.txt") },
+    ]);
+  });
+
   it("embeds many short documents in shared calls and keeps their order", async () => {
     const files = shortFiles(10);
     const recorded = recordingAdapter();
