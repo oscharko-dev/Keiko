@@ -2957,8 +2957,15 @@ function GatewaySetupEmbeddingConfirmation({
   );
 }
 
-/** True when setup starts without a stored connection because its file cannot be read. */
-function useStoredConfigUnreadable(preserveExisting: boolean): boolean {
+/** The dialog's description, or why setup starts empty when the stored connection file is unreadable. */
+function GatewaySetupDescription({
+  preserveExisting,
+  description,
+}: {
+  readonly preserveExisting: boolean;
+  readonly description: string;
+}): ReactNode {
+  const t = useGatewaySetupTranslate();
   const [unreadable, setUnreadable] = useState(false);
   useEffect(() => {
     if (preserveExisting) return;
@@ -2976,7 +2983,7 @@ function useStoredConfigUnreadable(preserveExisting: boolean): boolean {
       active = false;
     };
   }, [preserveExisting]);
-  return unreadable;
+  return unreadable ? t("gatewaySetup.ui.copy.connectionUnreadable") : description;
 }
 
 export function GatewaySetupDialog({
@@ -2993,7 +3000,6 @@ export function GatewaySetupDialog({
   readonly storedApiKeyHeaderName?: string | undefined;
   readonly storedModels?: readonly ModelCapability[] | undefined;
 }): ReactNode {
-  const unreadable = useStoredConfigUnreadable(preserveExisting);
   const t = useGatewaySetupTranslate();
   const { theme, toggle: toggleTheme } = useTheme();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -3905,7 +3911,10 @@ export function GatewaySetupDialog({
               {dialogCopy.title}
             </h1>
             <p id={embeddingChange === undefined ? "gw-setup-desc" : undefined}>
-              {unreadable ? t("gatewaySetup.ui.copy.connectionUnreadable") : dialogCopy.description}
+              <GatewaySetupDescription
+                preserveExisting={preserveExisting}
+                description={dialogCopy.description}
+              />
             </p>
           </div>
 
