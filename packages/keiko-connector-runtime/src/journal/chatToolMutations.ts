@@ -335,26 +335,87 @@ function reusableManagedOutcome(prior: ChatToolMutationRecord): boolean {
   return isGitHubEverydayWriteOperation(prior.operation) && prior.outcome === "succeeded";
 }
 
-function canReprepareEffect(prior: ChatToolMutationRecord, next: ChatToolMutationIntent): boolean {
+// A refused or interrupted second decision leaves the earlier PATCH uncertain.
+// Retiring its row changes the invocation id, but preserves the exact action digest.
+// A verified assignment of this action is the only result that clears this barrier.
+function unresolvedIssueState(sql: Prepare, prior: ChatToolMutationRecord): boolean {
+  if (prior.operation !== "github.update-issue") return false;
+  if (prior.phase === "settled" && prior.outcome === "unknown") return true;
+  if (!reusableManagedOutcome(prior) || prior.outcome === "succeeded") return false;
   return (
-    supportsRetryableEffect(prior) &&
-    prior.operation === next.operation &&
-    prior.actionDigest === next.actionDigest &&
-    (prior.chatId !== next.chatId || prior.turnRef !== next.turnRef) &&
-    reusableManagedOutcome(prior)
+    sql(
+      `SELECT 1 FROM chat_tool_mutations AS lost
+      WHERE lost.action_digest = ? AND lost.operation = 'github.update-issue'
+        AND lost.phase = 'settled' AND lost.outcome = 'unknown'
+        AND NOT EXISTS (SELECT 1 FROM chat_tool_mutations AS verified
+          WHERE verified.action_digest = lost.action_digest AND verified.operation = lost.operation
+            AND verified.outcome = 'succeeded' AND verified.rowid > lost.rowid)
+      LIMIT 1`,
+    ).get(prior.actionDigest) !== undefined
   );
 }
 
+// Recheck the exact issue identity inside the transaction that archives the prior
+// decision. Two simultaneous cards cannot both replace the same attempt.
+function replacesIssueDecision(
+  prior: ChatToolMutationRecord,
+  next: ChatToolMutationIntent,
+): boolean {
+  if (next.sourceKind !== "configured-mcp" || !sameIssueContext(prior, next)) return false;
+  const decision = next.issueStateDecision;
+  if (decision === undefined) return false;
+  return (
+    decision.effect === prior.invocationId &&
+    decision.priorChatId === prior.chatId &&
+    decision.priorTurnRef === prior.turnRef
+  );
+}
+
+function sameIssueContext(prior: ChatToolMutationRecord, next: ChatToolMutationIntent): boolean {
+  return (
+    prior.sourceKind === "configured-mcp" &&
+    next.sourceKind === "configured-mcp" &&
+    prior.serverName === "keiko-github" &&
+    next.serverName === prior.serverName &&
+    prior.operation === "github.update-issue" &&
+    prior.actorId === next.actorId &&
+    prior.configurationDigest === next.configurationDigest &&
+    next.chatId === prior.chatId &&
+    next.turnRef !== prior.turnRef
+  );
+}
+
+function canReprepareEffect(
+  sql: Prepare,
+  prior: ChatToolMutationRecord,
+  next: ChatToolMutationIntent,
+): boolean {
+  if (
+    !supportsRetryableEffect(prior) ||
+    prior.operation !== next.operation ||
+    prior.actionDigest !== next.actionDigest ||
+    next.sourceKind !== "configured-mcp"
+  )
+    return false;
+  if (prior.chatId === next.chatId && prior.turnRef === next.turnRef) return false;
+  if (unresolvedIssueState(sql, prior)) return replacesIssueDecision(prior, next);
+  return next.issueStateDecision === undefined && reusableManagedOutcome(prior);
+}
+
 function effectConflict(
+  sql: Prepare,
   prior: ChatToolMutationRecord | undefined,
   intent: McpChatToolMutationIntent,
 ): ManagedEffectRefusal | undefined {
   if (!supportsRetryableEffect(intent)) return "identity-conflict";
-  if (prior === undefined) return undefined;
+  if (prior === undefined)
+    return intent.issueStateDecision === undefined ? undefined : "identity-conflict";
   const sameTurn = prior.chatId === intent.chatId && prior.turnRef === intent.turnRef;
   const compatible = sameTurn
-    ? prior.phase === "prepared" && sameMutationIdentity(prior, intent)
-    : canReprepareEffect(prior, intent);
+    ? prior.phase === "prepared" &&
+      !unresolvedIssueState(sql, prior) &&
+      sameMutationIdentity(prior, intent)
+    : canReprepareEffect(sql, prior, intent);
   return compatible ? undefined : "identity-conflict";
 }
 
@@ -472,7 +533,8 @@ class MutationStore implements ChatToolMutationStore {
   checkRetryableEffect(intent: McpChatToolMutationIntent): ManagedEffectRefusal | undefined {
     const prior = this.find(intent.invocationId);
     const conflict =
-      effectConflict(prior, intent) ?? competingTurnEffect(this.findTurnEffect(intent), intent);
+      effectConflict(this.sql, prior, intent) ??
+      competingTurnEffect(this.findTurnEffect(intent), intent);
     if (conflict !== undefined) return conflict;
     if (holdsTurnReservation(prior, intent))
       return turnBarrier(this.sql, intent) === undefined ? undefined : "turn-blocked";
@@ -534,7 +596,8 @@ class MutationStore implements ChatToolMutationStore {
   private reserveInvocation(intent: ChatToolMutationIntent, retryAcrossTurns: boolean): void {
     const existing = this.find(intent.invocationId);
     if (existing === undefined) return;
-    if (!retryAcrossTurns || !canReprepareEffect(existing, intent)) throw journalConflict();
+    if (!retryAcrossTurns || !canReprepareEffect(this.sql, existing, intent))
+      throw journalConflict();
     this.archiveSettledAttempt(existing);
   }
   /** Keep the historical attempt and free the effect id for a fresh human turn. */

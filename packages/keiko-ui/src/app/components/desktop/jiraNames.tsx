@@ -2,6 +2,7 @@ import { createContext, useMemo, type ReactNode } from "react";
 import type { ChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts";
 import type { ChatToolTranscript } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
+  JiraApprovalChoices,
   JiraApprovalProject,
   JiraApprovalTransition,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
@@ -23,6 +24,7 @@ export interface JiraNames {
   readonly issueTypes: ReadonlyMap<string, string>;
   readonly fields: ReadonlyMap<string, string>;
   readonly choices: JiraChoices;
+  readonly reviewed?: JiraApprovalChoices | undefined;
   readonly binding?: string | undefined;
   /** The transition the approval on screen covers, by the id the call carries (R04). */
   readonly transitions?: ReadonlyMap<string, JiraApprovalTransition>;
@@ -104,6 +106,7 @@ export function withApprovalProjects(
   const { transition } = approval;
   return {
     ...names,
+    reviewed: approval.choices,
     projects,
     issueTypes,
     fields,
@@ -179,7 +182,15 @@ export function jiraNamed(
   return {
     ...field,
     ...(label === undefined ? {} : { label }),
-    value: jiraChoiceValue(field.id, field.value, target, names.choices, names.binding),
+    value: jiraChoiceValue(
+      field.id,
+      field.value,
+      target,
+      names.choices,
+      names.binding,
+      names.reviewed,
+      () => t("chat.jira.fact.choiceUnnamed"),
+    ),
   };
 }
 

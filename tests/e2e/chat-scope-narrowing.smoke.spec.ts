@@ -158,7 +158,7 @@ function scopeViews(page: Page): {
   return {
     files: page.getByRole("region", { name: /^(?:Files|Dateien) — /u, includeHidden: true }),
     chatWindow,
-    pill: chatWindow.locator(".scope-pill"),
+    pill: chatWindow.locator("[data-source-trigger]"),
   };
 }
 
@@ -187,12 +187,8 @@ async function openNarrowedPreview(
   await expectScope(request, root, chat.id, "files", ["docs/guide.ts"]);
   const fileLabel = locale === "de" ? "Datei: guide.ts" : "File: guide.ts";
   await expect(pill).toContainText(fileLabel);
-  const announcement = chatWindow.getByTestId("connected-scope-announcer");
-  await expect(announcement).toHaveText(
-    locale === "de"
-      ? "Verbundener Scope aktualisiert: 1 Quelle."
-      : "Connected scope updated: 1 source.",
-  );
+  const announcement = chatWindow.getByTestId("connected-sources-summary");
+  await expect(announcement).toContainText(fileLabel);
   await expect(announcement).toHaveAttribute("aria-live", "polite");
   await expect(chatWindow.locator("[data-scope-notice]")).toHaveCount(0);
   await expect(pill.locator("[title]").first()).toHaveAttribute("title", `${root}/docs/guide.ts`);
@@ -469,7 +465,8 @@ for (const locale of ["en", "de"]) {
     await expect(pill).toHaveText(/Folder:|Ordner:/u);
     loseSession();
     const geometry = await chatGeometry(chatWindow);
-    const disconnect = chatWindow.locator(".scope-pill-disconnect");
+    await pill.click();
+    const disconnect = page.locator("[data-source-list] .scope-pill-disconnect");
     await disconnect.focus();
     await expect(disconnect).toBeFocused();
     await chatWindow.screenshot({ path: testInfo.outputPath("scope-automatic-layout.png") });
@@ -499,9 +496,7 @@ test("@smoke file scope exposes a full unbroken path without horizontal overflow
   await expectScope(request, fixture.root, fixture.chat.id, "directory", ["docs"]);
   await files.locator(`.tr-file[data-path="${relativePath}"]`).click();
   await expectScope(request, fixture.root, fixture.chat.id, "files", [relativePath]);
-  await expect(chatWindow.getByTestId("connected-scope-announcer")).toHaveText(
-    "Connected scope updated: 1 source.",
-  );
+  await expect(chatWindow.getByTestId("connected-sources-summary")).toContainText(filename);
   await expect(pill).toContainText(filename);
   await expect(pill.locator("[title]").first()).toHaveAttribute(
     "title",
@@ -551,7 +546,7 @@ for (const size of [
       chat.getByText(size.locale === "de" ? "Wissensquellen" : "Sources", { exact: true }),
     ).toBeVisible();
     await expect(chat.locator(".scope-grounding-select")).toBeVisible();
-    await expect(chat.locator(".scope-pill")).toBeVisible();
+    await expect(chat.locator("[data-source-trigger]")).toBeVisible();
     await expect(scopeViews(page).files.locator('.tr-dir-enter[data-path="docs"]')).toBeVisible();
     loseSession();
     expectUsableConversation(await chatGeometry(chat));

@@ -1,7 +1,7 @@
 name: Coding Workbench customer-shape qualification
 
 run-name: >-
-  ${{ github.event_name == 'workflow_run' && format('Native npm audit of release run {0} attempt {1}', github.event.workflow_run.id, github.event.workflow_run.run_attempt) || github.event.pull_request.title || github.workflow }}
+  ${{ inputs.audit_release_run && format('Native npm audit of release run {0} attempt {1}', inputs.audit_release_run, inputs.audit_release_attempt) || github.event.pull_request.title || github.workflow }}
 
 on:
   pull_request:
@@ -24,14 +24,18 @@ on:
       - "packages/keiko-ui/**"
       - "scripts/**"
       - "src/**"
-  workflow_run:
-    workflows: [Release]
-    types: [completed]
-    branches: ["v*"]
   schedule:
     - cron: "17 14 * * *"
   workflow_dispatch:
     inputs:
+      audit_release_run:
+        description: "Release run whose published npm package the Macs audit (set by release.yml)"
+        type: string
+        required: false
+      audit_release_attempt:
+        description: "Attempt of that release run"
+        type: string
+        default: "1"
       published_install:
         description: "Also verify the published root package with npm, npx and Yarn on Windows x64 and Intel macOS"
         type: boolean
@@ -132,7 +136,7 @@ jobs:
           } finally { Pop-Location }
   qualify:
     name: Qualify staged Coding Workbench on macOS 26
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'workflow_run' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.audit_release_run && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
@@ -169,7 +173,7 @@ jobs:
     # Seatbelt boundary and the repository credential relay (ADR-0184). A wrong login never passes.
     # #4519: the whole acceptance task runs as a standard account the job creates.
     name: Coding acceptance with a password-protected repository on macOS 26
-    if: ${{ github.event_name != 'pull_request' && github.event_name != 'workflow_run' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
+    if: ${{ github.event_name != 'pull_request' && !inputs.audit_release_run && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate }}
     runs-on: macos-26
     timeout-minutes: 45
     permissions:
@@ -242,8 +246,7 @@ jobs:
     # Every use of gh stays on Linux: the Macs only measure the reference this job resolved.
     if: >-
       github.event_name == 'schedule' ||
-      (github.event_name == 'workflow_run' && github.event.workflow_run.event == 'workflow_dispatch' &&
-      startsWith(github.event.workflow_run.head_branch, 'v') && github.event.workflow_run.head_repository.full_name == github.repository)
+      (github.event_name == 'workflow_dispatch' && inputs.audit_release_run != '' && github.ref == 'refs/heads/dev')
     runs-on: ubuntu-latest
     # attestations and pull-requests serve the reference of a release on the hosted Mac route.
     permissions:
@@ -271,8 +274,10 @@ jobs:
         run: node scripts/check-runtime-toolchain.mjs --exact
       - name: Inspect the exact registry attempt
         id: registry
-        if: github.event_name == 'workflow_run'
+        if: github.event_name == 'workflow_dispatch'
         env:
+          AUDIT_RELEASE_ATTEMPT: ${{ inputs.audit_release_attempt }}
+          AUDIT_RELEASE_RUN: ${{ inputs.audit_release_run }}
           GH_TOKEN: ${{ github.token }}
         run: node scripts/check-published-mac-control.mjs --registry >> "$GITHUB_OUTPUT"
       - name: Resolve the authenticated reference of the published root
@@ -280,8 +285,8 @@ jobs:
         if: github.event_name == 'schedule' || steps.registry.outputs.admitted == 'true'
         env:
           GH_TOKEN: ${{ github.token }}
-          SHA: ${{ github.event.workflow_run.head_sha }}
-          TAG: ${{ github.event.workflow_run.head_branch }}
+          SHA: ${{ steps.registry.outputs.sha }}
+          TAG: ${{ steps.registry.outputs.tag }}
         run: |
           set -euo pipefail
           name="$(node -p 'require("./package.json").name')"
@@ -305,7 +310,7 @@ jobs:
 
   published-mac-runtime:
     name: Audit the published npm runtime on ${{ matrix.target }}
-    # Trusted default-branch harness only. A workflow_run never selects executable
+    # Trusted default-branch harness only. A release run number never selects executable
     # source or a download URL. npm must identify the exact publication commit.
     needs: published-registry
     if: >-

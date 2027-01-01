@@ -19,6 +19,8 @@ import {
 } from "../knowledge-log.js";
 
 export interface CentralEmbeddingModel {
+  readonly vectorDimensions?: EmbeddingModelIdentity["vectorDimensions"];
+  readonly vectorMetric?: EmbeddingModelIdentity["vectorMetric"];
   readonly modelId: string;
   // The non-secret endpoint identity, `openai-compatible:<fingerprint>`, that new indexes store.
   readonly provider: string;
@@ -26,8 +28,8 @@ export interface CentralEmbeddingModel {
 
 const FINGERPRINTED_PROVIDER_PREFIX = "openai-compatible:";
 
-// Pods indexed before the endpoint fingerprint existed store a generic provider label. They stay
-// comparable by model id alone; a fingerprinted label must name the same endpoint.
+// A legacy label cannot identify an endpoint. Model id still has to match. Known dimensions
+// and metric are independent of this endpoint check for both generations of label.
 export function storedEmbeddingProviderMatches(
   storedProvider: string,
   configuredProvider: string,
@@ -37,11 +39,17 @@ export function storedEmbeddingProviderMatches(
 }
 
 export function embeddingIdentityMatchesCentralModel(
-  identity: Pick<EmbeddingModelIdentity, "modelId" | "provider">,
+  identity: CentralEmbeddingModel,
   central: CentralEmbeddingModel,
 ): boolean {
   return (
     identity.modelId === central.modelId &&
+    (identity.vectorDimensions === undefined ||
+      central.vectorDimensions === undefined ||
+      identity.vectorDimensions === central.vectorDimensions) &&
+    (identity.vectorMetric === undefined ||
+      central.vectorMetric === undefined ||
+      identity.vectorMetric === central.vectorMetric) &&
     storedEmbeddingProviderMatches(identity.provider, central.provider)
   );
 }

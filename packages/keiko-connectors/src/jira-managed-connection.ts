@@ -1,5 +1,8 @@
 import type { JiraPrivateIdentityPorts } from "./jira-private-identity-ports.js";
-import type { AtlassianConnectorDeployment } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import type {
+  JiraFieldMetadata,
+  AtlassianConnectorDeployment,
+} from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { AtlassianHttpBodyPort } from "./atlassian-http-port.js";
 import type { JiraIssueTemplateSource } from "./jira-managed-template-gate.js";
 import type { JiraAttachmentSource } from "./jira-attachments.js";
@@ -8,6 +11,9 @@ import type { JiraAvatarPorts } from "./jira-avatar-mutation-values.js";
 
 /** Resolved by the composing owner, never from model arguments. */
 export interface JiraManagedConnection {
+  /** Only the approval dry run supplies a display projection of the metadata it already reads. */
+  readonly reviewFields?:
+    ((fields: readonly JiraFieldMetadata[], values: unknown) => void) | undefined;
   readonly deployment: AtlassianConnectorDeployment;
   readonly baseUrl: string;
   /** Opaque, stable identity of the credential behind `http`; never a secret. */

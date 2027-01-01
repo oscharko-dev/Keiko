@@ -1,10 +1,9 @@
 "use client";
 
-import { useEffect, useId, useRef, type ReactNode } from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, type ReactNode } from "react";
+import { Dialog } from "../shared/Dialog";
 import { useDialogTabTrap } from "@/app/components/desktop/hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { NATIVE_DIALOG_STYLE } from "@/app/components/desktop/native-element-styles";
 import { useConfirmDialogEscape } from "@/app/local-knowledge/disconnect-dialog";
 import styles from "./connectors.module.css";
 
@@ -24,7 +23,6 @@ export function ConnectDialog({
   readonly onClose: () => void;
   readonly children: ReactNode;
 }): ReactNode {
-  const titleId = useId();
   const dialogRef = useRef<HTMLDialogElement>(null);
   useDialogTabTrap(dialogRef);
   useModalInteractionLock();
@@ -37,26 +35,21 @@ export function ConnectDialog({
     const first = dialog?.querySelector<HTMLElement>("input, select, textarea, button");
     (first ?? dialog)?.focus();
   }, []);
-  return createPortal(
-    <div className="mc-dialog-backdrop">
-      <dialog
-        ref={dialogRef}
-        className={`mc-dialog ${styles.cmpConnectDialog}`}
-        open
-        aria-modal="true"
-        aria-labelledby={titleId}
-        tabIndex={-1}
-        style={NATIVE_DIALOG_STYLE}
-      >
-        <h2 id={titleId} className={`mc-dialog-title ${styles.cmpConnectTitle}`}>
+  return (
+    <Dialog
+      dialogRef={dialogRef}
+      className={styles.cmpConnectDialog}
+      titleClassName={styles.cmpConnectTitle}
+      title={
+        <>
           <span className={styles.cmpConnectMark} aria-hidden="true">
             {mark}
           </span>
           {title}
-        </h2>
-        <div className={styles.scope}>{children}</div>
-      </dialog>
-    </div>,
-    document.body,
+        </>
+      }
+    >
+      <div className={styles.scope}>{children}</div>
+    </Dialog>
   );
 }

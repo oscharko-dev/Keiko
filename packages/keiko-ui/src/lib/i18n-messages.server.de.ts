@@ -344,6 +344,10 @@ const CODES: ReadonlyMap<string, string> = new Map([
   ["RATE_LIMITED", "Das waren zu viele Anfragen. Warte einen Moment und versuche es noch einmal."],
   ["STARTUP_RECOVERY_PENDING", "Keiko startet noch. Versuche es gleich noch einmal."],
   [
+    "STORAGE_READ_ONLY",
+    "Keiko kann nicht in den Keiko-Datenordner schreiben. Erlaube deinem Konto, dort zu schreiben, und versuche es erneut.",
+  ],
+  [
     "STORAGE_FULL",
     "Die Festplatte dieses Computers ist voll. Gib Speicherplatz frei und versuche es dann erneut.",
   ],

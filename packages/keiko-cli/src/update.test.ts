@@ -596,6 +596,178 @@ describe("keiko update CLI", () => {
     expect(output(c)).not.toContain("unknown package manager");
   });
 
+  it.each(["apply", "check", "status"])(
+    "reports an unreachable registry for %s",
+    async (command) => {
+      const c = makeIo();
+      const session = fakeSessionManager(baseStatus());
+      const report = baseReport({
+        status: "degraded",
+        availabilityState: "degraded",
+        registryStatus: "unavailable",
+        registryHost: "nexus.example.test:8443",
+        updateAvailable: false,
+        oneClickEligible: false,
+        blockers: [
+          {
+            code: "registry-unavailable",
+            message: "The update registry could not be reached.",
+            severity: "low",
+            userActionRequired: false,
+          },
+        ],
+      });
+      const code = await runUpdate([command], c, {
+        preflight: fakePreflight(report).preflight,
+        session: session.manager,
+        remediation: fakeRemediation(),
+      });
+      expect(output(c)).not.toMatch(/No update available|Update available: no/u);
+      expect(code).toBe(3);
+      expect(c.out()).toContain("Result: could-not-check");
+      expect(c.out()).toContain("Could not check");
+      expect(c.out()).toContain("nexus.example.test:8443");
+      expect(c.out()).toContain("keiko update check");
+      expect(session.startedCandidateIds()).toEqual([]);
+    },
+  );
+
+  it.each([
+    [
+      "current",
+      baseReport({ status: "current", availabilityState: "current", updateAvailable: false }),
+    ],
+    ["update-available", baseReport()],
+    ["blocked", baseReport({ oneClickEligible: false })],
+    [
+      "could-not-check",
+      baseReport({
+        status: "degraded",
+        availabilityState: "degraded",
+        updateAvailable: false,
+        registryStatus: "malformed",
+        registryHost: "nexus.example.test:8443",
+      }),
+    ],
+  ] as const)("returns only the public %s summary in JSON", async (result, report) => {
+    const c = makeIo();
+    const code = await runUpdate(["check", "--json"], c, {
+      preflight: fakePreflight(report).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(result === "could-not-check" ? 3 : 0);
+    expect(JSON.parse(c.out())).toEqual({
+      result,
+      exitCode: code,
+      ...(result === "could-not-check"
+        ? {
+            source: "nexus.example.test:8443",
+            nextStep: "Check access to the source, then run `keiko update check`.",
+          }
+        : {}),
+    });
+    expect(c.err()).toBe("");
+  });
+
+  it("distinguishes a blocked installation from a failed release lookup", async () => {
+    const c = makeIo();
+    const code = await runUpdate(["apply"], c, {
+      preflight: fakePreflight(
+        baseReport({
+          status: "degraded",
+          availabilityState: "degraded",
+          updateAvailable: false,
+          registryStatus: "not-used",
+          releaseMetadataStatus: "not-needed",
+          blockers: [
+            {
+              code: "portable-install-managed-externally",
+              severity: "normal",
+              userActionRequired: true,
+              message: "Managed externally.",
+            },
+          ],
+        }),
+      ).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(0);
+    expect(c.out()).toContain("Result: blocked");
+    expect(c.out()).not.toContain("No update available");
+  });
+
+  it("names the release source when portable metadata is malformed", async () => {
+    const c = makeIo();
+    const code = await runUpdate(["apply", "--json"], c, {
+      preflight: fakePreflight(
+        baseReport({
+          status: "degraded",
+          availabilityState: "degraded",
+          updateAvailable: false,
+          registryStatus: "not-used",
+          releaseMetadataStatus: "malformed",
+          installabilitySource: "github-release-asset",
+        }),
+      ).preflight,
+      session: fakeSessionManager(portableStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(3);
+    expect(JSON.parse(c.out())).toMatchObject({
+      result: "could-not-check",
+      source: "GitHub Releases",
+    });
+  });
+
+  it("keeps a newer version available during passive review", async () => {
+    const c = makeIo();
+    const code = await runUpdate(["status", "--json"], c, {
+      preflight: fakePreflight(
+        baseReport({
+          oneClickEligible: false,
+          blockers: [
+            {
+              code: "release-impact-not-loaded",
+              severity: "low",
+              userActionRequired: false,
+              message: "Review pending.",
+            },
+          ],
+        }),
+      ).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(0);
+    expect(JSON.parse(c.out())).toEqual({ result: "update-available", exitCode: 0 });
+  });
+
+  it.each([
+    [baseReport({ targetVersion: "0.2.12" }), "blocked", 1],
+    [
+      baseReport({ status: "current", availabilityState: "current", updateAvailable: false }),
+      "current",
+      0,
+    ],
+    [baseReport(), "update-available", 0],
+  ] as const)(
+    "returns the preflight and apply exit in JSON (case %#)",
+    async (report, result, exitCode) => {
+      const c = makeIo();
+      const session = fakeSessionManager(baseStatus(), updateSession());
+      const code = await runUpdate(["apply", "--json"], c, {
+        preflight: fakePreflight(report).preflight,
+        session: session.manager,
+        remediation: fakeRemediation(),
+      });
+      expect(code).toBe(exitCode);
+      expect(JSON.parse(c.out())).toEqual({ result, exitCode });
+      expect(session.startedCandidateIds()).toHaveLength(result === "update-available" ? 1 : 0);
+    },
+  );
+
   it("omits backup guidance when already on the current release", async () => {
     const c = makeIo();
     const current = baseReport({
@@ -611,6 +783,7 @@ describe("keiko update CLI", () => {
       remediation: fakeRemediation(),
     });
     expect(code).toBe(0);
+    expect(c.out()).toContain("Result: current");
     expect(c.out()).toContain("Update available: no");
     expect(c.out()).not.toMatch(/To go back.*backup.*keys/u);
   });
@@ -628,6 +801,7 @@ describe("keiko update CLI", () => {
     expect(code).toBe(0);
     expect(preflight.calls).toEqual({ startup: 0, manual: 1 });
     expect(c.out()).toContain("Keiko update check");
+    expect(c.out()).toContain("Result: update-available");
   });
 
   it("blocks apply when mutation policy is disabled", async () => {
@@ -649,6 +823,7 @@ describe("keiko update CLI", () => {
 
     expect(code).toBe(1);
     expect(session.startedCandidateIds()).toEqual([]);
+    expect(c.out()).toContain("Result: blocked");
     expect(output(c)).toContain("Policy: disabled");
     expect(output(c)).toContain("Use your package manager outside Keiko");
   });

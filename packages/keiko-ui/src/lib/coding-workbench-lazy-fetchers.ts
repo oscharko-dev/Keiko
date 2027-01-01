@@ -658,6 +658,7 @@ export const fetchGitDeliveryStage = gitDeliveryPost<
   gitDeliveryUserInitiatedBody(input, {
     pathspecs: input.pathspecs,
     includeUntracked: input.includeUntracked,
+    ...(input.hunkId === undefined ? {} : { hunkId: input.hunkId }),
   }),
 );
 

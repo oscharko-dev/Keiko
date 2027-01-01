@@ -172,13 +172,26 @@ function parsePathspecs(value: unknown): readonly string[] | undefined {
 const STAGE_SPEC: LocalMutationSpec = {
   pattern: "/api/git-delivery/staging/stage",
   operation: "stage",
-  allowedKeys: new Set([...sharedKeys, "pathspecs", "includeUntracked"]),
+  allowedKeys: new Set([...sharedKeys, "pathspecs", "includeUntracked", "hunkId"]),
   parse: (obj) => {
     const pathspecs = parsePathspecs(obj.pathspecs);
     if (pathspecs === undefined || typeof obj.includeUntracked !== "boolean") return { ok: false };
+    if (
+      obj.hunkId !== undefined &&
+      (pathspecs.length !== 1 ||
+        obj.includeUntracked ||
+        typeof obj.hunkId !== "string" ||
+        !/^[a-f0-9]{64}:\d{1,10}$/u.test(obj.hunkId))
+    )
+      return { ok: false };
     return {
       ok: true,
-      command: { kind: "stage", pathspecs, includeUntracked: obj.includeUntracked },
+      command: {
+        kind: "stage",
+        pathspecs,
+        includeUntracked: obj.includeUntracked,
+        ...(obj.hunkId === undefined ? {} : { hunkId: obj.hunkId }),
+      },
     };
   },
 };

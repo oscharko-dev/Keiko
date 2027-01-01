@@ -26,6 +26,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { flagValue } from "./flag-value.mjs";
 import { isLabEntryPoint } from "./entry-point.mjs";
 import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
 
@@ -33,14 +34,6 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".
 const PACKAGE_NAME = "@oscharko-dev/keiko";
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const INSTALL_TIMEOUT_MS = 900_000;
-
-function flagValue(argv, index, flag) {
-  const value = argv[index];
-  if (value === undefined || value === "" || value.startsWith("--")) {
-    throw new Error(`${flag} needs a value`);
-  }
-  return value;
-}
 
 function readArgs(argv) {
   const options = { out: undefined, from: "checkout", source: undefined };
@@ -89,9 +82,11 @@ export function parseArgs(argv, platform = process.platform) {
   return options;
 }
 
-function run(command, args, cwd) {
+export function runNpm(argv, cwd, spawn = spawnSync) {
+  const command = "npm";
+  const args = [...argv, "--ignore-scripts", "--no-audit", "--no-fund"];
   const host = hostCommand(command, args);
-  const result = spawnSync(host.command, host.args, {
+  const result = spawn(host.command, host.args, {
     cwd,
     encoding: "utf8",
     // SECURITY-SHELL-OK: true on win32 only, to run npm.cmd; hostCommand quotes every argument
@@ -164,14 +159,27 @@ export function claimOutputDirectory(destination) {
   writeFileSync(join(out, OWNER_MARKER), OWNER_RECORD);
 }
 
+export function assertCheckoutBuild(root) {
+  const built = (file) => statSync(join(root, file), { throwIfNoEntry: false })?.isFile();
+  if (!built("dist/cli/index.js")) {
+    throw new Error(
+      "Missing dist/cli/index.js. Run npm run build && npm run prepare:bin && npm run build:ui",
+    );
+  }
+  if (!built("dist/ui/static/index.html")) {
+    throw new Error("Missing dist/ui/static/index.html. Run npm run build:ui");
+  }
+}
+
 function stageTarball(options, workDir) {
   if (options.from === "tarball") return resolve(options.source);
   if (options.from === "npm") {
-    run("npm", ["pack", `${PACKAGE_NAME}@${options.source}`, "--silent"], workDir);
+    runNpm(["pack", `${PACKAGE_NAME}@${options.source}`, "--silent"], workDir);
     const packed = readdirSync(workDir).find((name) => name.endsWith(".tgz"));
     if (packed === undefined) throw new Error("npm pack produced no tarball");
     return join(workDir, packed);
   }
+  assertCheckoutBuild(repoRoot);
   const destination = join(workDir, "keiko-checkout.tgz");
   // The checkout must already be built (build, prepare:bin, build:ui), as in CI.
   const env = { ...process.env, KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1" };
@@ -198,8 +206,8 @@ export function prepareArtifact(options) {
   mkdirSync(workDir, { recursive: true });
   mkdirSync(installDir, { recursive: true });
   const tarball = stageTarball(options, workDir);
-  run("npm", ["init", "-y"], installDir);
-  run("npm", ["install", tarball, "--ignore-scripts", "--no-audit", "--no-fund"], installDir);
+  runNpm(["init", "-y"], installDir);
+  runNpm(["install", tarball], installDir);
   const packageRoot = join(installDir, "node_modules", "@oscharko-dev", "keiko");
   const bin = join(packageRoot, "dist", "cli", "index.js");
   if (!existsSync(bin)) throw new Error(`installed package has no CLI at ${bin}`);

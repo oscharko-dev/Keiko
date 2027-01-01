@@ -865,6 +865,7 @@ export interface RuntimeGatewayConfig {
     ((reporter: (report: ContextWindowReport) => void) => void) | undefined;
   readonly initializationCorrelationId?: string | undefined;
   readonly storagePath: string;
+  readonly unreadable?: () => boolean;
   /** Accepted storage snapshot. Null means the load could not establish a stable revision. */
   readonly storedConfigurationRevision?:
     (() => GatewayStorageRevision | null | undefined) | undefined;
@@ -2017,6 +2018,7 @@ function recordConfigLoadIssue(
 }
 
 interface ResolvedGatewayConfiguration {
+  readonly configUnreadable?: boolean;
   readonly config: GatewayConfig | undefined;
   readonly configPresent: boolean;
   readonly storageRevision?: GatewayStorageRevision | null | undefined;
@@ -2032,6 +2034,18 @@ function tryGatewayStorageRevision(path: string): GatewayStorageRevision | undef
   } catch {
     throw new ConfigInvalidError("The gateway configuration could not be read.");
   }
+}
+
+// What a start runs with when its configuration file did not load.
+function environmentOnlyConfiguration(
+  env: EnvSource,
+  path: string,
+  loadFailed: boolean,
+): ResolvedGatewayConfiguration {
+  const config = resolveEnvOnlyConfig(env);
+  // A first start names the file it will write: nothing stored is not an unreadable connection.
+  const configUnreadable = loadFailed && existsSync(path);
+  return { config, configPresent: config !== undefined, configUnreadable };
 }
 
 // Loads the config without leaking the path or any secret on failure: a missing/invalid config file
@@ -2073,11 +2087,11 @@ function resolveConfig(
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
     const expected = configPath !== undefined || existsSync(localConfigPath);
-    if (expected && !isEgressOnlyConfigFile(path, env)) {
+    const unreadable = expected && !isEgressOnlyConfigFile(path, env);
+    if (unreadable) {
       recordConfigLoadIssue(error, failure);
     }
-    const config = resolveEnvOnlyConfig(env);
-    return { config, configPresent: config !== undefined };
+    return environmentOnlyConfiguration(env, path, unreadable);
   }
 }
 
@@ -2526,6 +2540,8 @@ function createRuntimeGatewayConfig(
     current: (): GatewayConfig | undefined => state.config,
     replacedBySettings: (): boolean => state.replacedBySettings === true,
     ...runtimeCatalogFacets(state),
+    unreadable: (): boolean =>
+      loaded.configUnreadable === true && state.replacedBySettings !== true,
     present: (): boolean => state.present,
     set(next, present, correlationId): void {
       setRuntimeGateway(state, next, present, correlationId);

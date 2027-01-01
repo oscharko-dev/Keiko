@@ -784,6 +784,7 @@ function HeaderActions(props: HeaderActionsProps): ReactNode {
       <ActionsMenu
         label={t("localKnowledge.pod.action.more", { name })}
         items={headerMenuItems(props)}
+        dotsSize="md"
         disabled={false}
       />
     </div>

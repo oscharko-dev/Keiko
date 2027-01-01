@@ -55,6 +55,16 @@ describe("optional widget catalog ownership", () => {
     expect(Object.hasOwn(OPTIONAL_WIDGET_DE_MESSAGES, key)).toBe(true);
   });
 
+  it("keeps every Git window translation behind the widget boundary in both languages", () => {
+    const gitKeys = Object.keys(OPTIONAL_WIDGET_EN_MESSAGES).filter((key) =>
+      key.startsWith("gitClientWindow."),
+    );
+    expect(gitKeys.length).toBeGreaterThan(0);
+    for (const core of [EN_MESSAGES, DE_MESSAGES]) {
+      expect(Object.keys(core).filter((key) => key.startsWith("gitClientWindow."))).toEqual([]);
+    }
+  });
+
   it("keeps English widget opening independent of German locale loading", async () => {
     await loadOptionalWidgetMessages("en");
     expect(translateOptionalWidget("de", "memoria.actions.correct")).toBe("Correct");

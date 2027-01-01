@@ -598,6 +598,22 @@ describe("the result card", () => {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
     });
 
+    it("shows a single isolation warning with its reason and one retry in German", async () => {
+      await loadLocaleMessages("de");
+      window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+      const { onDraft } = spies();
+      const checks = [check({ unchecked: 1, reason: "isolation-unavailable" })];
+      render(<I18nProvider>{card({ facts: { durationMs: null, checks }, onDraft })}</I18nProvider>);
+      const notice = row("Typprüfung lief nicht");
+      expect(notice).toHaveAttribute("data-tone", "warning");
+      expect(notice.querySelector("svg")).toBeInTheDocument();
+      expect(notice).toHaveTextContent(
+        "Keiko konnte die Prüfung auf diesem Computer nicht starten.",
+      );
+      expect(within(notice).getByRole("button", { name: "Erneut prüfen" })).toBeVisible();
+      expect(screen.getByText(/^Bitte deine IT/u)).not.toBeVisible();
+    });
+
     it("bends the verb with the name of the check", async () => {
       await loadLocaleMessages("de");
       window.localStorage.setItem(I18N_STORAGE_KEY, "de");

@@ -75,6 +75,7 @@ import {
 } from "./files.js";
 import { DENIED_MESSAGE } from "./files-deny.js";
 import { parseGitBlamePorcelain } from "./gitBlameParser.js";
+import { mergedTailTotals, withDiffTotals, type DiffRun } from "./gitDiffTotals.js";
 import { parseGitEditorUnifiedDiff } from "./gitDiffParser.js";
 import { redactedDiffViewBody, type DiffViewLog } from "./gitDiffView.js";
 import { isWriterStagingName } from "./gitPorcelainStatus.js";
@@ -1506,7 +1507,7 @@ async function runSnapshotDiff(
   path: string,
   snapshot: UntrackedFileSnapshot,
   maxBytes: number,
-): Promise<GitProcessResult> {
+): Promise<DiffRun> {
   const snapshotRoot = makeTempDirectory("keiko-git-diff-");
   try {
     const snapshotPath = resolve(snapshotRoot, ...path.split("/"));
@@ -1515,33 +1516,34 @@ async function runSnapshotDiff(
     await writeFile(snapshotPath, snapshot.bytes, { flag: "wx", mode: 0o600 });
     await chmod(snapshotPath, snapshot.mode);
     lendTempDirectories([snapshotRoot]);
-    const result = await options.runner(
-      [
-        ...GIT_BASE_ARGS,
-        "-C",
-        snapshotRoot,
-        "diff",
-        "--no-ext-diff",
-        "--no-textconv",
-        "--no-color",
-        "--no-index",
-        "--",
-        "/dev/null",
-        path,
-      ],
-      {
-        cwd: snapshotRoot,
-        maxBytes,
-        timeoutMs: options.timeoutMs,
-        ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
-        // `git diff --no-index` exits 1 to say "the files differ" — the successful outcome this
-        // call exists to produce, which `normalizeNoIndexDiff` below turns back into exit 0.
-        // Without declaring it, the observation layer would write a `warn` line under every
-        // healthy untracked-file diff and the log would contradict the 200 the route returns.
-        expectedExitCodes: [1],
-      },
-    );
-    return normalizeNoIndexDiff(result, snapshot.truncated, options.abortSignal);
+    const args = [
+      ...GIT_BASE_ARGS,
+      "-C",
+      snapshotRoot,
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--no-index",
+      "--",
+      "/dev/null",
+      path,
+    ];
+    const processOptions: GitProcessOptions = {
+      cwd: snapshotRoot,
+      maxBytes,
+      timeoutMs: options.timeoutMs,
+      ...(options.abortSignal === undefined ? {} : { abortSignal: options.abortSignal }),
+      // `git diff --no-index` exits 1 to say "the files differ" — the successful outcome this
+      // call exists to produce, which `normalizeNoIndexDiff` below turns back into exit 0.
+      // Without declaring it, the observation layer would write a `warn` line under every
+      // healthy untracked-file diff and the log would contradict the 200 the route returns.
+      expectedExitCodes: [1],
+    };
+    const result = await options.runner(args, processOptions);
+    const normalized = normalizeNoIndexDiff(result, snapshot.truncated, options.abortSignal);
+    if (snapshot.truncated) return normalized;
+    return await withDiffTotals(normalized, args, options.runner, processOptions);
   } finally {
     await rm(snapshotRoot, { recursive: true, force: true });
   }
@@ -1554,7 +1556,7 @@ async function runUntrackedDiff(
   selectedPath: string,
   original: GitProcessResult,
   maxBytes: number,
-): Promise<GitProcessResult> {
+): Promise<DiffRun> {
   const untracked = await options.runner(
     [
       ...GIT_BASE_ARGS,
@@ -1604,7 +1606,7 @@ async function runDiff(
   staged: boolean,
   path: string | undefined,
   bounds: { readonly maxBytes?: number; readonly exactPath?: true } = {},
-): Promise<GitProcessResult> {
+): Promise<DiffRun> {
   const maxBytes = bounds.maxBytes ?? options.maxDiffBytes;
   const relativePath = gitPath(repo.selectedRootPrefix, path);
   const args = [
@@ -1637,7 +1639,7 @@ async function runDiff(
     result.truncated ||
     result.stdout.length > 0
   ) {
-    return result;
+    return withDiffTotals(result, args, options.runner, gitProcessOptions(repo, options, maxBytes));
   }
   return runUntrackedDiff(repo, options, relativePath, path, result, maxBytes);
 }
@@ -2030,19 +2032,23 @@ export async function readGitDiff(
 }
 
 function boundedMergedGitDiff(
-  runs: readonly GitProcessResult[],
+  runs: readonly DiffRun[],
   maxBytes: number,
-): Pick<GitRepositoryDiffResponse, "diff" | "truncated"> {
+): Pick<GitRepositoryDiffResponse, "diff" | "truncated" | "lineTotals"> {
   const rawDiff = runs
     .map((result) => result.stdout)
     .filter((entry) => entry.length > 0)
     .join("\n");
   const exceedsLimit = Buffer.byteLength(rawDiff, "utf8") > maxBytes;
+  const diff = exceedsLimit
+    ? Buffer.from(rawDiff, "utf8").subarray(0, maxBytes).toString("utf8")
+    : rawDiff;
+  const truncated = exceedsLimit || runs.some((result) => result.truncated);
+  const lineTotals = truncated ? mergedTailTotals(runs, diff) : undefined;
   return {
-    diff: exceedsLimit
-      ? Buffer.from(rawDiff, "utf8").subarray(0, maxBytes).toString("utf8")
-      : rawDiff,
-    truncated: exceedsLimit || runs.some((result) => result.truncated),
+    ...(lineTotals === undefined ? {} : { lineTotals }),
+    diff,
+    truncated,
   };
 }
 
@@ -2189,21 +2195,58 @@ async function runGitDiffHandler(
   }
 }
 
+function stageableFile(file: GitEditorDiffResponse["files"][number]): boolean {
+  return file.layer === "worktree" && file.status === "modified" && !file.binary && !file.truncated;
+}
+
+function offerHunkStaging(
+  parsed: ReturnType<typeof parseGitEditorUnifiedDiff>,
+  patch: string,
+  deps: UiHandlerDeps,
+): GitEditorDiffResponse["files"] {
+  const file = parsed.files[0];
+  if (
+    parsed.truncated ||
+    parsed.files.length !== 1 ||
+    file === undefined ||
+    !stageableFile(file) ||
+    !patch.startsWith("diff --git ")
+  )
+    return parsed.files;
+  // The field named header is always suppressed on the wire and carries
+  // Git's optional function heading, outside the patch body. Only admit
+  // selections whose displayed path and every content line are unmasked.
+  const preview = { path: file.path, lines: file.hunks.map((hunk) => hunk.lines) };
+  if (JSON.stringify(redacted(deps, preview)) !== JSON.stringify(preview)) return parsed.files;
+  const digest = createHash("sha256").update(patch).digest("hex");
+  return [
+    {
+      ...file,
+      hunks: file.hunks.map((hunk) => ({
+        ...hunk,
+        stageId: digest + ":" + String(hunk.oldStart),
+      })),
+    },
+  ];
+}
+
 function structuredDiffBody(
+  deps: UiHandlerDeps,
   scope: GitEditorDiffScope,
   repo: RepositoryContext,
-  result: GitProcessResult,
+  result: DiffRun,
 ): GitEditorDiffResponse {
   const output = boundedProcessOutput(result, GIT_EDITOR_DIFF_MAX_BYTES);
   const parsed = parseGitEditorUnifiedDiff(output.text, {
     scope,
     selectedRootPrefix: repo.selectedRootPrefix,
     processTruncated: output.truncated,
+    lineTotals: result.lineTotals,
   });
   return {
     schemaVersion: GIT_EDITOR_SCHEMA_VERSION,
     scope,
-    files: parsed.files,
+    files: offerHunkStaging(parsed, output.text, deps),
     truncated: parsed.truncated,
     totalFiles: parsed.totalFiles,
     totalBytes: output.totalBytes,
@@ -2302,7 +2345,7 @@ export async function handleGitStructuredDiff(
       }
       return {
         status: 200,
-        body: redacted(deps, structuredDiffBody(scope, repo, result)),
+        body: redacted(deps, structuredDiffBody(deps, scope, repo, result)),
       };
     },
     GIT_STRUCTURED_DIFF_ROUTE_TEMPLATE,

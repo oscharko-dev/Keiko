@@ -14,6 +14,8 @@ import { useRealtimeVoice } from "./hooks/useRealtimeVoice";
 import { clearVoiceCapabilityCacheForTests } from "./hooks/useVoiceCapability";
 import type { ChatSessionApi, SendMessageOutcome } from "./hooks/useChatSession";
 import * as api from "@/lib/api";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { Chat, ModelCapability, VoiceCapabilityResolution } from "@/lib/types";
 import { chatCutAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -307,6 +309,7 @@ describe("ChatWindow dictation integration", () => {
 
     const hint = await screen.findByText(/Microphone access was denied/u);
     expect(hint.closest("output")).toHaveAttribute("data-tone", "hint");
+    expect(hint.closest("output")).toHaveAttribute("data-actionable", "true");
     expect(hint).toHaveTextContent(/Allow microphone access/u);
     // The composer is still fully usable after a denied permission.
     expect(screen.getByRole("textbox", { name: "Chat message" })).toBeInTheDocument();
@@ -742,6 +745,34 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
     expect(box.querySelector('[role="status"][aria-atomic="true"]')).toBeNull();
   });
 
+  it("labels the microphone and announces the dialogue in German", async () => {
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      vi.mocked(api.fetchVoiceCapability).mockResolvedValue({ voice: FULL_REALTIME_WITH_PERSONAS });
+      stubRealtimeBrowser(async () => ({}) as MediaStream);
+      render(
+        <I18nProvider>
+          <ChatSessionProvider value={makeSession()}>
+            <ChatWindow />
+          </ChatSessionProvider>
+        </I18nProvider>,
+      );
+
+      await userEvent.click(await screen.findByRole("switch", { name: "Sprachdialogmodus" }));
+      const box = getComposerBox();
+      expect(
+        within(box).getByRole("button", { name: "Mikrofon im Sprachdialog stummschalten" }),
+      ).toBeInTheDocument();
+      expect(await within(box).findByText("Der Sprachdialog ist bereit.")).toHaveAttribute(
+        "role",
+        "status",
+      );
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("entering dialogue mode exposes only the centred dialogue controls", async () => {
     vi.mocked(api.fetchVoiceCapability).mockResolvedValue({ voice: FULL_REALTIME_WITH_PERSONAS });
     stubRealtimeBrowser(async () => ({}) as MediaStream);
@@ -1168,6 +1199,56 @@ describe("ChatWindow voice dialogue-session controller (Issue #1560)", () => {
         modelId: "example-chat-model",
       },
     });
+  });
+
+  it("holds capture and new spoken finals while the skill selection loads", async () => {
+    vi.mocked(api.fetchVoiceCapability).mockResolvedValue({
+      voice: FULL_REALTIME_WITH_PERSONAS,
+    });
+    stubRealtimeBrowser(async () => ({}) as MediaStream);
+    const enqueueCanonicalVoiceTurn = vi.fn().mockResolvedValue({ status: "in-progress" });
+    const windowFor = (chatId: string, busy: boolean): ReactElement => (
+      <ChatSessionProvider
+        value={makeSession({
+          activeChat: { ...makeChat(), id: chatId },
+          enqueueCanonicalVoiceTurn,
+          markdownSkill: {
+            chatId,
+            busy,
+            failed: false,
+            refresh: vi.fn(),
+            select: vi.fn(),
+            view: busy
+              ? undefined
+              : { availability: "none", selection: { revision: 3, skill: null } },
+          },
+        })}
+      >
+        <ChatWindow />
+      </ChatSessionProvider>
+    );
+    const { rerender } = render(windowFor("chat-1", true));
+
+    await waitFor(() => expect(useRealtimeVoice).toHaveBeenCalled());
+    const options = vi.mocked(useRealtimeVoice).mock.calls.at(-1)?.[0];
+    const turn = { turnId: "pending", text: "Wait" };
+    expect(options?.onCanonicalUserTurn?.(turn)).toBe(false);
+    expect(enqueueCanonicalVoiceTurn).not.toHaveBeenCalled();
+    expect(options?.canStartCapture?.()).toBe(false);
+    expect(await screen.findByRole("switch", { name: "Voice dialogue mode" })).toBeDisabled();
+
+    // Realtime keeps the original delivery callback until the final is accepted.
+    rerender(windowFor("chat-2", false));
+    expect(options?.onCanonicalUserTurn?.(turn)).toBe(false);
+    rerender(windowFor("chat-1", false));
+    await act(async () => {
+      expect(options?.onCanonicalUserTurn?.(turn)).toBe(true);
+    });
+    expect(enqueueCanonicalVoiceTurn).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        target: expect.objectContaining({ expectedSkillSelectionRevision: 3 }),
+      }),
+    );
   });
 
   it("prevents Realtime capture from starting while the canonical queue is at its boundary", async () => {

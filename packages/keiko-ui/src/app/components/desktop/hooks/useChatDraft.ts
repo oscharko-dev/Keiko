@@ -17,6 +17,7 @@ export interface ChatDraftPersistence {
   readonly lostSession?: boolean;
   /** The save failed because this computer's disk is full. */
   readonly diskFull?: boolean;
+  readonly readOnly?: boolean;
   readonly hasUnsavedChanges: boolean;
   /** The shown text last changed because a saved draft arrived, not through the person here. */
   readonly arrived?: boolean;
@@ -168,6 +169,7 @@ export function usePrivateDraft(
       awaitsBrowser,
       lostSession,
       diskFull: entry.diskFull === true,
+      readOnly: entry.readOnly === true,
       pending: entry.pending,
       hasUnsavedChanges,
       arrived: entry.arrived,
@@ -182,6 +184,7 @@ export function usePrivateDraft(
       awaitsBrowser,
       lostSession,
       entry.diskFull,
+      entry.readOnly,
       entry.pending,
       hasUnsavedChanges,
       entry.arrived,

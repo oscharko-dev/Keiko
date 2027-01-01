@@ -7727,6 +7727,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         expect(answer.body).toContain("this breaks the issue template");
         expect(preflight).toHaveBeenCalledOnce();
         expect(preflight).toHaveBeenCalledWith({
+          request: expect.objectContaining({ permission: "jira_jira_edit" }) as object,
           tool: "jira.edit",
           arguments: { issueKey: "SYN-1", fields: { summary: "Too short" } },
         });
@@ -18076,6 +18077,7 @@ describe("the plain approval of a managed Jira write", () => {
   it("adds the call and the names to the Pod's write", () => {
     const decided = withJiraWriteReview(ask, run("jira"), request, deps);
     expect(review).toHaveBeenCalledWith({
+      request,
       tool: "jira.create",
       arguments: { projectId: "10002", issueTypeId: "10003", fields: { summary: "Probe" } },
     });

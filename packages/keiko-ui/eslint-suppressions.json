@@ -633,14 +633,6 @@
       "count": 3
     }
   },
-  "src/app/components/desktop/widgets/cards/EditorGitHunkPeek.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/widgets/cards/EditorOutlinePanel.tsx": {
     "complexity": {
       "count": 1
@@ -939,11 +931,6 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/widgets/cards/shared/diffParser.ts": {
-    "complexity": {
       "count": 1
     }
   },

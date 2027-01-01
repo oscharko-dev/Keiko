@@ -26,6 +26,19 @@ interface ContextArgs {
   readonly json: boolean;
 }
 
+function validContextOptions(args: readonly string[]): boolean {
+  const seen = new Set<string>();
+  for (let index = 0; index < args.length; index += 1) {
+    const flag = args[index];
+    if (flag === undefined || seen.has(flag)) return false;
+    seen.add(flag);
+    if (flag === "--json") continue;
+    if (flag !== "--dir" && flag !== "--task" && flag !== "--budget") return false;
+    index += 1;
+  }
+  return true;
+}
+
 function parseArgs(args: readonly string[]): ContextArgs | null {
   const dirRaw = flagValue(args, "--dir");
   const taskRaw = flagValue(args, "--task");
@@ -95,11 +108,11 @@ function renderText(summary: WorkspaceSummary, io: CliIo): void {
 export async function runContextCli(args: readonly string[], io: CliIo): Promise<number> {
   // Issue #640: handle --help / -h before workflow-arg validation so help discovery exits 0
   // with usage on stdout, not 2 with a validation error on stderr.
-  if (args.includes("--help") || args.includes("-h")) {
+  if (args[0] === "--help" || args[0] === "-h") {
     io.out(USAGE);
     return 0;
   }
-  const parsed = parseArgs(args);
+  const parsed = validContextOptions(args) ? parseArgs(args) : null;
   if (parsed === null) {
     io.err(USAGE);
     return 2;

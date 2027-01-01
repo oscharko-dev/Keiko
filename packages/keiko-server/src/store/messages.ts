@@ -198,6 +198,22 @@ function reportDroppedTurnImages(): void {
   });
 }
 
+export function checkpointedAnswer(db: DatabaseSync, id: string): string {
+  return db
+    .prepare(`SELECT content FROM chat_answer_chunks WHERE user_id = ? ORDER BY sequence`)
+    .all(id)
+    .map((chunk) => chunk.content)
+    .join("");
+}
+
+// Reuse the admitted question's chunks without growing every primary key.
+export const INTERRUPTED_ID_PREFIX = "interrupted-";
+function publishedContent(db: DatabaseSync, row: MessageRow): string {
+  if (row.role !== "assistant" || row.content !== "…" || !row.id.startsWith(INTERRUPTED_ID_PREFIX))
+    return row.content;
+  return checkpointedAnswer(db, row.id.slice(INTERRUPTED_ID_PREFIX.length)) || row.content;
+}
+
 function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
   const history = decodeChatToolTranscriptForHistory(row.tool_transcript_json, {
     messageId: row.id,
@@ -212,7 +228,7 @@ function rowToMessage(db: DatabaseSync, row: MessageRow): ChatMessage {
     id: row.id,
     chatId: row.chat_id,
     role: row.role as ChatRole,
-    content: row.content,
+    content: publishedContent(db, row),
     timestamp: row.timestamp,
     canonicalTurnRef: row.client_turn_id ?? undefined,
     turnState,

@@ -115,7 +115,7 @@ function numstatEntry(
   };
 }
 
-function parseNumstat(input: string): Map<string, Numstat> {
+export function parseNumstat(input: string): Map<string, Numstat> {
   const parts = tokens(input);
   const values = new Map<string, Numstat>();
   for (let index = 0; index < parts.length;) {

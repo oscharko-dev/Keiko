@@ -43,4 +43,6 @@ The answer pattern lacks live scope changes, context budgets, incomplete evidenc
 - [PdfCitationHighlight.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/PdfCitationHighlight.tsx)
 - [PdfCitationPreviewWindow.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/PdfCitationPreviewWindow.module.css)
 - [PdfCitationPreviewWindow.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/PdfCitationPreviewWindow.tsx)
+- [CitationPassageDialog.module.css](../../packages/keiko-ui/src/app/components/desktop/CitationPassageDialog.module.css)
+- [CitationPassageDialog.tsx](../../packages/keiko-ui/src/app/components/desktop/CitationPassageDialog.tsx)
 - [pdf-citation-preview-session.ts](../../packages/keiko-ui/src/app/components/desktop/widgets/cards/pdf-citation-preview-session.ts)

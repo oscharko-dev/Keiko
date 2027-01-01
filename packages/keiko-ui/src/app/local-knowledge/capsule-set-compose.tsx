@@ -16,7 +16,7 @@ import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } 
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { CAPSULE_SET_MAX_MEMBERS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
 import { useModalInteractionLock } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { KnowledgePodDialog } from "./knowledge-pod-dialog";
+import { Dialog, dialogParts } from "@/app/components/desktop/widgets/shared/Dialog";
 import {
   knowledgePodGuidanceText,
   useLocalKnowledgeTranslate as useTranslate,
@@ -222,10 +222,10 @@ export function CapsuleSetComposeDialog({
   const selectionInvalid = error === t("localKnowledge.set.validation.selectionRequired");
 
   return (
-    <KnowledgePodDialog dialogRef={dialogRef} title={t("localKnowledge.set.createTitle")}>
+    <Dialog dialogRef={dialogRef} title={t("localKnowledge.set.createTitle")}>
       <form onSubmit={(event) => void handleSubmit(event)}>
-        <label className="mc-dialog-field" htmlFor={nameId}>
-          <span className="mc-dialog-label">{t("localKnowledge.set.nameLabel")}</span>
+        <label className={dialogParts.field} htmlFor={nameId}>
+          <span className={dialogParts.label}>{t("localKnowledge.set.nameLabel")}</span>
           <input
             id={nameId}
             className={podRowStyles.cmpDialogInput}
@@ -247,7 +247,7 @@ export function CapsuleSetComposeDialog({
           aria-invalid={selectionInvalid}
           aria-describedby={selectionInvalid ? errorId : undefined}
         >
-          <legend className="mc-dialog-label">
+          <legend className={dialogParts.label}>
             {t("localKnowledge.set.membersLegend", {
               selected: selected.size,
               max: CAPSULE_SET_MAX_MEMBERS,
@@ -283,7 +283,7 @@ export function CapsuleSetComposeDialog({
           />
         ) : null}
         {failure !== null ? <PodErrorNotice failed="createSet" message={failure} /> : null}
-        <div className="mc-dialog-actions">
+        <div className={dialogParts.actions}>
           <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
             {t("common.cancel")}
           </Button>
@@ -292,6 +292,6 @@ export function CapsuleSetComposeDialog({
           </Button>
         </div>
       </form>
-    </KnowledgePodDialog>
+    </Dialog>
   );
 }

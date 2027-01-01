@@ -86,6 +86,7 @@ export function handleConfig(_ctx: RouteContext, deps: UiHandlerDeps): RouteResu
               ...(missing === undefined ? {} : { modelsMissingCredentials: missing }),
               ...(hasRefusedModelFile() ? { modelMemoryRefused: true } : {}),
             },
+      ...(deps.gatewayConfig?.unreadable?.() === true ? { configUnreadable: true } : {}),
       configPresent: currentGatewayConfigPresent(deps),
       effectiveGroundingLimits: currentGroundingLimits(deps),
     },

@@ -744,6 +744,61 @@ describe("canonical Knowledge citation editor", () => {
     resetClientDiagnosticWriter();
   });
 
+  it("shows a verified document passage without opening a binary in the text editor", async () => {
+    const { editorOpenAvailable: _unused, ...status } = editorCitationStatus();
+    const { selected, grounded } = editorFixture([{ ...status, documentOpenAvailable: true }]);
+    const preview = {
+      passage: "Synthetic row",
+      name: "Example.xlsx",
+      extension: "xlsx" as const,
+      sheet: "Forecast",
+      row: 150,
+      originalAvailable: true,
+    };
+    vi.mocked(openKnowledgeCitationEditorTarget).mockResolvedValue({
+      outcome: "authorized",
+      preview,
+    });
+    const view = renderHook(() =>
+      usePdfCitationPreviewController({
+        answer: grounded,
+        chatId: "chat-source",
+        windows: undefined,
+      }),
+    );
+    await waitFor(() => expect(view.result.current?.editor?.documentFor?.(selected)).toBe(true));
+    expect(openKnowledgeCitationEditorTarget).not.toHaveBeenCalled();
+    await act(async () => {
+      await view.result.current?.editor?.openCitation(selected);
+    });
+    expect(view.result.current?.editor?.stateFor(selected)).toEqual({ preview });
+    act(() => view.result.current?.editor?.closePreview?.(selected));
+    expect(view.result.current?.editor?.stateFor(selected)).toBe("idle");
+  });
+
+  it("reports a changed source without navigating to a stale range", async () => {
+    const { selected, grounded } = editorFixture();
+    vi.mocked(openKnowledgeCitationEditorTarget).mockResolvedValue({
+      outcome: "rejected",
+      reason: "source-modified",
+    });
+    const openEditorFile = vi.fn();
+    const view = renderHook(() =>
+      usePdfCitationPreviewController({
+        answer: grounded,
+        chatId: "chat-source",
+        windows: undefined,
+        openEditorFile,
+      }),
+    );
+    await waitFor(() => expect(view.result.current?.editor?.stateFor(selected)).toBe("idle"));
+    await act(async () => {
+      await view.result.current?.editor?.openCitation(selected);
+    });
+    expect(view.result.current?.editor?.stateFor(selected)).toBe("changed");
+    expect(openEditorFile).not.toHaveBeenCalled();
+  });
+
   it("deduplicates explicit text clicks and logs only the authorized canonical open", async () => {
     const { selected, grounded } = editorFixture();
     const pending = deferredEditorTarget();
@@ -775,13 +830,20 @@ describe("canonical Knowledge citation editor", () => {
     await act(async () => {
       pending.resolve({
         outcome: "authorized",
-        target: { root: "/synthetic/source", path: "Companion - Übersicht.txt" },
+        target: {
+          root: "/synthetic/source",
+          path: "Companion - Übersicht.txt",
+          lineStart: 150,
+          lineEnd: 152,
+        },
       });
       await Promise.all([first, second]);
     });
     expect(openEditorFile).toHaveBeenCalledExactlyOnceWith({
       root: "/synthetic/source",
       path: "Companion - Übersicht.txt",
+      lineStart: 150,
+      lineEnd: 152,
     });
     expect(view.result.current?.editor?.stateFor(selected)).toBe("opened");
     expect(reports.flatMap(({ meta }) => meta?.citationActivation ?? [])).toEqual([

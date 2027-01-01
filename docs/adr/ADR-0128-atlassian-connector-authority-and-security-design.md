@@ -3381,3 +3381,17 @@ and distribution accordingly.
 ## Date
 
 2026-07-11
+
+
+### Lost acknowledgement of an issue state assignment
+
+The journal records the uncertain dispatch. A person can ask in a later turn of the same Chat
+to set that issue to the same open or closed state on the same connection. Read the identified
+issue from the authorised repository. If the requested state is visible, report that observation.
+Otherwise show the action card even under full access. A fresh approval, matching native issue
+identity and contrary state on a second read, and a durable reservation against that specific
+earlier attempt are all required. Preserve the earlier outcome in history. A declined card,
+local refusal or crash before dispatch keeps the uncertainty barrier in force. GitHub has no
+compare-and-set for this operation. A change after the last read can still race GitHub's PATCH.
+Creations, comments, pull requests and multi-field changes keep their existing reconciliation
+rules.

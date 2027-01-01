@@ -12,7 +12,11 @@ import {
   resolveCostClass,
   type EnvSource,
 } from "@oscharko-dev/keiko-model-gateway";
-import { generateUnitTests, investigateBug } from "@oscharko-dev/keiko-workflows";
+import {
+  generateUnitTests,
+  investigateBug,
+  type UnitTestWorkflowDeps,
+} from "@oscharko-dev/keiko-workflows";
 import {
   createNodeEvidenceStore,
   persistWorkflowEvidence,
@@ -26,7 +30,6 @@ import {
   type ModelPort,
   type TaskType,
 } from "@oscharko-dev/keiko-harness";
-import type { SpawnFn } from "@oscharko-dev/keiko-tools";
 import {
   createEvaluationModelProvider,
   type EvaluationConfigLoader,
@@ -123,12 +126,46 @@ function resolveModelPort(
   });
 }
 
+// Even with a live model the fixture scripts the child process. The verifier still admits
+// each planned command, binds approved scripts and scores the exit code. The simulated
+// backend and its process port travel together. No engine is probed or started.
+function scriptedVerification(
+  fixture: EvaluationFixture,
+):
+  | Pick<
+      UnitTestWorkflowDeps,
+      "spawn" | "processEnv" | "verificationStepScope" | "verificationNetworkEnforcement"
+    >
+  | undefined {
+  if (fixture.apply !== true) return undefined;
+  return {
+    spawn: fakeSpawn(fixture.applyVerificationExitCode ?? 0, "ok"),
+    processEnv: { PATH: "" },
+    verificationNetworkEnforcement: "enforce-or-fail-closed",
+    verificationStepScope: (_workspace, run) =>
+      run({
+        enforcedNetworkAvailable: true,
+        resolveExecutable: (command): string => {
+          if (command !== "podman") throw new Error("unexpected fixture supervisor");
+          return "/fixture-tools/podman";
+        },
+        sandboxAvailability: {
+          bubblewrap: false,
+          unshare: false,
+          seatbelt: false,
+          docker: false,
+          podman: true,
+        },
+      }),
+  };
+}
+
 interface RunDeps {
   readonly onContainerEnginePassedOver: EvalRunnerDeps["onContainerEnginePassedOver"];
   readonly model: ModelPort;
   readonly writer: RecordingWriter;
   readonly sink: RecordingSink;
-  readonly spawn: SpawnFn | undefined;
+  readonly verification: ReturnType<typeof scriptedVerification> | undefined;
   readonly now: () => number;
   readonly idSource: () => string;
 }
@@ -151,13 +188,9 @@ async function runWorkflow(
     sink: deps.sink,
     now: deps.now,
     idSource: deps.idSource,
-    // The verify stage's egress enforcement is explicit-only (KEIKO-0096): it no longer infers a
-    // test/fake spawn from injection alone, because a real governed run injects its spawn the same
-    // way. `fakeSpawn` here is a hardcoded, deterministic, offline-only stub (never real network),
-    // so this hermetic evaluation harness requests the degrade mode by name.
-    ...(deps.spawn === undefined
-      ? {}
-      : { spawn: deps.spawn, verificationNetworkEnforcement: "enforce-or-degrade" as const }),
+    // The fixture owns both ends of this simulated process. Host probing would
+    // attach a real platform supervisor to a scripted child with no OS process or pipes.
+    ...deps.verification,
   };
   if (fixture.workflowKind === "unit-tests") {
     const report = await generateUnitTests(
@@ -302,14 +335,12 @@ async function runFixture(
   const runId = idSource();
   try {
     const startedAt = now();
-    const spawn =
-      fixture.apply === true ? fakeSpawn(fixture.applyVerificationExitCode ?? 0, "ok") : undefined;
     const report = await runWorkflow(fixture, workspace.root, modelId, {
       onContainerEnginePassedOver: deps.onContainerEnginePassedOver,
       model: resolveModelPort(fixture, options, deps, modelId),
       writer,
       sink,
-      spawn,
+      verification: scriptedVerification(fixture),
       now,
       idSource,
     });

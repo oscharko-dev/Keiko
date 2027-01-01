@@ -2780,7 +2780,14 @@ export function GitClientWindow({
 
   // The effect reads the text, not the failure: a refusal sets a new failure and must not rerun it.
   const decidingError = undecidedFailureMessage(reposFailure);
+  // The failure as the latest commit shows it. A read that starts before the effect below has run
+  // queues a newer one, which a decision made on the older render must leave alone.
+  const shownFailureRef = useRef(reposFailure);
+  useLayoutEffect((): void => {
+    shownFailureRef.current = reposFailure;
+  }, [reposFailure]);
   useEffect((): void => {
+    const shownFailure = shownFailureRef.current;
     const decision = decideRepositorySelection({
       lockedToActiveRoot,
       configuredPath,
@@ -2791,7 +2798,9 @@ export function GitClientWindow({
       reposError: decidingError,
       repositories,
     });
-    setReposFailure((current) => failureAfterDecision(current, decision, reposLoading));
+    setReposFailure((current) =>
+      current === shownFailure ? failureAfterDecision(current, decision, reposLoading) : current,
+    );
     switch (decision.kind) {
       case "wait":
         return;

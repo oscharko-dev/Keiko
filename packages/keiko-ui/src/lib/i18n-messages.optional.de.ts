@@ -997,7 +997,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filePreview.error.unreadable": "Diese Datei kann nicht gelesen werden.",
   "filePreview.binary.tooLarge": "Vorschau deaktiviert, da diese Datei {maxBytes} überschreitet.",
   "filePreview.binary.unsupported":
-    "Für diesen Dateityp ist keine sichere Text- oder Bildvorschau verfügbar.",
+    "Keiko kann diese Datei weder als UTF-8-Text öffnen noch als Bild anzeigen. Wenn sie Text enthält, speichere eine Kopie als UTF-8 und öffne die Kopie.",
   "filePreview.metadata.type": "Typ",
   "filePreview.metadata.size": "Größe",
   "filePreview.metadata.modified": "Geändert",
@@ -1371,6 +1371,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.fact.projectAssignee": "Standardbearbeiter",
   "chat.jira.fact.issueType": "Vorgangstyp",
   "chat.jira.fact.transition": "Statusübergang",
+  "chat.jira.fact.choiceUnnamed": "Name nicht lesbar",
   "chat.jira.fact.idUnnamed": "{id} (Jira nennt keinen Namen dazu)",
   "chat.jira.fact.fieldUnnamed": "Feld {id} (Jira nennt keinen Namen dazu)",
   "chat.jira.fact.transitionUnread":
@@ -2556,6 +2557,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.review.details": "Bewertungsergebnis ansehen",
   "chat.mcp.details": "MCP-Ergebnis anzeigen",
   "chat.jira.details": "Jira-Ergebnis ansehen",
+  "chat.tool.mcpInput": "Werkzeugeingabe",
+  "chat.tool.mcpOutput": "Werkzeugausgabe",
   "chat.tool.readableResultUnavailable": "Für dieses Ergebnis ist keine lesbare Ansicht verfügbar.",
   "chat.tool.readableResultHelp":
     "Bitte um eine unterstützte Ergebnisansicht. Wiederhole eine Aktion nicht nur wegen der fehlenden Darstellung; prüfe zuerst ihren bisherigen Ausgang.",
@@ -3308,6 +3311,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko konnte die Änderung nicht verifizieren. Prüfe vor einem neuen Versuch den aktuellen Stand auf GitHub.",
   "githubChange.targetChanged":
     "Der Pull Request hat sich nach der Vorschau geändert. Keiko hat den Merge nicht gesendet. Prüfe die aktuellen Revisionen und fordere ihn erneut an.",
+  "githubChange.issueStatePresent":
+    "GitHub zeigt bereits den gewünschten Zustand des Issues. Keiko hat keine weitere Änderung gesendet.",
   "githubChange.unknown":
     "Das Ergebnis ist ungewiss. Prüfe das Ziel auf GitHub vor einem erneuten Versuch.",
   "githubChange.runInProgress":
@@ -3511,6 +3516,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.rateLimitReset": "Das Limit wird am {time} zurückgesetzt.",
   "githubResults.rateLimitRetry": "Versuche es in {seconds} Sekunden erneut.",
   "githubResults.rateLimitRetryOne": "Versuche es in 1 Sekunde erneut.",
+  "githubResults.unreachable":
+    "Keiko konnte GitHub nicht erreichen. Prüfe deine Verbindung und versuche erneut, die Daten zu lesen.",
   "githubResults.refused": "Dieser GitHub-Lesezugriff konnte nicht abgeschlossen werden.",
   "githubResults.morePages": "Nur diese Seite wird angezeigt. Weitere Ergebnisse sind verfügbar.",
   "githubResults.morePagesAsk":
@@ -3876,6 +3883,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der gespeicherte Entwurf konnte nicht geladen werden. Deine Änderungen sind noch nicht gespeichert. Lass dieses Fenster geöffnet und versuche es erneut.",
   "chat.draft.failed":
     "Dieser Entwurf konnte nicht gespeichert werden. Lass dieses Fenster geöffnet und versuche es erneut.",
+  "chat.draft.readOnly":
+    "Keiko kann nicht in den Keiko-Datenordner schreiben. Lass dieses Fenster offen. Erlaube deinem Konto, dort zu schreiben, und versuche es erneut.",
   "chat.draft.diskFull":
     "Die Festplatte dieses Computers ist voll. Lass dieses Fenster geöffnet, gib Speicherplatz frei und versuche es erneut.",
   "chat.draft.awaitsBrowser": "Dein Entwurf bleibt in diesem Fenster.",
@@ -5377,12 +5386,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.copy.titleSetup": "Keiko mit deinen internen LLMs verbinden",
   "gatewaySetup.ui.copy.descriptionUpdate":
     "Lass gespeicherte Gateway-Felder leer, um den aktuellen Wert zu behalten. Keiko gibt vorhandene Geheimnisse nie an den Browser zurück.",
+  "gatewaySetup.ui.copy.connectionUnreadable":
+    "Keiko konnte die gespeicherten Verbindungseinstellungen nicht lesen. Stelle die Konfigurationsdatei wieder her oder repariere sie und starte Keiko neu, bevor du eine neue Verbindung speicherst.",
   "gatewaySetup.ui.copy.descriptionSetup":
     "Keiko benötigt die interne Gateway-URL und das API-Token, bevor Chat und Agent-Workflows laufen können. Das Token wird einmal geprüft und nur auf diesem Rechner gespeichert.",
   "gatewaySetup.ui.copy.requirementsUpdate":
     "Gib mindestens ein Feld zum Aktualisieren ein. Leere gespeicherte Gateway-Felder behalten ihren aktuellen Wert.",
-  "gatewaySetup.ui.copy.requirementsSetup":
-    "Basis-URL und API-Token sind erforderlich. Das Figma-Zugriffstoken ist optional.",
+  "gatewaySetup.ui.copy.requirementsSetup": "Basis-URL und API-Token sind erforderlich.",
   "gatewaySetup.ui.success.figmaOnly": "Figma-Zugriffstoken geprüft.",
   "gatewaySetup.ui.success.gatewayAndFigma":
     "Modell-Gateway-Einstellungen aktualisiert und Figma-Zugriffstoken geprüft.",
@@ -6939,6 +6949,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationships.health.hide": "Health ausblenden",
   "relationships.health.show": "Graph Health",
   "relationships.create.aria": "Neue Relationship erstellen",
+  "relationships.list.empty":
+    "Keine aktiven Beziehungen. Wähle „+ Neue Beziehung“ oder verbinde eine Quelle.",
+  "relationships.list.noMatches": "Keine Beziehungen entsprechen dem aktuellen Filter.",
   "relationships.create.button": "+ Neue Beziehung",
   "relationships.health.panelTitle": "Graph Health",
   "relationships.health.refresh": "Aktualisieren",
@@ -7827,6 +7840,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.branchName": "Branch-Name",
   "gitClientWindow.ui.baseBranch": "Basis-Branch",
   "gitClientWindow.ui.current": "aktuell",
+  "gitClientWindow.ui.checkBranchName":
+    "Prüfe den Ausgangspunkt und gib einen gültigen Branchnamen ohne Leerzeichen oder zwei aufeinanderfolgende Punkte ein.",
+  "gitClientWindow.ui.branchExists":
+    "Ein Branch mit diesem Namen existiert bereits. Wähle einen anderen Namen.",
   "gitClientWindow.ui.branchHint":
     "Der Branch beginnt beim ausgewählten Basis-Branch. Commit-Hashes bleiben intern.",
   "gitClientWindow.ui.currentCommit": "Aktueller Commit {commit}",
@@ -8284,6 +8301,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
   "modelSpeed.gauge.last": "Zuletzt gemessen: {rate}",
+  "modelSpeed.gauge.measuring": "Modellgeschwindigkeit. Die Geschwindigkeit wird gemessen.",
   "modelSpeed.gauge.noneShort": "Noch keine Messung",
   "modelSpeed.gauge.unratedShort": "Zu wenige Messwerte",
   "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",

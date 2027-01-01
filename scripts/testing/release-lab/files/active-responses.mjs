@@ -183,7 +183,7 @@ export async function verifyRegenerationAdmission(options) {
     held.release();
     page.off("request", count);
   }
-  await expect(control.bound.locator(".scope-pill")).toContainText("Folder:");
+  await expect(control.bound.locator("[data-source-trigger]")).toContainText("Folder:");
   await expect(regeneration(control)).toHaveCount(0);
 }
 
@@ -409,7 +409,7 @@ export async function restoreFromPeer({ page, peer, stateDir, control, theme }, 
   await expect(peer.locator("html")).toHaveAttribute("data-theme", theme);
   await expect(replayFolder(peer, control)).toHaveValue(control.root);
   const peerChat = peer.locator('[data-window-id="bound' + control.suffix + '"]');
-  await expect(peerChat.locator(".scope-pill")).toContainText("Folder:");
+  await expect(peerChat.locator("[data-source-trigger]")).toContainText("Folder:");
   await expect(peerChat.locator('[data-role="assistant"] .chat-msg-content').last()).toContainText(
     replyMarker,
   );
@@ -1544,7 +1544,7 @@ async function acceptReplayedFileScope({ page, stateDir, control }, stable, leaf
       );
     })
     .toBe(true);
-  await expect(control.bound.locator(".scope-pill")).toContainText("File: " + leaf);
+  await expect(control.bound.locator("[data-source-trigger]")).toContainText("File: " + leaf);
   await expect(control.composer).toHaveText(replayedFileDraft);
   await expect(control.send).toBeEnabled();
   return { chat, fingerprint };
@@ -2050,7 +2050,7 @@ export async function rejectSettledFilesCreationAdmission(scenario, pending) {
   const { request, correlation, connectedScopes } = await writeSettledFilesCreationScope(scenario);
   const edges = page.locator(`svg.conn-svg ${filesCreationEdgeSelector}`);
   await expect.poll(() => edges.evaluateAll(matchesFilesCreationEdge, expectedEdgeId)).toBe(true);
-  await expect(bound.locator(".scope-pill")).toContainText("Folder:");
+  await expect(bound.locator("[data-source-trigger]")).toContainText("Folder:");
   await expect(filesCreationNotice(page)).toHaveCount(0);
   await expect
     .poll(() =>

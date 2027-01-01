@@ -310,6 +310,7 @@ it("records the update.registry.checked Activity Log proof with its closed failu
     sink,
     {
       status: "unavailable",
+      registryHost: "internal.example.test:8443",
       failure: "size-exceeded",
       warning: "The update registry could not be reached.",
     },
@@ -325,6 +326,7 @@ it("records the update.registry.checked Activity Log proof with its closed failu
     errorKind: "validation-failed",
     correlationId: "registry-check-proof-0001",
   });
+  expect(formatActivityLogProofLine(event)).not.toContain("internal.example.test");
   const persisted = expectActivityLogProof(
     "update.registry.checked.failure",
     formatActivityLogProofLine(event),

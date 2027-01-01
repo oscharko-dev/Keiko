@@ -13,6 +13,7 @@ import {
   EditorModelRegistry,
   UNPROTECTED_EDITOR_MODEL,
   attachRetainedEditorModel,
+  preserveLineBreaks,
   configureEditorModelRegistry,
   disposeAllUnattachedEditorModels,
   disposeEditorModelRegistryRoot,
@@ -28,6 +29,19 @@ import {
 } from "./editor-model-registry.js";
 
 const here = dirname(fileURLToPath(import.meta.url));
+
+describe("line separators outside Monaco's normalized model", () => {
+  it("keeps unchanged boundaries through multiple insertions and deletions", () => {
+    const previous = "a\r\nb\nc\r\nd\n";
+    expect(
+      preserveLineBreaks(previous, "a\nbc\nx\nd\n", [
+        { range: { startLineNumber: 3, endLineNumber: 3 }, text: "\nx" },
+        { range: { startLineNumber: 2, endLineNumber: 3 }, text: "" },
+      ]),
+    ).toBe("a\r\nbc\nx\r\nd\n");
+    expect(preserveLineBreaks("a\nb\n", "a\n", [])).toBe("a\n");
+  });
+});
 
 describe("RegistryEntry source (KEIKO-0929)", () => {
   it("never re-introduces the dead disposalReason field or the write-only EditorModelDisposalReason parameter chain that fed it (write-only: zero reads, unread even by diagnostics())", () => {

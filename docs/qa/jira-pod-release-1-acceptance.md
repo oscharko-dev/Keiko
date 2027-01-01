@@ -170,7 +170,7 @@ so step W21 is macOS only; run commands in PowerShell, one per line.
 
 - **Do:** open **Local Knowledge**, section **Jira Live Pods**, select **Create Jira Pod**. Enter a
   **Label**, the **Base URL** (HTTPS, with any context path) and the **API token**, then select
-  **Create Jira Pod** once. Then ask in a Chat which Jira account you are connected as (Keiko answers
+  **Connect** once. Then ask in a Chat which Jira account you are connected as (Keiko answers
   through "Read the current Jira account"). Jira Pods are created only here, under **Local
   Knowledge**, section **Jira Live Pods**; **Manage** in the Chat's **Connectors** menu leads to the
   same place by design. Without a configured model the workspace stays behind **Model gateway

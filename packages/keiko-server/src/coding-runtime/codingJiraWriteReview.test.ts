@@ -57,3 +57,29 @@ describe("the names a run's Jira reads gave its ids", () => {
     expect(review.names.issueTypes.at(-1)).toEqual(["199", "T199"]);
   });
 });
+
+it("keeps overlapping dry runs with identical arguments separate", () => {
+  const names = createCodingJiraRunNames();
+  const request = {};
+  const rival = {};
+  const capture = names.startReview(request);
+  names.startReview(rival);
+  capture(
+    [
+      {
+        id: "priority",
+        name: "Priority",
+        kind: "option",
+        required: false,
+        hasDefaultValue: false,
+        richText: false,
+        operations: ["set"],
+        allowedValues: [{ id: "1", label: "High" }],
+      },
+    ],
+    { priority: { id: "1" } },
+  );
+  const call = { tool: "jira.create", arguments: { fields: { priority: { id: "1" } } } };
+  expect(names.review({ ...call, request }).names.choices).toEqual([["priority", "1", "High"]]);
+  expect(names.review({ ...call, request: rival }).names.choices).toEqual([]);
+});

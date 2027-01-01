@@ -34,7 +34,7 @@ import {
 import { unloggedGatewayFetch } from "./__fixtures__/unloggedGatewayFetch.js";
 import { SendHeldError } from "./gateway-physical-send.js";
 import { requestOpenAIEmbedding } from "./openai-embedding-adapter.js";
-import type { ModelGatewayLogEvent } from "./observability.js";
+import type { ModelGatewayLogEvent, ModelGatewayLogSink } from "./observability.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -600,6 +600,134 @@ describe("gatewayFetch", () => {
       await close(origin);
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+
+  // A proxy closes an idle tunnel whenever it likes. `mode` decides when: as soon as the first
+  // answer is through, or only when the next request arrives on the reused tunnel.
+  async function withClosingProxy(
+    mode: "while-idle" | "on-next-request",
+    run: (
+      request: (method: "GET" | "POST", singleAttempt?: boolean) => Promise<number>,
+    ) => Promise<void>,
+    log?: ModelGatewayLogSink,
+  ): Promise<{ readonly tunnels: number; readonly requests: number }> {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-connect-closing-"));
+    const caBundlePath = join(dir, "ca.pem");
+    writeFileSync(caBundlePath, TEST_TLS_CERT, "utf8");
+    let tunnels = 0;
+    let requests = 0;
+    const closers: (() => void)[] = [];
+    const origin = createHttpsServer({ key: TEST_TLS_KEY, cert: TEST_TLS_CERT }, (_req, res) => {
+      requests += 1;
+      res.end("ok");
+    });
+    const originPort = await listen(origin);
+    const proxy = createHttpServer();
+    proxy.on("connect", (_req, client, head) => {
+      tunnels += 1;
+      const first = tunnels === 1;
+      let answered = false;
+      const upstream = netConnect(originPort, "127.0.0.1", () => {
+        client.write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        if (head.length > 0) upstream.write(head);
+        pipeBounded(upstream, client);
+        client.on("data", (chunk: Buffer) => {
+          if (first && answered && mode === "on-next-request") client.destroy();
+          else upstream.write(chunk);
+        });
+      });
+      closers.push(() => {
+        answered = true;
+        if (mode === "while-idle") client.end();
+      });
+      client.once("close", () => upstream.destroy());
+      client.on("error", () => upstream.destroy());
+      upstream.on("error", () => client.destroy());
+    });
+    const proxyPort = await listen(proxy);
+    const egress = { httpsProxy: `http://127.0.0.1:${String(proxyPort)}`, caBundlePath };
+    try {
+      await run(async (method, singleAttempt = false) => {
+        const url = `https://127.0.0.1:${String(originPort)}/read`;
+        const response = await unloggedGatewayFetch(url, {
+          egress,
+          method,
+          singleAttempt,
+          ...(log === undefined ? {} : { log }),
+        });
+        await response.text();
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        closers.shift()?.();
+        return response.status;
+      });
+      return { tunnels, requests };
+    } finally {
+      _resetWarnedCaBundlePaths();
+      // The origin goes first: its close ends the pooled tunnel the proxy would wait for.
+      await close(origin);
+      await close(proxy);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  }
+
+  // The close has to cross loopback before the next request picks a tunnel.
+  const closeArrives = (): Promise<void> =>
+    new Promise<void>((resolve) => {
+      setImmediate(() => setImmediate(() => setImmediate(resolve)));
+    });
+
+  it("drops a pooled tunnel the proxy closed while it was idle, also for a write", async () => {
+    const seen = await withClosingProxy("while-idle", async (request) => {
+      await request("GET");
+      await closeArrives();
+      await expect(request("POST")).resolves.toBe(200);
+    });
+    expect(seen).toEqual({ tunnels: 2, requests: 2 });
+  });
+
+  it("sends a read once more when the reused tunnel closes under it, and says so", async () => {
+    const events: ModelGatewayLogEvent[] = [];
+    const seen = await withClosingProxy(
+      "on-next-request",
+      async (request) => {
+        await request("GET");
+        await expect(request("GET")).resolves.toBe(200);
+      },
+      { write: (event): void => void events.push(event) },
+    );
+    expect(seen).toEqual({ tunnels: 2, requests: 2 });
+    const resent = events.filter((event) => event.op === "http.gateway.proxy-tunnel.resent");
+    expect(resent).toHaveLength(1);
+    const [line] = resent;
+    if (line === undefined) return;
+    expect(
+      expectActivityLogProof(
+        "http.gateway.proxy-tunnel.resent.emitted-line",
+        formatActivityLogProofLine(line),
+      ),
+    ).toMatchObject({ level: "warn", endpointClass: "loopback" });
+  });
+
+  it("gives a single-attempt request its own tunnel, never a pooled one it might resend", async () => {
+    const events: ModelGatewayLogEvent[] = [];
+    const seen = await withClosingProxy(
+      "on-next-request",
+      async (request) => {
+        await request("GET");
+        await expect(request("GET", true)).resolves.toBe(200);
+      },
+      { write: (event): void => void events.push(event) },
+    );
+    expect(seen).toEqual({ tunnels: 2, requests: 2 });
+    expect(events.map((event) => event.op)).not.toContain("http.gateway.proxy-tunnel.resent");
+  });
+
+  it("never sends a write twice when the reused tunnel closes under it", async () => {
+    const seen = await withClosingProxy("on-next-request", async (request) => {
+      await request("GET");
+      await expect(request("POST")).rejects.toThrow();
+    });
+    expect(seen).toEqual({ tunnels: 1, requests: 1 });
   });
 
   it("blocks credential headers from crossing a plaintext HTTP proxy boundary", async () => {

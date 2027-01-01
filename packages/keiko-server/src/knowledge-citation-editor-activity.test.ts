@@ -21,7 +21,21 @@ it("persists only the closed citation Editor disposition, never the authorized p
     outcome: "rejected",
     reason: "source-modified",
   });
-  expect(sink.events).toHaveLength(2);
+  logKnowledgeCitationEditorTarget("corr-citation-editor", {
+    outcome: "authorized",
+    preview: {
+      name: "synthetic-private-report.docx",
+      passage: "synthetic-private-passage",
+      extension: "docx",
+      originalAvailable: true,
+    },
+  });
+  logKnowledgeCitationEditorTarget("corr-citation-editor", {
+    outcome: "authorized",
+    original: "synthetic-private-original",
+  });
+  expect(sink.events).toHaveLength(4);
+  expect(sink.events.slice(2).map((event) => event.extra?.action)).toEqual(["passage", "original"]);
   for (const event of sink.events) {
     const line = formatActivityLogProofLine(event);
     const record = expectActivityLogProof("knowledge.citation.editor-target.line", line);

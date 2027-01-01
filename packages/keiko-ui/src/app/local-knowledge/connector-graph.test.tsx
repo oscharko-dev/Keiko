@@ -2,6 +2,7 @@
 // Uses vitest + React Testing Library (jsdom) matching the existing test pattern.
 // jest-axe WCAG check at the end per GroundedAnswer.a11y.test.tsx pattern.
 
+import detailStyles from "./capsule-detail.module.css";
 import {
   act,
   createEvent,
@@ -887,6 +888,73 @@ describe("ConnectorGraph — with capsules", () => {
     },
   );
 
+  it("keeps a batched run quiet until its stored pause summary arrives", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const run = {
+      startedAt: 1_000,
+      totalDocuments: 192,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+      resumableDocuments: 0,
+    };
+    const reading = (processedDocuments: number, searchModelWaitMs = 0): CapsulesResponse => ({
+      capsules: [
+        makeCapsule({
+          lifecycleState: "indexing",
+          latestRun: { ...run, status: "running", processedDocuments, searchModelWaitMs },
+        }),
+      ],
+    });
+    let snapshot = reading(0);
+    const view = render(<ConnectorGraph fetchCapsulesImpl={async () => snapshot} />);
+    const poll = async (next: CapsulesResponse): Promise<void> => {
+      snapshot = next;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+    };
+    try {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const live = "1 Knowledge Pod, 1 is being processed";
+      expect(podSummary()).toBe(live);
+      await poll(reading(64));
+      expect(screen.getByText("Document 65 of 192")).toBeVisible();
+      await poll(reading(64, 9_999));
+      expect(screen.queryByText(/keeps waiting/u)).toBeNull();
+      expect(podSummary()).toBe(live);
+      await poll(reading(64, 12_000));
+      expect(screen.getByText(/Keiko keeps waiting \(12 s\)/u)).toBeVisible();
+      expect(podSummary()).toBe(live);
+      await poll(reading(128));
+      expect(screen.getByText("Document 129 of 192")).toBeVisible();
+      expect(screen.queryByText(/keeps waiting/u)).toBeNull();
+      expect(podSummary()).toBe(live);
+      await poll({
+        capsules: [
+          makeCapsule({
+            lifecycleState: "error",
+            latestRun: {
+              ...run,
+              status: "cancelled",
+              finishedAt: 21_000,
+              processedDocuments: 128,
+            },
+          }),
+        ],
+      });
+      expect(screen.getByText("128 of 192 done")).toBeVisible();
+      expect(podSummary()).toBe("1 Knowledge Pod");
+    } finally {
+      view.unmount();
+      await vi.advanceTimersToNextTimerAsync();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps indexing polls behind a pending interactive overview refresh", async () => {
     vi.useFakeTimers();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
@@ -951,6 +1019,26 @@ describe("ConnectorGraph — with capsules", () => {
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Back to all Knowledge Pods" })).toBeNull();
     expect(fetchCapsules).toHaveBeenCalledTimes(2);
+  });
+
+  it("warns about a changed search model in the Pod button name and metadata", async () => {
+    const capsule = makeCapsule({
+      knowledgePod: {
+        readiness: "degraded",
+        reindexRecommended: true,
+        queryEmbeddingAllowed: false,
+        guidance: { code: "embedding-mismatch", scope: "pod", tone: "warning" },
+      },
+    });
+    render(<ConnectorGraph fetchCapsulesImpl={fetchWith([capsule])} />);
+    const button = await screen.findByRole("button", {
+      name: /Open Knowledge Pod My Capsule.*search model changed/iu,
+    });
+    expect(screen.getByRole("button", { name: "More for My Capsule" })).toBeVisible();
+    const warning = within(button).getByText("search model changed");
+    expect(warning).toBeVisible();
+    expect(warning).toHaveClass(detailStyles.cmpPodModelChanged ?? "");
+    expect(button).toHaveAccessibleName(expect.stringContaining("search model changed"));
   });
 
   it.each([
@@ -2758,7 +2846,9 @@ describe("ConnectorGraph — drag handle keyboard semantics (GEN-UI-KEYBOARD-004
     await user.tab();
     expect(screen.getByRole("button", { name: "Delete Set Handle" })).toHaveFocus();
     await user.tab();
-    expect(screen.getByRole("button", { name: "More for Set Handle" })).toHaveFocus();
+    const menu = screen.getByRole("button", { name: "More for Set Handle" });
+    expect(menu).toHaveFocus();
+    expect(menu).toHaveAttribute("data-variant", "ghost");
   });
 });
 

@@ -31,17 +31,11 @@ export function handlePatchProposal(ctx: RunContext): StateStep {
   return { to: "verification", reason: "patch assembled and proposed (not applied)" };
 }
 
-// Wave-1 verification is a structural check: a proposed patch must be non-empty. Real test/
-// command verification arrives with the tool execution layer (issue #6).
+// Presence controls the retry loop. A dry-run proposal has never executed a check, so
+// leave verification evidence absent and let the existing patch event describe the proposal.
 export function handleVerification(ctx: RunContext): StateStep {
-  const passed = (ctx.patchDiff ?? "").trim().length > 0;
-  ctx.emitter.emit({
-    type: "verification:result",
-    passed,
-    detail: passed ? "non-empty patch produced" : "empty patch",
-  });
-  if (passed) {
-    return { to: "reporting", reason: "verification passed" };
+  if ((ctx.patchDiff ?? "").trim().length > 0) {
+    return { to: "reporting", reason: "proposal received; verification not run" };
   }
   ctx.counters.failureAttempts += 1;
   if (ctx.counters.failureAttempts >= ctx.limits.maxFailureAttempts) {

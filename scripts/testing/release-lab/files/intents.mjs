@@ -111,7 +111,7 @@ async function observeUpdates(page, controls) {
 
 async function begin(control, holds) {
   const { files, bound, composer, chat, suffix } = control;
-  await expect(bound.locator(".scope-pill")).toContainText("Folder:");
+  await expect(bound.locator("[data-source-trigger]")).toContainText("Folder:");
   await composer.fill(draft + suffix);
   await files.locator(child).click();
   await expect.poll(() => holds.get(chat.id).attempts.length).toBeGreaterThan(0);

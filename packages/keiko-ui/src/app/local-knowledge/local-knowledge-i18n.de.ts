@@ -1,6 +1,21 @@
 import type { LocalKnowledgeMessageCatalog } from "./local-knowledge-i18n.en";
 
 export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
+  "localKnowledge.sources.failed": "Status unbekannt",
+  "localKnowledge.sources.count.one": "1 Quelle",
+  "localKnowledge.sources.count": "{count} Quellen",
+  "localKnowledge.sources.unavailable": "{count} nicht bereit",
+  "localKnowledge.sources.checking": "Prüfung läuft",
+  "localKnowledge.sources.connected": "Verbunden",
+  "localKnowledge.sources.preview": "Fundstelle anzeigen",
+  "localKnowledge.sources.changed":
+    "Die Datei hat sich seit dieser Antwort geändert. Keiko kann die Stelle nicht markieren.",
+  "localKnowledge.sources.page": "Seite {page}",
+  "localKnowledge.sources.row": "Zeile {row}",
+  "localKnowledge.sources.close": "Schließen",
+  "localKnowledge.sources.original": "Original herunterladen",
+  "localKnowledge.sources.large": "Das Original überschreitet die Downloadgrenze von 16 MiB.",
+  "localKnowledge.sources.unknown": "Genaue Position unbekannt.",
   "common.cancel": "Abbrechen",
   "common.retry": "Erneut versuchen",
   "common.dismissError": "Fehler ausblenden",
@@ -1130,7 +1145,6 @@ export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
     "Wird eingelesen: {embedded} von {total} Abschnitten",
   "localKnowledge.migration.state.reindexing.one": "Wird eingelesen: {embedded} von 1 Abschnitt",
   "localKnowledge.migration.state.ready": "Fertig",
-  "localKnowledge.migration.state.stopped": "Angehalten",
   "localKnowledge.migration.state.failed": "Fehlgeschlagen: {reason}",
   "localKnowledge.migration.state.notProcessed": "Nicht eingelesen: {reason}",
   "localKnowledge.migration.notProcessedSummary":

@@ -58,8 +58,12 @@ function publicationMeasurement(entry, { after, now, night, latest, channel }) {
   const published = Date.parse(entry.updated_at);
   const title =
     "Native npm audit of release run " + String(entry.id) + " attempt " + String(entry.run_attempt);
+  // Only the harness on dev counts: a dispatch from another branch could claim the same name.
   const run = after.find(
-    (candidate) => matches(candidate, "workflow_run") && candidate.display_title === title,
+    (candidate) =>
+      matches(candidate, "workflow_dispatch") &&
+      candidate.head_branch === "dev" &&
+      candidate.display_title === title,
   );
   const waiting = { pending: entry.head_branch };
   if (run) {
@@ -220,7 +224,7 @@ function admissionAfterFailure(base, run, gh) {
   if (!Number.isSafeInteger(run.id) || !Number.isSafeInteger(run.run_attempt))
     throw new Error("invalid release run");
   const api =
-    base + "runs/" + String(run.id) + "/attempts/" + String(run.run_attempt) + "/jobs?per_page=10";
+    base + "runs/" + String(run.id) + "/attempts/" + String(run.run_attempt) + "/jobs?per_page=100";
   return registryStepSucceeded(JSON.parse(gh(["api", api])), run, servedVersion);
 }
 
@@ -263,7 +267,7 @@ export function inspectPublishedControls(
     .filter((entry) => now - Date.parse(entry.updated_at) <= inspected);
   const after = publicRuns(
     gh,
-    workflow + "workflow_run&created=>=" + new Date(now - 48 * hour).toISOString(),
+    workflow + "workflow_dispatch&created=>=" + new Date(now - 48 * hour).toISOString(),
   );
   const { required, pending } = requiredMeasurements({
     nights,
@@ -277,6 +281,32 @@ export function inspectPublishedControls(
     requireHardwareJobs(inventory(gh, path, "jobs", "incomplete Mac hardware job inventory"));
   }
   return pending;
+}
+
+function isReleaseRun(run, repo) {
+  const trusted = {
+    event: "workflow_dispatch",
+    path: ".github/workflows/release.yml",
+    repository: repo,
+  };
+  const seen = { ...run, repository: run.head_repository?.full_name };
+  return (
+    Object.entries(trusted).every(([field, value]) => seen[field] === value) &&
+    releaseTag.test(run.head_branch) &&
+    /^[a-f0-9]{40}$/u.test(run.head_sha ?? "")
+  );
+}
+
+// The release run asks for its own audit while it is still open, so its publisher job, not the
+// run's conclusion, says whether npm received the package.
+export function auditedRelease(repo, gh, { runId, attempt }) {
+  const base = "repos/" + repo + "/actions/";
+  if (![runId, attempt].every((value) => /^\d+$/u.test(value ?? "")))
+    throw new Error("invalid release run number");
+  const run = JSON.parse(gh(["api", base + "runs/" + runId + "/attempts/" + attempt]));
+  if (!isReleaseRun(run, repo)) throw new Error("not a release run of this repository");
+  const admitted = run.conclusion === "success" || admissionAfterFailure(base, run, gh);
+  return { admitted, sha: run.head_sha, tag: run.head_branch };
 }
 
 function report(pending, output) {
@@ -293,8 +323,9 @@ if (isMainModule(import.meta.url)) {
   const query = (args) => execFileSync("/usr/bin/gh", args, { encoding: "utf8" });
   const repo = process.env.GITHUB_REPOSITORY;
   if (process.argv[2] === "--registry") {
-    const run = JSON.parse(readFileSync(process.env.GITHUB_EVENT_PATH, "utf8")).workflow_run;
-    console.log("admitted=" + String(publishedAttempt("repos/" + repo + "/actions/", run, query)));
+    const { AUDIT_RELEASE_RUN: runId, AUDIT_RELEASE_ATTEMPT: attempt } = process.env;
+    const audited = auditedRelease(repo, query, { runId, attempt });
+    for (const [name, value] of Object.entries(audited)) console.log(name + "=" + String(value));
   } else {
     report(inspectPublishedControls(repo, query), process.env.GITHUB_OUTPUT);
   }

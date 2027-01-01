@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -41,7 +41,7 @@ function released(overrides = {}) {
       minimalDetectableEffect: "one case",
       stability: null,
       agreement: null,
-      evidence: "proof.md",
+      evidence: "docs/qa/instruments/msa/proof.md",
     },
     verification: { lastVerified: "2026-12-01", intervalDays: 30 },
     ...overrides,
@@ -56,6 +56,8 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "instrument-register-"));
   writeFileSync(join(root, "lab.mjs"), "");
   writeFileSync(join(root, "proof.md"), "");
+  mkdirSync(join(root, "docs/qa/instruments/msa"), { recursive: true });
+  writeFileSync(join(root, "docs/qa/instruments/msa/proof.md"), "");
 });
 
 afterEach(() => {
@@ -353,4 +355,94 @@ describe("the real register", () => {
   it("lists one row per instrument", () => {
     expect(formatRegister(real).split("\n")).toHaveLength(real.instruments.length + 2);
   });
+});
+
+describe("released measurement studies", () => {
+  it.each([
+    "proof.md",
+    "docs/qa/instruments/msa/../../../../proof.md",
+    "https://example.org/study",
+    "docs/qa/instruments/msa/",
+    "docs/qa/instruments/msa-copy/report.md",
+  ])("requires a study file under the MSA directory: %s", (evidence) => {
+    const entry = released();
+    entry.msa.evidence = evidence;
+    expect(registerProblems(register(entry), root)).toContain(
+      'instrument "probe-lab" needs an MSA study under docs/qa/instruments/msa/',
+    );
+  });
+
+  it("requires a real local study and reports missing files once", () => {
+    const entry = released();
+    entry.msa.evidence = "docs/qa/instruments/msa/missing.md";
+    expect(registerProblems(register(entry), root)).toEqual([
+      expect.stringContaining("missing path"),
+    ]);
+    entry.msa.evidence = "docs/qa/instruments/msa";
+    expect(registerProblems(register(entry), root)).toEqual([expect.stringContaining("MSA study")]);
+    entry.msa.evidence = "docs/qa/instruments/msa/link/proof.md";
+    symlinkSync(root, join(root, "docs/qa/instruments/msa/link"), "junction");
+    expect(registerProblems(register(entry), root)).toEqual([expect.stringContaining("MSA study")]);
+  });
+
+  it("allows provisional study records elsewhere", () => {
+    const entry = released({ status: "provisional", statusReason: "pending", trackingIssue: 1 });
+    entry.msa.evidence = "proof.md";
+    expect(registerProblems(register(entry), root)).toEqual([]);
+  });
+});
+
+describe("instrument prerequisites", () => {
+  it.each([null, 12, ["probe-lab"], { toString: "id" }])(
+    "requires a string id before matching %j",
+    (id) => {
+      expect(registerProblems(register(released({ id })), root)).toEqual([
+        "instrument #1 id must be kebab-case",
+      ]);
+    },
+  );
+
+  it("reports shape errors together and skips all checks that rely on those fields", () => {
+    const entry = released({ repository: [THIS_REPOSITORY], entryPoints: 123 });
+    entry.reference.knownGood = 7;
+    expect(registerProblems(register(entry), root)).toEqual([
+      expect.stringContaining("owner/name"),
+      expect.stringContaining("entry point"),
+      expect.stringContaining("knownGood must be text"),
+    ]);
+    expect(registerProblems(register(released({ entryPoints: [false] })), root)).toEqual([
+      expect.stringContaining("entry point"),
+    ]);
+  });
+
+  it("requires a positive control on a released instrument", () => {
+    const entry = released();
+    entry.reference.knownGood = null;
+    expect(registerProblems(register(entry), root)).toEqual([
+      'instrument "probe-lab" is released without a known-good reference',
+    ]);
+  });
+});
+
+it("recognises parent components without rejecting two-dot filenames", () => {
+  writeFileSync(join(root, "..local"), "entry");
+  expect(registerProblems(register(released({ entryPoints: ["..local"] })), root)).toEqual([]);
+  for (const path of ["..", "../outside", "nested/../../outside", join(root, "lab.mjs")]) {
+    expect(registerProblems(register(released({ entryPoints: [path] })), root)).toEqual([
+      expect.stringContaining("outside the repository"),
+    ]);
+  }
+});
+
+it("rejects a two-dot child that resolves outside the repository", () => {
+  const outside = mkdtempSync(join(tmpdir(), "instrument-sibling-"));
+  try {
+    writeFileSync(join(outside, "proof.md"), "");
+    symlinkSync(outside, join(root, "..local"), "junction");
+    expect(
+      registerProblems(register(released({ entryPoints: ["..local/proof.md"] })), root),
+    ).toEqual([expect.stringContaining("outside the repository")]);
+  } finally {
+    rmSync(outside, { recursive: true, force: true });
+  }
 });

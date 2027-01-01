@@ -77,6 +77,7 @@ export interface GitBranchSwitchCommand {
 }
 
 export interface GitStageCommand {
+  readonly hunkId?: string;
   readonly kind: "stage";
   readonly pathspecs: readonly string[];
   readonly includeUntracked: boolean;
@@ -384,6 +385,7 @@ function dispatchStage(
   adapter: GitLocalMutationAdapter,
 ): Promise<GitDeliveryExecutionResult> {
   return adapter.stage({
+    ...(command.hunkId === undefined ? {} : { hunkId: command.hunkId }),
     pathspecs: command.pathspecs,
     ...(command.worktreeDigest === undefined ? {} : { worktreeDigest: command.worktreeDigest }),
     ...(command.verified === undefined ? {} : { verified: command.verified }),

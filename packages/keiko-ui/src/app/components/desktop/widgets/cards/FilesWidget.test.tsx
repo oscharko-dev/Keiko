@@ -2070,7 +2070,7 @@ describe("FilesWidget", () => {
     render(<FilesWidget root="/repo space" onOpenFile={onOpenFile} />);
 
     await userEvent.click(await screen.findByRole("treeitem", { name: /archive\.bin/i }));
-    await screen.findByText(/no safe text or image preview/i);
+    await screen.findByText(/as UTF-8 text/u);
 
     expect(screen.queryByRole("button", { name: "Open in editor" })).toBeNull();
     expect(onOpenFile).not.toHaveBeenCalled();
@@ -3261,7 +3261,9 @@ describe("FilePreview", () => {
     render(<FilePreview root="/repo" path="archive.bin" onClose={() => undefined} />);
 
     expect(
-      await screen.findByText("No safe text or image preview is available for this file type."),
+      await screen.findByText(
+        "Keiko can’t open this file as UTF-8 text or display it as an image. If it contains text, save a copy as UTF-8 and open the copy.",
+      ),
     ).toBeInTheDocument();
     expect(screen.getAllByText("archive.bin").length).toBeGreaterThan(0);
   });

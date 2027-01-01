@@ -216,6 +216,20 @@ describe("deleting a chat", () => {
     ]);
   });
 
+  // The room held for an answer hangs on its chunk, which the background removes with the message.
+  it("leaves no reserved answer room behind a deleted chat", async () => {
+    const fixture = openStore();
+    const { db, store } = fixture;
+    const chatId = addChat(fixture, 3, SECRET);
+    store.deleteChat(chatId);
+    // A write that arrives late meets the background removal, where foreign keys rest.
+    db.prepare("INSERT INTO chat_answer_chunks VALUES (?, 0, 'streamed')").run(`${chatId}-0`);
+    expect(count(db, "chat_answer_reserve")).toBe(1);
+    await runScheduledScrub(250);
+    expect(count(db, "chat_answer_chunks")).toBe(0);
+    expect(count(db, "chat_answer_reserve")).toBe(0);
+  });
+
   it("answers for an unknown chat as before and owes nothing", () => {
     const { db, store } = openStore();
     expect(() => {

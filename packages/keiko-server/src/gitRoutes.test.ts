@@ -1656,7 +1656,7 @@ describe("GET /api/git/diff", () => {
       const upstream = new AbortController();
       const runner = vi
         .fn<GitProcessRunner>()
-        .mockResolvedValueOnce(ok(root + "\n"))
+        .mockResolvedValueOnce(ok(`${root}\n`))
         .mockImplementation((_args, { abortSignal }) => {
           const stopped = deferred<Awaited<ReturnType<GitProcessRunner>>>();
           abortSignal?.addEventListener(
@@ -1920,7 +1920,11 @@ describe("GET /api/git/diff", () => {
       },
     );
     expect(raw.status).toBe(200);
-    expect(raw.body).toMatchObject({ available: true, truncated: true });
+    expect(raw.body).toMatchObject({
+      available: true,
+      truncated: true,
+      lineTotals: { addedLines: 16_000, removedLines: 16_000 },
+    });
     const diff = (raw.body as { readonly diff: string }).diff;
     expect(diff).toContain("diff --git a/stations.ts");
     // A whole-file rewrite lists every removal first, so the bounded prefix shows removals only.
@@ -1938,6 +1942,7 @@ describe("GET /api/git/diff", () => {
       extra: {
         truncated: true,
         maxBytes: 4_096,
+        totalsAvailable: true,
         shownBytes: Buffer.byteLength(diff, "utf8"),
         credentialFloorFileCount: 1,
       },
@@ -2079,6 +2084,45 @@ describe("GET /api/git/diff", () => {
     expect(JSON.stringify(diagnostics)).not.toContain(root);
   });
 
+  // Keep the mock inside this route fixture's 64-byte cap. A *second* cut that
+  // removes its only hunk can legitimately mask the entire file during redaction.
+  const statisticsCut = cutRun({ stdout: cutPrefix.replaceAll("a.ts", "f") });
+
+  it.each([
+    ["binary", "-\t-\tf\0"],
+    ["mismatched path", "6000\t6000\tb.ts\0"],
+    ["incomplete stats", "6000\t6000\tf"],
+  ])("keeps a clipped patch without claiming totals for %s", async (_reason, output) => {
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(statisticsCut)
+      .mockResolvedValueOnce(ok(output));
+    const response = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
+      deps(runner),
+    );
+    expect(response.body).toMatchObject({ available: true, truncated: true });
+    expect(response.body).not.toHaveProperty("lineTotals");
+  });
+
+  it("counts a cut diff independently of the reconciled hunk", async () => {
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(root + "\n"))
+      .mockResolvedValueOnce(statisticsCut)
+      .mockResolvedValueOnce(ok("6000\t6000\tf\0"));
+    const response = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
+      deps(runner),
+    );
+    expect(response.body).toMatchObject({
+      truncated: true,
+      lineTotals: { addedLines: 6000, removedLines: 6000 },
+    });
+    expect(runner.mock.calls[2]?.[0]).toContain("--numstat");
+  });
+
   // Git's own notices are not error output. On Windows nearly every diff of a file with LF line
   // endings carried the line-ending warning, and a large one was read as a failed diff.
   it("keeps a cut diff a bounded view when git only printed warnings", async () => {
@@ -2090,7 +2134,8 @@ describe("GET /api/git/diff", () => {
           stderr:
             "warning: in the working copy of 'a.ts', LF will be replaced by CRLF the next time Git touches it\n",
         }),
-      );
+      )
+      .mockResolvedValueOnce(ok(""));
 
     const response = await handleGitDiff(
       ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
@@ -2292,6 +2337,41 @@ describe("GET /api/git/diff/structured", () => {
         expect.soft(result.status).toBe("timedOut" in failure ? 504 : 500);
       }
     });
+  });
+
+  it("binds stage selectors only to a complete index to worktree comparison", async () => {
+    await runRealGit(["init", "--quiet"]);
+    await writeFile(join(root, "notes.txt"), "before\n");
+    await runRealGit(["add", "--", "notes.txt"]);
+    await writeFile(join(root, "notes.txt"), "stage-preview-sample-value\n");
+    const read = async (scope: string): Promise<unknown> => {
+      const result = await handleGitStructuredDiff(
+        ctx(
+          "/api/git/diff/structured?root=" +
+            encodeURIComponent(root) +
+            "&path=notes.txt&scope=" +
+            scope,
+        ),
+        deps(defaultGitProcessRunner),
+      );
+      expect(parseGitEditorDiffResponse(result.body)).toMatchObject({ ok: true });
+      return result.body;
+    };
+    expect(JSON.stringify(await read("unstaged"))).toMatch(/"stageId":"[a-f0-9]{64}:1"/u);
+    expect(JSON.stringify(await read("staged"))).not.toContain("stageId");
+    const masked = await handleGitStructuredDiff(
+      ctx(
+        "/api/git/diff/structured?root=" +
+          encodeURIComponent(root) +
+          "&path=notes.txt&scope=unstaged",
+      ),
+      deps(
+        defaultGitProcessRunner,
+        buildRedactor({ KEIKO_DEFAULT_API_KEY: "stage-preview-sample-value" }),
+      ),
+    );
+    expect(JSON.stringify(masked.body)).not.toContain("stage-preview-sample-value");
+    expect(JSON.stringify(masked.body)).not.toContain("stageId");
   });
 
   it("renders an untracked text file as a complete added-file diff", async (): Promise<void> => {
@@ -2852,7 +2932,8 @@ describe("GET /api/git/diff/structured", () => {
       .mockResolvedValueOnce({
         ...ok("diff --git a/src/app.ts b/src/app.ts\n@@ -1,2 +1,2 @@\n line\n-old\n+new"),
         truncated: true,
-      });
+      })
+      .mockResolvedValueOnce(ok("1\t1\tsrc/app.ts\0"));
 
     const result = await handleGitStructuredDiff(
       ctx(`/api/git/diff/structured?root=${encodeURIComponent(root)}&scope=unstaged`),
@@ -2862,7 +2943,14 @@ describe("GET /api/git/diff/structured", () => {
     expect(parseGitEditorDiffResponse(result.body)).toMatchObject({ ok: true });
     expect(result.body).toMatchObject({
       truncated: true,
-      files: [{ path: "src/app.ts", hunks: [], truncated: true }],
+      files: [
+        {
+          path: "src/app.ts",
+          hunks: [],
+          truncated: true,
+          lineTotals: { addedLines: 1, removedLines: 1 },
+        },
+      ],
     });
   });
 

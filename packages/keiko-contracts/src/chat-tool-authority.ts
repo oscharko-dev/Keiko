@@ -13,6 +13,8 @@ import {
   isJiraAttachmentPreview,
   isJiraAvatarUploadOperation,
   isJiraDraftRef,
+  isJiraApprovalChoices,
+  type JiraApprovalChoices,
   type JiraApprovalNamedId,
   type JiraApprovalProject,
   type JiraApprovalTransition,
@@ -475,6 +477,7 @@ export interface JiraChatToolWriteApprovalView {
    * `customfield_10112`), read by the server when the approval was requested. Display only.
    */
   readonly fields?: readonly JiraApprovalNamedId[];
+  readonly choices?: JiraApprovalChoices;
   /**
    * An earlier write of this kind in this Chat went to Jira and no confirmation came back, so the
    * change may be there already (#4905). Such a write always asks a person.
@@ -766,6 +769,7 @@ const JIRA_OPTIONAL_APPROVAL_KEYS = [
   "projects",
   "transition",
   "fields",
+  "choices",
   "sentBefore",
 ] as const;
 function validateWriteApprovalOptionals(value: Record<string, unknown>, errors: string[]): void {
@@ -782,6 +786,8 @@ function validateWriteApprovalOptionals(value: Record<string, unknown>, errors: 
 }
 /** The display names the server read for the card: the fields of the call and a transition's names. */
 function validateWriteApprovalNames(value: Record<string, unknown>, errors: string[]): void {
+  if (Object.hasOwn(value, "choices") && !isJiraApprovalChoices(value.choices))
+    errors.push("chatWriteApproval.choices is invalid");
   if (Object.hasOwn(value, "fields") && !isJiraApprovalNamedIds(value.fields))
     errors.push("chatWriteApproval.fields is invalid");
   if (!Object.hasOwn(value, "transition")) return;

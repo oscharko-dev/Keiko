@@ -1928,7 +1928,10 @@ describe("GitHub tool receipts in Chat history", () => {
       "data-file-type",
       "typescript",
     );
-    expect(dialog.getAllByText("+1")).toHaveLength(2);
+    // The provider supplied only a prefix. Both the dialog and its shared header
+    // must qualify each side, even when the visible hunk happens to end cleanly.
+    expect(dialog.getAllByText("+≥1")).toHaveLength(2);
+    expect(dialog.getAllByText("−≥1")).toHaveLength(2);
     // The shared diff view highlights syntax, so one line is several elements.
     const window = screen.getByRole("dialog");
     expect(window).toHaveTextContent("added line");
@@ -3299,6 +3302,13 @@ describe.each([
       refusalExchange({ operation: "github.pull-requests", outcome: "refused", ...data }),
     );
     expect(screen.getByText(catalog[key])).toBeVisible();
+  });
+
+  it("explains an unreachable GitHub read", () => {
+    renderTranscript(
+      refusalExchange({ operation: "github.issue", outcome: "refused", reason: "unreachable" }),
+    );
+    expect(screen.getByText(/could not reach GitHub|GitHub nicht erreichen/iu)).toBeVisible();
   });
 
   it("says one repository in the singular for the search coverage", () => {

@@ -226,6 +226,11 @@ None of these decisions grants Git mutation or implicit persistence:
   Git options and no sides-returning route.
 - Issue #2229 consumes staged and unstaged D1 reads for distinct gutter markers and uses D2's hunk
   renderer for inline peek, including binary and truncation states.
+  The human can explicitly stage a complete worktree hunk from this preview via the governed
+  Git Client stage action. A selector binds the previewed diff and index line. Under the index
+  lock the adapter reads Git's diff again and compares both sides to the index and disk. A stale
+  or unsupported selection cannot fall back to whole-file staging. Conflict resolution stays a
+  separate buffer edit.
 - Issue #2230 consumes the privacy-minimized D1 blame payload and links commit identity to the
   existing Git Client without exposing author email or raw source text.
 - Issue #2231 implements D3's parser, navigation, digest revalidation, and undoable buffer edits;

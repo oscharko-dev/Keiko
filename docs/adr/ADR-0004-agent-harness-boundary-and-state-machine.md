@@ -153,7 +153,7 @@ Variants (see Implementation Plan for full TypeScript types):
 | `tool:call:failed` | After ToolPort execute() throws |
 | `reasoning:trace` | Harness rationale for a decision (redaction-flagged) |
 | `patch:proposed` | When a patch diff is assembled (includes diff, redaction-flagged) |
-| `verification:result` | After the verification state completes |
+| `verification:result` | Only when a check actually executes. A dry-run proposal produces no verification result. |
 | `run:completed` | On terminal `completed` state |
 | `run:cancelled` | On terminal `cancelled` state |
 | `run:failed` | On terminal `failed` or `limit-exceeded` state |
@@ -240,7 +240,10 @@ interface AgentSession {
 
 The CLI exposes a `keiko run` command (dispatched from `runCli`) that accepts a task type and
 required args, wires mocked model/tool fixtures for the dry-run path, and renders events to
-`CliIo`. The dry-run path never writes to the repository.
+`CliIo`. A completed `explain-plan` also prints the redacted final answer to the terminal, with
+control characters escaped. This display works independently of evidence persistence. The dry-run
+path leaves the workspace files alone. A non-empty proposal can advance to reporting, but does
+not attest that checks ran. Without a verifier the evidence report says `not-run`.
 
 ### D10 — Typed error taxonomy mirrors ADR-0003; machine-readable failure categories
 

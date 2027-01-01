@@ -270,6 +270,7 @@ describe("CapsuleDetail — the pod page header", () => {
     const row = use.parentElement;
     expect(remove.parentElement).toBe(row);
     expect(row).toContainElement(more);
+    expect([use, remove, more].map((control) => control.dataset.size)).toEqual(["md", "md", "md"]);
     expect(use).toHaveAttribute("data-variant", "primary");
     expect(remove).toHaveAttribute("data-variant", "ghost");
     // Renaming is a quiet pencil on the name's line (knowledge-pods.html#pod), not a third button.

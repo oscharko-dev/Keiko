@@ -51,3 +51,65 @@
     max-width: 260px;
   }
 }
+
+.cmpSources[type="button"] {
+  flex: 1 1 100%;
+  max-width: 100%;
+  min-width: 0;
+  white-space: nowrap;
+  justify-content: space-between;
+  font-size: 0.8125rem;
+  overflow: hidden;
+}
+.cmpSourceName,
+.cmpSourceState {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.cmpSourceName {
+  flex: 1 1 0;
+}
+.cmpSourceState {
+  flex: 0 0 auto;
+  color: var(--text-primary);
+}
+.cmpList[class] {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  align-items: stretch;
+  overflow-wrap: anywhere;
+}
+.cmpList .cmpPillGroup,
+.cmpList .cmpPillWrap {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+}
+.cmpList .cmpPill {
+  white-space: normal;
+  max-width: 100%;
+}
+.cmpList .cmpPillDisconnect {
+  margin-inline-start: auto;
+  flex-shrink: 0;
+}
+
+.cmpScopeHeader[data-grounded="true"] .cmpGrounding {
+  flex: 1 1 50%;
+  flex-wrap: nowrap;
+}
+.cmpScopeHeader[data-grounded="true"] .cmpGrounding > .cmpGroundingSelect {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cmpList[hidden] {
+  display: none;
+}
+.cmpList .cmpPill > span {
+  min-width: 0;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+.cmpSources > span:first-child {
+  flex-shrink: 0;
+}

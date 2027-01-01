@@ -128,7 +128,7 @@ function scopeViews(page: Page): {
   return {
     files: page.getByRole("region", { name: /^(?:Files|Dateien) — /u, includeHidden: true }),
     chatWindow,
-    pill: chatWindow.locator(".scope-pill"),
+    pill: chatWindow.locator("[data-source-trigger]"),
   };
 }
 
@@ -171,7 +171,7 @@ for (const [name, signedOut] of [
     await page.evaluate(() => window.dispatchEvent(new Event("focus")));
     await expect(files.locator('.tr-dir-enter[data-path="docs"]')).toBeVisible();
     await expect(chatWindow.getByRole("textbox")).toBeVisible();
-    await expect(chatWindow.locator(".scope-pill")).toHaveText(/Folder:|Ordner:/u);
+    await expect(chatWindow.locator("[data-source-trigger]")).toHaveText(/Folder:|Ordner:/u);
     await expect(page.locator("html[data-same-page]")).toBeAttached();
   });
 }
@@ -206,7 +206,7 @@ test("@smoke a window fills when the person returns while its session is still b
   });
   await page.goto("/");
   const { files, chatWindow } = scopeViews(page);
-  await expect(chatWindow.locator(".scope-pill")).toHaveText(/Folder:|Ordner:/u);
+  await expect(chatWindow.locator("[data-source-trigger]")).toHaveText(/Folder:|Ordner:/u);
   await expect(
     files.getByRole("button", { name: /^(?:Connect browser|Browser verbinden)$/u }),
   ).toBeVisible();

@@ -157,6 +157,7 @@ function sourcePreparationFor(options: Options): {
               options.correlationId,
             ),
             humanInputFor: (operation, digest) => humanInput.selectionFor(operation, digest),
+            humanInputCancelled: humanInput.cancelled,
             activeHumanInput: () => humanInput.currentSelection(),
           },
         };

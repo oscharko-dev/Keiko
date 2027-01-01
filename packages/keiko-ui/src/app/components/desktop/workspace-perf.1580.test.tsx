@@ -21,6 +21,8 @@ import type { UseWorkspaceResult, WorkspaceApi } from "./hooks/useWorkspace.type
 import type { AppWindow, Connection, View } from "./windows/types";
 import { cutResult } from "../../../test-utils/workspace-api-fixture";
 
+// Keep the frame’s default registrations from replacing this test’s render probes.
+vi.mock("./widgets", () => ({}));
 vi.mock("./WorkspaceShader", () => ({ WorkspaceShader: () => null }));
 
 function makeApi(view: View): WorkspaceApi {

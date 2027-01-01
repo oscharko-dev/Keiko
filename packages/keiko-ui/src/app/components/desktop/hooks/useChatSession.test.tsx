@@ -8606,6 +8606,87 @@ describe("Chat transcript recovery across browser tabs", () => {
     },
   );
 
+  it("keeps the send open when renewal finds the exact answer still running", async () => {
+    const { result } = await mountChat(true);
+    const final = await pair("boundary", "Long day", "All five paragraphs.");
+    vi.mocked(sendDesktopChatStream).mockImplementationOnce((_input, _signal, handlers) => {
+      handlers.onToken("Two paragraphs.");
+      notifyCodingAppSessionEstablished();
+      return Promise.reject(new TypeError("disconnected"));
+    });
+    vi.mocked(fetchChatMessages)
+      .mockResolvedValueOnce({ messages: [{ ...final[0], turnState: "pending" }] })
+      .mockImplementationOnce(() => {
+        notifyCodingAppSessionEstablished();
+        return Promise.reject(new ApiError("BROWSER_SESSION_REQUIRED", "Reconnect.", 401));
+      })
+      .mockResolvedValueOnce({ messages: [{ ...final[0], turnState: "pending" }] })
+      .mockResolvedValueOnce({ messages: [{ ...final[0], turnState: "pending" }] })
+      .mockResolvedValueOnce({ messages: [{ ...final[0], turnState: "pending" }] })
+      .mockResolvedValue({ messages: final });
+    vi.useFakeTimers();
+    try {
+      let sent: Promise<unknown> | undefined;
+      await act(async () => {
+        sent = result.current.sendMessage({ text: "Long day", clientTurnId: "boundary" });
+        await vi.advanceTimersByTimeAsync(5200);
+      });
+      expect(result.current.sending).toBe(true);
+      expect(result.current.error).toBeUndefined();
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+        await sent;
+      });
+      expect(result.current.messages).toEqual(final);
+      expect(result.current.sending).toBe(false);
+      expect(result.current.error).toBeUndefined();
+      expect(sendDesktopChatStream).toHaveBeenCalledTimes(1);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["during", "after"])(
+    "follows a reply when the session returns %s the refused transcript read",
+    async (when) => {
+      const { result } = await mountChat(true);
+      const final = await pair("boundary", "Long day", "All five paragraphs.");
+      vi.mocked(sendDesktopChatStream).mockImplementationOnce((_input, _signal, handlers) => {
+        handlers.onToken("Two paragraphs.");
+        return Promise.reject(new TypeError("disconnected"));
+      });
+      vi.mocked(fetchChatMessages)
+        .mockImplementationOnce(() => {
+          if (when === "during") notifyCodingAppSessionEstablished();
+          return Promise.reject(
+            new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401),
+          );
+        })
+        .mockResolvedValueOnce({ messages: [{ ...final[0], turnState: "pending" }] })
+        .mockResolvedValue({ messages: final });
+      act(() => {
+        result.current.setDraft("Long day");
+      });
+      await act(async () => {
+        await result.current.sendMessage({ clientTurnId: "boundary" });
+      });
+      vi.useFakeTimers();
+      try {
+        await act(async () => {
+          if (when === "after") notifyCodingAppSessionEstablished();
+          await vi.advanceTimersByTimeAsync(2000);
+        });
+        expect(result.current.messages).toEqual(final);
+        expect(result.current.error).toBeUndefined();
+        expect(result.current.draft).toBe("");
+        expect(sendDesktopChatStream).toHaveBeenCalledTimes(1);
+        expect(sendDesktopChat).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it("keeps observing when the first successful reconnect read sees pending", async () => {
     const { result } = await mountChat(false);
     const messages = await pair("pending", "Choose", "Blue");

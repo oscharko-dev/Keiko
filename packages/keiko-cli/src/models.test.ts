@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { runModelsCli } from "./models.js";
 import type { CliIo } from "./runner.js";
 import {
+  serializeGatewayConfig,
   FIXTURE_API_KEY,
   PROVIDER_CREDENTIALS_KEY,
   REAL_TMPDIR,
@@ -81,6 +82,44 @@ describe("runModelsCli validate", () => {
   });
   afterEach(() => {
     rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("lists both configured models without printing the provider endpoint", async () => {
+    const path = join(dir, "models.json");
+    writeFileSync(
+      path,
+      serializeGatewayConfig({ modelIds: ["example-chat-model", "second-model"] }),
+    );
+    const c = makeIo();
+    expect(await runModelsCli(["list"], c.io, { KEIKO_CONFIG_FILE: path })).toBe(0);
+    expect(c.out()).toContain("example-chat-model");
+    expect(c.out()).toContain("second-model");
+    expect(c.out()).not.toContain("provider.example");
+    expect(c.out()).not.toContain(FIXTURE_API_KEY);
+  });
+
+  it("honours explicit listing config and fails closed on invalid input", async () => {
+    const path = join(dir, "bad.json");
+    writeFileSync(path, "{}");
+    const c = makeIo();
+    expect(await runModelsCli(["list", "--config"], c.io, {})).toBe(2);
+    expect(await runModelsCli(["list", "--config", path], c.io, {})).toBe(1);
+    expect(c.err()).toContain("GATEWAY_CONFIG_INVALID");
+    expect(c.out()).toBe("");
+  });
+
+  it("escapes untrusted capability labels on the terminal", async () => {
+    const path = join(dir, "labels.json");
+    const config = serializeGatewayConfig({ modelIds: ["synthetic"] }).replace(
+      '"Test"',
+      '"label\\u001b[2J", "Bearer synthetic-token-value"',
+    );
+    writeFileSync(path, config);
+    const c = makeIo();
+    expect(await runModelsCli(["list", "--config", path], c.io, {})).toBe(0);
+    expect(c.out()).toContain("label");
+    expect(c.out()).not.toContain("\u001b");
+    expect(c.out()).not.toContain("synthetic-token-value");
   });
 
   it("reports a valid config and exits 0", async () => {

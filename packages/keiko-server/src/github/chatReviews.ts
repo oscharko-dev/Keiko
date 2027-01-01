@@ -225,11 +225,17 @@ function inactiveConfirmation(
 function newJournal(
   options: ChatReviewOptions,
   operation: ReviewOperation,
+  issueStateDecision?: {
+    readonly priorChatId: string;
+    readonly priorTurnRef: string;
+    readonly effect: string;
+  },
 ): ReturnType<typeof gitHubReviewJournal> | undefined {
   const { deps, message, subject, authority, correlationId } = options;
   const store = deps.store.chatToolMutations;
   if (store === undefined || message.canonicalTurnRef === undefined) return undefined;
   return gitHubReviewJournal(store, {
+    ...(issueStateDecision === undefined ? {} : { issueStateDecision }),
     chatId: message.chatId,
     userMessageId: message.id,
     turnRef: message.canonicalTurnRef,
@@ -590,19 +596,22 @@ function writeOnce(options: ChatReviewOptions): NonNullable<GitHubChatReviews["w
       };
     return await executeChatGitHubWrite(input, {
       failureLog: ports.failureLog,
+      issueDecisionJournal: (decision) => newJournal(invocation, input.operation, decision),
       text,
       store,
       journal: ports.journal,
       read: ports.read,
       write: ports.write,
-      confirm: (githubMutation) =>
+      confirm: (githubMutation, requireDecision) =>
         takeApproval(
           invocation,
           {
             invocationId,
             operation: input.operation,
             githubMutation,
-            ...(exactGitHubWriteEffect(text, input) && cardlessRerun(input)
+            ...(requireDecision !== true &&
+            exactGitHubWriteEffect(text, input) &&
+            cardlessRerun(input)
               ? {}
               : { githubEffectAmbiguous: true }),
             actionDigest: gitHubMutationApprovalDigest(input.argumentsDigest, githubMutation),

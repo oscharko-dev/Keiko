@@ -10,7 +10,7 @@
 //
 //   1. SHAPE       every entry has exactly the documented fields, a unique kebab-case id and a
 //                  known kind and status.
-//   2. RELEASED    an instrument may be "released" only with a known-bad reference and its proof,
+//   2. RELEASED    an instrument may be "released" with known-good and known-bad references, evidence,
 //                  a repeatability result, a minimal detectable effect, a verification date and,
 //                  when a model judges, an agreement study.
 //   3. NOT RELEASED a "provisional" or "blocked" instrument names its reason and a tracking issue,
@@ -22,8 +22,8 @@
 //
 // Exit 0 when the contract holds, 1 with a report otherwise, 2 when the register cannot be read.
 
-import { existsSync, readFileSync } from "node:fs";
-import { dirname, isAbsolute, join, relative, resolve } from "node:path";
+import { existsSync, lstatSync, readFileSync, realpathSync } from "node:fs";
+import { dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 
 import { compareStrings } from "./lib/compare-strings.mjs";
@@ -31,6 +31,7 @@ import { isMainModule } from "./lib/is-main-module.mjs";
 
 const ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 export const REGISTER_PATH = "docs/qa/instruments/register.json";
+const MSA_DIRECTORY = "docs/qa/instruments/msa/";
 const LAB_REGISTER_PATH = "docs/qa/instruments/release-lab/entries.json";
 export const THIS_REPOSITORY = "oscharko-dev/Keiko";
 export const INSTRUMENT_KINDS = Object.freeze([
@@ -107,11 +108,14 @@ function issueNumberOrNull(value) {
 
 // Each field check: a predicate over the entry and the problem it names when the predicate fails.
 const FIELD_CHECKS = [
-  [(entry) => ID.test(String(entry.id)), "id must be kebab-case"],
+  [(entry) => typeof entry.id === "string" && ID.test(entry.id), "id must be kebab-case"],
   [(entry) => text(entry.title), "needs a title"],
   [(entry) => INSTRUMENT_KINDS.includes(entry.kind), "has an unknown kind"],
   [(entry) => INSTRUMENT_STATUSES.includes(entry.status), "has an unknown status"],
-  [(entry) => REPOSITORY.test(String(entry.repository)), "repository is not owner/name"],
+  [
+    (entry) => typeof entry.repository === "string" && REPOSITORY.test(entry.repository),
+    "repository is not owner/name",
+  ],
   [(entry) => nonEmptyTextList(entry.entryPoints), "needs at least one entry point"],
   [(entry) => text(entry.versionSource), "needs a version source"],
   [(entry) => typeof entry.releaseCritical === "boolean", "releaseCritical must be boolean"],
@@ -157,6 +161,7 @@ function statusProblems(entry, label) {
       : [`${label} is ${entry.status} and must name its reason and a tracking issue`];
   }
   const required = [
+    [entry.reference.knownGood, "a known-good reference"],
     [entry.reference.knownBad, "a known-bad reference"],
     [entry.reference.evidence, "negative-control evidence"],
     [entry.msa.repeatability, "a repeatability result"],
@@ -170,6 +175,34 @@ function statusProblems(entry, label) {
     .map(([, what]) => `${label} is released without ${what}`);
 }
 
+function studyFile(root, components) {
+  let current = root;
+  for (const [index, component] of components.entries()) {
+    current = join(current, component);
+    const stat = lstatSync(current, { throwIfNoEntry: false });
+    if (!stat) return true; // pathProblems reports the missing file.
+    if (index === components.length - 1) return stat.isFile();
+    if (!stat.isDirectory()) return false;
+  }
+  return false;
+}
+
+function studyProblems(entry, label, root) {
+  const path = entry.msa.evidence;
+  if (entry.status !== "released" || !text(path)) return [];
+  const issue = [`${label} needs an MSA study under ${MSA_DIRECTORY}`];
+  if (!path.startsWith(MSA_DIRECTORY) || path.includes("\\") || path.includes("\0")) return issue;
+  const components = path.split("/");
+  if (components.some((part) => !part || part === "." || part === "..")) return issue;
+  if (entry.repository !== THIS_REPOSITORY || studyFile(root, components)) return [];
+  return issue;
+}
+
+function outside(root, target) {
+  const local = relative(root, target);
+  return isAbsolute(local) || local === ".." || local.startsWith(`..${sep}`);
+}
+
 /** Rule 4: repository-relative paths of this repository must exist. */
 function pathProblems(entry, label, root) {
   if (entry.repository !== THIS_REPOSITORY) return [];
@@ -178,10 +211,13 @@ function pathProblems(entry, label, root) {
     .filter((path) => text(path) && !/^https?:\/\//u.test(path))
     .flatMap((path) => {
       const target = resolve(root, path);
-      if (relative(resolve(root), target).startsWith("..") || isAbsolute(path)) {
+      if (isAbsolute(path) || outside(root, target)) {
         return [`${label} names a path outside the repository: ${path}`];
       }
-      return existsSync(target) ? [] : [`${label} names a missing path: ${path}`];
+      if (!existsSync(target)) return [`${label} names a missing path: ${path}`];
+      return outside(realpathSync(root), realpathSync(target))
+        ? [`${label} names a path outside the repository: ${path}`]
+        : [];
     });
 }
 
@@ -190,11 +226,11 @@ function entryProblems(entry, index, root) {
     isObject(entry) && text(entry.id) ? `instrument "${entry.id}"` : `instrument #${index + 1}`;
   const keys = exactKeys(entry, ENTRY_KEYS, label);
   if (keys.length > 0) return keys;
-  const nested = nestedProblems(entry, label);
-  if (nested.length > 0) return [...shapeProblems(entry, label), ...nested];
+  const shape = [...shapeProblems(entry, label), ...nestedProblems(entry, label)];
+  if (shape.length > 0) return shape;
   return [
-    ...shapeProblems(entry, label),
     ...statusProblems(entry, label),
+    ...studyProblems(entry, label, root),
     ...pathProblems(entry, label, root),
   ];
 }
@@ -210,7 +246,7 @@ export function registerProblems(register, root = ROOT) {
   );
   const seen = new Set();
   for (const entry of register.instruments) {
-    if (!isObject(entry)) continue;
+    if (!isObject(entry) || !text(entry.id)) continue;
     if (seen.has(entry.id)) problems.push(`instrument id "${entry.id}" is listed twice`);
     seen.add(entry.id);
   }

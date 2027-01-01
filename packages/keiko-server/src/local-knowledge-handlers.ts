@@ -972,6 +972,7 @@ function loadSourceStats(
 }
 
 interface ParserDiagnosticRow {
+  readonly safe_display_name: string | null;
   readonly severity: string;
   readonly code: string;
   readonly message: string;
@@ -991,10 +992,11 @@ function loadParserDiagnostics(
   const rows = store._internal.db
     .prepare(
       [
-        "SELECT severity, code, message, document_id, page_number",
-        "FROM parser_diagnostics",
-        "WHERE capsule_id = :c AND code <> :readNote",
-        "ORDER BY created_at DESC, id DESC",
+        "SELECT p.severity, p.code, p.message, p.document_id, p.page_number, d.safe_display_name",
+        "FROM parser_diagnostics p LEFT JOIN documents d",
+        "ON d.capsule_id = p.capsule_id AND d.id = p.document_id",
+        "WHERE p.capsule_id = :c AND p.code <> :readNote",
+        "ORDER BY p.created_at DESC, p.id DESC",
         "LIMIT :limit",
       ].join(" "),
     )
@@ -1012,6 +1014,7 @@ function loadParserDiagnostics(
     severity: row.severity as ParserDiagnostic["severity"],
     code: row.code,
     message: row.message,
+    ...(row.safe_display_name ? { safeDisplayName: row.safe_display_name } : {}),
     ...(row.document_id !== null ? { documentId: row.document_id as DocumentId } : {}),
     ...(row.page_number !== null ? { pageNumber: row.page_number } : {}),
   }));
@@ -1786,7 +1789,12 @@ export function activeCentralEmbeddingModel(
 ): CentralEmbeddingModel | undefined {
   const provider = activeCentralEmbeddingProvider(config, store, management);
   if (provider === undefined) return undefined;
-  return { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
+  const configured = { modelId: provider.modelId, provider: embeddingProviderIdentity(provider) };
+  const recorded = resolveActiveCentralEmbedding(store, configured);
+  if (recorded.modelId !== provider.modelId) return configured;
+  return storedProviderMatchesConfiguredProvider(recorded.provider, provider)
+    ? { ...recorded, ...configured }
+    : configured;
 }
 
 /** For a run that writes a pod: which model the pod is asked with at the moment of a question. */

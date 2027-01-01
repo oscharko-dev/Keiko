@@ -482,6 +482,20 @@ describe("KEIKO-0372 collapseEvaluationRunStatus", () => {
 
 describe("KEIKO-0232 apply-mode fake-spawn exit code (test-pass-rate)", () => {
   // Baseline: the shipped happy-path fixture defaults to exit 0 and scores test-pass-rate=pass.
+  it("keeps scripted verification independent of the installed engine", async () => {
+    const engines: string[] = [];
+    const sc = await runEvaluationSuite(makeOfflineOptions(), {
+      ...makeDeps(),
+      onContainerEnginePassedOver: (engine): void => {
+        engines.push(engine);
+      },
+    });
+    expect(engines).toEqual([]);
+    const verification = sc.dimensions.find((entry) => entry.dimension === "test-pass-rate");
+    expect(verification?.passCount).toBe(2);
+    expect(verification?.failCount).toBe(0);
+  });
+
   it("test-pass-rate scores pass when the fixture omits applyVerificationExitCode (default 0)", async () => {
     const base = requireFixture("unit-tests/happy-path");
     // Prove the default (undefined) still yields the historical exit-0 behaviour.

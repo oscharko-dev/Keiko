@@ -4,37 +4,70 @@
 // catalogue test and the lab report both use these functions, so a reference the static test
 // accepts is the reference the report counts.
 
-// `test(` as a call of its own, never `regex.test(` or `foo.test(`.
-const TEST_CALL = /(?<![.\w])test\(\s*([`"'])/gu;
+import ts from "typescript";
 
-function withoutComments(source) {
-  return source.replace(/\/\*[\s\S]*?\*\//gu, "").replace(/(^|[^:])\/\/.*$/gmu, "$1");
+function parse(source) {
+  return ts.createSourceFile("spec.ts", source, ts.ScriptTarget.Latest);
 }
 
-/** Every active `test(` title in a spec source; skipped, fixme, only and commented tests are not. */
+// Keep the raw spelling for catalogue lookup. The parser supplies cooked text for the report
+// and finds the end of each substitution even inside nested objects, strings and templates.
+function titleParts(node) {
+  if (ts.isStringLiteralLike(node)) return [node.text];
+  if (!ts.isTemplateExpression(node)) return [];
+  return [node.head.text, ...node.templateSpans.map((span) => span.literal.text)];
+}
+
+function hasAnchor(parts) {
+  return parts.some((part) => part.trim().length > 0);
+}
+
+/** Every active test title in a spec source, excluding modifiers, comments and member calls. */
 export function sourceTestTitles(source) {
-  const code = withoutComments(source);
+  const file = parse(source);
   const titles = [];
-  for (const match of code.matchAll(TEST_CALL)) {
-    const quote = match[1];
-    const start = match.index + match[0].length;
-    const end = code.indexOf(quote, start);
-    if (end > start) titles.push(code.slice(start, end));
+  function visit(node) {
+    if (
+      ts.isCallExpression(node) &&
+      ts.isIdentifier(node.expression) &&
+      node.expression.text === "test"
+    ) {
+      const [title] = node.arguments;
+      if (title && hasAnchor(titleParts(title))) {
+        const raw = title.getText(file).slice(1, -1);
+        if (hasAnchor(catalogueParts(raw))) titles.push(raw);
+      }
+    }
+    ts.forEachChild(node, visit);
   }
+  visit(file);
   return titles;
 }
 
-function escapeRegExp(text) {
-  return text.replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
+function catalogueParts(sourceTitle) {
+  if (!sourceTitle.includes("${") && !sourceTitle.includes("\\")) return [sourceTitle];
+  // The catalogue omits the original delimiter. A quoted string may contain bare backticks.
+  for (const quote of ["`", '"', "'"]) {
+    const file = parse(quote + sourceTitle + quote);
+    const [statement] = file.statements;
+    if (file.parseDiagnostics.length || file.statements.length !== 1) continue;
+    if (ts.isExpressionStatement(statement)) return titleParts(statement.expression);
+  }
+  return [];
 }
 
-/** An anchored pattern for the concrete titles a source title produces. */
-function concreteTitlePattern(sourceTitle) {
-  const parts = sourceTitle.split(/\$\{[^}]*\}/u).map(escapeRegExp);
-  return new RegExp(`^${parts.join(".+")}$`, "u");
-}
-
-/** Whether a concrete (reported) test title is one the catalogue's source title names. */
+/** Each placeholder consumes at least one character. Match left to right without backtracking. */
 export function namesConcreteTitle(sourceTitle, concreteTitle) {
-  return concreteTitlePattern(sourceTitle).test(concreteTitle);
+  const parts = catalogueParts(sourceTitle);
+  if (!hasAnchor(parts)) return false;
+  if (parts.length === 1) return parts[0] === concreteTitle;
+  if (!concreteTitle.startsWith(parts[0]) || !concreteTitle.endsWith(parts.at(-1))) return false;
+  let end = parts[0].length;
+  for (const part of parts.slice(1, -1)) {
+    const width = concreteTitle.codePointAt(end) > 0xffff ? 2 : 1;
+    const start = concreteTitle.indexOf(part, end + width);
+    if (start <= end) return false;
+    end = start + part.length;
+  }
+  return end < concreteTitle.length - parts.at(-1).length;
 }

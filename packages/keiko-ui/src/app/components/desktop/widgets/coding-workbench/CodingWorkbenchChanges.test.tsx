@@ -645,6 +645,45 @@ describe("CodingWorkbenchChanges", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("marks both visible counts as minimums when the source has no statistic", async () => {
+    const { container } = renderChanges(
+      client({
+        getDiff: async () => ({ ...diff(), truncated: true }),
+      }),
+    );
+    await expandChanges();
+    expect(await screen.findByText(/incomplete/u)).toBeVisible();
+    expect(container.querySelector(".rv-stat.add")).toHaveTextContent("+≥1");
+    expect(container.querySelector(".rv-stat.del")).toHaveTextContent("−≥1");
+    expect(screen.getAllByText(/incomplete/u)).toHaveLength(1);
+  });
+
+  it("shows whole-file counts and one notice for a paged server prefix", async () => {
+    const path = changedFile().path;
+    const prefix = [
+      `diff --git a/${path} b/${path}`,
+      `--- a/${path}`,
+      `+++ b/${path}`,
+      "@@ -1,6000 +1,2323 @@",
+      "-old\n".repeat(6000) + "+new\n".repeat(2323),
+    ].join("\n");
+    const result = {
+      ...diff(path),
+      diff: prefix,
+      truncated: true,
+      lineTotals: { addedLines: 6000, removedLines: 6000 },
+    };
+    const { container } = renderChanges(client({ getDiff: async () => result }));
+    await expandChanges();
+    const list = await screen.findByRole("list", { name: "Files in this diff" });
+    expect(list).toHaveTextContent("+6,000 −6,000");
+    expect(container.querySelector(".rv-stat.add")).toHaveTextContent("+6000");
+    expect(container.querySelector(".rv-stat.del")).toHaveTextContent("−6000");
+    expect(screen.getAllByText(/incomplete/u)).toHaveLength(1);
+    expect(screen.getByText(/^Preview: 8,323 lines/u)).toBeVisible();
+    expect(screen.queryByText(/nothing is left out|in total/u)).toBeNull();
+  });
+
   it("keeps edit and draft actions in the inline diff and the shared viewer read-only", async () => {
     const changesClient = client();
     render(

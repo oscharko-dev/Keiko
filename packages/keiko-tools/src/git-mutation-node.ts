@@ -88,6 +88,7 @@ import {
 import { isSafeGitRefName } from "./git-worktree-adapter.js";
 import {
   stageExactFiles,
+  stageSelectedHunk,
   gitStageAttributeRefusal,
   gitStageFilesSupported,
   filterDriversOverridable,
@@ -536,12 +537,43 @@ const AUTOCRLF_LINE_ENDINGS: ReadonlyMap<string, GitStageLineEndings> = new Map(
   ["input", "autocrlf-input"],
 ]);
 
+async function execHunkStage(
+  ctx: RunContext,
+  request: GitStageExecRequest,
+  selector: string,
+): Promise<GitDeliveryExecutionResult> {
+  buildStageArgv({ pathspecs: request.pathspecs });
+  if (
+    request.verified !== undefined ||
+    request.worktreeDigest !== undefined ||
+    request.pathspecs.length !== 1
+  )
+    return failureFromExit(0, 0);
+  const lineEndings = await configuredStageLineEndings(ctx);
+  if (lineEndings === undefined) return failureFromExit(0, 0);
+  const effect = verifiedIndexEffect(
+    ctx,
+    request,
+    lineEndings,
+    await readGitIndexTreeDigest(commitReadDeps(ctx)),
+  );
+  const ok = await stageSelectedHunk(
+    effect,
+    commitReadDeps(ctx),
+    request.pathspecs,
+    selector,
+    lineEndings,
+  );
+  return ok ? executionResult("succeeded", 0) : failureFromExit(0, 0);
+}
+
 async function execStage(
   ctx: RunContext,
   request: GitStageExecRequest,
 ): Promise<GitDeliveryExecutionResult> {
-  if (request.verified === undefined) return execPlan(ctx, () => buildStageArgv(request));
   try {
+    if (request.hunkId !== undefined) return await execHunkStage(ctx, request, request.hunkId);
+    if (request.verified === undefined) return await execPlan(ctx, () => buildStageArgv(request));
     const lineEndings = await configuredStageLineEndings(ctx);
     if (lineEndings === undefined || !(await verifiedFactsMatch(ctx, request)))
       return failureFromExit(0, 0);
@@ -651,6 +683,7 @@ function verifiedIndexEffect(
   ctx: RunContext,
   request: Pick<GitCommitExecRequest, "verified">,
   stagedLineEndings?: GitStageLineEndings,
+  reviewedIndex?: string,
 ): GitStageEffectContext {
   let filterDrivers: Promise<readonly string[] | undefined> | undefined;
   return {
@@ -659,7 +692,9 @@ function verifiedIndexEffect(
     // A staging also re-reads the effective line-ending mode its objects were hashed under: a
     // change after the selection stops the stage before the index is promoted.
     check: async () =>
-      (await verifiedFactsMatch(ctx, request)) &&
+      (reviewedIndex === undefined
+        ? await verifiedFactsMatch(ctx, request)
+        : reviewedIndex === (await readGitIndexTreeDigest(commitReadDeps(ctx)))) &&
       (stagedLineEndings === undefined ||
         (await configuredStageLineEndings(ctx)) === stagedLineEndings),
     // Read once per staging, not once per hashed file (PR #4568 audit: Windows spawn cost).

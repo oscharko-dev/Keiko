@@ -30,6 +30,8 @@ const CONFIRMED_GITHUB_WRITE_MESSAGES: ReadonlyMap<string, string> = new Map(
       "Keiko could not record the action safely, so nothing was sent to GitHub. Tell the person to check local storage.",
     "turn-blocked": `Another write in this turn is still running or unverified. ${NOTHING_CHANGED} Check its result before anything else.`,
     "turn-capacity": `This turn has reached its write limit. ${NOTHING_CHANGED} The person can ask in a new message.`,
+    "issue-state-present":
+      "GitHub already shows the requested issue state. No new change was sent. Report the observed state and do not retry.",
     "outcome-unknown":
       "Keiko could not verify whether GitHub applied the change. Do not repeat it; tell the person to check it on GitHub.",
   }),

@@ -25,6 +25,7 @@ vi.mock("@/lib/api", () => ({
       this.code = code;
     }
   },
+  fetchConfig: vi.fn().mockResolvedValue({ configPresent: false }),
   setupGateway: vi.fn(),
   fetchModels: vi.fn().mockResolvedValue({ models: [] }),
   checkGatewayCertificate: vi.fn(),
@@ -790,6 +791,32 @@ describe("GatewaySetupDialog", () => {
       "placeholder",
       "Paste a read-only Figma PAT when needed",
     );
+  });
+
+  it("does not diagnose file damage from an unanswered settings request", async () => {
+    const { fetchConfig } = await import("@/lib/api");
+    vi.mocked(fetchConfig).mockRejectedValueOnce(new Error("synthetic transport loss"));
+    render(<GatewaySetupDialog />);
+    await act(async () => {
+      await Promise.resolve();
+    });
+    expect(screen.queryByText(/could not read the saved connection/iu)).toBeNull();
+  });
+
+  it("explains unreadable connection settings on startup", async () => {
+    const { fetchConfig } = await import("@/lib/api");
+    vi.mocked(fetchConfig).mockResolvedValueOnce({
+      ...(await fetchConfig()),
+      configUnreadable: true,
+    });
+    render(<GatewaySetupDialog />);
+    expect(await screen.findByText(/could not read the saved connection/iu)).toBeVisible();
+  });
+
+  it("describes only the visible gateway requirements on first use", () => {
+    interfaceOffer.figma = false;
+    render(<GatewaySetupDialog />);
+    expect(screen.getByRole("dialog")).not.toHaveTextContent(/figma/iu);
   });
 
   it("offers no Figma access token field while Figma Snapshot is hidden, and focuses Base URL", () => {

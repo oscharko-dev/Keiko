@@ -740,6 +740,7 @@ describe("Coding Workbench composer", () => {
       .getByText("This browser session is not paired.")
       .closest("output:not([role])");
     expect(notice).toHaveAttribute("data-tone", "hint");
+    expect(notice).toHaveAttribute("data-actionable", "true");
     expect(start).toHaveAttribute("aria-describedby", notice?.id);
     expect(actions.onStart).not.toHaveBeenCalled();
   });

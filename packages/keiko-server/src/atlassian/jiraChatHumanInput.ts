@@ -11,6 +11,7 @@ import { jiraOperationForTool } from "./jiraProviderComposition.js";
 import {
   createJiraReadRequest,
   checkJiraManagedMutation,
+  JiraHumanInputCustodyError,
   prepareJiraHumanInput,
   prepareJiraHumanInputReview,
   type JiraHumanInputBinding,
@@ -66,6 +67,7 @@ interface HumanInputPorts {
   ) => Promise<void>;
   readonly finalize: (actionId: string) => void;
   readonly finish: () => void;
+  readonly cancelled: (actionId: string, digest: string) => boolean;
   readonly currentSelection: () => JiraHumanInputSelection | undefined;
   readonly revisionFor: (actionId: string, argumentsDigest: string) => string | undefined;
   readonly selectionFor: (
@@ -112,6 +114,7 @@ function expectedActor(args: CatalogJsonObject): string {
 class JiraChatHumanInputOwner {
   private readonly selections = new Map<string, Prepared>();
   private active: Prepared | undefined;
+  private declined: { readonly actionId: string; readonly digest: string } | undefined;
   constructor(
     private readonly options: JiraChatTurnOptions,
     private readonly context: JiraChatCatalogContext,
@@ -305,16 +308,21 @@ class JiraChatHumanInputOwner {
     ports: ChatToolInvocationPreparationPorts,
   ): Promise<void> {
     this.active = undefined;
+    this.declined = undefined;
     const input = selectInput(call);
     if (input === undefined) return;
     const custody = this.authorizeInput(input.purpose);
     await this.consent(ports);
     if (!(await this.preflight(input))) return;
     const bound = await this.binding(input);
+    let cancelled = false;
     const selection = await prepareJiraHumanInput(
       custody,
       bound,
-      (view) => this.publishRequested(ports, view),
+      async (view) => {
+        await this.publishRequested(ports, view);
+        cancelled = view.state === "cancelled";
+      },
       this.context.signal,
       (error) => {
         reportJiraHumanInputCleanupFailure(
@@ -323,12 +331,25 @@ class JiraChatHumanInputOwner {
           error,
         );
       },
-    );
+    ).catch((error: unknown) => {
+      if (
+        !cancelled ||
+        this.context.signal.aborted ||
+        !(error instanceof JiraHumanInputCustodyError) ||
+        error.code !== "cancelled"
+      )
+        throw error;
+      // The settled denial takes the normal tool-result path, including the next model round.
+      this.declined = { actionId, digest: bound.argumentsDigest };
+      return undefined;
+    });
+    if (selection === undefined) return;
     this.active = { operation: bound.operation, argumentsDigest: bound.argumentsDigest, selection };
     this.selections.set(actionId, this.active);
     requireDispatch(this.admitted(), "denied", "authority-invalid");
   }
   private finalize(actionId: string): void {
+    if (this.declined?.actionId === actionId) this.declined = undefined;
     const selected = this.selections.get(actionId);
     if (selected === undefined) return;
     cancelUnclaimedJiraHumanInput(
@@ -371,6 +392,7 @@ class JiraChatHumanInputOwner {
       finish: (): void => {
         this.finish();
       },
+      cancelled: (id, digest) => this.declined?.actionId === id && this.declined.digest === digest,
       currentSelection: () => this.active?.selection,
       revisionFor: (actionId, argumentsDigest) => this.revisionFor(actionId, argumentsDigest),
       selectionFor: (operation, argumentsDigest) => this.selectionFor(operation, argumentsDigest),

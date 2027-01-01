@@ -125,7 +125,12 @@ function clearedRevealForChangedFile(
     layoutJson: previous.layoutJson,
   });
   if (activeEditorPane(layout).activeFile === (patch.file ?? "")) return {};
-  return { revealLineStart: undefined, revealLineEnd: undefined, revealRequestId: undefined };
+  return {
+    revealLineStart: undefined,
+    revealLineEnd: undefined,
+    revealRequestId: undefined,
+    revealContentHash: undefined,
+  };
 }
 
 function parsedSessionsWithLegacyFallback(
@@ -380,6 +385,7 @@ export function MultiRootEditorHost({
       // Issue #2621 — the reveal in cfg was addressed to the root that is being left. Selecting a
       // tab by hand is not that request, and cfg keys carry the reveal to whichever root is named
       // there, so the stale line range is dropped instead of following the user to the new tab.
+      revealContentHash: undefined,
       revealLineStart: undefined,
       revealLineEnd: undefined,
       revealRequestId: undefined,

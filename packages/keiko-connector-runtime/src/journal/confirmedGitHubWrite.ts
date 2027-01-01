@@ -14,6 +14,7 @@ import {
   verifyGitHubCreationReceipt,
   executeGitHubMerge,
   previewGitHubMerge,
+  inspectGitHubIssueState,
   previewGitHubIssueRemovals,
   previewGitHubPullTemplate,
   previewGitHubRelease,
@@ -45,11 +46,18 @@ export interface ConfirmedGitHubWriteSession {
   readonly failureLog: GitHubReviewSubmitPorts["failureLog"];
   /** Supplied by a host that verified an explicit, current human-authored merge command. */
   readonly requestedMerge?: boolean;
+  /** Chat supplies a journal scoped to the new human turn and the attempt it observed. */
+  readonly issueDecisionJournal?: (decision: {
+    readonly priorChatId: string;
+    readonly priorTurnRef: string;
+    readonly effect: string;
+  }) => GitHubReviewJournal | undefined;
   readonly journal: GitHubReviewJournal;
   readonly store: ChatToolMutationStore;
   readonly read: Transport["read"];
   readonly confirm: (
     preview: GitHubMutationConfirmation,
+    requireDecision?: boolean,
   ) => Promise<Guard | { readonly reason: string }>;
   readonly write: (
     query: Parameters<Transport["write"]>[0],
@@ -395,6 +403,66 @@ async function reconcileCreation(
   return refusal(input, "outcome-unknown");
 }
 
+function recoveryJournal(
+  session: ConfirmedGitHubWriteSession,
+  key: string,
+): GitHubReviewJournal | undefined {
+  const prior = session.store.find(key);
+  if (prior === undefined || !session.journal.owns(key)) return undefined;
+  return session.issueDecisionJournal?.({
+    priorChatId: prior.chatId,
+    priorTurnRef: prior.turnRef,
+    effect: key,
+  });
+}
+
+async function confirmIssueState(
+  input: GitHubEverydayWriteInput,
+  prepared: Prepared,
+  session: ConfirmedGitHubWriteSession,
+  issueId: number,
+): Promise<Guard | { readonly reason: string }> {
+  const guard = await session.confirm(prepared.confirmation, true);
+  if ("reason" in guard) return guard;
+  if (!guard.current()) return { reason: "approval-stale" };
+  const current = await inspectGitHubIssueState(input, session.read);
+  if (!("id" in current) || current.id !== issueId || current.matches)
+    return { reason: "approval-stale" };
+  return guard;
+}
+
+/** Chat can offer a new issue state assignment after a lost response. Preserve the uncertain
+ * outcome in history. Read before presenting the card and once more after approval. */
+async function resolveIssueState(
+  input: GitHubEverydayWriteInput,
+  prepared: Prepared,
+  session: ConfirmedGitHubWriteSession,
+  key: string,
+): Promise<ManagedMcpToolResult> {
+  const journal = recoveryJournal(session, key);
+  if (!onlyIssueState(input) || journal === undefined || journal.check(key) !== undefined)
+    return refusal(input, "outcome-unknown");
+  try {
+    const observed = await inspectGitHubIssueState(input, session.read);
+    if ("reason" in observed) return refusal(input, observed.reason);
+    if (observed.matches) return refusal(input, "issue-state-present");
+    const guard = await confirmIssueState(input, prepared, session, observed.id);
+    if ("reason" in guard) return refusal(input, guard.reason);
+    return await dispatchConfirmed(input, prepared, { ...session, journal }, key, guard);
+  } catch (error) {
+    session.failureLog.record(error);
+    return refusal(input, "outcome-unknown");
+  }
+}
+
+function onlyIssueState(input: GitHubEverydayWriteInput): boolean {
+  return (
+    input.operation === "github.update-issue" &&
+    (input.arguments.state === "open" || input.arguments.state === "closed") &&
+    Object.keys(input.arguments).every((field) => ["repository", "number", "state"].includes(field))
+  );
+}
+
 export async function executeConfirmedGitHubWrite(
   input: GitHubEverydayWriteInput,
   session: ConfirmedGitHubWriteSession,
@@ -416,6 +484,11 @@ export async function executeConfirmedGitHubWrite(
     }),
   );
   const conflict = previousEffect(session, key);
+  if (
+    (conflict === "outcome-unknown" || conflict === "identity-conflict") &&
+    input.operation === "github.update-issue"
+  )
+    return resolveIssueState(input, prepared, session, key);
   if (conflict !== undefined) return reconcileCreation(input, session, key, conflict);
   const guard = await session.confirm(prepared.confirmation);
   if ("reason" in guard) return refusal(input, guard.reason);

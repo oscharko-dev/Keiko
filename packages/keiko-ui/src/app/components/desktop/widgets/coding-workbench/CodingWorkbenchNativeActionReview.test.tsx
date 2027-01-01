@@ -43,6 +43,26 @@ describe("CodingWorkbenchNativeActionReview", () => {
       },
     };
 
+    it("shows a proposed field choice before any explicit metadata read", async () => {
+      await loadOptionalWidgetMessages("en");
+      const jira = action.jira;
+      if (!jira) throw new Error("Missing test approval");
+      const { container } = render(
+        review({
+          ...action,
+          jira: {
+            ...jira,
+            input: {
+              ...jira.input,
+              fields: { summary: "Selected team", customfield_5: { id: "502" } },
+            },
+            names: { ...jira.names, choices: [["customfield_5", "502", "Logistics"]] },
+          },
+        }),
+      );
+      expect(container).toHaveTextContent("Logistics");
+    });
+
     it("names the operation, the project by name and key, the issue type and the summary", async () => {
       await loadOptionalWidgetMessages("en");
       render(review(action));

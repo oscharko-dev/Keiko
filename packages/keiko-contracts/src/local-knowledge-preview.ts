@@ -100,6 +100,9 @@ export interface StoredPdfCitationPreviewCitation {
 }
 
 export interface CurrentPdfCitationPreviewSnapshot {
+  readonly sectionPath?: readonly string[];
+  readonly tableName?: string;
+  readonly rowIndex?: number;
   readonly lineage: StoredPdfCitationPreviewLineage;
   readonly documentLabel: string;
   readonly documentMediaType: string;
@@ -182,9 +185,11 @@ export interface PdfCitationPreviewCitationStatus {
   readonly display?: PdfCitationPreviewDisplay;
   /** A text-source candidate; an explicit open must revalidate provenance and live bytes. */
   readonly editorOpenAvailable?: true;
+  readonly documentOpenAvailable?: true;
 }
 
 export interface KnowledgeCitationEditorTargetRequest {
+  readonly original?: true;
   readonly chatId: string;
   readonly assistantMessageId: string;
   readonly marker: string | number;
@@ -204,11 +209,31 @@ export const KNOWLEDGE_CITATION_EDITOR_TARGET_REASONS = [
   "editor-read-refused",
 ] as const satisfies readonly KnowledgeCitationEditorTargetReason[];
 
+export interface KnowledgeDocumentPassage {
+  readonly name: string;
+  readonly passage: string;
+  readonly section?: string;
+  readonly page?: number;
+  readonly sheet?: string;
+  readonly row?: number;
+  readonly extension: "docx" | "xlsx";
+  readonly originalAvailable: boolean;
+}
+
 export type KnowledgeCitationEditorTargetResponse =
+  | { readonly outcome: "authorized"; readonly preview: KnowledgeDocumentPassage }
+  | { readonly outcome: "authorized"; readonly original: string }
   | {
       readonly outcome: "authorized";
       /** Server-derived from the stored citation; ordinary Editor guards still apply. */
-      readonly target: { readonly root: string; readonly path: string };
+      readonly target: {
+        readonly root: string;
+        readonly path: string;
+        readonly lineStart?: number;
+        readonly lineEnd?: number;
+        readonly expectedContentHash?: string;
+        readonly positionUnknown?: true;
+      };
     }
   | { readonly outcome: "rejected"; readonly reason: KnowledgeCitationEditorTargetReason };
 

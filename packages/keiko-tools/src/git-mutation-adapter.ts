@@ -47,6 +47,7 @@ export interface GitBranchSwitchExecRequest {
 }
 
 export interface GitStageExecRequest {
+  readonly hunkId?: string;
   readonly pathspecs: readonly string[];
   readonly verified?: GitVerifiedCommitPrecondition;
   readonly worktreeDigest?: string;
@@ -265,6 +266,8 @@ export function buildBranchSwitchArgv(req: GitBranchSwitchExecRequest): GitMutat
 }
 
 export function buildStageArgv(req: GitStageExecRequest): GitMutationArgvPlan {
+  if (req.hunkId !== undefined)
+    throw new GitMutationArgvError("partial stage requires an index transaction");
   return [["add", "--", ...assertPathspecs(req.pathspecs)]];
 }
 

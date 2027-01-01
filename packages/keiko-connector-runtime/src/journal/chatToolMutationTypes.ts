@@ -45,6 +45,13 @@ export interface McpChatToolMutationIntent extends ChatToolMutationIdentity {
   readonly bindingGeneration: null;
   readonly credentialGeneration: null;
   readonly configurationDigest: string;
+  /** A decision on an observed issue state, bound to the exact uncertain attempt.
+   * In-memory admission evidence only. Not a stored result or a general retry flag. */
+  readonly issueStateDecision?: {
+    readonly priorChatId: string;
+    readonly priorTurnRef: string;
+    readonly effect: string;
+  };
   readonly serverName: string;
   readonly toolName: string;
   readonly operation: string;

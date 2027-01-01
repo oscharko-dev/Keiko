@@ -1380,6 +1380,34 @@ describe("runUiCli", () => {
     }
   });
 
+  it("explains a read-only database at direct UI startup without exposing paths", async () => {
+    const { io, err } = captureIo();
+    const cwd = await mkdtemp(join(REAL_TMPDIR, "keiko-ui-denied-"));
+    try {
+      const result = await runUiCli(
+        [],
+        io,
+        { KEIKO_STATE_DIR: cwd },
+        {
+          staticRoot,
+          hashesFile: join(staticRoot, "csp-hashes.json"),
+          cwd,
+          buildHandlerDeps: (): never => {
+            throw Object.assign(new Error("private-path"), {
+              code: "ERR_SQLITE_ERROR",
+              errcode: 1032,
+            });
+          },
+        },
+      );
+      expect(result).toBe(2);
+      expect(err.join("")).toMatch(/write.*data folder.*allow.*start/iu);
+      expect(err.join("")).not.toContain("private-path");
+    } finally {
+      await removeFolder(cwd);
+    }
+  });
+
   it("preserves explicit state overrides while defaulting missing runtime paths", async () => {
     const { io } = captureIo();
     const cwd = await mkdtemp(join(REAL_TMPDIR, "keiko-ui-cli-state-override-"));
