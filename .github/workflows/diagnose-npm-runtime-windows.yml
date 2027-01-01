@@ -1,0 +1,89 @@
+# Diagnosis only, on its own branch: the failed admission of the released root, eight times.
+name: Diagnose npm runtime admission on Windows
+
+on:
+  push:
+    branches: [claude/project-thread-b2dcan]
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  admit:
+    name: Admission ${{ matrix.run }} of 8
+    runs-on: windows-2025
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        run: [1, 2, 3, 4, 5, 6, 7, 8]
+    env:
+      PRODUCT_SHA: 026d68bb40deb2c37f4e5e69f41fcdc3c1b6dbb2
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ env.PRODUCT_SHA }}
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          path: .diagnosis
+          sparse-checkout: scripts/diagnose
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify the exact checkout, native hardware and toolchain
+        shell: pwsh
+        run: |
+          $sha = git rev-parse HEAD
+          if ($LASTEXITCODE -or $sha -ne $env:PRODUCT_SHA) { throw 'Unexpected candidate checkout' }
+          node scripts/check-runtime-toolchain.mjs --exact
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          if ((node -p process.platform) -ne 'win32' -or (node -p process.arch) -ne 'x64') {
+            throw 'Unexpected Node platform or architecture'
+          }
+      - name: Install dependencies for npm runtime qualification
+        shell: pwsh
+        run: npm ci --ignore-scripts --no-audit --no-fund
+      - name: Build the released-artifact qualification harness
+        shell: pwsh
+        run: npm run build:packages
+      - name: Download the staged root of the tag build
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: npm-root-release-1
+          run-id: 53141660775
+          github-token: ${{ github.token }}
+          path: ${{ runner.temp }}/keiko-npm-product
+      - name: Keep the test state for the diagnosis
+        shell: pwsh
+        run: node .diagnosis/scripts/diagnose/keep-npm-runtime-state.mjs
+      - name: Restore the stock container access of the hosted Windows image
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Install and admit the npm runtime from the reviewed registry artifact
+        shell: pwsh
+        env:
+          KEIKO_DIAG_DIR: ${{ runner.temp }}/diagnosis
+        run: |
+          New-Item -ItemType Directory -Force $env:KEIKO_DIAG_DIR | Out-Null
+          $archive = Join-Path $env:RUNNER_TEMP "keiko-npm-product/keiko-root.tgz"
+          $sha = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
+          if (-not $sha.StartsWith('82283aa3')) { throw "Unexpected root archive $sha" }
+          $receipt = Join-Path $env:RUNNER_TEMP "npm-runtime-receipt.json"
+          node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-release windows-x64 $receipt $archive $sha 2>&1 |
+            Tee-Object -FilePath (Join-Path $env:KEIKO_DIAG_DIR "output.txt")
+          exit $LASTEXITCODE
+      - name: Keep the log and the output, also when green
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: diagnosis-${{ matrix.run }}
+          path: |
+            ${{ runner.temp }}/diagnosis
+            ${{ runner.temp }}/npm-runtime-failure.json
+          if-no-files-found: warn
+          retention-days: 7

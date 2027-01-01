@@ -2,9 +2,6 @@ name: CI comparison
 
 # A separate caller can pass a PR event without changing the production triggers.
 on:
-  # Comparison run on one branch only. Remove before this workflow goes anywhere else.
-  push:
-    branches: [claude/project-thread-b2dcan]
   workflow_dispatch:
   workflow_call:
     secrets:
