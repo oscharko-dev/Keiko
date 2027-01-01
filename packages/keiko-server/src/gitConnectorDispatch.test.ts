@@ -47,7 +47,7 @@ it("ends a cancelled clone through a GitHub connection with its helper", async (
   const target = join(root, "cloned");
   const url = `https://127.0.0.1:${String(address.port)}/slow.git`;
   const run = createGitConnectorCloneRunner([], gitConnectorDispatch(nodeSpawnFn), {
-    noProxy: ["127.0.0.1"],
+    direct: true,
   });
   const result = await run([...GIT_BASE_ARGS, "clone", "--no-checkout", url, target], {
     cwd: root,
