@@ -76,6 +76,32 @@ function deps(env: Record<string, string>): UiHandlerDeps {
 }
 
 describe("the update check's npm registry (#4877)", () => {
+  it("refuses a public HTTP login before requesting the latest version", async () => {
+    const env = npmConfig(`registry=http://192.0.2.5/
+//192.0.2.5/:_authToken=${TOKEN}`);
+    const result = await fetchRegistryLatestVersion(deps(env), "1.0.0");
+    expect(result.status).toBe("unavailable");
+    expect(result.warning).toContain("HTTPS");
+  });
+
+  it("uses the effective proxy route even for loopback and honours a matching exemption", async () => {
+    const registry = await fakeRegistry(() => ({ status: 200, body: { latest: "9.9.9" } }));
+    const host = new URL(registry.base).host;
+    const env = npmConfig(
+      `registry=${registry.base}\n//${host}/repository/npm-group/:_authToken=${TOKEN}`,
+    );
+    const proxied = { ...env, HTTP_PROXY: new URL(registry.base).origin };
+    const refusal = await fetchRegistryLatestVersion(deps(proxied), "1.0.0");
+    expect(refusal.warning).toContain("HTTPS");
+    expect(registry.seen).toHaveLength(0);
+    const allowed = await fetchRegistryLatestVersion(
+      deps({ ...proxied, KEIKO_NO_PROXY: "127.0.0.1" }),
+      "1.0.0",
+    );
+    expect(allowed.status).toBe("ok");
+    expect(registry.seen).toHaveLength(1);
+  });
+
   it("reads Keiko's latest version from the configured gateway with the person's token", async () => {
     const registry = await fakeRegistry((url) =>
       decodeURIComponent(url).endsWith("/-/package/@oscharko-dev/keiko/dist-tags")

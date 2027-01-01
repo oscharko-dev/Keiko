@@ -3760,6 +3760,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "damagedData.originals": "Gelöscht wurde nichts, die Originale liegen hier:",
   "damagedData.next":
     "Wenn du eine Sicherung deines Keiko-Datenordners hast, beende Keiko, spiele sie zurück und starte neu. Sonst behalte das Original und frage deinen Support.",
+  "registryLogin.title": "Deine Paketquelle verwendet HTTP",
+  "registryLogin.body":
+    "Deine Anmeldedaten werden im internen Netzwerk unverschlüsselt übertragen. Stelle die Adresse der Paketquelle auf HTTPS um.",
+  "registryLogin.refused": "Die Anmeldung bei der Paketquelle erfordert HTTPS",
+  "registryLogin.next":
+    "Keiko hat die Anfrage gestoppt. Stelle die Adresse der Paketquelle auf HTTPS um.",
+  "registryLogin.close": "Hinweis zur Paketquelle schließen",
   "damagedData.close": "Meldung schließen",
   "browserApproval.title": "Diesen Browser verbinden",
   "browserApproval.close": "Schließen",

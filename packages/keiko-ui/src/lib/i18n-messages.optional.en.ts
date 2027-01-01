@@ -3561,6 +3561,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "damagedData.originals": "Nothing was deleted, the originals are here:",
   "damagedData.next":
     "If you have a backup of your Keiko data folder, end Keiko, restore it and start again. Otherwise keep the original and ask your support.",
+  "registryLogin.title": "Your registry uses HTTP",
+  "registryLogin.body":
+    "Your sign-in travels unencrypted on the internal network. Switch the registry URL to HTTPS.",
+  "registryLogin.refused": "Registry sign-in needs HTTPS",
+  "registryLogin.next": "Keiko stopped the request. Switch the registry URL to HTTPS.",
+  "registryLogin.close": "Close registry notice",
   "damagedData.close": "Close message",
   "browserApproval.title": "Connect this browser",
   "browserApproval.close": "Close",

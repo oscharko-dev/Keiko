@@ -21,6 +21,8 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Improved
 
+- Packages: Keiko tells you when to switch your registry URL to HTTPS.
+
 - Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931
 - Coding Workbench: A line under the input says that your unsent task text is kept as a draft, and lets you clear it and undo that. #5012
 - Coding Workbench: The controls under the input now stay in one line, also in a narrow window and while a task runs. What finds no room there moves behind the plus, which marks and names what is switched on. #5012

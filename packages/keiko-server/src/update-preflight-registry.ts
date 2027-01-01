@@ -1,3 +1,5 @@
+import { registryLoginObserver } from "./registry-login-notice.js";
+import { RegistryLoginRefusal } from "@oscharko-dev/keiko-security";
 import {
   isStableProductVersion as isStableVersion,
   isProductVersion,
@@ -339,18 +341,24 @@ function readRegistryDocument(
   maxBytes: number,
 ): Promise<Response> {
   const { deps, source } = read;
+  const credential = source.status === "configured" ? source.credential : undefined;
   return gatewayFetch(`${source.registryUrl}${path}`, {
     method: "GET",
     headers: {
       Accept: accept,
-      ...registryAuthorization(source.status === "configured" ? source.credential : undefined),
+      ...registryAuthorization(credential),
     },
     fetchImpl: deps.gatewayReadinessFetch,
     log: deps.activityLog ?? processServerLogSink(),
     logContext: { correlationId: read.correlationId ?? UNKNOWN_CORRELATION_ID },
     timeoutMs: UPDATE_PREFLIGHT_TIMEOUT_MS,
     maxResponseBytes: maxBytes,
-    egress: registryEgress(currentGatewayEgressConfig(deps), source),
+    egress: {
+      ...registryEgress(currentGatewayEgressConfig(deps), source),
+      ...(credential !== undefined && source.registryUrl.startsWith("http:")
+        ? { registryLogin: registryLoginObserver(deps, source.registryUrl, read.correlationId) }
+        : {}),
+    },
   });
 }
 
@@ -440,6 +448,13 @@ export async function fetchRegistryLatestVersion(
 
 // An answer that could not be read is not an unreachable source.
 function thrownOutcome(source: RegistrySourceKind, error: unknown): RegistryOutcome {
+  if (error instanceof RegistryLoginRefusal)
+    return {
+      status: "unavailable",
+      source,
+      failure: "registry-config-refused",
+      warning: error.message,
+    };
   const failure = registryFailure(error);
   if (failure === "json-invalid") {
     return {
