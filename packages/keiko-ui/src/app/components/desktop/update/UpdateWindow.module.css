@@ -31,6 +31,11 @@
   color: color-mix(in oklch, var(--feedback-danger) 78%, var(--text-secondary));
 }
 
+.cmpCommandOption {
+  display: inline-block;
+  max-width: 100%;
+}
+
 .cmpCommandLine > .cmpCommandCopyCode {
   min-width: 0;
   overflow-wrap: anywhere;

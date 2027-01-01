@@ -151,6 +151,25 @@ function sentText(result: ReadAndFitResult): string {
 }
 
 describe("located window ownership before actual source reads", () => {
+  it.each([301, 302])("keeps the semantic caveat for a shared hit at line %i", async (line) => {
+    const lexical = located(301, 0.9);
+    const semantic: EvidenceAtom = {
+      ...located(line, 0.4),
+      stableId: "semantic-hit",
+      provenance: {
+        ...lexical.provenance,
+        kind: "semantic-search",
+        tool: "repo.semanticSearch:stub",
+      },
+    };
+    const result = await readAndFit([lexical, semantic], 8192);
+    expect(sentText(result)).toContain(
+      "Related semantic context (not verified as an exact literal match)",
+    );
+    expect(result.pack.files[0]?.excerpts[0]?.atom.score).toBe(lexical.score);
+    expect(result.pack.files[0]?.excerpts[0]?.atom.provenance.tool).toBe(lexical.provenance.tool);
+  });
+
   it.each([false, true])(
     "retains the stronger late body despite a higher path-only score: reverse=%s",
     async (reverse) => {

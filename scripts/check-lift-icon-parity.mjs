@@ -10,6 +10,9 @@
 // every shared icon key produces the same sequence. Exit code is non-zero on any divergence
 // so CI can gate on it; the pure `checkParity` helper is exported for the co-located test.
 //
+// The gate fails closed: anything it cannot read as one of those operations is refused, because
+// text it skipped could redraw the icon while the two sides still compare as equal.
+//
 // Deliberately NOT: byte-comparing the rendered SVG output. Both files share identical
 // helper math (arc, ring, box, star4, gearPath) so an equal operation sequence implies an
 // equal rendered path. Comparing the operation sequence catches the class of edit that
@@ -72,34 +75,43 @@ function extractOpsFromJsx(customPath) {
   return result;
 }
 
+const isBlankJsxChild = (child) => child.type === "JSXText" && child.value.trim() === "";
+
+function refuseJsx(what, node, source) {
+  throw new Error(`unrecognised JSX ${what}: ${source.slice(node.start, node.end).slice(0, 80)}`);
+}
+
 function jsxValueToOps(node, source) {
   if (node.type === "JSXElement") return [jsxElementToOp(node, source)];
   if (node.type === "JSXFragment") {
     return node.children
-      .filter((child) => child.type === "JSXElement")
-      .map((child) => jsxElementToOp(child, source));
+      .filter((child) => !isBlankJsxChild(child))
+      .map((child) => {
+        if (child.type !== "JSXElement") refuseJsx("child", child, source);
+        return jsxElementToOp(child, source);
+      });
   }
   throw new Error(`unexpected JSX value node ${node.type} at ${node.start}`);
 }
 
 function jsxElementToOp(elem, source) {
   const tag = elem.openingElement.name.name;
+  if (!elem.children.every(isBlankJsxChild)) refuseJsx("nested content", elem, source);
   const attrs = new Map();
   for (const attr of elem.openingElement.attributes) {
-    if (attr.type !== "JSXAttribute") continue;
-    const attrName = attr.name.name;
-    if (attr.value?.type === "StringLiteral") {
-      attrs.set(attrName, { kind: "literal", value: attr.value.value });
-    } else if (attr.value?.type === "JSXExpressionContainer") {
-      const exprSrc = source.slice(attr.value.expression.start, attr.value.expression.end);
-      const parsed = parseHelperCall(exprSrc);
-      attrs.set(attrName, parsed ?? { kind: "expr", source: exprSrc });
-    } else if (attr.value === null || attr.value === undefined) {
-      // boolean-shorthand attribute
-      attrs.set(attrName, { kind: "boolean", value: true });
-    }
+    if (attr.type !== "JSXAttribute") refuseJsx("spread", attr, source);
+    attrs.set(attr.name.name, jsxAttributeValue(attr, source));
   }
   return { tag, attrs };
+}
+
+function jsxAttributeValue(attr, source) {
+  // boolean-shorthand attribute
+  if (attr.value === null || attr.value === undefined) return { kind: "boolean", value: true };
+  if (attr.value.type === "StringLiteral") return { kind: "literal", value: attr.value.value };
+  if (attr.value.type !== "JSXExpressionContainer") refuseJsx("attribute", attr, source);
+  const exprSrc = source.slice(attr.value.expression.start, attr.value.expression.end);
+  return parseHelperCall(exprSrc) ?? { kind: "expr", source: exprSrc };
 }
 
 function parseHelperCall(src) {
@@ -378,7 +390,12 @@ function jsOperandToOp(operand) {
   // P(...) case
   if (/^P\s*\(/u.test(operand)) {
     // Prettier leaves a trailing comma when it wraps the argument of P() onto its own line.
-    const inner = extractParen(operand, operand.indexOf("(")).trim().replace(/,$/u, "");
+    const open = operand.indexOf("(");
+    const argument = extractParen(operand, open);
+    if (operand.slice(open + argument.length + 2).trim() !== "") {
+      throw new Error(`unrecognised text after P(...): ${operand.slice(0, 80)}`);
+    }
+    const inner = argument.trim().replace(/,$/u, "");
     // Helper call inside P(...)
     const helperCall = parseHelperCall(inner);
     if (helperCall) return helperCall;
@@ -476,6 +493,8 @@ function normaliseCallArgs(helper, args) {
 }
 
 function normaliseJsxPath(op) {
+  const extra = [...op.attrs.keys()].filter((name) => name !== "d");
+  if (extra.length > 0) throw new Error(`unrecognised <path> attribute: ${extra.join(", ")}`);
   const dAttr = op.attrs.get("d");
   if (!dAttr) throw new Error("<path> without d attribute");
   if (dAttr.kind === "literal") return { kind: "path", value: dAttr.value };
@@ -492,7 +511,8 @@ function normaliseJsxPath(op) {
 function normaliseJsxLiteralPrimitive(op, kind) {
   const primitive = { kind };
   for (const [k, v] of op.attrs) {
-    if (v.kind === "literal") primitive[k] = String(v.value);
+    if (v.kind !== "literal") throw new Error(`unrecognised <${op.tag}> attribute: ${k}`);
+    primitive[k] = String(v.value);
   }
   return primitive;
 }
@@ -515,7 +535,7 @@ const RECT_RE = /<rect\b([^/>]*)\/>/gu;
 // pathological input, so we scan the tape once with no backtracking.
 const isNameStart = (ch) => ch !== undefined && /[A-Za-z]/u.test(ch);
 const isNameTail = (ch) => ch !== undefined && /[A-Za-z0-9_-]/u.test(ch);
-const isInlineSpace = (ch) => ch === " " || ch === "\t";
+const isInlineSpace = (ch) => ch !== undefined && /\s/u.test(ch);
 
 function skipInlineSpace(src, from) {
   let i = from;
@@ -536,17 +556,22 @@ function readQuotedValue(src, from) {
   return { value: src.slice(from, i), end: i + 1 };
 }
 
+// A bare or unquoted attribute would still draw, so text that is no `name="value"` pair is refused.
+function refuseAttribute(src, from) {
+  throw new Error(`unreadable attribute text in an icon element: ${src.slice(from).trim()}`);
+}
+
 function parseOneAttribute(src, from) {
   let i = skipInlineSpace(src, from);
   if (i >= src.length) return { done: true };
-  if (!isNameStart(src[i])) return { skipTo: i + 1 };
+  if (!isNameStart(src[i])) refuseAttribute(src, i);
   const { name, end: afterName } = readName(src, i);
   i = skipInlineSpace(src, afterName);
-  if (src[i] !== "=") return { skipTo: afterName };
+  if (src[i] !== "=") refuseAttribute(src, from);
   i = skipInlineSpace(src, i + 1);
-  if (src[i] !== '"') return { skipTo: i };
+  if (src[i] !== '"') refuseAttribute(src, from);
   const value = readQuotedValue(src, i + 1);
-  if (value === null) return { done: true };
+  if (value === null) refuseAttribute(src, from);
   return { name, value: value.value, next: value.end };
 }
 
@@ -556,14 +581,33 @@ function parseAttrList(attrsSrc) {
   while (i < attrsSrc.length) {
     const step = parseOneAttribute(attrsSrc, i);
     if (step.done) break;
-    if (step.skipTo !== undefined) {
-      i = step.skipTo;
-      continue;
-    }
+    // A browser draws the first of two equal names, this reader would keep the last.
+    if (Object.hasOwn(attrs, step.name)) refuseAttribute(attrsSrc, i);
     attrs[step.name] = step.value;
     i = step.next;
   }
   return attrs;
+}
+
+/** Every primitive of a raw string, in encounter order. */
+function rawPrimitives(raw) {
+  const primitives = [];
+  for (const m of raw.matchAll(CIRCLE_RE)) {
+    primitives.push({ start: m.index, kind: "circle", ...parseAttrList(m[1]) });
+  }
+  for (const m of raw.matchAll(RECT_RE)) {
+    primitives.push({ start: m.index, kind: "rectPrimitive", ...parseAttrList(m[1]) });
+  }
+  const leftover = raw.replace(CIRCLE_RE, "").replace(RECT_RE, "").trim();
+  if (leftover !== "") {
+    throw new Error(`unrecognised markup in a raw string: ${leftover.slice(0, 80)}`);
+  }
+  primitives.sort((a, b) => a.start - b.start);
+  return primitives.map((primitive) => {
+    const rest = { ...primitive };
+    delete rest.start;
+    return rest;
+  });
 }
 
 function normaliseFromJs(ops) {
@@ -574,21 +618,7 @@ function normaliseFromJs(ops) {
     } else if (op.kind === "path") {
       out.push({ kind: "path", value: op.value });
     } else if (op.kind === "raw") {
-      // Extract each primitive in encounter order.
-      const raw = op.value;
-      const primitives = [];
-      for (const m of raw.matchAll(CIRCLE_RE)) {
-        primitives.push({ start: m.index, kind: "circle", ...parseAttrList(m[1]) });
-      }
-      for (const m of raw.matchAll(RECT_RE)) {
-        primitives.push({ start: m.index, kind: "rectPrimitive", ...parseAttrList(m[1]) });
-      }
-      primitives.sort((a, b) => a.start - b.start);
-      for (const p of primitives) {
-        const rest = { ...p };
-        delete rest.start;
-        out.push(rest);
-      }
+      out.push(...rawPrimitives(op.value));
     }
   }
   return out;

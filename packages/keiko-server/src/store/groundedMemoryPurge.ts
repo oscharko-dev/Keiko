@@ -1,3 +1,4 @@
+import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import type { DatabaseSync } from "node:sqlite";
 import {
   activityLogEvent,
@@ -169,7 +170,7 @@ function reportScrubFailure(source: string, error: unknown): void {
 
 // A store that a build of this change from before the table existed left at the purge version has
 // no table: what it owes is unknown, and it is read as owing nothing.
-function hasPendingScrubsTable(db: DatabaseSync): boolean {
+export function hasPendingScrubsTable(db: DatabaseSync): boolean {
   return (
     db
       .prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'store_pending_scrubs'")
@@ -287,5 +288,6 @@ export function finishGroundedMemoryPurge(
 export function resumeGroundedMemoryScrub(db: DatabaseSync, activityLog?: ServerLogSink): void {
   const owed = readOwedScrub(db);
   if (owed === undefined) return;
-  emitPurgeLine(owed, scrubStoreFiles(db), "resumed", activityLog);
+  const scrubbed = duringDataUpgrade(() => scrubStoreFiles(db));
+  emitPurgeLine(owed, scrubbed, "resumed", activityLog);
 }

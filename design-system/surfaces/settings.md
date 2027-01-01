@@ -11,6 +11,7 @@ The generic settings study lacks model role, verification, import and authorizat
 
 ## Migration package 4
 
+- [AskHumanMcpSettings.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/AskHumanMcpSettings.tsx)
 - [AutonomySettings.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/AutonomySettings.module.css)
 - [AutonomySettings.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/AutonomySettings.tsx)
 - [EditorProfilePortability.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/EditorProfilePortability.tsx)
@@ -20,6 +21,7 @@ The generic settings study lacks model role, verification, import and authorizat
 - [KeyboardShortcutsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/KeyboardShortcutsPanel.tsx)
 - [ManagedLanguageSettings.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ManagedLanguageSettings.module.css)
 - [ManagedLanguageSettings.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ManagedLanguageSettings.tsx)
+- [McpConnectionFeedback.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpConnectionFeedback.tsx)
 - [McpServerAuthorization.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpServerAuthorization.tsx)
 - [McpServerAvailability.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpServerAvailability.tsx)
 - [McpSettingsForm.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsForm.tsx)
@@ -28,7 +30,9 @@ The generic settings study lacks model role, verification, import and authorizat
 - [McpSettingsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/McpSettingsPanel.tsx)
 - [ModelSettings.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettings.module.css)
 - [ModelSettingsView.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelSettingsView.tsx)
+- [SettingsIssue.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsIssue.tsx)
 - [SettingsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsPanel.tsx)
+- [SettingsTabs.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/SettingsTabs.module.css)
 - [WorkspaceSnippetsPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/WorkspaceSnippetsPanel.tsx)
 - [modelReadiness.ts](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/modelReadiness.ts)
 - [ModelRoleControls.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/ModelRoleControls.tsx)

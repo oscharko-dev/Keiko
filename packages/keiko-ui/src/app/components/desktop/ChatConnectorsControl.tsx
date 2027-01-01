@@ -247,6 +247,7 @@ export function ChatConnectorsControl({
     <ConnectorsMenu
       servers={servers.servers}
       selectedServers={chat.mcpServers}
+      mcpCatalogChecking={servers.catalogStatus === "checking"}
       pods={pods.pods}
       boundPodId={chat.jiraPodBinding?.podId}
       github={gitHubMenu(github, chat.githubPodBinding?.podId, patch.submit)}

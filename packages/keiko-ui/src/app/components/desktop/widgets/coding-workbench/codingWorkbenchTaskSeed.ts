@@ -42,6 +42,7 @@ import { CODING_WORKBENCH_TASK_INTENT_MAX_CHARS } from "@oscharko-dev/keiko-cont
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 
+import { useAnswerClose } from "./CodingWorkbenchSlotScope";
 import type { CodingTaskHandoff } from "./useCodingTaskSession";
 
 /** A draft another window handed to the Workbench (a Chat answer), with the id of that handoff. */
@@ -68,11 +69,6 @@ interface TaskSeedReviewDraft {
     action: CodingWorkbenchHandoffResolution["action"],
     apply: (command: CodingWorkbenchHandoffResolution) => Promise<boolean>,
   ) => Promise<boolean>;
-}
-
-/** The draft with a line reference after the person's own words. */
-export function seededDraft(current: string, seed: string): string {
-  return current.trim().length === 0 ? seed : current.trimEnd() + "\n\n" + seed;
 }
 
 function taskSeedPrefix(draft: string): string {
@@ -203,20 +199,31 @@ function useDurableSeedResolution(
   return { submit, pending, resolution };
 }
 
+interface WorkbenchDraftClose extends Pick<ChatDraftPersistence, "prepareClose" | "isCloseReady"> {
+  readonly windowId: string;
+}
+
 function useTaskSeedClosePreparation(
-  windowId: string | undefined,
+  draftWindowId: string | undefined,
   latest: RefObject<TaskSeedOwner>,
   handled: RefObject<string | null>,
   { pending, submit }: Pick<ReturnType<typeof useDurableSeedResolution>, "pending" | "submit">,
+  drafts: WorkbenchDraftClose | undefined,
 ): void {
+  const answers = useAnswerClose();
+  // Restored windows can have local-only ids. They still participate in Close without acquiring a draft key.
+  const windowId = draftWindowId ?? answers.windowId;
+  const { prepareClose, isCloseReady } = drafts ?? {};
   useLayoutEffect(() => {
     if (windowId === undefined) return;
-    const isReady = (): boolean => {
+    const seedReady = (): boolean => {
       const seed = latest.current.seed;
       return seed?.draft?.windowId !== windowId || seed.id === handled.current;
     };
     const prepare = async (): Promise<boolean> => {
-      if (isReady()) return true;
+      if (!answers.approve()) return false;
+      if (prepareClose !== undefined && !(await prepareClose())) return false;
+      if (seedReady()) return true;
       const owner = latest.current;
       const seed = owner.seed;
       if (seed === undefined || seed.draft?.waiting === true) return false;
@@ -226,8 +233,13 @@ function useTaskSeedClosePreparation(
       const owner = workbenchHandoffReference(cfg);
       return owner === undefined || latest.current.seed?.draft?.binding === sourceBinding(owner);
     };
-    return registerWindowClosePreparation(windowId, prepare, isReady, acceptsConfig);
-  }, [handled, latest, pending, submit, windowId]);
+    return registerWindowClosePreparation(
+      windowId,
+      prepare,
+      () => answers.ready() && (isCloseReady?.() ?? true) && seedReady(),
+      acceptsConfig,
+    );
+  }, [answers, handled, isCloseReady, latest, pending, prepareClose, submit, windowId]);
 }
 
 function canUseSeed(seed: CodingWorkbenchTaskSeed | undefined): boolean {
@@ -238,6 +250,7 @@ function useTaskSeedActions(
   latest: RefObject<TaskSeedOwner>,
   handled: RefObject<string | null>,
   seed: CodingWorkbenchTaskSeed | undefined,
+  drafts: WorkbenchDraftClose | undefined,
 ): {
   readonly add: (id: string, text: string) => boolean;
   readonly dismiss: (id: string) => boolean;
@@ -245,7 +258,13 @@ function useTaskSeedActions(
 } {
   const durable = useDurableSeedResolution(latest, handled);
   const { submit, resolution } = durable;
-  useTaskSeedClosePreparation(seed?.draft?.windowId, latest, handled, durable);
+  useTaskSeedClosePreparation(
+    drafts?.windowId ?? seed?.draft?.windowId,
+    latest,
+    handled,
+    durable,
+    drafts,
+  );
   const add = useCallback(
     (id: string, text: string): boolean => {
       const owner = latest.current;
@@ -325,6 +344,7 @@ export function useCodingWorkbenchTaskSeed(
   onHandled: (() => void) | undefined,
   gate: CodingWorkbenchTaskSeedGate,
   commitHandoff?: CommitTaskHandoff,
+  drafts?: WorkbenchDraftClose,
 ): CodingWorkbenchTaskSeedNotice {
   const handled = useRef<string | null>(null);
   const withheld = useRef<string | null>(null);
@@ -334,7 +354,7 @@ export function useCodingWorkbenchTaskSeed(
   useLayoutEffect((): void => {
     latest.current = owner;
   });
-  const actions = useTaskSeedActions(latest, handled, seed);
+  const actions = useTaskSeedActions(latest, handled, seed, drafts);
   const { add } = actions;
   const remaining = taskSeedRoom(draft);
   useFreshTaskSeed(seed, gate, remaining, { handled, withheld, add });
@@ -430,7 +450,7 @@ export function taskSeedGate(
   draftLoading: boolean,
 ): CodingWorkbenchTaskSeedGate {
   // The window's saved draft is the base the text is appended to: applied before that base is read,
-  // the saved draft would arrive as a second version and the draft would stop saving in a conflict.
+  // the saved draft would go before it only later, and the room left for the text would be wrong.
   if (draftLoading) return "wait";
   if (runStatus === "idle" || runStatus === "loading" || handoff === "pending") return "wait";
   if (handoff === "task") return "held";

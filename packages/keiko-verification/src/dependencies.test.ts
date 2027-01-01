@@ -25,6 +25,7 @@ import {
 import {
   DEPENDENCY_APPROVED_REGISTRY,
   DEPENDENCY_INSTALL_ARGS,
+  npmInstallRoot,
   planDependencyBootstrap,
   runDependencyBootstrap,
   type DependencyBootstrapDeps,
@@ -105,6 +106,17 @@ function writeLockfile(root: string, packages?: Readonly<Record<string, unknown>
   writeFileSync(join(root, "package-lock.json"), lockfileText(packages), "utf8");
 }
 
+function writePadLockfile(root: string, version: string): void {
+  writeLockfile(root, {
+    "": { dependencies: { "left-pad": version } },
+    "node_modules/left-pad": {
+      ...registryEntry("left-pad"),
+      version,
+      resolved: `${DEPENDENCY_APPROVED_REGISTRY}left-pad/-/left-pad-${version}.tgz`,
+    },
+  });
+}
+
 // npm's hidden lockfile: the tree an install left behind, which the bootstrap reads back.
 function writeInstalledTree(
   root: string,
@@ -165,7 +177,7 @@ describe("planDependencyBootstrap", () => {
   it("never accepts a workspace-written completion marker as install evidence", () => {
     const root = tempRoot();
     writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
-    writeLockfile(root);
+    writePadLockfile(root, "1.0.0");
     writeInstalledTree(root);
     writeFileSync(join(root, "node_modules", ".keiko-install-complete"), "", "utf8");
     expect(planFor(root).kind).toBe("install");
@@ -367,17 +379,142 @@ describe("planDependencyBootstrap", () => {
   it("reports lockfile 'present' in an install plan when a root lockfile already exists", () => {
     const root = tempRoot();
     writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
-    writeLockfile(root);
+    writePadLockfile(root, "1.0.0");
     expect(planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs)).toEqual({
       kind: "install",
       lockfile: "present",
     });
   });
 
+  it.each(["host-shell", "verification-steps"] as const)(
+    "checks npm-shrinkwrap before package-lock for %s",
+    (consumer) => {
+      const root = tempRoot();
+      const dependencies = { "left-pad": "1.3.0" };
+      writeManifest(root, { dependencies });
+      const shrinkwrap = join(root, "npm-shrinkwrap.json");
+      const plan = (): ReturnType<typeof planDependencyBootstrap> =>
+        planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs, undefined, undefined, consumer);
+      writePadLockfile(root, "1.0.0");
+      writeFileSync(shrinkwrap, lockfileText({ "": { dependencies } }));
+      expect(plan()).toMatchObject({ kind: "install", lockfile: "present" });
+
+      writePadLockfile(root, "1.3.0");
+      writeFileSync(shrinkwrap, lockfileText({ "": { dependencies: { "left-pad": "1.0.0" } } }));
+      expect(plan()).toMatchObject({ kind: "refused", reason: "lockfile-mismatch" });
+    },
+  );
+
+  it.each(["host-shell", "verification-steps"] as const)(
+    "checks added and removed workspace members for %s",
+    (consumer) => {
+      const root = tempRoot();
+      const dependencies = { "left-pad": "1.3.0" };
+      const workspaces = ["packages/*", "!packages/{skip,legacy}"];
+      writeManifest(root, { dependencies, workspaces });
+      for (const name of ["a", "skip"]) {
+        const path = join(root, "packages", name);
+        mkdirSync(path, { recursive: true });
+        writeManifest(path, { name, version: "1.0.0" });
+      }
+      writeLockfile(root, {
+        "": { dependencies, workspaces },
+        "packages/a": { name: "a", version: "1.0.0" },
+        "node_modules/a": { resolved: "packages/a", link: true },
+      });
+      const plan = (): ReturnType<typeof planDependencyBootstrap> =>
+        planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs, undefined, undefined, consumer);
+      expect(plan()).toMatchObject({ kind: "install", lockfile: "present" });
+
+      const added = join(root, "packages", "b");
+      mkdirSync(added);
+      writeManifest(added, { name: "b", version: "1.0.0", dependencies: { "left-pad": "1.3.0" } });
+      expect(plan()).toMatchObject({ kind: "refused", reason: "lockfile-mismatch" });
+
+      rmSync(added, { recursive: true });
+      rmSync(join(root, "packages", "a"), { recursive: true });
+      expect(plan()).toMatchObject({ kind: "refused", reason: "lockfile-mismatch" });
+    },
+  );
+
+  it.each([
+    { workspaces: ["packages/k*", "!packages/??"], dir: "keep" },
+    { workspaces: ["packages/KEIKO-*"], dir: "keiko-a" },
+    { workspaces: ["packages/*", "!packages/keep/", "packages/keep"], dir: "keep" },
+  ])(
+    "accepts npm's root-only lockfile for workspace patterns $workspaces",
+    ({ workspaces, dir }) => {
+      const root = tempRoot();
+      const dependencies = { "left-pad": "1.3.0" };
+      writeManifest(root, { dependencies, workspaces });
+      const member = join(root, "packages", dir);
+      mkdirSync(member, { recursive: true });
+      writeManifest(member, { name: dir, version: "1.0.0" });
+      writeLockfile(root, { "": { dependencies, workspaces } });
+
+      expect(planFor(root)).toMatchObject({ kind: "install", lockfile: "present" });
+    },
+  );
+
+  it("adopts npm's partial positive match after case-insensitive folder discovery", () => {
+    const root = tempRoot();
+    const dependencies = { "left-pad": "1.3.0" };
+    const workspaces = ["packages/KEIKO-*", "packages/keiko-a/subfolder"];
+    writeManifest(root, { dependencies, workspaces });
+    const member = join(root, "packages", "keiko-a");
+    mkdirSync(member, { recursive: true });
+    writeManifest(member, { name: "keiko-a", version: "1.0.0" });
+    // npm's glob folds case on macOS and Windows. The later exact-order filter admits
+    // the discovered parent as a partial match to the second positive pattern.
+    const members =
+      process.platform === "darwin" || process.platform === "win32"
+        ? {
+            "packages/keiko-a": { name: "keiko-a", version: "1.0.0" },
+            "node_modules/keiko-a": { resolved: "packages/keiko-a", link: true },
+          }
+        : {};
+    writeLockfile(root, { "": { dependencies, workspaces }, ...members });
+
+    expect(planFor(root)).toMatchObject({ kind: "install", lockfile: "present" });
+  });
+
+  it("uses the lockfile location for a workspace alias but reads its contained manifest", () => {
+    const root = tempRoot();
+    const dependencies = { "left-pad": "1.3.0" };
+    const workspaces = ["packages/*"];
+    writeManifest(root, { dependencies, workspaces });
+    const target = join(root, "physical");
+    mkdirSync(target);
+    mkdirSync(join(root, "packages"));
+    symlinkSync(target, join(root, "packages", "alias"), "junction");
+    writeManifest(target, { name: "alias", version: "1.0.0", dependencies });
+    writeLockfile(root, {
+      "": { dependencies, workspaces },
+      "packages/alias": { name: "alias", version: "1.0.0", dependencies },
+      "node_modules/alias": { resolved: "packages/alias", link: true },
+    });
+    expect(planFor(root)).toMatchObject({ kind: "install", lockfile: "present" });
+
+    writeManifest(target, {
+      name: "alias",
+      version: "1.0.0",
+      dependencies: { "left-pad": "1.0.0" },
+    });
+    expect(planFor(root)).toMatchObject({ kind: "refused", reason: "lockfile-mismatch" });
+  });
+
+  it("checks a changed root workspaces declaration even when the member list is identical", () => {
+    const root = tempRoot();
+    const dependencies = { "left-pad": "1.3.0" };
+    writeManifest(root, { dependencies, workspaces: ["packages/*"] });
+    writeLockfile(root, { "": { dependencies, workspaces: ["tools/*"] } });
+    expect(planFor(root)).toMatchObject({ kind: "refused", reason: "lockfile-mismatch" });
+  });
+
   it("reuses only a completed bootstrap bound to unchanged installed entries and inputs", async () => {
     const root = tempRoot();
     writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
-    writeLockfile(root);
+    writePadLockfile(root, "1.0.0");
     writeInstalledTree(root);
 
     const base = new Date("2024-01-01T00:00:00.000Z");
@@ -506,7 +643,11 @@ describe("planDependencyBootstrap — dependency sources", () => {
       dependencies: { "left-pad": "1.3.0" },
       workspaces: ["packages/*"],
     });
+    const member = join(root, "packages", "app");
+    mkdirSync(member, { recursive: true });
+    writeManifest(member, { name: "app", version: "1.0.0" });
     writeLockfile(root, {
+      "": { dependencies: { "left-pad": "1.3.0" }, workspaces: ["packages/*"] },
       "packages/app": { version: "1.0.0" },
       "node_modules/app": { resolved: "packages/app", link: true },
       "node_modules/left-pad": registryEntry("left-pad"),
@@ -694,6 +835,24 @@ describe("planDependencyBootstrap — workspace members", () => {
     expect(planFor(root)).toEqual({ kind: "install", lockfile: "absent" });
   });
 
+  it("reports an unresolved workspace root through the installation inspection", () => {
+    const root = tempRoot();
+    writeManifest(root, { dependencies: { "left-pad": "1.3.0" }, workspaces: ["packages/*"] });
+    const error = new Error("Cannot identify the root");
+    const fs = {
+      ...nodeWorkspaceFs,
+      realPath: (): never => {
+        throw error;
+      },
+    };
+    const onFailure = vi.fn();
+    expect(planDependencyBootstrap(workspaceAt(root), fs, onFailure)).toMatchObject({
+      kind: "refused",
+      reason: "workspaces-unresolved",
+    });
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith({ stage: "inspection", error });
+  });
+
   it("refuses a workspace member manifest it cannot read", () => {
     const root = tempRoot();
     writeManifest(root, {
@@ -726,6 +885,22 @@ describe("planDependencyBootstrap — workspace members", () => {
   );
 });
 
+describe("npmInstallRoot", () => {
+  it("reports a package folder it cannot read and leaves the install there", () => {
+    const error = Object.assign(new Error("denied"), { code: "EACCES" });
+    const onFailure = vi.fn();
+    const fs: WorkspaceFs = {
+      ...nodeWorkspaceFs,
+      realPath: () => {
+        throw error;
+      },
+    };
+    const root = join(tmpdir(), "keiko-install-root");
+    expect(npmInstallRoot(root, "packages/ui", fs, onFailure)).toBe(join(root, "packages/ui"));
+    expect(onFailure).toHaveBeenCalledExactlyOnceWith({ stage: "inspection", error });
+  });
+});
+
 describe("runDependencyBootstrap — settled plans (no spawn)", () => {
   it("settles 'none' without spawning", async () => {
     const rec = recordingSpawn();
@@ -747,7 +922,7 @@ describe("runDependencyBootstrap — settled plans (no spawn)", () => {
   it("settles an authenticated current receipt without spawning again", async () => {
     const root = tempRoot();
     writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
-    writeLockfile(root);
+    writePadLockfile(root, "1.0.0");
     writeInstalledTree(root);
     const installed = recordingSpawn();
     scriptChildClose(installed.child, { exitCode: 0 });
@@ -851,13 +1026,17 @@ describe("runDependencyBootstrap — install exec outcomes", () => {
     writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
     const plan = planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs);
     expect(plan).toEqual({ kind: "install", lockfile: "absent" });
-    // Simulates npm having written both lockfiles as a side effect of the (faked) install.
-    writeLockfile(root, { "node_modules/left-pad": registryEntry("left-pad") });
-    writeInstalledTree(root);
-
     const rec = recordingSpawn();
-    scriptChildClose(rec.child, { stdout: "added 1 package\n", exitCode: 0 });
-    const outcome = await runDependencyBootstrap(plan, bootstrapDepsFor(root, rec.fn));
+    const outcome = await runDependencyBootstrap(
+      plan,
+      bootstrapDepsFor(root, (...args) => {
+        // npm creates both lockfiles during the install.
+        writePadLockfile(root, "1.0.0");
+        writeInstalledTree(root);
+        scriptChildClose(rec.child, { stdout: "added 1 package\n", exitCode: 0 });
+        return rec.fn(...args);
+      }),
+    );
 
     expect(outcome.summary.state).toBe("installed");
     expect(outcome.summary.lockfile).toBe("created");
@@ -870,18 +1049,24 @@ describe("runDependencyBootstrap — install exec outcomes", () => {
     writeManifest(root, { dependencies: { "left-pad": "1.3.0" } });
     const plan = planFor(root);
     expect(plan).toEqual({ kind: "install", lockfile: "absent" });
-    writeInstalledTree(root, {
-      "node_modules/left-pad": registryEntry("left-pad"),
-      "node_modules/left-pad/node_modules/inner": {
-        version: "1.0.0",
-        resolved: "http://registry.internal.example/inner-1.0.0.tgz",
-        integrity: REGISTRY_INTEGRITY,
-      },
-    });
-
+    // A previous tree's marker is visible to preflight. The new source appears only during npm.
+    writeInstalledTree(root);
     const rec = recordingSpawn();
-    scriptChildClose(rec.child, { stdout: "added 2 packages\n", exitCode: 0 });
-    const outcome = await runDependencyBootstrap(plan, bootstrapDepsFor(root, rec.fn));
+    const outcome = await runDependencyBootstrap(
+      plan,
+      bootstrapDepsFor(root, (...args) => {
+        writeInstalledTree(root, {
+          "node_modules/left-pad": registryEntry("left-pad"),
+          "node_modules/left-pad/node_modules/inner": {
+            version: "1.0.0",
+            resolved: "http://registry.internal.example/inner-1.0.0.tgz",
+            integrity: REGISTRY_INTEGRITY,
+          },
+        });
+        scriptChildClose(rec.child, { stdout: "added 2 packages\n", exitCode: 0 });
+        return rec.fn(...args);
+      }),
+    );
 
     expect(outcome.summary).toEqual({
       state: "refused",
@@ -1174,7 +1359,7 @@ describe("runDependencyBootstrap — registry egress", () => {
       } else if (mutation === "delete") rmSync(file);
       else if (mutation === "manifest")
         writeManifest(root, { dependencies: { "left-pad": "1.1.0" } });
-      else writeLockfile(root);
+      else writePadLockfile(root, "1.0.0");
       expect(planFor(root).kind).toBe("install");
     },
   );
@@ -1389,16 +1574,26 @@ describe("runDependencyBootstrap — registry egress", () => {
         lstatSync(file, { bigint: true }).ctimeNs <= lstatSync(record, { bigint: true }).mtimeNs
       );
       const before = lstatSync(record, { bigint: true }).mtimeNs;
+      // A renewal stamps the current millisecond plus one. Within the millisecond the record was
+      // written in, that is less than the margin below, so the clock the product reads stands later.
+      vi.spyOn(Date, "now").mockReturnValue(Number(before / 1_000_000n) + 5_000);
       const rec = recordingSpawn();
       scriptChildClose(rec.child, { exitCode });
-      const outcome = await runDependencyBootstrap(planFor(root), {
-        ...bootstrapDepsFor(root, rec.fn),
-        startEgressProxy: () => Promise.resolve(fakeEgressProxy()),
-      });
-      expect(rec.calls()).toHaveLength(1);
-      expect(outcome.summary.recordKept).toBe(kept);
-      const renewed = lstatSync(record, { bigint: true }).mtimeNs - before > 1_000_000n;
-      expect(renewed).toBe(kept && exitCode === 0);
+      // Keep the renewal observable even on a host where the fake install starts
+      // in the same millisecond as the fixture's record was written.
+      const clock = vi.spyOn(Date, "now").mockReturnValue(Number(before / 1_000_000n) + 1_000);
+      try {
+        const outcome = await runDependencyBootstrap(planFor(root), {
+          ...bootstrapDepsFor(root, rec.fn),
+          startEgressProxy: () => Promise.resolve(fakeEgressProxy()),
+        });
+        expect(rec.calls()).toHaveLength(1);
+        expect(outcome.summary.recordKept).toBe(kept);
+        const renewed = lstatSync(record, { bigint: true }).mtimeNs - before > 1_000_000n;
+        expect(renewed).toBe(kept && exitCode === 0);
+      } finally {
+        clock.mockRestore();
+      }
     },
   );
 
@@ -1476,6 +1671,144 @@ describe("runDependencyBootstrap — registry egress", () => {
     expect(rec.calls()).toHaveLength(0);
     expect(outcome.summary.state).toBe("failed");
     expect(outcome.summary.completionRecorded).toBe(false);
+  });
+
+  it.each(["host-shell", "verification-steps"] as const)(
+    "refuses a lockfile that becomes mismatched before %s can spawn npm",
+    async (consumer) => {
+      const root = tempRoot();
+      const dependencies = { "left-pad": "1.3.0" };
+      writeManifest(root, { dependencies });
+      writeLockfile(root, {
+        "": { dependencies },
+        "node_modules/left-pad": registryEntry("left-pad"),
+      });
+      const plan = planDependencyBootstrap(
+        workspaceAt(root),
+        nodeWorkspaceFs,
+        undefined,
+        undefined,
+        consumer,
+      );
+      expect(plan).toMatchObject({ kind: "install", lockfile: "present" });
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const proxy = fakeEgressProxy();
+      const outcome = await runDependencyBootstrap(plan, {
+        ...bootstrapDepsFor(root, rec.fn),
+        consumer,
+        startEgressProxy: () => {
+          writeManifest(root, { dependencies: { "left-pad": "1.0.0" } });
+          return Promise.resolve(proxy);
+        },
+      });
+
+      expect(rec.calls()).toHaveLength(0);
+      expect(proxy.closed()).toBe(1);
+      expect(outcome.summary).toMatchObject({
+        state: "refused",
+        lockfile: "present",
+        refusalReason: "lockfile-mismatch",
+      });
+      expect(outcome.summary.detail).toMatch(/restore|update/iu);
+    },
+  );
+
+  it.each(["removed", "unreadable"] as const)(
+    "refuses when a previously admitted lockfile is %s before spawn",
+    async (change) => {
+      const root = tempRoot();
+      writePadLockfile(root, "1.0.0");
+      const plan = installPlan(root);
+      expect(plan).toMatchObject({ kind: "install", lockfile: "present" });
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const outcome = await runDependencyBootstrap(plan, {
+        ...bootstrapDepsFor(root, rec.fn),
+        startEgressProxy: () => {
+          const path = join(root, "package-lock.json");
+          if (change === "removed") rmSync(path);
+          else writeFileSync(path, "incomplete JSON");
+          return Promise.resolve(fakeEgressProxy());
+        },
+      });
+
+      expect(rec.calls()).toHaveLength(0);
+      expect(outcome.summary).toMatchObject({
+        state: "refused",
+        refusalReason: change === "removed" ? "lockfile-mismatch" : "lockfile-unreadable",
+      });
+    },
+  );
+
+  it("refuses a previously admitted lockfile-free install when its manifest disappears", async () => {
+    const root = tempRoot();
+    const plan = installPlan(root);
+    const rec = recordingSpawn();
+    scriptChildClose(rec.child, { exitCode: 0 });
+    const outcome = await runDependencyBootstrap(plan, {
+      ...bootstrapDepsFor(root, rec.fn),
+      startEgressProxy: () => {
+        rmSync(join(root, "package.json"));
+        return Promise.resolve(fakeEgressProxy());
+      },
+    });
+
+    expect(rec.calls()).toHaveLength(0);
+    expect(outcome.summary).toMatchObject({
+      state: "refused",
+      refusalReason: "manifest-unreadable",
+    });
+  });
+
+  it("rechecks source admission when a lockfile-free manifest changes before spawn", async () => {
+    const root = tempRoot();
+    const plan = installPlan(root);
+    const rec = recordingSpawn();
+    scriptChildClose(rec.child, { exitCode: 0 });
+    const outcome = await runDependencyBootstrap(plan, {
+      ...bootstrapDepsFor(root, rec.fn),
+      startEgressProxy: () => {
+        writeManifest(root, {
+          dependencies: { "left-pad": "https://unapproved.example.test/left-pad.tgz" },
+        });
+        return Promise.resolve(fakeEgressProxy());
+      },
+    });
+
+    expect(rec.calls()).toHaveLength(0);
+    expect(outcome.summary).toMatchObject({ state: "refused", refusalReason: "unapproved-source" });
+  });
+
+  it("leaves an independently finished host tree alone after a refusal before spawn", async () => {
+    const root = tempRoot();
+    writePadLockfile(root, "1.0.0");
+    const plan = installPlan(root);
+    const earlier = new Date("2024-01-01T00:00:00.000Z");
+    const finished = new Date("2024-01-01T01:00:00.000Z");
+    const rec = recordingSpawn();
+    const outcome = await runDependencyBootstrap(plan, {
+      ...bootstrapDepsFor(root, rec.fn),
+      startEgressProxy: () => {
+        writeManifest(root, { dependencies: { "left-pad": "1.3.0" } });
+        utimesSync(join(root, "package.json"), earlier, earlier);
+        utimesSync(join(root, "package-lock.json"), earlier, earlier);
+        writeInstalledTree(root);
+        utimesSync(join(root, "node_modules", ".package-lock.json"), finished, finished);
+        return Promise.resolve(fakeEgressProxy());
+      },
+    });
+
+    expect(outcome.summary).toMatchObject({ state: "refused", refusalReason: "lockfile-mismatch" });
+    expect(rec.calls()).toHaveLength(0);
+    const host = planDependencyBootstrap(
+      workspaceAt(root),
+      nodeWorkspaceFs,
+      undefined,
+      undefined,
+      "host-shell",
+    );
+    expect(host).toMatchObject({ kind: "foreign-tree", receipt: "missing" });
   });
 
   it.each(["\n", "\r\n", "\r"])(
@@ -2028,6 +2361,24 @@ describe("dependency bootstrap for the run's own shell", () => {
     });
   }
 
+  it("installs again once a workspace member's manifest is newer than the shell's tree", () => {
+    const root = installedTargetFixture();
+    const manifest = JSON.parse(readFileSync(join(root, "package.json"), "utf8")) as object;
+    writeManifest(root, { ...manifest, workspaces: ["packages/*"] });
+    const member = join(root, "packages", "ui", "package.json");
+    mkdirSync(join(root, "packages", "ui"), { recursive: true });
+    writeFileSync(member, JSON.stringify({ name: "ui" }));
+    const at = (path: string, seconds: number): void => {
+      utimesSync(path, seconds, seconds);
+    };
+    at(join(root, "package.json"), 1_000);
+    at(member, 1_000);
+    at(join(root, "node_modules", ".package-lock.json"), 2_000);
+    expect(shellPlan(root)).toMatchObject({ kind: "foreign-tree" });
+    at(member, 3_000);
+    expect(shellPlan(root)).toMatchObject({ kind: "install" });
+  });
+
   it("leaves a tree it did not install alone, in a summary the contract admits", async () => {
     const root = installedTargetFixture();
     const plan = planDependencyBootstrap(
@@ -2046,6 +2397,101 @@ describe("dependency bootstrap for the run's own shell", () => {
       consumer: "host-shell",
     });
     expect(isVerificationDependencySummary(outcome.summary)).toBe(true);
+  });
+
+  // FU-1219-52.3: npm records in its hidden lockfile only the platform packages it installed, so a
+  // tree a Linux container left names the variants of Linux and none of this host.
+  function writePlatformTree(root: string, os: string): void {
+    const variants = { [`@tool/${os}-arm64`]: "1.3.0", "@tool/other-arm64": "1.3.0" };
+    writeInstalledTree(root, {
+      "node_modules/left-pad": { ...registryEntry("left-pad"), optionalDependencies: variants },
+      [`node_modules/@tool/${os}-arm64`]: { ...registryEntry("tool"), optional: true, os: [os] },
+    });
+  }
+  const OTHER_OS = process.platform === "linux" ? "darwin" : "linux";
+
+  it("refuses a finished tree built for another operating system, and leaves it alone", async () => {
+    const root = installedTargetFixture();
+    writePlatformTree(root, OTHER_OS);
+    const marker = join(root, "node_modules", ".package-lock.json");
+    const before = readFileSync(marker, "utf8");
+    const plan = planDependencyBootstrap(
+      workspaceAt(root),
+      nodeWorkspaceFs,
+      undefined,
+      undefined,
+      "host-shell",
+    );
+    expect(plan).toEqual({
+      kind: "refused",
+      reason: "installed-platform-foreign",
+      lockfile: "absent",
+    });
+    const rec = recordingSpawn();
+    const outcome = await runDependencyBootstrap(plan, {
+      ...bootstrapDepsFor(root, rec.fn),
+      consumer: "host-shell",
+    });
+    expect(outcome.summary).toMatchObject({
+      state: "refused",
+      refusalReason: "installed-platform-foreign",
+      consumer: "host-shell",
+    });
+    expect(isVerificationDependencySummary(outcome.summary)).toBe(true);
+    expect(rec.calls()).toEqual([]);
+    expect(readFileSync(marker, "utf8")).toBe(before);
+    // The person installs again on this computer: nothing of the refusal stays behind.
+    writePlatformTree(root, process.platform);
+    expect(shellPlan(root)).toMatchObject({ kind: "foreign-tree" });
+  });
+
+  it("refuses a tree that npm rewrote for another operating system after this process's install", async () => {
+    const root = installedTargetFixture();
+    await shellBootstrap(root, { kind: "install", lockfile: "absent" });
+    writePlatformTree(root, OTHER_OS);
+    expect(shellPlan(root)).toMatchObject({
+      kind: "refused",
+      reason: "installed-platform-foreign",
+    });
+  });
+
+  // The other way into the same defect: npm exits 0 over a tree older than its manifest and leaves
+  // the packages of the other system in place.
+  it.each(["host-shell", "verification-steps"] as const)(
+    "refuses an install that leaves another system's packages behind (%s)",
+    async (consumer) => {
+      const root = installedTargetFixture();
+      writePlatformTree(root, OTHER_OS);
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const outcome = await runDependencyBootstrap(
+        { kind: "install", lockfile: "absent" },
+        { ...bootstrapDepsFor(root, rec.fn), consumer },
+      );
+      expect(outcome.summary).toMatchObject({
+        state: "refused",
+        refusalReason: "installed-platform-foreign",
+        completionRecorded: false,
+      });
+      expect(isVerificationDependencySummary(outcome.summary)).toBe(true);
+    },
+  );
+
+  it("judges an install for a measured target by that target, not by this host", async () => {
+    const root = installedTargetFixture();
+    writePlatformTree(root, "linux");
+    const install = async (os: "linux" | "darwin"): Promise<string | undefined> => {
+      const rec = recordingSpawn();
+      scriptChildClose(rec.child, { exitCode: 0 });
+      const target = installTarget({ os, libc: os === "linux" ? "glibc" : "none" });
+      const outcome = await runDependencyBootstrap(
+        { kind: "install", lockfile: "absent" },
+        { ...bootstrapDepsFor(root, rec.fn), dependencyInstallTarget: target },
+      );
+      return outcome.summary.refusalReason ?? outcome.summary.state;
+    };
+    expect(await install("linux")).toBe("installed");
+    expect(await install("darwin")).toBe("installed-platform-foreign");
   });
 
   // npm may write its hidden lockfile before an install fails: that tree stays this process's.
@@ -2109,38 +2555,35 @@ describe("dependency bootstrap for the run's own shell", () => {
     expect(kind()).toMatchObject({ kind: "install" });
   });
 
-  it("compares a workspace member's lockfile entry by its location", () => {
-    const root = tempRoot();
-    writeManifest(root, { dependencies: { a: "1.0.0" }, workspaces: ["packages/*"] });
-    mkdirSync(join(root, "packages", "a"), { recursive: true });
-    const member = { name: "a", version: "1.0.0", dependencies: { "left-pad": "1.0.0" } };
-    writeFileSync(join(root, "packages", "a", "package.json"), JSON.stringify(member));
-    const lockfile = (memberDependencies: Readonly<Record<string, string>>): void => {
-      writeFileSync(
-        join(root, "package-lock.json"),
-        JSON.stringify({
-          lockfileVersion: 3,
-          packages: {
-            "": { dependencies: { a: "1.0.0" }, workspaces: ["packages/*"] },
-            "packages/a": { name: "a", version: "1.0.0", dependencies: memberDependencies },
-            "node_modules/a": { resolved: "packages/a", link: true },
-          },
-        }),
-      );
-    };
-    const plan = (): unknown =>
-      planDependencyBootstrap(
-        workspaceAt(root),
-        nodeWorkspaceFs,
-        undefined,
-        undefined,
-        "host-shell",
-      );
-    lockfile({ "left-pad": "1.0.0" });
-    expect(plan()).toMatchObject({ kind: "install" });
-    lockfile({ "left-pad": "1.3.0" });
-    expect(plan()).toMatchObject({ kind: "refused", reason: "lockfile-mismatch" });
-  });
+  it.each(["host-shell", "verification-steps"] as const)(
+    "compares a workspace member's lockfile entry by its location for %s",
+    (consumer) => {
+      const root = tempRoot();
+      writeManifest(root, { dependencies: { a: "1.0.0" }, workspaces: ["packages/*"] });
+      mkdirSync(join(root, "packages", "a"), { recursive: true });
+      const member = { name: "a", version: "1.0.0", dependencies: { "left-pad": "1.0.0" } };
+      writeFileSync(join(root, "packages", "a", "package.json"), JSON.stringify(member));
+      const lockfile = (memberDependencies: Readonly<Record<string, string>>): void => {
+        writeFileSync(
+          join(root, "package-lock.json"),
+          JSON.stringify({
+            lockfileVersion: 3,
+            packages: {
+              "": { dependencies: { a: "1.0.0" }, workspaces: ["packages/*"] },
+              "packages/a": { name: "a", version: "1.0.0", dependencies: memberDependencies },
+              "node_modules/a": { resolved: "packages/a", link: true },
+            },
+          }),
+        );
+      };
+      const plan = (): unknown =>
+        planDependencyBootstrap(workspaceAt(root), nodeWorkspaceFs, undefined, undefined, consumer);
+      lockfile({ "left-pad": "1.0.0" });
+      expect(plan()).toMatchObject({ kind: "install" });
+      lockfile({ "left-pad": "1.3.0" });
+      expect(plan()).toMatchObject({ kind: "refused", reason: "lockfile-mismatch" });
+    },
+  );
 });
 
 describe("dependency bootstrap execution target", () => {
@@ -2470,8 +2913,10 @@ describe("planDependencyBootstrap — a configured registry (#4877)", () => {
 
   it("admits lockfile entries on the configured registry and on npm's public one", () => {
     const root = tempRoot();
-    writeManifest(root, { dependencies: { "left-pad": "1.3.0", six: "1.0.0" } });
+    const dependencies = { "left-pad": "1.3.0", six: "1.3.0" };
+    writeManifest(root, { dependencies });
     writeLockfile(root, {
+      "": { dependencies },
       "node_modules/left-pad": registryEntry("left-pad"),
       "node_modules/six": {
         ...registryEntry("six"),
@@ -2481,6 +2926,20 @@ describe("planDependencyBootstrap — a configured registry (#4877)", () => {
     expect(plan(root, NEXUS)).toEqual({ kind: "install", lockfile: "present" });
     // Without the configured registry, the gateway's entry is an unapproved source.
     expect(plan(root)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
+  });
+
+  it("refuses a public HTTP tarball even with a configured gateway", () => {
+    const root = tempRoot();
+    const dependencies = { "left-pad": "1.3.0" };
+    writeManifest(root, { dependencies });
+    writeLockfile(root, {
+      "": { dependencies },
+      "node_modules/left-pad": {
+        ...registryEntry("left-pad"),
+        resolved: "http://registry.npmjs.org/left-pad/-/left-pad-1.3.0.tgz",
+      },
+    });
+    expect(plan(root, NEXUS)).toMatchObject({ kind: "refused", reason: "unapproved-source" });
   });
 
   it("still refuses a lockfile entry on any other host", () => {
@@ -2503,10 +2962,13 @@ describe("planDependencyBootstrap — a configured registry (#4877)", () => {
     });
     const locked = (resolved: string | undefined, location = "node_modules/@corp/x"): string => {
       const root = tempRoot();
-      writeManifest(root, { dependencies: { "@corp/x": "1.3.0" } });
+      const unscoped = location === "node_modules/x";
+      const dependencies = unscoped ? { x: "1.3.0" } : { "@corp/x": "1.3.0" };
+      writeManifest(root, { dependencies });
       const { resolved: _public, ...entry } = registryEntry("x");
-      const name = location.includes("@corp") ? {} : { name: "@Corp/x" };
+      const name = unscoped || location.includes("@corp") ? {} : { name: "@Corp/x" };
       writeLockfile(root, {
+        "": { dependencies },
         [location]: { ...entry, ...name, ...(resolved === undefined ? {} : { resolved }) },
       });
       return root;
@@ -2518,12 +2980,11 @@ describe("planDependencyBootstrap — a configured registry (#4877)", () => {
       const scoped = locked(`${publicUrl}@corp/x/-/x.tgz`);
       expect(plan(scoped, withScope(publicUrl)).kind).toBe("install");
       const unscoped = locked(`${publicUrl}x.tgz`, "node_modules/x");
-      const manifest = join(unscoped, "package-lock.json");
-      writeFileSync(manifest, readFileSync(manifest, "utf8").replace('"@Corp/x"', '"x"'));
       // Without a package of that scope npm moves the public addresses as it always does.
       expect(plan(unscoped, withScope(publicUrl)).kind).toBe("install");
       const { resolved: _public, ...entry } = registryEntry("x");
       writeLockfile(scoped, {
+        "": { dependencies: { "@corp/x": "1.3.0" } },
         "node_modules/@corp/x": { ...entry, resolved: `${publicUrl}@corp/x/-/x.tgz` },
         "node_modules/x": registryEntry("x"),
       });

@@ -164,7 +164,8 @@ export function verificationResultLabel(
   summary: VerificationSummary,
   t: CodingWorkbenchTranslate,
 ): string {
-  return t("codingWorkbench.verification.result", {
+  const changed = summary.scriptChanged === true;
+  return t(`codingWorkbench.verification.${changed ? "resultScriptChanged" : "result"}`, {
     verifier: t(`codingWorkbench.verification.verifier.${summary.verifierId}`),
     status: t(`codingWorkbench.verification.status.${shownVerificationStatus(summary)}`),
   });
@@ -451,7 +452,14 @@ export function readinessAttentionFacts(
 
 /** True when an unavailable runtime names a reason the person can act on (a real platform fact). */
 function runtimeReasonActionable(state: CodingWorkbenchRuntimeState): boolean {
-  return runtimeUnavailableMessageKey(state.runtime.value?.runtimeUnavailableReason) !== undefined;
+  const reason = state.runtime.value?.runtimeUnavailableReason;
+  if (runtimeUnavailableMessageKey(reason) !== undefined) return true;
+  return (
+    reason === "runtime-unqualified" &&
+    state.source.status === "ready" &&
+    state.source.value?.available === true &&
+    state.source.value.verification === "verified"
+  );
 }
 
 // #4848: while the model still needs setting up, the setup hint says so calmly; the status line
@@ -1116,9 +1124,9 @@ function runtimeStandingAlert(
   if (workbenchRuntimeDisabled(state)) return null;
   const reason = state.runtime.value.runtimeUnavailableReason;
   const key = runtimeUnavailableMessageKey(reason);
-  // #4848: a runtime that names no reason of its own while the model is still being set up is not
-  // reported as a failure; the hint names the step that comes first.
-  if (key === undefined && modelSetup) return null;
+  // #4848: an unverified model can itself explain a generic runtime refusal.
+  // A verified, usable source leaves a separate runtime problem to show.
+  if (modelSetup && !runtimeReasonActionable(state)) return null;
   return {
     message: t(key ?? "codingWorkbench.alert.runtimeUnqualified"),
     tone: runtimeUnavailableTone(reason),
@@ -1228,6 +1236,7 @@ type StartRefusedAlert =
   | "EditsBlocked"
   | "SelectionMismatch"
   | "ExpectedWorkspaceMissing"
+  | "GitUnavailable"
   | "KnowledgePodUnavailable"
   | "PodRuntime"
   | "JiraPodUnavailable"
@@ -1250,6 +1259,7 @@ const START_REFUSED_ALERT_OF_CODE: Readonly<Record<string, StartRefusedAlert>> =
   EDITS_BLOCKED: "EditsBlocked",
   WORKSPACE_SELECTION_MISMATCH: "SelectionMismatch",
   EXPECTED_WORKSPACE_MISSING: "ExpectedWorkspaceMissing",
+  GIT_UNAVAILABLE: "GitUnavailable",
   // #4698: the selection itself blocked the start, so the sentence points at the Pod or server.
   KNOWLEDGE_POD_UNAVAILABLE: "KnowledgePodUnavailable",
   POD_RUNTIME_UNSUPPORTED: "PodRuntime",

@@ -269,6 +269,34 @@ describe("the first start after an older Keiko", () => {
     );
   });
 
+  it("asks when a registered link becomes reachable after the upgrade", () => {
+    const base = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-returning-place-")));
+    try {
+      const root = join(base, "checkout");
+      const link = join(base, "link");
+      register(link);
+      ranIn("missing", WORKTREE);
+      runMigrations(db);
+      mkdirSync(root);
+      symlinkSync(root, link, "junction");
+      const instances = buildWorkspaceInstanceStoreOverDatabase(db);
+      instances.upsert(instance(LOCAL, root, "local"));
+      const store = buildActiveWorkspacePointerStoreOverDatabase(db, 1);
+      expect(() => {
+        store.assertOwnFolder?.(root, false);
+      }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+      expect(() => {
+        select(store, LOCAL);
+      }).toThrow(expect.objectContaining({ code: "PLACE_CHOICE_REQUIRED" }));
+      expect(store.get()).toBeUndefined();
+      select(store, LOCAL, true);
+      select(store, LOCAL);
+      expect(store.get()?.workspaceId).toBe(LOCAL);
+    } finally {
+      rmSync(base, { recursive: true, force: true });
+    }
+  });
+
   it("asks for the real folder of a project that was registered through a link", () => {
     const failures = vi.spyOn(defaultServerDiagnosticSink, "record").mockReturnValue(undefined);
     const base = realpathSync.native(mkdtempSync(join(tmpdir(), "keiko-place-")));

@@ -28,16 +28,22 @@ import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import { Icons } from "../../Icons";
 import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { ViewerFileJump } from "../../modals/ViewerFileJump";
-import { Button } from "../shared/Button";
+import { InlineMessage } from "../shared/InlineMessage";
 import { GitReadNotice } from "../cards/git-client/git-client-ui";
-import {
-  CodingWorkbenchLineCommentProvider,
-  type AddLineReference,
-} from "./codingWorkbenchLineComment";
+import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import {
   WorkbenchReviewHandoff,
+  type AcceptLineReference,
   type useWorkbenchReviewHandoff,
 } from "./codingWorkbenchReviewHandoff";
+import { draftNeedsAttention } from "../../ChatDraftStatus";
+import {
+  ReviewDraftActions,
+  ReviewDraftAlert,
+  type ReviewDraftController,
+  useReviewReferences,
+  type ReviewReferences,
+} from "./CodingWorkbenchReviewComments";
 import { PaneResizer } from "../shared/PaneResizer";
 import {
   CHANGES_SPLIT_LARGE_STEP,
@@ -48,6 +54,7 @@ import {
   useChangesSplit,
 } from "./useChangesSplit";
 import { FileOfFolder } from "./CodingWorkbenchTurnFiles";
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 const VIRTUAL_THRESHOLD = 80;
@@ -59,28 +66,6 @@ const DiffIcon = Icons.diff;
 const InfoIcon = Icons.info;
 const ErrorIcon = Icons.error;
 type DiffViewerReturnFocus = () => HTMLElement | null;
-
-function ReviewDraftActions({
-  references,
-  addReferences,
-  clear,
-}: {
-  readonly references: readonly string[];
-  readonly addReferences: () => void;
-  readonly clear: () => void;
-}): ReactNode {
-  const t = useCodingWorkbenchTranslate();
-  return (
-    <div className={styles.cmpReviewFooter}>
-      <Button variant="ghost" onClick={clear}>
-        {t("codingWorkbench.changes.clearReferences")}
-      </Button>
-      <Button onClick={addReferences}>
-        {t("codingWorkbench.changes.addReferences", { count: references.length })}
-      </Button>
-    </div>
-  );
-}
 
 // #3610 (W11): "1 changed file", never "1 changed files".
 function changedFilesText(count: number, t: CodingWorkbenchTranslate, total = count): string {
@@ -153,6 +138,8 @@ export function CodingWorkbenchChangesView({
   const [expanded, setExpanded] = useState(false);
   const gaveWay = useGivesWay(listedElsewhere, hidden, disclosure);
   if (hidden || gaveWay || !hasChangesToShow(changes)) return null;
+  // Said openly: a card to open would hide the one thing there is to know.
+  if (changes.status === "no-repository") return <NoRepositoryNotice t={t} />;
   const returnFocus = (): HTMLElement | null =>
     disclosure.current?.querySelector("summary") ?? focusFallback?.() ?? null;
   return (
@@ -180,32 +167,6 @@ export function CodingWorkbenchChangesView({
   );
 }
 
-interface ReviewReferences {
-  readonly items: readonly string[];
-  readonly collect: AddLineReference;
-  readonly clear: () => void;
-}
-
-const NO_REFERENCES: readonly string[] = [];
-
-/**
- * The lines marked in a review, kept for as long as the window shows the same work: closing the
- * review to look something up must not throw them away. They live outside the review for that.
- */
-function useReviewReferences(scope: string): ReviewReferences {
-  const [marked, setMarked] = useState({ scope, items: NO_REFERENCES });
-  const items = marked.scope === scope ? marked.items : NO_REFERENCES;
-  return {
-    items,
-    collect: (reference): void =>
-      setMarked((current) => {
-        const known = current.scope === scope ? current.items : NO_REFERENCES;
-        return { scope, items: known.includes(reference) ? known : [...known, reference] };
-      }),
-    clear: (): void => setMarked({ scope, items: NO_REFERENCES }),
-  };
-}
-
 interface CodingWorkbenchReviewProps {
   readonly references: ReviewReferences;
   readonly onClose: () => void;
@@ -214,6 +175,14 @@ interface CodingWorkbenchReviewProps {
   readonly returnFocus: DiffViewerReturnFocus;
   /** Hands the marked lines to the composer; null while no composer can take them. */
   readonly addReferences: (() => void) | null;
+}
+
+// The viewer draws no footer at all without one, so this decides instead of an empty component.
+function reviewFooter(references: ReviewReferences, addReferences: (() => void) | null): ReactNode {
+  if (references.items.length > 0 && addReferences)
+    return <ReviewDraftActions references={references} addReferences={addReferences} />;
+  if (!draftNeedsAttention(references.persistence)) return null;
+  return <ReviewDraftAlert persistence={references.persistence} />;
 }
 
 function CodingWorkbenchReview({
@@ -226,14 +195,6 @@ function CodingWorkbenchReview({
 }: CodingWorkbenchReviewProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const title = t("codingWorkbench.changes.title");
-  const footer =
-    references.items.length > 0 && addReferences ? (
-      <ReviewDraftActions
-        references={references.items}
-        addReferences={addReferences}
-        clear={references.clear}
-      />
-    ) : null;
   return (
     <ViewerDialog
       title={title}
@@ -242,10 +203,11 @@ function CodingWorkbenchReview({
       onClose={onClose}
       returnFocusFallback={returnFocus}
       testId="coding-workbench-review"
-      footer={footer}
+      footer={reviewFooter(references, addReferences)}
     >
       <section
         {...VIEWER_SCROLL_REGION}
+        ref={references.region}
         className={styles.cmpReviewViewerBody}
         aria-label={title}
         tabIndex={0}
@@ -264,20 +226,34 @@ function CodingWorkbenchReview({
   );
 }
 
-interface WorkbenchReviewLayerProps {
-  /** What the review shows; marked lines belong to it and wait until they are handed over. */
-  readonly scope: string;
+interface ScopedReviewLayerProps {
+  /** The task that keeps the comments; without one they stay with this view. */
+  readonly task?: string | undefined;
+  readonly drafts?: ReviewDraftController | undefined;
+  /** The task's latest run, also once another task's run took its place; earlier marks say so. */
+  readonly runId?: string | undefined;
   readonly open: boolean;
   readonly pairing: CodingWorkbenchPairingState;
   readonly changes: UseCodingWorkbenchChangesResult;
   readonly close: () => void;
   readonly returnFocus: DiffViewerReturnFocus;
-  readonly addLineReference: AddLineReference | null;
+  readonly addLineReference: AcceptLineReference | null;
   readonly handoff: ReturnType<typeof useWorkbenchReviewHandoff>;
 }
 
-export function WorkbenchReviewLayer({
-  scope,
+interface WorkbenchReviewLayerProps extends ScopedReviewLayerProps {
+  /** The reviewed task; marked lines belong to it and wait until they are handed over. */
+  readonly scope: string;
+}
+
+export function WorkbenchReviewLayer({ scope, ...layer }: WorkbenchReviewLayerProps): ReactNode {
+  return <ScopedReviewLayer key={scope} {...layer} />;
+}
+
+function ScopedReviewLayer({
+  task,
+  drafts,
+  runId,
   open,
   pairing,
   changes,
@@ -285,15 +261,16 @@ export function WorkbenchReviewLayer({
   returnFocus,
   addLineReference,
   handoff,
-}: WorkbenchReviewLayerProps): ReactNode {
-  const references = useReviewReferences(scope);
+}: ScopedReviewLayerProps): ReactNode {
+  const [used, setUsed] = useState(open);
+  if (open && !used) setUsed(true);
+  const references = useReviewReferences({ task, runId, drafts, used });
   // The composer that takes the lines is the one there once the review has closed.
   const deliver = useRef<() => void>(() => undefined);
-  useEffect(() => {
+  useLayoutEffect(() => {
     deliver.current = (): void => {
       if (addLineReference === null || references.items.length === 0) return;
-      addLineReference(references.items.join("\n"));
-      references.clear();
+      if (addLineReference(references.text, "review")) references.clear();
     };
   });
   if (!open) return null;
@@ -369,6 +346,7 @@ function ChangesContent({
   if (pairing === "unpaired" && UNPAIRED_CAUSES.has(changes.status)) {
     return <ChangesMessage role="status" text={t("codingWorkbench.changes.unpaired")} />;
   }
+  if (changes.status === "no-repository") return <NoRepositoryNotice t={t} />;
   if (changes.status === "binding-lost") {
     return <ChangesMessage role="alert" text={t("codingWorkbench.changes.bindingLost")} />;
   }
@@ -377,6 +355,21 @@ function ChangesContent({
     return <ChangesReadNotice changes={changes} t={t} />;
   }
   return <ReadyChanges changes={changes} t={t} returnFocus={returnFocus} inReview={inReview} />;
+}
+
+/** A folder without Git is a normal place to work, so this is a calm hint and offers no retry. */
+function NoRepositoryNotice({ t }: { readonly t: CodingWorkbenchTranslate }): ReactNode {
+  return (
+    <InlineMessage
+      tone="hint"
+      compact
+      announce
+      data-own-card
+      icon={<InfoIcon size={18} />}
+      title={t("codingWorkbench.changes.noRepositoryTitle")}
+      body={t("codingWorkbench.changes.noRepositoryBody")}
+    />
+  );
 }
 
 function ChangesMessage({
@@ -856,7 +849,7 @@ function SelectedDiffViewer({
   return (
     <ViewerDialog
       title={path}
-      icon={<DiffIcon size={16} aria-hidden="true" />}
+      icon={<FileTypeIcon name={path} size={16} />}
       meta={t("codingWorkbench.changes.diff.title")}
       closeLabel={t("codingWorkbench.changes.diff.close")}
       onClose={onClose}
@@ -893,7 +886,11 @@ function DiffContent({
     return (
       <GitReadNotice
         read="gitDiff"
-        message={t("codingWorkbench.changes.diff.error")}
+        message={t(
+          changes.diffGitError === true
+            ? "codingWorkbench.changes.diff.gitError"
+            : "codingWorkbench.changes.diff.error",
+        )}
         timedOut={changes.diffTimedOut === true}
         busy={changes.diffRetrying === true}
         onRetry={changes.retryDiff}

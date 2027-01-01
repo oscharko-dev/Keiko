@@ -3,11 +3,15 @@ import type { EditorM7PolicyCeiling } from "@oscharko-dev/keiko-contracts";
 import { createWorkspaceMutexRegistry } from "../../task-workspace/mutex.js";
 import type { ManagedLspControlService } from "../lsp/managedLspControl.js";
 import type { DebugActivationControlService } from "../dap/debugActivationControl.js";
+import type { ServerLogSink } from "../../observability/index.js";
 import {
   createEditorSettingsControlService,
   type EditorSettingsControlService,
 } from "./editorSettingsControl.js";
-import { createEditorSettingsStore } from "./editorSettingsStore.js";
+import {
+  createEditorSettingsStore,
+  recoverTruncatedEditorSettings,
+} from "./editorSettingsStore.js";
 import {
   editorAiPolicyCeilingLocks,
   resolveEditorAiAssistStatuses,
@@ -26,6 +30,7 @@ export interface NodeEditorSettingsControlOptions {
    * wire it gets an honest unverified badge rather than an unbacked green one.
    */
   readonly gatewayStatus?: (() => EditorAiGatewayStatus) | undefined;
+  readonly activityLog?: ServerLogSink | undefined;
 }
 
 function policyCeilingFor(
@@ -40,7 +45,7 @@ export function createNodeEditorSettingsControl(
   const processEnv = options.processEnv ?? {};
   const gatewayStatus =
     options.gatewayStatus ?? ((): EditorAiGatewayStatus => UNVERIFIED_EDITOR_AI_GATEWAY);
-  return createEditorSettingsControlService({
+  const control = createEditorSettingsControlService({
     store: createEditorSettingsStore({ stateDir: options.stateDir }),
     mutex: createWorkspaceMutexRegistry(),
     managedLspControl: options.managedLspControl,
@@ -54,4 +59,17 @@ export function createNodeEditorSettingsControl(
         settings,
       }),
   });
+  let firstRead = true;
+  return {
+    ...control,
+    // An automatic installation-notice write must still refuse damaged settings.
+    // Only the settings reader starts recovery, before taking its first snapshot.
+    read: (root): ReturnType<typeof control.read> => {
+      if (firstRead) {
+        firstRead = false;
+        recoverTruncatedEditorSettings(options.stateDir, options.activityLog);
+      }
+      return control.read(root);
+    },
+  };
 }

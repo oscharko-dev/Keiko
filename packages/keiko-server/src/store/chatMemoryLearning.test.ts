@@ -121,11 +121,13 @@ describe("pending learning pages", () => {
     expect(store.hasPendingMarkedUser("c")).toBe(false);
     expect(store.hasPendingMarkedUser("other")).toBe(false);
     expect(store.hasPendingMarkedUser("missing")).toBe(false);
+    expect(store.pendingBacklog("c")).toEqual({ turns: 0, oldest: null });
     expect(store.markMessage("other", { surface: "desktop" })).toBe(true);
     expect(store.hasPendingMarkedUser("other")).toBe(true);
     db.exec(`INSERT INTO chat_messages (id,chat_id,role,content,timestamp,memory_learning)
       VALUES ('later-marked','c','user','A later source.',1,'voice')`);
     expect(store.hasPendingMarkedUser("c")).toBe(true);
+    expect(store.pendingBacklog("c")).toEqual({ turns: 1, oldest: 1 });
   });
 
   it("seeks past learned rows sharing a timestamp and keeps newer messages in Chat order", () => {

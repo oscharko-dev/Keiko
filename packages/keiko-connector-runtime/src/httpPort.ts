@@ -342,7 +342,19 @@ export function createGatewayAtlassianHttpPort(
 // re-checked against the shared ceiling here fail-closed (the executors already enforce it with
 // typed results).
 
+function expectsReceipt(request: AtlassianHttpBodyRequest, response: Response): boolean {
+  return response.ok && request.method === "POST" && request.expectsCreationReceipt === true;
+}
+
+function reportReceiptReadFailure(options: CreateAtlassianHttpPortOptions, error: unknown): void {
+  options.reportObservationFailure(
+    options.correlationId ?? ACTIVITY_LOG_UNKNOWN_CORRELATION_ID,
+    error,
+  );
+}
+
 async function readResponseBody(
+  options: CreateAtlassianHttpPortOptions,
   response: Response,
   request: AtlassianHttpBodyRequest,
 ): Promise<BoundedBodyRead> {
@@ -359,7 +371,15 @@ async function readResponseBody(
     request.jiraEmailTemplateArchive === true
       ? Math.min(request.maxBodyBytes, ATLASSIAN_WRITE_RESPONSE_MAX_BYTES)
       : request.maxBodyBytes;
-  return readBodyBounded(response, cap);
+  if (!expectsReceipt(request, response)) return readBodyBounded(response, cap);
+  try {
+    return await readBodyBounded(response, cap);
+  } catch (error) {
+    reportReceiptReadFailure(options, error);
+    // The provider already acknowledged this write. Discard every partial byte and
+    // let the receipt parser classify the missing evidence just like a size cutoff.
+    return { bodyText: "", bodyBytes: 0, truncated: true };
+  }
 }
 
 // Parses `Retry-After` (delay-seconds or HTTP-date) into a non-negative millisecond delay. The
@@ -770,7 +790,7 @@ async function projectBodyResponse(
 ): Promise<AtlassianHttpBodyResult> {
   const retryAfterMs = parseRetryAfterMs(response.headers.get("retry-after"), Date.now());
   const observedBody = await credentialSafeBody(
-    await readResponseBody(response, request),
+    await readResponseBody(options, response, request),
     response.status,
     values,
     options,

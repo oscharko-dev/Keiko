@@ -20,11 +20,13 @@ import { toUserErrorNotice } from "./format-error";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
 import {
   canonicalTurnReferenceForClient,
+  clearCanonicalVoicePageOutboxForTests,
   EMPTY_MODEL_RESPONSE_USER_MESSAGE,
   useChatSession,
   type ChatSessionApi,
   type SendMessageOutcome,
 } from "./hooks/useChatSession";
+import { prepareCanonicalVoiceHasher } from "./hooks/canonical-voice-hasher";
 import { resetConversationMemorySettingsForTests } from "./hooks/memorySettings";
 import * as api from "@/lib/api";
 import { serverApiError } from "@/lib/api-shared-primitives";
@@ -867,6 +869,7 @@ async function bootHook(): Promise<ReturnType<typeof renderHook<ChatSessionApi, 
   await waitFor(() => {
     expect(view.result.current.loading).toBe(false);
     expect(view.result.current.activeChat).toBeDefined();
+    expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
   });
   return view;
 }
@@ -879,6 +882,48 @@ describe("useChatSession sendStatus lifecycle (Issue #152)", () => {
   });
   afterEach(() => {
     vi.restoreAllMocks();
+  });
+
+  it.each(["typed", "voice"])("disables hidden memory on a %s ungrounded turn", async (surface) => {
+    const chat = makeChat({ groundingScopeIdentity: `gsi-v1:${"a".repeat(64)}` });
+    vi.mocked(api.fetchChats).mockResolvedValue({ chats: [chat] });
+    // A spoken turn stays queued until the server answers it, so the reply has to be an answer.
+    const answer = {
+      id: "assistant-1",
+      chatId: chat.id,
+      role: "assistant" as const,
+      content: "An answer.",
+      timestamp: 2,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    };
+    const send = vi.spyOn(api, "sendDesktopChat").mockResolvedValue({ chat, messages: [answer] });
+    const { result } = await bootHook();
+    act(() => result.current.setMemoryEnabled(true));
+    expect(result.current.memoryEnabled).toBe(true);
+    try {
+      await act(async () => {
+        if (surface === "typed") {
+          await result.current.sendMessage({ text: "A typed question." });
+          return;
+        }
+        await prepareCanonicalVoiceHasher();
+        await result.current.enqueueCanonicalVoiceTurn?.({
+          text: "A spoken question.",
+          clientTurnId: "hidden-memory-turn",
+          target: { chat, modelId: chat.selectedModel },
+        });
+      });
+      expect(send).toHaveBeenCalledOnce();
+      const request = send.mock.calls[0]?.[0];
+      expect(request).toMatchObject({ memory: { enabled: false } });
+      if (surface === "voice") expect(request?.memory?.surface).toBe("voice");
+    } finally {
+      clearCanonicalVoicePageOutboxForTests();
+    }
   });
 
   it("starts in idle and transitions to contacting then completed on a successful send", async () => {
@@ -1189,6 +1234,7 @@ describe("useChatSession sendStatus lifecycle (Issue #152)", () => {
         expectedSkillSelectionRevision: 0,
         clientTurnId: expect.stringMatching(/^[0-9a-f-]{36}$/u),
         content: "ground plural scope",
+        draftSubmission: { writeId: expect.stringMatching(/^[0-9a-f-]{36}$/u) },
         modelId: "example-chat-model",
         uiLanguage: "en",
         githubReviewPublication: undefined,
@@ -1419,6 +1465,38 @@ describe("useChatSession bootstrap eligibility filter (Issue #144 AC #1/#2)", ()
     expect(view.result.current.models.every((m) => m.kind === "chat")).toBe(true);
   });
 
+  it("records no fallback for the first election without a chat", async () => {
+    const first = chatModelCapability("first-chat-model");
+    const second = chatModelCapability("next-chat-model");
+    vi.spyOn(api, "fetchModels")
+      .mockResolvedValueOnce({ models: [first] })
+      .mockResolvedValueOnce({ models: [second] });
+    vi.spyOn(api, "fetchProjects").mockResolvedValue({ projects: [] });
+    const outcomes: string[] = [];
+    setClientDiagnosticWriter((_message, meta) => {
+      const report = meta?.stageReport;
+      if (
+        report?.stage === "model selection availability" &&
+        report.phase === "settled" &&
+        report.modelCatalog !== undefined
+      ) {
+        outcomes.push(report.modelCatalog.outcome);
+      }
+    });
+    try {
+      const { result } = renderHook(() => useChatSession({ autoCreate: false }));
+      await waitFor(() => expect(result.current.selectedModel).toBe(first.id));
+      expect(result.current.activeChat).toBeUndefined();
+      expect(outcomes).toEqual([]);
+
+      act(() => notifyGatewayConfigUpdated());
+      await waitFor(() => expect(result.current.selectedModel).toBe(second.id));
+      expect(outcomes).toEqual(["fallback"]);
+    } finally {
+      resetClientDiagnosticWriter();
+    }
+  });
+
   it("refreshes the shared conversation model state after capability reconciliation", async () => {
     const before = { ...chatModelCapability("example-chat-model"), streaming: false };
     const after = { ...before, streaming: true, supportsImageInput: true };
@@ -1561,6 +1639,7 @@ describe("useChatSession Layer 3 SSE streaming (Issue #152)", () => {
     await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
       expect(view.result.current.activeChat).toBeDefined();
+      expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
     });
     return view;
   }
@@ -1794,49 +1873,97 @@ describe("useChatSession Layer 3 SSE streaming (Issue #152)", () => {
     act(() => view.result.current.cancelSend());
   });
 
-  // ST-L3-2 — cancel mid-stream: no partial assistant message kept (AC#3).
-  it("removes the temp assistant bubble on cancel, leaving only the user prompt (AC#3)", async () => {
+  it.each([
+    { name: "Stop", state: "cancelled" },
+    { name: "a lost connection", state: "failed" },
+  ] as const)("keeps already visible assistant text after $name", async ({ state }) => {
     let capturedHandlers: StreamHandlers | undefined;
+    let disconnect: ((error: Error) => void) | undefined;
     vi.spyOn(api, "sendDesktopChatStream").mockImplementation(
-      (_input, _signal, handlers): Promise<void> => {
+      (_input, signal, handlers): Promise<void> => {
         capturedHandlers = handlers;
-        return new Promise<void>(() => undefined);
+        return new Promise<void>((resolve, reject) => {
+          disconnect = reject;
+          signal?.addEventListener(
+            "abort",
+            () => {
+              handlers.onCancelled();
+              resolve();
+            },
+            { once: true },
+          );
+        });
       },
     );
 
     const view = await bootStreamingHook();
+    const prefix = "Once, before the stream ended.  ";
     act(() => view.result.current.setDraft("tell me a story"));
     let sendPromise: Promise<void> | undefined;
     act(() => {
       sendPromise = view.result.current.sendMessage();
     });
 
-    await waitFor(() => {
-      expect(capturedHandlers).toBeDefined();
-    });
+    await waitFor(() => expect(capturedHandlers).toBeDefined());
+    act(() => capturedHandlers?.onToken(prefix));
+    await waitFor(() =>
+      expect(view.result.current.streamingAssistantMessage?.content).toBe(prefix),
+    );
 
-    // Fire a token to get into streaming state.
-    act(() => {
-      capturedHandlers?.onToken("Once ");
-    });
-    await waitFor(() => {
-      expect(view.result.current.sendStatus).toBe("streaming");
-    });
-
-    // Cancel — onCancelled fires.
     await act(async () => {
-      capturedHandlers?.onCancelled();
+      if (state === "cancelled") view.result.current.cancelSend();
+      else disconnect?.(new TypeError("The reply stream ended."));
       await sendPromise;
     });
 
-    expect(view.result.current.sendStatus).toBe("cancelled");
-    // AC#3: no partial assistant content.
-    const assistants = view.result.current.messages.filter((m) => m.role === "assistant");
-    expect(assistants).toHaveLength(0);
+    expect(view.result.current.sendStatus).toBe(state);
+    expect(
+      view.result.current.messages.filter((message) => message.role === "assistant"),
+    ).toMatchObject([{ content: prefix, turnState: state }]);
     expect(view.result.current.streamingAssistantMessage).toBeUndefined();
-    // The user's prompt stays visible.
-    const users = view.result.current.messages.filter((m) => m.role === "user");
-    expect(users.length).toBeGreaterThanOrEqual(1);
+  });
+
+  it("reconciles an interrupted reply exactly once without marking it completed", async () => {
+    const prefix = "A stored interrupted answer.";
+    vi.spyOn(api, "sendDesktopChatStream").mockImplementation(
+      async (request, _signal, handlers) => {
+        if (request.clientTurnId === undefined) throw new Error("Missing turn identity");
+        const canonicalTurnRef = await canonicalTurnReferenceForClient(
+          request.chatId,
+          request.clientTurnId,
+        );
+        const fields = {
+          chatId: request.chatId,
+          timestamp: 100,
+          canonicalTurnRef,
+          turnState: "failed" as const,
+          runId: undefined,
+          workflowId: undefined,
+          workflowStatus: undefined,
+          shortResult: undefined,
+          taskType: undefined,
+        };
+        vi.mocked(api.fetchChatMessages).mockResolvedValue({
+          messages: [
+            { ...fields, id: "stored-user", role: "user", content: "Keep it" },
+            { ...fields, id: "stored-interruption", role: "assistant", content: prefix },
+          ],
+        });
+        handlers.onToken(prefix);
+        handlers.onError({ code: "NETWORK", message: "The reply stream ended." });
+      },
+    );
+
+    const view = await bootStreamingHook();
+    act(() => view.result.current.setDraft("Keep it"));
+    await act(async () => {
+      await view.result.current.sendMessage();
+    });
+
+    expect(view.result.current.sendStatus).toBe("failed");
+    expect(
+      view.result.current.messages.filter((message) => message.role === "assistant"),
+    ).toMatchObject([{ id: "stored-interruption", content: prefix, turnState: "failed" }]);
   });
 
   // PR #3678 review: the stalled-stream diagnostic joins the failed turn through the stream's own
@@ -1929,6 +2056,7 @@ describe("useChatSession Layer 3 SSE streaming (Issue #152)", () => {
     await waitFor(() => {
       expect(view.result.current.loading).toBe(false);
       expect(view.result.current.activeChat).toBeDefined();
+      expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
     });
 
     act(() => view.result.current.setDraft("hello"));

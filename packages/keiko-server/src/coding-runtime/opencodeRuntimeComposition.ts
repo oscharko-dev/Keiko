@@ -1,10 +1,16 @@
 import type { CodingRuntimeProjectItemNamesPort } from "./codingRuntimeProjectItemNames.js";
+import { workbenchWakePrompt, type WorkbenchAskHumanRun } from "../ask-human/workbench-run.js";
 import {
   REPOSITORY_ITEM_KINDS,
   type RepositoryItemRefusalReason,
 } from "./codingRuntimeRepositoryItemSanitizer.js";
 import { CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import {
+  isolationWithholdsShell,
+  searchesWithKeiko,
+  type OpenCodeToolIsolation,
+} from "./opencodeToolIsolation.js";
 import { CODING_JIRA_SERVER_NAME } from "./codingJiraPodBinding.js";
 import { CODING_GITHUB_SERVER_NAME } from "./codingGitHubPodMcp.js";
 import type {
@@ -78,6 +84,7 @@ import type {
   UpdatePortableTarget,
   CodingWorkbenchActionClass,
   McpServerDefinition,
+  McpToolRisk,
   MemoryScope,
   VerificationKind,
   CodingWorkbenchRefusedProjectAgent,
@@ -122,6 +129,7 @@ import {
   type ScheduledWakeHandoff,
 } from "./opencodeScheduledWakeTurn.js";
 import { listLiveSchedules, type RetainedSchedule } from "./opencodeRetainedSchedules.js";
+import { openCodeRunRoot } from "./opencodeRunStateSweep.js";
 import type { CodingToolApprovalBridge } from "./codingToolApprovalBridge.js";
 import {
   CODING_TOOL_MAX_BODY_BYTES,
@@ -150,6 +158,7 @@ import type {
   CodingToolNativeInvocationRefusal,
   CodingToolNativeEffectAdmission,
   CodingToolNativeSettlementInput,
+  NativeShellEvent,
 } from "./codingToolFacadePorts.js";
 import {
   codingToolEditPresentation,
@@ -240,11 +249,13 @@ import {
   type OpenCodeCommandPresentation,
   type OpenCodeCommandsRunPort,
 } from "./opencodeCommands.js";
+import type { OpenRevertRecords } from "./interruptedRevert.js";
 import {
   beginOpenCodeTurnImages,
   createOpenCodeRevertRunPort,
   dropOpenCodeTurn,
   endOpenCodeTurn,
+  forgetOpenCodeEdit,
   noteOpenCodeEditTargets,
   noteOpenCodeUnnamedWrite,
   openCodeNativeCallKey,
@@ -269,6 +280,7 @@ import {
   DEFAULT_CODING_WORKBENCH_AGENT,
   type CodingWorkbenchAgent,
   type CodingWorkbenchBuiltInAgent,
+  type CodingWorkbenchRuntimeRevertUnavailable,
   isCodingWorkbenchBuiltInAgent,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingWorkbenchMode } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
@@ -281,12 +293,18 @@ import {
 } from "./opencodeV2ApprovalRequests.js";
 import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import {
+  nativeContextProfileFor,
+  type OpenCodeNativeContextProfile,
+} from "./opencodeNativeContext.js";
+import {
   decideOpenCodeNativePolicy,
+  openCodeNativeReadRefused,
   openCodeExternalDirectoryAsk,
   openCodeExternalReadCovered,
   openCodeExternalTargetContained,
   nativeAuthorityRefusalMessage,
   openCodeNativeEditFiles,
+  MCP_RESOURCE_PERMISSIONS,
   openCodeNativeVerificationKind,
   parseOpenCodeNativePolicyRequest,
   recordOpenCodeNativePolicyDecision,
@@ -301,11 +319,18 @@ import {
   type OpenCodeNativePolicyRequest,
   type OpenCodeNativeMcpGrants,
 } from "./opencodeNativePolicy.js";
+import type { ProjectScriptTrustPort } from "./productionManagedWorktreeTools.js";
+import {
+  parseOpenCodeNativeResultPaths,
+  recordOpenCodeNativeFilteredResult,
+  type OpenCodeNativeResultPathsRequest,
+} from "./opencodeNativeExcludedResults.js";
 import {
   nativeEditFilesChanged,
   verifyNativeEditArrival,
   type OpenCodeNativeEditMismatch,
 } from "./opencodeNativeEditBase.js";
+import { nativeEditHasRoom } from "./opencodeNativeEditRoom.js";
 import { withWorkspaceNames } from "./opencodeNativeSessionDirectory.js";
 import {
   mcpServersNeedingIssuerValidation,
@@ -376,7 +401,9 @@ import {
   openCodeConfigDirectory,
   openCodePlanDirectory,
   openCodeRepositoryInstructionsPath,
+  openCodeDataDirectory,
   openCodeToolOutputDirectory,
+  openCodeUndoRecordFits,
 } from "./opencodeLaunchProfile.js";
 import type {
   OpenCodeContextGeometry,
@@ -535,6 +562,8 @@ const NATIVE_FORMATTER_BOUND_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const NATIVE_MCP_LOCAL_REFUSAL_REASONS = ["no-env-scrubbing-launcher", "sandboxed-run"] as const;
+
 const NATIVE_MCP_LOCAL_REFUSED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -548,7 +577,7 @@ const NATIVE_MCP_LOCAL_REFUSED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["no-env-scrubbing-launcher"],
+      values: NATIVE_MCP_LOCAL_REFUSAL_REASONS,
     },
     refusedServerCount: { type: "integer", dataClass: "count", required: true },
   },
@@ -557,6 +586,50 @@ const NATIVE_MCP_LOCAL_REFUSED_OPERATION = defineActivityLogOperation({
   analyzerProjection: "timeline",
   failureClasses: ["coding-runtime-native-policy"],
   proofIds: ["coding-runtime.native-mcp-local.refused.emitted-line"],
+  releaseImpact: "patch",
+});
+
+const NATIVE_MCP_LOCAL_OUTSIDE_SANDBOX_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.native-mcp-local.outside-sandbox",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.opencodeRuntimeComposition.recordNativeMcpLocalOutsideSandbox",
+  fields: {
+    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    localServerCount: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-native-policy"],
+  proofIds: ["coding-runtime.native-mcp-local.outside-sandbox.emitted-line"],
+  releaseImpact: "patch",
+});
+
+const UNDO_RECORD_UNAVAILABLE_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "coding-runtime.undo-record.unavailable",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "coding-runtime.opencodeRuntimeComposition.recordUndoRecordPlace",
+  fields: {
+    runId: { type: "string", dataClass: "opaque-id", required: true, maxLength: 128 },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["state-path-too-long"],
+    },
+    dataPathLength: { type: "integer", dataClass: "count", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["coding-runtime-native-policy"],
+  proofIds: ["coding-runtime.undo-record.unavailable.emitted-line"],
   releaseImpact: "patch",
 });
 
@@ -669,6 +742,7 @@ export type McpOAuthIssuerPort = (
 ) => Promise<McpOAuthIssuerValidation>;
 
 export interface OpenCodeRuntimeCompositionInput {
+  readonly askHuman?: WorkbenchAskHumanRun | undefined;
   readonly scheduleWorkspacePatchCleanup?: ((root: string, runId: string) => void) | undefined;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   /**
@@ -712,8 +786,8 @@ export interface OpenCodeRuntimeCompositionInput {
    */
   readonly remoteSkills?: RemoteSkillsPort | undefined;
   /**
-   * Native profile only: writes Keiko's bounded copy of the workspace's AGENTS.md into the
-   * producer's own global instruction slot (#3900 AC3); true when the copy changed.
+   * Writes the bounded workspace instructions for OpenCode's prompt hook on the native profile
+   * (#3900 AC3). Returns true when the copy changed.
    */
   readonly repositoryInstructions?:
     | {
@@ -780,6 +854,8 @@ export interface OpenCodeRuntimeCompositionInput {
    * `mcpServerRegistry.ts`); absent admits no MCP server.
    */
   readonly mcpServers?: ((correlationId: string) => readonly McpServerDefinition[]) | undefined;
+  /** A native run's isolation on Windows; set by the backend per run, never by task input. */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   /** Direct-profile support is limited to Windows and the run's managed relay bindings. */
   readonly mappedMcp?: boolean | undefined;
   /**
@@ -823,6 +899,10 @@ export interface OpenCodeRuntimeCompositionInput {
   readonly mcpPlatform?: NodeJS.Platform | undefined;
   readonly portable: VerifiedPortableInput;
   readonly stateBaseRoot: string;
+  /** Where an Undo or Restore is noted before it writes; absent, a crash in one goes untold. */
+  readonly openRevertRecords: Pick<OpenRevertRecords, "open"> | undefined;
+  /** Picks another folder for a run's state before it is made; it answers with one in every case. */
+  readonly chooseStateBase?: ((runId: string, signal: AbortSignal) => Promise<string>) | undefined;
   /**
    * How a run's state directory is kept private to this account (#4068): the directory itself, and
    * a resumed run's database copy, which then inherits from it. Absent, the Windows default applies
@@ -852,6 +932,8 @@ export interface OpenCodeRuntimeCompositionInput {
    */
   readonly toolFacadeOrigin: string;
   readonly toolFacade: CodingToolFacade;
+  /** The person's trust in the project's scripts, for a shell that nothing confines (Windows). */
+  readonly projectScripts?: ProjectScriptTrustPort | undefined;
   readonly codingToolApprovals?: CodingToolApprovalBridge | undefined;
   /** Approval-card preview of a governed verification (ADR-0124 D6); see the manager dep. */
   readonly verificationPreview?: CodingRuntimeManagerDeps["verificationPreview"];
@@ -1159,6 +1241,8 @@ interface PreparedRun {
    */
   agent?: CodingWorkbenchAgent | undefined;
   windowsMapped?: boolean | undefined;
+  /** A native run inside Keiko's sandbox on Windows: its MCP servers keep the mapped set's limits. */
+  windowsSandboxed?: boolean | undefined;
   windowsShell?: boolean | undefined;
   /** The read-only restriction also covers a pending switch to Plan. */
   selectingPlan?: boolean | undefined;
@@ -1179,6 +1263,9 @@ interface PreparedRun {
   turnImage?: OpenCodeRevertRun["turnImage"];
   /** The Git index as the newest human turn started and settled (`beginOpenCodeTurnImages`). */
   turnIndex?: OpenCodeRevertRun["turnIndex"];
+  /** The runtime's data directory (`openCodeDataDirectory`), which holds its Undo record. */
+  dataDirectory?: string | undefined;
+  undoRecordTooDeep?: boolean | undefined;
   /** Cuts the wait for the turn's index start when Stop arrives (`armAndPostTurn`). */
   turnStartStop?: AbortController | undefined;
   /** The first prompt's wait for the admitted MCP servers ended (`awaitFirstTurnMcp`). */
@@ -1233,7 +1320,7 @@ export function createOpenCodeRuntimeComposition(
   const runs = new Map<string, PreparedRun>();
   // One bridge belongs to a run. Consult the current server session at dispatch, never
   // a caller-supplied tool name, agent, or a stale snapshot of the previous turn.
-  const mappedPlan = (): boolean => Array.from(runs.values()).some(inMappedPlan);
+  const mappedPlan = (): boolean => Array.from(runs.values()).some(mcpReadsOnly);
   const mcpRecovery = (runId: string): Promise<void> =>
     recoverJournaledMcpRun(captured, runs, runId);
   const input = {
@@ -1260,20 +1347,38 @@ export function createOpenCodeRuntimeComposition(
   return {
     manager,
     toolBridge: bridge.publicPort,
-    runPort: createRunPort(runs, input.diagnostics, input.activityLog, approvals, {
-      selectableAgents: openCodeSelectableAgents(toolProfile, captured.portable.target),
-      customAgents: toolProfile === "native",
-      mcpMutations: input.mcpMutations,
-      mcpRecovery,
-      snapshots: toolProfile === "native",
-      mcpAuthorization: toolProfile === "native",
-      mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
-      mcpCredentials: input.mcpCredentials,
-      promptInputs: openCodePromptInputs(toolProfile),
-      refreshInstructions: (run) =>
-        refreshRepositoryInstructions(input, run.runId, run.runRoot, undefined),
-      observeStartingMcpServers: input.safeActivity?.observeStartingMcpServers,
-    }),
+    runPort: createRunPort(
+      runs,
+      input.diagnostics,
+      input.activityLog,
+      approvals,
+      runPortProfile(input),
+    ),
+  };
+}
+
+function runPortProfile(
+  input: OpenCodeRuntimeCompositionInput & {
+    readonly toolProfile: OpenCodeToolProfile;
+    readonly mcpRecovery: RunPortProfile["mcpRecovery"];
+  },
+): RunPortProfile {
+  const { toolProfile } = input;
+  return {
+    selectableAgents: openCodeSelectableAgents(toolProfile, input.portable.target),
+    customAgents: toolProfile === "native",
+    mcpMutations: input.mcpMutations,
+    askHuman: input.askHuman,
+    mcpRecovery: input.mcpRecovery,
+    ...undoProfile(toolProfile, input.toolIsolation),
+    openRevertRecords: input.openRevertRecords,
+    mcpAuthorization: toolProfile === "native",
+    mappedMcpStatus: toolProfile === "direct" && hasRuntimeMcp(input),
+    mcpCredentials: input.mcpCredentials,
+    promptInputs: openCodePromptInputs(toolProfile),
+    refreshInstructions: (run) =>
+      refreshRepositoryInstructions(input, run.runId, run.runRoot, undefined),
+    observeStartingMcpServers: input.safeActivity?.observeStartingMcpServers,
   };
 }
 
@@ -1297,6 +1402,8 @@ function compositionToolBridgeDeps(
     activityLog: input.activityLog ?? processServerLogSink(),
     nativeWorktrees: input.nativeWorktrees,
     externalReadRoots: input.externalReadRoots,
+    toolIsolation: input.toolIsolation,
+    projectScripts: input.projectScripts,
     nativeWebSearch: input.nativeWebSearch,
     jiraWritePreflight: input.jiraWritePreflight,
     jiraWriteReview: input.jiraWriteReview,
@@ -1441,14 +1548,43 @@ function recordNativeNarrowingRefused(
   );
 }
 
+// A run confined in Keiko's sandbox, which only Windows has, records its turns and offers no Undo.
+function undoProfile(
+  toolProfile: OpenCodeToolProfile,
+  isolation: OpenCodeToolIsolation | undefined,
+): Pick<RunPortProfile, "snapshots" | "undoUnavailable"> {
+  return {
+    snapshots: toolProfile === "native",
+    undoUnavailable: isolationWithholdsShell(isolation) ? "windows" : undefined,
+  };
+}
+
+// Only a runtime that records snapshots offers a turn revert.
+function revertPorts(
+  profile: RunPortProfile,
+  ports: Omit<Parameters<typeof createOpenCodeRevertRunPort>[0], "openRecords">,
+): Partial<OpenCodeRevertRunPort> {
+  return profile.snapshots
+    ? createOpenCodeRevertRunPort({
+        ...ports,
+        undoUnavailable: profile.undoUnavailable,
+        openRecords: profile.openRevertRecords,
+      })
+    : {};
+}
+
 /** What the tool profile decides about a run's port. */
 interface RunPortProfile {
+  readonly openRevertRecords: Pick<OpenRevertRecords, "open"> | undefined;
+  readonly askHuman?: WorkbenchAskHumanRun | undefined;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
   readonly selectableAgents: readonly CodingWorkbenchBuiltInAgent[];
   readonly customAgents: boolean;
   /** Native runs record turn images for undo. */
   readonly snapshots: boolean;
+  /** Why a run records its turns and still offers no Undo; absent when it offers one. */
+  readonly undoUnavailable: CodingWorkbenchRuntimeRevertUnavailable | undefined;
   /** Native runs offer their MCP servers' OAuth authorization (#3903 AC3). */
   readonly mcpAuthorization: boolean;
   readonly mappedMcpStatus: boolean;
@@ -1493,7 +1629,7 @@ async function finishNativeTurn(
   diagnostics: ServerDiagnosticSink | undefined,
   activityLog: ServerLogSink | undefined,
 ): ReturnType<OpenCodeRunPort["waitForTerminal"]> {
-  const outcome = await run.runtimeAdapter.waitForTerminal(signal);
+  const outcome = await waitForNativeTurn(run, signal, profile, diagnostics);
   if (profile.mcpMutations?.unsettled(run.runId)) {
     endOpenCodeTurn(run);
     await profile.mcpRecovery(run.runId);
@@ -1503,6 +1639,52 @@ async function finishNativeTurn(
   if (profile.snapshots) recordOpenCodeTurnImage(run, activityLog);
   endOpenCodeTurn(run);
   return outcome;
+}
+
+async function waitForNativeTurn(
+  run: ReadyRun,
+  signal: AbortSignal,
+  profile: RunPortProfile,
+  diagnostics: ServerDiagnosticSink | undefined,
+): Promise<OpenCodeTurnOutcome> {
+  const askHuman = profile.askHuman;
+  const stopEpoch = run.interruptSeq;
+  const current = (): boolean =>
+    !signal.aborted && stopEpoch % 2 === 0 && !stopSince(run, stopEpoch);
+  // Every human follow-up belongs to the original interrupt epoch and starts
+  // only after the previous run step reached its terminal state.
+  const waitForStep = async (): Promise<OpenCodeTurnOutcome> => {
+    const outcome = await run.runtimeAdapter.waitForTerminal(signal);
+    if (
+      outcome !== true ||
+      !askHuman ||
+      signal.aborted ||
+      profile.mcpMutations?.unsettled(run.runId)
+    )
+      return outcome;
+    if (!current()) return "interrupted";
+    return afterInformation(askHuman, outcome);
+  };
+  const afterInformation = async (
+    information: WorkbenchAskHumanRun,
+    outcome: OpenCodeTurnOutcome,
+  ): Promise<OpenCodeTurnOutcome> => {
+    const checkpoint = await information.wait(signal);
+    if (!current() || checkpoint === "authority-ended") return "interrupted";
+    if (checkpoint === undefined) return outcome;
+    if (!run.runtimeAdapter.armTurn()) return "interrupted";
+    const prompt = (): Promise<void> => {
+      if (!current() || !information.beforeWake(checkpoint))
+        throw new Error("The information request is no longer authorized.");
+      return run.client.prompt(run.sessionId, workbenchWakePrompt(checkpoint), signal, undefined, {
+        id: checkpoint.wakeMessageId,
+        origin: "ask-human-continuation",
+      });
+    };
+    await turnStartingSend(run, postOnceMore(prompt, diagnostics, run, stopEpoch));
+    return waitForStep();
+  };
+  return waitForStep();
 }
 
 function nativeWaitForTerminal(
@@ -1553,7 +1735,7 @@ function createRunPort(
   approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
   profile: RunPortProfile,
 ): OpenCodeRunPort {
-  const { selectableAgents, snapshots, promptInputs, refreshInstructions } = profile;
+  const { selectableAgents, promptInputs } = profile;
   const readyRun = (runId: string): ReadyRun | undefined => {
     const run = runs.get(runId);
     return isReadyRun(run) ? run : undefined;
@@ -1565,17 +1747,17 @@ function createRunPort(
     diagnostics,
     activityLog,
   );
-  const abortTask = createAbortTask(readyRun, diagnostics, activityLog, withdrawPendingInbox);
+  const abortTask = createAbortTask(
+    readyRun,
+    diagnostics,
+    activityLog,
+    withdrawPendingInbox,
+    profile.askHuman,
+  );
   return {
     submitTask: createSubmitTask(
       readyRun,
-      {
-        diagnostics,
-        activityLog,
-        refreshInstructions,
-        mcpMutations: profile.mcpMutations,
-        observeStartingMcpServers: profile.observeStartingMcpServers,
-      },
+      taskSubmissionOptions(profile, diagnostics, activityLog),
       selectableAgents,
     ),
     selectableAgents,
@@ -1584,14 +1766,30 @@ function createRunPort(
     ...runMcpPorts(readyRun, activityLog, profile),
     ...deliveryPorts,
     abortTask,
-    ...(snapshots
-      ? createOpenCodeRevertRunPort({ readyRun: revertRun, abortTask, activityLog })
-      : {}),
+    ...revertPorts(profile, {
+      readyRun: revertRun,
+      abortTask,
+      activityLog,
+    }),
     waitForTerminal: nativeWaitForTerminal(readyRun, profile, diagnostics, activityLog),
     turnWaitExpired: (runId) => readyRun(runId)?.runtimeAdapter.turnWaitExpired?.() === true,
     listSchedules: (runId) => liveRunSchedules(runs.get(runId)),
     replyPermission: createReplyPermission(readyRun, diagnostics, approvals),
     ...createQuestionRunPort(readyRun, diagnostics, activityLog),
+  };
+}
+
+function taskSubmissionOptions(
+  profile: RunPortProfile,
+  diagnostics: ServerDiagnosticSink | undefined,
+  activityLog: ServerLogSink | undefined,
+): Parameters<typeof createSubmitTask>[1] {
+  return {
+    diagnostics,
+    activityLog,
+    refreshInstructions: profile.refreshInstructions,
+    mcpMutations: profile.mcpMutations,
+    observeStartingMcpServers: profile.observeStartingMcpServers,
   };
 }
 
@@ -1696,7 +1894,7 @@ function createSubmitTask(
       return false;
     }
     if (!(await synchronizeTurnBaseline(run))) return false;
-    await refreshedInstructions(run, sinks.refreshInstructions);
+    await sinks.refreshInstructions(run);
     const post = (): Promise<boolean> =>
       armAndPostTurn(run, text, initialContext, inputs, sinks, origin, stopEpoch);
     // The run's first prompt carries the selected MCP servers' tools (Codex review #6): it waits
@@ -2014,8 +2212,18 @@ function turnPromptInputs(
   };
 }
 
+// LEGACY-WINDOWS-TOOLS: Plan restrictions for a run with the Windows mapped tool set.
 function inMappedPlan(run: PreparedRun): boolean {
-  return run.windowsMapped === true && (run.agent === "plan" || run.selectingPlan === true);
+  return run.windowsMapped === true && inPlan(run);
+}
+
+function inPlan(run: PreparedRun): boolean {
+  return run.agent === "plan" || run.selectingPlan === true;
+}
+
+/** True while a run may only read (MCP tools, checks, Git writes): Plan, mapped or sandboxed. */
+function mcpReadsOnly(run: PreparedRun): boolean {
+  return inMappedPlan(run) || (run.windowsSandboxed === true && inPlan(run));
 }
 
 const MAPPED_PLAN_GUIDANCE =
@@ -2427,6 +2635,7 @@ function createAbortTask(
   diagnostics: ServerDiagnosticSink | undefined,
   activityLog: ServerLogSink | undefined,
   withdrawPendingInbox: OpenCodeInboxRunPort["withdrawPendingInbox"],
+  askHuman: WorkbenchAskHumanRun | undefined,
 ): OpenCodeRunPort["abortTask"] {
   return async (runId): Promise<boolean> => {
     const run = readyRun(runId);
@@ -2443,6 +2652,7 @@ function createAbortTask(
       await settledWithin(dispatch.settled, AbortSignal.timeout(ABORT_SETTLEMENT_TIMEOUT_MS));
     }
     try {
+      const retired = retireInterruptedQuestion(askHuman, diagnostics, runId);
       // The whole native session tree: a background child keeps running when only the parent is
       // interrupted, and its end would start another turn of the parent (`interruptNativeTree`).
       const stopped = await interruptNativeTree(run.client, nativeSessionTree(run, run.sessionId), {
@@ -2463,7 +2673,11 @@ function createAbortTask(
       } else {
         run.runtimeAdapter.cancelTurn();
       }
-      return stopped.settled && run.ready;
+      const retiredInTime = await settledWithin(
+        retired,
+        AbortSignal.timeout(ABORT_SETTLEMENT_TIMEOUT_MS),
+      );
+      return retiredInTime === true && stopped.settled && run.ready;
     } catch (error) {
       recordCompositionDisposalFailure(diagnostics, runId, "task-abort", error);
       run.runtimeAdapter.cancelTurn();
@@ -2472,6 +2686,20 @@ function createAbortTask(
       run.interruptSeq += 1;
     }
   };
+}
+
+async function retireInterruptedQuestion(
+  askHuman: WorkbenchAskHumanRun | undefined,
+  diagnostics: ServerDiagnosticSink | undefined,
+  runId: string,
+): Promise<boolean> {
+  try {
+    await askHuman?.interrupt();
+    return true;
+  } catch (error) {
+    recordCompositionDisposalFailure(diagnostics, runId, "task-abort", error);
+    return false;
+  }
 }
 
 function createQuestionRunPort(
@@ -2611,6 +2839,22 @@ function releaseRunRelays(input: OpenCodeRuntimeCompositionInput, runId: string)
   input.repositoryRelay?.relay.releaseRun(runId);
 }
 
+function retireNativeChecks(
+  input: OpenCodeRuntimeCompositionInput,
+  settlement?: OpenCodeLifecycleSettlement,
+): void {
+  if (settlement && !settlement.rootOnly)
+    input.toolFacade.nativeSettlement?.verificationStopped?.();
+}
+
+function beginRunDisposal(run: PreparedRun | undefined): void {
+  if (!run) return;
+  run.ready = false;
+  run.revertReady = false;
+  run.turnStartStop?.abort();
+  run.mcpAuthorizationLifetime.abort();
+}
+
 async function disposeRun(
   input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
@@ -2620,21 +2864,17 @@ async function disposeRun(
   settlement?: OpenCodeLifecycleSettlement,
 ): Promise<boolean> {
   const run = runs.get(runId);
-  if (run !== undefined) {
-    run.ready = false;
-    run.revertReady = false;
-    run.turnStartStop?.abort();
-    run.mcpAuthorizationLifetime.abort();
-  }
+  beginRunDisposal(run);
   try {
     const drained = bridge.close(signal);
     input.safeActivity?.clear();
     input.gatewayReadiness.clear(runId);
     releaseRunRelays(input, runId);
     if (!(await drained)) return false;
+    // The adapter and question cleanup can fail after reap. Neither owns the shell tree.
+    retireNativeChecks(input, settlement);
     if (run === undefined) return true;
-    if (!currentDisposal(runs, run, signal)) return false;
-    await run.runtimeAdapter?.close();
+    if (!(await closeDisposingRun(input, runs, run, signal, settlement))) return false;
     if (!currentDisposal(runs, run, signal)) return false;
     finalizeComposedRun(input, runs, run, settlement);
     removeRunRoot(input, run);
@@ -2643,6 +2883,20 @@ async function disposeRun(
     recordCompositionDisposalFailure(input.diagnostics, runId, "run-dispose", error);
     return false;
   }
+}
+
+async function closeDisposingRun(
+  input: OpenCodeRuntimeCompositionInput,
+  runs: Map<string, PreparedRun>,
+  run: PreparedRun,
+  signal?: AbortSignal,
+  settlement?: OpenCodeLifecycleSettlement,
+): Promise<boolean> {
+  if (!currentDisposal(runs, run, signal)) return false;
+  await run.runtimeAdapter?.close();
+  if (!currentDisposal(runs, run, signal)) return false;
+  await input.askHuman?.close(settlement?.stopOrigin === "app-shutdown");
+  return true;
 }
 
 function finalizeComposedRun(
@@ -2826,6 +3080,20 @@ async function disposeFailedPrepare(
   }
 }
 
+function createRunState(
+  input: OpenCodeRuntimeCompositionInput,
+  request: OpenCodeLifecyclePrepareRequest,
+  runRoot: string,
+): Pick<PreparedRun, "dataDirectory" | "undoRecordTooDeep"> {
+  createPrivateState(runRoot, runStateAccessOf(input).protectRoot);
+  const dataDirectory = openCodeDataDirectory(runRoot, input.toolIsolation);
+  const undoRecordTooDeep =
+    input.toolIsolation !== undefined && !openCodeUndoRecordFits(dataDirectory);
+  if (undoRecordTooDeep) recordUndoRecordPlace(input.activityLog, request, dataDirectory);
+  if (input.ripgrepVerified === false) refuseRipgrepDownload(runRoot, input.toolIsolation);
+  return { dataDirectory, undoRecordTooDeep };
+}
+
 async function materializePrepare(
   input: OpenCodeRuntimeCompositionInput,
   bridge: ToolBridgeController,
@@ -2833,8 +3101,7 @@ async function materializePrepare(
   request: OpenCodeLifecyclePrepareRequest,
   runRoot: string,
 ): Promise<OpenCodeLifecyclePrepareResult> {
-  createPrivateState(runRoot, runStateAccessOf(input).protectRoot);
-  if (input.ripgrepVerified === false) refuseRipgrepDownload(runRoot);
+  const undoRecord = createRunState(input, request, runRoot);
   const continuation = seedRun(input, request, runRoot);
   await bridge.start();
   const mcpChecks = await nativeMcpChecks(input, request);
@@ -2865,6 +3132,7 @@ async function materializePrepare(
     continuation,
     mcp,
     mappedMcp: input.mappedMcp,
+    ...undoRecord,
     ...preparedFacts(input, agentModels, leftOut),
   });
   recordNativeFormatterBound(
@@ -2888,15 +3156,24 @@ function preparedFacts(
   readonly refusedAgentModels?: OpenCodeRefusedAgentModels;
   readonly refusedProjectAgents: readonly CodingWorkbenchRefusedProjectAgent[];
   readonly windowsMapped: boolean;
+  readonly windowsSandboxed: boolean;
   readonly windowsShell: boolean;
 } {
   return {
     refusedProjectAgents,
     windowsMapped: isWindowsMappedWorkbench(input.toolProfile ?? "direct", input.portable.target),
+    windowsSandboxed: isolationWithholdsShell(input.toolIsolation),
     windowsShell: windowsShellBinding(input) !== undefined,
     media: promptMedia(input),
     ...(agentModels === undefined ? {} : { refusedAgentModels: agentModels.refused }),
   };
+}
+
+function nativeContextProfileOf(
+  input: OpenCodeRuntimeCompositionInput,
+): OpenCodeNativeContextProfile {
+  if (input.toolProfile !== "native") return "mapped";
+  return nativeContextProfileFor(input.toolIsolation);
 }
 
 /** The launch environment: the profile's, the run's sanitized build settings and the inherited names. */
@@ -2961,13 +3238,15 @@ function runLaunchProfile(
   readonly mcp: OpenCodeNativeMcpAdmission | undefined;
 } {
   const mcp = nativeMcpAdmission(input, request, runRoot, mcpChecks);
-  recordNativeMcpLocalRefused(input.activityLog, request, mcp);
+  recordNativeMcpLocalRefused(input.activityLog, request, mcp, input.toolIsolation);
+  recordNativeMcpLocalOutsideSandbox(input.activityLog, request, mcp);
   const profile = buildOpenCodeLaunchProfile({
     executable: request.executablePath,
     stateRoot: runRoot,
     contextGeometry: input.contextGeometry,
     toolProfile: input.toolProfile,
     windowsShell: windowsShellBinding(input) !== undefined,
+    toolIsolation: input.toolIsolation,
     mode: request.env.KEIKO_CODING_MODE,
     ...(configured.documents === undefined ? {} : { formatterDocuments: configured.documents }),
     ...(configured.agentModels === undefined ? {} : { agentModels: configured.agentModels }),
@@ -2983,7 +3262,7 @@ function runLaunchProfile(
   return { profile, mcp };
 }
 
-// Only a direct run on the server-selected Windows runtime can bind this public OpenCode
+// LEGACY-WINDOWS-TOOLS: only a direct run on the server-selected Windows runtime can bind this public OpenCode
 // action. A test host without the gateway port keeps the original mapped contract.
 function windowsShellBinding(
   input: OpenCodeRuntimeCompositionInput,
@@ -3007,10 +3286,16 @@ function materializeRunConfiguration(
   materialize(
     runRoot,
     config,
-    createGeneratedOpenCodeV2Plugins(input.toolProfile, input.mappedMcp, bindShell !== undefined),
+    createGeneratedOpenCodeV2Plugins(
+      input.toolProfile,
+      input.mappedMcp,
+      bindShell !== undefined,
+      input.toolIsolation,
+    ),
   );
 }
 
+// LEGACY-WINDOWS-TOOLS: binds the mapped relay offer before the first request.
 function bindMappedMcpToolOffer(
   input: OpenCodeRuntimeCompositionInput,
   runId: string,
@@ -3060,7 +3345,9 @@ function nativeMcpAdmission(
     relays: checks.relays,
     managed: hostManagesMcp(input),
     grantedServers: input.mcpGrantedServers,
+    askHumanServer: input.askHuman?.mcp.definition,
     platform: input.mcpPlatform,
+    sandboxed: isolationWithholdsShell(input.toolIsolation),
   });
   if (input.mappedMcp === true && servers.some(({ name }) => !admitted.grants.servers.has(name))) {
     throw new CodingRuntimeLaunchRejectedError("mcp-server-unavailable");
@@ -3201,10 +3488,8 @@ function preparedLaunch(
 }
 
 /**
- * Keiko's bounded copy of the workspace's AGENTS.md in the producer's own global instruction slot
- * (#3900 AC3): before the launch, and again before each turn so an edit, a new file (`/init`) or a
- * removal reaches the next turn. The producer's instruction plugin watches that path from launch;
- * after a change the turn waits out its 100 ms debounce, so the change is loaded before the prompt.
+ * Refresh the verified repository instructions before launch and before each new turn. OpenCode
+ * attaches the private copy in its prompt hook before admitting the input.
  */
 async function refreshRepositoryInstructions(
   input: OpenCodeRuntimeCompositionInput,
@@ -3217,19 +3502,6 @@ async function refreshRepositoryInstructions(
     runId,
     targetPath: openCodeRepositoryInstructionsPath(runRoot),
     ...(signal === undefined ? {} : { signal }),
-  });
-}
-
-const REPOSITORY_INSTRUCTIONS_REFRESH_MS = 250;
-
-/** Refreshes the copy before a turn and, after a change, waits out the producer's file watcher. */
-async function refreshedInstructions(
-  run: ReadyRun,
-  refresh: (run: ReadyRun) => Promise<boolean>,
-): Promise<void> {
-  if (!(await refresh(run))) return;
-  await new Promise<void>((resolve) => {
-    setTimeout(resolve, REPOSITORY_INSTRUCTIONS_REFRESH_MS);
   });
 }
 
@@ -3259,7 +3531,23 @@ async function repositoryItemsOfRun(
   readonly leftOut: readonly CodingWorkbenchRefusedProjectAgent[];
 }> {
   const items = await admitRepositoryItems(input, request, runRoot);
-  if (items !== undefined) return { items, leftOut: noticeableAgents(items.refusedAgents) };
+  if (items !== undefined) {
+    const commands = (items.unsupportedCommands ?? []).slice(
+      0,
+      CODING_WORKBENCH_MAX_REFUSED_PROJECT_AGENTS,
+    );
+    return {
+      items,
+      leftOut: [
+        ...noticeableAgents(items.refusedAgents),
+        ...commands.map((name) => ({
+          name,
+          kind: "command" as const,
+          reason: "unsupported" as const,
+        })),
+      ],
+    };
+  }
   return { items, leftOut: await unsupportedItems(input, request) };
 }
 
@@ -3439,11 +3727,12 @@ function recordNativeFormatterBound(
   );
 }
 
-/** A native run left local MCP servers out for want of an env-scrubbing launcher: a count only. */
+/** A native run left local MCP servers out, sandboxed or without a launcher: a count only. */
 function recordNativeMcpLocalRefused(
   activityLog: ServerLogSink | undefined,
   request: OpenCodeLifecyclePrepareRequest,
   mcp: OpenCodeNativeMcpAdmission | undefined,
+  isolation: OpenCodeToolIsolation | undefined,
 ): void {
   if (mcp === undefined || mcp.refusedLocalServerCount === 0) return;
   (activityLog ?? processServerLogSink()).write(
@@ -3452,8 +3741,46 @@ function recordNativeMcpLocalRefused(
       { correlationId: request.runId },
       {
         runId: request.runId,
-        reason: "no-env-scrubbing-launcher",
+        reason: isolationWithholdsShell(isolation) ? "sandboxed-run" : "no-env-scrubbing-launcher",
         refusedServerCount: mcp.refusedLocalServerCount,
+      },
+    ),
+  );
+}
+
+/** A sandboxed Windows run uses local MCP servers that run outside its sandbox: a count only. */
+function recordNativeMcpLocalOutsideSandbox(
+  activityLog: ServerLogSink | undefined,
+  request: OpenCodeLifecyclePrepareRequest,
+  mcp: OpenCodeNativeMcpAdmission | undefined,
+): void {
+  if (mcp === undefined || mcp.unsandboxedLocalServerCount === 0) return;
+  (activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      NATIVE_MCP_LOCAL_OUTSIDE_SANDBOX_OPERATION,
+      { correlationId: request.runId },
+      { runId: request.runId, localServerCount: mcp.unsandboxedLocalServerCount },
+    ),
+  );
+}
+
+/**
+ * A Windows run whose data directory is too deep for the runtime's Undo record offers no Undo.
+ * The line says so at the start of the run: the path's length, never the path.
+ */
+function recordUndoRecordPlace(
+  activityLog: ServerLogSink | undefined,
+  request: OpenCodeLifecyclePrepareRequest,
+  dataDirectory: string,
+): void {
+  (activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      UNDO_RECORD_UNAVAILABLE_OPERATION,
+      { correlationId: request.runId },
+      {
+        runId: request.runId,
+        reason: "state-path-too-long",
+        dataPathLength: dataDirectory.length,
       },
     ),
   );
@@ -3500,9 +3827,12 @@ function persistPreparedRun(
     readonly mcp?: OpenCodeNativeMcpAdmission | undefined;
     readonly mappedMcp?: boolean | undefined;
     readonly windowsMapped?: boolean | undefined;
+    readonly windowsSandboxed?: boolean | undefined;
     readonly windowsShell?: boolean | undefined;
     readonly media?: PromptMediaInputs | undefined;
     readonly refusedAgentModels?: OpenCodeRefusedAgentModels | undefined;
+    readonly dataDirectory?: string | undefined;
+    readonly undoRecordTooDeep?: boolean | undefined;
     readonly refusedProjectAgents?: readonly CodingWorkbenchRefusedProjectAgent[] | undefined;
   } = {},
 ): void {
@@ -3517,6 +3847,7 @@ function persistPreparedRun(
     request.env.KEIKO_CODING_MODE,
   );
   run.windowsMapped = extras.windowsMapped;
+  run.windowsSandboxed = extras.windowsSandboxed;
   run.windowsShell = extras.windowsShell;
   if (continuation !== undefined) run.continuation = continuation;
   if (mcp !== undefined) {
@@ -3526,6 +3857,8 @@ function persistPreparedRun(
   }
   if (media !== undefined) run.media = media;
   run.refusedAgentModels = refusedAgentModels;
+  run.dataDirectory = extras.dataDirectory;
+  run.undoRecordTooDeep = extras.undoRecordTooDeep;
   run.refusedProjectAgents = extras.refusedProjectAgents;
   runs.set(request.runId, run);
 }
@@ -3555,7 +3888,16 @@ async function prepare(
   if (!distinctCapabilities(input.capabilities)) {
     return { ok: false, reason: "capability-binding-failed" };
   }
-  const runRoot = join(input.stateBaseRoot, request.runId);
+  // Half the time at most: a run whose folder cannot be proven in time still starts.
+  const stateBaseRoot = await input.chooseStateBase?.(
+    request.runId,
+    prepareSignal(request, request.timeoutMs / 2),
+  );
+  const runRoot = openCodeRunRoot(
+    stateBaseRoot ?? input.stateBaseRoot,
+    request.runId,
+    input.toolIsolation !== undefined,
+  );
   try {
     return await materializePrepare(input, bridge, runs, request, runRoot);
   } catch (error) {
@@ -3568,12 +3910,18 @@ async function prepare(
       runRoot,
       request.runId,
       input.diagnostics,
-      request.signal === undefined
-        ? AbortSignal.timeout(request.timeoutMs)
-        : AbortSignal.any([request.signal, AbortSignal.timeout(request.timeoutMs)]),
+      prepareSignal(request),
     );
     return { ok: false, reason: prepareFailureReason(error) };
   }
+}
+
+function prepareSignal(
+  request: OpenCodeLifecyclePrepareRequest,
+  timeoutMs = request.timeoutMs,
+): AbortSignal {
+  const timeout = AbortSignal.timeout(Math.ceil(timeoutMs));
+  return request.signal === undefined ? timeout : AbortSignal.any([request.signal, timeout]);
 }
 
 function prepareFailureReason(error: unknown): string {
@@ -3660,6 +4008,7 @@ function displayActivitySignal(
   delete display.exitCode;
   delete display.exitStatusCheck;
   delete display.ownWorkdir;
+  delete display.workdir;
   delete display.checkScopeDigest;
   if (signal.exitCode === undefined) return display;
   return { ...display, presentation: { ...display.presentation, exitCode: signal.exitCode } };
@@ -3728,10 +4077,10 @@ function observeNativeFileWrite(
   run: PreparedRun,
   signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>,
 ): void {
-  if (signal.state !== "succeeded" || signal.messageId === undefined) return;
-  if (!NATIVE_FILE_WRITE_TOOLS.has(signal.tool ?? "")) return;
+  if (signal.messageId === undefined || !NATIVE_FILE_WRITE_TOOLS.has(signal.tool ?? "")) return;
   const key = openCodeNativeCallKey(signal.messageId, signal.callId);
-  recordOpenCodeEditSettled(run, key, input.activityLog);
+  if (signal.state === "succeeded") recordOpenCodeEditSettled(run, key, input.activityLog);
+  else forgetOpenCodeEdit(run, key);
 }
 
 /** Only the existing committed producer-history signal can confirm a consumed mutation. */
@@ -3765,13 +4114,14 @@ function nativeExitEvidence(
   signal: Extract<CompositionSafeActivitySignal, { readonly kind: "tool" }>,
 ): Pick<
   CodingToolNativeSettlementInput,
-  "exitCode" | "exitStatusCheck" | "ownWorkdir" | "checkScopeDigest"
+  "exitCode" | "exitStatusCheck" | "ownWorkdir" | "workdir" | "checkScopeDigest"
 > {
   return {
     ...(signal.exitCode === undefined ? {} : { exitCode: signal.exitCode }),
     ...(signal.exitStatusCheck === undefined ? {} : { exitStatusCheck: signal.exitStatusCheck }),
     ...(signal.checkScopeDigest === undefined ? {} : { checkScopeDigest: signal.checkScopeDigest }),
     ...(signal.ownWorkdir === undefined ? {} : { ownWorkdir: signal.ownWorkdir }),
+    ...(signal.workdir === undefined ? {} : { workdir: signal.workdir }),
   };
 }
 
@@ -3976,12 +4326,28 @@ async function handshake(
       return { ok: false, reason: "preparation-missing" };
     }
     bindHandshakenRuntime(run, client, adapter, result.sessionId);
+    bindAskHumanNative(input.askHuman, run, runs, client, result.sessionId);
     return { ok: true };
   } catch (error) {
     recordCompositionDisposalFailure(input.diagnostics, request.runId, "handshake", error);
     await closeFailedHandshakeAdapter(input.diagnostics, request.runId, adapter);
     return { ok: false, reason: "readiness-failed" };
   }
+}
+
+function bindAskHumanNative(
+  askHuman: WorkbenchAskHumanRun | undefined,
+  run: PreparedRun,
+  runs: Map<string, PreparedRun>,
+  client: OpenCodeV2HttpClient,
+  sessionId: string,
+): void {
+  askHuman?.bind({
+    sessionId,
+    client,
+    current: () =>
+      run.ready && run.interruptSeq % 2 === 0 && handshakeMayBind(runs, run, undefined),
+  });
 }
 
 /**
@@ -4022,6 +4388,7 @@ function announceRefusedAgentModels(
 const NOTICE_REASONS: Readonly<
   Partial<Record<RepositoryItemRefusalReason, CodingWorkbenchRefusedProjectAgent["reason"]>>
 > = {
+  "items-unsupported": "unsupported",
   "restriction-unrepresentable": "restriction",
   "reserved-name": "reserved-name",
   "invalid-name": "invalid-name",
@@ -4071,6 +4438,7 @@ function readinessV2Ports(
   const history = createOpenCodeV2HistoryProjection({
     toolProfile: input.toolProfile,
     mappedMcpToolNames: run.mappedMcp === true ? run.mcp?.actions.keys() : undefined,
+    mcpToolNames: run.mcp?.actions.keys(),
     windowsShell: run.windowsShell,
     memoryRecallRows: input.memoryRecallRows,
     runId: run.runId,
@@ -4083,6 +4451,10 @@ function readinessV2Ports(
       return merged;
     },
   });
+  const shells = new Map<string, NativeShellEvent>();
+  const shellOwner = historyOwnsCall(input.toolProfile, run, "shell")
+    ? input.toolFacade.nativeSettlement
+    : undefined;
   const staged = new Map<
     string,
     import("./codingSafeActivityProjection.js").CodingSafeActivitySignal
@@ -4094,7 +4466,7 @@ function readinessV2Ports(
       version: run.verification.summary.upstreamVersion,
     },
     configDigest: run.configDigest,
-    nativeContextProfile: input.toolProfile === "native" ? "native" : "mapped",
+    nativeContextProfile: nativeContextProfileOf(input),
     verifyTargetAttestation: (): Promise<boolean> => Promise.resolve(true),
     materialize: (): Promise<boolean> => Promise.resolve(configMaterialized(run.runRoot)),
     startupLine: (): Promise<string> => {
@@ -4205,10 +4577,13 @@ function readinessV2Ports(
         );
         observeNativeStepChanges(input, run, ownMessages);
         staged.clear();
+        shells.clear();
         for (const event of events) {
+          const key = `${event.aggregateId}\u0000${String(event.sequence)}`;
+          const shell = history.shellLifecycle(event);
+          if (shell !== undefined) shells.set(key, shell);
           const safe = history.takeSignal(event);
-          if (safe !== undefined)
-            staged.set(`${event.aggregateId}\u0000${String(event.sequence)}`, safe);
+          if (safe !== undefined) staged.set(key, safe);
         }
         return events;
       } catch (error) {
@@ -4227,7 +4602,13 @@ function readinessV2Ports(
       staged.delete(identityKey);
       return safe;
     },
+    commitShell: (identityKey): void => {
+      const shell = shells.get(identityKey);
+      shells.delete(identityKey);
+      if (shell !== undefined) shellOwner?.verificationShell?.(shell);
+    },
     clearSafeActivity: (): void => {
+      shells.clear();
       staged.clear();
       history.clearSignals();
     },
@@ -4439,7 +4820,6 @@ const KNOWN_V2_HISTORY_FAILURES = new Set([
   "opencode-v2-message-time-invalid",
   "opencode-v2-message-id-invalid",
   "opencode-v2-content-invalid",
-  "opencode-v2-parent-message-missing",
   "opencode-v2-tool-invalid",
   "opencode-v2-tool-time-invalid",
   "opencode-v2-tool-state-invalid",
@@ -4671,6 +5051,7 @@ async function fixedV2SessionIsTerminal(
   return false;
 }
 
+// LEGACY-WINDOWS-TOOLS: readiness check for the mapped run's selected servers.
 async function selectedMappedMcpReady(
   input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
@@ -4705,28 +5086,27 @@ async function challengeV2Gateway(
     return false;
   }
   const signal = request.signal ?? AbortSignal.timeout(request.timeoutMs);
-  if (run.continuation === undefined && input.sessionContinuity?.freshReasoningHistory !== true) {
-    return runGatewayChallenge(input, run, client, sessionId, signal);
-  }
-  return challengeInScratchSession(input, run, client, signal);
+  return challengeInScratchSession(input, run, client, sessionId, signal);
 }
 
 /**
- * The gateway recognises its readiness probe only as a request that holds nothing but the probe, so
- * a continued run, whose session holds a conversation, proves the route in a scratch session of its
- * own database and removes it again: the continued session never carries a handshake turn, and the
- * run's database ends up with exactly the one session the run works in.
+ * Use an empty, run-owned scratch session for the gateway probe. Remove it before handing over the
+ * working session so neither the probe nor its local reply becomes part of a task's model history.
  */
 async function challengeInScratchSession(
   input: OpenCodeRuntimeCompositionInput,
   run: PreparedRun,
   client: OpenCodeV2HttpClient,
+  workingSessionId: string,
   signal: AbortSignal,
 ): Promise<boolean> {
   let scratchId: string;
   try {
-    const created = await client.createSession(run.workspaceRoot, signal);
-    if (!validCreatedSession(created.id, created.location, run.workspaceRoot)) {
+    const created = await client.createSession(run.workspaceRoot, signal, "readiness");
+    if (
+      created.id === workingSessionId ||
+      !validCreatedSession(created.id, created.location, run.workspaceRoot)
+    ) {
       throw new Error("opencode-v2-session-invalid");
     }
     scratchId = created.id;
@@ -4962,8 +5342,7 @@ function runStateAccessOf(
 }
 
 // OpenCode looks for `rg` on PATH, then in `<data home>/opencode/bin`, and only then downloads one
-// from GitHub. The run's HOME is private and XDG_DATA_HOME is never set, so that directory is
-// `<run>/home/.local/share/opencode/bin`. The placeholder there ends the lookup: on POSIX it is a
+// from GitHub. That directory is private to the run (`openCodeDataDirectory`). The placeholder there ends the lookup: on POSIX it is a
 // script that refuses with a fixed message, on Windows the same bytes are not a runnable image.
 const REFUSING_RIPGREP =
   "#!/bin/sh\necho 'ripgrep is unavailable in this Keiko run: the pinned binary did not verify' >&2\nexit 2\n";
@@ -4971,20 +5350,20 @@ const REFUSING_RIPGREP =
 export function openCodeRipgrepPlaceholderPath(
   runRoot: string,
   platform = process.platform,
+  isolation?: OpenCodeToolIsolation,
 ): string {
   return join(
-    runRoot,
-    "home",
-    ".local",
-    "share",
-    "opencode",
+    openCodeDataDirectory(runRoot, isolation),
     "bin",
     platform === "win32" ? "rg.exe" : "rg",
   );
 }
 
-function refuseRipgrepDownload(runRoot: string): void {
-  const path = openCodeRipgrepPlaceholderPath(runRoot);
+function refuseRipgrepDownload(
+  runRoot: string,
+  isolation: OpenCodeToolIsolation | undefined,
+): void {
+  const path = openCodeRipgrepPlaceholderPath(runRoot, process.platform, isolation);
   mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
   writeFileSync(path, REFUSING_RIPGREP, { encoding: "utf8", mode: 0o700 });
   chmodSync(path, 0o700);
@@ -5084,6 +5463,9 @@ const CLOSE_ABORT = "tool-bridge-close";
 // The execution collaborators travel the whole bridge chain (listener → handler → executor) as
 // one unit; bundling them keeps every signature within the parameter budget (typescript:S107).
 interface ToolBridgeExecutionDeps {
+  /** A sandboxed native run has no shell: the policy refuses every shell line. */
+  readonly toolIsolation: OpenCodeToolIsolation | undefined;
+  readonly projectScripts?: ProjectScriptTrustPort | undefined;
   readonly mappedPlan: () => boolean;
   readonly mcpMutations?: NativeMcpMutationJournal | undefined;
   readonly mcpRecovery: (runId: string) => Promise<void>;
@@ -5534,10 +5916,8 @@ function nativeTransportAnswer(
       runs,
     );
   }
-  const nativePolicy = parseNativePolicyBody(body);
-  if (nativePolicy !== undefined) {
-    return handleNativePolicyRequest(nativePolicy, input.signal, deps, approvals, runs);
-  }
+  const hook = nativeHookAnswer(body, input.signal, deps, approvals, runs);
+  if (hook !== undefined) return hook;
   const webSearch = nativeWebSearchTransportValue(body);
   if (webSearch === undefined) return undefined;
   const run = runs.get(webSearch.runId);
@@ -5548,6 +5928,22 @@ function nativeTransportAnswer(
     input.signal,
     input.heldMs ?? 0,
   );
+}
+
+/** What the native policy plugin asks: an action's effect, or which returned paths to keep. */
+function nativeHookAnswer(
+  body: ParsedToolBody | undefined,
+  signal: AbortSignal | undefined,
+  deps: ToolBridgeExecutionDeps,
+  approvals: ReturnType<typeof createOpenCodeV2ApprovalRequests>,
+  runs: ReadonlyMap<string, PreparedRun>,
+): Promise<OpenCodeToolBridgeResponse> | undefined {
+  const results = parseOpenCodeNativeResultPaths(body?.value);
+  if (results !== undefined) return handleNativeResultPaths(results, signal, deps, runs);
+  const policy = parseNativePolicyBody(body);
+  return policy === undefined
+    ? undefined
+    : handleNativePolicyRequest(policy, signal, deps, approvals, runs);
 }
 
 /** A request body that parsed as JSON, wrapped so a JSON `null` or `false` stays distinguishable. */
@@ -5623,7 +6019,7 @@ async function handleNativePolicyRequest(
     );
   }
   const policyInput = nativePolicyInput(run, request, deps, Date.now());
-  const decided = decideOpenCodeNativePolicy(policyInput);
+  const decided = await decideWithScriptTrust(policyInput, signal, deps.projectScripts);
   const decision = admittedSessionMove(run, request, decided);
   const settled = await settleNativePolicyOutcome(run, decision, request, signal, deps, {
     approvals,
@@ -5633,19 +6029,98 @@ async function handleNativePolicyRequest(
     recheck: () =>
       mappedActionUnavailable(run, request.permission)
         ? { effect: "deny", reason: "unsupported-action", message: MAPPED_PLAN_GUIDANCE }
-        : decideOpenCodeNativePolicy({ ...policyInput, nowMs: Date.now() }),
+        : decideOpenCodeNativePolicy({
+            ...policyInput,
+            projectScriptsTrusted: scriptsTrusted(request, deps.projectScripts),
+            nowMs: Date.now(),
+          }),
   });
   const current = liveApproval(settled, run, runs, signal);
   return answerNativePolicy(run, request, decision, { ...current, sessionRelation }, deps);
 }
 
+// Only a shell line on Windows asks for it: nothing confines the project's own checks there.
+function scriptsTrusted(
+  request: OpenCodeNativePolicyRequest,
+  scripts: ProjectScriptTrustPort | undefined,
+): boolean {
+  return (
+    process.platform === "win32" && request.permission === "shell" && scripts?.trusted() === true
+  );
+}
+
+/**
+ * The policy's decision, with the person asked for the project's script trust first where that
+ * trust alone keeps a project check from running: once per run, by the question Keiko's own check
+ * asks. Without the trust the command goes to the person like any other.
+ */
+async function decideWithScriptTrust(
+  input: OpenCodeNativePolicyInput,
+  signal: AbortSignal | undefined,
+  scripts: ProjectScriptTrustPort | undefined,
+): Promise<OpenCodeNativePolicyDecision> {
+  const projectScriptsTrusted = scriptsTrusted(input.request, scripts);
+  const decided = decideOpenCodeNativePolicy({ ...input, projectScriptsTrusted });
+  if (decided.effect !== "ask" || projectScriptsTrusted || scripts === undefined) return decided;
+  const trusted = decideOpenCodeNativePolicy({ ...input, projectScriptsTrusted: true });
+  if (process.platform !== "win32" || trusted.effect !== "allow") return decided;
+  // The question may have stayed open for a long time, and the files may differ by now.
+  const granted = await scripts.ask(signal);
+  return decideOpenCodeNativePolicy({
+    ...input,
+    projectScriptsTrusted: granted,
+    nowMs: Date.now(),
+  });
+}
+
 // Managed MCP tools take the policy route, outside the ordinary mapped tool dispatch.
 // Only a read declared by the admitted server may reach the ordinary permission checks in Plan.
+// The mapped set's MCP limits hold in the Windows sandbox too: it never offered MCP resources,
+// and a Plan turn only reads.
+function sandboxedMcpRefused(run: PreparedRun, permission: string, risk?: McpToolRisk): boolean {
+  if (run.windowsSandboxed !== true) return false;
+  if (MCP_RESOURCE_PERMISSIONS.has(permission)) return true;
+  return risk !== undefined && risk !== "read" && inPlan(run);
+}
+
 function mappedActionUnavailable(run: PreparedRun, permission: string): boolean {
   const action = run.mcp?.actions.get(permission);
   if (inMappedPlan(run)) return action?.risk !== "read";
+  if (sandboxedMcpRefused(run, permission, action?.risk)) return true;
   if (run.windowsMapped === true && permission === "shell") return run.windowsShell !== true;
   return (run.mappedMcp === true || run.windowsShell === true) && action === undefined;
+}
+
+/** Which of the paths a tool returned on its own the run may not read, by their positions. */
+async function handleNativeResultPaths(
+  asked: OpenCodeNativeResultPathsRequest,
+  signal: AbortSignal | undefined,
+  deps: ToolBridgeExecutionDeps,
+  runs: ReadonlyMap<string, PreparedRun>,
+): Promise<OpenCodeToolBridgeResponse> {
+  const run = runs.get(asked.runId);
+  const related =
+    run?.ready === true
+      ? await nativeSessionRelation(run, asked.sessionID, signal, deps.diagnostics)
+      : undefined;
+  if (run === undefined || related === undefined || !nativeRequestIsLive(run, runs, signal)) {
+    return { status: 403, body: "", rejection: "approval-unavailable" };
+  }
+  const question = {
+    runId: run.runId,
+    sessionID: asked.sessionID,
+    permission: "read",
+    resources: [],
+  };
+  const policy = nativePolicyInput(run, question, deps, Date.now());
+  const excluded = asked.paths.flatMap((path, index) =>
+    openCodeNativeReadRefused(policy, path, asked.sessionID) ? [index] : [],
+  );
+  recordOpenCodeNativeFilteredResult(deps.activityLog, run.runId, {
+    checkedCount: asked.paths.length,
+    excludedCount: excluded.length,
+  });
+  return { status: 200, body: JSON.stringify({ excluded }) };
 }
 
 function nativePolicyInput(
@@ -5658,11 +6133,13 @@ function nativePolicyInput(
     mode: run.mode,
     workspaceRoot: run.workspaceRoot,
     planRoot: openCodePlanDirectory(run.runRoot),
-    toolOutputRoot: openCodeToolOutputDirectory(run.runRoot),
+    toolOutputRoot: openCodeToolOutputDirectory(run.runRoot, deps.toolIsolation),
     request,
     nowMs,
     ...(run.mcp === undefined ? {} : { mcp: run.mcp }),
     ...(deps.externalReadRoots === undefined ? {} : { externalRoots: deps.externalReadRoots }),
+    shellWithheld: isolationWithholdsShell(deps.toolIsolation),
+    keikoSearch: searchesWithKeiko(deps.toolIsolation),
     webSearch: deps.nativeWebSearch?.admitted === true,
     codeModeNestedEffectsDecided:
       openCodeRuntimeVersionPin(run.verification.summary.upstreamVersion)?.decidesNestedEffects ===
@@ -5907,11 +6384,34 @@ function nativeWriteRefusal(admission: NativeWriteAdmission): NativePolicySettle
       outcome: admission,
       refusal: "RUN_ACTIVE: another Coding run holds a conflicting workspace write.",
     };
+  if (admission === "check-unconfirmed")
+    return {
+      outcome: admission,
+      refusal:
+        "CHECK_NOT_STARTED: Keiko could not prepare this check just now, so it did not run. " +
+        "No other run is in the way. Run the same command again.",
+    };
   return { outcome: admission };
 }
 
 function admittedNativeOutcome(outcome: OpenCodeNativePolicyOutcome): boolean {
   return outcome === "allowed" || outcome === "approved";
+}
+
+function prepareNativeEffect(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  deps: ToolBridgeExecutionDeps,
+  classification: OpenCodeNativeActionClassification,
+  proof: CodingGitHubReviewProof | undefined,
+): NativePolicySettlement | undefined {
+  const verification: { check: NativeWriteAdmission } = { check: "admitted" };
+  const write = admitNativeWorkspaceWrite(run, request, classification, () => {
+    if (!prepareNativeMcpMutation(run, request, deps, proof)) return false;
+    verification.check = noteAdmittedVerification(run, deps, request);
+    return verification.check === "admitted";
+  });
+  return nativeWriteRefusal(verification.check === "admitted" ? write : verification.check);
 }
 
 async function settleNativePolicyOutcome(
@@ -5932,9 +6432,9 @@ async function settleNativePolicyOutcome(
   if (decision.effect === "deny") return { outcome: decision.reason };
   if (!hasRequiredMcpIdentity(decision.classification, request))
     return { outcome: "authority-refused", authority: { reason: "unavailable" } };
-  const decided = await humanDecidedOutcome(run, decision, request, signal, deps, context);
+  const human = await humanDecidedOutcome(run, decision, request, signal, deps, context);
+  const decided = await outcomeWithRoom(human, run, request, deps);
   if (!admittedNativeOutcome(decided.outcome)) return decided;
-  const { outcome } = decided;
   const admission = nativeEffectAdmission(
     deps,
     decision.classification.actionClass,
@@ -5949,19 +6449,37 @@ async function settleNativePolicyOutcome(
       authority: { reason: admission.reason },
       ...carried,
     };
-  const write = admitNativeWorkspaceWrite(run, request, decision.classification, () =>
-    prepareNativeMcpMutation(run, request, deps, decided.githubReviewProof),
+  const refused = prepareNativeEffect(
+    run,
+    request,
+    deps,
+    decision.classification,
+    decided.githubReviewProof,
   );
-  const refused = nativeWriteRefusal(write);
   if (refused !== undefined) return { ...refused, ...carried };
   noteAdmittedEditTargets(run, request);
   noteAdmittedEditEvidence(run, request, decision.classification, {
     deps,
     sessionRelation,
   });
-  noteAdmittedVerification(run, deps, request);
-  return { outcome, authority: { charge: admission.charge }, ...carried };
+  return { outcome: decided.outcome, authority: { charge: admission.charge }, ...carried };
 }
+
+/** Asked in every mode, right before the runtime may write: a cut-off file helps nobody. */
+async function outcomeWithRoom(
+  decided: NativePolicySettlement,
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+  deps: ToolBridgeExecutionDeps,
+): Promise<NativePolicySettlement> {
+  if (request.permission !== "edit" || !admittedNativeOutcome(decided.outcome)) return decided;
+  const log = { diagnostics: deps.diagnostics, correlationId: run.runId };
+  if (await nativeEditHasRoom(request, run.workspaceRoot, log)) return decided;
+  return { outcome: "disk-full", refusal: NATIVE_EDIT_DISK_FULL };
+}
+
+const NATIVE_EDIT_DISK_FULL =
+  "Keiko refused this action: the disk is full. Writing the file now could cut off its existing content, so nothing was written. Tell the person that the disk is full and that they need to free some space, and repeat the edit afterwards.";
 
 /** At most this many approved external directories wait for their call's read at once. */
 const APPROVED_EXTERNAL_CALLS_MAX = 32;
@@ -6008,6 +6526,22 @@ function carriedExternalApproval(
   if (!openCodeExternalReadCovered(request, approval)) return undefined;
   run.approvedExternalCalls?.delete(key);
   return approval;
+}
+
+/** What the model is told when nobody would be asked about a create beside an equal title. */
+export const JIRA_CREATE_ANYWAY_REFUSAL =
+  "Nothing was created. Creating an issue beside an equally titled one needs the user's own approval, and this run writes without asking. Tell the user in plain language which issue Keiko found, with its key, and that they can have it created by switching to Ask for approval and asking again. Do not retry.";
+
+function jiraUnaskedCreateAnywayRefusal(
+  run: PreparedRun,
+  request: OpenCodeNativePolicyRequest,
+): string | undefined {
+  const mutation = run.mcp?.actions.get(request.permission)?.mutation;
+  if (mutation?.serverName !== CODING_JIRA_SERVER_NAME || request.mcpInput === undefined)
+    return undefined;
+  return jsonArguments(request.mcpInput)?.distinctFrom === undefined
+    ? undefined
+    : JIRA_CREATE_ANYWAY_REFUSAL;
 }
 
 /**
@@ -6203,7 +6737,9 @@ export async function humanDecidedOutcome(
   },
 ): Promise<NativePolicySettlement> {
   const templateRefusal =
-    decision.effect === "ask" ? await jiraTemplateRefusal(run, request, deps) : undefined;
+    decision.effect === "ask"
+      ? await jiraTemplateRefusal(run, request, deps)
+      : jiraUnaskedCreateAnywayRefusal(run, request);
   if (templateRefusal !== undefined)
     return { outcome: "template-refused", refusal: templateRefusal };
   const carried = carriedExternalApproval(run, request, decision);
@@ -6341,19 +6877,22 @@ function noteAdmittedVerification(
   run: PreparedRun,
   deps: ToolBridgeExecutionDeps,
   request: OpenCodeNativePolicyRequest,
-): void {
+): NativeWriteAdmission {
   const kind = nativeVerificationKind(run, request);
-  if (kind === undefined || request.source === undefined) return;
+  if (kind === undefined) return "admitted";
+  if (request.source === undefined) return "authority-refused";
+  const check = deps.facade.nativeSettlement?.verificationAdmitted?.(
+    { messageId: request.source.messageID, callId: request.source.id },
+    kind,
+    request.resources,
+  );
+  if (check !== undefined) return check === "busy" ? "workspace-busy" : check;
   run.verificationCalls ??= new Set();
   rememberKey(
     run.verificationCalls,
     openCodeNativeCallKey(request.source.messageID, request.source.id),
   );
-  deps.facade.nativeSettlement?.verificationAdmitted?.(
-    { messageId: request.source.messageID, callId: request.source.id },
-    kind,
-    request.resources,
-  );
+  return "admitted";
 }
 
 /** The most admitted plan-note edits a run remembers until the runtime reports them settled. */
@@ -6381,6 +6920,7 @@ function noteAdmittedEditEvidence(
   }
   if (context.sessionRelation !== "child") return;
   noteOpenCodeUnnamedWrite(run);
+  forgetOpenCodeEdit(run, openCodeNativeCallKey(request.source.messageID, request.source.id));
   context.deps.facade.nativeSettlement?.unsettledEdit?.(
     openCodeNativeEditFiles(request, run.workspaceRoot),
   );

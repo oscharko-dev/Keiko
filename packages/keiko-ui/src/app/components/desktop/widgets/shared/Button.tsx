@@ -22,6 +22,11 @@ export interface ButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonElement
   /** Keeps the button at the list's shared minimum width so row actions line up. */
   readonly aligned?: boolean;
   readonly type?: "button" | "submit";
+  /**
+   * The button's own request is under way: it stays in place, ignores further presses and keeps the
+   * keyboard focus. A native `disabled` would drop that focus to the page body.
+   */
+  readonly working?: boolean;
   readonly children?: ReactNode;
 }
 
@@ -44,6 +49,21 @@ function buttonClassName(
     .join(" ");
 }
 
+/** Native navigation keeps the same target size and focus ring as the adjacent actions. */
+export function ghostLinkProps(): { readonly className: string; readonly "data-variant": "ghost" } {
+  return {
+    className: buttonClassName("ghost", "md", false, false, undefined),
+    "data-variant": "ghost",
+  };
+}
+
+const WORKING: ButtonHTMLAttributes<HTMLButtonElement> = {
+  "aria-disabled": true,
+  "aria-busy": true,
+  // Also keeps a submit button from sending its form again.
+  onClick: (event) => event.preventDefault(),
+};
+
 export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button(
   {
     variant = "default",
@@ -51,6 +71,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
     iconOnly = false,
     aligned = false,
     type = "button",
+    working = false,
     className,
     children,
     ...rest
@@ -65,6 +86,7 @@ export const Button = forwardRef<HTMLButtonElement, ButtonProps>(function Button
       data-variant={variant}
       data-size={size}
       {...rest}
+      {...(working ? WORKING : {})}
     >
       {children}
     </button>

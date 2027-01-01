@@ -173,8 +173,9 @@ describe("CapsuleSetComposeDialog — validation", () => {
     await user.click(screen.getByRole("checkbox", { name: /alpha/i }));
     await user.click(screen.getByRole("button", { name: /^create Knowledge Pod Set$/i }));
     const alert = screen.getByRole("alert");
-    const input = screen.getByLabelText(/Knowledge Pod Set name/i);
+    const input = screen.getByRole("textbox", { name: /Knowledge Pod Set name/i });
     expect(alert).toHaveTextContent(/Knowledge Pod Set name is required/i);
+    expect(alert).toHaveAttribute("data-tone", "warn");
     expect(input).toHaveAttribute("aria-invalid", "true");
     expect(input).toHaveAccessibleDescription(/Knowledge Pod Set name is required/i);
     expect(createImpl).not.toHaveBeenCalled();
@@ -249,5 +250,26 @@ describe("CapsuleSetComposeDialog — responsive layout (AUDIT-E1821-004)", () =
     const dialog = document.body.querySelector(".mc-dialog");
     expect(dialog).not.toBeNull();
     expect(dialog).not.toHaveStyle({ width: "480px" });
+  });
+});
+
+describe("CapsuleSetComposeDialog — an interrupted member", () => {
+  it("names it interrupted on an amber badge", () => {
+    const cutOff: CapsuleListEntry = {
+      ...capsule("cap-cut", "Cut off"),
+      lifecycleState: "error",
+      latestRun: {
+        status: "failed",
+        startedAt: 1,
+        totalDocuments: 1,
+        processedDocuments: 0,
+        failedDocuments: 0,
+        skippedDocuments: 0,
+        lastErrorCode: "INDEXING_INTERRUPTED",
+        resumableDocuments: 0,
+      },
+    };
+    render(<CapsuleSetComposeDialog {...defaultProps({ capsules: [cutOff] })} />);
+    expect(screen.getByText("Interrupted")).toHaveAttribute("data-state", "stale");
   });
 });

@@ -87,7 +87,10 @@ import {
   type GitDeliveryDescriptionAuthorityScope,
 } from "../gitDelivery/runBoundAuthority.js";
 import type { WorkbenchDescriptionScope } from "./codingRuntimeDescriptionJobStore.js";
-import { readVerifiedRepositoryIdentity } from "../gitDelivery/verifiedRepositoryIdentity.js";
+import {
+  readVerifiedRepositoryIdentity,
+  type VerifiedRepositoryIdentity,
+} from "../gitDelivery/verifiedRepositoryIdentity.js";
 import type { PrDescriptionDraftPreview } from "../gitDelivery/prDescriptionTypes.js";
 import {
   activityLogEvent,
@@ -271,6 +274,7 @@ export interface ProductionRuntimeTurnPort {
         runId: string,
         action: CodingWorkbenchRuntimeRevertAction,
         correlationId?: string,
+        includePaths?: readonly string[],
       ) => Promise<CodingRuntimeRevertResult>)
     | undefined;
   readonly revertState?:
@@ -315,6 +319,12 @@ export interface ProductionRuntimeRunRecord {
   held?: boolean;
   /** Whether the run's workspace binding still matches the current workspace (an undo admission). */
   readonly heldAdmission?: (() => boolean) | undefined;
+  /**
+   * Claims the checkout for one undo or restore of the held run, `undefined` while another Git step
+   * holds it: a person may commit while the Undo is offered, and neither may run into the other.
+   */
+  readonly claimHeldCheckout?:
+    ((correlationId: string | undefined) => (() => void) | undefined) | undefined;
   readonly waitForPendingMutations?:
     ((signal: AbortSignal) => Promise<CodingRuntimeMutationIdleOutcome>) | undefined;
   readonly dispose?: (() => void | Promise<void>) | undefined;
@@ -451,7 +461,8 @@ function buildProductionRuntimeManager(
     pause: (runId) => pauseProductionRuntime(context, runId),
     resume: (runId, requestedMode) => resumeProductionRuntime(context, runId, requestedMode),
     keepPauseHold: (runId) => context.lifetimes.authority(runId)?.keepPauseHold(runId),
-    stop: (runId, resultStatus) => stopProductionRuntime(runs, context, runId, resultStatus),
+    stop: (runId, resultStatus, origin) =>
+      stopProductionRuntime(runs, context, runId, resultStatus, origin),
     hold: (runId, resultStatus) => holdProductionRuntime(runs, context, runId, resultStatus),
     takeover: (runId) => settleProductionRuntime(context, runId, "takeover"),
     reconcile: (runId) => settleProductionRuntime(context, runId, "reconcile"),
@@ -694,11 +705,14 @@ async function stopProductionRuntime(
   context: ProductionRuntimeManagerContext,
   runId: string,
   resultStatus?: Parameters<CodingRuntimeManager["stop"]>[1],
+  origin?: Parameters<CodingRuntimeManager["stop"]>[2],
 ): ReturnType<CodingRuntimeManager["stop"]> {
   const manager = context.lifetimes.manager(runId);
   if (manager === undefined) return releaseUnlaunchedRun(runs, context, runId);
   const startingAuthority = context.lifetimes.interruptStart(runId);
-  const result = await manager.stop(runId, resultStatus);
+  const result = await (origin === undefined
+    ? manager.stop(runId, resultStatus)
+    : manager.stop(runId, resultStatus, origin));
   if (result.ok) {
     captureTerminalResult(context, manager, runId);
     await abandonUnlaunchedRuntime(context, runId, startingAuthority);
@@ -1635,6 +1649,21 @@ const REVERT_RESERVED_REFUSALS = {
   unsupported: "unsupported",
 } as const satisfies Record<ReservedRefusal, CodingRuntimeRevertRefusal>;
 
+async function withHeldCheckout(
+  record: ProductionRuntimeRunRecord,
+  correlationId: string | undefined,
+  revert: () => Promise<CodingRuntimeRevertResult>,
+): Promise<CodingRuntimeRevertResult> {
+  if (record.held !== true || record.claimHeldCheckout === undefined) return revert();
+  const release = record.claimHeldCheckout(correlationId);
+  if (release === undefined) return { ok: false, reason: "checkout-busy" };
+  try {
+    return await revert();
+  } finally {
+    release();
+  }
+}
+
 function revertRuntimeTask(
   runs: ReadonlyMap<string, ProductionRuntimeRunRecord>,
   request: CodingRuntimeRevertRequest,
@@ -1647,8 +1676,10 @@ function revertRuntimeTask(
     (record): (() => Promise<CodingRuntimeRevertResult>) | undefined => {
       const revertTurn = record.turnPort.revertTurn;
       if (revertTurn === undefined) return undefined;
-      return (): Promise<CodingRuntimeRevertResult> =>
-        revertTurn(request.runId, request.action, request.correlationId);
+      return () =>
+        withHeldCheckout(record, request.correlationId, () =>
+          revertTurn(request.runId, request.action, request.correlationId, request.includePaths),
+        );
     },
     (reason): CodingRuntimeRevertResult => ({
       ok: false,
@@ -1751,7 +1782,7 @@ export interface ProductionWorkbenchDescriptionDeps {
    * The identity digest of the repository at `root` now, as a run binds it (GitHub, another host or
    * none); test seam, the governed Git read by default.
    */
-  readonly repositoryDigestAt?: (root: string, signal: AbortSignal) => Promise<string>;
+  readonly repositoryIdentityAt?: typeof liveRepositoryIdentity;
 }
 
 export interface ProductionWorkbenchArtifactRetention {
@@ -1832,18 +1863,31 @@ function unavailableCaptureOutcome(
   return { reason: drifted ? "stale-snapshot" : "generation-unavailable" };
 }
 
-async function liveRepositoryDigest(root: string, signal: AbortSignal): Promise<string> {
-  const identity = await readVerifiedRepositoryIdentity(
+async function liveRepositoryIdentity(
+  root: string,
+  signal: AbortSignal,
+  admittedDigest: string,
+): Promise<VerifiedRepositoryIdentity> {
+  return readVerifiedRepositoryIdentity(
     { workspace: minimalWorkspaceInfo(root), signal },
     sha256Hex(root),
+    { admittedDigest },
   );
-  return identity.digest;
 }
 
-// The snapshot names a remote only when it is a GitHub repository. Without one, the repository the
-// run was bound to, unchanged, is one that cannot host a pull request: no description to write
-// (2026-11-29). A GitHub origin removed or replaced since then is drift, which the person can
-// repair, as is a remote, base or head that moved.
+// The snapshot names a remote only when it is a recognised GitHub repository. Without one, while
+// the checkout still names what the run was bound to, the run either has a repository that cannot
+// host a pull request, so there is no description to write (2026-11-29; also when its server was
+// connected only after the run began), or its GitHub connection is gone, which the person can
+// restore. A remote replaced since then is drift, as is a base or head that moved.
+function remoteMismatchReason(
+  live: VerifiedRepositoryIdentity,
+  scope: WorkbenchDescriptionScope,
+): "stale-snapshot" | "github-connection-required" | "generation-unavailable" {
+  if (live.digest !== scope.remoteDigest) return "stale-snapshot";
+  return live.kind === "github-origin" ? "github-connection-required" : "generation-unavailable";
+}
+
 async function capturedScopeMismatch(
   deps: ProductionWorkbenchDescriptionDeps,
   root: string,
@@ -1851,14 +1895,18 @@ async function capturedScopeMismatch(
   scope: WorkbenchDescriptionScope,
   signal: AbortSignal,
 ): Promise<ProductionWorkbenchDescriptionOutcome | undefined> {
-  if (captured.remoteDigest === undefined) {
-    const live = await (deps.repositoryDigestAt ?? liveRepositoryDigest)(root, signal);
-    return { reason: live === scope.remoteDigest ? "generation-unavailable" : "stale-snapshot" };
+  if (captured.remoteDigest !== scope.remoteDigest) {
+    const readLive = deps.repositoryIdentityAt ?? liveRepositoryIdentity;
+    const reason = remoteMismatchReason(await readLive(root, signal, scope.remoteDigest), scope);
+    // A known digest on another server is positive drift even if origin is restored after capture.
+    return {
+      reason:
+        reason === "github-connection-required" && captured.remoteDigest !== undefined
+          ? "stale-snapshot"
+          : reason,
+    };
   }
-  const moved =
-    captured.remoteDigest !== scope.remoteDigest ||
-    captured.baseSha !== scope.baseSha ||
-    captured.headSha !== scope.headSha;
+  const moved = captured.baseSha !== scope.baseSha || captured.headSha !== scope.headSha;
   return moved ? { reason: "stale-snapshot" } : undefined;
 }
 

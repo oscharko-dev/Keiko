@@ -3,7 +3,7 @@ import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
 
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 
 import { CODING_APP_SESSION_BROWSER_OPEN_WAIT_MS } from "../../packages/keiko-contracts/src/coding-app-session.ts";
 import { openExternal, resolveExternalOpener } from "../lib/browser-opener.mjs";
@@ -36,10 +36,27 @@ const {
   resolveDevGatewayConfigAction,
   run,
   shouldShellNpmCommand,
+  spawnDevelopmentRunner,
   startDevelopmentRunner,
   startUnderLock,
   withDevStartLock,
 } = await import("../dev-start.mjs");
+
+describe("dev-start state directory", () => {
+  afterEach(() => {
+    vi.stubEnv("KEIKO_STATE_DIR", stateDirectory);
+    vi.resetModules();
+  });
+
+  it("locks the checkout default when KEIKO_STATE_DIR is empty", async () => {
+    vi.stubEnv("KEIKO_STATE_DIR", "");
+    vi.resetModules();
+    const started = await import("../dev-start.mjs");
+    expect(started.DEV_START_LOCK_FILE).toBe(
+      resolve(import.meta.dirname, "../../.keiko/dev/dev-start.lock"),
+    );
+  });
+});
 
 describe("dev-start paired-browser default", () => {
   it("opens by default, preserves --open, and fails closed for CI or --no-open", () => {
@@ -488,6 +505,7 @@ describe("dev-start npm process wrapper", () => {
       options: {
         cwd: "C:\\repo",
         shell: true,
+        windowsHide: true,
         stdio: "inherit",
       },
     });
@@ -495,6 +513,19 @@ describe("dev-start npm process wrapper", () => {
       npm_config_audit: "false",
       npm_config_fund: "false",
     });
+  });
+
+  it("hides the detached runner console and keeps pairing on the pipe", () => {
+    const end = vi.fn();
+    const child = { pid: 1, stdin: { once: vi.fn(), end }, unref: vi.fn() };
+    const start = vi.fn(() => child);
+    expect(spawnDevelopmentRunner(34201, 34202, "pairing", start)).toBe(child);
+    expect(start.mock.calls[0][2]).toMatchObject({
+      detached: true,
+      windowsHide: true,
+      stdio: ["pipe", expect.any(Number), expect.any(Number)],
+    });
+    expect(end).toHaveBeenCalledWith("pairing");
   });
 
   it("reports spawn errors instead of collapsing them to failed (null)", () => {
@@ -812,17 +843,21 @@ describe("dev-start gateway config credentials seed (KEIKO-0542)", () => {
 describe("dev-start concurrency lock (KEIKO-0719)", () => {
   it("serialises two concurrent withDevStartLock calls", async () => {
     const order = [];
+    let finishFirst;
+    // Acquiring a free lock and finding a held one both happen before the call returns.
     const first = withDevStartLock(async () => {
       order.push("A-start");
-      await new Promise((resolveDelay) => globalThis.setTimeout(resolveDelay, 50));
+      await new Promise((resolveFirst) => {
+        finishFirst = resolveFirst;
+      });
       order.push("A-end");
     });
-    // Give A a tick to acquire the lock and start work.
-    await new Promise((resolveTick) => globalThis.setImmediate(resolveTick));
     const second = withDevStartLock(async () => {
       order.push("B-start");
       order.push("B-end");
     });
+    expect(order).toEqual(["A-start"]);
+    finishFirst();
     await Promise.all([first, second]);
     expect(order).toEqual(["A-start", "A-end", "B-start", "B-end"]);
     // Lock file removed after both settle.

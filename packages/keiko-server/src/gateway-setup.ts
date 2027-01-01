@@ -2967,12 +2967,15 @@ function reconcileCatalogInventory(
     providers.some((provider) => provider.modelId === model.id),
   );
   const automatic = usesAutomaticCatalog(configured, connection);
+  const reserved = new Set(configured.modelsMissingCredentials);
+  for (const provider of providers) reserved.add(provider.modelId);
   for (const id of automatic ? discovery.modelIds : []) {
-    if (providers.some((provider) => provider.modelId === id)) continue;
+    if (reserved.has(id)) continue;
     const stored = configured.providers.find((provider) => provider.modelId === id);
     if (stored !== undefined && !catalogConnectionMatches(stored, connection)) continue;
     const produced = discoveredProviderConfig(configured, connection, id, discovery);
     providers.push(...produced.providers);
+    reserved.add(id);
     capabilities.push(
       ...listConfiguredCapabilities(produced).map((model) => {
         const retained =
@@ -3298,8 +3301,9 @@ function probeFailureSeverity(evidence: ProbeFailureEvidence): number {
     : codeSeverity;
 }
 
-function isModelRejection({ code, httpStatus }: ProbeFailureEvidence): boolean {
-  return code === ERROR_CODES.UNKNOWN_MODEL || httpStatus === 400 || httpStatus === 404;
+function isModelRejection(evidence: ProbeFailureEvidence): boolean {
+  // A malformed request can also return 400. Use the same model evidence as the setup message.
+  return setupCandidateError(evidence) === SETUP_CANDIDATE_MODEL_FAILURE;
 }
 
 function mostSevereProbeFailure(
@@ -4007,6 +4011,9 @@ function persistGatewayConfig(
   deps: UiHandlerDeps,
   correlationId: string | undefined = UNKNOWN_CORRELATION_ID,
 ): void {
+  // Every save path must preserve the declarations withheld from a partial runtime view.
+  if (deps.gatewayConfig?.current()?.modelsMissingCredentials !== undefined)
+    throw new GatewayMetadataSourceChangedError();
   const revision = persistSealedGatewayConfig(
     { ...raw, schemaVersion: GATEWAY_CONFIG_SCHEMA_VERSION },
     {
@@ -9618,6 +9625,13 @@ export async function handleGatewaySetup(
   if (action !== undefined && "status" in action) return action;
   if (action?.action === "cancel")
     return cancelGatewaySetupEmbeddingSelection(ctx, gatewayConfig, action.revision);
+  // A replacement would discard unavailable providers. Refuse before testing a new connection.
+  if (gatewayConfig.current()?.modelsMissingCredentials !== undefined)
+    return gatewayMetadataSourceChanged(
+      deps,
+      ctx.correlationId,
+      new GatewayMetadataSourceChangedError(),
+    );
   return runGatewaySetup(ctx, deps, gatewayConfig, bodyResult.parsed, action?.revision);
 }
 

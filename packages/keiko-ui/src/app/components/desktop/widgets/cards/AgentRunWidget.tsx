@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { formatClockTime } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -925,7 +926,7 @@ function AgentRunPermissions({
       </span>
       {linkedFilePath === undefined ? null : (
         <span className="arun-perm" data-on={true} title={linkedFilePath}>
-          <FilesIcon size={11} />
+          <FileTypeIcon name={linkedFilePath} size={12} />
           <span className="arun-perm-path">{linkedFilePath}</span>
         </span>
       )}

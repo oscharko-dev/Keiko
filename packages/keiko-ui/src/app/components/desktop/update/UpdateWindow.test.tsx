@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
 import { encodeCodingAppSessionPairingFragment } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
@@ -18,6 +18,14 @@ const reportClientDiagnosticMock = vi.hoisted(() => vi.fn());
 vi.mock("@/lib/client-diagnostics", () => ({
   reportClientDiagnostic: reportClientDiagnosticMock,
 }));
+
+function isCommand(text: string | RegExp): (value: string, element: Element | null) => boolean {
+  return (_, element) => {
+    if (element?.tagName !== "CODE") return false;
+    const command = element.textContent;
+    return typeof text === "string" ? command === text : text.test(command);
+  };
+}
 
 function preflight(overrides: Partial<UpdatePreflightReport> = {}): UpdatePreflightReport {
   return {
@@ -887,7 +895,7 @@ describe("UpdateWindow", () => {
           {
             code: "portable-release-unavailable",
             severity: "normal",
-            message: "GitHub release asset metadata is unavailable for portable updates.",
+            message: "Release asset metadata is unavailable for portable updates.",
             userActionRequired: true,
           },
         ],
@@ -1458,20 +1466,26 @@ describe("UpdateWindow", () => {
     expect(screen.getByText("npm")).toBeInTheDocument();
     expect(screen.getByText("Yarn")).toBeInTheDocument();
     expect(
-      screen.queryByText("npm install --global --ignore-scripts @oscharko-dev/keiko@latest"),
+      screen.queryByText(
+        isCommand("npm install --global --ignore-scripts @oscharko-dev/keiko@latest"),
+      ),
     ).toBeNull();
-    expect(screen.getByText(npmTargetCommand)).toBeInTheDocument();
+    expect(screen.getByText(isCommand(npmTargetCommand))).toBeInTheDocument();
     expect(
-      screen.queryByText("yarn global add --ignore-scripts @oscharko-dev/keiko@latest"),
+      screen.queryByText(isCommand("yarn global add --ignore-scripts @oscharko-dev/keiko@latest")),
     ).toBeNull();
-    expect(screen.getByText(yarnTargetCommand)).toBeInTheDocument();
+    expect(screen.getByText(isCommand(yarnTargetCommand))).toBeInTheDocument();
 
-    const npmCommand = screen.getByText(npmTargetCommand);
+    const npmCommand = screen.getByText(isCommand(npmTargetCommand));
     const commandCopyCodeClass = styles.cmpCommandCopyCode;
     if (commandCopyCodeClass === undefined) throw new Error("Expected command wrap class");
     expect(npmCommand).toHaveClass(commandCopyCodeClass);
     expect(npmCommand).not.toHaveAttribute("tabindex");
     expect(npmCommand.textContent).toBe(npmTargetCommand);
+    const option = within(npmCommand).getByText("--global");
+    const optionClass = styles.cmpCommandOption;
+    if (optionClass === undefined) throw new Error("Expected command option class");
+    expect(option).toHaveClass(optionClass);
     expect(await axe(container)).toHaveNoViolations();
 
     const npmCopyButton = screen.getByRole("button", { name: "Copy npm command" });
@@ -1555,10 +1569,12 @@ describe("UpdateWindow", () => {
 
     expect(screen.getByText("npm")).toBeInTheDocument();
     expect(
-      screen.getByText("npm install --global --ignore-scripts @oscharko-dev/keiko@0.2.10"),
+      screen.getByText(
+        isCommand("npm install --global --ignore-scripts @oscharko-dev/keiko@0.2.10"),
+      ),
     ).toBeInTheDocument();
     expect(
-      screen.queryByText("yarn global add --ignore-scripts @oscharko-dev/keiko@latest"),
+      screen.queryByText(isCommand("yarn global add --ignore-scripts @oscharko-dev/keiko@latest")),
     ).toBeNull();
     expect(screen.queryByText("Yarn")).toBeNull();
   });
@@ -2023,7 +2039,8 @@ describe("UpdateWindow", () => {
     expect(screen.queryByRole("button", { name: "Defer" })).toBeNull();
   });
 
-  it("keeps post-install remediation failure scoped to the follow-up panel", async () => {
+  function postInstallRemediationApi(failure: string): UpdateWindowApi {
+    const blocked = failure !== "remediation-execution-failed";
     const { targetVersion: omittedTargetVersion, ...currentReport } = preflight({
       currentVersion: "0.2.10",
       updateAvailable: false,
@@ -2048,7 +2065,7 @@ describe("UpdateWindow", () => {
       },
     });
     expect(omittedTargetVersion).toBe("0.2.10");
-    const api = apiFor({
+    return apiFor({
       report: currentReport,
       status: sessionStatus({
         lastSession: session({
@@ -2060,13 +2077,13 @@ describe("UpdateWindow", () => {
         }),
       }),
       remediation: remediation({
-        overallStatus: "failed",
+        overallStatus: blocked ? "pending" : "failed",
         updateCanComplete: false,
         affectedFeatures: [
           {
             featureId: "local-knowledge",
             label: "Local Knowledge",
-            state: "degraded",
+            state: blocked ? "unavailable" : "degraded",
             reason: "Refresh Local Knowledge vectors before affected workflows are ready.",
             actionIds: ["local-knowledge:reindex"],
           },
@@ -2077,7 +2094,8 @@ describe("UpdateWindow", () => {
             kind: "local-knowledge-reindex",
             store: "local-knowledge",
             remediation: "local-knowledge-reindex-required",
-            status: "failed",
+            status: blocked ? "pending" : "failed",
+            failure,
             required: true,
             canRun: true,
             canDefer: false,
@@ -2089,26 +2107,46 @@ describe("UpdateWindow", () => {
         ],
       }),
     });
+  }
 
-    render(<UpdateWindow api={api} />);
+  it.each(["remediation-execution-failed", "search-model-change-open", "connector-sync-required"])(
+    "keeps post-install remediation failure scoped to the follow-up panel (%s)",
+    async (failure) => {
+      const api = postInstallRemediationApi(failure);
+      render(<UpdateWindow api={api} />);
 
-    expect(await screen.findByRole("heading", { name: "Update installed" })).toBeInTheDocument();
-    expect(screen.getByText("Follow-up failed")).toBeInTheDocument();
-    expect(
-      screen.getByText("The follow-up action did not complete. Run it again before continuing."),
-    ).toBeInTheDocument();
-    expect(screen.getByText("Failed")).toBeInTheDocument();
-    fireEvent.click(screen.getByRole("button", { name: "Run action" }));
-    await waitFor(() => {
-      expect(api.runRemediationAction).toHaveBeenCalledWith(
-        expect.objectContaining({
-          actionId: "local-knowledge:reindex",
-          decision: "run",
-          targetVersion: "0.2.10",
-        }),
-      );
-    });
-  });
+      expect(await screen.findByRole("heading", { name: "Update installed" })).toBeInTheDocument();
+      if (failure === "connector-sync-required") {
+        expect(screen.getByText(/sync a new pod/iu)).toBeInTheDocument();
+        expect(screen.getByText(/check its answers before removing/iu)).toBeInTheDocument();
+      } else if (failure === "search-model-change-open") {
+        expect(screen.queryByText("Follow-up failed")).toBeNull();
+        expect(
+          screen.getByText(
+            "Finish, retry or discard the search model change in Knowledge Pods, then run this action again.",
+          ),
+        ).toBeInTheDocument();
+      } else {
+        expect(screen.getByText("Follow-up failed")).toBeInTheDocument();
+        expect(
+          screen.getByText(
+            "The follow-up action did not complete. Run it again before continuing.",
+          ),
+        ).toBeInTheDocument();
+        expect(screen.getByText("Failed")).toBeInTheDocument();
+      }
+      fireEvent.click(screen.getByRole("button", { name: "Run action" }));
+      await waitFor(() => {
+        expect(api.runRemediationAction).toHaveBeenCalledWith(
+          expect.objectContaining({
+            actionId: "local-knowledge:reindex",
+            decision: "run",
+            targetVersion: "0.2.10",
+          }),
+        );
+      });
+    },
+  );
 
   it("lets deferred remediation be run later without repeating the defer action", async () => {
     const api = apiFor({
@@ -2264,7 +2302,9 @@ describe("UpdateWindow", () => {
     expect(screen.getByText("Restart Keiko")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "keiko restart --port 1990 --host 127.0.0.1 --state-dir '/tmp/keiko update state'",
+        isCommand(
+          "keiko restart --port 1990 --host 127.0.0.1 --state-dir '/tmp/keiko update state'",
+        ),
       ),
     ).toBeInTheDocument();
     expect(restartDetails).not.toContainElement(button);
@@ -2326,7 +2366,9 @@ describe("UpdateWindow", () => {
     expect(screen.getByText("Keiko 0.2.10 is ready. Finish with one restart.")).toBeInTheDocument();
     expect(
       screen.getByText(
-        "keiko restart --port 1990 --host 127.0.0.1 --state-dir '/tmp/keiko update state'",
+        isCommand(
+          "keiko restart --port 1990 --host 127.0.0.1 --state-dir '/tmp/keiko update state'",
+        ),
       ),
     ).toBeInTheDocument();
     expect(screen.queryByText("Update failed")).not.toBeInTheDocument();
@@ -3183,7 +3225,9 @@ describe("UpdateWindow for an npm installation", () => {
     });
     render(<UpdateWindow api={apiFor({ report })} />);
     expect(await screen.findByText(reason)).toBeInTheDocument();
-    expect(screen.getByText(/npm install --global --ignore-scripts/u)).toBeInTheDocument();
+    expect(
+      screen.getByText(isCommand(/npm install --global --ignore-scripts/u)),
+    ).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Install update" })).toBeNull();
   });
 
@@ -3419,7 +3463,7 @@ describe("UpdateWindow for an npm installation", () => {
     });
     render(<UpdateWindow api={apiFor({ status })} />);
     expect(await screen.findByText(/First stop Keiko in the terminal/u)).toBeVisible();
-    expect(screen.getByText("keiko start --port 1990")).toBeVisible();
+    expect(screen.getByText(isCommand("keiko start --port 1990"))).toBeVisible();
     expect(screen.queryByRole("button", { name: "Restart Keiko" })).toBeNull();
   });
 

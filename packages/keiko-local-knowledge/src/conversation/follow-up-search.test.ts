@@ -92,6 +92,10 @@ function chunksOf(input: AnswerGeneratorInput | undefined): readonly string[] {
 
 describe("parseFollowUpSearchRequest", () => {
   it.each([
+    ["> SEARCH: notice", "notice"],
+    ["- SEARCH: notice", "notice"],
+    ["* **SEARCH:** notice", "notice"],
+    ["+ SEARCH: notice", "notice"],
     ["SEARCH: termination notice", "termination notice"],
     ["search:   Kündigungsfrist  ", "Kündigungsfrist"],
     ["`SEARCH: notice period`", "notice period"],
@@ -141,6 +145,27 @@ describe("mergeFollowUpReferences", () => {
 });
 
 describe("answerWithFollowUpSearch", () => {
+  it("keeps the first citation when search returns a duplicate", async () => {
+    const first = reference("new");
+    const ports = {
+      ...scripted(["SEARCH: words", "Answer [1]."], {}),
+      search: async (): Promise<RetrievalResult> =>
+        Promise.resolve({ references: [first, { ...first, score: 0.1 }], noEvidence: false }),
+    };
+    const result = await answerWithFollowUpSearch(ports, initialInput(["old"]));
+    expect(result.answerInput.references[0]).toBe(first);
+    expect(result.summary.addedReferenceCount).toBe(1);
+  });
+
+  it("recognizes reordered search words without changing the dispatched query", async () => {
+    const ports = scripted(["SEARCH: two one", "SEARCH: One, TWO!", "Answer."], {
+      "two one": ["new"],
+    });
+    const result = await answerWithFollowUpSearch(ports, initialInput(["old"]));
+    expect(ports.searched).toEqual(["two one"]);
+    expect(result.summary.outcome).toBe("stopped-no-new-evidence");
+  });
+
   const SIXTEEN = Array.from({ length: 16 }, (_v, i) => `old-${String(i)}`);
 
   it("orders new passages against the model's words before the window takes its half", async () => {
@@ -400,12 +425,36 @@ describe("answerWithFollowUpSearch", () => {
     });
   });
 
+  it("reports a follow-up only during a fresh search and its ranking", async () => {
+    const phases: string[] = [];
+    const ports = scripted(["SEARCH: term", "SEARCH: term", "Answer [1]."], { term: ["b"] });
+    await answerWithFollowUpSearch(
+      {
+        ...ports,
+        onSearch: (active) => phases.push(active ? "start" : "end"),
+        search: (text) => {
+          phases.push("search");
+          return ports.search(text);
+        },
+        rerank: (_text, passages) => {
+          phases.push("rank");
+          return Promise.resolve(passages);
+        },
+      },
+      initialInput(["a"]),
+    );
+    expect(phases).toEqual(["start", "search", "rank", "end"]);
+  });
+
   it("answers from the passages it has when a follow-up search fails", async () => {
+    const searching: boolean[] = [];
     const ports: ScriptedPorts = {
       ...scripted(["SEARCH: term", "From what I have [1]."], {}),
+      onSearch: (active) => searching.push(active),
       search: () => Promise.reject(new Error("embedding endpoint unavailable")),
     };
     const settled = await answerWithFollowUpSearch(ports, initialInput(["a"]));
+    expect(searching).toEqual([true, false]);
     expect(settled.text).toBe("From what I have [1].");
     expect(ports.generated[1]?.followUpSearchInstruction).toBe(FOLLOW_UP_SEARCH_SPENT_INSTRUCTION);
     expect(settled.summary).toEqual({

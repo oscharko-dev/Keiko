@@ -813,27 +813,45 @@ function reuseExistingOrUndefined(
 
 // ─── provision orchestration ─────────────────────────────────────────────────────────────────────
 
+function confirmProvisionedWorktree(
+  ctx: ProvisioningCtx,
+  repo: RepositoryContext,
+  request: WorkspaceProvisionRequest,
+  provisioning: WorkspaceInstance,
+): string {
+  const identity = requiredGitdirIdentity(
+    ctx,
+    repo.worktreePath,
+    repo.repositoryRoot,
+    request.correlationId,
+  );
+  if (request.resumeOnly === true && identity !== provisioning.gitdirIdentity) {
+    throw new TaskWorkspaceError("POINTER_DRIFT", "managed worktree identity changed", [
+      "gitdir-mismatch",
+    ]);
+  }
+  ensureManagedWorkspaceIdentity(ctx, provisioning);
+  return identity;
+}
+
 async function runWorktreeMutation(
   ctx: ProvisioningCtx,
   repo: RepositoryContext,
   request: WorkspaceProvisionRequest,
   provisioning: WorkspaceInstance,
+  previous: WorkspaceInstance | undefined,
 ): Promise<WorkspaceProvisionResult> {
   // Decided BEFORE the add: a target absent now is this call's to roll back, whether the add
   // succeeds, fails halfway, or the proof after it fails (#3376 review).
-  const attemptedHere = !managedTargetExists(repo.worktreePath);
+  const canCreate = request.resumeOnly !== true;
+  const attemptedHere = canCreate && !managedTargetExists(repo.worktreePath);
   let identity: string;
   let cutFrom: string | undefined;
   try {
-    cutFrom = await materializeWorktree(repo, request);
-    identity = requiredGitdirIdentity(
-      ctx,
-      repo.worktreePath,
-      repo.repositoryRoot,
-      request.correlationId,
-    );
-    ensureManagedWorkspaceIdentity(ctx, provisioning);
+    cutFrom = canCreate ? await materializeWorktree(repo, request) : undefined;
+    identity = confirmProvisionedWorktree(ctx, repo, request, provisioning);
   } catch (error) {
+    refuseGoneWorktree(ctx, repo, request, previous, ctx.deps.now(), true);
     const failure =
       error instanceof TaskWorkspaceError
         ? error
@@ -883,6 +901,55 @@ function admitExisting(
   request.admit?.({ kind, workspaceId: existing.workspaceId });
 }
 
+function emitProvisionRefusal(
+  ctx: ProvisioningCtx,
+  repo: RepositoryContext,
+  request: WorkspaceProvisionRequest,
+  error: TaskWorkspaceError,
+  nowMs: number,
+  driftMarker?: TaskWorkspaceDriftMarker,
+): void {
+  emit(ctx, {
+    operation: "provision",
+    outcome: error.outcome,
+    type: "transition-rejected",
+    workspaceId: repo.workspaceId,
+    taskId: request.taskId,
+    nowMs,
+    correlationId: request.correlationId,
+    errorCode: error.code,
+    error,
+    driftMarker,
+  });
+}
+
+/**
+ * A window that comes back to a repository only goes on in its worktree: nobody asked for a new one
+ * (#4931). Decided here, on the disk, because the window's own copy of the row can be out of date,
+ * and because a gone worktree's row is completable once it was flagged, so any later request for it
+ * would make it again. A row stays as it is. Without a row there is nothing to go on in: a governed
+ * cleanup removes the row with the worktree.
+ */
+function refuseGoneWorktree(
+  ctx: ProvisioningCtx,
+  repo: RepositoryContext,
+  request: WorkspaceProvisionRequest,
+  existing: WorkspaceInstance | undefined,
+  nowMs: number,
+  restoreRow = false,
+): void {
+  if (request.resumeOnly !== true) return;
+  const onDisk = managedTargetExists(repo.worktreePath);
+  if (existing !== undefined && onDisk) return;
+  if (restoreRow && existing !== undefined) ctx.deps.store.upsert(existing);
+  const error = new TaskWorkspaceError(
+    "PLACE_CHOICE_REQUIRED",
+    "The worktree this Workbench worked in is gone. Choose where to work.",
+  );
+  emitProvisionRefusal(ctx, repo, request, error, nowMs, onDisk ? undefined : "worktree-missing");
+  throw error;
+}
+
 async function provisionLocked(
   ctx: ProvisioningCtx,
   request: WorkspaceProvisionRequest,
@@ -894,6 +961,7 @@ async function provisionLocked(
   const nowMs = ctx.deps.now();
   const existing = ctx.deps.store.findByRepositoryAndTask(repo.repositoryId, request.taskId);
   admitExisting(request, existing);
+  refuseGoneWorktree(ctx, repo, request, existing, nowMs);
   const reused = reuseExistingOrUndefined(
     ctx,
     repo,
@@ -907,27 +975,16 @@ async function provisionLocked(
   try {
     await assertProvisionable(ctx, repo, request, existing, nowMs);
   } catch (error) {
-    if (error instanceof TaskWorkspaceError) {
-      emit(ctx, {
-        operation: "provision",
-        outcome: error.outcome,
-        type: "transition-rejected",
-        workspaceId: repo.workspaceId,
-        taskId: request.taskId,
-        nowMs,
-        correlationId: request.correlationId,
-        errorCode: error.code,
-        error,
-      });
-    }
+    if (error instanceof TaskWorkspaceError) emitProvisionRefusal(ctx, repo, request, error, nowMs);
     throw error;
   }
 
-  // The provisionability check awaited: the guard runs again before the row moves.
+  // The provisionability check awaited: both guards run again before the row moves.
   admitExisting(request, existing);
+  refuseGoneWorktree(ctx, repo, request, existing, nowMs);
   const lock = makeLock(ctx, request.requestedBy, "provisioning", nowMs);
   const provisioning = ctx.deps.store.upsert(freshInstance(repo, request, existing, lock, nowMs));
-  return runWorktreeMutation(ctx, repo, request, provisioning);
+  return runWorktreeMutation(ctx, repo, request, provisioning, existing);
 }
 
 async function provisionImpl(

@@ -1,10 +1,13 @@
 "use client";
 
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { ASK_HUMAN_PRODUCT_ENABLED } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import { AskHumanMcpSettings } from "./AskHumanMcpSettings";
 import type {
   McpServerConnectionView,
   McpServerDefinition,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
+import { LevelGlyph } from "@/app/local-knowledge/level-glyph";
 import { Icons } from "../../Icons";
 import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./settings-i18n";
 import styles from "./McpSettingsPanel.module.css";
@@ -211,6 +214,23 @@ function McpRemoveAction({ model, t, server }: ServerViewProps): ReactNode {
     </fieldset>
   );
 }
+/** One line for the whole list; only Windows reports such servers (design-system/messages.html#mapping). */
+function OutsideSandboxNote({ model, t }: ViewProps): ReactNode {
+  const { snapshot } = model.state;
+  if (snapshot?.connections?.some((connection) => connection.outsideSandbox === true) !== true)
+    return null;
+  return (
+    <details className={styles.cmpSandboxNote}>
+      <summary>
+        <span className={styles.cmpSandboxGlyph} aria-hidden="true">
+          <LevelGlyph level="info" />
+        </span>
+        <span>{t("settings.mcp.outsideSandbox")}</span>
+      </summary>
+      <p>{t("settings.mcp.outsideSandboxHelp")}</p>
+    </details>
+  );
+}
 function McpOverview({ model, t }: ViewProps): ReactNode {
   const { snapshot, error } = model.state;
   if (snapshot === undefined)
@@ -219,7 +239,8 @@ function McpOverview({ model, t }: ViewProps): ReactNode {
         {t("settings.mcp.loading")}
       </output>
     );
-  if (snapshot.servers.length === 0)
+  const count = snapshot.servers.length + Number(ASK_HUMAN_PRODUCT_ENABLED);
+  if (count === 0)
     return (
       <div className={styles.cmpEmpty}>
         <ServerIcon />
@@ -231,9 +252,11 @@ function McpOverview({ model, t }: ViewProps): ReactNode {
     <div className={styles.cmpOverview}>
       <div className={styles.cmpListHeading}>
         <h3>{t("settings.mcp.configured")}</h3>
-        <span>{t("settings.mcp.serverCount", { count: snapshot.servers.length })}</span>
+        <span>{t("settings.mcp.serverCount", { count })}</span>
       </div>
+      <OutsideSandboxNote model={model} t={t} />
       <ul className={styles.cmpServers} aria-label={t("settings.mcp.configured")}>
+        <AskHumanMcpSettings />
         {snapshot.servers.map((server) => (
           <McpServerCard key={server.name} server={server} model={model} t={t} />
         ))}

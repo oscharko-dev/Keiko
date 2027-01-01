@@ -14,6 +14,7 @@ import { dirname, isAbsolute, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { clickWindowChromeButton } from "./support/window-chrome.js";
 import { editorModifier, focusMonacoInput } from "./support/editor-chord.js";
+import { isBenignWebKitResizeObserverDelivery } from "./support/editorWorkspace.js";
 import { isBenignMonacoCancellation } from "./support/monaco-cancellation.js";
 
 const EVIDENCE_DIR = resolve(
@@ -202,8 +203,10 @@ function isExpectedTaskWorkspaceProbeDenial(message: string): boolean {
 
 function collectPageErrors(page: Page): () => void {
   const errors: string[] = [];
+  const browserName = page.context().browser()?.browserType().name();
   page.on("pageerror", (error) => {
     if (isBenignMonacoCancellation(error)) return;
+    if (isBenignWebKitResizeObserverDelivery(browserName, error)) return;
     errors.push(error.message.slice(0, 160));
   });
   page.on("console", (message) => {

@@ -37,6 +37,7 @@ function tracks() {
     "identifier-in-question": { hitsAt10: paired(40) },
     "whole-questions": { ndcgAt10: paired(300) },
     "multi-hop": { ndcgAt10: paired(180) },
+    "multi-hop-inference": { hitsAt10: paired(90) },
     "long-files": { ndcgAt10: paired(60) },
     "indexing-time": {
       baseline: { buildMs: [100, 92, 104], meanEmbeddingRequests: 60 },
@@ -275,6 +276,29 @@ describe("measurement document", () => {
         });
       },
       "worse in long-files",
+    ],
+    [
+      "an unmeasured inference subgroup",
+      (result) => {
+        delete result.tracks["multi-hop-inference"];
+      },
+      "search tracks has missing",
+    ],
+    [
+      "the wrong measure for inference",
+      (result) => {
+        result.tracks["multi-hop-inference"] = { ndcgAt10: paired(90) };
+      },
+      "multi-hop-inference must contain hitsAt10",
+    ],
+    [
+      "inference hits lost behind stable aggregate multi-hop ranking",
+      (result) => {
+        result.tracks["multi-hop-inference"] = {
+          hitsAt10: { questions: 90, meanPairedDifference: -0.07, interval95: [-0.12, -0.01] },
+        };
+      },
+      "worse in multi-hop-inference",
     ],
     [
       "a missing track",
@@ -565,6 +589,8 @@ describe("every rule of the measurement document", () => {
     ["datasets", [{ name: "data", sha256: "d" }], "measurement provenance"],
     ["tracks.identifier-in-question.hitsAt10.questions", 39, "at least 40"],
     ["tracks.whole-questions.ndcgAt10.questions", 299, "at least 300"],
+    ["tracks.multi-hop-inference.hitsAt10.questions", 181, "the inference subgroup exceeds"],
+    ["tracks.multi-hop-inference.hitsAt10.questions", 39, "at least 40"],
     ["tracks.multi-hop.ndcgAt10.questions", 179, "at least 180"],
     ["tracks.long-files.ndcgAt10.questions", 59, "at least 60"],
     ["tracks.multi-hop.ndcgAt10.questions", 180.5, "at least 180"],
@@ -629,6 +655,13 @@ describe("every rule of the measurement document", () => {
     const report = measurement();
     report.tracks["multi-hop"]["recall 10"] = paired(180);
     expect(() => readSearchQualityEvidence(JSON.stringify(report))).toThrow("metric name");
+  });
+
+  it("accepts the minimum paired inference sample with its own control", () => {
+    const report = measurement();
+    report.tracks["multi-hop-inference"].hitsAt10 = paired(40);
+    report.negativeControl.tracks["multi-hop-inference"].hitsAt10 = paired(40);
+    expect(readSearchQualityEvidence(JSON.stringify(report)).kind).toBe("measurement");
   });
 
   it("accepts a mean that rounding leaves just outside a degenerate interval", () => {

@@ -438,8 +438,13 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
   });
 
   it("stops a step at its time limit", async () => {
+    const signals = vi.spyOn(process, "kill");
     const result = await runJob(specOf([{ run: "sleep 30", "timeout-minutes": 0.005 }]));
     expect(result.result).toBe("failure");
+    // A group stopped at the deadline is gone before final cleanup. Sending
+    // another signal to that number after exit can reach a recycled id.
+    const forced = signals.mock.calls.filter(([pid, signal]) => pid < 0 && signal === "SIGKILL");
+    expect(forced).toHaveLength(1);
   });
 
   it("counts the job's time limit over all its steps", async () => {

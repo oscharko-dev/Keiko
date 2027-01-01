@@ -12,7 +12,8 @@
 //       identical request body (the shared `validate()` below) and binds the mint to it plus the
 //       admitted run's runId/envelopeDigest, so the claim this returns is redeemable by execute for
 //       that exact create/update proposal only — a claim minted for a different command, run, or
-//       operation never matches.
+//       operation never matches. A person's own new pull request (`userInitiated`,
+//       personPullRequest.ts) binds to the digest of the review they confirmed instead.
 //   * POST /api/git-delivery/pr/execute  — Governed. Drives the #477 PR gateway end-to-end through
 //       executeGovernedPullRequest (preflight + policy + approval + the GitHub pull-request provider) and
 //       appends content-free evidence for the allowed AND blocked outcome alike. Returns the typed
@@ -25,10 +26,7 @@
 // Content-free in evidence: title/body strings flow to the provider but only their byte lengths enter
 // the ledger. CSRF + JSON content type are enforced centrally by server.ts.
 
-import type {
-  GitDeliveryApprovalClaim,
-  GitDeliveryApprovalRequirement,
-} from "@oscharko-dev/keiko-contracts";
+import type { GitDeliveryApprovalRequirement } from "@oscharko-dev/keiko-contracts";
 import type { GitPullRequestCommand, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
@@ -37,13 +35,20 @@ import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
-  DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
-  GIT_DELIVERY_LOCAL_OPERATOR_ID,
   resolveGitDeliveryApprovalRequirement,
   type GitDeliveryApprovalBinding,
 } from "./approvalStore.js";
+import { approvedDeliveryResult } from "./approvalResult.js";
 import { logGitDeliveryApprovalEvent, parseVerifiedCommitSha } from "./approvalEvents.js";
-import { readWorktreeSnapshotFor } from "./execution.js";
+import { logGitDeliveryPreconditionFailure, readWorktreeSnapshotFor } from "./execution.js";
+import { personPullRequest, type PersonPullRequestRequest } from "./personPullRequest.js";
+import { personSendStanding } from "./personSend.js";
+import {
+  approvePersonSend,
+  PersonSendDispatchError,
+  reviewPersonSend,
+  sendPersonSend,
+} from "./personSendFlow.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
 import {
   buildGitDeliveryPrPreview,
@@ -62,7 +67,10 @@ import {
   isPrNumberString,
   isSafeGitRef,
 } from "./requestGuards.js";
+import { githubOriginDigest, type GitHubRepositoryOrigin } from "../github/repositoryOrigin.js";
 import {
+  approvedRepositoryDigest,
+  bindGitHubOrigin,
   createGitDeliveryMutationValidator,
   createGitDeliveryPreviewValidator,
   createGitDeliveryWorktreeRequestErrors,
@@ -73,7 +81,9 @@ import {
   type GitDeliveryAuthorityGate,
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryWorktreeErrorCode,
+  type PreparedGitDeliveryRequest,
 } from "./requestPreparation.js";
+import { withGitSendingSwitch } from "./sendingSwitch.js";
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
 
@@ -82,7 +92,7 @@ export type GitDeliveryPrErrorCode = GitDeliveryWorktreeErrorCode<"PR">;
 const PR_REQUEST_ERRORS = createGitDeliveryWorktreeRequestErrors("PR");
 
 // #3384 B5-8: the ONE place this route group names its request's GitHub mutation target for
-// `prepareGitDeliveryRequest`'s repository-binding check — both `pr-create` and `pr-update`
+// `prepareGitHubDeliveryRequest`'s repository-binding check — both `pr-create` and `pr-update`
 // commands carry `ownerAndRepo` at the same position.
 function prOwnerAndRepoOf(value: { readonly command: { readonly ownerAndRepo: string } }): string {
   return value.command.ownerAndRepo;
@@ -114,6 +124,8 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "convertFromDraft",
   "verifiedCommitSha",
   "approval",
+  "userInitiated",
+  "reviewDigest",
 ]);
 
 function optionalBool(value: unknown): boolean | undefined {
@@ -288,46 +300,127 @@ function resolvePreviewPrCommand(
   return { ...partial, verifiedCommitSha };
 }
 
+/** The repository could not be read: the cause goes to the Activity Log, nothing was sent. */
+function unreadableWorktree(
+  seams: GitDeliveryPullRequestSeams,
+  correlationId: string,
+  kind: GitPullRequestCommand["kind"],
+  error: unknown,
+): RouteResult {
+  if (!(error instanceof PersonSendDispatchError))
+    logGitDeliveryPreconditionFailure(
+      seams.activityLog ?? processServerLogSink(),
+      kind,
+      error,
+      correlationId,
+    );
+  return PR_REQUEST_ERRORS.worktreeUnavailable;
+}
+
+type PrRoute = Omit<
+  PersonPullRequestRequest,
+  "command" | "projectId" | "reviewDigest" | "standing"
+>;
+type ConfirmedPr = Extract<ReturnType<typeof validate>, { readonly kind: "ok" }>["value"];
+
+/** The person's own way for approve and send, or undefined for an accepted run's request. */
+function personPullRequestOf(
+  route: PrRoute,
+  { person, projectId, command }: ConfirmedPr,
+  run: (request: PersonPullRequestRequest) => Promise<RouteResult>,
+): Promise<RouteResult> | undefined {
+  if (person === undefined) return undefined;
+  // Changing an existing pull request stays with the run that owns it and its description panel.
+  if (command.kind !== "pr-create") return Promise.resolve(PR_REQUEST_ERRORS.badRequest);
+  const standing = personSendStanding(route.ctx, route.deps, route.workspace);
+  return run({
+    ...route,
+    projectId,
+    command,
+    standing,
+    reviewDigest: person.reviewDigest,
+  }).catch((error: unknown) =>
+    unreadableWorktree(route.seams, route.correlationId, command.kind, error),
+  );
+}
+
 // ─── Preview handler (read-only) ────────────────────────────────────────────────────────────────
+
+type PreparedPrPreview = Extract<
+  PreparedGitDeliveryRequest<
+    Extract<ReturnType<typeof validatePreview>, { readonly kind: "ok" }>["value"]
+  >,
+  { readonly ok: true }
+>;
+
+// The person's review names what is wrong with the repository instead of answering a code, and the
+// preview beside it is judged by the same rules.
+async function previewWithReview(
+  route: PrRoute,
+  { command: partial, projectId }: PreparedPrPreview["value"],
+): Promise<RouteResult> {
+  const { ctx, deps, seams, workspace, correlationId } = route;
+  const now = seams.now ?? Date.now;
+  const snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
+  const command = resolvePreviewPrCommand(partial, snapshot);
+  if (command.kind !== "pr-create") return PR_REQUEST_ERRORS.badRequest;
+  const standing = personSendStanding(ctx, deps, workspace);
+  const request = { ...route, projectId, command, standing };
+  const { review, packs } = await reviewPersonSend(personPullRequest, request, snapshot);
+  const preview = buildGitDeliveryPrPreview(command, snapshot, packs);
+  return { status: 200, body: deps.redactor({ ...preview, review }) };
+}
+
+async function previewForRun(
+  { ctx, deps, seams, correlationId }: PrRoute,
+  request: PreparedPrPreview,
+): Promise<RouteResult> {
+  const prepared = await bindGitHubOrigin(ctx, deps, PR_REQUEST_ERRORS, request, prOwnerAndRepoOf);
+  if (!prepared.ok) return prepared.result;
+  const packs = withGitSendingSwitch(
+    deps,
+    seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PR_POLICY_PACK),
+  );
+  const now = seams.now ?? Date.now;
+  const snapshot = await readWorktreeSnapshotFor(prepared.workspace, seams, now, correlationId);
+  const command = resolvePreviewPrCommand(prepared.value.command, snapshot);
+  return { status: 200, body: deps.redactor(buildGitDeliveryPrPreview(command, snapshot, packs)) };
+}
 
 export const createHandlePrPreview = (
   options: GitDeliveryPrRouteOptions = {},
 ): ((ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult>) => {
   const seams = options.execution ?? {};
-  const now = (): number => (seams.now ?? Date.now)();
   return async (ctx, deps): Promise<RouteResult> => {
     const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
-    const prepared = await prepareGitDeliveryRequest(
-      ctx,
-      deps,
-      PR_REQUEST_ERRORS,
-      validatePreview,
-      prOwnerAndRepoOf,
-    );
-    if (!prepared.ok) return prepared.result;
-    const { workspace } = prepared;
-    const { command: partial } = prepared.value;
-    const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_PR_POLICY_PACK);
+    const request = await prepareGitDeliveryRequest(ctx, deps, PR_REQUEST_ERRORS, validatePreview);
+    if (!request.ok) return request.result;
+    const route = { ctx, deps, seams, workspace: request.workspace, correlationId };
     try {
-      const snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
-      const command = resolvePreviewPrCommand(partial, snapshot);
-      return {
-        status: 200,
-        body: deps.redactor(buildGitDeliveryPrPreview(command, snapshot, packs)),
-      };
-    } catch {
-      return PR_REQUEST_ERRORS.worktreeUnavailable;
+      return await (request.value.person === undefined
+        ? previewForRun(route, request)
+        : previewWithReview(route, request.value));
+    } catch (error) {
+      return unreadableWorktree(seams, correlationId, request.value.command.kind, error);
     }
   };
 };
 
 // ─── Execute handler (governed) ───────────────────────────────────────────────────────────────
 
-function prAuthorityTarget(command: GitPullRequestCommand): {
+function prAuthorityTarget(
+  command: GitPullRequestCommand,
+  origin: GitHubRepositoryOrigin,
+): {
   readonly headBranchName: string;
   readonly baseBranchName: string;
+  readonly repositoryDigest: string;
 } {
-  return { headBranchName: command.headBranchName, baseBranchName: command.baseBranchName };
+  return {
+    headBranchName: command.headBranchName,
+    baseBranchName: command.baseBranchName,
+    repositoryDigest: githubOriginDigest(origin),
+  };
 }
 
 // #3394-class review (PR analogue): `command` is embedded and hashed WHOLE
@@ -340,6 +433,7 @@ function prApprovalBinding(
   projectId: string,
   command: GitPullRequestCommand,
   authority: GitDeliveryAuthorityIdentity,
+  origin: GitHubRepositoryOrigin,
 ): GitDeliveryApprovalBinding {
   return {
     projectId,
@@ -347,6 +441,7 @@ function prApprovalBinding(
     command,
     runId: authority.runId,
     envelopeDigest: authority.envelopeDigest,
+    ...approvedRepositoryDigest(origin),
   };
 }
 
@@ -441,7 +536,13 @@ async function dispatchGovernedPr(input: GovernedPrDispatch): Promise<RouteResul
       verifiedApproval,
       workspace,
       deps,
-      { ...seams, beforeRemoteDispatch, authorityDenialCapture: denialCapture },
+      {
+        ...seams,
+        authoritySource: "accepted-run",
+        beforeRemoteDispatch,
+        authorityDenialCapture: denialCapture,
+        repositoryDigest: target.repositoryDigest,
+      },
       correlationId,
     );
     // The continuity guard denied mid-flight (revoked/replaced authority): nothing was dispatched, and
@@ -460,22 +561,23 @@ async function handlePrExecute(
   seams: GitDeliveryPullRequestSeams,
 ): Promise<RouteResult> {
   const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
-  const prepared = await prepareGitDeliveryRequest(
-    ctx,
-    deps,
-    PR_REQUEST_ERRORS,
-    validate,
-    prOwnerAndRepoOf,
+  const request = await prepareGitDeliveryRequest(ctx, deps, PR_REQUEST_ERRORS, validate);
+  if (!request.ok) return request.result;
+  const route = { ctx, deps, seams, workspace: request.workspace, correlationId };
+  const byPerson = personPullRequestOf(route, request.value, (confirmed) =>
+    sendPersonSend(personPullRequest, confirmed, request.value.approval),
   );
+  if (byPerson !== undefined) return byPerson;
+  const prepared = await bindGitHubOrigin(ctx, deps, PR_REQUEST_ERRORS, request, prOwnerAndRepoOf);
   if (!prepared.ok) return prepared.result;
-  const { workspace } = prepared;
+  const { workspace, origin } = prepared;
   const { projectId, command, approval } = prepared.value;
-  const target = prAuthorityTarget(command);
+  const target = prAuthorityTarget(command, origin);
   const authority = prAuthorityGate(ctx, deps, projectId, workspace, target, seams.activityLog);
   if (!authority.allowed) return authority.result;
   const verifiedApproval = resolveGitDeliveryApprovalRequirement(approval, {
     store: seams.approvalStore,
-    binding: prApprovalBinding(projectId, command, authority),
+    binding: prApprovalBinding(projectId, command, authority, origin),
     nowMs: (seams.now ?? Date.now)(),
   });
   if (verifiedApproval === undefined) return PR_REQUEST_ERRORS.badRequest;
@@ -512,12 +614,6 @@ export const createHandlePrExecute = (
 
 // ─── Approve handler (mints the server-issued approval claim execute consumes) ────────────────────
 
-export interface GitDeliveryPrApproveResponseBody {
-  readonly schemaVersion: "1";
-  readonly approval: GitDeliveryApprovalClaim;
-  readonly expiresAt: string;
-}
-
 export const createHandlePrApprove = (
   options: GitDeliveryPrRouteOptions = {},
 ): ((ctx: RouteContext, deps: UiHandlerDeps) => Promise<RouteResult>) => {
@@ -528,38 +624,33 @@ export const createHandlePrApprove = (
     // GitPullRequestCommand this mints against is byte-for-byte the same typed value execute will
     // rebuild from the same request body — the binding-hash consume() already enforces then matches
     // by construction.
-    const prepared = await prepareGitDeliveryRequest(
+    const request = await prepareGitDeliveryRequest(ctx, deps, PR_REQUEST_ERRORS, validate);
+    if (!request.ok) return request.result;
+    const byPerson = personPullRequestOf(
+      { ctx, deps, seams, workspace: request.workspace, correlationId },
+      request.value,
+      (confirmed) => approvePersonSend(personPullRequest, confirmed),
+    );
+    if (byPerson !== undefined) return byPerson;
+    const prepared = await bindGitHubOrigin(
       ctx,
       deps,
       PR_REQUEST_ERRORS,
-      validate,
+      request,
       prOwnerAndRepoOf,
     );
     if (!prepared.ok) return prepared.result;
-    const { workspace } = prepared;
+    const { workspace, origin } = prepared;
     const { projectId, command } = prepared.value;
-    const target = prAuthorityTarget(command);
+    const target = prAuthorityTarget(command, origin);
     const authority = prAuthorityGate(ctx, deps, projectId, workspace, target, seams.activityLog);
     if (!authority.allowed) return authority.result;
-    const store = seams.approvalStore ?? DEFAULT_GIT_DELIVERY_APPROVAL_STORE;
-    const issued = store.issue({
-      binding: prApprovalBinding(projectId, command, authority),
-      approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
-      nowMs: (seams.now ?? Date.now)(),
+    return approvedDeliveryResult(deps, seams, correlationId, {
+      op: "git.delivery.pr.approval.minted",
+      operation: "pr",
+      binding: prApprovalBinding(projectId, command, authority, origin),
+      origin: authority.runId,
     });
-    logGitDeliveryApprovalEvent(
-      seams.activityLog ?? processServerLogSink(),
-      "git.delivery.pr.approval.minted",
-      "pr",
-      correlationId,
-      authority.runId,
-    );
-    const body: GitDeliveryPrApproveResponseBody = {
-      schemaVersion: "1",
-      approval: issued.approval,
-      expiresAt: new Date(issued.expiresAtMs).toISOString(),
-    };
-    return { status: 200, body: deps.redactor(body) };
   };
 };
 

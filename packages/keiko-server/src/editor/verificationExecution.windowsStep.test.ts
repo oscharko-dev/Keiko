@@ -6,12 +6,14 @@ import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { VerificationPlan } from "@oscharko-dev/keiko-contracts";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { planDirectTargetedTests } from "@oscharko-dev/keiko-verification";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 
 const notExercised = vi.hoisted(() => (): never => {
   throw new Error("no step runs in this test");
 });
 
+const resolvedSinks = vi.hoisted(() => [] as unknown[]);
 const resolution = vi.hoisted(() => ({ calls: [] as (string | undefined)[] }));
 
 // The private step copy is stubbed: no step in this file runs, so what is proven is that the run
@@ -35,14 +37,22 @@ vi.mock("./windowsStepWorkspace.js", () => ({
 }));
 
 vi.mock("./windowsStepSupervisor.js", () => ({
-  attestWindowsStepSupervisor: (input: { correlationId?: string | undefined }): unknown => {
+  attestWindowsStepSupervisor: (input: {
+    activityLog: unknown;
+    correlationId?: string | undefined;
+  }): unknown => {
+    resolvedSinks.push(input.activityLog);
     resolution.calls.push(input.correlationId);
     return Promise.resolve({
       supervisor: { acquire: (): never => notExercised() },
       attestation: { supervisorMs: 7, stepNodeMs: 3 },
     });
   },
-  resolveWindowsStepSupervisorSync: (input: { correlationId?: string | undefined }): unknown => {
+  resolveWindowsStepSupervisorSync: (input: {
+    activityLog: unknown;
+    correlationId?: string | undefined;
+  }): unknown => {
+    resolvedSinks.push(input.activityLog);
     resolution.calls.push(input.correlationId);
     return { acquire: (): never => notExercised() };
   },
@@ -51,6 +61,8 @@ vi.mock("./windowsStepSupervisor.js", () => ({
 import { verificationCompletionLogFields } from "./verificationExecutionLog.js";
 import {
   executeVerificationEnforced,
+  probeNetworkIsolation,
+  probeNetworkIsolationServed,
   timedNetworkIsolationProbe,
   withGovernedWindowsStep,
   workflowVerificationStepScope,
@@ -64,6 +76,7 @@ let root: string;
 beforeEach(() => {
   root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-step-resolution-")));
   resolution.calls = [];
+  resolvedSinks.length = 0;
   cleanup.gate = Promise.resolve();
   cleanup.events = [];
   vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
@@ -129,6 +142,7 @@ describe("a caller cancelled while another check holds the workspace", () => {
   it("settles a check as cancelled without waiting for the holder or asking the host", async () => {
     const held = await heldWorkspace();
     resolution.calls = [];
+    resolvedSinks.length = 0;
     const controller = new AbortController();
     const lines: ServerLogEvent[] = [];
     const step = buildStep();
@@ -522,11 +536,58 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     });
   });
 
+  it("routes supervisor diagnostics to the injected sink for every probe", async () => {
+    const sink = { write: vi.fn() };
+    probeNetworkIsolation(root, undefined, "sync", sink);
+    await probeNetworkIsolationServed(
+      root,
+      undefined,
+      "served",
+      undefined,
+      undefined,
+      undefined,
+      sink,
+    );
+    await timedNetworkIsolationProbe(root, undefined, "timed", undefined, sink);
+    await workflowVerificationStepScope(
+      "stage",
+      undefined,
+      sink,
+    )(workspace(), () => Promise.resolve());
+    expect(resolution.calls).toEqual(["sync", "served", "timed", "stage"]);
+    expect(resolvedSinks.map((target) => target === sink)).toEqual([true, true, true, true]);
+  });
+
+  it("records the workflow sweep under the stage correlation", async () => {
+    const events: ServerLogEvent[] = [];
+    const scope = workflowVerificationStepScope("wf-sweep", undefined, {
+      write: (event): void => void events.push(event),
+    });
+    await scope(workspace(), (deps) => {
+      if (deps === undefined) throw new Error("Missing workflow verification scope.");
+      deps.onDescendantsSwept(
+        { outcome: "clean", roundCount: 0, checkCount: 1, identityProofCount: 0, memberCount: 0 },
+        5,
+      );
+      return Promise.resolve();
+    });
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        op: "coding-runtime.descendants.swept",
+        correlationId: "wf-sweep",
+      }),
+    );
+    expect(
+      events.find((event) => event.op === "coding-runtime.descendants.swept")?.extra,
+    ).toMatchObject({ outcome: "clean" });
+  });
+
   it("hands a workflow verify stage the supervisor, the backends and the step copy", async () => {
     const scope = workflowVerificationStepScope("wf-1");
     const seen = await scope(workspace(), (deps) =>
       Promise.resolve({
         supervised: deps?.windowsStepSupervisor !== undefined,
+        copyFs: deps?.stepFs === nodeWorkspaceFs,
         stepWorkspace: typeof deps?.stepWorkspace === "function",
         prepared: typeof deps?.prepareStepWorkspace === "function",
         appContainer: deps?.sandboxAvailability?.windowsAppContainer,
@@ -534,6 +595,7 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     );
     expect(seen).toEqual({
       supervised: true,
+      copyFs: true,
       stepWorkspace: true,
       prepared: true,
       appContainer: true,

@@ -462,6 +462,34 @@ describe("incremental partition — updated-watermark narrowing", () => {
     expect(outcome.refs).toHaveLength(1);
   });
 
+  it.each([false, true])(
+    "keeps fetched and carried Jira keys disjoint across duplicate search pages (recent first: %s)",
+    async (recentFirst) => {
+      const old = fixtureIssue(1, { updated: BEFORE_OVERLAP });
+      const recent = fixtureIssue(1, { updated: AFTER_WATERMARK });
+      const carried = fixtureIssue(2, { updated: BEFORE_OVERLAP });
+      const duplicates = recentFirst ? [recent, old] : [old, recent];
+      const snapshots: JiraSyncEnumerationSnapshot[] = [];
+      const harness = sourceFor(
+        [project("PLAT", [...duplicates, carried, carried])],
+        {
+          incremental: {
+            providerWatermark: WATERMARK,
+            knownItemKeys: ["jira:cred-test:10001", "jira:cred-test:10002"],
+          },
+          onEnumerated: (snapshot) => void snapshots.push(snapshot),
+        },
+        { searchPageSize: 1 },
+      );
+      const outcome = await harness.source.enumerate(harness.context);
+      if (!outcome.ok) throw new Error("expected ok enumeration");
+      expect(outcome).toMatchObject({ complete: true, refs: [{ issueId: "10001" }] });
+      expect(snapshots).toStrictEqual([
+        { carriedItemKeys: ["jira:cred-test:10002"], providerWatermark: AFTER_WATERMARK },
+      ]);
+    },
+  );
+
   it("orders provider timestamps by UTC instant with unparseable candidates ignored", () => {
     expect(laterJiraProviderTimestamp(undefined, WATERMARK)).toBe(WATERMARK);
     expect(laterJiraProviderTimestamp(WATERMARK, AFTER_WATERMARK)).toBe(AFTER_WATERMARK);

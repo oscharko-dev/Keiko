@@ -1,4 +1,5 @@
 import type { ClientModuleLoadFailure } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
+import type { BufferedStatusPublisher } from "./chat-buffered-model-status";
 import { newClientCorrelationId } from "./bff-correlation";
 import { clientErrorEvidence } from "./client-error-evidence";
 import { reportClientDiagnostic } from "./client-diagnostics";
@@ -75,7 +76,7 @@ export async function loadChatModule<T>(
 /** The retry indicator is advisory. It never delays sending or enables a grant. */
 export function watchBufferedModelStatusLazily(
   signal: AbortSignal,
-  publish: (retrying: boolean) => void,
+  publish: BufferedStatusPublisher,
   correlationId?: string,
 ): () => void {
   let stopped = false;
@@ -129,7 +130,7 @@ export async function watchBufferedRequest<T>(
   signal: AbortSignal,
   loading: Promise<T>,
   start: (observer: T) => () => void,
-  publish: (retrying: boolean) => void,
+  publish: BufferedStatusPublisher,
   correlationId?: string,
 ): Promise<(() => void) | undefined> {
   let stop: (() => void) | undefined;

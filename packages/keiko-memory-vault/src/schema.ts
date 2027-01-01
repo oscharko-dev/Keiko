@@ -17,6 +17,7 @@
 // payload is JSON-encoded into `payload_json` because storing it as a normalised table would
 // require a schema change every time a payload kind landed (#205 ships only two kinds today).
 
+import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import type { DatabaseSync } from "node:sqlite";
 
 import {
@@ -401,7 +402,12 @@ export function runMigrations(
   sink?: MemoryVaultLogSink,
 ): void {
   try {
-    migrateMemoryDatabase(db, cipher, sink);
+    const upgrade = (): void => {
+      migrateMemoryDatabase(db, cipher, sink);
+    };
+    const start = currentUserVersion(db);
+    if (start > 0 && start < MEMORY_VAULT_SCHEMA_VERSION) duringDataUpgrade(upgrade);
+    else upgrade();
   } catch (error) {
     throw memoryVaultOpenError(error, "migration", sink);
   }

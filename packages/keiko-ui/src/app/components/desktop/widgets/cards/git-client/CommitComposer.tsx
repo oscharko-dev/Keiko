@@ -21,7 +21,7 @@ import {
   useRef,
   useState,
 } from "react";
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type {
   GitCommitMessageViolationCode,
   GitOperationInProgress,
@@ -38,21 +38,8 @@ import { Icons } from "../../../Icons";
 import { repositoryOfCommitDraftRevision } from "./commitDraftRevision";
 import type { GitMutationOutcome } from "./git-client-seam";
 import { CodeList, GitRetryButton, MutationOutcome, StatusPill } from "./git-client-ui";
-import {
-  COMMIT_HEADER_STYLE,
-  COMMIT_PANEL_STYLE,
-  COMMIT_WORKSPACE_DESCRIPTION_FIELD_STYLE,
-  COMMIT_WORKSPACE_PANEL_STYLE,
-  DESCRIPTION_FIELD_STYLE,
-  disabledStyle,
-  FLOW_ROW_STYLE,
-  MONO_INLINE_STYLE,
-  PREVIEW_STYLE,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-  summaryFieldStyle,
-  WRAPPING_PRIMARY_BTN,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const PullRequestIcon = Icons.pullRequest;
@@ -68,25 +55,8 @@ const CopyIcon = Icons.copy;
 
 type CommitComposerLayout = "sidebar" | "workspace";
 
-const DRAFT_REVIEW_STYLE = {
-  display: "flex",
-  alignItems: "center",
-  justifyContent: "space-between",
-  gap: 10,
-  flexWrap: "wrap",
-  padding: "10px 11px",
-  borderRadius: 9,
-  background: "color-mix(in oklch, var(--accent) 9%, var(--inset))",
-  boxShadow: "inset 0 0 0 1px color-mix(in oklch, var(--accent) 34%, var(--line))",
-} as const;
-
-const DRAFT_SUGGESTION_STYLE = {
-  ...DRAFT_REVIEW_STYLE,
-  alignItems: "stretch",
-  flexDirection: "column",
-} as const;
-
 interface CommitComposerProps {
+  readonly draftNotice?: ReactNode;
   /** Non-empty when a repository is selected; the composer is inert otherwise. */
   readonly projectId: string | null;
   readonly branchName?: string | undefined;
@@ -104,6 +74,8 @@ interface CommitComposerProps {
   readonly previewRevision: number;
   readonly layout?: CommitComposerLayout | undefined;
   readonly onPreview: (messageDraft: string) => void;
+  /** The person asked for a failed preview again. */
+  readonly onRetryPreview: (messageDraft: string) => void;
   readonly draftController: CommitDraftController;
   readonly onCommit: (message: string) => void;
   readonly onCreateBranch?: ((trigger: HTMLButtonElement) => void) | undefined;
@@ -111,6 +83,8 @@ interface CommitComposerProps {
   readonly operationInProgress?: GitOperationInProgress | undefined;
   readonly onCreatePullRequest?: (() => void) | undefined;
   readonly onMerge?: (() => void) | undefined;
+  /** The repository was read and has no remote, so no pull request or merge can start. */
+  readonly remoteMissing?: boolean | undefined;
 }
 
 /** Compose the git commit message from the subject line and the optional body. */
@@ -170,6 +144,8 @@ function commitHint(
   return t("commitComposer.hint.commitsStaged");
 }
 
+const RemoteMissingContext = createContext(false);
+
 interface CommitFlowActionsProps {
   readonly hasRepository: boolean;
   readonly onCreatePullRequest: (() => void) | undefined;
@@ -177,49 +153,35 @@ interface CommitFlowActionsProps {
   readonly t: OptionalWidgetTranslate;
 }
 
-const FLOW_ACTION_STYLE: CSSProperties = {
-  ...SECONDARY_BTN,
-  flex: "1 1 auto",
-  minWidth: 0,
-  maxWidth: "100%",
-  whiteSpace: "normal",
-  overflowWrap: "anywhere",
-};
-
 function CommitFlowActions({
   hasRepository,
   onCreatePullRequest,
   onMerge,
   t,
 }: CommitFlowActionsProps): ReactNode {
+  const remoteMissing = useContext(RemoteMissingContext);
+  const reasonId = useId();
   if (onCreatePullRequest === undefined && onMerge === undefined) return null;
+  const disabled = !hasRepository || remoteMissing;
+  const describedBy = remoteMissing ? reasonId : undefined;
   return (
-    <div style={FLOW_ROW_STYLE}>
+    <div className={styles.cmpFlow}>
       {onCreatePullRequest !== undefined ? (
-        <button
-          type="button"
-          style={{ ...FLOW_ACTION_STYLE, ...disabledStyle(!hasRepository) }}
-          disabled={!hasRepository}
-          onClick={onCreatePullRequest}
-        >
-          <span style={{ color: "var(--fg-dim)" }}>
-            <PullRequestIcon size={16} />
-          </span>
+        <Button disabled={disabled} aria-describedby={describedBy} onClick={onCreatePullRequest}>
+          <PullRequestIcon size={16} />
           {t("commitComposer.action.createPullRequest")}
-        </button>
+        </Button>
       ) : null}
       {onMerge !== undefined ? (
-        <button
-          type="button"
-          style={{ ...FLOW_ACTION_STYLE, ...disabledStyle(!hasRepository) }}
-          disabled={!hasRepository}
-          onClick={onMerge}
-        >
-          <span style={{ color: "var(--fg-dim)" }}>
-            <MergeIcon size={16} />
-          </span>
+        <Button disabled={disabled} aria-describedby={describedBy} onClick={onMerge}>
+          <MergeIcon size={16} />
           {t("commitComposer.action.merge")}
-        </button>
+        </Button>
+      ) : null}
+      {remoteMissing ? (
+        <p id={reasonId} className={styles.cmpFlowReason}>
+          {`${t("gitClientWindow.send.no-remote.title")}. ${t("gitClientWindow.send.no-remote.body")}`}
+        </p>
       ) : null}
     </div>
   );
@@ -240,24 +202,15 @@ function CommitDraftText({
 }): ReactNode {
   const { summary, body } = splitCommitMessageDraft(message);
   return (
-    <div style={{ display: "grid", gap: 8, minWidth: 0 }}>
-      <div style={{ display: "grid", gap: 3 }}>
-        <span style={{ ...SUBTLE_TEXT_STYLE, fontSize: 11 }}>
-          {t("commitComposer.draft.subject")}
-        </span>
-        <strong data-testid="git-commit-draft-subject" style={{ overflowWrap: "anywhere" }}>
-          {summary}
-        </strong>
+    <div className={styles.cmpDraft}>
+      <div>
+        <span className={styles.cmpFieldLabel}>{t("commitComposer.draft.subject")}</span>
+        <strong data-testid="git-commit-draft-subject">{summary}</strong>
       </div>
       {body === "" ? null : (
-        <div style={{ display: "grid", gap: 3 }}>
-          <span style={{ ...SUBTLE_TEXT_STYLE, fontSize: 11 }}>
-            {t("commitComposer.draft.body")}
-          </span>
-          <p
-            data-testid="git-commit-draft-body"
-            style={{ margin: 0, whiteSpace: "pre-wrap", overflowWrap: "anywhere", lineHeight: 1.5 }}
-          >
+        <div>
+          <span className={styles.cmpFieldLabel}>{t("commitComposer.draft.body")}</span>
+          <p data-testid="git-commit-draft-body" className={styles.cmpDraftBody}>
             {body}
           </p>
         </div>
@@ -271,9 +224,11 @@ function CommitDraftSuggestion({ preview, onUse, t }: CommitDraftSuggestionProps
   const summaryText = commitPreviewSummaryText(preview.summary, t);
   if (suggestedMessage === undefined) {
     return (
-      <div data-testid="git-commit-draft" style={DRAFT_SUGGESTION_STYLE}>
-        <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>{summaryText}</p>
-        <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12 }}>
+      <div data-testid="git-commit-draft" className={styles.cmpCard} data-tone="accent">
+        <p className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpTextStrong}`}>
+          {summaryText}
+        </p>
+        <p className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
           {t("commitComposer.draft.unavailable")}
         </p>
       </div>
@@ -283,20 +238,21 @@ function CommitDraftSuggestion({ preview, onUse, t }: CommitDraftSuggestionProps
     <fieldset
       data-testid="git-commit-draft"
       aria-label={t("commitComposer.draft.title")}
-      style={{ ...DRAFT_SUGGESTION_STYLE, border: 0, margin: 0, minInlineSize: 0 }}
+      className={styles.cmpCard}
+      data-tone="accent"
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <div className={styles.cmpRow}>
         <StatusPill tone="info">
           <SparkIcon size={11} /> {t("commitComposer.draft.title")}
         </StatusPill>
-        <span style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12 }}>{summaryText}</span>
+        <span className={`${styles.cmpText} ${styles.cmpTextSmall}`}>{summaryText}</span>
       </div>
       <CommitDraftText message={suggestedMessage} t={t} />
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <div className={styles.cmpRow}>
         <CopyCommitDraftAction message={suggestedMessage} t={t} />
-        <button type="button" style={SECONDARY_BTN} onClick={() => onUse(suggestedMessage)}>
+        <Button onClick={() => onUse(suggestedMessage)}>
           <SparkIcon size={15} /> {t("commitComposer.action.useDraft")}
-        </button>
+        </Button>
       </div>
     </fieldset>
   );
@@ -368,20 +324,18 @@ function CopyCommitDraftAction({
     );
   };
   return (
-    <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
-      <button
-        type="button"
-        style={SECONDARY_BTN}
+    <div className={styles.cmpRow}>
+      <Button
         onClick={copyDraft}
         aria-label={t("commitComposer.action.copyDraft")}
         title={t("commitComposer.action.copyDraft")}
       >
         <CopyIcon size={15} /> {t("commitComposer.action.copyDraft")}
-      </button>
+      </Button>
       {status === null ? null : (
         <output
           role={status === "failed" ? "alert" : undefined}
-          style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg-muted)" }}
+          className={`${styles.cmpText} ${styles.cmpTextSmall}`}
         >
           {copyStatusText(status, t)}
         </output>
@@ -396,21 +350,14 @@ function CommitDraftReview({ summary, body, t }: CommitDraftReviewProps): ReactN
   if (subject === "") return null;
   const message = composeCommitMessage(subject, detail);
   return (
-    <div data-testid="git-commit-message-preview" style={DRAFT_REVIEW_STYLE}>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 8,
-          flexWrap: "wrap",
-          minWidth: 0,
-          flex: 1,
-        }}
-      >
-        <StatusPill tone="info">
-          <SparkIcon size={11} /> {t("commitComposer.draft.title")}
-        </StatusPill>
-      </div>
+    <div
+      data-testid="git-commit-message-preview"
+      className={`${styles.cmpCard} ${styles.cmpCardRow}`}
+      data-tone="accent"
+    >
+      <StatusPill tone="info">
+        <SparkIcon size={11} /> {t("commitComposer.draft.title")}
+      </StatusPill>
       <CopyCommitDraftAction message={message} t={t} />
     </div>
   );
@@ -444,57 +391,45 @@ function PrimaryCommitAction({
   const operation = useContext(OperationInProgressContext);
   if (protectedBranchBlocked && operation === undefined) {
     return (
-      <button
-        type="button"
-        style={{
-          ...WRAPPING_PRIMARY_BTN,
-          width: "100%",
-          ...disabledStyle(!canOpenBranchDialog),
-        }}
+      <Button
+        variant="primary"
+        className={styles.cmpWide}
         disabled={!canOpenBranchDialog}
         aria-describedby={hintId}
         onClick={(event) => onCreateBranch?.(event.currentTarget)}
       >
         <BranchIcon size={16} /> {t("commitComposer.action.createBranchFirst")}
-      </button>
+      </Button>
     );
   }
   return (
-    <button
-      type="button"
-      style={{
-        ...WRAPPING_PRIMARY_BTN,
-        width: "100%",
-        ...disabledStyle(commitDisabled || operation !== undefined),
-      }}
+    <Button
+      variant="primary"
+      className={styles.cmpWide}
       disabled={commitDisabled || operation !== undefined}
       aria-describedby={hintId}
       onClick={() => onCommit(message)}
     >
       <CommitIcon size={16} /> {commitLabel}
-    </button>
+    </Button>
   );
 }
 
 function DescriptionField({
   body,
   disabled,
-  layout,
   onBodyChange,
   t,
 }: {
   readonly body: string;
   readonly disabled: boolean;
-  readonly layout: CommitComposerLayout;
   readonly onBodyChange: (value: string) => void;
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
   return (
     <textarea
       aria-label={t("commitComposer.field.description")}
-      style={
-        layout === "workspace" ? COMMIT_WORKSPACE_DESCRIPTION_FIELD_STYLE : DESCRIPTION_FIELD_STYLE
-      }
+      className={`${styles.cmpField} ${styles.cmpDescription}`}
       value={body}
       disabled={disabled}
       onChange={(e) => onBodyChange(e.target.value)}
@@ -545,10 +480,9 @@ function GenerateCommitDraftAction({
   const disabled =
     !state.hasRepository || !state.hasStaged || state.stagingBusy || draftGeneration.busy;
   return (
-    <div style={{ display: "grid", gap: 6 }}>
-      <button
-        type="button"
-        style={{ ...SECONDARY_BTN, width: "100%", ...disabledStyle(disabled) }}
+    <div className={styles.cmpDraft}>
+      <Button
+        className={styles.cmpWide}
         disabled={disabled}
         aria-busy={draftGeneration.busy}
         onClick={draftGeneration.generate}
@@ -557,18 +491,18 @@ function GenerateCommitDraftAction({
         {draftGeneration.busy
           ? t("commitComposer.action.generatingDraft")
           : t("commitComposer.action.generateDraft")}
-      </button>
-      <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 11.5, color: "var(--fg-faint)" }}>
+      </Button>
+      <p className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
         {t("commitComposer.draft.generateHint")}
       </p>
-      <output
-        className={draftGeneration.notice === null ? "rv-sr-only" : undefined}
-        style={SUBTLE_TEXT_STYLE}
-      >
+      <output className={draftGeneration.notice === null ? "rv-sr-only" : styles.cmpText}>
         {draftGeneration.notice ?? draftGeneration.announcement}
       </output>
       {draftGeneration.error === null ? null : (
-        <p role="alert" style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--danger)" }}>
+        <p
+          role="alert"
+          className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpTextDanger}`}
+        >
           {draftGeneration.error}
         </p>
       )}
@@ -618,16 +552,18 @@ function PolicyBlockNotice({
   if (preview.policyBlockReason === "protected-branch") {
     const copy = branchBlockCopy(branchName, t, operation);
     return (
-      <div style={{ display: "flex", flexDirection: "column", gap: 6 }}>
+      <div className={styles.cmpStack}>
         <StatusPill tone="warning">
           <BranchIcon size={11} /> {copy.title}
         </StatusPill>
-        <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>{copy.detail}</p>
+        <p className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpTextStrong}`}>
+          {copy.detail}
+        </p>
       </div>
     );
   }
   return (
-    <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>
+    <p className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpTextStrong}`}>
       {t("commitComposer.preview.policyBlocked")}
     </p>
   );
@@ -648,22 +584,9 @@ function CommitGateNotice({
   if (!isProtectedBranchBlock(preview)) return null;
   const copy = branchBlockCopy(branchName, t, operation);
   return (
-    <div
-      id={id}
-      style={{
-        display: "flex",
-        alignItems: "flex-start",
-        gap: 8,
-        padding: "9px 10px",
-        borderRadius: 9,
-        background: "color-mix(in oklch, var(--warn) 11%, var(--inset))",
-        boxShadow: "inset 0 0 0 1px color-mix(in oklch, var(--warn) 36%, var(--line))",
-      }}
-    >
-      <span style={{ color: "var(--warn)", flex: "none", paddingTop: 1 }}>
-        <BranchIcon size={14} />
-      </span>
-      <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)", margin: 0 }}>
+    <div id={id} className={styles.cmpCard} data-tone="warning">
+      <BranchIcon size={14} />
+      <p className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpTextStrong}`}>
         <strong>{copy.title}.</strong> {copy.detail}
       </p>
     </div>
@@ -853,27 +776,16 @@ function PreviewErrorBlock({
 }): ReactNode {
   if (previewError === null) return null;
   return (
-    <div
-      role="alert"
-      style={{
-        ...PREVIEW_STYLE,
-        boxShadow: "inset 0 0 0 1px color-mix(in oklch, var(--danger) 48%, var(--line))",
-      }}
-    >
+    <div role="alert" className={styles.cmpCard} data-tone="danger">
       <StatusPill tone="danger">
         <InfoIcon size={11} /> {t("commitComposer.preview.unavailable")}
       </StatusPill>
-      <p style={SUBTLE_TEXT_STYLE}>{previewError}</p>
+      <p className={styles.cmpText}>{previewError}</p>
       {/* #3647: a transient preview failure otherwise never schedules another preview request —
           the debounce effect below only reruns on a message/revision change, none of which a
           plain retry click produces — so Commit could stay disabled indefinitely with no
           recovery action. */}
-      <GitRetryButton
-        label={t("commitComposer.preview.retry")}
-        busy={busy}
-        style={{ alignSelf: "flex-start" }}
-        onRetry={onRetry}
-      />
+      <GitRetryButton label={t("commitComposer.preview.retry")} busy={busy} onRetry={onRetry} />
     </div>
   );
 }
@@ -953,8 +865,8 @@ function SuggestedPrefixLine({
 }): ReactNode {
   if (prefix === undefined) return null;
   return (
-    <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>
-      {t("commitComposer.preview.suggestedPrefix")} <code style={MONO_INLINE_STYLE}>{prefix}</code>
+    <p className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpTextStrong}`}>
+      {t("commitComposer.preview.suggestedPrefix")} <code className={styles.cmpCode}>{prefix}</code>
     </p>
   );
 }
@@ -978,7 +890,7 @@ function CommitMessageFields(props: CommitMessageFieldsProps): ReactNode {
       <input
         type="text"
         aria-label={t("commitComposer.field.summary")}
-        style={summaryFieldStyle(false)}
+        className={styles.cmpField}
         value={summary}
         disabled={!state.hasRepository}
         aria-invalid={state.messageBlocked ? "true" : undefined}
@@ -998,7 +910,7 @@ function CommitMessageFields(props: CommitMessageFieldsProps): ReactNode {
           id={hintId}
           role="status"
           aria-live="polite"
-          style={{ ...SUBTLE_TEXT_STYLE, fontSize: 11.5, color: "var(--fg-faint)" }}
+          className={`${styles.cmpText} ${styles.cmpTextSmall}`}
         >
           {state.hint}
         </p>
@@ -1011,7 +923,6 @@ interface CommitEditorActionsProps {
   readonly state: CommitComposerState;
   readonly body: string;
   readonly draftGeneration: DraftGenerationController;
-  readonly layout: CommitComposerLayout;
   readonly hintId: string;
   readonly summary: string;
   readonly onBodyChange: (value: string) => void;
@@ -1023,7 +934,7 @@ interface CommitEditorActionsProps {
 }
 
 function CommitEditorActions(props: CommitEditorActionsProps): ReactNode {
-  const { state, body, layout, hintId, summary, t } = props;
+  const { state, body, hintId, summary, t } = props;
   return (
     <>
       <CommitActionLayout
@@ -1048,7 +959,6 @@ function CommitEditorActions(props: CommitEditorActionsProps): ReactNode {
           <DescriptionField
             body={body}
             disabled={!state.hasRepository}
-            layout={layout}
             onBodyChange={props.onBodyChange}
             t={t}
           />
@@ -1128,6 +1038,7 @@ interface AppliedCommitDraft {
 // draft response must not overwrite fields the user edited or describe a changed staged set while
 // the generation was in flight.
 interface DraftGenerationToken {
+  readonly messageVersion: number;
   readonly summary: string;
   readonly body: string;
   readonly revision: string;
@@ -1192,6 +1103,7 @@ interface ClearStaleCommitDraftInput {
   readonly body: string;
   readonly setSummary: (value: string) => void;
   readonly setBody: (value: string) => void;
+  readonly discard?: ((draft: CommitDraftParts | undefined) => void) | undefined;
 }
 
 function useClearStaleCommitDraft({
@@ -1201,6 +1113,7 @@ function useClearStaleCommitDraft({
   body,
   setSummary,
   setBody,
+  discard,
 }: ClearStaleCommitDraftInput): void {
   useEffect(() => {
     appliedDraftRef.current = clearStaleAppliedDraft(
@@ -1208,11 +1121,14 @@ function useClearStaleCommitDraft({
       revision,
       composeCommitMessage(summary, body),
       () => {
-        setSummary("");
-        setBody("");
+        if (discard !== undefined) discard(undefined);
+        else {
+          setSummary("");
+          setBody("");
+        }
       },
     );
-  }, [appliedDraftRef, body, revision, setBody, setSummary, summary]);
+  }, [appliedDraftRef, body, discard, revision, setBody, setSummary, summary]);
 }
 
 function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFields {
@@ -1223,9 +1139,11 @@ function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFie
   const [body, setBody] = useControlledComposerField(props.bodyValue, props.onBodyChange);
   const appliedDraftRef = useRef<AppliedCommitDraft | null>(null);
   const draftRevision = props.revision;
+  const applySuggestion = props.onApplySuggestion;
   useClearStaleCommitDraft({
     appliedDraftRef,
     revision: draftRevision,
+    discard: applySuggestion,
     summary,
     body,
     setSummary,
@@ -1234,8 +1152,11 @@ function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFie
   const applyDraft = useCallback(
     (message: string): void => {
       const draft = splitCommitMessageDraft(message);
-      setSummary(draft.summary);
-      setBody(draft.body);
+      if (applySuggestion !== undefined) applySuggestion(draft);
+      else {
+        setSummary(draft.summary);
+        setBody(draft.body);
+      }
       // Store the normalized composed message so `clearStaleAppliedDraft` compares canonical
       // forms — a raw `message` with CRLF or trailing whitespace never equals the composer's
       // own `composeCommitMessage(summary, body)`, so a stale draft would linger past a
@@ -1245,7 +1166,7 @@ function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFie
         revision: draftRevision,
       };
     },
-    [draftRevision, setBody, setSummary],
+    [applySuggestion, draftRevision, setBody, setSummary],
   );
   const updateSummary = useCallback(
     (value: string): void => {
@@ -1265,7 +1186,12 @@ function useCommitDraftFields(props: CommitDraftControllerInput): CommitDraftFie
 }
 
 function tokenMatches(a: DraftGenerationToken, b: DraftGenerationToken): boolean {
-  return a.summary === b.summary && a.body === b.body && a.revision === b.revision;
+  return (
+    a.messageVersion === b.messageVersion &&
+    a.summary === b.summary &&
+    a.body === b.body &&
+    a.revision === b.revision
+  );
 }
 
 const STAGED_DRAFT_DISCARDED_MESSAGE =
@@ -1418,21 +1344,26 @@ function useCommitPreviewRefresh(props: CommitComposerProps, state: CommitCompos
 function useDraftGenerationTokenReader(
   fields: CommitDraftFields,
   revision: string,
+  messageVersion = 0,
 ): () => DraftGenerationToken {
   const tokenRef = useRef<DraftGenerationToken>({
     summary: fields.summary,
     body: fields.body,
+    messageVersion,
     revision,
   });
   tokenRef.current = {
     summary: fields.summary,
     body: fields.body,
+    messageVersion,
     revision,
   };
   return useCallback((): DraftGenerationToken => tokenRef.current, []);
 }
 
 interface CommitDraftControllerInput {
+  readonly messageVersion?: number | undefined;
+  readonly onApplySuggestion?: ((draft: CommitDraftParts | undefined) => void) | undefined;
   readonly revision: string;
   readonly summaryValue?: string | undefined;
   readonly bodyValue?: string | undefined;
@@ -1452,7 +1383,7 @@ export function useCommitDraftController(
 ): CommitDraftController {
   const fields = useCommitDraftFields(props);
   const revision = props.revision;
-  const readToken = useDraftGenerationTokenReader(fields, revision);
+  const readToken = useDraftGenerationTokenReader(fields, revision, props.messageVersion);
   const draftGeneration = useCommitDraftGeneration(
     props.onGenerateDraft,
     fields.applyDraft,
@@ -1528,7 +1459,6 @@ function CommitComposerContents({
         state={controller.state}
         body={controller.body}
         draftGeneration={controller.draftGeneration}
-        layout={props.layout ?? "sidebar"}
         hintId={controller.hintId}
         summary={controller.summary}
         onBodyChange={controller.setBody}
@@ -1546,7 +1476,7 @@ function CommitComposerContents({
         branchName={props.branchName}
         outcome={props.outcome}
         error={props.error}
-        onRetryPreview={() => props.onPreview(controller.state.message)}
+        onRetryPreview={() => props.onRetryPreview(controller.state.message)}
         t={t}
       />
     </>
@@ -1557,17 +1487,24 @@ export function CommitComposer(props: CommitComposerProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const controller = useCommitComposerController(props, props.draftController, t);
   return (
-    <OperationInProgressContext.Provider value={props.operationInProgress}>
-      <section
-        style={props.layout === "workspace" ? COMMIT_WORKSPACE_PANEL_STYLE : COMMIT_PANEL_STYLE}
-        aria-label={t("commitComposer.action.commit")}
-      >
-        <header style={COMMIT_HEADER_STYLE}>
-          <h3 style={{ margin: 0, font: "inherit" }}>{t("commitComposer.action.commit")}</h3>
-        </header>
-        <CommitComposerContents props={props} controller={controller} t={t} />
-      </section>
-    </OperationInProgressContext.Provider>
+    <RemoteMissingContext.Provider value={props.remoteMissing === true}>
+      <OperationInProgressContext.Provider value={props.operationInProgress}>
+        <section
+          className={
+            props.layout === "workspace"
+              ? `${styles.cmpComposer} ${styles.cmpComposerWorkspace}`
+              : styles.cmpComposer
+          }
+          aria-label={t("commitComposer.action.commit")}
+        >
+          <header>
+            <h3 className={styles.cmpComposerTitle}>{t("commitComposer.action.commit")}</h3>
+          </header>
+          {props.draftNotice}
+          <CommitComposerContents props={props} controller={controller} t={t} />
+        </section>
+      </OperationInProgressContext.Provider>
+    </RemoteMissingContext.Provider>
   );
 }
 
@@ -1593,13 +1530,13 @@ function CommitPolicyPreview({
       data-testid="git-commit-preview"
       role={blocked ? "alert" : "status"}
       aria-live={blocked ? undefined : "polite"}
-      style={PREVIEW_STYLE}
+      className={styles.cmpCard}
     >
-      <div style={{ display: "flex", alignItems: "center", gap: 8, flexWrap: "wrap" }}>
+      <div className={styles.cmpRow}>
         <StatusPill tone={previewTone(blocked)}>
           <CheckIcon size={11} /> {previewStatusText(blocked, t)}
         </StatusPill>
-        <p style={{ ...SUBTLE_TEXT_STYLE, fontSize: 12, color: "var(--fg)" }}>
+        <p className={`${styles.cmpText} ${styles.cmpTextSmall} ${styles.cmpTextStrong}`}>
           {commitPreviewSummaryText(summary, t)}
         </p>
       </div>

@@ -36,6 +36,7 @@ import {
   defineActivityLogOperation,
   type ActivityLogErrorKind,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
+import { memoryWordsText } from "@oscharko-dev/keiko-contracts/memory";
 import type {
   MemoryEdgeId,
   MemoryId,
@@ -565,16 +566,22 @@ export async function embedMemoryText(
   return memoryEffectivelyEnabled(deps) ? embedding : null;
 }
 
-// Best-effort embed-on-capture. Stores the vector only while its captured body is still current.
+// Best-effort embed-on-capture. Stores the vector only while its statement and evidence are still current.
 // A null embedding (no model / failure) is a no-op; a vault rejection (e.g. dimension/contract
 // guard) is swallowed so a malformed vector can never break the capture that already succeeded.
-function mayEmbedMemoryBody(vault: MemoryVaultStore, memoryId: MemoryId, text: string): boolean {
+function currentMemoryDocument(
+  vault: MemoryVaultStore,
+  memoryId: MemoryId,
+  text: string,
+): string | undefined {
   try {
     const record = vault.getMemory(memoryId);
-    return record?.body === text && record.provenance.sensitivity === "public";
+    return record?.body === text && record.provenance.sensitivity === "public"
+      ? memoryWordsText(record)
+      : undefined;
   } catch (error) {
     logEmbeddingStoreRejected("invalidation-failed", error);
-    return false;
+    return undefined;
   }
 }
 
@@ -584,11 +591,12 @@ export async function embedAndStoreMemory(
   memoryId: MemoryId,
   text: string,
 ): Promise<void> {
-  if (!mayEmbedMemoryBody(vault, memoryId, text)) return;
-  const input = await embedMemoryText(deps, text, "document");
+  const document = currentMemoryDocument(vault, memoryId, text);
+  if (document === undefined) return;
+  const input = await embedMemoryText(deps, document, "document");
   if (input === null) return;
   try {
-    replaceCurrentEmbedding(vault, memoryId, text, input);
+    replaceCurrentEmbedding(vault, memoryId, text, document, input);
   } catch (error) {
     // gateEmbeddingInput / storage rejection — capture already succeeded; drop the embedding.
     logEmbeddingStoreRejected("store-rejected", error);
@@ -613,14 +621,15 @@ export async function refreshMemoryEmbeddingAfterBodyEdit(
     // A successful replacement can still recover from a failed initial invalidation.
     logEmbeddingStoreRejected("invalidation-failed", error);
   }
-  if (!mayEmbedMemoryBody(vault, memoryId, text)) return;
-  const input = await embedMemoryText(deps, text, "document");
+  const document = currentMemoryDocument(vault, memoryId, text);
+  if (document === undefined) return;
+  const input = await embedMemoryText(deps, document, "document");
   if (input === null) {
     logUnavailableEditedEmbedding(vault, memoryId, text);
     return;
   }
   try {
-    replaceCurrentEmbedding(vault, memoryId, text, input);
+    replaceCurrentEmbedding(vault, memoryId, text, document, input);
   } catch (error) {
     logEmbeddingStoreRejected("store-rejected", error);
     logEmbeddingInvalidated("store-rejected");
@@ -631,10 +640,11 @@ function replaceCurrentEmbedding(
   vault: MemoryVaultStore,
   memoryId: MemoryId,
   text: string,
+  document: string,
   input: MemoryEmbeddingInput,
 ): void {
   if (
-    !mayEmbedMemoryBody(vault, memoryId, text) ||
+    currentMemoryDocument(vault, memoryId, text) !== document ||
     !vault.replaceEmbeddingForMemoryBody(memoryId, text, input)
   ) {
     logEmbeddingRefreshSkipped();
@@ -1242,7 +1252,12 @@ export async function insertSalienceMemoryWithNoveltyGate(
   options: NoveltyInsertOptions = {},
 ): Promise<NoveltyInsertOutcome> {
   assertCaptureNotCancelled(options.signal);
-  const embedding = await embedMemoryText(deps, record.body, "document", options.signal);
+  const embedding = await embedMemoryText(
+    deps,
+    memoryWordsText(record),
+    "document",
+    options.signal,
+  );
   // A late provider response cannot write after the person's next Chat turn has started.
   assertCaptureNotCancelled(options.signal);
   // The embedding can settle after Memory is switched off. Every Vault write below is synchronous.

@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import {
   memoryWordsText,
   type MemoryEdge,
+  type MemoryId,
   type MemoryRecord,
 } from "@oscharko-dev/keiko-contracts/memory";
 
@@ -359,6 +360,33 @@ describe("the lineage walk over a list read that leaves history out (#4223, audi
 
 // Review of #4205 L5: the common-word rule must never cost a question the topic it asks about.
 describe("the strict floor keeps the topic a question asks about", () => {
+  it("counts candidates, distinct common terms and lexical rejections separately from budget loss", () => {
+    const records = ["orchard cherry", "orchard fig", "orchard pear", "orchard kiwi"].map(
+      (text, index) => record(String(index), text),
+    );
+    const result = retrieveMemoryContext(
+      strict("orchard orchard kiwi fig", { maxIncluded: 1 }),
+      port(records),
+    );
+    expect(result.lexicalEvidence).toEqual({ poolSize: 4, commonQueryWords: 1, floorDrops: 2 });
+    expect(result.included).toHaveLength(1);
+    expect(JSON.stringify(result.lexicalEvidence)).not.toContain("orchard");
+  });
+
+  it.each([
+    ["orchard", "common-only"],
+    ["is it?", "no-topic"],
+    ["orchard cherry", undefined],
+    [undefined, undefined],
+  ])("reports the missing topic signal for %s without sending words", (query, expected) => {
+    const records = ["cherry", "fig", "pear", "kiwi"].map((fruit) =>
+      record(fruit, `orchard ${fruit}`),
+    );
+    const result = retrieveMemoryContext(strict(query), port(records));
+    expect(result.lexicalEvidence?.queryWordGap).toBe(expected);
+    expect(JSON.stringify(result.lexicalEvidence)).not.toContain("orchard");
+  });
+
   it("retrieves both of two memories about the topic in a small store", () => {
     const records = [
       record("pg16", "Wir nutzen Postgres 16."),
@@ -478,6 +506,186 @@ describe("the strict floor over the person's message background", () => {
     const topic = strict("दार्जिलिंग कब", { wordBackground: background(writesPlease) });
     expect(included(topic, [record("tea", "दार्जिलिंग चाय बनाओ")])).toEqual(["tea"]);
   });
+
+  it.each([0, 1, 19])("finds a just learned fact by one topic at %i messages (#4841)", (count) => {
+    const request = strict("Atlas", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(Array<string>(count).fill("Atlas")),
+    });
+    const facts = [record("build", "Atlas uses pnpm."), record("tea", "Tea is cold.")];
+    expect(included(request, facts)).toEqual(["build"]);
+    expect(included({ ...request, lexicalMinSharedWords: 2 }, facts)).toEqual([]);
+    expect(included({ ...request, strictRelevanceProfile: "coding" }, facts)).toEqual([]);
+  });
+
+  it.each([20, MIN_BACKGROUND_DOCUMENTS - 1])(
+    "denies uncorroborated lexical Chat recall with %i messages (#4841)",
+    (count) => {
+      const request = strict("Zeige mir Zahlen in Tabellen.", {
+        strictRelevanceProfile: "chat",
+        wordBackground: background(Array<string>(count).fill("Build")),
+      });
+      expect(included(request, [record("report", "Zahlen in Tabellen")])).toEqual([]);
+    },
+  );
+
+  it("requires independent history counts for a new Chat fact below 50 messages", () => {
+    const facts = [record("report", "Zahlen in Tabellen"), record("tea", "Bring mir Tee")];
+    const request = strict("Zeige mir Zahlen in Tabellen.", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(["Zahlen", "Zahlen", ...Array<string>(18).fill("Build")]),
+    });
+    expect(included(request, facts)).toEqual(["report"]);
+    expect(included({ ...request, strictRelevanceProfile: "coding" }, facts)).toEqual([]);
+    expect(included({ ...request, lexicalMinSharedWords: 3 }, facts)).toEqual([]);
+    expect(included({ ...request, queryText: "Zahlen" }, facts)).toEqual([]);
+    const currentOnly = background(["Zahlen", ...Array<string>(19).fill("Build")]);
+    expect(included({ ...request, wordBackground: currentOnly }, facts)).toEqual([]);
+    const frequent = background(["Zahlen", "Zahlen", "Zahlen", ...Array<string>(17).fill("Build")]);
+    expect(included({ ...request, wordBackground: frequent }, facts)).toEqual([]);
+  });
+
+  it("keeps repeated background words out even in a short Chat", () => {
+    const request = strict("Zeige mir Zahlen", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(writesMir.slice(0, 20)),
+    });
+    expect(included(request, [record("audit", "Zeige mir Akten")])).toEqual([]);
+  });
+
+  it("cannot manufacture corroboration by inflecting a word", () => {
+    const request = strict("Tabelle Tabellen", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(Array<string>(20).fill("Build")),
+    });
+    expect(included(request, records)).toEqual([]);
+  });
+
+  it("rejects incidental overlap without an independent Chat signal (#4841)", () => {
+    const facts = [record("tea", "The tea is in this box.", { type: "semantic-fact" })];
+    const request = strict("Explain the use of this API", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(Array<string>(20).fill("Review")),
+    });
+    expect(included(request, facts)).toEqual([]);
+  });
+
+  it.each([0, 1, 19, 20, 49, 50])(
+    "keeps earlier values private on a single standing match at %i messages (#4841)",
+    (count) => {
+      const current = record("new", "Use pnpm.");
+      const old = record("old", "Use npm.", { status: "superseded" });
+      const port = edgedPort(
+        [old, current],
+        [buildEdge({ from: "old", to: "new", kind: "supersedes" })],
+      );
+      const request = strict("Which package manager should I use?", {
+        strictRelevanceProfile: "chat",
+        wordBackground: background(
+          Array.from({ length: count }, (_, i) => (i < 2 ? "Use" : "Build")),
+        ),
+        standingProfileIds: new Set([current.id]),
+      });
+      const history: MemoryQueryPort = {
+        ...port,
+        getMemory: (id) => [current, old].find((item) => item.id === id),
+      };
+      const result = retrieveMemoryContext(request, history);
+      expect(result.contextBlock.memories.flatMap((entry) => entry.earlierValues ?? [])).toEqual(
+        [],
+      );
+      expect(JSON.stringify(result.contextBlock)).not.toContain("Use npm.");
+      expect(result.included).toEqual([]);
+      const outside = retrieveMemoryContext(
+        { ...request, standingProfileIds: new Set<MemoryId>() },
+        history,
+      );
+      expect(JSON.stringify(outside.contextBlock)).not.toContain("Use npm.");
+      const supported = retrieveMemoryContext({ ...request, queryText: "Use pnpm?" }, history);
+      expect(supported.contextBlock.memories[0]?.earlierValues).toEqual([old.body]);
+    },
+  );
+
+  it("cannot use two distinct inflections of a single stored word as separate evidence", () => {
+    const request = strict("tested testing", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(["tested", "tested", ...Array<string>(18).fill("Build")]),
+    });
+    expect(included(request, [record("audit", "test")])).toEqual([]);
+  });
+
+  it("only moves an already selected profile entry on one match at 20 messages", () => {
+    const request = strict("Tabellen", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(Array<string>(20).fill("Build")),
+      standingProfileIds: new Set([memoryId("tables")]),
+    });
+    expect(included(request, records)).toEqual(["tables"]);
+    expect(included({ ...request, wordBackground: undefined }, records)).toEqual([]);
+    expect(included({ ...request, queryText: "Tee" }, records)).toEqual([]);
+    expect(included({ ...request, queryText: "Bonn" }, records)).toEqual([]);
+  });
+
+  it("keeps current semantic evidence independent of the short Chat index", () => {
+    const current = record("build", "The Atlas build uses pnpm.");
+    const request = strict("Package tooling", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background([]),
+      semanticById: new Map([[current.id, 0.9]]),
+      scoredVersions: new Map([[current.id, current.updatedAt]]),
+    });
+    expect(included(request, [current])).toEqual(["build"]);
+    const stale = new Map([[current.id, current.updatedAt - 1]]);
+    expect(included({ ...request, scoredVersions: stale }, [current])).toEqual([]);
+  });
+
+  it("denies lexical Chat recall when a word count exceeds the history size", () => {
+    const request = strict("Tabellen Zahlen", {
+      strictRelevanceProfile: "chat",
+      wordBackground: { documentCount: 1, documentsStating: () => 2 },
+      standingProfileIds: new Set([memoryId("tables")]),
+    });
+    expect(included(request, records)).toEqual([]);
+  });
+
+  it("rejects a negative count even when another form has a valid count", () => {
+    const request = strict("für fur", {
+      strictRelevanceProfile: "chat",
+      wordBackground: { documentCount: 20, documentsStating: (form) => (form === "für" ? -1 : 1) },
+      standingProfileIds: new Set([memoryId("trip")]),
+    });
+    expect(included(request, [record("trip", "für Bonn")])).toEqual([]);
+  });
+
+  it("requires another topic besides two inflections of the same indexed match", () => {
+    const request = strict("Tabelle Tabellen", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(["Tabelle", "Tabelle", ...Array<string>(18).fill("Build")]),
+    });
+    expect(included(request, [record("report", "Tabelle Tabellen")])).toEqual([]);
+  });
+
+  it("keeps the common-word veto when Chat reaches the history floor", () => {
+    const request = strict("Zeige mir Zahlen", {
+      strictRelevanceProfile: "chat",
+      wordBackground: background(writesMir.slice(0, MIN_BACKGROUND_DOCUMENTS)),
+    });
+    expect(
+      included(request, [record("audit", "Bring mir Akten"), record("data", "Zahlen")]),
+    ).toEqual(["data"]);
+  });
+
+  it.each([-1, 0.5, Number.NaN, Number.POSITIVE_INFINITY])(
+    "fails closed on an invalid Chat history size %s",
+    (documentCount) => {
+      const request = strict("Tabellen Zahlen", {
+        strictRelevanceProfile: "chat",
+        wordBackground: { documentCount, documentsStating: () => 0 },
+        standingProfileIds: new Set([memoryId("tables")]),
+      });
+      expect(included(request, records)).toEqual([]);
+    },
+  );
 
   it.each([0, 1, MIN_BACKGROUND_DOCUMENTS - 1])(
     "recalls nothing on shared words alone from %i messages (cold start)",

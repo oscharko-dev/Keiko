@@ -415,6 +415,32 @@ describe("batch failure that is not a clean shape rejection", () => {
     };
   }
 
+  it("isolates scalar and batch compatibility decisions between models on one endpoint", async () => {
+    const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
+      const body = bodyOf([_url, init]);
+      const extra = "encoding_format" in body;
+      if (body.model === SCALAR_OK.model && (Array.isArray(body.input) || extra)) {
+        return Promise.resolve(jsonResponse({}, 400));
+      }
+      return Promise.resolve(jsonResponse({ ...SCALAR_OK, model: body.model }));
+    });
+    const first = batchRequest(["one", "two"], fetchImpl);
+    await requestOpenAIEmbeddingBatch(first);
+    fetchImpl.mockClear();
+
+    const second = { ...first, modelId: "another-model" };
+    await requestOpenAIEmbedding({ ...second, input: "one" });
+    await requestOpenAIEmbeddingBatch(second);
+    expect(fetchImpl.mock.calls.map((call) => bodyOf(call))).toMatchObject([
+      { input: "one", encoding_format: "float" },
+      { input: ["one", "two"], encoding_format: "float" },
+    ]);
+
+    fetchImpl.mockClear();
+    await requestOpenAIEmbeddingBatch(first);
+    expect(fetchImpl.mock.calls.map((call) => bodyOf(call).input)).toEqual(["one", "two"]);
+  });
+
   it("degrades to per-item scalars when the gateway answers the array with 500", async () => {
     const fetchImpl = vi.fn<typeof fetch>((_url, init) => {
       const body = JSON.parse((init as { body: string }).body) as Record<string, unknown>;

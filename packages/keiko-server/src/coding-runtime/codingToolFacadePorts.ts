@@ -1,3 +1,4 @@
+import type { VerificationReserveRefusal } from "../gitDelivery/verifiedCommitTypes.js";
 import type { CodingSafeActivityToolPresentation } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import type { ProjectedWorkspace } from "./runtimeIdentifiers.js";
 import {
@@ -476,6 +477,8 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
    * package.json read at its admission need not be the one its scripts ran from.
    */
   readonly ownWorkdir?: boolean | undefined;
+  /** That directory as the call named it (in memory only). */
+  readonly workdir?: string | undefined;
   /** In-memory identity of the check scope and its working directory. */
   readonly checkScopeDigest?: string | undefined;
   /**
@@ -493,6 +496,11 @@ export interface CodingToolNativeSettlementInput extends CodingToolNativeCall {
 
 /** A native verification command's result, as the runtime's own exit status reports it. */
 export interface CodingToolNativeVerificationResult {
+  /** The admitted command line and the folder it started in; no folder when that is not known. */
+  readonly line: {
+    readonly resources: readonly string[];
+    readonly startFolder: string | undefined;
+  };
   readonly checkScopeDigest?: string | undefined;
   readonly kind: VerificationKind;
   readonly passed: boolean;
@@ -533,11 +541,14 @@ export interface CodingToolNativeVerificationHooks {
    * Opens the staged candidate's commit proof when a check line is admitted, as the governed
    * verifier opens it before its run (#3907 AC3); absent when the run has no verified commit.
    */
-  readonly commitProof?: (() => CodingToolNativeCommitProof | undefined) | undefined;
+  readonly commitProof?:
+    (() => CodingToolNativeCommitProof | VerificationReserveRefusal | undefined) | undefined;
 }
 
 /** A commit proof a native check line opened at admission, settled once by its outcome. */
 export interface CodingToolNativeCommitProof {
+  /** A terminal event with no attributable check result, or the end of the owned runtime. */
+  readonly discard?: () => void;
   /** The line ran and reported its own status: the checks it proved, or the one that failed. */
   readonly settle: (outcome: CodingToolNativeCommitProofOutcome) => void;
 }
@@ -558,6 +569,10 @@ export interface CodingToolNativeCommitProofOutcome {
  */
 export type CodingToolNativeSettlement = "counted" | "duplicate";
 
+export type NativeShellEvent =
+  | (CodingToolNativeCall & { readonly state: "running"; readonly shellId: string })
+  | { readonly state: "ended"; readonly shellId: string };
+
 /**
  * The run evidence of native tool calls, which execute outside `execute()` and so never reach the
  * facade's own settlement (#3873, #3897 review). Fed from the runtime's validated history, it
@@ -565,6 +580,8 @@ export type CodingToolNativeSettlement = "counted" | "duplicate";
  * history read or a reconnect never counts a call twice.
  */
 export interface CodingToolNativeSettlementFacet {
+  /** Producer job identities stay inside the run and carry no verification evidence. */
+  readonly verificationShell?: ((event: NativeShellEvent) => void) | undefined;
   /** The policy refused or a human denied this call: its terminal failure is a refusal. */
   readonly refused: (call: CodingToolNativeCall) => void;
   readonly settled: (input: CodingToolNativeSettlementInput) => CodingToolNativeSettlement;
@@ -573,8 +590,14 @@ export interface CodingToolNativeSettlementFacet {
    * `resources` are its admitted command line, from which a pass also credits the other checks it ran.
    */
   readonly verificationAdmitted?:
-    | ((call: CodingToolNativeCall, kind: VerificationKind, resources?: readonly string[]) => void)
+    | ((
+        call: CodingToolNativeCall,
+        kind: VerificationKind,
+        resources?: readonly string[],
+      ) => VerificationReserveRefusal | undefined)
     | undefined;
+  /** Retire calls left without a terminal event only after the runtime has been reaped. */
+  readonly verificationStopped?: () => void;
   /** A human refused a native verification command: no later pass of an older one clears it. */
   readonly verificationDenied?: (() => void) | undefined;
   /**

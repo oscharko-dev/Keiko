@@ -1,5 +1,4 @@
 import {
-  CHAT_TURN_CARRIED,
   CHAT_TURN_CARRIED_HEADER,
   CHAT_TURN_NOT_CARRIED,
   CHAT_TURN_PAGE_HEADER,
@@ -8,6 +7,7 @@ import {
   CHAT_TURN_PAGE_UNAVAILABLE,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-turn-page";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ChatPageServer } from "../test-utils/chat-turn-page-fixture";
 import { createOriginLocksFixture } from "../test-utils/origin-locks-fixture";
 import { CORRELATION_HEADER } from "./bff-correlation";
 import {
@@ -17,91 +17,18 @@ import {
   resetBrowserStreamCapacityForTests,
 } from "./browser-stream-capacity";
 import { reportClientDiagnostic } from "./client-diagnostics";
+import { refusedRead } from "./session-read-recovery";
+import { observeTurnConnection } from "./chat-turn-connection";
 import { openChatTurnLane, sendChatTurn } from "./chat-turn-transport";
 
 vi.mock("./client-diagnostics", () => ({ reportClientDiagnostic: vi.fn() }));
 
+vi.mock("./session-read-recovery", () => ({
+  readsHeld: (): boolean => false,
+  refusedRead: vi.fn(),
+}));
+
 const TURN_PATH = "/api/desktop/chat";
-
-interface Sent {
-  readonly url: string;
-  readonly init: RequestInit;
-  readonly headers: Headers;
-}
-
-/**
- * The server's side of the contract (keiko-server chat-turn-page.ts): it opens one stream per page
- * key, answers a turn for that page short, and frames the turn's response on the stream. Like
- * `fetch`, it rejects a request whose signal aborts.
- */
-class ChatPageServer {
-  public readonly sent: Sent[] = [];
-  public pageAnswer: () => Response | Promise<Response> = () => this.openStream();
-  public turnAnswer: (sent: Sent) => Response | Promise<Response> = () =>
-    new Response(null, { status: 202, headers: { [CHAT_TURN_CARRIED_HEADER]: CHAT_TURN_CARRIED } });
-  public left: boolean[] = [];
-  public leaveStatus = 200;
-  public openPages = 0;
-  private stream: ReadableStreamDefaultController<Uint8Array> | undefined;
-  private readonly encoder = new TextEncoder();
-
-  public readonly fetch = async (url: string, init: RequestInit = {}): Promise<Response> => {
-    const sent = { url, init, headers: new Headers(init.headers) };
-    this.sent.push(sent);
-    init.signal?.throwIfAborted();
-    if (url === CHAT_TURN_PAGE_PATH) return this.answerPage(init.signal);
-    if (url === CHAT_TURN_PAGE_LEAVE_PATH)
-      return Response.json({ left: this.left.shift() ?? true }, { status: this.leaveStatus });
-    return this.turnAnswer(sent);
-  };
-
-  public of(url: string): Sent[] {
-    return this.sent.filter((sent) => sent.url === url);
-  }
-
-  public frame(event: string, data: Record<string, unknown>): void {
-    this.raw(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
-  }
-
-  public raw(text: string): void {
-    this.stream?.enqueue(this.encoder.encode(text));
-  }
-
-  public answer(key: string, status: number, text: string, contentType = "application/json"): void {
-    this.frame("mux-head", {
-      key,
-      status,
-      headers: { "content-type": contentType, "x-keiko-correlation-id": key },
-    });
-    this.frame("mux", { key, text });
-    this.frame("mux-end", { key });
-  }
-
-  public dropPage(): void {
-    this.stream?.error(new TypeError("connection reset"));
-    this.openPages -= 1;
-  }
-
-  private async answerPage(signal: AbortSignal | null | undefined): Promise<Response> {
-    const response = await this.pageAnswer();
-    signal?.addEventListener("abort", () => {
-      this.openPages -= 1;
-      this.stream?.error(signal.reason);
-      this.stream = undefined;
-    });
-    return response;
-  }
-
-  private openStream(): Response {
-    this.openPages += 1;
-    const body = new ReadableStream<Uint8Array>({
-      start: (controller): void => {
-        this.stream = controller;
-      },
-    });
-    return new Response(body, { headers: { "Content-Type": "text/event-stream; charset=utf-8" } });
-  }
-}
 
 let server: ChatPageServer;
 
@@ -146,10 +73,37 @@ async function sentTurns(count: number, url = TURN_PATH): Promise<void> {
 }
 
 describe("one connection for every Chat turn", () => {
+  it("repairs a refused page read without sending a turn twice", async () => {
+    const open = server.pageAnswer;
+    server.pageAnswer = vi
+      .fn()
+      .mockReturnValueOnce(
+        Response.json({ error: { code: "BROWSER_SESSION_REQUIRED" } }, { status: 401 }),
+      )
+      .mockImplementation(open);
+    vi.mocked(refusedRead).mockImplementationOnce(({ send }) => send());
+    const send = server.turnAnswer;
+    server.turnAnswer = (sent): Response | Promise<Response> =>
+      sent.headers.has(CHAT_TURN_PAGE_HEADER) ? send(sent) : Response.json({ direct: true });
+
+    const answer = sendChatTurn(TURN_PATH, turn("restored"));
+    await sentTurns(1);
+    expect(server.of(CHAT_TURN_PAGE_PATH)).toHaveLength(2);
+    expect(server.of(TURN_PATH)).toHaveLength(1);
+    server.answer("restored", 200, "{}");
+    await expect((await answer).json()).resolves.toEqual({});
+  });
+
   it("carries five buffered turns on one page stream and gives it back afterwards", async () => {
     const keys = ["turn-1", "turn-2", "turn-3", "turn-4", "turn-5"];
-    const answers = keys.map((key) => sendChatTurn(TURN_PATH, turn(key)));
+    const turns = keys.map((key) => {
+      const controller = new AbortController();
+      const notice = vi.fn();
+      observeTurnConnection(controller.signal, notice);
+      return { notice, answer: sendChatTurn(TURN_PATH, turn(key, controller.signal)) };
+    });
     await sentTurns(5);
+    for (const { notice } of turns) expect(notice.mock.calls).toEqual([[true], [false]]);
     expect(server.of(CHAT_TURN_PAGE_PATH)).toHaveLength(1);
     const pageKey = server.of(CHAT_TURN_PAGE_PATH)[0]?.headers.get(CHAT_TURN_PAGE_HEADER);
     expect(pageKey).toMatch(/^[A-Za-z0-9-]{16,64}$/u);
@@ -159,7 +113,7 @@ describe("one connection for every Chat turn", () => {
     }
     // Answered in another order than sent: each caller gets its own answer.
     for (const key of [...keys].reverse()) server.answer(key, 200, JSON.stringify({ key }));
-    const responses = await Promise.all(answers);
+    const responses = await Promise.all(turns.map(({ answer }) => answer));
     await expect(Promise.all(responses.map((response) => response.json()))).resolves.toEqual(
       keys.map((key) => ({ key })),
     );
@@ -453,10 +407,14 @@ describe("a Chat turn the page cannot carry", () => {
   it("does not send a turn that was cancelled while it waited", async () => {
     server.pageAnswer = (): Promise<Response> => new Promise(() => undefined);
     const stop = new AbortController();
+    const waiting = vi.fn();
+    observeTurnConnection(stop.signal, waiting);
     const buffered = sendChatTurn(TURN_PATH, turn("waiting", stop.signal));
+    expect(waiting).toHaveBeenCalledWith(true);
     const lane = openChatTurnLane(stop.signal, { correlationId: "w", onWaiting: vi.fn() });
     stop.abort();
     await expect(buffered).rejects.toMatchObject({ name: "AbortError" });
+    expect(waiting).toHaveBeenLastCalledWith(false);
     await expect(lane).resolves.toBeNull();
     expect(server.of(TURN_PATH)).toHaveLength(0);
   });
@@ -472,8 +430,14 @@ describe("a Chat turn the page cannot carry", () => {
       new Promise((resolve) => {
         answer = resolve;
       });
-    const pending = sendChatTurn(TURN_PATH, turn("impatient"));
+    const controller = new AbortController();
+    const notice = vi.fn();
+    observeTurnConnection(controller.signal, notice);
+    const pending = sendChatTurn(TURN_PATH, turn("impatient", controller.signal));
+    await vi.advanceTimersByTimeAsync(0);
+    expect(notice).toHaveBeenCalledWith(true);
     await vi.advanceTimersByTimeAsync(5_000);
+    expect(notice).toHaveBeenLastCalledWith(false);
     expect(server.of(TURN_PATH)).toHaveLength(1);
     for (const admission of held) admission.release();
     // While its model works, the page nobody waits for any more takes no slot once one is free.

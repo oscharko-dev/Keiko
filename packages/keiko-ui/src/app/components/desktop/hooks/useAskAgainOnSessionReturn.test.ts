@@ -46,6 +46,21 @@ describe("useAskAgainOnSessionReturn", () => {
     expect(askAgain).toHaveBeenCalledTimes(1);
   });
 
+  // A restarted Keiko refuses the connection first and the session afterwards.
+  it("asks a read again that Keiko could not answer because it was not running", () => {
+    const askAgain = vi.fn();
+    const { result } = renderHook(() => useAskAgainOnSessionReturn(askAgain));
+
+    act(() => {
+      result.current(new Error("read", { cause: new TypeError("Failed to fetch") }));
+    });
+    act(() => {
+      notifyCodingAppSessionActive();
+    });
+
+    expect(askAgain).toHaveBeenCalledTimes(1);
+  });
+
   it("leaves a read that failed for another reason", () => {
     const askAgain = vi.fn();
     const { result } = renderHook(() => useAskAgainOnSessionReturn(askAgain));

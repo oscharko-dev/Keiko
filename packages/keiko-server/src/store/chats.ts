@@ -33,6 +33,7 @@ import type {
 } from "./types.js";
 import { invalidRequest, notFound, UiStoreError } from "./errors.js";
 import { logChatScopeUpdate } from "../chat-scope-update-log.js";
+import { ERASED_CHAT_IDS, eraseChats } from "./chatErasure.js";
 import { deriveChatGroundingScopeIdentity } from "./chat-grounding-scope-identity.js";
 import {
   decodeJiraChatState,
@@ -566,7 +567,8 @@ const SELECT_COLUMNS =
   "connected_scope_paths, connected_scope_at, local_knowledge_scope_json, " +
   "git_change_scope_json, jira_state_json, github_pod_state_json, created_at, updated_at";
 
-const ORDINARY_CHAT = "NOT EXISTS (SELECT 1 FROM coding_history_tasks WHERE chat_id = chats.id)";
+const NOT_ERASED = `chats.id NOT IN ${ERASED_CHAT_IDS}`;
+const ORDINARY_CHAT = `${NOT_ERASED} AND NOT EXISTS (SELECT 1 FROM coding_history_tasks WHERE chat_id = chats.id)`;
 const SQL_LIST = `SELECT ${SELECT_COLUMNS} FROM chats WHERE project_path = ? AND ${ORDINARY_CHAT} ORDER BY created_at ASC`;
 // 0.3.0 release audit — the LIMITED page decides which conversations the product can show and
 // which one a session resumes: every production reader passes a limit (Chat History, the chat
@@ -583,12 +585,14 @@ const SQL_LIST_LIMITED =
 // to unread rows, including a change to updated_at. The client sorts the full history by recency.
 const SQL_HISTORY_COLUMNS = `SELECT rowid AS position, ${SELECT_COLUMNS} FROM chats `;
 const SQL_HISTORY = `${SQL_HISTORY_COLUMNS}WHERE project_path = ? AND ${ORDINARY_CHAT} `;
-const SQL_HISTORY_ALL = `${SQL_HISTORY_COLUMNS}WHERE ${ORDINARY_CHAT} `;
+// Keep the reverse rowid seek for cross-folder pages. A project-index lookup per visible
+// folder would sort the full history into a temporary tree before applying the page limit.
+const SQL_HISTORY_ALL = `${SQL_HISTORY_COLUMNS}NOT INDEXED WHERE ${ORDINARY_CHAT} `;
 const SQL_HISTORY_ORDER = "ORDER BY rowid DESC LIMIT ?";
 // Epic #177 audit: grounded-ask and chat PATCH paths used a project-scan + chat-scan helper that
 // fired O(projects × chats) row fetches per request. The chat id is unique across projects (the
 // schema enforces it via the chats.id primary key), so a single-row lookup is correct and bounded.
-const SQL_FIND_BY_ID = `SELECT ${SELECT_COLUMNS} FROM chats WHERE id = ? LIMIT 1`;
+const SQL_FIND_BY_ID = `SELECT ${SELECT_COLUMNS} FROM chats WHERE id = ? AND ${NOT_ERASED} LIMIT 1`;
 const SQL_INSERT = `
 INSERT INTO chats (id, project_path, title, selected_model, branch_label, status,
   connected_scope_paths, connected_scope_at, local_knowledge_scope_json, git_change_scope_json,
@@ -669,13 +673,29 @@ export function listChatsLimited(
   );
 }
 
-function historyScope(projectPath: string | undefined): {
+function historyScope(
+  projectPath: string | undefined,
+  visibleProjects?: readonly string[],
+): {
   readonly history: string;
   readonly project: readonly string[];
 } {
+  if (visibleProjects !== undefined && projectPath === undefined) {
+    return {
+      history: SQL_HISTORY_ALL + "AND project_path IN (SELECT value FROM json_each(?)) ",
+      project: [JSON.stringify(visibleProjects)],
+    };
+  }
   return projectPath === undefined
     ? { history: SQL_HISTORY_ALL, project: [] }
     : { history: SQL_HISTORY, project: [projectPath] };
+}
+
+function validateHistoryPage(limit: number, cursor: number | undefined): void {
+  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > MAX_CHAT_LIST_LIMIT)
+    throw invalidRequest("History requires a bounded positive page size.");
+  if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor <= 0))
+    throw invalidRequest("History requires a positive cursor.");
 }
 
 export function listChatHistory(
@@ -683,12 +703,10 @@ export function listChatHistory(
   projectPath: string | undefined,
   limit: number,
   cursor?: number,
-): ChatHistoryPage {
-  if (!Number.isSafeInteger(limit) || limit <= 0 || limit > MAX_CHAT_LIST_LIMIT)
-    throw invalidRequest("History requires a bounded positive page size.");
-  if (cursor !== undefined && (!Number.isSafeInteger(cursor) || cursor <= 0))
-    throw invalidRequest("History requires a positive cursor.");
-  const { history, project } = historyScope(projectPath);
+  visibleProjects?: readonly string[],
+): ChatHistoryPage & { readonly withheldChatCount?: number } {
+  validateHistoryPage(limit, cursor);
+  const { history, project } = historyScope(projectPath, visibleProjects);
   const rows = (cursor === undefined
     ? db.prepare(history + SQL_HISTORY_ORDER).all(...project, limit + 1)
     : db
@@ -697,9 +715,24 @@ export function listChatHistory(
   const page = rows.slice(0, limit);
   const chats = page.map(rowToChat);
   const last = page.at(-1);
-  return last !== undefined && rows.length > limit
-    ? { chats, nextCursor: String(last.position) }
-    : { chats };
+  const next = last !== undefined && rows.length > limit ? last.position : undefined;
+  const result = next === undefined ? { chats } : { chats, nextCursor: String(next) };
+  if (visibleProjects === undefined || projectPath !== undefined) return result;
+  const total = consumedHistoryCount(db, cursor, next);
+  return { ...result, withheldChatCount: total - chats.length };
+}
+
+// Count ordinary rows skipped in the consumed range, without loading hidden chat content.
+function consumedHistoryCount(
+  db: DatabaseSync,
+  cursor: number | undefined,
+  next: number | undefined,
+): number {
+  const range = cursor === undefined ? "" : "AND rowid < ? ";
+  const count = db
+    .prepare(`SELECT count(*) AS total FROM chats WHERE ${ORDINARY_CHAT} AND rowid >= ? ${range}`)
+    .get(next ?? 0, ...(cursor === undefined ? [] : [cursor]));
+  return Number(count?.total);
 }
 
 export function findChatById(db: DatabaseSync, id: string): Chat | undefined {
@@ -1267,9 +1300,16 @@ function updateChatRow(
   return rowToChat(row);
 }
 
-export function deleteChat(db: DatabaseSync, id: string): void {
-  const info = db.prepare(SQL_DELETE).run(id);
-  if (info.changes === 0) throw notFound("Chat");
+export function deleteChat(db: DatabaseSync, id: string, correlationId?: string): void {
+  eraseChats(
+    db,
+    [id],
+    () => {
+      const info = db.prepare(SQL_DELETE).run(id);
+      if (info.changes === 0) throw notFound("Chat");
+    },
+    correlationId,
+  );
 }
 
 export function touchChat(db: DatabaseSync, id: string, now: number): void {

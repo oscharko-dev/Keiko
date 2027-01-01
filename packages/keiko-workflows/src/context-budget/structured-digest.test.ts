@@ -194,7 +194,7 @@ describe("explicitClassification", () => {
   it("completes within a tight budget for a long run of whitespace after the separator", () => {
     // Real callers never see more than MAX_TEXT_CHARS (260) characters here (cleanLine/boundText
     // truncate every line first), but this asserts the pattern itself has no hidden superlinear
-    // cost at a scale ten thousand times that bound, guarding against a future rewrite quietly
+    // cost for 20,000 spaces, guarding against a future rewrite quietly
     // reintroducing genuine ambiguity between the separator's surrounding quantifiers.
     const adversarial = `fact:${" ".repeat(20_000)}x`;
     const start = Date.now();

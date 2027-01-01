@@ -5,6 +5,7 @@ import {
   extractBoundedDocumentText,
   type BoundedDocumentExtractionOptions,
 } from "./bounded-document-extraction.js";
+import { buildDocx, documentXml, textPara } from "./parsers/docx-test-fixtures.js";
 import {
   DOCX_SIMPLE,
   PDF_TEXT_LAYER,
@@ -13,6 +14,7 @@ import {
   encode,
 } from "./parsers/parser-test-fixtures.js";
 import { buildPptx, paragraphXml, shapeXml, slidePartXml } from "./parsers/pptx-test-fixtures.js";
+import { buildWorkbook, inlineCell, rowXml, sheetXml } from "./parsers/xlsx-workbook-fixtures.js";
 
 const PDF_PARSE_TIMEOUT_MS = 15_000;
 
@@ -34,6 +36,19 @@ const DOCX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.wordproce
 const PPTX_MEDIA_TYPE = "application/vnd.openxmlformats-officedocument.presentationml.presentation";
 
 const CFB_HEADER = new Uint8Array([0xd0, 0xcf, 0x11, 0xe0, 0xa1, 0xb1, 0x1a, 0xe1, 0x00, 0x00]);
+
+const REPEATED_TEXT = "A".repeat(400_000);
+const REPEATED_DOCX = buildDocx({ document: documentXml(textPara(REPEATED_TEXT)) });
+const REPEATED_XLSX = buildWorkbook({
+  sheets: [{ name: "S", xml: sheetXml(rowXml(1, inlineCell("A1", REPEATED_TEXT))) }],
+});
+const REPEATED_PPTX = buildPptx([
+  {
+    file: "slide1.xml",
+    relationshipId: "rId2",
+    xml: slidePartXml(shapeXml("body", paragraphXml(REPEATED_TEXT))),
+  },
+]);
 
 describe("extractBoundedDocumentText", () => {
   it("extracts DOCX text", async () => {
@@ -154,6 +169,32 @@ describe("extractBoundedDocumentText", () => {
     expect(result.outcome).toBe("oversized");
     expect(result.format).toBe("docx");
     expect(result.text).toBe("");
+  });
+
+  // FU-1223-01.3: a valid document of repeated content deflates beyond 100:1.
+  describe.each([
+    ["docx", REPEATED_DOCX],
+    ["xlsx", REPEATED_XLSX],
+    ["pptx", REPEATED_PPTX],
+  ])("a highly compressed %s", (extension, bytes) => {
+    it("is read", async () => {
+      expect(REPEATED_TEXT.length / bytes.byteLength).toBeGreaterThan(100);
+      const result = await extractBoundedDocumentText(
+        { bytes, extension },
+        options({ maxOutputBytes: 1024 * 1024 }),
+      );
+      expect(result.outcome).toBe("extracted");
+      expect(result.text).toContain(REPEATED_TEXT);
+    });
+
+    it("is named oversized, neither malformed nor empty, above the size ceiling", async () => {
+      const result = await extractBoundedDocumentText(
+        { bytes, extension },
+        options({ maxInputBytes: bytes.byteLength }),
+      );
+      expect(result.outcome).toBe("oversized");
+      expect(result.diagnostics.map((entry) => entry.code)).toEqual(["OVERSIZED_FILE"]);
+    });
   });
 
   it("reports encrypted for a CFB-wrapped (password-protected) DOCX", async () => {

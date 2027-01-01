@@ -12,8 +12,9 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { locateNpmCli } from "../../../scripts/__tests__/support/host-npm-cli.mjs";
 import { DEPENDENCY_INSTALL_ARGS } from "./dependencies.js";
 
 const parents: string[] = [];
@@ -21,14 +22,6 @@ const parents: string[] = [];
 afterEach(() => {
   for (const parent of parents.splice(0)) rmSync(parent, { recursive: true, force: true });
 });
-
-function npmCli(): string {
-  const node = dirname(process.execPath);
-  const beside = join(node, "node_modules", "npm", "bin", "npm-cli.js");
-  return existsSync(beside)
-    ? beside
-    : join(node, "..", "lib", "node_modules", "npm", "bin", "npm-cli.js");
-}
 
 function writePackage(folder: string, manifest: Readonly<Record<string, unknown>>): void {
   mkdirSync(folder, { recursive: true });
@@ -49,7 +42,7 @@ describe("the governed install on the person's own tree", () => {
     symlinkSync(join(parent, "linked"), join(project, "node_modules", "linked"), "junction");
     const before = readFileSync(join(project, "package.json"), "utf8");
 
-    execFileSync(process.execPath, [npmCli(), ...DEPENDENCY_INSTALL_ARGS, "--offline"], {
+    execFileSync(process.execPath, [locateNpmCli(), ...DEPENDENCY_INSTALL_ARGS, "--offline"], {
       cwd: project,
       windowsHide: true,
       env: {

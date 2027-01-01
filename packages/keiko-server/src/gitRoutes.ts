@@ -1,9 +1,9 @@
+import { makeTempDirectory, lendTempDirectories } from "@oscharko-dev/keiko-security";
 import { Buffer } from "node:buffer";
 import { createHash, randomUUID } from "node:crypto";
-import { constants, type BigIntStats } from "node:fs";
-import { chmod, mkdir, mkdtemp, open, realpath, rm, stat, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { dirname, join, relative, resolve } from "node:path";
+import { constants, existsSync, type BigIntStats } from "node:fs";
+import { chmod, lstat, mkdir, open, realpath, rm, stat, writeFile } from "node:fs/promises";
+import { dirname, join, relative, resolve, sep } from "node:path";
 import type {
   GitChangedFile,
   GitOperationInProgress,
@@ -78,7 +78,9 @@ import { parseGitBlamePorcelain } from "./gitBlameParser.js";
 import { parseGitEditorUnifiedDiff } from "./gitDiffParser.js";
 import { redactedDiffViewBody, type DiffViewLog } from "./gitDiffView.js";
 import { isWriterStagingName } from "./gitPorcelainStatus.js";
-import { settleCapCutStatus } from "./gitStatusBounded.js";
+import { keikoDataFolders } from "./keiko-data-folders.js";
+import { keikoDataFolderNames, namesInstallationPayload } from "./launch-directory.js";
+import { logHiddenKeikoFiles, settleCapCutStatus } from "./gitStatusBounded.js";
 
 // The git core moved to @oscharko-dev/keiko-git (shared with keiko-tools). Route modules and
 // their tests keep importing the process surface from here so the BFF has one seam for it.
@@ -475,10 +477,18 @@ async function resolveAuthorizedGitRepository(
 }
 
 export type GitReadParameter =
-  "includeIgnored" | "path" | "scope" | "startLine" | "maxLines" | "limit" | "skip";
+  | "hideKeikoFiles"
+  | "includeIgnored"
+  | "path"
+  | "scope"
+  | "startLine"
+  | "maxLines"
+  | "limit"
+  | "skip";
 
 export interface GitReadRequest {
   readonly correlationId: RouteContext["correlationId"];
+  readonly pairedStatus?: boolean;
   readonly exactDiffPath?: true;
   readonly parameter: (name: GitReadParameter) => string | null;
   readonly resolve: (options: NormalizedGitRouteOptions) => ReturnType<typeof resolveRepository>;
@@ -487,6 +497,7 @@ export interface GitReadRequest {
 export function gitHttpReadRequest(ctx: RouteContext, deps: UiHandlerDeps): GitReadRequest {
   return {
     correlationId: ctx.correlationId,
+    pairedStatus: ctx.url.pathname === "/api/git/status" && hasManagedRootReadAuthority(deps, ctx),
     parameter: (name) => ctx.url.searchParams.get(name),
     resolve: (options) => resolveRepository(ctx, deps, options),
   };
@@ -741,12 +752,57 @@ interface CollectedStatusChanges {
   readonly detached: boolean;
   readonly changes: GitChangedFile[];
   readonly scopedChangeCount: number;
+  readonly hiddenKeikoCount: number;
 }
 
 function hiddenWriterRecord(record: string): boolean {
   return (
     (record.startsWith("?? ") || record.startsWith("!! ")) && isWriterStagingName(record.slice(3))
   );
+}
+
+// The reviewed root is a real path, while a data folder may be configured through a link (macOS
+// temporary and home folders). Git can report a folder's rows before this process sees it, so a
+// missing folder is named through its nearest existing ancestor.
+function folderSpellings(folder: string): string[] {
+  let existing = folder;
+  while (!existsSync(existing) && dirname(existing) !== existing) existing = dirname(existing);
+  const rest = relative(existing, folder);
+  return keikoDataFolderNames([existing]).map((name) => join(name, rest));
+}
+
+// Only descendants of the running server's data folders and installation payloads
+// qualify. A project may itself be a managed checkout *inside* a data folder.
+export function keikoFileFilter(
+  root: string,
+  folders: readonly string[],
+): (path: string) => boolean {
+  const spell = (value: string): string =>
+    process.platform === "win32" ? value.toLowerCase() : value;
+  const prefixes = folders
+    .flatMap(folderSpellings)
+    .filter((folder) => containsPath(root, folder))
+    .map((folder) => relative(root, folder).split(sep).join("/"))
+    .filter((name) => name !== "")
+    .map((name) => `${spell(name)}/`);
+  return (path) =>
+    prefixes.some((prefix) => spell(path).startsWith(prefix)) ||
+    namesInstallationPayload(path.split("/"));
+}
+
+// Never hide an index entry, conflict or rename. A commit includes the whole index.
+function hideFromChanges(record: ParsedStatusRecord, owns?: (path: string) => boolean): boolean {
+  return (
+    owns !== undefined &&
+    (record.indexStatus === " " || isUntrackedStatus(record.indexStatus, record.worktreeStatus)) &&
+    record.oldRawPath === undefined &&
+    !isConflictedStatus(record.indexStatus, record.worktreeStatus) &&
+    owns(record.path)
+  );
+}
+
+function matchesStatusScope(record: ParsedStatusRecord, path: string | undefined): boolean {
+  return path === undefined || record.path === path;
 }
 
 // Walks the NUL-separated porcelain records once, splitting out the branch header from the
@@ -756,7 +812,9 @@ function collectStatusChanges(
   selectedRootPrefix: string,
   maxChanges: number,
   scopedPath: string | undefined,
+  owns?: (path: string) => boolean,
 ): CollectedStatusChanges {
+  const hidden: string[] = [];
   let branch: string | undefined;
   let detached = false;
   let scopedChangeCount = 0;
@@ -773,13 +831,45 @@ function collectStatusChanges(
     const parsed = parseStatusRecord(record, records[index + 1], selectedRootPrefix);
     if (parsed === null) continue;
     if (parsed.consumedOldPathRecord) index += 1;
-    if (scopedPath !== undefined && parsed.path !== scopedPath) continue;
+    if (!matchesStatusScope(parsed, scopedPath)) continue;
+    if (hideFromChanges(parsed, owns)) {
+      hidden.push(parsed.path);
+      continue;
+    }
     scopedChangeCount += 1;
     if (changes.length < maxChanges) {
       changes.push(buildChangedFile(parsed, selectedRootPrefix));
     }
   }
-  return { branch, detached, changes, scopedChangeCount };
+  return {
+    branch,
+    detached,
+    scopedChangeCount,
+    hiddenKeikoCount: hidden.length,
+    changes: protectHiddenDescendants(changes, hidden),
+  };
+}
+
+// Even :(literal) descends into a directory that replaced a tracked file. Never
+// let its checkbox or Stage all select the hidden files through that ancestor.
+function protectHiddenDescendants(
+  changes: GitChangedFile[],
+  hidden: readonly string[],
+): GitChangedFile[] {
+  if (hidden.length === 0) return changes;
+  return changes.map((change) => {
+    if (change.worktreeStatus !== "D") return change;
+    const prefix = `${change.path}/`;
+    return hidden.some((path) => path.startsWith(prefix))
+      ? { ...change, containsHiddenKeikoFiles: true }
+      : change;
+  });
+}
+
+/** Which changes a status answer is about: one path, and only the files a window may show. */
+interface StatusScope {
+  readonly scopedPath?: string | undefined;
+  readonly owns?: ((path: string) => boolean) | undefined;
 }
 
 // Porcelain parsing is intentionally centralized so Git XY semantics stay audited in one place.
@@ -790,10 +880,10 @@ export function parseStatus(
   selectedRootPrefix: string,
   maxChanges: number,
   processTruncated: boolean,
-  scopedPath?: string,
+  { scopedPath, owns }: StatusScope = {},
 ): GitRepositoryStatusResponse {
   const records = stdout.split("\0").filter((record) => record.length > 0);
-  const collected = collectStatusChanges(records, selectedRootPrefix, maxChanges, scopedPath);
+  const collected = collectStatusChanges(records, selectedRootPrefix, maxChanges, scopedPath, owns);
   const counts = computeStatusCounts(collected.changes);
   return {
     schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
@@ -804,7 +894,8 @@ export function parseStatus(
     branch: collected.branch,
     detached: collected.detached,
     // A cut listing proves only the records it shows; the unseen remainder is not "clean".
-    clean: !counts.dirty && !processTruncated,
+    clean: !counts.dirty && !processTruncated && collected.hiddenKeikoCount === 0,
+    ...(owns === undefined ? {} : { hiddenKeikoCount: collected.hiddenKeikoCount }),
     stagedCount: counts.stagedCount,
     unstagedCount: counts.unstagedCount,
     untrackedCount: counts.untrackedCount,
@@ -1416,13 +1507,14 @@ async function runSnapshotDiff(
   snapshot: UntrackedFileSnapshot,
   maxBytes: number,
 ): Promise<GitProcessResult> {
-  const snapshotRoot = await mkdtemp(join(tmpdir(), "keiko-git-diff-"));
+  const snapshotRoot = makeTempDirectory("keiko-git-diff-");
   try {
     const snapshotPath = resolve(snapshotRoot, ...path.split("/"));
     if (!containsPath(snapshotRoot, snapshotPath)) throw staleUntrackedPath();
     await mkdir(dirname(snapshotPath), { recursive: true, mode: 0o700 });
     await writeFile(snapshotPath, snapshot.bytes, { flag: "wx", mode: 0o600 });
     await chmod(snapshotPath, snapshot.mode);
+    lendTempDirectories([snapshotRoot]);
     const result = await options.runner(
       [
         ...GIT_BASE_ARGS,
@@ -1499,6 +1591,13 @@ function diffPathArgs(path: string | undefined, exact: boolean): readonly string
   return args;
 }
 
+// Between two files Git notes a file in conflict as `* Unmerged path …`. That is no part of a diff,
+// and a reader took it for a broken line of the file above. A diff's own lines never start with `*`.
+function withoutUnmergedNotes(result: GitProcessResult): GitProcessResult {
+  if (!result.stdout.includes("* Unmerged path ")) return result;
+  return { ...result, stdout: result.stdout.replace(/^\* Unmerged path .*\n?/gmu, "") };
+}
+
 async function runDiff(
   repo: RepositoryContext,
   options: NormalizedGitRouteOptions,
@@ -1516,14 +1615,19 @@ async function runDiff(
     "--no-ext-diff",
     "--no-textconv",
     "--no-color",
-    ...(staged ? ["--cached"] : []),
+    // A file in conflict has no staged version. Without a side to compare with, Git answers with its
+    // three-column form, which no reader here shows; against "ours" the conflict is an ordinary
+    // change that names both sides. A file without a conflict is compared as before.
+    staged ? "--cached" : "--ours",
     ...diffPathArgs(relativePath, bounds.exactPath === true),
   ];
   const result = byteCapCutAsBoundedDiff(
-    await options.runner(args, {
-      ...gitProcessOptions(repo, options, maxBytes),
-      expectedTruncation: true,
-    }),
+    withoutUnmergedNotes(
+      await options.runner(args, {
+        ...gitProcessOptions(repo, options, maxBytes),
+        expectedTruncation: true,
+      }),
+    ),
   );
   if (
     staged ||
@@ -1536,6 +1640,46 @@ async function runDiff(
     return result;
   }
   return runUntrackedDiff(repo, options, relativePath, path, result, maxBytes);
+}
+
+// A branch switch or commit keeps the checkout. Reinitialising at the same path or replacing
+// the linked worktree marker does not. Never follow a redirected marker to obtain an identity.
+export async function gitCommitDraftOwner(
+  root: string,
+  report: (error: unknown) => void,
+): Promise<string | undefined> {
+  const marker = await lstat(join(root, ".git"), { bigint: true }).catch((error: unknown) => {
+    // A folder without a marker has no identity to prove; any other failure is worth a record.
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") report(error);
+    return undefined;
+  });
+  if (!marker || marker.ino === 0n || !(marker.isDirectory() || marker.isFile())) return undefined;
+  const identity = [root, marker.dev, marker.ino, marker.birthtimeNs];
+  if (marker.isFile()) identity.push(marker.ctimeNs);
+  return createHash("sha256").update(identity.join("\0")).digest("hex");
+}
+
+async function pairedDraftIdentity(
+  ctx: GitReadRequest,
+  deps: UiHandlerDeps,
+  root: string,
+): Promise<{ readonly commitDraftOwner?: string }> {
+  if (ctx.pairedStatus !== true) return {};
+  const report = operationStateReporter(ctx, deps, "/api/git/status");
+  const commitDraftOwner = await gitCommitDraftOwner(root, report);
+  return commitDraftOwner === undefined ? {} : { commitDraftOwner };
+}
+
+function windowStatusFilter(
+  ctx: GitReadRequest,
+  root: string,
+  includeIgnored: boolean,
+  path: string | undefined,
+): ((path: string) => boolean) | undefined {
+  const hide = parseBooleanOption(ctx.parameter("hideKeikoFiles"), "hideKeikoFiles");
+  return hide && !includeIgnored && path === undefined
+    ? keikoFileFilter(root, keikoDataFolders())
+    : undefined;
 }
 
 export const handleGitStatus = gitHttpReadHandler(readGitStatus);
@@ -1610,8 +1754,9 @@ export async function readGitStatus(
         repo.selectedRootPrefix,
         options.maxChanges,
         status.truncated,
-        path,
+        { scopedPath: path, owns: windowStatusFilter(ctx, repo.realRoot, includeIgnored, path) },
       );
+      logHiddenKeikoFiles(diffViewLog(ctx, deps, rawOptions), body, options.maxStatusBytes);
       const untrackedDirectories = includeIgnored
         ? await untrackedDirectoryMetadata(repo, options, body)
         : undefined;
@@ -1625,10 +1770,16 @@ export async function readGitStatus(
         ...headState,
         ...(untrackedDirectories === undefined ? {} : { untrackedDirectories }),
       });
+
       const pathFiltered = path !== undefined;
       return {
         status: 200,
-        body: await withStagedDigest(repo, options, redactedBody, pathFiltered),
+        body: await withStagedDigest(
+          repo,
+          options,
+          { ...redactedBody, ...(await pairedDraftIdentity(ctx, deps, repo.repositoryRoot)) },
+          pathFiltered,
+        ),
       };
     },
   );
@@ -1836,7 +1987,7 @@ export async function readGitDiff(
         GIT_DIFF_CANCELLED,
       );
       if (cancelledAfterRead !== undefined) return cancelledAfterRead;
-      if (runs.some(gitReadTimedOut)) return gitReadTimeout(ctx);
+      if (runs.some(gitReadTimedOut)) return rawDiffFailure(ctx, deps, "GIT_READ_TIMEOUT");
       const failed = runs.find((result) => result.exitCode !== 0);
       if (failed !== undefined) {
         const reason = unavailableDiffReason(failed);
@@ -1856,18 +2007,7 @@ export async function readGitDiff(
           };
           return { status: 200, body: redacted(deps, body) };
         }
-        return {
-          status: 500,
-          body: gitReadErrorBody(
-            ctx,
-            deps,
-            new GitRouteReadError("GIT_DIFF_FAILED"),
-            "GIT_DIFF_FAILED",
-            "Git diff is unavailable for this folder.",
-            "The bounded diff read was unavailable.",
-            GIT_DIFF_ROUTE_TEMPLATE,
-          ),
-        };
+        return rawDiffFailure(ctx, deps, "GIT_DIFF_FAILED");
       }
       const body: GitRepositoryDiffResponse = {
         schemaVersion: GIT_REPOSITORY_SCHEMA_VERSION,
@@ -1937,6 +2077,30 @@ function correlatedGitError(
   return {
     status: 500,
     body: errorBody(code, message, ctx.correlationId ?? randomUUID()),
+  };
+}
+
+const GIT_READ_TIMEOUT_MESSAGE = "The Git read timed out.";
+
+// A combined view runs two Git processes. Keep their individual failure lines and report
+// one body-free diagnostic for the read the person requested, including a deadline failure.
+function rawDiffFailure(
+  ctx: Pick<RouteContext, "correlationId">,
+  deps: UiHandlerDeps,
+  code: "GIT_READ_TIMEOUT" | "GIT_DIFF_FAILED",
+): RouteResult {
+  const timeout = code === "GIT_READ_TIMEOUT";
+  return {
+    status: timeout ? 504 : 500,
+    body: gitReadErrorBody(
+      ctx,
+      deps,
+      new GitRouteReadError(timeout ? "ETIMEDOUT" : code),
+      code,
+      timeout ? GIT_READ_TIMEOUT_MESSAGE : "Git diff is unavailable for this folder.",
+      "The bounded diff read was unavailable.",
+      GIT_DIFF_ROUTE_TEMPLATE,
+    ),
   };
 }
 
@@ -2077,10 +2241,29 @@ function gitReadTimeout(ctx: Pick<RouteContext, "correlationId">): RouteResult {
     status: 504,
     body: errorBody(
       "GIT_READ_TIMEOUT",
-      "The Git read timed out.",
+      GIT_READ_TIMEOUT_MESSAGE,
       ctx.correlationId ?? randomUUID(),
     ),
   };
+}
+
+function editorGitError(
+  ctx: Pick<RouteContext, "correlationId">,
+  operation: "diff" | "blame",
+): RouteResult {
+  return operation === "diff"
+    ? correlatedGitError(ctx, "GIT_DIFF_FAILED", "Git diff is unavailable for this folder.")
+    : correlatedGitError(ctx, "GIT_BLAME_FAILED", "Git blame is unavailable for this folder.");
+}
+
+function editorRepositoryError(
+  ctx: Pick<RouteContext, "correlationId">,
+  reason: GitRepositoryStatusResponse["reason"],
+  operation: "diff" | "blame",
+): RouteResult | undefined {
+  if (reason === "timeout") return gitReadTimeout(ctx);
+  if (reason === "git-missing" || reason === "git-error") return editorGitError(ctx, operation);
+  return undefined;
 }
 
 export async function handleGitStructuredDiff(
@@ -2100,8 +2283,10 @@ export async function handleGitStructuredDiff(
       );
       const repo = await repository;
       if ("available" in repo) {
-        if (repo.reason === "timeout") return gitReadTimeout(ctx);
-        return unavailableEditorGitRead(deps, unavailableStructuredDiff(scope));
+        return (
+          editorRepositoryError(ctx, repo.reason, "diff") ??
+          unavailableEditorGitRead(deps, unavailableStructuredDiff(scope))
+        );
       }
       if (path !== undefined)
         await assertContainedGitPath(repo, path, diffViewLog(ctx, deps, rawOptions));
@@ -2113,11 +2298,7 @@ export async function handleGitStructuredDiff(
         if (isUnavailableReadFailure(result)) {
           return unavailableEditorGitRead(deps, unavailableStructuredDiff(scope));
         }
-        return correlatedGitError(
-          ctx,
-          "GIT_DIFF_FAILED",
-          "Git diff is unavailable for this folder.",
-        );
+        return editorGitError(ctx, "diff");
       }
       return {
         status: 200,
@@ -2214,8 +2395,10 @@ export async function readGitBlame(
     const request = parseBlameRequest(ctx);
     const repo = await ctx.resolve(options);
     if ("available" in repo) {
-      if (repo.reason === "timeout") return gitReadTimeout(ctx);
-      return unavailableEditorGitRead(deps, unavailableBlame(request));
+      return (
+        editorRepositoryError(ctx, repo.reason, "blame") ??
+        unavailableEditorGitRead(deps, unavailableBlame(request))
+      );
     }
     await assertContainedGitPath(repo, request.path, diffViewLog(ctx, deps, rawOptions));
     const result = await runBlame(repo, options, request);
@@ -2224,11 +2407,7 @@ export async function readGitBlame(
       if (isUnavailableReadFailure(result)) {
         return unavailableEditorGitRead(deps, unavailableBlame(request));
       }
-      return correlatedGitError(
-        ctx,
-        "GIT_BLAME_FAILED",
-        "Git blame is unavailable for this folder.",
-      );
+      return editorGitError(ctx, "blame");
     }
     return { status: 200, body: redacted(deps, blameBody(request, result)) };
   });

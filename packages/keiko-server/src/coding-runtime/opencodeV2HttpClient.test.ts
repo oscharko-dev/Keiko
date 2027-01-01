@@ -811,6 +811,15 @@ describe("OpenCode V2 session diff and revert", () => {
       { file: "src/b.ts", status: "deleted", additions: 0, deletions: 4 },
     ]);
     expect(JSON.stringify(diffs)).not.toContain("the-model-wrote-this");
+    const scoped = await client.sessionDiff(
+      "ses_diff_1",
+      undefined,
+      undefined,
+      undefined,
+      new Set(["src/a.ts"]),
+    );
+    expect(scoped[0]?.patch).toEqual(PATCH);
+    expect(scoped[1]).not.toHaveProperty("patch");
     const [url, init] = fetch.mock.calls[0] ?? [];
     expect(url).toEqual(new URL("http://127.0.0.1:1984/api/session/ses_diff_1/diff?context=0"));
     expect(init).toMatchObject({ method: "GET", redirect: "manual" });
@@ -857,6 +866,14 @@ describe("OpenCode V2 session diff and revert", () => {
     const { client } = clientWith(() => json({ data: files }));
 
     await expect(client.sessionDiff("ses_diff_1")).rejects.toThrow("opencode-v2-envelope-invalid");
+  });
+
+  it("requests only history staging when the worktree needs a file selection", async () => {
+    const { client, fetch } = clientWith(() => json({ data: { messageID: "msg_boundary_1" } }));
+    await client.stageRevert("ses_revert_1", "msg_boundary_1", undefined, false);
+    expect(fetch.mock.calls[0]?.[1]?.body).toBe(
+      JSON.stringify({ messageID: "msg_boundary_1", files: false }),
+    );
   });
 
   it("stages a revert at a user message with the closed body and returns the restored files", async () => {
@@ -1744,8 +1761,7 @@ describe("OpenCode V2 recent message window", () => {
     }));
   }
 
-  function pagedHistory(total: number): typeof globalThis.fetch {
-    const all = conversation(total);
+  function pagedHistory(all: readonly Record<string, unknown>[]): typeof globalThis.fetch {
     return vi.fn<typeof globalThis.fetch>((input) => {
       const url = new URL(
         typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
@@ -1756,7 +1772,7 @@ describe("OpenCode V2 recent message window", () => {
         .slice(0)
         .reverse()
         .slice(start, start + 100);
-      const next = start + 100 < total ? String(start + 100) : null;
+      const next = start + 100 < all.length ? String(start + 100) : null;
       return Promise.resolve(
         new Response(JSON.stringify({ data: page, cursor: { next } }), {
           headers: { "content-type": "application/json" },
@@ -1769,9 +1785,35 @@ describe("OpenCode V2 recent message window", () => {
     return createOpenCodeV2HttpClient({
       endpoint: "http://127.0.0.1:1984/",
       password: "test-only",
-      fetch: pagedHistory(total),
+      fetch: pagedHistory(conversation(total)),
     });
   }
+
+  it.each([5, 95, 200])(
+    "retains a scheduled parent at index %i even across the window bound",
+    async (index) => {
+      const rows: Record<string, unknown>[] = conversation(4201).map((row) => ({
+        ...row,
+        type: "assistant",
+      }));
+      const prompt = {
+        id: "msg_wake",
+        type: "synthetic",
+        metadata: { source: "automation", automation: { id: "aut_1" } },
+        text: "Check progress",
+      };
+      rows[index] = prompt;
+      const client = createOpenCodeV2HttpClient({
+        endpoint: "http://127.0.0.1:1984/",
+        password: "test-only",
+        fetch: pagedHistory(rows),
+      });
+      const window = await client.recentMessages(SESSION);
+      expect(window.truncated).toBe(true);
+      expect(window.messages[0]).toEqual(prompt);
+      expect(window.messages.at(-1)?.id).toBe("msg_004200");
+    },
+  );
 
   it("returns the newest messages, oldest first, and marks a session past the bound truncated", async () => {
     const window = await clientFor(5_000).recentMessages(SESSION);

@@ -2804,6 +2804,21 @@ describe("noProxyMatches rule forms (FU-1219-05.3)", () => {
     expect(matches(["*."], "https://nexus.example.test./")).toBe(false);
   });
 
+  // The documented contract (curl behaviour): a domain rule also covers the domain itself.
+  it.each(["*.example.test", ".example.test", "*.example.test:443", ".example.test:443"])(
+    "exempts the base domain too for %s",
+    (rule) => {
+      expect(matches([rule], "https://example.test/")).toBe(true);
+    },
+  );
+
+  it("exempts the base host and its descendants for a wildcard suffix", () => {
+    const rules = ["*.example.test"];
+    expect(matches(rules, "https://example.test/")).toBe(true);
+    expect(matches(rules, "https://api.example.test/")).toBe(true);
+    expect(matches(rules, "https://anotherexample.test/")).toBe(false);
+  });
+
   it("reads bracketed IPv6 rules with and without a port", () => {
     expect(matches(["[::1]"], "https://[::1]/")).toBe(true);
     expect(matches(["[::1]:443"], "https://[::1]/")).toBe(true);

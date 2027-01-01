@@ -1,4 +1,12 @@
+import { publicationChannel, githubVisibility } from "./lib/release-channel.mjs";
 import { spawnSync } from "node:child_process";
+import {
+  draftAuthorization,
+  verifyAuthorization,
+  requirePredecessor,
+  signedHandoff,
+  verifyHandoff,
+} from "./lib/portable-handoff.mjs";
 import { createHash, randomUUID } from "node:crypto";
 import {
   copyFileSync,
@@ -84,6 +92,8 @@ import {
 import { readFound } from "./lib/github-api.mjs";
 import { namedReleaseBuild } from "./lib/release-prebuild.mjs";
 import { treeProvenReleaseJobs } from "./lib/release-tree-proof.mjs";
+import { checkStagedRoot } from "./lib/mac-proof/release.mjs";
+import { macEvidenceRoute } from "./lib/mac-evidence.mjs";
 import { HOST_COMMAND_MAX_BUFFER_BYTES } from "./lib/host-command.mjs";
 import { readJsonFile } from "./lib/json.mjs";
 import { resolveGithubRepository } from "./lib/github-repository.mjs";
@@ -140,6 +150,15 @@ const portableAssetsArtifactName = "portable-release-assets";
 const portableAssetsWorkflowPath = ".github/workflows/portable-assets.yml";
 const supportedDistTags = new Set(["beta", "next", "latest"]);
 const booleanArgHandlers = new Map([
+  [
+    "--reserve-draft",
+    (options) => {
+      options.reserveDraft = true;
+      options.npmFirst = true;
+    },
+  ],
+  ["--npm-first", (options) => (options.npmFirst = true)],
+  ["--complete-portable", (options) => (options.completePortable = true)],
   ["--allow-untagged", (options) => (options.allowUntagged = true)],
   ["--dry-run", (options) => (options.dryRun = true)],
   ["--plan-only", (options) => (options.planOnly = true)],
@@ -249,6 +268,15 @@ function applyArg(argv, index, options) {
   fail(`unsupported argument: ${arg}`);
 }
 
+function validateChannelArguments(argv, tag) {
+  const values = argv.filter((arg) => arg === "--tag" || arg.startsWith("--tag="));
+  if (
+    values.length > 1 ||
+    (process.env.NPM_DIST_TAG !== undefined && process.env.NPM_DIST_TAG !== tag)
+  )
+    fail("contradictory or duplicate npm dist-tag arguments.");
+}
+
 function parseArgs(argv) {
   const options = defaultOptions();
 
@@ -258,6 +286,7 @@ function parseArgs(argv) {
   }
 
   validateDistTag(options);
+  validateChannelArguments(argv, options.tag);
   normalizeRegistry(options);
 
   return options;
@@ -270,8 +299,8 @@ function validateDistTag(options) {
   if (!supportedDistTags.has(options.tag)) {
     fail(`unsupported npm dist-tag ${options.tag}. Supported tags: beta, next, latest.`);
   }
-  if (options.allowUntagged && options.tag === "latest") {
-    fail("--allow-untagged cannot be used with --tag latest.");
+  if (options.allowUntagged && options.tag !== "beta") {
+    fail(`--allow-untagged cannot be used with --tag ${options.tag}.`);
   }
 }
 
@@ -279,12 +308,12 @@ function releaseTag(version) {
   return `v${version}`;
 }
 
-function releaseIsPrerelease(version, tag) {
-  return version.includes("-") || tag !== "latest";
+function releaseIsPrerelease(version) {
+  return version.includes("-");
 }
 
-function stableLatestRelease(rootManifest, options) {
-  return options.tag === "latest" && !releaseIsPrerelease(rootManifest.version, options.tag);
+function governedRelease(rootManifest) {
+  return !releaseIsPrerelease(rootManifest.version);
 }
 
 function portableUploadEnabled(options) {
@@ -666,8 +695,11 @@ function loadPortableAssets(rootManifest, options) {
     typeof options.portableAssetsManifest === "string" && options.portableAssetsManifest !== "";
   // Supplying assets and then skipping the GitHub Release would publish an npm dist-tag whose
   // announced downloads do not exist: still refused, for stable and prerelease alike.
-  const stableLatest = stableLatestRelease(rootManifest, options);
+  const stableLatest = governedRelease(rootManifest);
   const live = !options.planOnly && !options.dryRun;
+  if (options.npmFirst) {
+    return [];
+  }
   const inputFailure = portableAssetInputFailure({
     suppliesManifest,
     skipGithubRelease: options.skipGithubRelease === true,
@@ -1395,8 +1427,8 @@ function ensureGithubRelease(rootPackage, options, notes) {
   const repo = githubRepository();
   assertReleaseTagAtHead(repo, tag);
   const title = `Keiko ${rootPackage.version}`;
-  const prerelease = releaseIsPrerelease(rootPackage.version, options.tag);
-  const latestArgs = options.tag === "latest" && !prerelease ? ["--latest"] : [];
+  const prerelease = releaseIsPrerelease(rootPackage.version);
+  const latestArgs = options.tag === "latest" && !prerelease ? ["--latest"] : ["--latest=false"];
   const prereleaseArgs = prerelease ? ["--prerelease"] : [];
   const existing = gh(["release", "view", tag, "--repo", repo, "--json", "isDraft,assets,body"]);
 
@@ -1432,7 +1464,7 @@ function ensureGithubRelease(rootPackage, options, notes) {
     "--notes",
     notes,
     "--verify-tag",
-    ...(latestArgs.length > 0 ? latestArgs : ["--latest=false"]),
+    ...latestArgs,
     ...prereleaseArgs,
   ]);
   return { repo, tag };
@@ -1466,9 +1498,10 @@ function assertPublishedReleaseBody(rootPackage, options, notes) {
 function ensurePortableRelease(rootPackage, options, notes) {
   return openPortableRelease(portablePublisher(), {
     head: commandResult("git", ["rev-parse", "HEAD"]).stdout.trim(),
-    latest: options.tag === "latest",
+    ...(governedRelease(rootPackage)
+      ? githubVisibility(options.tag)
+      : { latest: false, prerelease: true }),
     notes,
-    prerelease: releaseIsPrerelease(rootPackage.version, options.tag),
     repo: githubRepository(),
     tag: releaseTag(rootPackage.version),
     title: `Keiko ${rootPackage.version}`,
@@ -1499,6 +1532,38 @@ function portablePublisher() {
   };
 }
 
+function matchesHandoff(snapshot, info, claim) {
+  return (
+    snapshot.id === claim.release.releaseId &&
+    snapshot.id === info.id &&
+    // Only a retry reads its own release as public; validateDraft and deliveryDraft admit that.
+    snapshot.draft === (info.published !== true) &&
+    snapshot.prerelease === false &&
+    snapshot.tag === claim.tag &&
+    snapshot.target === claim.commit &&
+    snapshot.body === info.notes
+  );
+}
+
+function completionPublisher(info) {
+  const publisher = portablePublisher();
+  if (!options.completePortable) return publisher;
+  publisher.beforePromotion = verifyBeforePromotion;
+  publisher.verifyDraft = (snapshot) => {
+    const claim = verifiedDelivery();
+    if (!matchesHandoff(snapshot, info, claim))
+      fail("portable release identity changed before promotion");
+  };
+  return publisher;
+}
+
+function verifyBeforePromotion() {
+  if (options.tag === "next") assertPublicationOrder(rootPackage, npmEnv, options.registry);
+  verifyPackage(rootPackage, npmEnv, options.registry, options.tag);
+  assertPublishedNpmRootIntegrity(rootPackage, npmEnv, options.registry);
+  assertQualifiedNpmTagAtHead(rootPackage.qualifiedRoot.artifacts);
+}
+
 function publishPortableReleaseAssets(options, assets, releaseInfo, folderPackages) {
   if (assets.length === 0) return;
   if (!portableUploadEnabled(options)) {
@@ -1508,7 +1573,7 @@ function publishPortableReleaseAssets(options, assets, releaseInfo, folderPackag
   verifyPortableBuildAttestations(assets, folderPackages, releaseInfo);
   const evidenceUpload = preparePortableEvidenceUploadRoot();
   try {
-    const publisher = portablePublisher();
+    const publisher = completionPublisher(releaseInfo);
     const archiveUpload = portableArchiveUploadFiles(assets, folderPackages);
     uploadIntoDraft(publisher, releaseInfo, archiveUpload.paths);
     const archiveSnapshot = githubReleaseSnapshot(releaseInfo);
@@ -1680,6 +1745,10 @@ function githubReleaseSnapshot(releaseInfo) {
       canonicalReleaseInstant(release.created_at) !== undefined
     ) {
       return {
+        draft: release.draft,
+        prerelease: release.prerelease,
+        target: release.target_commitish,
+        tag: release.tag_name,
         assets: release.assets,
         body: release.body,
         createdAt: release.created_at,
@@ -1942,25 +2011,52 @@ function stableRegistryVersion(value) {
 }
 
 /** A verified older tagged source cannot replace the shared stable channel. */
-function assertLatestCanAdvance(pkg, npmEnv, registry) {
+function assertPublicationOrder(pkg, npmEnv, registry) {
+  const latest = observedChannel(pkg, npmEnv, registry, "latest");
+  if (options.tag === "next") {
+    assertIsolatedOrder(pkg, npmEnv, registry, latest);
+    return;
+  }
+  if (latest === undefined) return;
+  assertOrdered(pkg.version, latest, "latest");
+}
+
+function assertOrdered(version, observed, channel) {
+  const candidate = stableRegistryVersion(version);
+  const current = stableRegistryVersion(observed);
+  if (!candidate || !current)
+    fail("npm " + channel + " could not be ordered against the stable release version.");
+  if (compareStableVersions(current, candidate) > 0)
+    fail("npm " + channel + " already points to a newer stable release (" + observed + ").");
+}
+
+function assertIsolatedOrder(pkg, npmEnv, registry, latest) {
+  if (!stableRegistryVersion(latest)) fail("next requires a stable npm latest");
+  assertOrdered(pkg.version, latest, "latest");
+  const prior = priorLatest({ repo: githubRepository(), tag: releaseTag(pkg.version) });
+  if (prior.tag !== releaseTag(latest))
+    fail("next requires matching npm and GitHub Latest predecessors");
+  if (pkg.initialLatestId !== undefined && pkg.initialLatestId !== prior.id)
+    fail("GitHub Latest changed during publication");
+  pkg.initialLatestId = prior.id;
+  const next = observedChannel(pkg, npmEnv, registry, "next");
+  if (next !== undefined) assertOrdered(pkg.version, next, "next");
+}
+
+function observedChannel(pkg, npmEnv, registry, channel) {
   const { observation } = resolveVersionExistence({
     attempts: prePublishProbeAttempts,
-    read: () => npmViewDistTagResult(pkg, npmEnv, registry, "latest", true),
+    read: () => npmViewDistTagResult(pkg, npmEnv, registry, channel, true),
     onPending: (state, attempt) =>
       console.log(
-        `release-publish: PREPUBLISH npm latest pending (attempt ${String(attempt)}: ${state.reason}).`,
+        `release-publish: PREPUBLISH npm ${channel} pending (attempt ${String(attempt)}: ${state.reason}).`,
       ),
     wait: waitForRegistryPropagation,
   });
-  if (observation.kind === "missing") return;
-  const candidate = stableRegistryVersion(pkg.version);
-  const latest =
-    observation.kind === "available" ? stableRegistryVersion(observation.version) : undefined;
-  if (candidate === undefined || latest === undefined)
-    fail("npm latest could not be ordered against the stable release version.");
-  if (compareStableVersions(latest, candidate) > 0) {
-    fail(`npm latest already points to a newer stable release (${observation.version}).`);
-  }
+  if (observation.kind === "missing") return undefined;
+  if (observation.kind !== "available")
+    fail("npm " + channel + " could not be ordered against the stable release version.");
+  return observation.version;
 }
 
 function versionExistsBeforePublish(pkg, registry) {
@@ -2029,10 +2125,14 @@ function positiveRunId(value) {
   return Number.isSafeInteger(id) && id > 0 ? id : undefined;
 }
 
-// #4931: the stable tag build that authorize named for the portable assets also staged and
-// qualified the npm root, so the one run id binds both; the release dispatch publishes.
+// The authorized npm run and the attesting portable run have separate identities.
+function qualificationRun(field) {
+  const dedicated = process.env["KEIKO_NPM_BUILD_" + field];
+  if (options.npmFirst || options.completePortable) return dedicated;
+  return dedicated ?? process.env["KEIKO_PORTABLE_ASSETS_" + field];
+}
 function npmQualificationCoordinates(manifest) {
-  const runId = positiveRunId(process.env.KEIKO_PORTABLE_ASSETS_RUN_ID);
+  const runId = positiveRunId(qualificationRun("RUN_ID"));
   const releaseRunId = positiveRunId(process.env.KEIKO_NPM_RELEASE_RUN_ID);
   if (runId === undefined || releaseRunId === undefined) {
     fail(
@@ -2136,7 +2236,7 @@ function readNpmTagBuild(coordinates) {
   assertNpmQualificationRun(workflowRun, coordinates);
   // Authorize named the run's current attempt. The npm root is judged against it; like a portable
   // target it may stem from an earlier attempt of the same run.
-  if (workflowRun.run_attempt !== Number(process.env.KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT)) {
+  if (workflowRun.run_attempt !== Number(qualificationRun("RUN_ATTEMPT"))) {
     fail("the npm qualification run attempt is not the one the release authorized.");
   }
   assertQualifiedNpmTagAtHead(coordinates);
@@ -2161,15 +2261,18 @@ function readNpmTagBuild(coordinates) {
 
 function readQualifiedNpmArtifactSet(manifest) {
   const coordinates = npmQualificationCoordinates(manifest);
-  const { repository } = coordinates;
   const { runPath, workflowRun, artifacts, artifactId, stage, jobs } = readNpmTagBuild(coordinates);
   const { releaseRunPath, releaseRun, releaseJobs } = readNpmReleaseRun(coordinates);
+  const signedAdmission = signedMacRoute();
   const qualified = qualifiedNpmArtifactSet({
-    treeProvenJobs: treeProvenReleaseJobs({
-      runGh: npmQualificationGithub,
-      repository,
-      sha: coordinates.commit,
-    }),
+    signedAdmission,
+    // Hosted route: a Mac check may be skipped only when this publisher proves it on the commit.
+    treeProvenJobs: () =>
+      treeProvenReleaseJobs({
+        runGh: npmQualificationGithub,
+        repository: coordinates.repository,
+        sha: coordinates.commit,
+      }),
     run: workflowRun,
     releaseRun,
     releaseJobs,
@@ -2296,6 +2399,25 @@ function extractNpmQualificationFile({
   return join(directory, file);
 }
 
+/** The one route of Mac evidence this release run was authorized with. */
+function signedMacRoute() {
+  try {
+    return macEvidenceRoute(process.env.KEIKO_RELEASE_MAC_EVIDENCE) === "signed";
+  } catch (error) {
+    return fail(error.message);
+  }
+}
+
+// On the hosted route the Macs' own receipts and jobs are the evidence, and there is no statement.
+function verifyMacRoot(productSha256) {
+  if (!signedMacRoute()) return undefined;
+  return checkStagedRoot({
+    git: (args) => run("git", args, { stdio: "pipe" }).stdout,
+    productSha256,
+    proofPath: process.env.KEIKO_RELEASE_MAC_PROOFS,
+  });
+}
+
 function readQualifiedNpmRoot(
   manifest,
   { repository, commit, stage, receipts: receiptArtifacts },
@@ -2316,6 +2438,7 @@ function readQualifiedNpmRoot(
   // digest of exactly these downloaded bytes.
   const productSha256 = sha256FileChunked(tarballPath);
   assertNpmReleaseTarball(tarballPath, productSha256);
+  const local = verifyMacRoot(productSha256)?.["release-mac-runtime-arm64"];
   const receipts = receiptArtifacts.map(({ target, artifact }) => {
     const path = extractNpmQualificationFile({
       repository,
@@ -2330,7 +2453,12 @@ function readQualifiedNpmRoot(
       fail(`the verified npm runtime receipt does not name ${target}.`);
     return receipt;
   });
+  // The PR commit and the tagged squash may differ. The host bound both
+  // identities through the guest checkout tree and the actual installed bytes.
+  if (local) receipts.push(local.receipt);
   assertNpmReleaseReceipts({
+    signedAdmission: local !== undefined,
+    guestCommit: local?.guestCommit,
     manifest,
     lockfile: readJson("package-lock.json"),
     register: readCodingRuntimeReleases(),
@@ -2389,7 +2517,7 @@ function verifyNpmPublisherBeforeMutation(artifacts) {
 }
 
 function loadQualifiedNpmRoot(manifest, options) {
-  if (!stableLatestRelease(manifest, options) || options.dryRun) return undefined;
+  if (!governedRelease(manifest) || options.dryRun) return undefined;
   const artifacts = readQualifiedNpmArtifactSet(manifest);
   const root = mkdtempSync(join(tmpdir(), "keiko-qualified-npm-"));
   const cleanup = () => rmSync(root, { force: true, recursive: true });
@@ -2471,8 +2599,10 @@ function runRegistryMutation(pkg, args, options) {
 
 function publishPackageToRegistry(pkg, npmEnv, options) {
   const { qualifiedRoot } = pkg;
-  if (qualifiedRoot !== undefined)
+  if (qualifiedRoot !== undefined) {
     assertNpmReleaseTarball(qualifiedRoot.tarballPath, qualifiedRoot.sha256);
+    verifyMacRoot(qualifiedRoot.sha256);
+  }
   console.log(
     `release-publish: PUBLISH ${pkg.spec} from ${qualifiedRoot === undefined ? pkg.packageDir : "the qualified root tarball"}.`,
   );
@@ -2620,7 +2750,12 @@ function recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv) {
   });
   if (deploymentResult.kind === "failed") fail(deploymentResult.failure);
 
+  // Only the registry has advanced. The scheduled observer independently
+  // checks the signed draft receipt until promotion runs the strict final gate.
+  if (options.npmFirst) return;
   const alignment = checkReleaseAlignment({
+    channels: readReleaseImpactCatalog().entries,
+    publishedChannel: options.tag,
     checkoutVersion: rootPackage.version,
     packageName: rootPackage.name,
     registry: options.registry,
@@ -2637,6 +2772,11 @@ function recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv) {
 
 const options = parseArgs(process.argv.slice(2));
 const rootManifest = readJson("package.json");
+if (rootManifest.version.includes("-") && options.tag === "next")
+  fail("next requires a stable version.");
+if (governedRelease(rootManifest)) {
+  publicationChannel(readReleaseImpactCatalog().entries, rootManifest, options.tag);
+}
 const workspaces = collectWorkspaceManifests();
 validateReleaseManifests(rootManifest, workspaces, await currentCompiledPinIdentities());
 const workspacePackages = [];
@@ -2670,6 +2810,15 @@ run("npm", ["run", options.planOnly ? "check:release-impact" : "check:release-im
   stdio: "inherit",
   env: releaseImpactEnv,
 });
+if (options.npmFirst || options.completePortable) {
+  if (
+    options.npmFirst &&
+    (options.portableAssetsManifest || options.completePortable || options.skipSmoke)
+  )
+    fail("npm admission cannot consume portable assets");
+  if (!governedRelease(rootManifest) || !portableUploadEnabled(options) || options.planOnly)
+    fail("split delivery requires a live stable latest release with GitHub publication enabled");
+}
 const portableAssets = loadPortableAssets(rootManifest, options);
 const folderPackages = loadFolderPackages(rootManifest, options, portableAssets);
 const githubReleaseNotes = releaseNotes(rootManifest, options);
@@ -2684,6 +2833,7 @@ proveReleaseSigningKeyBeforePublishing({
   fail,
   log: console.log,
   portableAssetCount: portableAssets.length,
+  reserveDraft: options.npmFirst,
   signingKey: portableReleaseSigningKey,
   trustedKeys: portableReleaseTrustedKeys,
   uploadEnabled: portableUploadEnabled(options),
@@ -2702,7 +2852,7 @@ try {
     reservation = reserveVerifiedNpmPublication(rootPackage.qualifiedRoot);
     console.log(`release-publish: holding npm publication reservation ${reservation.holder}.`);
     verifyNpmPublisherBeforeMutation(rootPackage.qualifiedRoot.artifacts);
-    assertLatestCanAdvance(rootPackage, npmEnv, options.registry);
+    assertPublicationOrder(rootPackage, npmEnv, options.registry);
   }
   // Stable latest already passed prepack in the credential-free stage and is published as the
   // exact tarball the native consumers installed. Local previews and prereleases use the same
@@ -2712,9 +2862,6 @@ try {
     stagedPackage = createStagedPublishPackage();
     rootPackage.packageDir = stagedPackage.packageDir;
   }
-  // Stable publication is one transaction: this run uploads, API-binds and signs the exact
-  // three-target bundle before npm learns the latest dist-tag. A prepublished unsigned evaluation
-  // surface cannot satisfy the release-trust contract.
   const qualifiedVersionExists =
     rootPackage.qualifiedRoot === undefined
       ? undefined
@@ -2722,37 +2869,25 @@ try {
   if (qualifiedVersionExists === true)
     assertPublishedNpmRootIntegrity(rootPackage, npmEnv, options.registry);
   const uploadsAssets = portableAssets.length > 0;
-  if (stableLatestRelease(rootManifest, options) && !uploadsAssets) {
+  if (governedRelease(rootManifest) && !options.dryRun && !uploadsAssets && !options.npmFirst) {
     fail(
       "stable latest is missing portable downloads: supply the portable release-trust bundle from the stable-tag workflow.",
     );
   }
-  const releaseInfo =
-    uploadsAssets && portableUploadEnabled(options)
-      ? ensurePortableRelease(rootPackage, options, githubReleaseNotes)
-      : undefined;
-  if (releaseInfo === undefined) {
-    assertPublishedReleaseBody(rootPackage, options, githubReleaseNotes);
+  assertSplitAuthority(rootPackage, qualifiedVersionExists);
+  const releaseInfo = deliveryDraft(uploadsAssets, qualifiedVersionExists === true);
+  if (options.reserveDraft) {
+    retainAuthorization(rootPackage, releaseInfo);
+  } else if (options.completePortable) {
+    if (!qualifiedVersionExists)
+      fail("portable completion requires the already published npm version");
+    finishPortable(rootPackage, releaseInfo, options, npmEnv);
   } else {
-    publishPortableReleaseAssets(options, portableAssets, releaseInfo, folderPackages);
-    assertUploadedPortableSetComplete(releaseInfo);
+    publishRegistry(releaseInfo, qualifiedVersionExists);
   }
-  for (const pkg of workspacePackages) {
-    publishPackage(pkg, npmEnv, options, hasToken);
-  }
-  publishPackage(rootPackage, npmEnv, options, hasToken, qualifiedVersionExists);
-
-  if (!options.dryRun) {
-    for (const pkg of publishPlan) {
-      verifyPackage(pkg, npmEnv, options.registry, options.tag);
-    }
-  }
-  runRegistrySmoke(rootPackage, options, npmEnv);
-  if (releaseInfo === undefined) {
-    const finalReleaseInfo = ensureGithubRelease(rootPackage, options, githubReleaseNotes);
-    publishPortableReleaseAssets(options, portableAssets, finalReleaseInfo, folderPackages);
-  }
-  if (options.tag === "latest" && !options.dryRun) {
+  if (governedRelease(rootManifest) && options.tag === "next" && !options.dryRun)
+    assertPublicationOrder(rootPackage, npmEnv, options.registry);
+  if (!options.reserveDraft && governedRelease(rootManifest) && !options.dryRun) {
     recordAndVerifyReleaseAlignment(rootPackage, options, npmEnv);
   }
 } finally {
@@ -2770,4 +2905,212 @@ try {
     }
   }
 }
-console.log(`release-publish: PASS - ${rootPackage.spec} published as ${options.tag}.`);
+if (options.reserveDraft)
+  console.log("release-publish: PASS - draft ownership ready for retention.");
+else if (options.completePortable)
+  console.log("release-publish: PASS - verified portable delivery is public.");
+else console.log(`release-publish: PASS - ${rootPackage.spec} published as ${options.tag}.`);
+
+function assertSplitAuthority(pkg, qualifiedVersionExists) {
+  if (!(options.npmFirst || options.completePortable)) return;
+  if (!pkg.qualifiedRoot?.artifacts.publisherJob)
+    fail("split delivery requires the active protected publisher before opening a draft");
+  if (options.reserveDraft && qualifiedVersionExists)
+    fail("a new draft cannot reserve an already published version");
+}
+
+function ownershipPath() {
+  return join(process.env.RUNNER_TEMP, "portable-ownership.json");
+}
+
+function retainAuthorization(pkg, draft) {
+  const identity = validateDraft(pkg, draft);
+  const authorization = draftAuthorization(
+    identity,
+    portableReleaseSigningKey(),
+    portableReleaseTrustedKeys(),
+  );
+  writeFileSync(ownershipPath(), JSON.stringify(authorization), { flag: "wx", mode: 0o600 });
+}
+
+function receiptPath() {
+  return join(process.env.RUNNER_TEMP, "portable-handoff.json");
+}
+
+function verifiedDelivery() {
+  const input = readJsonFile(receiptPath());
+  const run = rootPackage.qualifiedRoot.artifacts;
+  const recovery = run.releaseRunAttempt > input.attempt;
+  const claim = verifyHandoff(input, portableReleaseTrustedKeys(), new Date(), recovery);
+  if (claim.runId !== run.releaseRunId || claim.attempt > run.releaseRunAttempt)
+    fail("foreign portable delivery attempt");
+  return claim;
+}
+
+function deliveryDraft(uploadsAssets, npmPublished) {
+  if (!portableUploadEnabled(options) || (!uploadsAssets && !options.npmFirst)) return undefined;
+  if (options.completePortable) assertReservedDraft(verifiedDelivery(), npmPublished);
+  if (options.npmFirst && !options.reserveDraft)
+    assertReservedDraft(readAuthorization(), npmPublished);
+  if (options.reserveDraft) assertDraftBeforeNpm();
+  return ensurePortableRelease(rootPackage, options, githubReleaseNotes);
+}
+
+// A later attempt of the same run repeats the checks on the release it already made public. It
+// writes nothing: the published branch of the delivery only verifies.
+function isLaterAttempt(signedAttempt) {
+  return rootPackage.qualifiedRoot.artifacts.releaseRunAttempt > signedAttempt;
+}
+
+// Verify the numeric id before opening an existing draft. Neither the registry
+// phase nor completion can create a replacement.
+function assertReservedDraft(proof, npmPublished) {
+  const view = existingDraft();
+  const ownPublicRelease = view?.isDraft === false && npmPublished && isLaterAttempt(proof.attempt);
+  if (!(view?.isDraft === true || ownPublicRelease) || view.databaseId !== proof.release.releaseId)
+    fail("original signed draft is missing or changed");
+}
+
+function existingDraft() {
+  const view = gh([
+    "release",
+    "view",
+    releaseTag(rootPackage.version),
+    "--repo",
+    githubRepository(),
+    "--json",
+    "name,databaseId,isDraft,body,assets",
+  ]);
+  if (view.status !== 0) {
+    if (String(view.stderr ?? "").includes("release not found")) return undefined;
+    fail("draft ownership could not be established");
+  }
+  const parsed = jsonFromCommand(view);
+  if (!parsed) fail("invalid draft metadata");
+  return parsed;
+}
+
+function assertDraftBeforeNpm() {
+  const current = existingDraft();
+  if (current !== undefined)
+    fail("existing GitHub draft or public release needs explicit completion recovery");
+}
+
+function readAuthorization() {
+  const claim = verifyAuthorization(readJsonFile(ownershipPath()), portableReleaseTrustedKeys());
+  const run = rootPackage.qualifiedRoot.artifacts;
+  if (
+    claim.runId !== run.releaseRunId ||
+    !Number.isSafeInteger(claim.attempt) ||
+    claim.attempt < 1 ||
+    claim.attempt > run.releaseRunAttempt
+  )
+    fail("foreign draft reservation");
+  return claim;
+}
+
+function assertSameDelivery(receipt, identity) {
+  for (const [field, expected] of Object.entries(identity))
+    if (JSON.stringify(receipt[field]) !== JSON.stringify(expected))
+      fail("portable handoff differs at " + field);
+}
+
+function bindOriginalDraft(pkg, draft, record) {
+  const recovery = record.attempt < pkg.qualifiedRoot.artifacts.releaseRunAttempt;
+  if (draft.published === true && !recovery)
+    fail("refusing a public release outside a retry of its own run");
+  const identity = validateDraft(pkg, draft, recovery, record.previous);
+  if (recovery) identity.attempt = record.attempt;
+  assertSameDelivery(record, identity);
+  return identity;
+}
+
+function publishRegistry(releaseInfo, qualifiedVersionExists) {
+  if (options.npmFirst) {
+    bindOriginalDraft(rootPackage, releaseInfo, readAuthorization());
+  } else if (releaseInfo === undefined) {
+    assertPublishedReleaseBody(rootPackage, options, githubReleaseNotes);
+  } else {
+    publishPortableReleaseAssets(options, portableAssets, releaseInfo, folderPackages);
+    assertUploadedPortableSetComplete(releaseInfo);
+  }
+  if (!(options.npmFirst && qualifiedVersionExists)) {
+    for (const pkg of workspacePackages) publishPackage(pkg, npmEnv, options, hasToken);
+    publishPackage(rootPackage, npmEnv, options, hasToken, qualifiedVersionExists);
+  }
+  if (!options.dryRun) {
+    for (const pkg of publishPlan) verifyPackage(pkg, npmEnv, options.registry, options.tag);
+  }
+  runRegistrySmoke(rootPackage, options, npmEnv);
+  if (options.npmFirst) prepareHandoff(rootPackage, releaseInfo);
+  if (releaseInfo === undefined) {
+    const finalReleaseInfo = ensureGithubRelease(rootPackage, options, githubReleaseNotes);
+    publishPortableReleaseAssets(options, portableAssets, finalReleaseInfo, folderPackages);
+  }
+}
+
+function priorLatest(release) {
+  const prior = jsonFromCommand(runGh(["api", "repos/" + release.repo + "/releases/latest"]));
+  return requirePredecessor(prior, release.tag);
+}
+
+function deliveryIdentity(pkg, draft, signedPrevious) {
+  const { artifacts, integrity, sha256 } = pkg.qualifiedRoot;
+  if (!draft?.draft && !draft?.published)
+    fail("split delivery requires the active protected publisher and its draft");
+  return {
+    release: { releaseId: draft.id },
+    repository: draft.repo,
+    tag: draft.tag,
+    commit: artifacts.commit,
+    runId: artifacts.releaseRunId,
+    attempt: artifacts.releaseRunAttempt,
+    packageName: pkg.name,
+    integrity,
+    sha256,
+    // A public release is Latest itself; its predecessor is the one signed before promotion.
+    previous: draft.published === true ? signedPrevious : priorLatest(draft),
+  };
+}
+
+function validateDraft(pkg, draft, recovery = false, signedPrevious = undefined) {
+  const identity = deliveryIdentity(pkg, draft, signedPrevious);
+  const remote = jsonFromCommand(
+    runGh(["api", "repos/" + draft.repo + "/releases/" + String(draft.id)]),
+  );
+  if (
+    !matchesHandoff(
+      { ...remote, tag: remote?.tag_name, target: remote?.target_commitish },
+      draft,
+      identity,
+    ) ||
+    !Array.isArray(remote.assets) ||
+    (!recovery && remote.assets.length !== 0)
+  )
+    fail("refusing a replaced, populated or foreign draft before promotion");
+  return identity;
+}
+
+function prepareHandoff(pkg, draft) {
+  const previous = readAuthorization();
+  const details = bindOriginalDraft(pkg, draft, previous);
+  const statement = signedHandoff(
+    details,
+    portableReleaseSigningKey(),
+    portableReleaseTrustedKeys(),
+    new Date(),
+    previous.attempt < pkg.qualifiedRoot.artifacts.releaseRunAttempt,
+  );
+  writeFileSync(receiptPath(), JSON.stringify(statement), {
+    flag: "wx",
+    mode: 0o600,
+  });
+}
+
+function finishPortable(pkg, draft, input, env) {
+  const record = verifiedDelivery();
+  bindOriginalDraft(pkg, draft, record);
+  verifyPackage(pkg, env, input.registry, input.tag);
+  publishPortableReleaseAssets(input, portableAssets, draft, folderPackages);
+  assertUploadedPortableSetComplete(draft);
+}

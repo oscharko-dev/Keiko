@@ -66,11 +66,11 @@ afterEach(() => {
 });
 
 describe("cmdInstall — O_EXCL TOCTOU defense (MINOR)", () => {
-  it("surfaces EEXIST from openSync when a file appears between existsSync and openSync", () => {
+  it("surfaces EEXIST from openSync when a file appears between existsSync and openSync", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-launcher-toctou-"));
     tempRoots.push(root);
     const home = join(root, "home");
-    const stateDir = join(root, "state");
+    const stateDir = join(home, ".keiko");
     mkdirSync(home, { recursive: true });
     mkdirSync(stateDir, { recursive: true });
     // Pre-create the approved dir so `mkdirSync` doesn't go through the mocked `openSync`
@@ -79,11 +79,12 @@ describe("cmdInstall — O_EXCL TOCTOU defense (MINOR)", () => {
     // Sanity: the dir exists.
     writeFileSync(join(home, ".local/share/applications/.placeholder"), "");
     const c = makeIo();
-    const code = runLauncherCli(
+    const code = await runLauncherCli(
       ["install"],
       c.io,
       {},
       {
+        cwd: home,
         homedir: () => home,
         platform: () => "linux",
         resolveExe: () => "/usr/local/bin/keiko",

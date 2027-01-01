@@ -1,5 +1,9 @@
 import assert from "node:assert/strict";
 import { URL } from "node:url";
+import {
+  closeComposerConnectors,
+  openComposerConnectors,
+} from "../../../tests/e2e/support/chat-composer.ts";
 
 /** Creation verifies automatically; observe that request instead of issuing a second check. */
 export async function verifyPodAction(page, action) {
@@ -66,29 +70,19 @@ const ACCESS_MODE_LABELS = Object.freeze({
   "autonomous-delivery": "Full access",
 });
 
-/** The composer's Connectors button; its name carries the active count once any is on. */
-function connectorsTrigger(chat) {
-  return chat.getByRole("button", { name: /^Connectors(?::|$)/u });
-}
-
 /** The panel is portalled to the document body, outside the Chat window. */
 function connectorsPanel(page) {
   return page.getByRole("region", { name: "Connectors", exact: true });
 }
 
 export async function openConnectors(page, chat) {
-  const trigger = connectorsTrigger(chat);
-  if ((await trigger.getAttribute("aria-expanded")) !== "true") await trigger.click();
   const panel = connectorsPanel(page);
-  await panel.waitFor();
-  return panel;
+  return (await panel.isVisible()) ? panel : openComposerConnectors(chat);
 }
 
-/** Escape closes the panel and returns focus to its trigger. */
+/** Escape closes the panel and returns focus to the control that opened it. */
 export async function closeConnectors(chat) {
-  const trigger = connectorsTrigger(chat);
-  if ((await trigger.getAttribute("aria-expanded")) === "true") await trigger.press("Escape");
-  await trigger.and(trigger.page().locator('[aria-expanded="false"]')).waitFor();
+  await closeComposerConnectors(chat.page());
 }
 
 /** The Pod's switch is on only after the server confirmed the binding on the Chat. */

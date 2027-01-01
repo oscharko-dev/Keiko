@@ -8,7 +8,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/workspace-trust";
 import { I18nProvider } from "@/lib/i18n";
-import { fetchFilesTree, fetchGitStatus, fetchProjects } from "../../../../../lib/api";
+import { ApiError, fetchFilesTree, fetchGitStatus, fetchProjects } from "../../../../../lib/api";
 import type { WorkspaceManifestView } from "../../hooks/useWorkspaceManifest";
 import { MultiRootFilesWidget } from "./MultiRootFilesWidget";
 
@@ -163,6 +163,21 @@ beforeEach(() => {
 afterEach(() => vi.clearAllMocks());
 
 describe("MultiRootFilesWidget root isolation over the real file tree", () => {
+  it("offers one browser connection until the last waiting root closes", async () => {
+    const user = userEvent.setup();
+    vi.mocked(fetchFilesTree).mockRejectedValue(new ApiError("BROWSER_SESSION_REQUIRED", "x", 401));
+    renderExplorer([
+      root("root-populated", POPULATED_ROOT, "Populated"),
+      root("root-empty", EMPTY_ROOT, "Empty"),
+    ]);
+    await waitFor(() => expect(fetchFilesTree).toHaveBeenCalledTimes(2));
+    expect(await screen.findAllByText(/not connected/u)).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: `Populated ${POPULATED_ROOT}` }));
+    expect(screen.getAllByText(/not connected/u)).toHaveLength(1);
+    await user.click(screen.getByRole("button", { name: `Empty ${EMPTY_ROOT}` }));
+    expect(screen.queryByText(/not connected/u)).toBeNull();
+  });
+
   it("lets only the focused root write the shared active-file binding", async () => {
     // One Files window owns ONE cfg, and onActiveFileChange is its writer. Every root group used to
     // receive that writer unchanged, so a non-focused group's mount and directory load re-pointed

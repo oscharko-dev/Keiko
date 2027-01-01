@@ -9,6 +9,7 @@ import type { DatabaseSync } from "node:sqlite";
 import { readDocumentTextSpan } from "../discovery/persist.js";
 import { lexicalExactText, lexicalIndexedText } from "../retrieval/lexical-normalization.js";
 import type { KnowledgeStore } from "../store.js";
+import { rollBackFailedSavepoint } from "../transaction.js";
 
 const DELETE_LEXICAL_FOR_DOCUMENT_SQL =
   "DELETE FROM chunk_lexical_index WHERE capsule_id = :c AND document_id = :d";
@@ -72,8 +73,7 @@ function runInSavepoint(db: DatabaseSync, name: string, work: () => void): void 
     work();
     db.exec(`RELEASE ${name}`);
   } catch (cause) {
-    db.exec(`ROLLBACK TO ${name}`);
-    db.exec(`RELEASE ${name}`);
+    rollBackFailedSavepoint(db, name);
     throw cause;
   }
 }

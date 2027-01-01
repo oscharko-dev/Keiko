@@ -75,7 +75,9 @@ import {
   handleGetCodingRuntimeRun,
   openCodingRuntimeSse,
 } from "./codingRuntimeRoutes.js";
-import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
+import { CodingRuntimeEventHub } from "./codingRuntimeEventHub.js";
+import type { CodingWorkbenchRuntimeGitOutcome } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { codingUndoUnavailable, publicRevertState } from "./codingRuntimeRevert.js";
 import { productionOpenCodeToolProfile } from "../deps.js";
 
 import { createOpenCodeMcpServerListing } from "./opencodeNativeMcpAuthorization.js";
@@ -1393,35 +1395,115 @@ describe("coding runtime routes", () => {
       expect((answer.body as { git?: unknown }).git).toEqual(asked === 1 ? git : undefined);
     });
 
-    it("names Windows exactly while its tool set records no snapshots", () => {
-      expect(productionOpenCodeToolProfile("win32")).not.toBe("native");
-      expect(codingUndoUnavailable("win32")).toBe("windows");
-      expect(productionOpenCodeToolProfile("darwin")).toBe("native");
-      expect(codingUndoUnavailable("darwin")).toBeUndefined();
+    it("keeps the Windows fallback for the legacy direct profile", () => {
+      expect(codingUndoUnavailable("win32", "direct")).toBe("windows");
+      expect(codingUndoUnavailable("darwin", "native")).toBeUndefined();
     });
 
-    // Windows runs have the direct tool set, which records no snapshots (#74).
-    it.each([
-      ["win32", "windows"],
-      ["darwin", undefined],
-      ["linux", undefined],
-    ] as const)("says on %s why a paired operator gets no Undo: %s", async (platform, reason) => {
+    it("lets Windows native runs report the Undo reason for their own settled turn", () => {
+      expect(
+        codingUndoUnavailable("win32", productionOpenCodeToolProfile("win32")),
+      ).toBeUndefined();
+    });
+
+    it.each(["win32", "darwin", "linux"] as const)(
+      "uses run state to report Undo on %s",
+      async (platform) => {
+        const session = pairedAppSession();
+        const deps = runtime({ codingAppSessionChannel: session.channel });
+        (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
+          Promise.resolve(undefined);
+        const actual = process.platform;
+        Object.defineProperty(process, "platform", { value: platform });
+        try {
+          const answer = await handleCodingRuntimeRevertState(
+            context("", { runId: "run-1" }, runPath, session.cookie),
+            deps,
+          );
+
+          expect(answer).toEqual({ status: 200, body: { session: "active" } });
+        } finally {
+          Object.defineProperty(process, "platform", { value: actual });
+        }
+      },
+    );
+
+    it("relays a damaged Undo record without a competing restart", async () => {
+      const session = pairedAppSession();
+      const deps = runtime({ codingAppSessionChannel: session.channel });
+      const revert = {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "undo-record-damaged",
+      };
+      (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
+        Promise.resolve(revert);
+      const response = await handleCodingRuntimeRevertState(
+        context("", { runId: "run-1" }, runPath, session.cookie),
+        deps,
+      );
+      expect(response.body).toMatchObject({ session: "active", revert });
+    });
+
+    it("names a restart of Keiko beside the run, without counts nobody knows", async () => {
       const session = pairedAppSession();
       const deps = runtime({ codingAppSessionChannel: session.channel });
       (deps.codingRuntimeOrchestrator as unknown as { revertState: unknown }).revertState = () =>
-        Promise.resolve(undefined);
-      const actual = process.platform;
-      Object.defineProperty(process, "platform", { value: platform });
-      try {
-        const answer = await handleCodingRuntimeRevertState(
-          context("", { runId: "run-1" }, runPath, session.cookie),
-          deps,
-        );
+        Promise.resolve({
+          staged: false,
+          fileCount: 0,
+          additions: 0,
+          deletions: 0,
+          unavailable: "keiko-restarted",
+        });
 
-        expect((answer.body as { unavailable?: unknown }).unavailable).toBe(reason);
-      } finally {
-        Object.defineProperty(process, "platform", { value: actual });
-      }
+      const answer = await handleCodingRuntimeRevertState(
+        context("", { runId: "run-1" }, runPath, session.cookie),
+        deps,
+      );
+
+      expect(answer).toEqual({
+        status: 200,
+        body: { session: "active", unavailable: "keiko-restarted" },
+      });
+    });
+
+    it.each([
+      ["changed files", { state: "read", changed: true }, "state-path-too-long"],
+      ["changed nothing", { state: "read", changed: false }, undefined],
+      [
+        "committed too many files to list",
+        { state: "uncounted", commit: {} },
+        "state-path-too-long",
+      ],
+      ["left too many files to list", { state: "uncounted" }, undefined],
+      ["cannot be read", { state: "unreadable" }, undefined],
+      ["has no answer", undefined, undefined],
+    ] as const)(
+      "tells the window that no record was possible only when Git says the turn %s",
+      (_name, git, unavailable) => {
+        const counts = { staged: false, fileCount: 0, additions: 0, deletions: 0 };
+        const state = { ...counts, unavailable: "no-record-possible" } as const;
+        const answer = publicRevertState(
+          state,
+          git as CodingWorkbenchRuntimeGitOutcome | undefined,
+        );
+        expect(answer).toEqual(unavailable === undefined ? counts : { ...counts, unavailable });
+      },
+    );
+
+    it("passes a proven reason on whatever Git says", () => {
+      const state = {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "turn-not-recorded",
+      } as const;
+      expect(publicRevertState(state, undefined)).toEqual(state);
+      expect(publicRevertState(undefined, undefined)).toBeUndefined();
     });
 
     it("reports no undo for a run the runtime cannot revert", async () => {
@@ -3234,6 +3316,30 @@ describe("coding runtime routes", () => {
         { extra: { surface: "coding-run-admission", phase: "released", releaseReason: "aborted" } },
       ]);
     });
+  });
+
+  it("resumes a live run after the tab closes and delivers its terminal state", async () => {
+    const hub = new CodingRuntimeEventHub({ maxSubscribers: 1 });
+    const runId = "run-1";
+    const status = { schemaVersion: "1", kind: "status", runId, state: "running" } as const;
+    const first = context("", { runId });
+    await openCodingRuntimeSse(first.res, first.req, hub, runId, undefined);
+    const started = hub.publish({ ...status, revision: 1 });
+    if (!started.ok) throw new Error(started.reason);
+    const closed = first.res as unknown as FakeResponse;
+    expect(closed.chunks.join("")).toContain(`id: ${started.event.cursor}`);
+    closed.destroy();
+
+    expect(hub.publish({ ...status, revision: 2 }).ok).toBe(true);
+    const next = context("", { runId });
+    await openCodingRuntimeSse(next.res, next.req, hub, runId, started.event.cursor);
+    const reopened = next.res as unknown as FakeResponse;
+    expect(reopened.chunks.join("")).toContain('"revision":2');
+    expect(reopened.chunks.join("")).not.toContain(`id: ${started.event.cursor}`);
+    expect(hub.publish({ ...status, state: "succeeded", revision: 3 }).ok).toBe(true);
+    expect(reopened.chunks.join("")).toContain('"state":"succeeded"');
+    expect(reopened.writableEnded).toBe(true);
+    expect(closed.chunks.join("")).not.toContain('"revision":2');
   });
 
   it("detaches the SSE subscriber exactly once when the response closes", () => {

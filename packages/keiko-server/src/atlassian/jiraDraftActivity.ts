@@ -61,6 +61,7 @@ const JIRA_DRAFT_OPERATION = defineActivityLogOperation({
     ...JIRA_TEMPLATE_RULE_COUNT_FIELDS,
     settledCount: { type: "integer", dataClass: "count", required: false },
     pendingCount: { type: "integer", dataClass: "count", required: false },
+    identityConflictCount: { type: "integer", dataClass: "count", required: false },
     // A staging call or a create run: Jira reads sent, and reads answered from the invocation's own
     // memo (a create run shares only batch-identical create metadata; search and read-back stay live).
     readCount: { type: "integer", dataClass: "count", required: false },
@@ -138,6 +139,9 @@ export function recordJiraDraftActivity(
         ...jiraTemplateRuleCountFields(input.violationRuleCounts),
         ...(input.settledCount === undefined ? {} : { settledCount: input.settledCount }),
         ...(input.pendingCount === undefined ? {} : { pendingCount: input.pendingCount }),
+        ...(input.identityConflictCount === undefined
+          ? {}
+          : { identityConflictCount: input.identityConflictCount }),
         ...readFields(input),
         durationMs: input.durationMs,
         completeness: errorKind === undefined ? "complete" : "partial",

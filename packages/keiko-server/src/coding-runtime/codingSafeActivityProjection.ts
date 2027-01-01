@@ -1,7 +1,6 @@
 import type { CodingAppSessionModelProgress } from "@oscharko-dev/keiko-contracts/runtime/coding-app-session";
 import { CODING_RUN_PAUSE_CREDIT_MAX_MS } from "./codingRunActiveClock.js";
 import type { ModelProgressStep } from "../chat-model-progress.js";
-import { createHash } from "node:crypto";
 import type {
   CodingSafeActivityFeed,
   CodingSafeActivityMessageAttachment,
@@ -14,6 +13,7 @@ import type {
   VerificationKind,
 } from "@oscharko-dev/keiko-contracts";
 import {
+  callIdDigest,
   countFailedCall,
   createToolFailureLedger,
   EXIT_CODE_CLASSES,
@@ -46,6 +46,7 @@ import {
   unavailableCodingSafeActivityFeed,
   validateCodingSafeActivityFeed,
   isCodingSafeActivityToolPresentation,
+  isCodingSafeActivityFullDiff,
   type CodingSafeActivityToolPresentation,
   type CodingSafeActivityAnswerPage,
   type CodingSafeActivitySentPicture,
@@ -94,6 +95,7 @@ import {
   createRetainedToolDetails,
   heldToolDetail,
   holdToolDetail,
+  readableToolDetail,
   releaseToolDetail,
   restoreRetainedToolDetails,
   toolDetailTexts,
@@ -282,7 +284,7 @@ const NATIVE_TOOL_DENIED_TOOL_SET: ReadonlySet<string> = new Set(NATIVE_TOOL_DEN
  * OpenCode settled a native tool call with its closed `permission.rejected` error type. That token
  * is shared by every permission rejection: a configured rule (such as the mode-independent
  * `external_directory` deny), Keiko's policy hook replying `reject`, and a person pressing Deny. It
- * does not name the origin, so no field here claims one. A matching
+ * does not name the origin. Only a recorded approval outcome can refine the reason. A matching
  * `coding-runtime.native-policy.decided` line exists only when Keiko's policy hook made or relayed
  * the decision. Body-free: the closed tool class and a per-run count, never a path, command or the
  * upstream message.
@@ -300,6 +302,12 @@ const CODING_RUNTIME_NATIVE_TOOL_DENIED_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: true,
       values: [...NATIVE_TOOL_DENIED_TOOLS, "other"],
+    },
+    reason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["permission-rejected", "approval-declined", "approval-expired"],
     },
     occurrenceCount: { type: "integer", dataClass: "count", required: true },
     callIdSha256: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
@@ -455,6 +463,8 @@ export type CodingSafeActivitySignal =
       readonly tool?: string | undefined;
       readonly state: CodingSafeActivityToolState;
       readonly presentation?: CodingSafeActivityToolPresentation;
+      /** Complete redacted edit output for the authenticated detail read, outside the feed. */
+      readonly fullDiff?: string;
       /** Keiko's own verdict on the call, also where it goes in with a runtime read of it. */
       readonly keikoVerdict?: true;
       /**
@@ -469,6 +479,8 @@ export type CodingSafeActivitySignal =
       readonly exitStatusCheck?: VerificationKind | undefined;
       /** The finished call ran in a working directory it named itself, not the session's. */
       readonly ownWorkdir?: boolean | undefined;
+      /** That directory as the call named it; in memory for the run evidence only. */
+      readonly workdir?: string | undefined;
       /** In-memory identity of the check scope and its working directory. */
       readonly checkScopeDigest?: string | undefined;
       /**
@@ -959,11 +971,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
       .flatMap((turn) => turn.tools)
       .find((candidate) => candidate.callId === callId);
     if (tool === undefined) return null;
-    const detail =
-      toolDetailTexts(tool.presentation) ??
-      (tool.presentation?.detailOmitted === true
-        ? heldToolDetail(entry.toolDetails, callId)
-        : undefined);
+    const detail = readableToolDetail(tool.presentation, heldToolDetail(entry.toolDetails, callId));
     return detail === undefined ? null : { schemaVersion: "1", runId, callId, ...detail };
   }
 
@@ -1428,6 +1436,7 @@ class SafeActivityProjection implements CodingSafeActivityProjection {
         { correlationId: correlationIdOrUnknown(runId) },
         {
           tool: denial.tool,
+          reason: denial.reason,
           occurrenceCount: this.nativeToolDenialCount,
           callIdSha256: denial.callIdSha256,
         },
@@ -1882,6 +1891,7 @@ function appendReasoning(
 }
 
 interface NativeToolDenial {
+  readonly reason: "permission-rejected" | "approval-declined" | "approval-expired";
   readonly tool: string;
   readonly callIdSha256: string;
 }
@@ -1899,6 +1909,15 @@ function isOpenCodeDenial(
   return signal.kind === "tool" && signal.state === "denied" && !keikoSignal(signal);
 }
 
+// A settled approval outcome on the held call names the cause; anything else is the permission check.
+function nativeDenialReason(held: CodingSafeActivityTool | undefined): NativeToolDenial["reason"] {
+  if (held?.state !== "denied" && held?.state !== "cancelled") return "permission-rejected";
+  const cause = held.presentation?.refusalCause;
+  return cause === "approval-declined" || cause === "approval-expired"
+    ? cause
+    : "permission-rejected";
+}
+
 // An update from OpenCode itself (it names a message and carries no verdict of Keiko's) that
 // settles a call as denied reports a permission rejection, whatever its origin.
 function newNativeToolDenial(
@@ -1911,6 +1930,7 @@ function newNativeToolDenial(
   );
   const tool = signal.tool ?? existing?.tool ?? "";
   return {
+    reason: nativeDenialReason(existing),
     tool: NATIVE_TOOL_DENIED_TOOL_SET.has(tool) ? tool : "other",
     callIdSha256: callIdDigest(signal.callId),
   };
@@ -1928,7 +1948,7 @@ function applyTool(
   if (existing !== undefined) {
     if (staleOpenCodeRestatement(existing.state, signal)) return "restatement-superseded";
     if (!allowedToolTransition(existing.state, signal.state)) return "tool-transition-refused";
-    const presentation = withFailureCount(
+    const facts = withFailureCount(
       entry.toolFailures,
       { callId: signal.callId, tool: existing.tool },
       settledPresentation(
@@ -1937,8 +1957,7 @@ function applyTool(
         signal.presentation,
       ),
     );
-    // A row that carries its texts again needs no held copy of them.
-    if (presentation?.detailOmitted !== true) releaseToolDetail(entry.toolDetails, signal.callId);
+    const presentation = updateHeldToolDetail(entry.toolDetails, signal, facts);
     located.turn.tools[existingIndex] = {
       callId: existing.callId,
       tool: existing.tool,
@@ -1951,6 +1970,47 @@ function applyTool(
   if (signal.tool === undefined) return "tool-name-missing";
   if (opensAfterInterrupt(entry, signal)) return "tool-transition-refused";
   return insertTool(entry, located.turn, signal, signal.tool, limits);
+}
+
+function updateHeldToolDetail(
+  store: RetainedToolDetails,
+  signal: Extract<CodingSafeActivitySignal, { readonly kind: "tool" }>,
+  presentation: CodingSafeActivityToolPresentation | undefined,
+): CodingSafeActivityToolPresentation | undefined {
+  const held = heldToolDetail(store, signal.callId);
+  if (presentation?.textsWithheld === true) {
+    releaseToolDetail(store, signal.callId);
+    return presentation;
+  }
+  const authoritative = signal.presentation?.output !== undefined;
+  const previous = held?.fullDiff;
+  const fullDiff = authoritative ? signal.fullDiff : previous;
+  const detail = retainedDetailForResult(presentation, held, fullDiff);
+  if (Object.keys(detail).length === 0) releaseToolDetail(store, signal.callId);
+  else holdToolDetail(store, signal.callId, detail);
+  return updateDiffRevision(presentation, previous, fullDiff, authoritative);
+}
+
+function retainedDetailForResult(
+  presentation: CodingSafeActivityToolPresentation | undefined,
+  held: ReturnType<typeof heldToolDetail>,
+  fullDiff: string | undefined,
+): NonNullable<ReturnType<typeof heldToolDetail>> {
+  const { fullDiff: _previous, ...texts } =
+    presentation?.detailOmitted === true ? (held ?? {}) : {};
+  return { ...texts, ...(fullDiff === undefined ? {} : { fullDiff }) };
+}
+
+function updateDiffRevision(
+  presentation: CodingSafeActivityToolPresentation | undefined,
+  previous: string | undefined,
+  fullDiff: string | undefined,
+  authoritative: boolean,
+): CodingSafeActivityToolPresentation | undefined {
+  const revision = presentation?.fullDiffRevision;
+  const replaced =
+    fullDiff !== previous || (authoritative && fullDiff === undefined && revision !== undefined);
+  return replaced ? { ...presentation, fullDiffRevision: (revision ?? 0) + 1 } : presentation;
 }
 
 /**
@@ -2006,7 +2066,7 @@ function insertTool(
 ): SignalApplication {
   // Counted before the turn's bound decides, so a failed call the full turn drops still gets its
   // Activity Log line.
-  const presentation = withFailureCount(
+  const facts = withFailureCount(
     entry.toolFailures,
     { callId: signal.callId, tool },
     settledPresentation(signal.state, undefined, signal.presentation),
@@ -2017,6 +2077,7 @@ function insertTool(
     if (!evictOldestSettledTool(entry, turn)) return "capacity-dropped";
   }
   if (signal.messageId !== undefined) entry.toolOwners.set(signal.callId, signal.messageId);
+  const presentation = updateHeldToolDetail(entry.toolDetails, signal, facts);
   turn.tools.push({
     callId: signal.callId,
     tool,
@@ -2043,7 +2104,8 @@ function withHeldDetail(
   const held = heldToolDetail(entry.toolDetails, existing.callId);
   if (held === undefined) return earlier;
   const { detailOmitted: _shed, ...facts } = earlier;
-  return { ...facts, ...held };
+  const { fullDiff: _diff, ...texts } = held;
+  return { ...facts, ...texts };
 }
 
 /**
@@ -2056,11 +2118,10 @@ function settledPresentation(
   earlier: CodingSafeActivityToolPresentation | undefined,
   newer: CodingSafeActivityToolPresentation | undefined,
 ): CodingSafeActivityToolPresentation | undefined {
+  const known = withoutStaleMcpTool(earlier, newer);
   // Texts Keiko withheld for good never come back from an earlier signal or a held copy.
   const merged: CodingSafeActivityToolPresentation =
-    newer?.textsWithheld === true
-      ? { ...withoutTexts(earlier), ...newer }
-      : { ...earlier, ...newer };
+    newer?.textsWithheld === true ? { ...withoutTexts(known), ...newer } : { ...known, ...newer };
   const {
     failureOrigin,
     refusalCause,
@@ -2080,6 +2141,20 @@ function settledPresentation(
     ...(keepsOmission(detailOmitted, newer) ? { detailOmitted: true } : toolText(merged)),
   };
   return Object.keys(presentation).length === 0 ? undefined : Object.freeze(presentation);
+}
+
+/**
+ * A program's kind and the MCP tools it ran are read from one list of its nested calls, which grows
+ * while it runs. A signal that names the kind therefore replaces both: an MCP name it no longer
+ * gives (the program went on to run a command or change a schedule) is never kept from an earlier one.
+ */
+function withoutStaleMcpTool(
+  earlier: CodingSafeActivityToolPresentation | undefined,
+  newer: CodingSafeActivityToolPresentation | undefined,
+): CodingSafeActivityToolPresentation | undefined {
+  if (earlier?.mcpTool === undefined || newer?.programKind === undefined) return earlier;
+  const { mcpTool: _stale, ...facts } = earlier;
+  return facts;
 }
 
 function withoutTexts(
@@ -2248,10 +2323,6 @@ function knownToolName(
     ({ callId }) => callId === signal.callId,
   );
   return call?.tool ?? "";
-}
-
-function callIdDigest(callId: string): string {
-  return createHash("sha256").update("keiko.safe-activity.call.v1\0").update(callId).digest("hex");
 }
 
 function supersededRestatement(
@@ -2428,7 +2499,13 @@ function withoutToolDetail(
   tool: CodingSafeActivityTool,
 ): CodingSafeActivityTool {
   const held = toolDetailTexts(tool.presentation);
-  if (held !== undefined) holdToolDetail(entry.toolDetails, tool.callId, held);
+  if (held !== undefined) {
+    const fullDiff = heldToolDetail(entry.toolDetails, tool.callId)?.fullDiff;
+    holdToolDetail(entry.toolDetails, tool.callId, {
+      ...held,
+      ...(fullDiff === undefined ? {} : { fullDiff }),
+    });
+  }
   const {
     command: _command,
     input: _input,
@@ -2777,7 +2854,22 @@ function validToolSignal(
     safeId(signal.callId) &&
     (signal.tool === undefined || safeId(signal.tool)) &&
     (signal.placedAt === undefined || strictInstant(signal.placedAt)) &&
-    (signal.presentation === undefined || isCodingSafeActivityToolPresentation(signal.presentation))
+    (signal.presentation === undefined ||
+      isCodingSafeActivityToolPresentation(signal.presentation)) &&
+    validFullDiffSignal(signal)
+  );
+}
+
+function validFullDiffSignal(
+  signal: Extract<CodingSafeActivitySignal, { readonly kind: "tool" }>,
+): boolean {
+  if (signal.fullDiff === undefined) return true;
+  return (
+    signal.state === "succeeded" &&
+    (signal.tool === "edit" || signal.tool === "write" || signal.tool === "patch") &&
+    signal.presentation?.output !== undefined &&
+    signal.presentation.textsWithheld !== true &&
+    isCodingSafeActivityFullDiff(signal.fullDiff)
   );
 }
 
@@ -2862,7 +2954,16 @@ const SIGNAL_KIND_KEYS: Readonly<Record<CodingSafeActivitySignal["kind"], readon
   reasoning: ["messageId", "text"],
   "text-cut": ["messageId", "part"],
   plan: ["anchorMessageId", "steps"],
-  tool: ["messageId", "callId", "tool", "state", "presentation", "placedAt", "keikoVerdict"],
+  tool: [
+    "messageId",
+    "callId",
+    "tool",
+    "state",
+    "presentation",
+    "placedAt",
+    "keikoVerdict",
+    "fullDiff",
+  ],
 };
 
 function exactSignalKeys(signal: CodingSafeActivitySignal): boolean {

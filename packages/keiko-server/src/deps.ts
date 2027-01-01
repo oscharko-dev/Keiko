@@ -1,3 +1,4 @@
+import { keepGitLockRecordsIn } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import {
   createRunTurnGitLedger,
   type TurnGitOutcomeLedger,
@@ -7,6 +8,7 @@ import {
   type KnowledgeChatCatalogRuntime,
 } from "./knowledge-chat-catalog.js";
 import type { SourceDeliveryReporter } from "./chat-source-delivery.js";
+import { productAskHuman } from "./ask-human/product.js";
 import {
   installConnectedFolderChatCatalogRuntime,
   type ConnectedFolderChatCatalogRuntime,
@@ -104,6 +106,7 @@ import {
   findConfiguredCapability,
   hasConfiguredEnvModelProvider,
   loadConfigFromFile,
+  isEgressOnlyConfigFile,
   loadEgressConfigFromFile,
   parseGatewayConfig,
   listConfiguredCapabilities,
@@ -309,7 +312,11 @@ import {
   keikoDataFolderNames,
   uiDatabaseFolder,
 } from "./launch-directory.js";
-import { containsPath } from "@oscharko-dev/keiko-git";
+import {
+  containsPath,
+  endGitProcessTreesWith,
+  type GitRunEndReason,
+} from "@oscharko-dev/keiko-git";
 import { announceKeikoDataFolders } from "./keiko-data-folders.js";
 import type { CodexSubscriptionProfileCoordinator } from "./coding-codex-subscription.js";
 import {
@@ -320,6 +327,8 @@ import {
   validateProjectPath,
   type UiStore,
   type WorkspaceManifestRecordRow,
+  holdDataFolder,
+  type DataFolderHold,
 } from "./store/index.js";
 import { createTerminalExecutionManager, type TerminalExecutionManager } from "./terminal.js";
 import { createCommandRunnerManager, type CommandRunnerManager } from "./command-runner.js";
@@ -395,7 +404,11 @@ import {
   createContainerRunnerManager,
   type ContainerRunnerManager,
 } from "./runtime/containerRunner.js";
-import { createBrowserSessionManager, type BrowserSessionManager } from "@oscharko-dev/keiko-tools";
+import {
+  createBrowserSessionManager,
+  nodeWindowsTreeKill,
+  type BrowserSessionManager,
+} from "@oscharko-dev/keiko-tools";
 import { MemoryStorageError, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { MemoryReadinessSnapshot } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
@@ -408,6 +421,12 @@ import type {
   MemoryReviewerId,
   MemoryScope,
 } from "@oscharko-dev/keiko-contracts/memory";
+import type { RecallScores } from "./memory-workflow-port.js";
+import { memoryCapturePolicyForDeps } from "./memory-capture-policy.js";
+import {
+  buildConversationRetrievalSignals,
+  semanticRetrievalGateForText,
+} from "./memory-retrieval-signals.js";
 import { createBffMemoryVault } from "./memory-handlers.js";
 import {
   memoryEffectivelyEnabled,
@@ -415,6 +434,11 @@ import {
   type MemoryOperatorSwitchDependency,
 } from "./memory-enablement.js";
 import { logMemoryOperatorSwitchResolved } from "./memory-enablement-log.js";
+import {
+  gitSendingAllowed,
+  logGitSendingSwitchResolved,
+  resolveGitSendingSwitch,
+} from "./gitDelivery/sendingSwitch.js";
 import {
   createMemoryAuditDeleteCommitHandler,
   createMemoryAuditHandler,
@@ -449,6 +473,24 @@ function logWorktreeTermination(
   return (evidence: CommandTerminationEvidence): void => {
     logCommandTermination(processServerLogSink(), correlationId, evidence);
   };
+}
+
+// Ends a Git run and its helpers on Windows. A kill that did not succeed leaves a transfer running
+// that the person has cancelled, so its disposition is logged. The leaf runner knows no operation,
+// so the line carries none: it stands beside the ended run's own line by its time.
+function endAbandonedGitTree(
+  pid: number,
+  env: NodeJS.ProcessEnv,
+  reason: GitRunEndReason,
+): boolean {
+  const windowsTreeKill = nodeWindowsTreeKill(pid, env);
+  if (windowsTreeKill !== "succeeded")
+    logCommandTermination(processServerLogSink(), UNKNOWN_CORRELATION_ID, {
+      reason,
+      childPid: pid,
+      windowsTreeKill,
+    });
+  return windowsTreeKill === "succeeded";
 }
 
 function createGitWorktreeAdapterFactory(
@@ -529,6 +571,7 @@ import type { RuntimeCapabilityRouteOptions } from "./runtime/capabilityRoutes.j
 import type { GitRouteOptions } from "./gitRoutes.js";
 import type { NativeFileDialogRouteOptions } from "./native-file-dialog/route.js";
 import { createProviderSecretResolver, type ProviderSecretResolver } from "./credentialVault.js";
+import { recoverEmbeddingMigrationAtStartup } from "./local-knowledge-embedding-migration.js";
 import { createLocalKnowledgeKeyProvider } from "./localKnowledgeKeyProvider.js";
 import type {
   ContextualRetrievalChatGateway,
@@ -607,6 +650,10 @@ import {
   type RunResolver,
 } from "./coding-runtime/codingRunHost.js";
 import {
+  createOpenRevertRecords,
+  type OpenRevertRecords,
+} from "./coding-runtime/interruptedRevert.js";
+import {
   CodingScheduledWakes,
   codingWakeCapacityBlock,
   codingWakeWorkbench,
@@ -618,6 +665,7 @@ import {
 import {
   createCodingRuntimeProjectMemoryPort,
   type CodingRuntimeProjectMemoryPort,
+  type CodingRuntimeProjectMemoryRequest,
 } from "./coding-runtime/codingRuntimeProjectMemory.js";
 import {
   configuredCodingRuntimeRepositoryInstructionsEnabled,
@@ -663,7 +711,7 @@ import { resolveProjectWorkspace } from "./gitDelivery/execution.js";
 import {
   resolvePrDescriptionApplicationServiceForContext,
   resolveWorkbenchDraftDescriptionService,
-  type BaseFields as PrDescriptionBaseFields,
+  type BoundBaseFields as PrDescriptionBaseFields,
 } from "./gitDelivery/prDescriptionRoutes.js";
 import { descriptionAuthorityEnvelopeDigest } from "./gitDelivery/runBoundAuthority.js";
 import { createProductionVerifiedCommitDependencies } from "./coding-runtime/productionVerifiedCommitDependencies.js";
@@ -693,6 +741,7 @@ import {
   type CodingAppSessionChannel,
   type CodingAppSessionContentSource,
 } from "./coding-app-session/sessionChannel.js";
+import { redactAppSessionProof } from "./coding-app-session/sessionCookie.js";
 import { createSessionRegistry } from "./coding-app-session/sessionRegistry.js";
 import { createBrowserApprovalService } from "./coding-app-session/browserApproval.js";
 import type { SessionPairingPort } from "./coding-app-session/sessionPairingPort.js";
@@ -700,6 +749,7 @@ import {
   resolveLauncherBrowser,
   type LauncherBrowser,
 } from "./coding-app-session/launcherBrowser.js";
+import { createPairingHold, type PairingHold } from "./coding-app-session/pairingHold.js";
 import { resolveOperatorCapability, type OperatorCapability } from "./operator-capability.js";
 import { resolveLauncherSessionPairingPort } from "./coding-app-session/launcherSessionPairingPort.js";
 import { CodingAppSessionDenialWindows } from "./coding-app-session/denialWindows.js";
@@ -713,15 +763,15 @@ import {
 import type { OpenCodeToolProfile } from "./coding-runtime/opencodeToolSchemas.js";
 
 /**
- * The one production selection of the OpenCode tool profile (#3897). The native service runs where
- * its kernel boundary is qualified, macOS (Seatbelt read allowlist, credential denials, egress by
- * mode). Linux and Windows keep the governed mapped profile: the audited Linux mount plan still
- * let a shell child read a workspace `.env`, and Windows has no native filesystem boundary yet.
+ * The production tool-profile selection (#3897). macOS uses the native service with Seatbelt.
+ * Windows runs the native service with the signed-in user’s permissions. Linux uses the mapped profile.
  */
+// Select the tool profile once for each platform. The Windows direct profile remains available
+// for the release transition (LEGACY-WINDOWS-TOOLS).
 export function productionOpenCodeToolProfile(
   platform: NodeJS.Platform = process.platform,
 ): OpenCodeToolProfile {
-  return platform === "darwin" ? "native" : "direct";
+  return platform === "darwin" || platform === "win32" ? "native" : "direct";
 }
 import { resolveProductionOpenCodeActivation } from "./coding-runtime/productionOpenCodeActivation.js";
 import { createNativeWorktreeProvisionPort } from "./coding-runtime/opencodeNativeWorktree.js";
@@ -766,6 +816,7 @@ import {
   createWorkspaceSnippetsService,
   type WorkspaceSnippetsService,
 } from "./editor/snippets/workspaceSnippetsService.js";
+import { githubRepositoryOrigin } from "./github/repositoryOrigin.js";
 import { isIdentityProofFailure } from "./task-workspace/errors.js";
 
 // A redactor applied to every LIVE (non-manifest) payload before it reaches the browser (D9). It is
@@ -819,6 +870,8 @@ export interface RuntimeGatewayConfig {
     (() => GatewayStorageRevision | null | undefined) | undefined;
   readonly recordStoredConfiguration?: ((revision: GatewayStorageRevision) => void) | undefined;
   current(): GatewayConfig | undefined;
+  /** True once Settings replaced the loaded configuration. A catalog refinement does not count. */
+  readonly replacedBySettings?: (() => boolean) | undefined;
   /** Accepted connection/source snapshot, retained when its active catalog becomes empty. */
   readonly configured?: (() => GatewayConfig | undefined) | undefined;
   /** Apply a persisted metadata-only source update while retaining the current active inventory. */
@@ -1048,6 +1101,8 @@ interface CodingWorkbenchRunDependencies {
   readonly codingRunHost?: CodingRunHost | undefined;
   /** Exact owner and durable scope of a coding run. */
   readonly resolveCodingRun?: RunResolver | undefined;
+  /** Drops what a crash left of an undo whose Coding task no longer exists. */
+  readonly pruneOpenReverts?: (() => void) | undefined;
   /** What Git held around each run's newest turn; it outlives the run's actor. */
   readonly codingTurnGit?: TurnGitOutcomeLedger | undefined;
   readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]>;
@@ -1354,6 +1409,12 @@ export interface UiHandlerDeps
   readonly githubPods?: GitHubPodRuntime | undefined;
   readonly githubChatCatalog?: ManagedChatCatalogRuntime<GitHubCatalogConsumer> | undefined;
   readonly chatGitHubSupplement?: GitHubChatSource | undefined;
+  /** A selected GitHub source that failed preparation for this turn. */
+  readonly chatGitHubUnavailableNotice?: string | undefined;
+  readonly chatAskHumanSupplement?:
+    import("./ask-human/chat-supplement.js").ChatAskHumanSupplement | undefined;
+  /** BFF ingress bound the current Chat to an actual paired browser session. */
+  readonly chatAskHumanBrowserCurrent?: (() => boolean) | undefined;
   /**
    * The Chat's stored history holds a GitHub result. Set for every Chat turn, whether or not a
    * GitHub Pod is still bound: the conversation re-supplies that content either way, and no write
@@ -1709,6 +1770,8 @@ export interface BuildHandlerDepsOptions extends AgentAuthorityRegistryDependenc
    * composition must never construct or fall back to the fake — a missing port fails closed.
    */
   readonly sessionPairingPort?: SessionPairingPort | undefined;
+  /** Test seam; the process creates its own hold otherwise. */
+  readonly pairingHold?: PairingHold | undefined;
   readonly launcherBrowser?: LauncherBrowser | undefined;
   readonly operatorCapability?: OperatorCapability | undefined;
   /**
@@ -1929,22 +1992,27 @@ function localGatewayConfigPath(uiDbPath: string): string {
 // #4492 finding 7: a configuration file that exists but cannot be loaded is a failure the operator
 // must be able to find, not a silent "no gateway configured". The line names neither the path nor
 // the file's contents; the error's closed code and class say why.
-function recordConfigLoadFailure(
+function recordConfigLoadIssue(
   error: GatewayError,
   failure: {
     readonly correlationId: string;
     readonly diagnostics: ServerDiagnosticSink | undefined;
   },
+  outcome: "partial" | "failed" = "failed",
 ): void {
+  const record = serverDiagnosticFromError({
+    correlationId: failure.correlationId,
+    operation: "gateway.config.load",
+    source: "server.deps.resolveConfig",
+    error,
+    redact: () =>
+      outcome === "partial"
+        ? "Some models have no API key."
+        : "The gateway configuration file could not be loaded; Keiko runs without it.",
+  });
   emitServerDiagnostic(
     failure.diagnostics,
-    serverDiagnosticFromError({
-      correlationId: failure.correlationId,
-      operation: "gateway.config.load",
-      source: "server.deps.resolveConfig",
-      error,
-      redact: () => "The gateway configuration file could not be loaded; Keiko runs without it.",
-    }),
+    outcome === "partial" ? { ...record, diagnosticOutcome: "source-skipped" } : record,
   );
 }
 
@@ -1982,7 +2050,19 @@ function resolveConfig(
   const path = configPath ?? localConfigPath;
   try {
     const before = tryGatewayStorageRevision(path);
-    const config = loadConfigFromFile(path, env, { secretResolver });
+    const config = loadConfigFromFile(path, env, {
+      secretResolver,
+      isolateMissingProviderKeys: true,
+    });
+    if (config.modelsMissingCredentials !== undefined) {
+      recordConfigLoadIssue(
+        new ConfigInvalidError("Missing provider credential"),
+        failure,
+        "partial",
+      );
+      // A filtered view must never become the source for a read-modify-write.
+      return { config, configPresent: true, storageRevision: null };
+    }
     const after = tryGatewayStorageRevision(path);
     return {
       config,
@@ -1992,8 +2072,9 @@ function resolveConfig(
     };
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
-    if (configPath !== undefined || existsSync(localConfigPath)) {
-      recordConfigLoadFailure(error, failure);
+    const expected = configPath !== undefined || existsSync(localConfigPath);
+    if (expected && !isEgressOnlyConfigFile(path, env)) {
+      recordConfigLoadIssue(error, failure);
     }
     const config = resolveEnvOnlyConfig(env);
     return { config, configPresent: config !== undefined };
@@ -2073,6 +2154,7 @@ interface RuntimeGatewayState {
   present: boolean;
   verification: GatewayVerificationState;
   generation: number;
+  replacedBySettings?: true;
   readonly observations: Map<string, VerifiedModelCapabilityObservation>;
   readonly listeners: ReturnType<typeof gatewayConfigListeners>;
   /** Present once the installation identity is known; keeps activations across restarts. */
@@ -2290,6 +2372,7 @@ function setRuntimeGateway(
   state.config = next;
   state.configured = configured;
   state.present = present;
+  state.replacedBySettings = true;
   state.verification = UNVERIFIED_GATEWAY;
   state.observations.clear();
   state.generation++;
@@ -2441,6 +2524,7 @@ function createRuntimeGatewayConfig(
     releaseSpendBudget: spend.release,
     ...contextWindowReporterSlot(),
     current: (): GatewayConfig | undefined => state.config,
+    replacedBySettings: (): boolean => state.replacedBySettings === true,
     ...runtimeCatalogFacets(state),
     present: (): boolean => state.present,
     set(next, present, correlationId): void {
@@ -2927,9 +3011,13 @@ function runtimeContentRedactString(
   redactString: (value: string) => string,
   policy: ResolvedContentRedactionPolicy,
 ): (value: string) => string {
-  if (policy.policy === "redact") return redactString;
+  if (policy.policy === "redact") return (value) => redactString(redactAppSessionProof(value));
   return (value): string =>
-    redactContent(value, "preserve", runtimeRedactionSecrets(env, runtimeConfig, egress));
+    redactContent(
+      redactAppSessionProof(value),
+      "preserve",
+      runtimeRedactionSecrets(env, runtimeConfig, egress),
+    );
 }
 
 /**
@@ -3108,24 +3196,17 @@ function buildVerificationRunner(options: {
   readonly resolveWorkspaceRootAccess: WorkspaceRootAccessResolver;
   readonly env: EnvSource;
   readonly runtimeConfig: RuntimeGatewayConfig;
+  readonly pairingHold: PairingHold;
 }): VerificationRunnerManager {
+  const egress = liveEgressReader(options.runtimeConfig, options.env);
   return createVerificationRunnerManager({
     store: options.store,
+    pairingHold: options.pairingHold,
     // #4877: the dependency install reads the registry the person's npm configuration names,
     // through Keiko's own proxy, decided once per run by the central package-source resolution.
-    dependencyRegistry: () =>
-      verifierDependencyRegistry(
-        options.env,
-        options.runtimeConfig.current()?.egress ??
-          resolveOutboundHttpEgressConfig(undefined, options.env),
-      ),
+    dependencyRegistry: () => verifierDependencyRegistry(options.env, egress()),
     // #4931: a Python check fetches its wheels from the index the person's pip or uv names.
-    pythonSource: () =>
-      verifierPythonSource(
-        options.env,
-        options.runtimeConfig.current()?.egress ??
-          resolveOutboundHttpEgressConfig(undefined, options.env),
-      ),
+    pythonSource: () => verifierPythonSource(options.env, egress()),
     evidenceStore: options.evidenceStore,
     diagnostics: options.diagnostics,
     resolveWorkspaceRootAccess: collapsedWorkspaceRootAccessResolver(
@@ -3204,7 +3285,7 @@ function buildUpdateSession(options: {
   readonly runCommandImpl?: UpdateSessionManagerOptions["runCommandImpl"];
 }): UpdateSessionManager {
   if (options.injected !== undefined) return options.injected;
-  const egress = updateEgressReader(options.runtimeConfig, options.env);
+  const egress = liveEgressReader(options.runtimeConfig, options.env);
   return createUpdateSessionManager({
     processEnv: options.env,
     facts: options.runtimeFacts,
@@ -3256,11 +3337,34 @@ function buildKeikoRestarter(options: {
 }
 
 /** Keiko's current proxy and certificate authority, read at every use: Settings can change them. */
-function updateEgressReader(
+/** @internal Exported only for owning-layer regression coverage. */
+export function liveEgressReader(
   runtimeConfig: RuntimeGatewayConfig,
   env: EnvSource,
+  initialEgress?: GatewayEgressConfig,
 ): () => OutboundHttpEgressConfig | undefined {
-  return () => runtimeConfig.current()?.egress ?? resolveOutboundHttpEgressConfig(undefined, env);
+  return () => {
+    // An egress-only file can coexist with a model catalog built entirely from the environment.
+    // Once Settings takes ownership, removing the CA or proxy must also retire the initial values.
+    const current = runtimeConfig.current();
+    // Catalog discovery moves the generation too, so only a Settings change retires the file values.
+    const replaced = runtimeConfig.replacedBySettings?.() ?? runtimeConfig.generation() > 0;
+    if (initialEgress !== undefined && !replaced) return initialEgress;
+    return current?.egress ?? resolveOutboundHttpEgressConfig(undefined, env);
+  };
+}
+
+// A connector inherits transport settings only. Its own admission decides which targets it can
+// reach. In particular a model's host certificate and private-network grants stay with that model.
+function connectorEgressReader(
+  read: () => OutboundHttpEgressConfig | undefined,
+): () => OutboundHttpEgressConfig | undefined {
+  return () => {
+    const egress = read();
+    if (egress === undefined) return undefined;
+    const { caBundlePath, httpProxy, httpsProxy, noProxy } = egress;
+    return { caBundlePath, httpProxy, httpsProxy, noProxy };
+  };
 }
 
 /** @internal Exported only for owning-layer regression coverage. */
@@ -3638,7 +3742,10 @@ function composePersistence(
     }),
     store: createRelationshipStorePort({ db, redactString }),
   };
-  const runs = createCodingRuntimeRunStore(db, store.codingHistory);
+  const runs = createCodingRuntimeRunStore(db, store.codingHistory, {
+    diagnostics: runtime.diagnostics,
+    runId: runtime.bootstrapCorrelationId,
+  });
   return {
     store,
     dispose: idempotentDatabaseClose(db),
@@ -4072,13 +4179,15 @@ export function reconcileTaskWorkspacesAtStartup(
 }
 
 // Starting is not opening: registering a known folder again would make it the project opened
-// last, which is where a new tab starts a new chat. Only a folder the person names opens it.
+// last, which is where a new tab starts a new chat. Only a folder the person names opens it. Known
+// means the folder, not its spelling: registration resolves an alias to the same project.
 function seedLaunchProject(
   store: UiStore,
   path: string,
   explicit: boolean,
   correlationId: string,
 ): ReturnType<UiStore["createProject"]> {
+  // Check exact and verified registered paths before considering older launch projects.
   let unreadable = 0;
   const known = explicit
     ? undefined
@@ -4191,11 +4300,13 @@ function buildLocalKnowledgeRemediation(options: {
   readonly runtimeStateDir: string;
   readonly runtimeConfig: RuntimeGatewayConfig;
   readonly keyProvider: KnowledgeStoreKeyProvider;
+  readonly env: EnvSource;
 }): LocalKnowledgeRemediationPort {
   return createLocalKnowledgeRemediationPort({
     runtimeStateDir: options.runtimeStateDir,
     currentConfig: () => options.runtimeConfig.current(),
     keyProvider: options.keyProvider,
+    env: options.env,
   });
 }
 
@@ -4207,12 +4318,14 @@ function buildUpdateRemediation(options: {
   readonly localKnowledgeKeyProvider: KnowledgeStoreKeyProvider;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly redactString: (value: string) => string;
+  readonly env: EnvSource;
 }): UpdateRemediationManager {
   if (options.injected !== undefined) return options.injected;
   const localKnowledge = buildLocalKnowledgeRemediation({
     runtimeStateDir: options.runtimeStateDir,
     runtimeConfig: options.runtimeConfig,
     keyProvider: options.localKnowledgeKeyProvider,
+    env: options.env,
   });
   return createUpdateRemediationManager({
     localState: options.updateLocalState,
@@ -4225,6 +4338,7 @@ function buildUpdateRemediation(options: {
 interface BuildPeripheralsArgs {
   readonly options: BuildHandlerDepsOptions;
   readonly uiStore: UiStore;
+  readonly pairingHold: PairingHold;
   readonly workspaceScriptTrust: WorkspaceScriptTrustService;
   readonly evidenceStore: EvidenceStore;
   readonly redactString: (value: string) => string;
@@ -4760,6 +4874,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
     localKnowledgeKeyProvider: args.localKnowledgeKeyProvider,
     diagnostics: args.options.diagnostics,
     redactString: args.redactString,
+    env: args.options.env,
   });
   let memoryReadiness: MemoryReadinessSnapshot = { readiness: "ready", reason: "none" };
   const memoryVault = buildMemoryVault(
@@ -4781,7 +4896,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
   });
   const packageUpdates = createPackageUpdates({
     env: args.options.env,
-    egress: updateEgressReader(args.runtimeConfig, args.options.env),
+    egress: liveEgressReader(args.runtimeConfig, args.options.env),
     runCommandImpl: args.options.updateRunCommandImpl,
     activityLog: processServerLogSink(),
     diagnostics: args.options.diagnostics,
@@ -4824,6 +4939,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
       resolveWorkspaceRootAccess: args.resolveWorkspaceRootAccess,
       env: args.options.env,
       runtimeConfig: args.runtimeConfig,
+      pairingHold: args.pairingHold,
     }),
     workspaceScriptTrust,
     disposeTrustLspBridge,
@@ -4889,6 +5005,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
         managedLspControl,
         debugActivation: debugActivationControl,
         processEnv: args.options.env,
+        activityLog: args.options.activityLog,
         // F-01: the AI-assist badge and the inline-completion / test-generation admission checks
         // read this snapshot. Read the config holder on every settings read so a probe that runs
         // after the control was built is reflected without a cache or a poller.
@@ -5088,6 +5205,8 @@ function composePersistenceTaskWorkspaceServices(
     Pick<PersistenceBundle, "workbenchSlot" | "managedTaskWorkspaceRoot">;
 } {
   const workspaceScriptTrust = composedWorkspaceScriptTrust(options, persistence, resolvedUiDbPath);
+  keepGitLockRecordsIn(join(dirname(resolvedUiDbPath), "git-locks"));
+  endGitProcessTreesWith(endAbandonedGitTree);
   const mutex = createWorkspaceMutexRegistry();
   const services = composeTaskWorkspaceServices({
     options,
@@ -5370,6 +5489,7 @@ interface UiHandlerDepsAssemblyArgs {
   readonly configPresent: boolean;
   readonly runtimeConfig: RuntimeGatewayConfig;
   readonly egress: GatewayEgressConfig | undefined;
+  readonly connectorEgress: () => OutboundHttpEgressConfig | undefined;
   readonly evidenceStore: EvidenceStore;
   readonly codingWorkbenchEvidenceStore: EvidenceStore;
   readonly redactString: (value: string) => string;
@@ -5384,6 +5504,8 @@ interface UiHandlerDepsAssemblyArgs {
   readonly memoryOperatorSwitch: MemoryOperatorSwitchState;
   /** The one native session continuity service the runtime host and the orchestrator share. */
   readonly codingSessionContinuity: CodingSessionContinuity;
+  /** The runtime marks runs without a sandbox here; the app-session channel pairs none meanwhile. */
+  readonly pairingHold: PairingHold;
   /** The one MCP relay the runtime host binds and the relay route serves (#3903 AC3). */
   readonly mcpCredentialRelay?: McpCredentialRelay | undefined;
   /** The one repository credential relay the run binding mints capabilities from (#4522). */
@@ -5394,6 +5516,8 @@ interface UiHandlerDepsAssemblyArgs {
   readonly codingGitHubPods?: CodingGitHubPods | undefined;
   readonly codingKnowledgePods?: CodingKnowledgePods | undefined;
   readonly codingMemoryRecall?: CodingMemoryRecall | undefined;
+  /** Bound after the dependency graph is assembled, read only by a live recall. */
+  readonly recallDeps?: (() => UiHandlerDeps) | undefined;
   /** The model check a coding run's start awaits; bound once the deps graph that runs it exists. */
   readonly codingModelReadiness?: CodingModelReadinessBinding | undefined;
 }
@@ -5503,6 +5627,7 @@ function buildAssemblyPeripherals(
   const resolveWorkspaceRootAccess = createWorkspaceRootAccessResolver(args.bundle);
   return buildPeripherals({
     options: args.options,
+    pairingHold: args.pairingHold,
     uiStore: args.bundle.uiStore,
     workspaceScriptTrust: args.bundle.workspaceScriptTrust,
     evidenceStore: args.evidenceStore,
@@ -5740,6 +5865,7 @@ interface UiHandlerRuntimeServices {
     ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
   readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
   readonly resolveCodingRun: RunResolver | undefined;
+  readonly pruneOpenReverts: () => void;
   readonly codingTurnGit: TurnGitOutcomeLedger;
   readonly runControls: WorkbenchSlotSharedServices["runControls"];
   readonly admission: CodingRunAdmission;
@@ -5759,7 +5885,7 @@ function mcpRelayDeps(args: UiHandlerDepsAssemblyArgs): Pick<UiHandlerDeps, "mcp
     mcpRelay: {
       relay: args.mcpCredentialRelay,
       upstream: egressMcpRelayUpstream(
-        () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+        args.connectorEgress,
         args.options.activityLog ?? processServerLogSink(),
       ),
     },
@@ -5776,7 +5902,7 @@ function repositoryRelayDeps(
     repositoryRelay: {
       relay: args.repositoryCredentialRelay,
       upstream: egressRepositoryRelayUpstream(
-        () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+        args.connectorEgress,
         args.options.activityLog ?? processServerLogSink(),
       ),
     },
@@ -5806,7 +5932,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
     env: args.options.env,
     settings: mcpSettings,
     log: args.options.activityLog ?? processServerLogSink(),
-    egress: () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+    egress: args.connectorEgress,
   });
   const mcpConnections = createConfiguredMcpConnections({
     authorization: mcpAuthorization,
@@ -5818,7 +5944,7 @@ function buildMcpServices(args: UiHandlerDepsAssemblyArgs): {
     settings: mcpSettings,
     stateDir: dirname(args.resolvedUiDbPath),
     log: args.options.activityLog ?? processServerLogSink(),
-    egress: () => resolveOutboundHttpEgressConfig(undefined, args.options.env),
+    egress: args.connectorEgress,
   });
   return {
     mcpSettings,
@@ -5857,6 +5983,7 @@ function assembleUiHandlerDeps(args: UiHandlerDepsAssemblyArgs): UiHandlerDeps {
     github: createGitHubRuntimeOwners(args),
     ...codingConnectors,
     codingModelReadiness,
+    recallDeps: (): UiHandlerDeps => deps,
   };
   const services = assembleUiHandlerRuntimeServices(runtimeArgs, dapRuntime);
   // #3399: one shared hook instance, so recordStatus/readStatus coordinate through the SAME
@@ -6021,9 +6148,12 @@ function codingRuntimeRunGuards(
     boundInstance,
     getInstance: deps.workspaceProvisioning?.getInstance,
   };
-  const matchesCheckout: WorkbenchCheckoutUse = (root, exceptRunId, branch) =>
-    matchingWorkspaceHold(input, { ...checkoutHoldTarget(root, branch, input), exceptRunId }) !==
-    undefined;
+  const matchesCheckout: WorkbenchCheckoutUse = (root, exceptRunId, branch, use) =>
+    matchingWorkspaceHold(input, {
+      ...checkoutHoldTarget(root, branch, input),
+      exceptRunId,
+      leavesFiles: use?.leavesFiles,
+    }) !== undefined;
   return {
     codingHistoryCompletionBlocked: (taskId): boolean => {
       if (services.admission.owner(taskId) !== undefined) return true;
@@ -6118,6 +6248,8 @@ interface WorkspaceHoldTarget {
   readonly liveWorkspaceId?: string | undefined;
   /** A settled run's Undo window holds no workspace against being opened or verified (#3904). */
   readonly ignoreUndoWindow?: boolean | undefined;
+  /** An Undo that is only offered holds nothing against an operation that writes no file. */
+  readonly leavesFiles?: boolean | undefined;
 }
 
 const WORKSPACE_HOLD_PRIORITY = {
@@ -6128,6 +6260,11 @@ const WORKSPACE_HOLD_PRIORITY = {
 
 function isUndoWindow(block: WorkspaceSelectionBlock): boolean {
   return block.undoWindowOpen === true || block.undoWindowClosing === true;
+}
+
+function offeredUndoAllows(target: WorkspaceHoldTarget, block: WorkspaceSelectionBlock): boolean {
+  if (target.ignoreUndoWindow === true) return isUndoWindow(block);
+  return target.leavesFiles === true && block.undoWindowOpen === true;
 }
 
 function exactWorkspaceBlock(
@@ -6163,7 +6300,7 @@ function matchingWorkspaceHold(
   let hold = admissionHold(input.admission, matchesInstance, exceptRunId);
   for (const { record, block } of input.checkoutHolds()) {
     if (record.runId === exceptRunId) continue;
-    if (target.ignoreUndoWindow === true && isUndoWindow(block)) continue;
+    if (offeredUndoAllows(target, block)) continue;
     const instance = input.boundInstance(record);
     const matches = instance === undefined ? matchesUnbound?.(record) : matchesInstance(instance);
     if (matches !== true) continue;
@@ -6340,7 +6477,9 @@ function installGitHubChatCatalog(
   diagnostics: ServerDiagnosticSink,
 ): UiHandlerDeps {
   if (deps.githubConnections === undefined) return deps;
-  const runtime = createGitHubChatCatalogRuntime(deps.githubConnections, diagnostics);
+  const runtime = createGitHubChatCatalogRuntime(deps.githubConnections, diagnostics, {
+    sendingAllowed: gitSendingAllowed(deps),
+  });
   const previous = deps.dispose;
   return Object.assign(deps, {
     githubChatCatalog: runtime,
@@ -6451,7 +6590,11 @@ function assembleUiHandlerRuntimeServices(
   );
   return {
     dapRuntime,
-    gitChangeSnapshotService: createGitChangeSnapshotService({ logSink: processServerLogSink() }),
+    gitChangeSnapshotService: createGitChangeSnapshotService({
+      logSink: processServerLogSink(),
+      resolveOrigin: (remoteUrl, onUnrecognised) =>
+        githubRepositoryOrigin(args.github, remoteUrl, onUnrecognised),
+    }),
     codingRuntimeEvidenceAggregator,
     peripherals,
     dapProduction,
@@ -6487,8 +6630,11 @@ function sharedCodingRuntimeServices(
     localHost?.forget(runId);
     projectMemory?.runForgotten?.(runId);
   });
+  const openReverts = openRevertsOf(args);
   return {
     ...services,
+    interruptedRevert: openReverts.records,
+    pruneOpenReverts: openReverts.prune,
     projectMemory,
     turnGit: createRunTurnGitLedger({
       workspaceRoot: (runId) => readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
@@ -6516,6 +6662,7 @@ type CodingRunWindowFields = Pick<
   | "codingAppSessionChannel"
   | "admission"
   | "resolveCodingRun"
+  | "pruneOpenReverts"
   | "codingTurnGit"
   | "runControls"
   | "workspaceLifecycle"
@@ -6553,6 +6700,7 @@ function codingRunWindowFields(
     codingAppSessionChannel: primary.codingAppSessionChannel,
     admission: shared.admission,
     resolveCodingRun,
+    pruneOpenReverts: shared.pruneOpenReverts,
     codingTurnGit: shared.turnGit,
     runControls: shared.runControls,
     workspaceLifecycle: primary.workspaceLifecycle,
@@ -6617,6 +6765,8 @@ interface WorkbenchSlotSharedServices {
    * recall writes into the same port, so a run's list is complete whichever Workbench shows it.
    */
   readonly projectMemory: CodingRuntimeProjectMemoryPort | undefined;
+  readonly interruptedRevert: OpenRevertRecords;
+  readonly pruneOpenReverts: () => void;
   readonly turnGit: TurnGitOutcomeLedger;
   readonly codingRuntimeEvidenceAggregator: ReturnType<
     typeof createCodingRuntimeEvidenceAggregator
@@ -6767,6 +6917,7 @@ function buildWorkbenchControlPlane(
     {
       workbenchSlot: slot,
       turnGit: shared.turnGit,
+      interruptedRevert: shared.interruptedRevert,
       eventHub: shared.eventHub,
       verificationDebt: shared.verificationDebt,
       settledFacts: shared.settledFacts,
@@ -6955,6 +7106,7 @@ function codingAppSessionChannelBase(args: UiHandlerDepsAssemblyArgs): CodingApp
   const registry = createSessionRegistry({
     activityLog: args.options.activityLog ?? processServerLogSink(),
     observeApprovalExpiry: store?.observeTime,
+    pairingHeldSinceMs: args.pairingHold.heldSinceMs,
   });
   const workProbes: (() => boolean)[] = [(): boolean => registry.hasActiveOperation()];
   return {
@@ -6971,6 +7123,7 @@ function codingAppSessionChannelBase(args: UiHandlerDepsAssemblyArgs): CodingApp
           }),
     pairingPort:
       args.options.sessionPairingPort ?? resolveLauncherSessionPairingPort(args.options.env),
+    pairingHold: args.pairingHold,
     // KEIKO-0225: forward the operator diagnostic sink so mid-stream SSE listener failures
     // (bare catch, backpressure `false`) surface as one redacted record per subscriber instead
     // of being silently swallowed. #3099 P2: default to the stderr sink when no custom sink is
@@ -7011,6 +7164,7 @@ function resolveAssemblyCodingRuntimeHost(
 }
 
 interface ControlPlaneSlot {
+  readonly interruptedRevert: OpenRevertRecords;
   readonly turnGit: TurnGitOutcomeLedger;
   readonly workbenchSlot: number;
   readonly eventHub: CodingRuntimeEventHub;
@@ -7024,6 +7178,20 @@ interface ControlPlaneSlot {
   readonly actor?: boolean;
 }
 
+function checkoutUndoAdmission(
+  bundle: PersistenceBundle,
+  records: ControlPlaneSlot["interruptedRevert"],
+): (root: string) => Promise<boolean> {
+  return (root) => {
+    const digest = createHash("sha256").update(root, "utf8").digest("hex");
+    return records.blocksStart((runId) => {
+      if (bundle.codingRuntimeSnapshotStore?.get(runId)?.workspaceDigest === digest) return true;
+      const known = readRunWorkspace(bundle, runId)?.binding.activeRoot;
+      return known !== undefined && sameCheckout(known, root);
+    });
+  };
+}
+
 function buildUiCodingRuntimeControlPlane(
   args: UiHandlerRuntimeAssemblyArgs,
   codingRuntimeEvidenceAggregator: ReturnType<typeof createCodingRuntimeEvidenceAggregator>,
@@ -7033,10 +7201,6 @@ function buildUiCodingRuntimeControlPlane(
   slot: ControlPlaneSlot,
 ): ReturnType<typeof createCodingRuntimeControlPlane> | undefined {
   if (!args.bundle.codingRuntimeSnapshotStore || !args.bundle.workspaceLifecycle) return undefined;
-  const repositoryInstructions = createUiCodingRuntimeRepositoryInstructions(
-    args,
-    codingRuntimeHost,
-  );
   return createCodingRuntimeControlPlane({
     historyStore: args.bundle.uiStore,
     sessionContinuity: args.codingSessionContinuity,
@@ -7051,12 +7215,13 @@ function buildUiCodingRuntimeControlPlane(
     ...(runtimeVersion === undefined ? {} : { runtimeVersion }),
     snapshots: args.bundle.codingRuntimeSnapshotStore,
     turnGit: slot.turnGit,
+    undoBlocksStart: checkoutUndoAdmission(args.bundle, slot.interruptedRevert),
     evidence: codingRuntimeEvidenceAggregator,
     workspaceLifecycle: args.bundle.workspaceLifecycle,
     serverPrincipal: args.github.serverPrincipal,
     ...(codingRuntimeHost ? { runtimeHost: codingRuntimeHost } : {}),
     ...(projectMemory === undefined ? {} : { projectMemory }),
-    repositoryInstructions,
+    repositoryInstructions: createUiCodingRuntimeRepositoryInstructions(args, codingRuntimeHost),
     // KEIKO-0225: forward the operator diagnostic sink so mid-stream SSE fan-out write failures
     // surface as one redacted record per subscriber instead of being silently swallowed.
     // #3099 P2 (KEIKO-0225 follow-up): default to the stderr sink when no custom sink is
@@ -7075,8 +7240,40 @@ function buildUiCodingRuntimeControlPlane(
     workbenchSlot: slot.workbenchSlot,
     startupSnapshots: slot.actor === true ? undefined : args.bundle.codingRuntimeRunStore,
     startupReconciled: slot.actor === true,
+    pairingHold: args.pairingHold,
     externalWakes: args.bundle.codingRuntimeRunStore !== undefined,
   });
+}
+
+async function codingRecallScores(
+  args: UiHandlerDepsAssemblyArgs,
+  memoryVault: MemoryVaultStore,
+  { taskIntent, scopes, signal }: CodingRuntimeProjectMemoryRequest,
+): Promise<RecallScores | undefined> {
+  const deps = args.recallDeps?.();
+  if (deps === undefined || !memoryEffectivelyEnabled(deps)) return undefined;
+  const gate = semanticRetrievalGateForText(deps, taskIntent, memoryCapturePolicyForDeps(deps));
+  if (!gate.allowed) return undefined;
+  const scores = await buildConversationRetrievalSignals(
+    deps,
+    memoryVault,
+    taskIntent,
+    scopes,
+    Date.now(),
+    gate,
+    signal,
+  );
+  if (
+    scores.semanticById === undefined ||
+    scores.semanticMinScore === undefined ||
+    scores.scoredVersions === undefined
+  )
+    return undefined;
+  return {
+    semanticById: scores.semanticById,
+    semanticMinScore: scores.semanticMinScore,
+    scoredVersions: scores.scoredVersions,
+  };
 }
 
 function createUiCodingRuntimeProjectMemory(
@@ -7088,6 +7285,7 @@ function createUiCodingRuntimeProjectMemory(
     evidenceStore: args.evidenceStore,
     redactString: args.redactString,
     wordBackground: () => args.bundle.uiStore.messageWordCounts(),
+    recallScores: (request) => codingRecallScores(args, memoryVault, request),
     reportWordBackgroundFailure: (error, runId) => {
       emitServerDiagnostic(
         args.options.diagnostics,
@@ -7217,7 +7415,7 @@ function workbenchRetentionBinding(
   const target = scope.applicationTarget;
   if (target === undefined) return undefined;
   return {
-    request: { ...target, snapshotDigest },
+    request: { ...target, snapshotDigest, remoteDigest: scope.remoteDigest },
     authorityScope: {
       remoteDigest: scope.remoteDigest,
       pr: { ownerAndRepo: target.ownerAndRepo, prNumber: target.prNumber },
@@ -7246,6 +7444,7 @@ function workbenchDescriptionContextProvider(
     return {
       workspace,
       repository: binding.request.ownerAndRepo,
+      remoteDigest: binding.request.remoteDigest,
       prNumber: binding.request.prNumber,
       accessScope,
       authorityDigest: descriptionAuthorityEnvelopeDigest(binding.authorityScope),
@@ -7448,8 +7647,8 @@ function reserveOutsideCodingRun(
   // An operation outside a run cannot adopt the new HEAD on its behalf, so every owner blocks it.
   return guard === undefined
     ? undefined
-    : (workspaceRoot): ReturnType<ReserveCodingCheckout> =>
-        checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve();
+    : (workspaceRoot, use): ReturnType<ReserveCodingCheckout> =>
+        checkoutReservation({ ...guard, runId: "", workspaceRoot }).reserve(use);
 }
 
 type BaseUiHandlerDeps = ReturnType<typeof gatewayConfigFields> &
@@ -7506,6 +7705,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     | "codingAppSessionChannel"
     | "resolveCodingRun"
     | "codingTurnGit"
+    | "pruneOpenReverts"
     | "codingHistory"
     | "hasLiveCodingRun"
     | "memoryHeldByLiveCodingRun"
@@ -7535,6 +7735,7 @@ function buildRuntimeUiHandlerDeps(
     codingAppSessionChannel: services.codingAppSessionChannel,
     resolveCodingRun: services.resolveCodingRun,
     codingTurnGit: services.codingTurnGit,
+    pruneOpenReverts: services.pruneOpenReverts,
     codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
     memoryHeldByLiveCodingRun: (memoryIds) =>
@@ -7542,7 +7743,7 @@ function buildRuntimeUiHandlerDeps(
     removeCodingRepository: codingRepositoryRemoval(services),
     launcherBrowser:
       args.options.launcherBrowser ??
-      resolveLauncherBrowser(args.options.env, dirname(args.resolvedUiDbPath)),
+      resolveLauncherBrowser(args.options.env, dirname(args.resolvedUiDbPath), args.pairingHold),
     operatorCapability:
       args.options.operatorCapability ?? resolveOperatorCapability(args.options.env),
     registry: args.options.registry ?? createRunRegistry(),
@@ -7587,6 +7788,30 @@ function hasLiveCodingRun(
   });
 }
 
+/** What a crash left of an undo belongs to a Coding task, and goes when the task does. */
+function openRevertsOf({ bundle, resolvedUiDbPath }: UiHandlerDepsAssemblyArgs): {
+  readonly records: OpenRevertRecords;
+  readonly prune: () => void;
+} {
+  const records = createOpenRevertRecords(
+    dirname(resolvedUiDbPath),
+    processServerLogSink(),
+    (runId) => readRunWorkspace(bundle, runId)?.binding.activeRoot,
+  );
+  // Every run that writes such a record has a task; without the history nothing says it is gone.
+  const known = (runId: string): boolean => {
+    const history = bundle.uiStore.codingHistory;
+    return history === undefined || history.forRun(runId) !== undefined;
+  };
+  records.reconcile(known);
+  return {
+    records,
+    prune: (): void => {
+      records.prune(known);
+    },
+  };
+}
+
 function buildRunResolver(
   args: UiHandlerRuntimeAssemblyArgs,
   plane: WorkbenchSlotServices["codingRuntimeControlPlane"],
@@ -7613,6 +7838,7 @@ function buildRunResolver(
       retry: (...invocation) =>
         retryRetainedRun(windows, ledger.workbenchSlotOf?.(runId), invocation),
       purge: (id) => runProjection?.purge(id, "stop"),
+      interruptedRevert: shared.interruptedRevert,
       memoriesUsed: shared.projectMemory?.memoriesUsedInRun,
     });
     return { record, content, host: { operations, events } };
@@ -8082,12 +8308,12 @@ async function disposeUiHandler(
   const activityLog = args.options.activityLog ?? processServerLogSink();
   const correlationId = randomUUID();
   const startedAtMs = Date.now();
+  // Every slot shares one approval service. Retire its work sampler before the first
+  // await so it cannot read the snapshot store during or after graph shutdown.
+  services.codingAppSessionChannel.browserApproval?.dispose();
   const counts = runtimeShutdownStartState(services, args.bundle.readShutdownActiveRunCount);
   markServerShuttingDown();
-  logRuntimeShutdown(activityLog, correlationId, {
-    state: "started",
-    ...counts,
-  });
+  logRuntimeShutdown(activityLog, correlationId, { state: "started", ...counts });
   // What the teardown achieved for the live run, not merely "the call did not throw". A refused
   // shutdown resolves normally with `{ok: false}` (a run in `recovery-required`, for one), and
   // recording that as a clean stop told the one artifact a customer site has the opposite of what
@@ -8139,6 +8365,8 @@ function runtimeShutdownStartState(
     openSseStreamCount: currentOpenSseStreamCount(),
     activeRunCount:
       readOwnedActiveRunCount?.() ??
+      // Without a ledger of its own to count, a live run is asked for and not only an executing one:
+      // it includes a run that is still starting.
       codingRunWindows(services).filter(
         (window) =>
           (
@@ -8515,17 +8743,13 @@ function resolveProductionRuntimePorts(
   const injected = injectedRuntimePorts(args);
   if (injected !== undefined) return injected;
   const activation = resolveProductionOpenCodeActivation({
-    scheduleWorkspacePatchCleanup: (root, runId): void => {
-      if (process.platform !== "win32") return;
-      setImmediate((): void => {
-        resumeRecordedPatchCleanup(args.bundle, runId, root);
-      }).unref();
-    },
+    scheduleWorkspacePatchCleanup: windowsPatchCleanup(args.bundle),
     historyCapture: createNativeHistoryCapture(args.bundle.uiStore, processServerLogSink()),
     sessionContinuity: args.codingSessionContinuity,
     ...credentialRelayInputs(args),
     ...(args.mcpConnections === undefined ? {} : { mcpConnections: args.mcpConnections }),
     ...codingPodServices(args),
+    codingAskHuman: () => runtimeAskHuman(args),
     mcpMutations: nativeMcpMutationJournalFor(args),
     env: args.options.env,
     runtimeStateDir: dirname(args.resolvedUiDbPath),
@@ -8548,6 +8772,28 @@ function resolveProductionRuntimePorts(
     evidenceClass: activation.evidenceClass,
     runtimeVersion: activation.runtimeVersion,
     activated: activation.ports !== undefined,
+  };
+}
+
+function runtimeAskHuman(args: UiHandlerDepsAssemblyArgs): ReturnType<typeof productAskHuman> {
+  return productAskHuman({
+    store: args.bundle.uiStore,
+    config: args.runtimeConfig.current(),
+    gatewayConfig: args.runtimeConfig,
+    env: args.options.env,
+    contentRedaction: args.contentPolicy.policy,
+    activityLog: args.options.activityLog,
+  });
+}
+
+function windowsPatchCleanup(
+  bundle: UiHandlerDepsAssemblyArgs["bundle"],
+): (root: string, runId: string) => void {
+  return (root, runId): void => {
+    if (process.platform !== "win32") return;
+    setImmediate((): void => {
+      resumeRecordedPatchCleanup(bundle, runId, root);
+    }).unref();
   };
 }
 
@@ -8828,6 +9074,7 @@ function qualifiedRuntimeResolver(
     // ADR-0147 D3, autonomous-delivery amendment: the same server-owned trust service the runners
     // decide on, so a run's own manifest edits are admitted and revoked through one record.
     workspaceScriptTrust: args.bundle.workspaceScriptTrust,
+    pairingHold: args.pairingHold,
     ...(verifiedCommit === undefined ? {} : { verifiedCommit }),
     ...(draftDelivery === undefined ? {} : { draftDelivery }),
     ...resolverPodServices(args),
@@ -8917,6 +9164,7 @@ function runtimeVerifiedCommitDependencies(
       editorSettingsControl: input.editorSettingsControl,
       managedTaskWorkspaceRoot: input.managedTaskWorkspaceRoot,
       workspaceProvisioning: args.bundle.workspaceProvisioning,
+      ...args.github,
     },
     args.bundle.codingRuntimeSnapshotStore,
   );
@@ -8997,6 +9245,7 @@ interface InitialGatewayState {
   readonly configPresent: boolean;
   readonly runtimeConfig: RuntimeGatewayConfig;
   readonly egress: ReturnType<typeof resolveConfiguredEgress>;
+  readonly connectorEgress: () => OutboundHttpEgressConfig | undefined;
 }
 
 function buildInitialGatewayState(
@@ -9011,11 +9260,14 @@ function buildInitialGatewayState(
     resolvedEvidenceDir,
     bootstrapCorrelationId,
   );
+  const runtimeConfig = createRuntimeGatewayConfig(loaded, options.env, bootstrapCorrelationId);
+  const egress = resolveConfiguredEgress(options.configPath, options.env, runtimeConfigPath);
   return {
     config: loaded.config,
     configPresent: loaded.configPresent,
-    runtimeConfig: createRuntimeGatewayConfig(loaded, options.env, bootstrapCorrelationId),
-    egress: resolveConfiguredEgress(options.configPath, options.env, runtimeConfigPath),
+    runtimeConfig,
+    egress,
+    connectorEgress: connectorEgressReader(liveEgressReader(runtimeConfig, options.env, egress)),
   };
 }
 
@@ -9140,6 +9392,14 @@ function startupMemorySwitch(
   return state;
 }
 
+function reportGitSendingSwitch(options: BuildHandlerDepsOptions, correlationId: string): void {
+  logGitSendingSwitchResolved(
+    options.activityLog ?? processServerLogSink(),
+    resolveGitSendingSwitch(options.env.KEIKO_GIT_PUSH),
+    correlationId,
+  );
+}
+
 function codingWorkbenchEvidenceStoreOf(
   options: BuildHandlerDepsOptions,
   resolvedEvidenceDir: string,
@@ -9177,9 +9437,65 @@ function resumeRecordedPatchCleanup(
   );
 }
 
+/** What a start does once the stores are open, before the handlers get their dependencies. */
+function runStartupSteps(...args: Parameters<typeof restoreRememberedActivations>): void {
+  const [options, , bundle, , correlationId] = args;
+  resumeRecordedPatchCleanup(bundle, correlationId);
+  reportGitSendingSwitch(options, correlationId);
+  restoreRememberedActivations(...args);
+}
+
 export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerDeps {
   const bootstrapCorrelationId = newCorrelationId();
-  const { resolvedUiDbPath, runtimeConfigPath } = runtimePathFields(options);
+  const paths = runtimePathFields(options);
+  const hold = holdComposedDataFolder(options, paths.resolvedUiDbPath, bootstrapCorrelationId);
+  if (hold === undefined) return composeUiHandlerDeps(options, paths, bootstrapCorrelationId);
+  try {
+    return releasedAfterDispose(composeUiHandlerDeps(options, paths, bootstrapCorrelationId), hold);
+  } catch (error) {
+    hold.release();
+    throw error;
+  }
+}
+
+// Before anything reads or settles the stored data. An injected store has no data folder of its own.
+function holdComposedDataFolder(
+  options: BuildHandlerDepsOptions,
+  resolvedUiDbPath: string,
+  bootstrapCorrelationId: string,
+): DataFolderHold | undefined {
+  if (options.store !== undefined) return undefined;
+  try {
+    return holdDataFolder(resolvedUiDbPath, processServerLogSinkFor(bootstrapCorrelationId));
+  } catch (error) {
+    emitCompositionDiagnostic(
+      options.diagnostics,
+      "deps.holdDataFolder",
+      DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
+      error,
+    );
+    throw error;
+  }
+}
+
+function releasedAfterDispose(deps: UiHandlerDeps, hold: DataFolderHold): UiHandlerDeps {
+  const disposeServices = deps.dispose;
+  return Object.assign(deps, {
+    dispose: async (): Promise<UiTeardownReport | undefined> => {
+      try {
+        return (await disposeServices?.()) ?? undefined;
+      } finally {
+        hold.release();
+      }
+    },
+  });
+}
+
+function composeUiHandlerDeps(
+  options: BuildHandlerDepsOptions,
+  { resolvedUiDbPath, runtimeConfigPath }: ReturnType<typeof runtimePathFields>,
+  bootstrapCorrelationId: string,
+): UiHandlerDeps {
   const resolvedEvidenceDir = resolveEvidenceDirAndEnforceRetention(options);
   const gateway = buildInitialGatewayState(
     options,
@@ -9187,7 +9503,6 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     resolvedEvidenceDir,
     bootstrapCorrelationId,
   );
-  const { runtimeConfig } = gateway;
   const evidenceStore = createNodeEvidenceStore(resolvedEvidenceDir);
   const projections = buildRedactionProjections(options.env, gateway, bootstrapCorrelationId);
   const bundle = buildPersistenceBundle(
@@ -9198,15 +9513,8 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     bootstrapCorrelationId,
     projections.contentRedactString,
   );
-  resumeRecordedPatchCleanup(bundle, bootstrapCorrelationId);
-  restoreRememberedActivations(
-    options,
-    runtimeConfig,
-    bundle,
-    resolvedUiDbPath,
-    bootstrapCorrelationId,
-  );
-  return assembleUiHandlerDeps({
+  runStartupSteps(options, gateway.runtimeConfig, bundle, resolvedUiDbPath, bootstrapCorrelationId);
+  const handlers = assembleUiHandlerDeps({
     options,
     resolvedUiDbPath,
     resolvedEvidenceDir,
@@ -9218,13 +9526,16 @@ export function buildUiHandlerDeps(options: BuildHandlerDepsOptions): UiHandlerD
     contentRedactor: projections.contentRedactor,
     localKnowledgeKeyProvider: localKnowledgeKeys(options.env),
     bundle,
-    contextProfileForModel: buildContextProfileResolver(() => runtimeConfig.current()),
+    contextProfileForModel: buildContextProfileResolver(() => gateway.runtimeConfig.current()),
     bootstrapCorrelationId,
     contentPolicy: projections.contentPolicy,
     memoryOperatorSwitch: startupMemorySwitch(options, bootstrapCorrelationId),
     codingSessionContinuity: buildCodingSessionContinuity(options, resolvedUiDbPath, bundle),
+    pairingHold: options.pairingHold ?? createPairingHold(),
     ...createProcessCredentialRelays(),
   });
+  recoverEmbeddingMigrationAtStartup(handlers, bootstrapCorrelationId);
+  return handlers;
 }
 
 /**

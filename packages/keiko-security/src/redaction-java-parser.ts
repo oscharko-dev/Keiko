@@ -65,9 +65,9 @@ export type JavaParseOutcome =
 // 346 KiB file took 1.1 s); the deadline allows a loaded machine nearly twice that.
 const DEADLINE_BASE_MS = 750;
 const DEADLINE_MS_PER_KIB = 6;
-// Loading the grammar runs its self-analysis once per worker, off this thread. A start that has not
-// answered by this deadline is retired.
-const STARTUP_DEADLINE_MS = 15_000;
+// Only grammar loading and the fixed probe run on this clock. Emulated Windows took up to
+// 75.5 s to load the grammar alone. No caller waits this long or sends input before readiness.
+const STARTUP_DEADLINE_MS = 120_000;
 // How long one caller waits for a worker that is still starting. A cold start measured 132 to
 // 236 ms on the development machine, as long as loading the grammar in process took before the
 // worker; this allows a slow machine about ten times that. Only the first caller of a start
@@ -221,7 +221,12 @@ function project(parse, text) {
 let parse;
 try {
   const { createRequire } = process.getBuiltinModule("node:module");
-  parse = createRequire(workerData.parserPath)(workerData.parserPath).parse;
+  const grammar = createRequire(workerData.parserPath)(workerData.parserPath);
+  // Exercise lazy prediction and tree projection before taking any caller's text. A cold first
+  // parse can cost the entire per-input deadline on an emulated CPU, even for a tiny class.
+  const probe = project(grammar.parse, "class Warmup { int value = 1; }");
+  if (probe.kind !== "parsed") throw new Error("grammar-start-failed");
+  parse = grammar.parse;
 } catch {
   answer({ id: 0, kind: "failed" });
 }

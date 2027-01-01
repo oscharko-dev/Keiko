@@ -22,7 +22,7 @@ components SceneImageElement KeikoAvatarScene WorkspaceEmptyScene
 152 DOM removeProperty
 
 packages/keiko-ui/src/app/components/desktop/VoiceDialogMode.tsx
-components KeikoLogoGlyph VoiceDialogModeSwitch VoiceDialogInterruptButton VoiceProfileSelect VoiceDialogSessionStatus VoiceDialogControls VoiceDialogTurnControls
+components KeikoLogoGlyph VoiceDialogModeSwitch VoiceDialogInterruptButton VoiceDialogAnnouncement
 
 packages/keiko-ui/src/app/components/desktop/VoiceDictation.module.css
 1 local .cmpWaveform  | min-height=36px

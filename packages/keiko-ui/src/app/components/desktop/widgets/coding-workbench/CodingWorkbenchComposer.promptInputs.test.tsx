@@ -287,6 +287,21 @@ describe("Send now and Queue while a turn runs", () => {
   });
 });
 
+describe("the draft line", () => {
+  it.each([
+    ["an action is pending", { mutationPending: true }],
+    ["the draft is held for another task", { draftHeld: true }],
+  ])("is absent while %s", (_case, locked) => {
+    const line = { cleared: undefined, clearable: true, setCleared: vi.fn() };
+    render(
+      <TaskStartSection
+        {...props("idle", actions(), { taskIntent: "Fix it", draftLine: line, ...locked })}
+      />,
+    );
+    expect(screen.queryByRole("button", { name: "Clear" })).toBeNull();
+  });
+});
+
 describe("the @ file picker", () => {
   async function typeMention(query = "app"): Promise<ReturnType<typeof userEvent.setup>> {
     const user = userEvent.setup();
@@ -330,6 +345,26 @@ describe("the @ file picker", () => {
     // Enter picked; it neither submitted nor paused.
     expect(taskActions.onDeliver).not.toHaveBeenCalled();
     expect(taskActions.onPause).not.toHaveBeenCalled();
+  });
+
+  it("brings a referenced file back with the text when Clear is undone", async () => {
+    respondWith("src/app.ts");
+    const taskActions = actions();
+    render(<Harness runState="running" taskActions={taskActions} />);
+    const user = await typeMention();
+    await screen.findByRole("list", { name: "Matching task files" });
+    await user.keyboard("{Enter}");
+
+    await user.click(screen.getByRole("button", { name: "Clear" }));
+    expect(screen.queryByRole("list", { name: "Referenced files" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: "Undo" }));
+
+    const chips = screen.getByRole("list", { name: "Referenced files" });
+    expect(within(chips).getByText("src/app.ts")).toBeInTheDocument();
+    await user.click(screen.getByRole("button", { name: "Send now" }));
+    expect(taskActions.onDeliver).toHaveBeenLastCalledWith("look at @src/app.ts ", "steer", [
+      { path: "src/app.ts" },
+    ]);
   });
 
   it("wraps the active option with the arrow keys and picks with Tab or a pointer too", async () => {

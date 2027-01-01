@@ -21,6 +21,7 @@ import type { DiscoveryOptions } from "../discovery/types.js";
 import { compareFingerprintKeys } from "../fingerprint-diff.js";
 import { DEFAULT_MAX_BYTES } from "../parsers/types.js";
 import type { KnowledgeStore } from "../store.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 const MAX_GIT_INDEX_BYTES = 64 * 1024 * 1024;
 const MAX_SINGLE_READ_BYTES = 64 * 1024 * 1024;
@@ -557,7 +558,7 @@ export function replaceRepositoryFileFingerprints(
     }
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw cause;
   }
 }

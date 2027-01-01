@@ -1,4 +1,12 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, utimesSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  symlinkSync,
+  utimesSync,
+  writeFileSync,
+  realpathSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { ChildProcess } from "node:child_process";
@@ -19,9 +27,13 @@ import {
   verificationSandboxDeps,
   fakeMonitor,
   makeFakeChild,
+  recordingSpawn,
   scriptChildClose,
 } from "./_support.js";
-import { isVerificationReport } from "@oscharko-dev/keiko-contracts/runtime/verification";
+import {
+  DEPENDENCY_INSTALL_LIMITS,
+  isVerificationReport,
+} from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { DEPENDENCY_APPROVED_REGISTRY, DEPENDENCY_INSTALL_ARGS } from "./dependencies.js";
 
 const roots: string[] = [];
@@ -87,7 +99,8 @@ function sequencedSpawn(outcomes: readonly ScriptCloseOptions[]): SequencedSpawn
 }
 
 // npm's hidden lockfile as a successful install leaves it: one package, from the approved registry.
-function writeInstalledTree(root: string): void {
+// `os` adds a platform package npm installed for that system, whose variant for another one it left out.
+function writeInstalledTree(root: string, os?: string): void {
   mkdirSync(join(root, "node_modules"), { recursive: true });
   const entry = {
     version: "1.3.0",
@@ -98,7 +111,16 @@ function writeInstalledTree(root: string): void {
     join(root, "node_modules", ".package-lock.json"),
     JSON.stringify({
       lockfileVersion: 3,
-      packages: { "node_modules/left-pad": entry },
+      packages:
+        os === undefined
+          ? { "node_modules/left-pad": entry }
+          : {
+              "node_modules/left-pad": {
+                ...entry,
+                optionalDependencies: { "pad-native": "1.3.0", "pad-other": "1.3.0" },
+              },
+              "node_modules/pad-native": { ...entry, optional: true, os: [os] },
+            },
     }),
     "utf8",
   );
@@ -160,6 +182,68 @@ describe("runVerification — dependency bootstrap integration (ADR-0043 D17)", 
     expect(report.dependencies?.state).toBe("installed");
     expect(report.results[0]?.status).toBe("passed");
     expect(report.overallStatus).toBe("passed");
+  });
+
+  // npm keeps one tree for all members at the workspace root, so an install aimed at the member's
+  // folder leaves no lockfile there to read back.
+  it.each([
+    { name: "a member installs at the workspace root", workspaces: ["packages/*"], at: "." },
+    {
+      name: "a folder no pattern names installs in itself",
+      workspaces: ["apps/*"],
+      at: "packages/ui",
+    },
+    {
+      name: "a folder a negated pattern takes out installs in itself",
+      workspaces: ["packages/*", "!packages/ui"],
+      at: "packages/ui",
+    },
+    {
+      name: "a negated pattern for another folder keeps the member at the workspace root",
+      workspaces: ["packages/*", "!packages/legacy"],
+      at: ".",
+    },
+    {
+      name: "a list Keiko cannot resolve leaves the install in the member's folder",
+      workspaces: ["packages/{ui,web}"],
+      at: "packages/ui",
+    },
+  ])("$name", async ({ workspaces, at }) => {
+    const workspace = makeDependencyWorkspace({});
+    const member = join(workspace.root, "packages", "ui");
+    mkdirSync(member, { recursive: true });
+    writeFileSync(
+      join(workspace.root, "package.json"),
+      JSON.stringify({ name: "demo", workspaces }),
+    );
+    const scripts = { test: "vitest run" };
+    writeFileSync(
+      join(member, "package.json"),
+      JSON.stringify({ name: "ui", scripts, dependencies: { "left-pad": "1.0.0" } }),
+    );
+    const plan = buildVerificationPlan(
+      workspace,
+      { scripts, mapping: classifyScripts(scripts) },
+      { only: ["test"] },
+    );
+    const spawn = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+    const installedAt: (string | undefined)[] = [];
+    const npm: SpawnFn = (command, args, options) => {
+      if (args[0] === "install") {
+        installedAt.push(options.cwd);
+        writeInstalledTree(join(workspace.root, at));
+      }
+      return spawn.fn(command, args, options);
+    };
+    const report = await runVerification(
+      { ...plan, packageDir: "packages/ui" },
+      testDeps(workspace, npm, { dependencyBootstrap: "auto" }),
+    );
+    expect(installedAt.map((folder) => realpathSync(folder ?? ""))).toEqual([
+      realpathSync(join(workspace.root, at)),
+    ]);
+    expect(report.dependencies?.refusalReason).toBeUndefined();
+    expect(report.dependencies?.state).toBe("installed");
   });
 
   it.each([
@@ -931,32 +1015,43 @@ describe("runVerification — install for the run's own shell (#4522)", () => {
     expect(spawn.calls()).toHaveLength(2);
   });
 
-  it("refuses a lockfile that no longer records what package.json declares", async () => {
-    const workspace = makeDependencyWorkspace({ test: "vitest run" });
-    writeFile(workspace.root, "package-lock.json", {
-      name: "demo",
-      lockfileVersion: 3,
-      packages: {
-        "": { name: "demo", dependencies: { "left-pad": "1.1.0" } },
-        "node_modules/left-pad": {
-          version: "1.1.0",
-          resolved: `${DEPENDENCY_APPROVED_REGISTRY}left-pad/-/left-pad-1.1.0.tgz`,
-          integrity: `sha512-${"A".repeat(86)}==`,
+  it.each([
+    { name: "host-shell", options: HOST_SHELL },
+    { name: "verification-steps", options: { dependencyBootstrap: "auto" } as const },
+  ])(
+    "refuses mismatched lockfiles for $name before any command runs",
+    async ({ name, options }) => {
+      const workspace = makeDependencyWorkspace({ test: "vitest run" });
+      writeFile(workspace.root, "package-lock.json", {
+        name: "demo",
+        lockfileVersion: 3,
+        packages: {
+          "": { name: "demo", dependencies: { "left-pad": "1.1.0" } },
+          "node_modules/left-pad": {
+            version: "1.1.0",
+            resolved: `${DEPENDENCY_APPROVED_REGISTRY}left-pad/-/left-pad-1.1.0.tgz`,
+            integrity: `sha512-${"A".repeat(86)}==`,
+          },
         },
-      },
-    });
-    const spawn = sequencedSpawn([]);
-    const report = await runVerification(
-      dependencyTestPlan(workspace),
-      testDeps(workspace, spawn.fn, HOST_SHELL),
-    );
-    expect(spawn.calls()).toEqual([]);
-    expect(report.dependencies).toMatchObject({
-      state: "refused",
-      refusalReason: "lockfile-mismatch",
-      consumer: "host-shell",
-    });
-  });
+      });
+      const spawn = sequencedSpawn([{ exitCode: 0 }, { exitCode: 0 }]);
+      const npm: SpawnFn = (command, args, spawnOptions) => {
+        if (args[0] === "install") writeInstalledTree(workspace.root);
+        return spawn.fn(command, args, spawnOptions);
+      };
+      const report = await runVerification(
+        dependencyTestPlan(workspace),
+        testDeps(workspace, npm, options),
+      );
+      expect(spawn.calls()).toEqual([]);
+      expect(report.dependencies).toMatchObject({
+        state: "refused",
+        refusalReason: "lockfile-mismatch",
+      });
+      expect(report.dependencies?.consumer).toBe(name === "host-shell" ? name : undefined);
+      expect(report.overallStatus).not.toBe("passed");
+    },
+  );
 
   it("refuses a pnpm project without its tree and leaves one with its tree alone", async () => {
     const workspace = makeDependencyWorkspace({ test: "vitest run" });
@@ -1081,6 +1176,61 @@ describe("runVerification — steps that share the host's tree (#4878)", () => {
     expect(report.dependencies).toMatchObject({ state: "none", consumer: "host-shell" });
     expect(report.results[0]?.status).toBe("passed");
   });
+
+  // FU-1219-52.3: the step used to run on it and fail as if the project had failed.
+  it("runs no step on a finished tree built for another operating system", async () => {
+    const workspace = makeDependencyWorkspace({ test: "vitest run" });
+    writeInstalledTree(workspace.root, process.platform === "linux" ? "darwin" : "linux");
+    const spawn = sequencedSpawn([{ exitCode: 1 }]);
+    const report = await runVerification(
+      dependencyTestPlan(workspace),
+      testDeps(workspace, spawn.fn, HOST_STEPS),
+    );
+
+    expect(spawn.calls()).toEqual([]);
+    expect(report.dependencies).toMatchObject({
+      state: "refused",
+      refusalReason: "installed-platform-foreign",
+      consumer: "host-shell",
+    });
+    expect(report.results[0]?.status).toBe("skipped");
+    expect(report.overallStatus).toBe("failed");
+  });
+
+  it.each(["failed", "timed-out"] as const)(
+    "skips the shared-tree step after a %s install",
+    async (state) => {
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+      const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+      try {
+        const workspace = makeDependencyWorkspace({ test: "vitest run" });
+        const spawn = recordingSpawn();
+        const installOnly: SpawnFn = (command, args, options) => {
+          if (args[0] !== "install") throw new Error("unexpected verification step");
+          return spawn.fn(command, args, options);
+        };
+        const pending = runVerification(
+          dependencyTestPlan(workspace),
+          testDeps(workspace, installOnly, HOST_STEPS),
+        );
+        if (state === "timed-out") {
+          await vi.advanceTimersByTimeAsync(DEPENDENCY_INSTALL_LIMITS.wallTimeMs);
+          spawn.child.emit("close", null, "SIGTERM");
+        } else {
+          scriptChildClose(spawn.child, { exitCode: 1 });
+        }
+        const report = await pending;
+        expect(spawn.calls()).toHaveLength(1);
+        expect(spawn.calls()[0]?.args[0]).toBe("install");
+        expect(report.dependencies).toMatchObject({ state, consumer: "host-shell" });
+        expectSkippedForMissingDependencies(report.results[0], "test");
+        expect(report.overallStatus).toBe("failed");
+      } finally {
+        kill.mockRestore();
+        vi.useRealTimers();
+      }
+    },
+  );
 
   it("runs no step on a tree whose install Keiko refused", async () => {
     const workspace = makeDependencyWorkspace({ test: "vitest run" });

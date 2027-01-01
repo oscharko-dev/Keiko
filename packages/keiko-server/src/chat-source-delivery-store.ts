@@ -12,6 +12,7 @@ const MAX_REQUESTS = 64;
 const MAX_DELIVERIES_PER_REQUEST = 64;
 
 interface RequestDeliveries {
+  searchingAgain?: boolean;
   sequence: number;
   readonly deliveries: DesktopChatSourceDelivery[];
 }
@@ -51,7 +52,21 @@ export function readSourceDeliveries(
   return [...(requestsByOwner.get(owner)?.get(statusKey)?.deliveries ?? [])];
 }
 
-export type SourceDeliveryReporter = (source: DesktopChatSourceRef, passages: number) => void;
+export function setFollowUpSearch(owner: object, statusKey: string, active: boolean): void {
+  const request = active
+    ? requestDeliveries(owner, statusKey)
+    : requestsByOwner.get(owner)?.get(statusKey);
+  if (request !== undefined) request.searchingAgain = active;
+}
+
+export function followUpSearchActive(owner: object, statusKey: string): boolean {
+  return requestsByOwner.get(owner)?.get(statusKey)?.searchingAgain === true;
+}
+
+export interface SourceDeliveryReporter {
+  (source: DesktopChatSourceRef, passages: number): void;
+  readonly followUpSearch?: ((active: boolean) => void) | undefined;
+}
 
 // A tool the model calls during the answer knows only its turn's correlation id, and its provider
 // may have been composed before the request. The request binds its reporter under that id.

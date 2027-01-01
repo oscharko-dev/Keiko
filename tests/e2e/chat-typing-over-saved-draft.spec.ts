@@ -79,10 +79,16 @@ test("text typed while the saved draft arrives stays in the Chat composer @smoke
       const release = (): void => (window as HeldDraftWindow).keikoE2eReleaseDrafts?.();
       element.addEventListener("input", release, { once: true });
     });
+    const joined = page.waitForResponse(
+      (response) => response.url().endsWith("/draft") && response.request().method() === "PUT",
+    );
     await page.keyboard.insertText("typed text");
-    // The two texts differ, so Chat asks which one to keep instead of choosing for the person.
-    await expect(page.getByRole("button", { name: /keep/iu })).toBeVisible();
-    await expect(message).toHaveText("typed text");
+    // A first read adds the older text at the next save. The live edit stays in the joined draft.
+    expect((await joined).ok()).toBe(true);
+    await expect.poll(() => message.innerText()).toBe("old draft\n\ntyped text");
+    await page.reload();
+    await page.evaluate(() => (window as HeldDraftWindow).keikoE2eReleaseDrafts?.());
+    await expect.poll(() => message.innerText()).toBe("old draft\n\ntyped text");
   } finally {
     rmSync(root, { recursive: true, force: true });
   }

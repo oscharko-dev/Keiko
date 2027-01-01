@@ -1,3 +1,4 @@
+import { activateWindow } from "./support/window-chrome.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { readFileSync } from "node:fs";
 import { execFileSync } from "node:child_process";
@@ -236,15 +237,18 @@ async function verifySequentialReplace(
 }
 
 async function verifyExplicitGitRoot(page: Page, editor: Locator, rootB: string): Promise<void> {
-  const gitRequest = page.waitForRequest((request) =>
-    requestTargetsRoot(request.url(), "/api/git/status", rootB),
+  const git = page.locator('[data-window-id="issue-2526-git"]');
+  await activateWindow(git);
+  const target = git.getByRole("combobox", { name: "Git root", exact: true });
+  await expect(target.getByRole("option", { name: "Root B", exact: true })).toHaveAttribute(
+    "value",
+    rootB,
   );
-  await page
-    .locator('[data-window-id="issue-2526-git"]')
-    .getByRole("combobox", { name: "Repository", exact: true })
-    .click();
-  await page.getByRole("option", { name: `Root B, ${rootB}`, exact: true }).click();
-  await gitRequest;
+  await Promise.all([
+    page.waitForRequest((request) => requestTargetsRoot(request.url(), "/api/git/status", rootB)),
+    target.selectOption({ label: "Root B" }),
+  ]);
+  await expect(target).toHaveValue(rootB);
   await expect(editor.getByRole("tab", { name: /Root A/u })).toHaveAttribute(
     "aria-selected",
     "true",

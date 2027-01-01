@@ -176,3 +176,8 @@
     flex-wrap: wrap;
   }
 }
+
+.cmpDown {
+  display: inline-grid;
+  transform: rotate(180deg);
+}

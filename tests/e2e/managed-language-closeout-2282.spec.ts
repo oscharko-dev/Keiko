@@ -10,6 +10,8 @@ import {
 
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
+import { watchPageErrors } from "./support/page-errors.js";
+import { chooseKeikoOption } from "./support/keiko-select.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const SETTINGS_SELECTOR = '.window[data-window-id="issue-2282-settings"]';
@@ -35,6 +37,16 @@ async function registerProject(request: APIRequestContext, root: string): Promis
     data: { path: root, name: "Managed language closeout #2282" },
   });
   expect(response.status()).toBe(201);
+}
+
+// A folder starts restricted (ADR-0147), and no managed language server runs for it until a person
+// trusts it; the grant is the same request the Workspace Trust window sends.
+async function trustWorkspace(request: APIRequestContext, root: string): Promise<void> {
+  const response = await request.post("/api/editor/verification/trust", {
+    headers: MUTATION_HEADERS,
+    data: { projectId: root },
+  });
+  expect(response.status(), await response.text()).toBe(200);
 }
 
 async function seedSettingsWindow(page: Page): Promise<void> {
@@ -204,7 +216,7 @@ async function configureAndRestart(
 ): Promise<Locator> {
   const card = providerCard(settings, label);
   if (label === "Python") {
-    await card.getByLabel("Type-checking mode").selectOption("strict");
+    await chooseKeikoOption(card.getByLabel("Type-checking mode"), "Strict");
   } else {
     await card.getByRole("checkbox", { name: "Enable static analysis" }).check();
   }
@@ -237,13 +249,13 @@ async function configureRollbackAndRestart(
   root: string,
 ): Promise<Locator> {
   const python = providerCard(settings, "Python");
-  await python.getByLabel("Type-checking mode").selectOption("strict");
+  await chooseKeikoOption(python.getByLabel("Type-checking mode"), "Strict");
   await python.getByRole("button", { name: "Save settings" }).click();
   await expect(python.getByText(/Restart impact:.*settings/u)).toBeVisible();
   await mutateSettings(request, root, "python", "rollback");
   const rolledBack = await openLanguages(page);
-  await expect(providerCard(rolledBack, "Python").getByLabel("Type-checking mode")).toHaveValue(
-    "standard",
+  await expect(providerCard(rolledBack, "Python").getByLabel("Type-checking mode")).toHaveText(
+    "Standard",
   );
   return restartThroughSettings(page, request, rolledBack, root, "Python");
 }
@@ -307,14 +319,14 @@ test("Settings drives the governed Python and Go lifecycle through the real BFF"
   page,
   request,
 }, testInfo) => {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = watchPageErrors(page);
   const workspace = createEditorWorkspace([
     { path: "main.py", content: "managed_value = missing_symbol\n" },
     { path: "main.go", content: "package main\nfunc main() {}\n" },
     { path: "lib.rs", content: "fn main() {}\n" },
   ]);
   await registerProject(request, workspace.root);
+  await trustWorkspace(request, workspace.root);
   await seedSettingsWindow(page);
   let settings = await openLanguages(page);
   await assertDefaultOff(settings);

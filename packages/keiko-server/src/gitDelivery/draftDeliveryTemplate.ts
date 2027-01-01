@@ -79,6 +79,7 @@ const DRAFT_TEMPLATE_OPERATION = defineActivityLogOperation({
     templateBytes: { type: "integer", dataClass: "count", required: false },
     templateDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
     relatedIssueCount: { type: "integer", dataClass: "count", required: false },
+    jiraIssueCount: { type: "integer", dataClass: "count", required: false },
     checksState: {
       type: "string",
       dataClass: "closed-enum",
@@ -150,7 +151,7 @@ export interface DraftDeliveryTemplateInput {
   readonly workspace: WorkspaceInfo;
   /**
    * Accepted server-owned binding, never an issue number supplied by authored metadata. Absent for
-   * an issue-free run on a github.com origin: its pull request carries no closing line (ADR-0086
+   * an issue-free run on a GitHub origin: its pull request carries no closing line (ADR-0086
    * D13). An issue only ever links a pull request and is never its precondition.
    */
   readonly issueBinding?: CodingWorkbenchIssueBinding | undefined;
@@ -159,6 +160,8 @@ export interface DraftDeliveryTemplateInput {
    * children). Rendered as a non-closing "Related issues" line: the bound issue alone is closed.
    */
   readonly relatedIssueNumbers?: readonly number[];
+  /** Server-owned keys of the Jira issues the run works on; rendered as a non-closing line. */
+  readonly jiraIssueKeys?: readonly string[];
   /**
    * The run's verification history for the "Checks" section (ADR-0086 D9). Absent in compositions
    * without a verified-commit context, which then carry no such section.
@@ -210,6 +213,20 @@ function relatedIssuesLine(input: DraftDeliveryTemplateInput): string {
   const related = input.relatedIssueNumbers ?? [];
   if (related.length === 0) return "";
   return `Related issues: ${related.map(issueReference).join(", ")}\n\n`;
+}
+
+const JIRA_ISSUE_KEY = /^[A-Z][A-Z0-9_]{1,19}-[1-9]\d{0,9}$/u;
+const DRAFT_DELIVERY_JIRA_ISSUES_MAX = 5;
+
+function jiraKeys(input: DraftDeliveryTemplateInput): readonly string[] {
+  return (input.jiraIssueKeys ?? [])
+    .filter((key) => JIRA_ISSUE_KEY.test(key))
+    .slice(0, DRAFT_DELIVERY_JIRA_ISSUES_MAX);
+}
+
+function jiraLine(input: DraftDeliveryTemplateInput): string {
+  const keys = jiraKeys(input);
+  return keys.length === 0 ? "" : `Jira: ${keys.join(", ")}\n\n`;
 }
 
 function closingLine(input: DraftDeliveryTemplateInput): string {
@@ -335,7 +352,7 @@ function compose(
     throw new TemplateResolutionError("template-unreadable");
   const prefix = template.length === 0 ? "" : `${template}\n\n`;
   const checks = renderedChecks(input);
-  const body = `${prefix}${closingLine(input)}${relatedIssuesLine(input)}${checks.section}${framePrDescriptionRegion("")}`;
+  const body = `${prefix}${closingLine(input)}${relatedIssuesLine(input)}${jiraLine(input)}${checks.section}${framePrDescriptionRegion("")}`;
   return {
     status: "ready",
     title: input.title,
@@ -373,6 +390,7 @@ function logReadyTemplate(
         templateBytes: result.templateBytes,
         ...(result.templateDigest === undefined ? {} : { templateDigest: result.templateDigest }),
         relatedIssueCount: input.relatedIssueNumbers?.length ?? 0,
+        jiraIssueCount: jiraKeys(input).length,
         checksState: input.verificationChecks?.status ?? "absent",
         checkRowCount: result.checkRowCount ?? 0,
       },

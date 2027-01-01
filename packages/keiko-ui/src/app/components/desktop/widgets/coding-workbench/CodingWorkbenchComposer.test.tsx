@@ -66,9 +66,9 @@ const ALTERNATE_MODEL: ModelCapability = {
 
 // The visible label and one-line description of each run authority option, in menu order.
 const RUN_AUTHORITY_OPTIONS_EN = [
-  ["Ask for approval", "Reads and searches, with approval for edits and project checks"],
-  ["Supervised workspace", "Routine edits and vetted project checks can run"],
-  ["Full access", "Works without asking within the task’s authority"],
+  ["Ask for approval", "Reads and searches. Edits and project checks need approval."],
+  ["Supervised workspace", "Routine edits and vetted project checks can run."],
+  ["Full access", "Works without asking within the task’s authority."],
 ] as const;
 
 const GEMMA_MODEL: ModelCapability = {
@@ -361,8 +361,9 @@ describe("Coding Workbench composer", () => {
     const selectReasoningEffort = vi.fn();
     renderComposer("idle", composerActions(), "Investigate", selectReasoningEffort);
 
-    await user.click(screen.getByRole("combobox", { name: "Reasoning effort" }));
-    await user.click(screen.getByRole("option", { name: "High" }));
+    await user.click(screen.getByRole("combobox", { name: /^Coding model/u }));
+    const levels = within(screen.getByRole("group", { name: "Reasoning effort" }));
+    await user.click(levels.getByRole("option", { name: "High" }));
 
     expect(selectReasoningEffort).toHaveBeenCalledWith("high");
     expect(screen.queryByRole("option", { name: "Extra high" })).toBeNull();
@@ -620,9 +621,9 @@ describe("Coding Workbench composer", () => {
     renderComposerWithOverrides({});
     await user.click(screen.getByRole("combobox", { name: "Run authority" }));
     const [ask, supervised, full] = screen.getAllByRole("option");
-    expect(ask).toHaveTextContent("Reads and searches, with approval for edits and project checks");
-    expect(supervised).toHaveTextContent("Routine edits and vetted project checks can run");
-    expect(full).toHaveTextContent("Works without asking within the task’s authority");
+    expect(ask).toHaveTextContent("Reads and searches. Edits and project checks need approval.");
+    expect(supervised).toHaveTextContent("Routine edits and vetted project checks can run.");
+    expect(full).toHaveTextContent("Works without asking within the task’s authority.");
     cleanup();
 
     await loadLocaleMessages("de");
@@ -648,7 +649,7 @@ describe("Coding Workbench composer", () => {
     renderComposerWithOverrides({ requestedMode: "supervised-coding" });
 
     const chip = screen.getByRole("combobox", { name: "Run authority" });
-    expect(chip).toHaveTextContent("Supervised workspace");
+    expect(chip).toHaveTextContent("Supervised");
     expect(chip).not.toHaveTextContent("vetted project checks");
   });
 
@@ -658,9 +659,7 @@ describe("Coding Workbench composer", () => {
     const title = screen.getByRole("combobox", { name: "Run authority" }).getAttribute("title");
     expect(title).toContain("vetted project checks");
     expect(title).toContain("Commit, push, and pull request each require separate approval");
-    expect(title).toContain(
-      ".env and private keys stay protected from the agent’s direct file access",
-    );
+    expect(title).toContain(".env and private keys stay protected from Keiko’s direct file access");
   });
 
   // #3873 live review: the chip showed "gemma-4-…", and neither a tooltip nor the accessible name
@@ -695,7 +694,7 @@ describe("Coding Workbench composer", () => {
     });
 
     expect(screen.queryByRole("combobox", { name: "Model source" })).toBeNull();
-    expect(screen.queryByRole("combobox", { name: "Reasoning effort" })).toBeNull();
+    expect(screen.queryByRole("group", { name: "Reasoning effort" })).toBeNull();
   });
 
   it("keeps an unresolved empty composer blocked and accepts task text changes", async () => {
@@ -787,7 +786,7 @@ describe("Coding Workbench composer", () => {
 
       const authority = screen.getByRole("combobox", { name: "Run authority" });
       expect(authority).toHaveTextContent(label);
-      expect(authority).not.toHaveTextContent("Supervised workspace");
+      expect(authority).not.toHaveTextContent("Supervised");
       expect(authority.getAttribute("title")).toContain(description);
       expect(authority.getAttribute("title")).not.toContain("vetted project checks");
     },
@@ -816,57 +815,83 @@ describe("Coding Workbench composer", () => {
     expect(authority.closest("[data-full-access]")).toBeNull();
   });
 
-  describe("primary agent switch (#3897)", () => {
-    it("offers no agent switch while the server offers only the default agent", () => {
+  it("names the chosen thinking effort behind the model, in the chip and in its name", () => {
+    renderComposerWithOverrides({ reasoningEffort: "high" });
+    const chip = screen.getByRole("combobox", { name: "Coding model: gpt-5.4, High" });
+    expect(chip).toHaveTextContent("gpt-5.4 · High");
+  });
+
+  // Build, Plan, own agents and the rights share one chip (design-system/components.html#composer).
+  describe("what Keiko does: Build, Plan or an own agent (#3897)", () => {
+    const modeChip = (): HTMLElement => screen.getByRole("combobox", { name: "Run authority" });
+    const agents = (): ReturnType<typeof within> =>
+      within(screen.getByRole("group", { name: "What Keiko does" }));
+
+    it("offers no choice while the server offers only the default agent", async () => {
+      const user = userEvent.setup();
       renderComposerWithOverrides({ offeredAgents: ["build"] });
-      expect(screen.queryByRole("group", { name: "Agent" })).toBeNull();
-      expect(screen.queryByRole("button", { name: "Plan" })).toBeNull();
+      expect(modeChip()).toHaveTextContent(/^Supervised workspace$/u);
+      await user.click(modeChip());
+      expect(screen.queryByRole("group", { name: "What Keiko does" })).toBeNull();
+      expect(screen.getAllByRole("option")).toHaveLength(3);
     });
 
-    it("shows a Build | Plan switch next to the model and authority controls", async () => {
+    it("names Build or Plan on the chip and changes it in the same menu", async () => {
       const user = userEvent.setup();
       const props = renderComposerWithOverrides({ offeredAgents: ["build", "plan"] });
-      const group = screen.getByRole("group", { name: "Agent" });
-      expect(group.closest(".cmp-bar-model")).toContainElement(
-        screen.getByRole("combobox", { name: "Run authority" }),
+      expect(modeChip()).toHaveTextContent("Build · Supervised workspace");
+      await user.click(modeChip());
+      expect(agents().getByRole("option", { name: /^Build/u })).toHaveAttribute(
+        "aria-selected",
+        "true",
       );
-      expect(screen.getByRole("button", { name: "Build" })).toHaveAttribute("aria-pressed", "true");
-      await user.click(screen.getByRole("button", { name: "Plan" }));
+      expect(screen.getByRole("option", { name: /^Supervised workspace/u })).toHaveAttribute(
+        "aria-selected",
+        "true",
+      );
+      await user.click(agents().getByRole("option", { name: /^Plan/u }));
       expect(props.onAgentChange).toHaveBeenCalledExactlyOnceWith("plan");
+      expect(props.onRequestedModeChange).not.toHaveBeenCalled();
     });
 
-    it("shows the selected agent as pressed", () => {
+    it("shows on the chip that Keiko plans", () => {
       renderComposerWithOverrides({ offeredAgents: ["build", "plan"], agent: "plan" });
-      expect(screen.getByRole("button", { name: "Plan" })).toHaveAttribute("aria-pressed", "true");
-      expect(screen.getByRole("button", { name: "Build" })).toHaveAttribute(
-        "aria-pressed",
-        "false",
-      );
+      expect(modeChip()).toHaveTextContent("Plan · Supervised workspace");
+      expect(modeChip()).toHaveAttribute("title", expect.stringMatching(/^Plan · Supervised/u));
+      expect(modeChip().closest("[data-agent]")).toHaveAttribute("data-agent", "plan");
     });
 
-    it("keeps the switch available while the run is paused, between turns", async () => {
+    it("does not report the agent that is already active", async () => {
+      const user = userEvent.setup();
+      const props = renderComposerWithOverrides({ offeredAgents: ["build", "plan"] });
+      await user.click(modeChip());
+      await user.click(agents().getByRole("option", { name: /^Build/u }));
+      expect(props.onAgentChange).not.toHaveBeenCalled();
+    });
+
+    it("keeps the agent available between turns while the rights are fixed", async () => {
       const user = userEvent.setup();
       const props = renderComposerWithOverrides({
         offeredAgents: ["build", "plan"],
         runState: "paused",
+        configurationLocked: true,
         agentLocked: false,
       });
-      expect(screen.getByRole("button", { name: "Plan" })).toBeEnabled();
-      await user.click(screen.getByRole("button", { name: "Plan" }));
+      await user.click(modeChip());
+      expect(screen.getByRole("option", { name: /^Full access/u })).toBeDisabled();
+      await user.click(agents().getByRole("option", { name: /^Plan/u }));
       expect(props.onAgentChange).toHaveBeenCalledWith("plan");
     });
 
-    it("disables the switch while a turn is running", async () => {
-      const user = userEvent.setup();
-      const props = renderComposerWithOverrides({
+    it("is fixed as a whole while a turn is running, and still says what runs", () => {
+      renderComposerWithOverrides({
         offeredAgents: ["build", "plan"],
         runState: "running",
         agentLocked: true,
+        configurationLocked: true,
       });
-      expect(screen.getByRole("button", { name: "Build" })).toBeDisabled();
-      expect(screen.getByRole("button", { name: "Plan" })).toBeDisabled();
-      await user.click(screen.getByRole("button", { name: "Plan" }));
-      expect(props.onAgentChange).not.toHaveBeenCalled();
+      expect(modeChip()).toBeDisabled();
+      expect(modeChip()).toHaveTextContent("Build · Supervised workspace");
     });
 
     it("does not change how a task is started or a follow-up is sent", async () => {
@@ -894,9 +919,11 @@ describe("Coding Workbench composer", () => {
           />
         </I18nProvider>,
       );
-      expect(screen.getByRole("group", { name: "Agent" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Bauen" })).toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Planen" })).toBeInTheDocument();
+      const chip = screen.getByRole("combobox", { name: "Rechte für diesen Lauf" });
+      expect(chip).toHaveTextContent("Bauen · Überwacht");
+      fireEvent.click(chip);
+      const choice = within(screen.getByRole("group", { name: "Was Keiko tut" }));
+      expect(choice.getByRole("option", { name: /^Planen/u })).toBeEnabled();
       expect(await axe(document.body, AXE_OPTIONS)).toHaveNoViolations();
     });
 

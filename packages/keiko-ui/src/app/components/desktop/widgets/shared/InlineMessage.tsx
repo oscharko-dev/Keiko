@@ -15,6 +15,8 @@ interface InlineMessageProps extends Omit<
   ComponentPropsWithoutRef<"section">,
   "title" | "className"
 > {
+  /** The whole message, for a caller that scrolls it into sight. */
+  readonly ref?: Ref<HTMLElement> | undefined;
   readonly title: string;
   readonly body?: ReactNode;
   readonly icon: ReactNode;
@@ -32,6 +34,12 @@ interface InlineMessageProps extends Omit<
    * once, for a failure the person just met.
    */
   readonly announce?: boolean | "now";
+  /**
+   * Whose message it is, said before the title when it is announced. An announcement reads the words
+   * alone, so where the same ones can stand on several cards the name goes with them. A title that
+   * heads a panel keeps its own name and takes none.
+   */
+  readonly spokenSubject?: string | undefined;
   /** Only a notice the person may close has one (design-system/messages.html#notices). */
   readonly close?: InlineMessageClose | undefined;
   /**
@@ -47,7 +55,8 @@ function MessageWords({
   body,
   announce,
   headingRef,
-}: Pick<InlineMessageProps, "title" | "body" | "announce" | "headingRef"> & {
+  spokenSubject,
+}: Pick<InlineMessageProps, "title" | "body" | "announce" | "headingRef" | "spokenSubject"> & {
   readonly titleId: string;
 }): ReactNode {
   // An <output> holds phrasing content only, so its lines are spans there.
@@ -56,6 +65,9 @@ function MessageWords({
     <>
       {headingRef === undefined ? (
         <Line id={titleId} className={styles.cmpTitle}>
+          {spokenSubject === undefined || announce === false ? null : (
+            <span className="sr-only">{spokenSubject}: </span>
+          )}
           {title}
         </Line>
       ) : (
@@ -79,6 +91,7 @@ export function InlineMessage({
   actions,
   compact = false,
   announce = false,
+  spokenSubject,
   close,
   headingRef,
   children,
@@ -91,19 +104,14 @@ export function InlineMessage({
       className={styles.cmpMessage}
       data-tone={tone}
       data-compact={compact || undefined}
-      aria-labelledby={titleId}
+      // A caller that names the landmark itself keeps its name.
+      aria-labelledby={attributes["aria-label"] === undefined ? titleId : undefined}
     >
       <span className={styles.cmpIcon} aria-hidden="true">
         {icon}
       </span>
       <div className={styles.cmpBody}>
-        <MessageWords
-          titleId={titleId}
-          title={title}
-          body={body}
-          announce={announce}
-          headingRef={headingRef}
-        />
+        <MessageWords {...{ titleId, title, body, announce, headingRef, spokenSubject }} />
         {actions != null ? <div className={styles.cmpActions}>{actions}</div> : null}
         {children}
       </div>

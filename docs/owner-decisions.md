@@ -422,10 +422,10 @@ risk. A blocked step is not an error. A setup, configuration or usage state (no 
 model that cannot use tools, no folder chosen, an entry Keiko cannot use) is a calm hint that says
 why something does not work yet and what to do; it is never red and never a coloured block. Only the
 error level tints its card; warning, hint, info and success are neutral cards whose icon carries the
-level. One mapping decides the level of every state, kept in the design system's
-[`messages.html`](../design-system/messages.html#mapping) and the severity map of
-`design-system/components.css`; the product follows it with one module that turns a state into a
-level, and no component picks a colour on its own. There are two named exceptions. The model speed
+level. The design system's [`messages.html`](../design-system/messages.html#mapping) and the
+severity map in `design-system/components.css` define the shared state-to-level guidance. Product
+surfaces should follow that guidance; centralizing the state-to-level implementation across every
+surface remains tracked in #4867. No component picks a colour on its own. There are two named exceptions. The model speed
 gauge in the composer (see the slow-gateways decision) is a reading on a scale, where red means slow.
 A removed line in a diff is a quiet red, as people know it from every diff, and always carries its
 minus sign.
@@ -544,8 +544,8 @@ connection is alive; slowness alone never ends a Chat turn, a Coding run or a to
   answer and below the Workbench run and becomes a permanent, quiet gauge
   directly right of the model chip in the Chat and Coding Workbench composer: a dial whose needle and
   fill show the level in green, amber or red, grey at rest. Hover or keyboard focus opens the
-  details (level, estimated rate with unit, time to the first text, bounds; at rest the last answer's
-  rate in that window, kept in memory only); it never blinks, pulses or opens
+  details (level, estimated rate with unit, the measured step's time to the first text, bounds; at
+  rest the last answer's rate in that window, kept in memory only); it never blinks, pulses or opens
   by itself, and the rate is not printed in the bar. Spec:
   [`components.html#speed`](../design-system/components.html#speed). This is the one place red
   stands for "slow" rather than an error, because it is a reading on a scale, not a message.
@@ -580,3 +580,23 @@ home or desktop-shortcut folder, or when the person says so (a question on a ter
 `--trust-folder`). Without a terminal the command stops and the folder is neither read nor changed.
 A linked `.keiko` is refused. A folder named with `--state-dir` or `KEIKO_STATE_DIR` is the person's
 choice (ADR-0024, 2026-12-25).
+
+## A person pushes from the Git window without a run (2026-12-24)
+
+A person can push their own commits and open a pull request from the Git window without a Coding
+Workbench run, after one confirmation, as they already commit there. The confirmation names
+repository, server, branch and number of commits, and it holds for exactly that push. There is no
+force push, and protected and default branches stay refused, with the offer to create a branch.
+Keiko checks protected names and the default branch recorded for the remote in the checkout.
+Every refusal says in plain words what to do next. It is the same on github.com and on a company's
+own GitHub server; any other Git server can receive a push, a pull request needs GitHub.
+`KEIKO_GIT_PUSH=off` lets an administrator forbid sending for the Git window, Chat and the Workbench
+alike. ADR-0085 D7 and ADR-0086 D14 are the architectural record.
+
+## Native Windows Workbench tasks run as on macOS, without the sandbox (2026-12-28)
+
+A native Windows Workbench task always starts as a plain process with the signed-in user's Windows
+rights. Modes, tools and approval rules are the same as on macOS. The person is informed once per
+installation and is not asked to choose. The hard denials of Keiko's own file tools stay in force;
+the model's shell commands have no path boundary of their own. ADR-0043 D21 (1.26) is the
+architectural record.

@@ -269,6 +269,37 @@ describe("requestGatewayReadinessChatCompletion", () => {
     expect(call).toBe(2);
   });
 
+  it.each([
+    ["json_schema", 501, "info"],
+    ["json_schema", 503, "warn"],
+    ["text", 501, "warn"],
+  ] as const)("records the %s readiness response %i at %s", async (type, status, level) => {
+    const events: ModelGatewayLogEvent[] = [];
+    const fetchImpl = vi.fn<typeof fetch>(() => Promise.resolve(new Response(null, { status })));
+    const response = await requestGatewayReadinessChatCompletion({
+      config: CONFIG,
+      provider: PROVIDER,
+      body: { messages: [], response_format: { type } },
+      fetchImpl,
+      correlationId: "probe-schema-0001",
+      log: {
+        write: (event): void => {
+          events.push(event);
+        },
+      },
+    });
+    expect(response.status).toBe(status);
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    const completion = events.find((event) => event.op === "http.gateway.fetch.completed");
+    if (completion === undefined) throw new TypeError("missing readiness completion");
+    expect(activityLogEventRegistration(completion)?.op).toBe(completion.op);
+    expect(completion).toMatchObject({
+      correlationId: "probe-schema-0001",
+      level,
+      status,
+    });
+  });
+
   it("does not retry a streamed probe that failed with a non-shape status (#3641)", async () => {
     let call = 0;
     const fetchImpl: typeof fetch = () => {
@@ -368,7 +399,12 @@ describe("requestGatewayReadinessChatCompletion", () => {
     const fetchImpl: typeof fetch = (_url, init) => {
       bodies.push(probeBody(init));
       return Promise.resolve(
-        new Response(JSON.stringify({ error: { param: "messages" } }), { status: 400 }),
+        new Response(
+          JSON.stringify({
+            error: { param: "messages", code: "unsupported_parameter", message: "private-message" },
+          }),
+          { status: 400 },
+        ),
       );
     };
 
@@ -407,6 +443,11 @@ describe("requestGatewayReadinessChatCompletion", () => {
       level: "info",
       extra: { sentField: "max_tokens", reason: "other-cause", rejectedStatus: 400 },
     });
+    expect(skipped.extra).toMatchObject({
+      providerCode: "unsupported_parameter",
+      rejectedParameter: "messages",
+    });
+    expect(JSON.stringify(events)).not.toContain("private-message");
     expect(activityLogEventRegistration(skipped)).toMatchObject({
       diagnosticWhen: [{ field: "rejectedStatus", positive: true }],
     });
@@ -423,6 +464,57 @@ describe("requestGatewayReadinessChatCompletion", () => {
       formatActivityLogProofLine(skipped),
     );
   });
+
+  it.each([
+    { mode: "pinned", sentField: "max_tokens", count: 1 },
+    { mode: "omitted", sentField: "omitted", count: 1 },
+    { mode: "fallback", sentField: "max_completion_tokens", count: 2 },
+  ])(
+    "keeps a closed tool refusal after $mode without echoing provider text",
+    async ({ mode, sentField, count }) => {
+      let calls = 0;
+      const events: ModelGatewayLogEvent[] = [];
+      const response = await requestGatewayReadinessChatCompletion({
+        config: CONFIG,
+        provider:
+          mode === "pinned" ? { ...PROVIDER, outputTokenParameter: "max_tokens" } : PROVIDER,
+        body: { messages: [], tools: [] },
+        ...(mode === "omitted" ? {} : { maxOutputTokens: 17 }),
+        fetchImpl: () => {
+          calls += 1;
+          if (mode === "fallback" && calls === 1) {
+            return Promise.resolve(
+              Response.json(
+                {
+                  error: { code: "unsupported_parameter", param: "max_tokens" },
+                },
+                { status: 400 },
+              ),
+            );
+          }
+          return Promise.resolve(
+            Response.json(
+              {
+                error: { code: "private-marker", param: "tool_choice", message: "private-marker" },
+              },
+              { status: 400 },
+            ),
+          );
+        },
+        log: {
+          write: (event): void => {
+            events.push(event);
+          },
+        },
+      });
+      expect(calls).toBe(count);
+      expect(response.status).toBe(400);
+      expect(
+        events.find((line) => line.op === "gateway.readiness.compatibility-retry.skipped")?.extra,
+      ).toMatchObject({ sentField, providerCode: "other", rejectedParameter: "tool_choice" });
+      expect(JSON.stringify(events)).not.toContain("private-marker");
+    },
+  );
 
   // PR #3625 review: the caller handles the bare 400 and never reaches its own failure path, so the
   // skipped line itself carries the read error's frames and cause chain from the server's port.

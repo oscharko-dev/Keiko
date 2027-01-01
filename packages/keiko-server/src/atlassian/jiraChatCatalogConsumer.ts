@@ -1,3 +1,4 @@
+import { ASK_HUMAN_TOOL_NAME } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { chatCapabilityMatches } from "../chat-tool-authority.js";
 import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 import { KNOWLEDGE_CHAT_TOOLS, type KnowledgeChatToolName } from "../requirementsToolName.js";
@@ -97,6 +98,7 @@ export interface JiraChatCatalogContext extends ToolConsumerContext {
   ) => import("@oscharko-dev/keiko-connectors").JiraHumanInputSelection | undefined;
   readonly jiraDiscoveryResultFits?: ((result: CatalogJsonObject) => boolean) | undefined;
   readonly chatId: string;
+  readonly askHumanBrowserCurrent?: () => boolean;
   readonly authorityReference: EditorAgentGovernedAuthorityReference;
   readonly userMessageId?: string;
   /** Server-owned selection for the next model round, after the current invocation settles. */
@@ -126,6 +128,7 @@ export interface JiraChatCatalogContext extends ToolConsumerContext {
 }
 export interface JiraChatCatalogAction extends ToolConsumerActionIdentity {
   readonly tool:
+    | typeof ASK_HUMAN_TOOL_NAME
     | JiraManagedReadToolName
     | JiraMutationOperation
     | KnowledgeChatToolName
@@ -169,6 +172,7 @@ const CHAT_TOOLS: ReadonlySet<string> = new Set(CHAT_CATALOG_TOOLS);
  * its own catalog and admitted by its own authority owner, never by the Jira admission above.
  */
 const CAPTURED_ACTION_TOOLS: readonly JiraChatCatalogAction["tool"][] = [
+  ASK_HUMAN_TOOL_NAME,
   ...CHAT_CATALOG_TOOLS,
   ...CONNECTED_FOLDER_CHAT_TOOLS,
 ];
@@ -324,6 +328,8 @@ export interface JiraChatAdmissionOptions {
     signal: AbortSignal,
   ) => Promise<void>;
   readonly reviewableWrite?: (action: JiraChatCatalogAction) => boolean;
+  /** Whether the proposed write creates an issue beside an equally titled one (`distinctFrom`). */
+  readonly createsAnyway?: (action: JiraChatCatalogAction) => boolean;
   /** Item refs of the persisted backlog draft preview; the registry validates a deselection. */
   readonly draftItemRefs?: (action: JiraChatCatalogAction) => readonly string[] | undefined;
   /**
@@ -397,7 +403,7 @@ function jiraPolicyAdmits(
   >,
   envelope: Parameters<typeof decideAtlassianEnvelopeAction>[1],
 ): boolean {
-  if (isConnectedFolderRead(tool)) return false;
+  if (isConnectedFolderRead(tool) || tool === ASK_HUMAN_TOOL_NAME) return false;
   const policy = decideAtlassianEnvelopeAction(JIRA_MANAGED_ACTION_TYPES[tool], envelope);
   return policy.kind === "allowed" || policy.kind === "review-required";
 }

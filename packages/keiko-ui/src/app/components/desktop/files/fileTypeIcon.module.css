@@ -1,0 +1,7 @@
+/* A file's icon on a line of text (design-system/files.html#named). */
+.cmpInline {
+  display: inline-block;
+  flex: none;
+  margin-inline-end: 0.35em;
+  vertical-align: -0.2em;
+}

@@ -791,6 +791,110 @@ describe("update remediation manager", () => {
     expect(statSync(memoryDb).mode & 0o777).toBe(0o600);
   });
 
+  it("keeps the search model blocker across a restart and clears it after a retry", async () => {
+    const dir = makeStateDir();
+    const fake = fakeLocalKnowledge("failed");
+    const subject = manager(dir, {
+      inspect: fake.inspect,
+      reindexAll: async () => ({
+        ...(await fake.reindexAll()),
+        blockedByModelChange: 1,
+      }),
+    });
+    const request = {
+      actionId: "local-knowledge-reindex:local-knowledge",
+      targetVersion: TARGET,
+      impact: localKnowledgeImpact,
+    };
+    const failed = await subject.runAction(request);
+    expect(failed.updateCanComplete).toBe(false);
+    expect(failed.actions[0]).toMatchObject({
+      status: "pending",
+      failure: "search-model-change-open",
+    });
+    const restarted = manager(dir, fakeLocalKnowledge());
+    expect(restarted.getStatus(request).actions[0]?.failure).toBe("search-model-change-open");
+    const retried = await restarted.runAction(request);
+    expect(retried.actions[0]?.status).toBe("completed");
+    expect(retried.actions[0]?.failure).toBeUndefined();
+  });
+
+  it("shows a connector sync instruction when the stored index cannot be renewed", async () => {
+    const dir = makeStateDir();
+    const fake = fakeLocalKnowledge("failed");
+    const localState = createUpdateLocalStateManager({ stateDir: dir, now: () => NOW });
+    const audited: unknown[] = [];
+    const subject = createUpdateRemediationManager({
+      localState: {
+        ...localState,
+        recordAuditEvent: (eventType, payload) => {
+          audited.push([eventType, payload?.status]);
+          return localState.recordAuditEvent(eventType, payload);
+        },
+      },
+      localKnowledge: {
+        inspect: fake.inspect,
+        reindexAll: async () => ({
+          ...(await fake.reindexAll()),
+          needsConnectorSync: 1,
+        }),
+      },
+      now: () => NOW,
+    });
+    const request = {
+      actionId: "local-knowledge-reindex:local-knowledge",
+      targetVersion: TARGET,
+      impact: localKnowledgeImpact,
+    };
+    const report = await subject.runAction(request);
+    expect(report.overallStatus).toBe("pending");
+    expect(report.actions[0]?.failure).toBe("connector-sync-required");
+    // The audit says that the update waits, not that a retry failed.
+    expect(audited).toEqual([["remediation-blocked", "pending"]]);
+    expect(manager(dir, fake).getStatus(request).actions[0]?.failure).toBe(
+      "connector-sync-required",
+    );
+  });
+
+  it("asks for the search model change before connector sync when both block reindexing", async () => {
+    const fake = fakeLocalKnowledge("failed");
+    const subject = manager(makeStateDir(), {
+      inspect: fake.inspect,
+      reindexAll: async () => ({
+        ...(await fake.reindexAll()),
+        failedCapsules: 2,
+        blockedByModelChange: 1,
+        needsConnectorSync: 1,
+      }),
+    });
+    const report = await subject.runAction({
+      actionId: "local-knowledge-reindex:local-knowledge",
+      targetVersion: TARGET,
+      impact: localKnowledgeImpact,
+    });
+    expect(report.overallStatus).toBe("pending");
+    expect(report.actions[0]?.failure).toBe("search-model-change-open");
+  });
+
+  it("retains failures alongside a search model blocker", async () => {
+    const fake = fakeLocalKnowledge("failed");
+    const subject = manager(makeStateDir(), {
+      inspect: fake.inspect,
+      reindexAll: async () => ({
+        ...(await fake.reindexAll()),
+        failedCapsules: 2,
+        blockedByModelChange: 1,
+      }),
+    });
+    const report = await subject.runAction({
+      actionId: "local-knowledge-reindex:local-knowledge",
+      targetVersion: TARGET,
+      impact: localKnowledgeImpact,
+    });
+    expect(report.overallStatus).toBe("failed");
+    expect(report.actions[0]?.failure).toBe("search-model-change-open");
+  });
+
   it("records failed remediation and keeps update completion blocked", async () => {
     const subject = manager(makeStateDir(), fakeLocalKnowledge("failed"));
 

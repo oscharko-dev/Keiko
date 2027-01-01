@@ -1068,6 +1068,23 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
     expect(run.result.relay).toMatchObject({ pypiBoundCount: 2 });
   });
 
+  // FU-1219-61.11: the index was bound without its login, and every package read was refused.
+  it("binds a uv index named like a model provider with its login", () => {
+    const run = prepare(
+      pythonHome(
+        undefined,
+        '[[index]]\nname = "gateway"\nurl = "https://nexus.corp.example/simple/"\ndefault = true\n',
+      ),
+      {
+        env: { UV_INDEX_GATEWAY_USERNAME: "corp-user", UV_INDEX_GATEWAY_PASSWORD: PIP_PASSWORD },
+      },
+    );
+    expect(run.result.relay).toMatchObject({ pypiBoundCount: 1, refusals: [] });
+    expect(run.relayLines.map((line) => line.extra?.credentialKind)).toEqual(["basic"]);
+    expect(JSON.stringify([run.lines, run.relayLines])).not.toContain(PIP_PASSWORD);
+    expect(everyFileText(run.stateRoot)).not.toContain(PIP_PASSWORD);
+  });
+
   it("writes uv's file under the private profile's roaming folder on Windows too", () => {
     const run = prepare("C:\\Users\\p", {
       platform: "win32",
@@ -1126,7 +1143,7 @@ extra-index-url = https://nexus.corp.example/repository/pypi-ml/simple/
     const line = run.lines.find(
       (event) => event.op === "coding-runtime.native-build-settings.admitted",
     );
-    expect(line?.extra).toMatchObject({ relayPypiBoundCount: 2 });
+    expect(line?.extra).toMatchObject({ relayPypiBoundCount: 2, relayPythonIndexOwner: "pip" });
     formatActivityLogProofLine(line ?? {});
   });
 });

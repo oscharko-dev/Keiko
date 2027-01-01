@@ -848,39 +848,79 @@ it("explains a refused Jira read without claiming that it completed", () => {
   expect(screen.queryByRole("button", { name: /retry/iu })).toBeNull();
 });
 
-it("explains an unverifiable Jira authentication as retryable, not as an expired token (#4353)", () => {
-  const data = { outcome: "failed", reason: "auth-unverified" };
-  const failed = resultExchange("jira_search", data);
-  if (failed.result === undefined) throw new TypeError("Missing result fixture");
+function refusedIssueRead(reason: string): ChatToolExchange {
+  return {
+    call: { id: "denied", name: "jira_issue", arguments: { issueKey: "SYN-1" } },
+    result: {
+      ...RESULT_IDENTITY,
+      status: "failed",
+      reason: "provider-reported-error",
+      data: { outcome: "failed", reason, messages: ["Session expired"] },
+      page: null,
+    },
+  };
+}
+
+it("asks to check the connection on a saved Jira search without offering a retry (#4353)", () => {
+  const read = refusedIssueRead("auth-unverified");
+  const search = { ...read, call: { id: "search", name: "jira_search", arguments: {} } };
   render(
-    <JiraChatTools
-      transcript={{
-        schemaVersion: 1,
-        exchanges: [
-          {
-            ...failed,
-            result: {
-              ...failed.result,
-              status: "failed",
-              reason: "provider-reported-error",
-              data,
-              page: null,
-            },
-          },
-        ],
-      }}
-      turnState="completed"
-    />,
+    <JiraChatTools transcript={{ schemaVersion: 1, exchanges: [search] }} turnState="completed" />,
   );
-  expect(screen.getByText("Could not complete", { exact: true })).toBeVisible();
-  expect(
-    screen.getByText(
-      "Jira could not be verified right now, so this request was not sent on. The connection is unchanged. Try again in a moment.",
-    ),
-  ).toBeVisible();
+  expect(screen.getByRole("status", { name: /Jira sign-in/iu })).toBeVisible();
+  expect(screen.queryByText("Could not complete", { exact: true })).toBeNull();
   expect(screen.queryByText("Completed", { exact: true })).toBeNull();
   expect(screen.queryByRole("button", { name: /retry/iu })).toBeNull();
 });
+
+it("keeps the permission diagnosis when the identity check succeeds", () => {
+  const read = refusedIssueRead("permission-denied");
+  render(
+    <JiraChatTools transcript={{ schemaVersion: 1, exchanges: [read] }} turnState="completed" />,
+  );
+  expect(screen.getByText(/Check the Jira account's permission/u)).toBeVisible();
+  expect(screen.queryByRole("status", { name: /sign-in/iu })).toBeNull();
+});
+
+it.each([
+  [
+    "en",
+    "Keiko could not confirm your Jira sign-in",
+    "Open Knowledge Pods and verify the Jira connection.",
+  ],
+  [
+    "de",
+    "Keiko konnte deine Jira-Anmeldung nicht bestätigen",
+    "Öffne Knowledge Pods und prüfe die Jira-Verbindung.",
+  ],
+] as const)(
+  "asks for verification without guessing the dispatch or expiry in %s (#4353)",
+  async (locale, title, step) => {
+    await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+    localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      const read = refusedIssueRead("auth-unverified");
+      render(
+        <I18nProvider>
+          <JiraChatTools
+            transcript={{ schemaVersion: 1, exchanges: [read] }}
+            turnState="completed"
+          />
+        </I18nProvider>,
+      );
+      const notice = screen.getByRole("status", { name: title });
+      expect(notice).toHaveAttribute("data-tone", "warn");
+      expect(notice).toHaveTextContent(step);
+      expect(document.body).not.toHaveTextContent(/Session expired|not sent|Try again in/iu);
+      expect(
+        screen.queryByText(locale === "en" ? "Completed" : "Abgeschlossen", { exact: true }),
+      ).toBeNull();
+      expect(screen.queryByRole("button", { name: /retry|erneut/iu })).toBeNull();
+    } finally {
+      localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  },
+);
 
 describe("Jira tool outcome for a business user (#4173)", () => {
   function created(data: CatalogJsonObject): ChatToolExchange {

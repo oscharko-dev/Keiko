@@ -1,9 +1,13 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, unlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { tmpdir, userInfo } from "node:os";
 import { join, sep } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { pathDenialCause, pathDenialCauseAsync } from "./files-deny.js";
-import { announceKeikoDataFolders, keikoDataFolders } from "./keiko-data-folders.js";
+import {
+  announceKeikoDataFolders,
+  keikoDataFolders,
+  windowsUndoParent,
+} from "./keiko-data-folders.js";
 import { isDenied } from "@oscharko-dev/keiko-workspace";
 import {
   holdsKeikoDataFolder,
@@ -55,7 +59,9 @@ describe("Keiko's own data folders (#4847)", () => {
   it("names the runtime state, UI data and memory folders from the environment", () => {
     const { state, uiData, root } = layout();
     vi.stubEnv("KEIKO_MEMORY_DIR", join(root, "memory"));
-    expect(keikoDataFolders()).toEqual([state, uiData, join(root, "memory")]);
+    const expected = [state, uiData, join(root, "memory")];
+    if (process.platform === "win32") expected.push(windowsUndoParent(userInfo().homedir));
+    expect(keikoDataFolders()).toEqual(expected);
   });
 
   it("falls back to <cwd>/.keiko and ~/.keiko when nothing is configured", () => {
@@ -124,6 +130,20 @@ describe("Keiko's own data folders (#4847)", () => {
     expect(pathDenialCause(join(repository, "packages", "app"))).toBeUndefined();
     expect(isDenied("packages/app/.keiko/memory/vault.db")).toBe(true);
     expect(pathDenialCause(join(state, "ui"))).toBe("deny-list");
+  });
+
+  it("recognizes the Windows runtime segment across backslashes and case", () => {
+    const { project } = layout();
+    const platform = vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    try {
+      const state = join(project, String.raw`nested\.KEIKO\state`);
+      expect(overlapsKeikoDataFolder(project, undefined, [state])).toBe(false);
+      expect(
+        overlapsKeikoDataFolder(project, undefined, [state.replace(".KEIKO", ".KEIKO-old")]),
+      ).toBe(true);
+    } finally {
+      platform.mockRestore();
+    }
   });
 
   it("refuses a project that holds runtime state under another name than `.keiko`", () => {
@@ -212,6 +232,31 @@ describe("a place beside Keiko's data (#4847)", () => {
     expect(await insideKeikoDataFolderAsync(join(state, "nested"))).toBe(true);
   });
 
+  it("allows a clone beside a project's own state through either name and protects the state", async () => {
+    const { root, project } = layout();
+    const state = join(project, ".keiko");
+    mkdirSync(state);
+    const alias = join(root, "linked-project");
+    symlinkSync(project, alias, "junction");
+    vi.stubEnv("KEIKO_STATE_DIR", state);
+    for (const parent of [project, alias]) {
+      expect(await insideKeikoDataFolderAsync(parent)).toBe(false);
+      expect(await insideKeikoDataFolderAsync(join(parent, ".keiko"))).toBe(true);
+    }
+  });
+
+  it("recognizes backslash-delimited clone parents with Windows case folding", async () => {
+    const { project } = layout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const folders = [join(project, String.raw`nested\.keiko`)];
+    const parent = join(project, String.raw`nested\.KEIKO`);
+    expect(await overlapsKeikoDataFolderAsync(project, undefined, folders)).toBe(false);
+    expect(await insideKeikoDataFolderAsync(project, folders)).toBe(false);
+    expect(await insideKeikoDataFolderAsync(parent, folders)).toBe(true);
+    expect(await insideKeikoDataFolderAsync(join(parent, "state"), folders)).toBe(true);
+    expect(await insideKeikoDataFolderAsync(parent + "-old", folders)).toBe(false);
+  });
+
   it("records a refused restore of a data folder under the request that asked (#4847)", () => {
     const { uiData } = layout();
     const activityLog = createBufferedServerLogSink();
@@ -265,8 +310,8 @@ describe("the folder of the UI database (#4887)", () => {
   });
 
   it("is not named when it is a folder around the home folder", () => {
-    const around = join(sep, "home");
-    expect(uiDatabaseFolder(join(around, "keiko-ui.db"), join(around, "a"))).toBeUndefined();
+    const { root, project } = layout();
+    expect(uiDatabaseFolder(join(root, "keiko-ui.db"), project)).toBeUndefined();
   });
 
   it("is not named when it is the home folder under another, linked name", () => {

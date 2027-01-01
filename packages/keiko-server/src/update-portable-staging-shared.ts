@@ -16,7 +16,6 @@ import type { UpdateLocalStateManager } from "./update-local-state.js";
 
 export type GatewayEgressConfig = NonNullable<GatewayConfig["egress"]>;
 
-export const RELEASE_URL = "https://api.github.com/repos/oscharko-dev/keiko/releases/latest";
 export const PACKAGE_NAME = "@oscharko-dev/keiko";
 export const PORTABLE_STAGE_DIR_PREFIX = ".keiko-portable-updates";
 export const PORTABLE_PAYLOAD_ROOT = "Keiko";

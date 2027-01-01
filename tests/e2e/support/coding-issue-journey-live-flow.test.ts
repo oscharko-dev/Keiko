@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import type { Locator } from "@playwright/test";
 import type {
   CodeTaskGitCommitSha,
   CodeTaskScenarioId,
@@ -23,11 +24,63 @@ import {
   isTrackedEvidenceReceiptsDir,
   isUsefulRepositorySearchEvent,
   qualifiedCiRepairAssertions,
+  renderedMergeIsReady,
   resolveFinalDeliveredPullRequest,
   selectedQualificationFlow,
   type QualificationFlowBinding,
 } from "./coding-issue-journey-live-flow.js";
 import { isScenarioSelected } from "./coding-issue-journey-scenarios.js";
+
+it("chooses an offered squash before the next linear-history preview", async () => {
+  let choice = "rebase";
+  let offered = false;
+  const panel = {
+    waitFor: (): Promise<void> => Promise.resolve(),
+    getByText: (): { or: () => { isVisible: () => Promise<boolean> } } => ({
+      or: (): { isVisible: () => Promise<boolean> } => ({
+        isVisible: (): Promise<boolean> => Promise.resolve(false),
+      }),
+    }),
+  } as unknown as Locator;
+  const select = {
+    locator: (selector: string): { count: () => Promise<number> } => ({
+      count: (): Promise<number> =>
+        Promise.resolve(offered && selector === 'option[value="squash"]' ? 1 : 0),
+    }),
+    inputValue: (): Promise<string> => Promise.resolve(choice),
+    selectOption: (value: string): Promise<string[]> => {
+      choice = value;
+      return Promise.resolve([value]);
+    },
+  } as unknown as Locator;
+  await expect(renderedMergeIsReady(panel, select)).resolves.toBe(false);
+  expect(choice).toBe("rebase");
+  offered = true;
+  await expect(renderedMergeIsReady(panel, select)).resolves.toBe(false);
+  expect(choice).toBe("squash");
+});
+
+it("waits for the readiness panel after the Preview response", async () => {
+  let mounted = false;
+  const notice = {
+    isVisible: (): Promise<boolean> => Promise.resolve(mounted),
+  };
+  const readiness = {
+    waitFor: async (): Promise<void> => {
+      await Promise.resolve();
+      mounted = true;
+    },
+    getByText: (): { or: () => typeof notice } => ({ or: (): typeof notice => notice }),
+  } as unknown as Locator;
+
+  const strategy = {
+    locator: (): { count: () => Promise<number> } => ({
+      count: (): Promise<number> => Promise.resolve(1),
+    }),
+    inputValue: (): Promise<string> => Promise.resolve("squash"),
+  } as unknown as Locator;
+  await expect(renderedMergeIsReady(readiness, strategy)).resolves.toBe(true);
+});
 
 function gitCommit(value: string): CodeTaskGitCommitSha {
   if (!isCodeTaskGitCommitSha(value)) throw new TypeError("fixture Git commit is invalid");
@@ -735,9 +788,11 @@ describe("controlled base sync verdict", () => {
         "Diverged: 1 ahead, 2 behind. Fetch latest, then use Merge to reconcile.",
       ),
     ).toThrow("diverged");
-    expect(() => classifySyncVerdict("1 ahead of origin/master. Push local commits.")).toThrow(
-      "local commits",
-    );
+    expect(() =>
+      classifySyncVerdict(
+        "Your branch is ahead of origin/master. Review the push before sending it.",
+      ),
+    ).toThrow("local commits");
     expect(() =>
       classifySyncVerdict("Publish master to origin and set upstream tracking."),
     ).toThrow("no upstream");

@@ -83,6 +83,8 @@ export function isNativeRuntimeResourceLimitReason(
 }
 
 export interface RuntimeProcessTree {
+  /** Direct child owned by the backend. Never sourced from tool output or runtime history. */
+  readonly verificationPid?: number | undefined;
   readonly treeId: string;
   readonly stdout: Readable;
   readonly stderr: Readable;
@@ -157,8 +159,12 @@ export type RuntimeSupervisorSpawnResult =
         | "runtime-egress-unenforceable"
         | "workspace-volume-unsupported"
         | "unprotected-choice-required"
+        | "runtime-supervisor-refused"
         | "spawn-failed";
     };
+
+/** The Windows backend recorded a direct runtime creation refusal before it had a child. */
+export class WindowsRuntimeStartRefused extends Error {}
 
 /** A verified Windows supervisor started, but its AppContainer cannot resolve this workspace. */
 export class WindowsWorkspaceVolumeUnsupported extends Error {
@@ -465,6 +471,9 @@ function recordSpawnFailure(
   runId: string,
   error: unknown,
 ): RuntimeSupervisorSpawnResult {
+  // The backend already logged the typed creation outcome, including deferred errors without a pid.
+  if (error instanceof WindowsRuntimeStartRefused)
+    return { ok: false, failureCode: "runtime-supervisor-refused" };
   // The backend logged this admission refusal before attempting the runtime launch.
   if (error instanceof WindowsWorkspaceVolumeUnsupported)
     return { ok: false, failureCode: "workspace-volume-unsupported" };

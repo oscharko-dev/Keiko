@@ -1,7 +1,7 @@
 "use client";
 
 import { startingProjectPaths } from "../windows/startingProjectRoot";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useEffect, useEffectEvent, useMemo, useRef, useState } from "react";
 import type { KeyboardEvent, ReactNode } from "react";
 import { fetchProjects } from "@/lib/api";
 import { pickWithNativeDialog } from "@/lib/native-file-dialog";
@@ -22,6 +22,10 @@ import { PermControl, type Cfg, type CfgValue } from "./PermControl";
 import { restoreModalFocusAfterUnlock } from "./modalFocusRestore";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
 import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { bffRequestErrorKind } from "@/lib/http";
 import { useEditorProjectConnection } from "../widgets/cards/useEditorProjectConnection";
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CloseIcon = Icons.close;
@@ -92,6 +96,65 @@ function focusableInside(root: HTMLElement): readonly HTMLElement[] {
 
 function errorMessage(error: unknown, t: I18nTranslate): string {
   return error instanceof Error ? error.message : t("newWindow.unexpectedError");
+}
+
+function reportFolderSuggestionFailure(correlationId: string, error: unknown): void {
+  // i18n-exempt: body-free Activity Log evidence, never rendered.
+  reportClientDiagnostic("Folder suggestion read failed", {
+    correlationId,
+    failureStage: "window folder suggestion",
+    errorKind: bffRequestErrorKind(error),
+    errorEvidence: clientErrorEvidence(error),
+  });
+}
+
+function useFolderSuggestion(
+  type: WindowType,
+  initialRoot: CfgValue,
+  onSuggestion: (root: string) => void,
+  onReadError: (error: unknown) => void,
+): () => void {
+  const canSuggest = useRef(resolveFieldValue(initialRoot) === "");
+  const suggest = useEffectEvent(onSuggestion);
+  const showError = useEffectEvent(onReadError);
+
+  useEffect(() => {
+    if ((type !== "files" && type !== "editor") || !canSuggest.current) return;
+    const correlationId = newClientCorrelationId();
+    const settle = startFilesNavigationEvidence("window folder suggestion", correlationId);
+    let active = true;
+    const accept = (): boolean => {
+      if (!active) return false;
+      if (!canSuggest.current) {
+        settle(undefined, "stale");
+        return false;
+      }
+      canSuggest.current = false;
+      return true;
+    };
+
+    void fetchProjects()
+      .then(({ projects }) => {
+        const root = startingProjectPaths(projects)[0];
+        if (!accept()) return;
+        if (root !== undefined) suggest(root);
+        settle(undefined, root === undefined ? "unavailable" : "applied");
+      })
+      .catch((error: unknown) => {
+        if (!accept()) return;
+        reportFolderSuggestionFailure(correlationId, error);
+        settle(undefined, "failed");
+        showError(error);
+      });
+    return () => {
+      active = false;
+      settle(undefined, "cancelled");
+    };
+  }, [type]);
+
+  return () => {
+    canSuggest.current = false;
+  };
 }
 
 // Epic #1941 (ADR-0118 D4) — copy for the two calm native-dialog outcomes every Browse surface in
@@ -276,6 +339,12 @@ export function NewWindowDialog({
   const dialogDesc = localizedWindowDesc(translate, type);
   const cta =
     localizedWindowCta(translate, type) ?? translate("newWindow.open", { label: windowLabel });
+  const markFolderEdited = useFolderSuggestion(
+    type,
+    cfg.root,
+    (root) => setCfg((current) => ({ ...current, root })),
+    (error) => setDialogError(errorMessage(error, translate)),
+  );
 
   useEffect(() => {
     const r = requestAnimationFrame(() => {
@@ -309,29 +378,10 @@ export function NewWindowDialog({
   // ADR-0018 — no shell prefetch: the terminal tool is a permitted-command picker now. The
   // window only needs a projectPath and an optional cwd, both supplied via the form below.
 
-  useEffect(() => {
-    if (type !== "files" && type !== "editor") return;
-    let cancelled = false;
-    const currentRoot = cfg.root;
-    if (typeof currentRoot === "string" && currentRoot.length > 0) return;
-    setDialogError(null);
-    void fetchProjects()
-      .then((payload) => {
-        // A project the read surface refuses is never the prefilled folder (#4371).
-        const firstProject = startingProjectPaths(payload.projects)[0];
-        if (!cancelled && firstProject !== undefined) {
-          setCfg((current) => ({ ...current, root: firstProject }));
-        }
-      })
-      .catch((error: unknown) => {
-        if (!cancelled) setDialogError(errorMessage(error, translate));
-      });
-    return () => {
-      cancelled = true;
-    };
-  }, [cfg.root, type, translate]);
-
-  const set = (k: string, v: CfgValue): void => setCfg((s) => ({ ...s, [k]: v }));
+  const set = (k: string, v: CfgValue): void => {
+    if (k === "root") markFolderEdited();
+    setCfg((s) => ({ ...s, [k]: v }));
+  };
   // Epic #1941 — directory fields browse through the native OS dialog; a picked folder lands in
   // the same cfg slot the manual input writes, cancellation changes nothing.
   const browse: DirectoryBrowseControl = {

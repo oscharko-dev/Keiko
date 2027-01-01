@@ -1,3 +1,8 @@
+import { chatExecutionTime, releaseChatExecutionTime } from "./ask-human/execution-clock.js";
+import { ASK_HUMAN_CHAT_TOOL_ID } from "./ask-human/chat-catalog.js";
+import { retireFinishedChatInformation } from "./ask-human/chat-lifecycle.js";
+import type { ProductAskHuman } from "./ask-human/product.js";
+import { bindWithAskHuman, withAskHumanProjection } from "./ask-human/chat-supplement.js";
 import {
   KEIKO_INVENTORY_CALL_ID_PREFIX,
   KNOWLEDGE_DOCUMENTS_TOOL_ID,
@@ -76,6 +81,7 @@ import {
   chatToolTurnEnd,
   chatToolTurnEndReason,
   chatToolTurnHoldsWrite,
+  chatToolTurnOnlyRead,
   chatToolTurnPartialAnswer,
   recordChatToolTurnContextFitted,
   recordChatToolTurnResultCondensed,
@@ -268,6 +274,25 @@ function promptStableRuntimeMessages(
   }));
 }
 
+/** Refuses a turn that needs tools when its model has no current tool-calling proof (#4321). */
+export function requireChatToolModel(
+  deps: Pick<UiHandlerDeps, "gatewayConfig">,
+  modelId: string,
+  correlationId: string,
+): void {
+  const readinessFailure = chatModelToolReadiness(deps, modelId);
+  if (readinessFailure === undefined) return;
+  const generation = deps.gatewayConfig?.generation();
+  logConversationAdmission(
+    "observation-unavailable",
+    correlationId,
+    generation,
+    generation,
+    readinessFailure,
+  );
+  throw new ConversationModelNotReadyError("tool-calling", readinessFailure);
+}
+
 /** Catalogs must be resolved before minting so a failed preparation retains no authority. */
 export function mintAndBoundChatTurn<
   Authority extends { readonly ok: true; readonly envelope: ChatToolAuthorityEnvelope },
@@ -279,18 +304,7 @@ export function mintAndBoundChatTurn<
   mint: (turn: AcceptedJiraChatTurn) => Authority | { readonly ok: false },
   signals: readonly AbortSignal[],
 ): { readonly authority: Authority; readonly signal: AbortSignal } {
-  const readinessFailure = chatModelToolReadiness(deps, modelId);
-  if (readinessFailure !== undefined) {
-    const generation = deps.gatewayConfig?.generation();
-    logConversationAdmission(
-      "observation-unavailable",
-      correlationId,
-      generation,
-      generation,
-      readinessFailure,
-    );
-    throw new ConversationModelNotReadyError("tool-calling", readinessFailure);
-  }
+  requireChatToolModel(deps, modelId, correlationId);
   requireDispatch(
     signals.every((signal) => !signal.aborted),
     "denied",
@@ -320,6 +334,16 @@ export function transcriptReportsToolAction(exchanges: readonly ChatToolExchange
 }
 type ModelAttempt = NonNullable<GatewayCallRequest["attemptAdmission"]>;
 type ChatRoundCatalog = Pick<ManagedProviderCatalog<CatalogConsumer>, "catalog" | "projection">;
+function turnCatalog(
+  managed: ChatRoundCatalog,
+  deps: Pick<UiHandlerDeps, "chatGitHubSupplement" | "chatAskHumanSupplement">,
+): ChatRoundCatalog {
+  return withAskHumanProjection(
+    withGitHubProjection(managed, deps.chatGitHubSupplement),
+    deps.chatAskHumanSupplement,
+  );
+}
+
 type ChatCatalogBind<Context extends ToolConsumerContext> = (
   context: Context,
   budget: ReturnType<typeof createHarnessCatalogBudget>["port"],
@@ -345,6 +369,8 @@ export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
     | "activityLog"
     | "diagnostics"
     | "chatGitHubSupplement"
+    | "chatAskHumanSupplement"
+    | "chatAskHumanBrowserCurrent"
   > &
     Partial<Pick<UiHandlerDeps, "redactor">>;
   readonly message: ChatMessage;
@@ -373,6 +399,7 @@ export interface ChatToolTurnOptions<Context extends ToolConsumerContext> {
   readonly finalizeInvocation?: (actionId: string) => void;
   /** Await private lifetime cleanup when this turn ends, retaining it across adopted retries. */
   readonly finalizeTurn?: () => Promise<void>;
+  readonly askHumanOwner?: ProductAskHuman;
   readonly selectTools?: (
     identities: readonly string[],
   ) => Promise<ChatToolCatalogSelection<Context>>;
@@ -437,6 +464,7 @@ function usableModelObservation(
     origin !== "runtime" &&
     exchange.result?.status === "completed" &&
     exchange.result.data !== null &&
+    exchange.result.toolRef?.canonicalId !== ASK_HUMAN_CHAT_TOOL_ID &&
     (exchange.mutationOutcome === undefined || exchange.mutationOutcome === "succeeded")
   );
 }
@@ -608,14 +636,13 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   /** Transcript exchanges when that answer was given; any later exchange makes it stale. */
   private uncorrectedExchangeCount = 0;
   protected constructor(private readonly options: ChatToolTurnOptions<Context>) {
-    const github = options.deps.chatGitHubSupplement;
-    this.baseManaged = withGitHubProjection(options.managed, github);
+    this.baseManaged = turnCatalog(options.managed, options.deps);
     this.managed = this.baseManaged;
     this.toolDefinitions = gatewayToolDefinitions(
       this.managed.catalog,
       this.managed.projection.profile,
     );
-    this.instruction = chatToolInstructions(options.guidance, github);
+    this.instruction = chatToolInstructions(options.guidance, options.deps.chatGitHubSupplement);
     this.installWriteConsent();
     this.context = {
       ...options.context,
@@ -651,7 +678,10 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       ...this.context,
       counters: this.counters,
       limits: this.limits,
-      now: Date.now,
+      now: chatExecutionTime(
+        options.askHumanOwner ?? options.deps.chatAskHumanSupplement?.product,
+        this.context.runId,
+      ),
       deadlineAt: Date.parse(this.context.deadlineAt),
     });
   }
@@ -725,10 +755,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
       this.context.signal.throwIfAborted();
       const binder = selection.bind(this.context, this.budget.port, this.invocationRegistry);
       const offered = binder.offer();
-      const managed = withGitHubProjection(
-        selection.managed,
-        this.options.deps.chatGitHubSupplement,
-      );
+      const managed = turnCatalog(selection.managed, this.options.deps);
       this.admitBinding(managed, offered, identities);
       const definitions = gatewayToolDefinitions(managed.catalog, managed.projection.profile);
       const tools = offeredDefinitions(managed, definitions, offered);
@@ -843,9 +870,32 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     }
     await Promise.all([pending?.close(), selected?.close(), prepared?.close()]);
   }
+  private async retireInformationRequest(): Promise<void> {
+    const { askHumanOwner, deps, message, correlationId } = this.options;
+    try {
+      await retireFinishedChatInformation(
+        askHumanOwner ?? deps.chatAskHumanSupplement?.product,
+        {
+          surface: "chat",
+          scopeId: message.chatId,
+          runId: this.context.runId,
+          correlationId,
+        },
+        this.context.signal,
+        deps.chatAskHumanBrowserCurrent,
+      );
+    } catch (error) {
+      reportTurnFailure(this.options, error, "chat.tool-turn.finalize");
+    }
+  }
   private async finalizeTurn(): Promise<void> {
     this.finished = true;
     for (const listener of this.finishedListeners.splice(0)) listener();
+    releaseChatExecutionTime(
+      this.options.askHumanOwner ?? this.options.deps.chatAskHumanSupplement?.product,
+      this.context.runId,
+    );
+    await this.retireInformationRequest();
     try {
       await this.releaseToolSelection();
     } catch (error) {
@@ -1350,7 +1400,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     this.activeRequest = request;
     let keepSelection = false;
     const cancel = (): void => {
-      this.abortController.abort();
+      this.abortController.abort(signal.reason);
     };
     signal.addEventListener("abort", cancel, { once: true });
     if (signal.aborted) cancel();
@@ -1433,9 +1483,14 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     );
   }
 
-  private transcriptExchangeCount(): number {
+  /** An unreadable store throws here: a turn whose calls are unknown keeps no cut text. */
+  private transcriptExchanges(): readonly ChatToolExchange[] {
     const { deps, message } = this.options;
-    return deps.store.findMessageById(message.id)?.toolTranscript?.exchanges.length ?? 0;
+    return deps.store.findMessageById(message.id)?.toolTranscript?.exchanges ?? [];
+  }
+
+  private transcriptExchangeCount(): number {
+    return this.transcriptExchanges().length;
   }
 
   private knowledgeAnswer(answer: NormalizedResponse): NormalizedResponse {
@@ -1698,7 +1753,10 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   }
 
   /** Settled observations survive catalog cleanup; repair never reopens a tool or effect. */
-  public readOnlySynthesisRequest(request: GatewayCallRequest): GatewayCallRequest {
+  public readOnlySynthesisRequest(
+    request: GatewayCallRequest,
+    publishElision = true,
+  ): GatewayCallRequest {
     const callIds = new Set(
       this.continuation
         .filter((message) => message.role === "tool")
@@ -1716,7 +1774,10 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     };
     return {
       ...readOnly,
-      messages: [...request.messages, ...this.fittedContinuation(readOnly, [], observations)],
+      messages: [
+        ...request.messages,
+        ...this.fittedContinuation(readOnly, [], observations, publishElision),
+      ],
     };
   }
 
@@ -1773,6 +1834,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     request: GatewayCallRequest,
     tools: readonly ToolDefinition[],
     continuation: readonly GatewayMessage[] = this.continuation,
+    publishElision = true,
   ): readonly GatewayMessage[] {
     const config = this.options.deps.gatewayConfig?.current();
     const capability =
@@ -1799,17 +1861,24 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     const window = effectiveContextWindow(capability);
     const budget = Math.floor((window - output) * CONTINUATION_WINDOW_SHARE);
     const fitted = fitToolContinuation(continuation, this.settledExchanges, budget - fixed);
-    if (fitted.elidedCount > this.elidedResults) {
-      this.elidedResults = fitted.elidedCount;
-      recordChatToolTurnContextFitted(processServerLogSink(), {
-        correlationId: this.options.correlationId,
-        messageId: this.options.message.id,
-        elidedResultCount: fitted.elidedCount,
-        continuationMessageCount: continuation.length,
-      });
-      this.storeContextElision(fitted.elidedCount);
-    }
+    this.recordContinuationElision(publishElision, fitted.elidedCount, continuation.length);
     return fitted.messages;
+  }
+
+  private recordContinuationElision(
+    publish: boolean,
+    elidedResultCount: number,
+    continuationMessageCount: number,
+  ): void {
+    if (!publish || elidedResultCount <= this.elidedResults) return;
+    this.elidedResults = elidedResultCount;
+    recordChatToolTurnContextFitted(processServerLogSink(), {
+      correlationId: this.options.correlationId,
+      messageId: this.options.message.id,
+      elidedResultCount,
+      continuationMessageCount,
+    });
+    this.storeContextElision(elidedResultCount);
   }
 
   /**
@@ -2090,9 +2159,9 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   }
 
   /**
-   * A cut answer is kept only where its text is all the turn has to show. After settled calls the
-   * turn answers from their receipts (#4355), and a cut correction leaves the finished answer
-   * standing; both are refused here with the true reason.
+   * A cut answer is kept unless the turn has something better to show. Once a call may have written,
+   * the turn answers from its receipts (#4355), and a cut correction leaves the finished answer
+   * standing; both are refused here with the true reason. A turn that only read keeps its text.
    */
   private answerCut(
     response: NormalizedResponse,
@@ -2101,7 +2170,7 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
     const cut = assistantAnswerCut(response, modelId);
     if (
       cut !== undefined &&
-      (this.uncorrectedAnswer !== undefined || this.transcriptExchangeCount() > 0)
+      (this.uncorrectedAnswer !== undefined || !chatToolTurnOnlyRead(this.transcriptExchanges()))
     )
       throw new ProviderOutputExhaustedError(modelId);
     return cut;
@@ -2534,7 +2603,10 @@ export interface ConnectedFolderTurnReadout {
 export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
   readonly deps: Pick<
     UiHandlerDeps,
-    "diagnostics" | "chatGitHubSupplement" | "chatRetainsGitHubObservations"
+    | "diagnostics"
+    | "chatGitHubSupplement"
+    | "chatRetainsGitHubObservations"
+    | "chatAskHumanSupplement"
   >;
   readonly managed: ManagedProviderCatalog<Consumer>;
   readonly context: Consumer["context"];
@@ -2564,12 +2636,12 @@ export function bindChatToolCatalog<Consumer extends CatalogConsumer>(options: {
       options.invocationRegistry ?? createCodingToolInvocationRegistry({ now: Date.now }),
   };
   const github = deps.chatGitHubSupplement;
-  if (github !== undefined) return bindWithGitHub(managed, input, runtime, github);
+  const askHuman = deps.chatAskHumanSupplement;
+  const bind: typeof createCatalogToolBinder = (given, composition) =>
+    bindWithAskHuman(given, composition, askHuman);
+  if (github !== undefined) return bindWithGitHub(managed, input, runtime, github, bind);
   const retained = deps.chatRetainsGitHubObservations;
-  return createCatalogToolBinder(
-    retained === undefined ? input : withoutWritesAfterGitHub(input, retained),
-    runtime,
-  );
+  return bind(retained === undefined ? input : withoutWritesAfterGitHub(input, retained), runtime);
 }
 
 type ClaimKind =

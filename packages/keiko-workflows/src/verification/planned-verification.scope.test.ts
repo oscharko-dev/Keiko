@@ -49,10 +49,15 @@ describe("the verify stage's step scope (#4878)", () => {
   it("runs the plan inside the scope with the supervisor and the private step copy", async () => {
     recorded.deps = [];
     recorded.events = [];
+    const copyFs = memFs(copy.root, {});
     const scope: VerificationStepScope = async (scoped, run) => {
       recorded.events.push(`scope:${scoped.root}`);
       try {
-        return await run({ windowsStepSupervisor: supervisor, stepWorkspace: () => copy });
+        return await run({
+          windowsStepSupervisor: supervisor,
+          stepWorkspace: () => copy,
+          stepFs: copyFs,
+        });
       } finally {
         recorded.events.push("scope-closed");
       }
@@ -64,6 +69,7 @@ describe("the verify stage's step scope (#4878)", () => {
     expect(recorded.events).toEqual([`scope:${ROOT}`, "run", "scope-closed"]);
     expect(recorded.deps[0]?.windowsStepSupervisor).toBe(supervisor);
     expect(recorded.deps[0]?.stepWorkspace?.()).toBe(copy);
+    expect(recorded.deps[0]?.stepFs).toBe(copyFs);
     expect(recorded.deps[0]?.workspace).toBe(workspace);
   });
 
@@ -127,6 +133,24 @@ describe("the verify stage's step scope (#4878)", () => {
       expect(recorded.deps).toEqual([]);
     },
   );
+
+  it("propagates cancellation during scope cleanup without repeating the plan", async () => {
+    const controller = new AbortController();
+    const reason = new Error("cancelled during cleanup");
+    const scoped = host(async (_workspace, run) => {
+      await run(undefined);
+      controller.abort(reason);
+      throw reason;
+    });
+    recorded.deps = [];
+    await expect(
+      runPlannedVerification({ ...scoped, signal: controller.signal }, workspace, memFs(ROOT, {}), {
+        plan: { workspaceRoot: ROOT, steps: [] },
+        approvedScriptsDigest: undefined,
+      }),
+    ).rejects.toBe(reason);
+    expect(recorded.deps).toHaveLength(1);
+  });
 
   it("takes the scope's network availability over the host's own answer", async () => {
     recorded.deps = [];

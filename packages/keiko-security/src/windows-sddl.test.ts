@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  appContainerDirectoryReadGranted,
   evaluateWindowsDirectorySecurityDescriptor,
   evaluateWindowsSecurityDescriptor,
   parseSidBytes,
@@ -11,6 +12,22 @@ import { checkProperty, type Random } from "../../../tests/support/property-test
 const USER = "S-1-5-21-1-2-3-1001";
 const PRINCIPAL = { userSid: USER, tokenOwnerSid: USER };
 const PRIVATE = `O:${USER}G:${USER}D:PAI(A;;FA;;;${USER})(A;;FA;;;SY)(A;;FA;;;BA)`;
+
+describe("existing AppContainer directory access", () => {
+  it.each([
+    ["applies to the directory and its files", "(A;;0x1200a9;;;AC)(A;OICIIO;GXGR;;;AC)", true],
+    ["from one inherited ACE", "(A;OICIID;0x1200a9;;;S-1-15-2-1)", true],
+    ["has no package grant", "(A;OICI;0x1200a9;;;BU)", false],
+    ["does not authorize the directory itself", "(A;OICIIO;GXGR;;;AC)", false],
+    ["does not authorize files below it", "(A;;0x1200a9;;;AC)", false],
+    ["denies access explicitly", "(D;;FR;;;AC)(A;OICI;0x1200a9;;;AC)", false],
+    ["denies access to everyone", "(D;;FR;;;WD)(A;OICI;0x1200a9;;;AC)", false],
+  ] as const)("%s", (_description, dacl, readable) => {
+    const descriptor = windowsDescriptorFromSddl(`O:SYG:SYD:${dacl}`);
+    if (descriptor === undefined) throw new Error("Invalid ACL fixture");
+    expect(appContainerDirectoryReadGranted(descriptor)).toBe(readable);
+  });
+});
 
 // One descriptor in both notations, as Windows Server 2025 printed them (hosted runner, 2026-12-22).
 const PRINTED_BY_WINDOWS = [

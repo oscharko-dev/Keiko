@@ -2,7 +2,7 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-libra
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { Suspense, startTransition, type ComponentProps, type ReactNode } from "react";
 import { mkdirSync, symlinkSync, unlinkSync, writeFileSync } from "node:fs";
-import { fetchFilesTree } from "@/lib/api";
+import { deleteFilesEntry, fetchFilesTree, fetchProjects } from "@/lib/api";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
 import { FilesWidget } from "./FilesWidget";
 import { notifyWorkspaceFileMutated } from "./workspace-file-events";
@@ -23,6 +23,8 @@ vi.mock("./FilePreview", async (original) => {
 vi.mock("@/lib/api", async (original) => ({
   ...(await original<typeof import("@/lib/api")>()),
   fetchFilesTree: vi.fn(),
+  fetchProjects: vi.fn(),
+  deleteFilesEntry: vi.fn(),
   fetchFilesPreview: vi.fn(async (root: string, path: string) => ({
     root,
     path,
@@ -101,6 +103,116 @@ function retargetAliasWithChild(native: NativeFixture): string {
   symlinkSync(replacement, native.alias, "dir");
   return replacement;
 }
+
+it.each([true, false])(
+  "restores a starting folder selection only for its owner (match: %s)",
+  async (matches) => {
+    const native = await nativeFilesChatFixture(true);
+    try {
+      vi.mocked(fetchProjects).mockResolvedValueOnce({
+        projects: [
+          {
+            path: native.alias,
+            name: "Workspace",
+            favorite: false,
+            createdAt: 1,
+            lastOpenedAt: 1,
+            available: true,
+          },
+        ],
+      });
+      vi.mocked(fetchFilesTree).mockClear().mockImplementation(native.tree);
+      const active = vi.fn();
+      render(
+        <FilesWidget
+          resolvedRoot={matches ? native.root : `${native.root}/Beta`}
+          initialDirectoryPath="Alpha"
+          activeFilePath="Alpha/one.ts"
+          onActiveFileChange={active}
+          watchActive={false}
+        />,
+      );
+      if (matches) {
+        expect(await screen.findByRole("treeitem", { name: /one\.ts/u })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        expect(active).toHaveBeenLastCalledWith("Alpha/one.ts", native.root, "Alpha");
+        expect(screen.queryByRole("button", { name: "Close preview" })).toBeNull();
+        active.mockClear();
+        act(() => notifyWorkspaceFileMutated(native.root, { relativePath: "README.md" }));
+        await waitFor(() =>
+          expect(active).toHaveBeenLastCalledWith("Alpha/one.ts", native.root, "Alpha"),
+        );
+        vi.mocked(deleteFilesEntry).mockResolvedValueOnce({
+          root: native.root,
+          path: "Alpha/one.ts",
+          kind: "file",
+        });
+        fireEvent.contextMenu(screen.getByRole("treeitem", { name: /one\.ts/u }));
+        fireEvent.click(await screen.findByRole("menuitem", { name: "Delete…" }));
+        fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
+        await waitFor(() => expect(active).toHaveBeenLastCalledWith(null, native.root, "Alpha"));
+      } else {
+        await screen.findByRole("treeitem", { name: /^Alpha$/u });
+        expect(active).toHaveBeenLastCalledWith(null, native.root, null);
+        expect(vi.mocked(fetchFilesTree).mock.calls.some(([, path]) => path === "Alpha")).toBe(
+          false,
+        );
+      }
+      expect(active).not.toHaveBeenCalledWith(null, null, null);
+    } finally {
+      cleanup();
+      await native.close();
+    }
+  },
+);
+
+// A window with a stored folder cleared its saved open file at every mount, and kept the saved
+// sub-folder even when the folder it names had been replaced behind the same path.
+it.each([true, false])(
+  "restores a configured folder's saved selection only for its owner (match: %s)",
+  async (matches) => {
+    const native = await nativeFilesChatFixture(true);
+    try {
+      vi.mocked(fetchFilesTree).mockClear().mockImplementation(native.tree);
+      vi.mocked(reportFilesScopeDecision).mockClear();
+      const active = vi.fn();
+      render(
+        <FilesWidget
+          root={native.alias}
+          resolvedRoot={matches ? native.root : `${native.root}/Beta`}
+          initialDirectoryPath="Alpha"
+          activeFilePath="Alpha/one.ts"
+          onActiveFileChange={active}
+          watchActive={false}
+        />,
+      );
+      if (matches) {
+        expect(await screen.findByRole("treeitem", { name: /one\.ts/u })).toHaveAttribute(
+          "aria-selected",
+          "true",
+        );
+        await waitFor(() =>
+          expect(active).toHaveBeenLastCalledWith("Alpha/one.ts", native.root, "Alpha"),
+        );
+        expect(active.mock.calls.every(([path]) => path === "Alpha/one.ts")).toBe(true);
+        expect(reportFilesScopeDecision).not.toHaveBeenCalledWith(expect.any(String), {
+          decision: "root-replaced",
+        });
+      } else {
+        await screen.findByRole("treeitem", { name: /^Alpha$/u });
+        await waitFor(() => expect(active).toHaveBeenLastCalledWith(null, native.root, null));
+        expect(reportFilesScopeDecision).toHaveBeenCalledWith(expect.any(String), {
+          decision: "root-replaced",
+        });
+      }
+    } finally {
+      cleanup();
+      await native.close();
+    }
+  },
+);
 
 describe("Files canonical root while a child is loading", () => {
   it("keeps the first canonical child observation when the initial root arrives late", async () => {

@@ -8,7 +8,10 @@ import type {
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 
 import { KnowledgeStoreError } from "./errors.js";
+import { runningIndexIsComplete } from "./indexing/active-runs.js";
+import { readRunningIndexRecord } from "./indexing/running-index-record.js";
 import type { KnowledgeStore } from "./store.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 export const PDF_DOCUMENT_BLOB_MEDIA_TYPE = "application/pdf";
 export const MAX_PDF_DOCUMENT_BLOB_BYTES =
@@ -86,7 +89,10 @@ export type PdfDocumentBlobWriteResult =
 export type PdfDocumentBlobReadResult =
   | { readonly kind: "ok"; readonly blob: PdfDocumentBlobRecord }
   | { readonly kind: "missing" }
-  | { readonly kind: "unreadable"; readonly reason: "hash-mismatch" | "malformed" };
+  | {
+      readonly kind: "unreadable";
+      readonly reason: "hash-mismatch" | "malformed" | "source-unverified";
+    };
 
 interface DocumentBlobRow {
   readonly document_id: string;
@@ -205,7 +211,7 @@ export function writePdfDocumentBlob(
     store._internal.db.exec("COMMIT");
     return result;
   } catch (cause) {
-    store._internal.db.exec("ROLLBACK");
+    rollBackFailedTransaction(store._internal.db);
     throw cause;
   }
 }
@@ -382,11 +388,37 @@ function blobByHashReadOk(
   };
 }
 
+function pendingBlobReadResult(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  documentId: string | undefined,
+  contentHash?: string,
+): PdfDocumentBlobReadResult | undefined {
+  const record = readRunningIndexRecord(store._internal.db, capsuleId);
+  const pending = record?.withdrawal;
+  const pendingForDocument =
+    pending === null ||
+    (pending !== undefined &&
+      (documentId === undefined
+        ? pending.contentHash === contentHash
+        : pending.documentId === documentId));
+  if (
+    pendingForDocument ||
+    (record?.inspections !== undefined && !runningIndexIsComplete(capsuleId))
+  ) {
+    // A caller can fall back to the file when content is absent. Withholding is a refusal.
+    return { kind: "unreadable", reason: "source-unverified" };
+  }
+  return undefined;
+}
+
 export function readPdfDocumentBlob(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   documentId: DocumentId | string,
 ): PdfDocumentBlobReadResult {
+  const pending = pendingBlobReadResult(store, capsuleId, String(documentId));
+  if (pending !== undefined) return pending;
   const row = store._internal.db.prepare(SELECT_DOCUMENT_BLOB_SQL).get({
     capsule_id: String(capsuleId),
     document_id: String(documentId),
@@ -411,6 +443,8 @@ export function readPdfDocumentBlobByContentHash(
     readonly sourceId?: KnowledgeSourceId | string;
   },
 ): PdfDocumentBlobReadResult {
+  const pending = pendingBlobReadResult(store, capsuleId, override?.documentId, contentHash);
+  if (pending !== undefined) return pending;
   const row = store._internal.db.prepare(SELECT_DOCUMENT_BLOB_BY_HASH_SQL).get({
     capsule_id: String(capsuleId),
     content_hash: contentHash,

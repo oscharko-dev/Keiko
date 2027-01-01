@@ -27,7 +27,7 @@ import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
 
 import { createCapsule, deleteCapsule, getCapsule } from "./capsule-lifecycle.js";
-import { deleteDocumentRow } from "./discovery/persist.js";
+import { deleteDocumentRow, listPersistedDocumentsForSource } from "./discovery/persist.js";
 import {
   DEFAULT_DISCOVERY_OPTIONS,
   documentIdFor,
@@ -36,6 +36,7 @@ import {
 } from "./discovery/types.js";
 import { KnowledgeStoreError } from "./errors.js";
 import { diffFingerprintSets, type FingerprintSetDelta } from "./fingerprint-diff.js";
+import { drainIndexingRun } from "./indexing/drain-indexing.js";
 import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
 import {
   readRepositoryFileFingerprints,
@@ -243,10 +244,17 @@ function resolvedDiscoveryOptions(deps: RepositoryPodIndexingDeps): DiscoveryOpt
   };
 }
 
-interface DrainedIndexing {
+interface RepositoryIndexing {
   readonly result: IndexingResult;
   readonly failedRelativePaths: ReadonlySet<string>;
-  readonly enumerationComplete: boolean;
+  readonly walk: RepositoryWalk;
+}
+
+interface RepositoryWalk {
+  readonly discoveredPaths: Set<string>;
+  readonly storedPaths: Set<string>;
+  vanishedPaths: ReadonlySet<string>;
+  enumerationComplete: boolean;
 }
 
 type DiscoveryFailureCode = `DISCOVERY_FAILED:${DiscoveryErrorCode}`;
@@ -256,6 +264,7 @@ type DiscoveryFailureCode = `DISCOVERY_FAILED:${DiscoveryErrorCode}`;
 // baseline replacement or destructive pruning.
 const COMPLETE_DISCOVERY_FAILURE_CODES: ReadonlySet<DiscoveryFailureCode> = new Set([
   "DISCOVERY_FAILED:PATH_ESCAPE",
+  "DISCOVERY_FAILED:POLICY_DENIED",
   "DISCOVERY_FAILED:OVERSIZED_FILE",
   "DISCOVERY_FAILED:UNSUPPORTED_FORMAT",
   // A discovered file whose content could not be processed. One damaged file must not keep the
@@ -273,44 +282,35 @@ function marksEnumerationIncomplete(code: string): boolean {
   );
 }
 
-function terminalIndexingResult(event: IndexingEvent): IndexingResult | undefined {
-  if (
-    event.kind === "job-completed" ||
-    event.kind === "job-failed" ||
-    event.kind === "job-cancelled"
-  ) {
-    return event.result;
+function observeRepositoryWalk(
+  deps: RepositoryPodIndexingDeps,
+  walk: RepositoryWalk,
+  event: IndexingEvent,
+): void {
+  if (event.kind === "job-started") {
+    const { store, capsuleId, sourceId } = deps;
+    const stored = listPersistedDocumentsForSource(store._internal.db, capsuleId, sourceId);
+    for (const { document_path: path } of stored) walk.storedPaths.add(path);
   }
-  return undefined;
+  if (event.kind === "document-discovered") walk.discoveredPaths.add(event.relativePath);
+  if (event.kind === "document-failed" && marksEnumerationIncomplete(event.error.code)) {
+    walk.enumerationComplete = false;
+  }
+  deps.onIndexEvent?.(event);
 }
 
-async function drainIndexing(
-  events: AsyncIterable<IndexingEvent>,
-  onEvent?: (event: IndexingEvent) => void,
-): Promise<DrainedIndexing> {
-  let result: IndexingResult | undefined;
-  const failedRelativePaths = new Set<string>();
-  let enumerationComplete = true;
-  for await (const event of events) {
-    onEvent?.(event);
-    if (event.kind === "document-failed" && event.relativePath !== undefined) {
-      failedRelativePaths.add(event.relativePath);
-    }
-    if (event.kind === "document-failed" && marksEnumerationIncomplete(event.error.code)) {
-      enumerationComplete = false;
-    }
-    result = terminalIndexingResult(event) ?? result;
-  }
-  if (result === undefined)
-    throw new KnowledgeStoreError("repository indexing ended without result");
-  return { result, failedRelativePaths, enumerationComplete };
-}
-
-function runRepositoryIndexing(
+function runRepositoryIndexing<T>(
   deps: RepositoryPodIndexingDeps,
   discoveryOptions: DiscoveryOptions,
-): Promise<DrainedIndexing> {
-  return drainIndexing(
+  publish: (indexed: RepositoryIndexing) => T,
+): Promise<T> {
+  const walk: RepositoryWalk = {
+    discoveredPaths: new Set(),
+    storedPaths: new Set(),
+    vanishedPaths: new Set(),
+    enumerationComplete: true,
+  };
+  return drainIndexingRun(
     runIndexingJob({
       capsuleId: deps.capsuleId,
       sourceIds: [deps.sourceId],
@@ -327,6 +327,9 @@ function runRepositoryIndexing(
         : { replacementIdentity: deps.replacementIdentity }),
       ...(deps.searchModel === undefined ? {} : { searchModel: deps.searchModel }),
       discoveryOptions,
+      onVanishedPaths: (_source, paths) => {
+        walk.vanishedPaths = paths;
+      },
       ...(deps.auditSink === undefined ? {} : { auditSink: deps.auditSink }),
       ...(deps.logSink === undefined ? {} : { logSink: deps.logSink }),
       ...(deps.signal === undefined ? {} : { signal: deps.signal }),
@@ -336,7 +339,14 @@ function runRepositoryIndexing(
         ? {}
         : { contextualRetrieval: deps.contextualRetrieval }),
     }),
-    deps.onIndexEvent,
+    (event) => {
+      observeRepositoryWalk(deps, walk, event);
+    },
+    ({ result, failedRelativePaths }) => {
+      if (result === undefined)
+        throw new KnowledgeStoreError("repository indexing ended without result");
+      return publish({ result, failedRelativePaths, walk });
+    },
   );
 }
 
@@ -353,15 +363,6 @@ function failedWithheldBaseline(
   return fingerprints.filter((item) => !failedRelativePaths.has(item.relativePath));
 }
 
-// Prunes against what the WALK found, not against the persisted baseline. A file that failed to
-// index is deliberately withheld from the baseline so the next run retries it — but it still exists
-// on disk, and pruning on the withheld baseline would delete its documents. That is reachable in
-// principle: `resolveJobStatus` reports "failed" only when processedDocuments === 0, so a run where
-// one document fails and another succeeds applies with failures present (verified: applied=true,
-// status="succeeded", failedRelativePaths non-empty).
-//
-// The removal is keyed on the scan: it is a statement about the filesystem, and deriving it from a
-// baseline that deliberately withholds entries conflates "failed this run" with "gone".
 function pruneRemovedDocuments(deps: RepositoryPodDeps, removedPaths: readonly string[]): void {
   for (const relativePath of removedPaths) {
     const documentId = documentIdFor({
@@ -373,12 +374,18 @@ function pruneRemovedDocuments(deps: RepositoryPodDeps, removedPaths: readonly s
   }
 }
 
-function pathsRemovedSince(
-  prior: ReadonlyMap<string, RepositoryFileFingerprint>,
-  scanned: readonly RepositoryFileFingerprint[],
-): readonly string[] {
-  const scannedPaths = new Set(scanned.map((item) => item.relativePath));
-  return [...prior.keys()].filter((relativePath) => !scannedPaths.has(relativePath));
+// A fingerprint scan cannot establish absence for a path seen in the subsequent indexing walk.
+// Stored paths let a later complete refresh account for removals outside the fingerprint baseline,
+// including files whose fingerprints were withheld after an indexing failure.
+function pathsRemovedSince({ prior, scan, indexed }: RepositoryRefreshView): readonly string[] {
+  const present = new Set([
+    ...indexed.walk.discoveredPaths,
+    ...indexed.walk.vanishedPaths,
+    ...indexed.failedRelativePaths,
+  ]);
+  for (const { relativePath } of scan.fingerprints) present.add(relativePath);
+  const known = new Set([...prior.keys(), ...indexed.walk.storedPaths]);
+  return [...known].filter((path) => !present.has(path));
 }
 
 // Job-scoped: correlated to the refresh run, not the document, since a fingerprint diff is a
@@ -532,11 +539,28 @@ async function refreshRepositoryPodInTurn(
     ...(deps.trackedPaths === undefined ? {} : { trackedPaths: deps.trackedPaths }),
   });
   const runId = input.runId ?? deps.idSource?.() ?? randomUUID();
-  const drained = await runRepositoryIndexing(deps, discovery);
-  const next = failedWithheldBaseline(scan.fingerprints, drained.failedRelativePaths);
-  const enumerationComplete = scan.complete && drained.enumerationComplete;
-  const applied = indexingResultCanApply(drained.result, scan.rejectedEntries, enumerationComplete);
-  const removedPaths = enumerationComplete ? pathsRemovedSince(prior, scan.fingerprints) : [];
+  return runRepositoryIndexing(deps, discovery, (indexed) =>
+    publishRefresh(deps, runId, { prior, scan, indexed }),
+  );
+}
+
+interface RepositoryRefreshView {
+  readonly prior: ReadonlyMap<string, RepositoryFileFingerprint>;
+  readonly scan: Awaited<ReturnType<typeof scanRepositoryFingerprints>>;
+  readonly indexed: RepositoryIndexing;
+}
+
+function publishRefresh(
+  deps: RepositoryPodIndexingDeps,
+  runId: string,
+  view: RepositoryRefreshView,
+): RepositoryPodRefreshResult {
+  const { prior, scan, indexed } = view;
+  const { result } = indexed;
+  const next = failedWithheldBaseline(scan.fingerprints, indexed.failedRelativePaths);
+  const enumerationComplete = scan.complete && indexed.walk.enumerationComplete;
+  const applied = indexingResultCanApply(result, scan.rejectedEntries, enumerationComplete);
+  const removedPaths = applied ? pathsRemovedSince(view) : [];
   if (applied) {
     replaceRepositoryFileFingerprints(
       deps.store,
@@ -554,14 +578,14 @@ async function refreshRepositoryPodInTurn(
     deps,
     runId,
     prior,
-    next,
-    drained.result,
+    persisted,
+    result,
     scan.rejectedEntries,
     removedPaths.length,
   );
-  const run = buildRunRecord(deps, runId, drained.result, counts, persisted, applied);
+  const run = buildRunRecord(deps, runId, result, counts, persisted, applied);
   persistRun(deps, run);
-  return { run, indexing: drained.result, summary: buildSummary(deps.store, deps.capsuleId) };
+  return { run, indexing: result, summary: buildSummary(deps.store, deps.capsuleId) };
 }
 
 // Scope args stay positional to match the package's `list*` reader convention

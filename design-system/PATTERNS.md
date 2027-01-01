@@ -24,6 +24,19 @@ Start from the [surface guide](guide.html) and the [state matrix](controls.html#
 | [Charts, gauges and connection lines](dataviz.html)              | Label values, units, origin and uncertainty. Provide a text table or relationship list.                                                                 | Severity inferred from series hue, animation or unverified confidence.               | Offer keyboard details and patterns or labels. Distinguish zero, unavailable and omitted values.                                                                          |
 | [Code, Markdown, mathematics and documents](guide.html#evidence) | Source stays selectable. Preserve whitespace and give rendered content a labelled alternative.                                                          | Raw HTML insertion or silently treating an incomplete excerpt as complete.           | Named scroll regions, keyboard zoom, fallback source and a route back to the original citation or line.                                                                   |
 
+## Choosing one value
+
+Use [KeikoSelect](components.html#select) to choose one value from a fixed set. Its searchable
+variant filters a long fixed set inside the popup. Use a [combobox](inputs.html#combo-section) when
+typing itself edits the field or supplies a new value. Keep a few short choices in a segmented
+control when all of them fit and benefit from being visible at once. Use a
+[menu](nav-components.html#open-actions) for commands, where activating an item does something.
+
+The selected mark stays beside the committed value. Arrow keys, Home, End, typeahead and hovering
+move the active row without committing. Enter or a click chooses it. Escape dismisses the list and
+returns focus to the field. Tab and Shift+Tab dismiss the list and move to the next or previous
+control in the form.
+
 ## Reading and recovery
 
 - Start at body or body-lg, normal leading, up to 72 characters per line for prose. Use relaxed mono for code. Use captions only for redundant detail. Prefer a single reading column, restrained borders and one raised layer. Give people control over long answers and automatic following.

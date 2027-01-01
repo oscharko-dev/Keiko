@@ -1,15 +1,13 @@
 // How broad a folder source is, decided once for every way a folder reaches a pod (the native
 // dialog, the typed path, a rebind, the API). A wrong click in a macOS or Windows folder dialog
 // returns the folder it shows, so "Open" with nothing selected can hand Keiko a person's whole
-// Desktop. A broad folder is therefore added only after the person saw how many files it holds:
+// Desktop. A broad folder therefore needs a separate confirmation before it is added:
 // it is a home folder or one of its top-level folders (including cloud redirects), a filesystem
 // or volume root, or it holds more files than a pod usually needs.
 //
-// The count reuses the indexing walk (same filters, same containment) and stops one past the bound,
-// so assessing a home folder reads only as far as it must. Directories cost work too, even empty
-// ones, so the walk also stops after a fixed number of directory reads. A walk that stopped early
-// (that budget, a directory with too many entries, the depth limit) never counts as complete: the
-// folder then asks first, with "more than" the files seen so far.
+// A location that decides the question needs no listing. For other folders the count
+// uses the indexing walk and stops at the first excess file or the directory budget.
+// A partial count always asks for confirmation.
 
 import { posix, win32 } from "node:path";
 import type { KnowledgeSourceScope } from "@oscharko-dev/keiko-contracts";
@@ -30,9 +28,9 @@ export type SourceBreadth =
   | {
       readonly broad: true;
       readonly reason: SourceBreadthReason;
-      /** Files the walk found, at most one past the bound. */
+      /** The observed lower bound, or zero when no count is available. */
       readonly fileCount: number;
-      /** True when the walk stopped at the bound: there are more files than `fileCount`. */
+      /** True when an exact count is unavailable, including an unstarted walk. */
       readonly capped: boolean;
     };
 
@@ -131,8 +129,11 @@ function budgetedFs(fs: WorkspaceFs, budget: number, stop: AbortController): Wor
   return {
     ...fs,
     readDir: (path, maxEntries): ReturnType<WorkspaceFs["readDir"]> => {
+      if (reads >= budget) {
+        stop.abort();
+        return [];
+      }
       reads += 1;
-      if (reads > budget) stop.abort();
       return fs.readDir(path, maxEntries);
     },
   };
@@ -172,6 +173,9 @@ export function assessSourceBreadth(
   const root = sourceRoot(scope);
   if (root === undefined)
     return { broad: false, fileCount: scope.kind === "files" ? scope.files.length : 0 };
+  if (isBroadSourceLocation(root, options.homeDir)) {
+    return { broad: true, reason: "location", fileCount: 0, capped: true };
+  }
   const bound = options.maxQuietFiles ?? BROAD_SOURCE_FILE_COUNT;
   const counted = countFiles(
     fs,
@@ -181,9 +185,6 @@ export function assessSourceBreadth(
   );
   const fileCount = Math.min(counted.count, bound);
   const capped = counted.count > bound || !counted.complete;
-  if (isBroadSourceLocation(root, options.homeDir)) {
-    return { broad: true, reason: "location", fileCount, capped };
-  }
   if (capped) return { broad: true, reason: "file-count", fileCount, capped };
   return { broad: false, fileCount };
 }

@@ -1,5 +1,6 @@
 #!/usr/bin/env node
 
+import { requireNormalPriority } from "./lib/measurement-host.mjs";
 import { execFileSync } from "node:child_process";
 import { copyFileSync, mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -91,6 +92,7 @@ function defaultDependencies() {
 }
 
 export function regenerateToolCatalogPerformanceEvidence(options = {}) {
+  requireNormalPriority();
   const { recalibrate, rebindCaseIdentity, extendManagedRuntime } = {
     recalibrate: false,
     rebindCaseIdentity: false,

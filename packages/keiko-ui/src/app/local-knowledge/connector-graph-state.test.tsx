@@ -169,6 +169,51 @@ it("removes the poll and visibility listener when the overview unmounts", async 
   expect(f.capsules).toHaveBeenCalledOnce();
 });
 
+// The UI's library stops at ES2022, which has no Promise.withResolvers.
+function pendingStart(): {
+  readonly promise: Promise<{ ok: true; capsuleId: KnowledgeCapsuleId }>;
+  readonly reject: (reason: Error) => void;
+} {
+  let reject: (reason: Error) => void = () => undefined;
+  const promise = new Promise<{ ok: true; capsuleId: KnowledgeCapsuleId }>((_resolve, fail) => {
+    reject = fail;
+  });
+  return { promise, reject };
+}
+
+it("keeps overlapping Pod actions and their failures independent", async () => {
+  const pods = [pod("first", "draft"), pod("second", "draft")] as const;
+  const [{ id: first }, { id: second }] = pods;
+  const a = pendingStart();
+  const b = pendingStart();
+  const startIndexingImpl = vi
+    .fn<NonNullable<ConnectorGraphProps["startIndexingImpl"]>>()
+    .mockReturnValueOnce(a.promise)
+    .mockReturnValueOnce(b.promise)
+    .mockResolvedValue({ ok: true, capsuleId: first });
+  const { hook } = mountGraph(pods, { startIndexingImpl });
+  await flush();
+  act(() => {
+    hook.result.current.handleStartIndexing(first);
+    hook.result.current.handleStartIndexing(second);
+  });
+  expect(hook.result.current.pendingActions.get(first)).toBe("index");
+  expect(hook.result.current.pendingActions.get(second)).toBe("index");
+
+  await act(async () => b.reject(new Error("second failed")));
+  expect(hook.result.current.pendingActions).toEqual(new Map([[first, "index"]]));
+  expect(hook.result.current.actionErrors.has(second)).toBe(true);
+  await act(async () => a.reject(new Error("first failed")));
+  expect(hook.result.current.pendingActions.size).toBe(0);
+  expect(hook.result.current.actionErrors.size).toBe(2);
+
+  await act(async () => hook.result.current.handleStartIndexing(first));
+  expect(hook.result.current.actionErrors.has(first)).toBe(false);
+  expect(hook.result.current.actionErrors.has(second)).toBe(true);
+  act(() => hook.result.current.clearActionError(second));
+  expect(hook.result.current.actionErrors.size).toBe(0);
+});
+
 it("starts refreshing after an accepted indexing action reloads an indexing Pod", async () => {
   const id = "synthetic" as KnowledgeCapsuleId;
   const startIndexingImpl = vi
@@ -210,4 +255,25 @@ it("reports a failed refresh without its body and recovers on the next visible t
   expect(f.hook.result.current.loadError).toBeNull();
   await advance(10_000);
   expect(f.capsules).toHaveBeenCalledTimes(3);
+});
+
+it("keeps the failure while a later refresh is still reading, until one succeeds", async () => {
+  const f = mountGraph([pod("synthetic", "indexing")]);
+  await flush();
+  f.capsules.mockRejectedValueOnce(new Error("list offline"));
+  await advance();
+  expect(f.hook.result.current.loadError).toBe("list offline");
+  // Without the message its notice, and a focus on its Retry, would leave with every tick.
+  let answer: ((response: Awaited<ReturnType<typeof fetchCapsules>>) => void) | undefined;
+  f.capsules.mockReturnValue(
+    new Promise((resolve) => {
+      answer = resolve;
+    }),
+  );
+  await advance();
+  expect(f.capsules).toHaveBeenCalledTimes(3);
+  expect(f.hook.result.current.loadError).toBe("list offline");
+  await act(async () => answer?.({ capsules: [pod("synthetic", "ready")] }));
+  expect(f.hook.result.current.loadError).toBeNull();
+  expect(f.hook.result.current.loadStatus).toBe("ready");
 });

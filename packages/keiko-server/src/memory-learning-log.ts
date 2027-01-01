@@ -60,6 +60,29 @@ const MEMORY_LEARN_PASS_STARTED_OPERATION = defineActivityLogOperation({
   proofIds: ["memory.learn.pass.started.line"],
 });
 
+const MEMORY_LEARN_TURN_ABANDONED_OPERATION = defineActivityLogOperation({
+  ...MEMORY_LEARN_PASS_BASE,
+  op: "memory.learn.turn.abandoned",
+  emitter: "memory-learning-log.logLearningTurnAbandoned",
+  lifecycle: "state",
+  fields: { attemptCount: COUNT_FIELD },
+  proofIds: ["memory.learn.turn.abandoned.line"],
+});
+
+export function logLearningTurnAbandoned(
+  correlationId: string,
+  passId: string,
+  attemptCount: number,
+): void {
+  getServerLogger().info(
+    activityLogEvent(
+      MEMORY_LEARN_TURN_ABANDONED_OPERATION,
+      { correlationId, parentCorrelationId: passId },
+      { attemptCount },
+    ),
+  );
+}
+
 const MEMORY_LEARN_PASS_SETTLED_OPERATION = defineActivityLogOperation({
   ...MEMORY_LEARN_PASS_BASE,
   op: "memory.learn.pass.settled",

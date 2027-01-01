@@ -20,6 +20,19 @@ import {
   type I18nTranslate,
 } from "./local-knowledge-i18n";
 
+it.each([
+  ["needed", "Pods still using Old"],
+  ["neededUnconfigured", "Pods still using Old"],
+  ["stopNote", "Stopping keeps each remaining pod on its current model"],
+  ["stopNoteUnconfigured", "Pods still using Old"],
+] as const)("limits %s to affected pods", (key, words) => {
+  const values = { from: "Old", to: "New" };
+  expect(translateLocalKnowledge("en", `localKnowledge.migration.${key}`, values)).toContain(words);
+  expect(translateLocalKnowledge("de", `localKnowledge.migration.${key}`, values)).not.toMatch(
+    /jeder Pod|jeden Pod|Jeder Knowledge Pod/u,
+  );
+});
+
 describe("local knowledge translations", () => {
   it("uses the Knowledge Pods processing glossary across the search model migration", () => {
     const migrationText = (messages: Readonly<Record<string, string>>): string =>
@@ -41,6 +54,27 @@ describe("local knowledge translations", () => {
     );
   });
 
+  it("explains where processing resumes after Keiko closes in both run states", () => {
+    for (const key of [
+      "localKnowledge.run.note",
+      "localKnowledge.run.noteAnsweringLarge",
+    ] as const) {
+      expect(translateLocalKnowledge("de", key)).toContain(
+        "Beendest du Keiko, geht es beim nächsten Start an dieser Stelle weiter.",
+      );
+    }
+  });
+
+  it("uses the visible German resume action in recovery guidance and its accessible name", () => {
+    const label = translateLocalKnowledge("de", "localKnowledge.pod.action.continue");
+    expect(translateLocalKnowledge("de", "localKnowledge.detail.recovery.resumeAria")).toContain(
+      label,
+    );
+    expect(translateLocalKnowledge("de", "localKnowledge.detail.recovery.resumable")).toContain(
+      label,
+    );
+  });
+
   it("interpolates every named value", () => {
     expect(
       translateLocalKnowledge("en", "localKnowledge.pod.delete.keptIn", { location: "tmp › docs" }),
@@ -58,6 +92,32 @@ describe("local knowledge translations", () => {
 // 0.3.0 release audit — the server may only send an unsupported-document REASON CODE; the operator
 // copy is owned here. The list is read from the contract, so a code added there without catalog
 // entries fails this suite instead of shipping an untranslated (or missing) next step.
+// WCAG 2.5.3 (label in name): a person who says the words on a button must reach it.
+describe.each([
+  ["en", EN_LOCAL_KNOWLEDGE_MESSAGES],
+  ["de", DE_LOCAL_KNOWLEDGE_MESSAGES],
+] as const)("button names (%s)", (_locale, catalog) => {
+  const messages: Readonly<Record<string, string>> = catalog;
+  const named = Object.keys(messages)
+    .filter((key) => key.endsWith(".aria"))
+    .map((key) => [key, `${key.slice(0, -".aria".length)}.button`] as const)
+    .filter(([, button]) => messages[button] !== undefined);
+
+  // A renamed key would otherwise drop out of the rule without a failure.
+  it("holds every pair of name and button", () => {
+    expect(named.map(([name]) => name.split(".").at(-2)).sort()).toEqual([
+      "index",
+      "rebuild",
+      "reembed",
+      "repair",
+    ]);
+  });
+
+  it.each(named)("%s contains the words on its button", (name, button) => {
+    expect(messages[name]?.toLowerCase()).toContain(messages[button]?.toLowerCase());
+  });
+});
+
 describe("unsupported-document remediation copy", () => {
   it("resolves every contract code to distinct English and German text", () => {
     const english = new Set<string>();
@@ -331,5 +391,41 @@ describe("HTML manual refresh reason copy", () => {
       german.add(text);
     }
     expect(german).toHaveLength(MANUAL_REFRESH_REASON_CODES.length);
+  });
+});
+
+it.each(["en", "de"] as const)(
+  "uses plain language for the empty list and details in %s",
+  (locale) => {
+    const hint = translateLocalKnowledge(locale, "localKnowledge.overview.emptyBody");
+    const help = translateLocalKnowledge(locale, "localKnowledge.detail.help.advanced");
+    expect(hint).toContain("Knowledge Pod");
+    expect(hint + help).not.toMatch(/governed|gesteuerte|embeddings|retrieval/iu);
+  },
+);
+
+// FU-1218-12.6: a count of one reads "1 page", never "1 pages". Every sentence that puts a count in
+// front of a plural noun has a singular sibling in both languages. The broad-folder question is
+// asked only for many files.
+describe("counted sentences have a singular form", () => {
+  const counted =
+    /\{(?:count|documentCount|total|chunks)\} (?:Knowledge )?(?:documents?|pods?|Pods?|passages?|sources?|chunks?|pages?)\b/u;
+  // Never one: the running summary needs two Pods, the limit is a constant, and the manual pod's
+  // line holds three counts in one abbreviated sentence.
+  const neverOne = new Set([
+    "localKnowledge.migration.summary.running",
+    "localKnowledge.set.validation.tooMany",
+    "localKnowledge.guidance.manualCounts",
+    // The documents bar and count are shown from two documents on.
+    "localKnowledge.pod.state.processingCount",
+  ]);
+  const keys = Object.entries(EN_LOCAL_KNOWLEDGE_MESSAGES)
+    .filter(([key, text]) => counted.test(text) && !/\.(?:one|other|many)$/u.test(key))
+    .map(([key]) => key)
+    .filter((key) => !neverOne.has(key));
+
+  it.each(keys)("%s", (key) => {
+    expect(EN_LOCAL_KNOWLEDGE_MESSAGES).toHaveProperty([`${key}.one`]);
+    expect(DE_LOCAL_KNOWLEDGE_MESSAGES).toHaveProperty([`${key}.one`]);
   });
 });

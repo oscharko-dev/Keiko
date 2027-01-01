@@ -25,9 +25,10 @@ A related report: the setup companion stays alive as a background process after 
 aborted.
 
 Not a failure: a double-click on the launcher shows one information box titled `Keiko` when the
-start is still running after about two seconds ("Keiko is being set up. The first start can take
-several minutes. Your browser opens when Keiko is ready." plus a sentence that the message may be
-closed; with a German Windows display language: "Keiko wird eingerichtet. Der erste Start kann einige
+start is still running after about two seconds ("Keiko is being set up or is bringing your saved data
+up to date. This can take several minutes. Your browser opens when Keiko is ready." plus a sentence
+that the message may be closed; with a German Windows display language: "Keiko wird eingerichtet oder
+bringt deine gespeicherten Daten auf den neuen Stand. Das kann einige
 Minuten dauern. Dein Browser öffnet sich, sobald Keiko bereit ist."). The launcher itself shows it,
 before Node loads, so it appears even while the virus scanner still reads the installation's first
 files. The setup copies and attests the whole installation, so minutes can pass before the browser
@@ -50,8 +51,10 @@ start that crashed or was killed and left no reason. German Windows shows the Ge
 stays until you close it and never blocks a later start. The Activity Log records every such end as
 `portable.launch.failed` with a closed reason (`port-in-use`, `health-timeout`, `process-exited`,
 `setup-busy`, `pid-publication`, `launch-error`, …) and whether the launcher's note was written; read it
-with `keiko support export` and `keiko support analyze`. A first start gives up when its UI process
-shows no progress for 20 seconds or is still not healthy after 15 minutes; the installation itself has
+with `keiko support export` and `keiko support analyze`. On a cold start, each observed startup
+step restarts the silence window. Sustained progress also gives a following blocking check
+more time. The default total wait is at most 15 minutes. See the [startup limits](./README.md#1-ui-process-does-not-become-healthy-after-keiko-start)
+for the first report, quiet steps and recovery. The installation itself has
 no time limit, so a slow first setup that takes many minutes is not cut off. The launcher shows a box
 only on a visible desktop: started by a scheduled task, a service or an automation step without one,
 it shows nothing and ends with the same exit code at once (the log line stays). A start that finds

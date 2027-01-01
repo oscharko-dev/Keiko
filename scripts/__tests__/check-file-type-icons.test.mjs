@@ -11,6 +11,8 @@ import {
   findingsInSource,
   GENERIC_FILE_ICON_USES,
   glyphForThingFindings,
+  NAMED_WITHOUT_ICON,
+  unmarkedFindings,
 } from "../check-file-type-icons.mjs";
 import {
   assertOneMeaning,
@@ -204,7 +206,13 @@ describe("in a tree with a defect", () => {
       mkdirSync(join(root, "design-system"), { recursive: true });
       cpSync(join(REPO_ROOT, path), join(root, path));
     }
-    for (const path of allowed) write(path, "const FileIcon = Icons.file;\n");
+    for (const path of new Set([...allowed, ...Object.keys(NAMED_WITHOUT_ICON)])) {
+      const icon = allowed.includes(path) ? "const FileIcon = Icons.file;\n" : "";
+      const rows = Object.entries(NAMED_WITHOUT_ICON[path] ?? {})
+        .map(([name, why]) => `<li>{${name}}</li>`.repeat(Array.isArray(why) ? why[1] : 1))
+        .join("");
+      write(path, `${icon}export const Rows = () => <ul>${rows}</ul>;\n`);
+    }
     for (const [path, text] of renderFileTypes(root)) write(path, text);
   });
 
@@ -261,6 +269,107 @@ describe("in a tree with a defect", () => {
     expect(fileTypeIconFindings(root)).toMatchObject([
       { rule: "generic-file-icon", path: allowed[0] },
     ]);
+  });
+});
+
+describe("a file named on a surface carries its icon", () => {
+  const PANE = "packages/keiko-ui/src/app/components/desktop/NewPane.tsx";
+  const inRow = (jsx) => `export const Row = () => <ul><li>${jsx}</li></ul>;`;
+
+  it.each([
+    "{path}",
+    "{file.path}",
+    "{doc.safeDisplayName}",
+    "{doc.displayName}",
+    "{entry.name}",
+    "{files[0].name}",
+    "{selectedFile.name}",
+    "{document.filename}",
+    "{change.relativePath}",
+    "{basename(props.filePath)}",
+    "{sourceTitle(src)}",
+    "{open ? file.path : label}",
+    "{`${title}: ${props.path}`}",
+    "<code>{path}</code>",
+  ])("refuses %s without an icon", (jsx) => {
+    expect(unmarkedFindings(PANE, inRow(jsx))).toMatchObject([{ rule: "unmarked-file-name" }]);
+  });
+
+  it("refuses a name split off a path, whatever it is called", () => {
+    const text =
+      "function Row({ path }) { const { name } = splitPath(path); return <b>{name}</b>; }";
+    expect(unmarkedFindings(PANE, text)).toHaveLength(1);
+  });
+
+  it.each([
+    "<FileTypeIcon name={file.path} />{file.path}",
+    "<FileTypeIcon name={path} /><span><code>{path}</code></span>",
+    "<FileOfFolder path={file.path} />",
+    "{count}",
+    "{pod.displayName}",
+    '{t("scope.pill.file", { name })}',
+    "<input value={path} />",
+  ])("accepts %s", (jsx) => {
+    expect(unmarkedFindings(PANE, inRow(jsx))).toEqual([]);
+  });
+
+  it("accepts a surface's own wrapper around the shared icon", () => {
+    const text = `function RowIcon({ path }) { return <FileTypeIcon name={path} />; }
+      export const Row = ({ path }) => <li><RowIcon path={path} />{path}</li>;`;
+    expect(unmarkedFindings(PANE, text)).toEqual([]);
+  });
+
+  it("does not take a name ending in Icon for the shared icon", () => {
+    const text = `function RowIcon() { return <svg />; }
+      export const Row = ({ path }) => <li><RowIcon />{path}</li>;`;
+    expect(unmarkedFindings(PANE, text)).toHaveLength(1);
+  });
+
+  it.each([
+    "<li><FileTypeIcon name={a.path} />{a.path}</li><li>{b.path}</li>",
+    "<div><FileTypeIcon name={a.path} />{a.path}</div><div><b>{b.path}</b></div>",
+    "<li><FileOfFolder path={a.path} /></li><li>{b.path}</li>",
+    "<li><FileTypeIcon name={a.p} />{a.name}</li><li>{b.path}</li>",
+  ])("does not lend one row's icon to the next: %s", (jsx) => {
+    const text = `export const Rows = () => <ul>${jsx}</ul>;`;
+    expect(unmarkedFindings(PANE, text)).toHaveLength(1);
+  });
+
+  it.each(["{item.changedPath}", "{pathTail(state.path)}", "{fallback || file.path}"])(
+    "refuses %s as well",
+    (jsx) => {
+      expect(unmarkedFindings(PANE, inRow(jsx))).toHaveLength(1);
+    },
+  );
+
+  it.each(["{file.oldPath !== undefined && <b />}", "{repo.rootPath}", '{path === "" ? null : 1}'])(
+    "leaves %s alone",
+    (jsx) => {
+      expect(unmarkedFindings(PANE, inRow(jsx))).toEqual([]);
+    },
+  );
+
+  it("asks for the icon of a dialog headed by a file's name", () => {
+    const dialog = (icon) => `export const D = () => <Viewer title={state.path} icon={${icon}} />;`;
+    expect(unmarkedFindings(PANE, dialog("<DiffIcon />"))).toHaveLength(1);
+    expect(unmarkedFindings(PANE, dialog("<FileTypeIcon name={state.path} />"))).toEqual([]);
+  });
+
+  it("judges a further use of an allowed name", () => {
+    const path = Object.keys(NAMED_WITHOUT_ICON).find((key) => key.endsWith("FilesWidget.tsx"));
+    const rows = "<li>{entry.name}</li><li>{entry.name}</li>";
+    expect(unmarkedFindings(path, `export const R = () => <ul>${rows}</ul>;`)).toHaveLength(1);
+  });
+
+  it("asks for an allowance to go once its name is gone", () => {
+    const [path] = Object.keys(NAMED_WITHOUT_ICON);
+    expect(unmarkedFindings(path, "export {};")).toMatchObject([
+      { fix: expect.stringContaining("NAMED_WITHOUT_ICON") },
+    ]);
+  });
+
+  it.each(['Icons["file"]', "const { file: Plain } = Icons;"])("refuses %s", (text) => {
+    expect(rulesOf(CHAT, text)).toEqual(["generic-file-icon"]);
   });
 });
 

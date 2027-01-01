@@ -372,10 +372,12 @@ export interface RetainedSessionStore {
   /**
    * Reads the task's retained database read-only, when its entry is whole and its digest matches;
    * `undefined` when the task has no entry or its entry is not one Keiko wrote.
+   * With `requireVerified`, an entry that exists but cannot be verified throws instead.
    */
   readEntry<Value>(
     taskId: string,
     read: (database: DatabaseSync, manifest: RetainedSessionManifest) => Value,
+    requireVerified?: true,
   ): Value | undefined;
   /**
    * Applies `edit` to a staged copy of the task's verified database and publishes it under the same
@@ -416,7 +418,7 @@ export function createRetainedSessionStore(
     remove: (taskId, options): void => {
       store.remove(taskId, options);
     },
-    readEntry: (taskId, read) => store.readEntry(taskId, read),
+    readEntry: (taskId, read, requireVerified) => store.readEntry(taskId, read, requireVerified),
     editEntry: (taskId, edit) => store.editEntry(taskId, edit),
     prune: (isLiveTask) => store.prune(isLiveTask),
     listTaskIds: () => store.listTaskIds(),
@@ -556,12 +558,20 @@ class Store {
   public readEntry<Value>(
     taskId: string,
     read: (database: DatabaseSync, manifest: RetainedSessionManifest) => Value,
+    requireVerified?: true,
   ): Value | undefined {
     const entry = join(this.root, retainedSessionKey(taskId));
-    if (!existsSync(entry)) return undefined;
+    const present =
+      requireVerified === true
+        ? lstatSync(entry, { throwIfNoEntry: false }) !== undefined
+        : existsSync(entry);
+    if (!present) return undefined;
     const manifest = this.readManifest(entry);
     const path = join(entry, DATABASE_FILE);
-    if (manifest?.taskId !== taskId || !this.verifiedDatabase(path, manifest)) return undefined;
+    if (manifest?.taskId !== taskId || !this.verifiedDatabase(path, manifest)) {
+      if (requireVerified === true) throw new Error("Retained session could not be verified.");
+      return undefined;
+    }
     const database = new DatabaseSync(path, { readOnly: true });
     try {
       return read(database, manifest);
@@ -1778,6 +1788,8 @@ const UNKNOWN_STATE_CHECKS: Readonly<Record<string, RetentionAuditCheck>> = {
   job: "job-rows",
   blob: "blob-rows",
   blob_ref: "blob-rows",
+  blob_ref_v2: "blob-rows",
+  session_asset: "blob-rows",
   space: "space-rows",
 };
 
@@ -1791,6 +1803,7 @@ interface SessionRow {
   readonly revert?: unknown;
   readonly time_archived?: unknown;
   readonly time_suspended?: unknown;
+  readonly doorbell?: unknown;
 }
 
 /** The audit could not read what it must: the schema is not the one it knows. */
@@ -1844,7 +1857,7 @@ function auditOpenDatabase(database: DatabaseSync, expected: AuditExpectation): 
   }
   const sessions = database
     .prepare(
-      "SELECT id, directory, version, parent_id, workspace_id, permission, revert, time_archived, time_suspended FROM session_v2",
+      "SELECT id, directory, version, parent_id, workspace_id, permission, revert, time_archived, time_suspended, doorbell FROM session_v2",
     )
     .all() as SessionRow[];
   const sessionProblem = sessionTreeRefusal(sessions, expected);
@@ -2013,9 +2026,14 @@ function sessionRefusal(
   ) {
     return "session-mismatch";
   }
-  if (session.time_suspended !== null) return "pending-input";
+  if (owesWork(session)) return "pending-input";
   if (session.revert !== null) return "revert-staged";
   return emptyRuleset(session.permission) ? undefined : "grant-present";
+}
+
+// OpenCode 2.6.x records an idle doorbell as integer zero. Treat every other value as pending.
+function owesWork(session: SessionRow): boolean {
+  return session.time_suspended !== null || session.doorbell !== 0;
 }
 
 function emptyRuleset(value: unknown): boolean {

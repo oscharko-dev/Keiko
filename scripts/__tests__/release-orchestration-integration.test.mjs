@@ -54,7 +54,7 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
       "portable-build == 'dev-rehearsal'",
     );
     expect(portable.jobs.stage.if).toContain("startsWith(github.ref, 'refs/tags/v')");
-    expect(portable.jobs.stage.if).toContain("outputs.ready == 'true'");
+    expect(portable.jobs.assemble.if).toContain("outputs.ready == 'true'");
   });
 
   it("assigns an ordinary post-release dev SHA to exactly one rehearsal build", () => {
@@ -94,7 +94,7 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
       head_branch: TAG,
       head_sha: SHA,
       id: 42,
-      path: ".github/workflows/portable-assets.yml",
+      path: ".github/workflows/npm-qualification.yml",
       run_attempt: 1,
       status: "completed",
     };
@@ -122,33 +122,44 @@ describe("release orchestration integration (#3548, ADR-0177 D9)", () => {
     );
 
     expect(candidate.jobs.plan.steps.at(-1).run).toBe("node scripts/release-candidate.mjs --plan");
-    // The planner decides; after it only the step that fails a re-run it no longer gives a build.
-    const [planStep, rerunGuard] = portable.jobs["rehearsal-readiness"].steps.slice(-2);
+    // The planner still decides which runs may assemble a complete rehearsal.
+    const planStep = portable.jobs["rehearsal-readiness"].steps.at(-1);
     expect(planStep.run).toBe("node scripts/release-candidate.mjs --plan");
-    expect(rerunGuard.if).toBe(
-      "${{ github.run_attempt != '1' && steps.plan.outputs.portable-build != 'dev-rehearsal' }}",
+    expect(portable.jobs.assemble.if).toContain(
+      "needs.rehearsal-readiness.outputs.ready == 'true'",
     );
+    expect(portable.jobs.stage.if).not.toContain("outputs.ready");
     expect(release.jobs.request.steps.at(-1).run).toBe(
       "node scripts/release-candidate.mjs --request",
     );
     expect(upload).toHaveLength(1);
     expect(portable.jobs["publish-handoff"]).toBeUndefined();
     expect(advance.on.workflow_run.workflows).toEqual(
-      expect.arrayContaining(["Release", "Portable assets"]),
+      expect.arrayContaining(["Release", "npm qualification"]),
     );
+    expect(advance.on.workflow_run.workflows).not.toContain("Portable assets");
+    const phases = release.jobs.publish.steps;
+    const npm = phases.findIndex((step) => step.run?.endsWith("--npm-first"));
+    const downloads = phases.findIndex((step) => step.id === "portable_assets");
+    const finish = phases.findIndex((step) => step.run?.endsWith("--complete-portable"));
+    expect(npm).toBeGreaterThan(0);
+    expect(downloads).toBeGreaterThan(npm);
+    expect(finish).toBeGreaterThan(downloads);
     expect(advance.jobs.advance.steps.at(-1).run).toBe("node scripts/release-advance.mjs");
     expect(start.action).toBe("dispatch");
     expect(authorized).toMatchObject({ runAttempt: 1, runId: 42 });
     expect(release.on).toStrictEqual({ workflow_dispatch: null });
     expect(release.jobs.publish.needs).toStrictEqual([
       "authorize",
+      "mac-admission",
       "qualify-customer-shape",
       "native-boundary",
     ]);
-    // #4931: the stable tag build that authorize names stages and qualifies the npm root.
-    expect(portable.jobs["qualify-npm-runtime"].needs).toStrictEqual([
-      "release-inputs",
-      "stage-npm-root",
-    ]);
+    // The stable Linux and Windows qualification is independent of the portable release.
+    expect(
+      parse(readFileSync(resolve(workflows, "npm-qualification.yml"), "utf8")).jobs[
+        "qualify-npm-runtime"
+      ].needs,
+    ).toStrictEqual(["release-inputs", "stage-npm-root"]);
   });
 });

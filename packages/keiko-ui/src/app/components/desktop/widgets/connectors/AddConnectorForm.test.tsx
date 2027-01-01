@@ -127,6 +127,15 @@ describe("AddConnectorForm — validation", () => {
     await user.type(screen.getByLabelText("Access token"), TOKEN);
     await user.click(screen.getByRole("button", { name: "Save connector" }));
     expect(screen.getByText(/HTTPS address with no embedded credentials/i)).toBeInTheDocument();
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "warn");
+    expect(screen.getByLabelText("Address")).toHaveAccessibleDescription(
+      /HTTPS address with no embedded credentials/iu,
+    );
+    const address = screen.getByLabelText("Address");
+    await user.clear(address);
+    await user.type(address, "https://jira.example.com");
+    expect(address).toHaveAttribute("aria-invalid", "false");
+    expect(screen.queryByRole("alert")).toBeNull();
     expect(vi.mocked(client.createConnector)).not.toHaveBeenCalled();
   });
 
@@ -161,7 +170,7 @@ describe("AddConnectorForm — inline verify after save", () => {
     await user.click(screen.getByRole("button", { name: "Save connector" }));
     await user.click(await screen.findByRole("button", { name: "Verify connection" }));
     const status = await screen.findByTestId("acx-verify-status");
-    expect(status).toHaveAttribute("data-status", "forbidden");
+    await waitFor(() => expect(status).toHaveAttribute("data-status", "forbidden"));
     expect(vi.mocked(client.verifyConnector)).toHaveBeenCalledWith(METADATA.authRef);
   });
 
@@ -182,7 +191,7 @@ describe("Jira Pod creation that cannot succeed says why (#4905)", () => {
     const close = vi.fn();
     render(<AddConnectorForm client={client} onCreated={vi.fn()} onClose={close} jiraLive />);
     await fillJira(userEvent.setup());
-    await userEvent.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     return close;
   }
 
@@ -209,7 +218,7 @@ describe("Jira Pod creation that cannot succeed says why (#4905)", () => {
     await userEvent.type(screen.getByLabelText("Name", { exact: true }), "Lab Jira");
     await userEvent.type(screen.getByLabelText("Address"), " https://127.0.0.1:18443/jira ");
     await userEvent.type(screen.getByLabelText("Access token"), ` ${TOKEN} `);
-    await userEvent.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(client.createConnector).toHaveBeenCalledOnce());
     expect(vi.mocked(client.createConnector).mock.calls[0]?.[0]).toMatchObject({
       apiToken: TOKEN,
@@ -229,7 +238,7 @@ describe("Jira Pod creation that cannot succeed says why (#4905)", () => {
       }),
     );
     const status = await screen.findByTestId("acx-verify-status");
-    expect(status).toHaveAttribute("data-status", "auth-unverified");
+    await waitFor(() => expect(status).toHaveAttribute("data-status", "auth-unverified"));
     expect(close).not.toHaveBeenCalled();
   });
 });
@@ -347,7 +356,7 @@ describe("Jira Live Pod creation", () => {
     const close = vi.fn();
     render(<AddConnectorForm client={client} onCreated={created} onClose={close} jiraLive />);
     await fillJira(userEvent.setup());
-    await userEvent.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     expect(created).toHaveBeenCalledExactlyOnceWith(failed);
     expect(client.createConnector).toHaveBeenCalledOnce();
@@ -371,7 +380,7 @@ describe("Jira Live Pod creation", () => {
       <AddConnectorForm client={client} onCreated={created} onClose={close} jiraLive />,
     );
     await fillJira(userEvent.setup());
-    await userEvent.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     expect(created).toHaveBeenCalledExactlyOnceWith(CREATED_JIRA);
     expect(client.createConnector).toHaveBeenCalledOnce();
@@ -392,7 +401,7 @@ describe("Jira Live Pod creation", () => {
     const close = vi.fn();
     render(<AddConnectorForm client={client} onCreated={created} onClose={close} jiraLive />);
     await fillJira(userEvent.setup());
-    await userEvent.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    await userEvent.click(screen.getByRole("button", { name: "Connect" }));
     await waitFor(() => expect(close).toHaveBeenCalledOnce());
     expect(created).toHaveBeenCalledExactlyOnceWith(CREATED_JIRA);
     expect(client.createConnector).toHaveBeenCalledOnce();
@@ -419,11 +428,11 @@ it("retains the Jira creation identity when an uncertain response is retried", a
   await user.type(screen.getByLabelText("Name", { exact: true }), "Lab Jira");
   await user.type(screen.getByLabelText("Address"), "https://jira.example.invalid");
   await user.type(screen.getByLabelText("Access token"), TOKEN);
-  await user.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+  await user.click(screen.getByRole("button", { name: "Connect" }));
   await screen.findByRole("alert");
   expect(screen.getByLabelText("Access token")).toHaveValue("");
   await user.type(screen.getByLabelText("Access token"), TOKEN);
-  await user.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+  await user.click(screen.getByRole("button", { name: "Connect" }));
   await waitFor(() => expect(close).toHaveBeenCalledOnce());
   expect(create).toHaveBeenCalledTimes(2);
   expect(create.mock.calls[1]?.[0]).toEqual(create.mock.calls[0]?.[0]);

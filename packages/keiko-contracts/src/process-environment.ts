@@ -4,6 +4,8 @@
 
 import { compareStrings } from "./comparators.js";
 
+export { configuredDirectory } from "./configured-directory.js";
+
 type ProcessEnvironment = Readonly<Record<string, string | undefined>>;
 
 export function environmentVariableNames(

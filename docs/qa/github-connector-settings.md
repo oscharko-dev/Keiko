@@ -21,6 +21,12 @@ Keiko pins the REST API to `2022-11-28`. Enterprise Server uses the same configu
 proxy and address classification as Jira Data Center. Enter a web URL. Keiko derives its API roots
 and refuses redirects so the token stays at the verified destination.
 
+The Coding Workbench and the Git Client use the same connection. On every GitHub server they offer
+issue binding, pull requests, checks and merges for a checkout whose repository is in a GitHub Pod.
+Without a Pod a task still runs, but a push to `github.com`, a `*.ghe.com` tenant or a server that has
+a connection is refused until a Pod holds the repository. Only a push to a server without any
+connection uses the person's own Git sign-in.
+
 ## Token permissions
 
 The user-facing walkthrough, including the full permission table, is [Connecting GitHub](../guides/connecting-github.md).

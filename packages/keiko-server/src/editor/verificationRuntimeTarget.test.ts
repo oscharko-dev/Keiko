@@ -684,18 +684,20 @@ it("logs only measured target digest within actual held workspace admission", as
     activityLog: log,
     correlationId: "corr-runtime-target",
   });
-  expect(log.events.map((event) => event.extra?.state)).toEqual([
+  // Windows also attests its step runner into this log; only the admission lines carry a state.
+  const admission = log.events.filter((event) => event.extra?.state !== undefined);
+  expect(admission.map((event) => event.extra?.state)).toEqual([
     "waiting",
     "acquired",
     "runtime-target",
     "released",
   ]);
-  expect(log.events[2]?.extra?.runtimeTargetOutcome).toBe("measured");
-  expect(log.events[2]?.extra?.runtimeIdentityDigest).toMatch(/^[a-f0-9]{64}$/u);
+  expect(admission[2]?.extra?.runtimeTargetOutcome).toBe("measured");
+  expect(admission[2]?.extra?.runtimeIdentityDigest).toMatch(/^[a-f0-9]{64}$/u);
   expect(persistedTarget(log)).toMatchObject({
     state: "runtime-target",
     runtimeTargetOutcome: "measured",
-    runtimeIdentityDigest: log.events[2]?.extra?.runtimeIdentityDigest,
+    runtimeIdentityDigest: admission[2]?.extra?.runtimeIdentityDigest,
   });
   expect(readPersistedActivityLog(log.stateRoot)).not.toContain(observed.stdout.trim());
 });

@@ -214,7 +214,7 @@ function strictestPolicy(capsules: readonly KnowledgeCapsule[]): CapsuleAnswerGr
 
 function isCapsuleRetrievalScopeValid(store: KnowledgeStore, capsule: KnowledgeCapsule): boolean {
   try {
-    validateSourceRoutingForCapsule(capsule, listCapsuleSources(store, capsule.id));
+    validateSourceRoutingForCapsule(capsule, listCapsuleSources(store, capsule.id), store);
     return true;
   } catch (cause) {
     if (cause instanceof SourceRoutingValidationError) {

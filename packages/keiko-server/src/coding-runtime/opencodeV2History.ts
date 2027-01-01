@@ -1,3 +1,4 @@
+import type { NativeShellEvent } from "./codingToolFacadePorts.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
 import { createHash } from "node:crypto";
 
@@ -55,6 +56,7 @@ import {
 } from "./opencodeNativePolicy.js";
 import {
   boundedToolText,
+  openCodeFullToolDiff,
   openCodeToolDetail,
   toolOutputPreview,
 } from "./codingSafeActivityToolDetail.js";
@@ -63,7 +65,11 @@ import { OPENCODE_PLAN_CARRIER_TOOLS } from "./opencodeProtocol.js";
 import { openCodePlanCarrierSignal } from "./opencodeSafeActivity.js";
 import { ConversationLedger } from "./opencodeV2HistoryConversation.js";
 import { OPTIONAL_COUNT_FIELD } from "../activity-log-field-shapes.js";
-import { keikoContinuationOrigin } from "./opencodeTurnOrigin.js";
+import {
+  isOpenCodePrompt,
+  keikoContinuationOrigin,
+  openCodePromptKind,
+} from "./opencodeTurnOrigin.js";
 import { noteRunQuestion } from "./codingRuntimeSnapshotStore.js";
 
 const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_NAMES);
@@ -73,8 +79,19 @@ const HISTORY_TOOLS: ReadonlySet<string> = new Set(OPENCODE_MODEL_VISIBLE_TOOL_N
 interface HistoryTools {
   readonly profile: OpenCodeToolProfile;
   readonly mappedMcpToolNames: ReadonlySet<string>;
+  readonly mcpToolNames: ReadonlySet<string>;
   readonly windowsShell: boolean;
   readonly memoryRecallRows: "managed" | "configured";
+}
+
+function historyTools(activity: HistoryActivity | undefined): HistoryTools {
+  return {
+    profile: activity?.toolProfile ?? "direct",
+    mappedMcpToolNames: new Set(activity?.mappedMcpToolNames),
+    mcpToolNames: new Set(activity?.mcpToolNames),
+    windowsShell: activity?.windowsShell === true,
+    memoryRecallRows: activity?.memoryRecallRows ?? "managed",
+  };
 }
 
 function historyToolAdmitted(name: string, tools: HistoryTools): boolean {
@@ -115,6 +132,7 @@ const HISTORY_PROJECTION_OPERATION = defineActivityLogOperation({
     // `required: false`: lines written before this field existed lack it.
     reasoningSignalCount: OPTIONAL_COUNT_FIELD,
     nativeRetrySignalCount: OPTIONAL_COUNT_FIELD,
+    automationPromptCount: OPTIONAL_COUNT_FIELD,
     // #3873 review (PR #3876): the runtime event stream's events that did not cost a history read of
     // their own, because a read already queued or a later control hint's read covered them
     // (`coalescedSyncHints`), since the previous line. Each one is a read saved; when a run's timeline
@@ -143,6 +161,9 @@ const HISTORY_PROJECTION_OPERATION = defineActivityLogOperation({
     // running in the background (it outlived its timeout, or the model started it so); the runtime
     // reports how it ended and runs the session again (#4546). A count, absent when none.
     backgroundJobHoldCount: OPTIONAL_COUNT_FIELD,
+    // Native shell handoffs and correlated terminal reports. Never include a shell or call id.
+    shellLaunchCount: OPTIONAL_COUNT_FIELD,
+    shellEndCount: OPTIONAL_COUNT_FIELD,
     // The native edits of this pass the runtime refused because the file is not UTF-8 text; the
     // file was left unchanged and its tool row says so (#4546). A count, absent when none.
     editRefusalCount: OPTIONAL_COUNT_FIELD,
@@ -211,7 +232,11 @@ const NATIVE_QUESTION_OPERATION = defineActivityLogOperation({
 
 interface HistoryActivity {
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** The MCP tools a mapped run may call directly: what its history admits. */
   readonly mappedMcpToolNames?: Iterable<string> | undefined;
+  /** The run's MCP tools in either profile: what names a row an MCP action, never an admission. */
+  readonly mcpToolNames?: Iterable<string> | undefined;
+  /** LEGACY-WINDOWS-TOOLS: whether to project the mapped profile's Windows shell calls. */
   readonly windowsShell?: boolean | undefined;
   /**
    * Whether a `keiko-memory_` tool row is Keiko's own recall (#4698 review): its row then shows the
@@ -238,12 +263,16 @@ interface HistoryActivity {
 }
 
 interface Candidate {
+  readonly shell?: NativeShellEvent | undefined;
   readonly key: string;
   readonly digest: string;
   readonly kind: OpenCodeReconciliationEvent["kind"];
   readonly compaction?: OpenCodeCompactionActivity;
   readonly signal?: CodingSafeActivitySignal | undefined;
+  /** Points to the producer's part already retained by the history, until an event needs its diff. */
+  readonly toolPart?: Readonly<Record<string, unknown>>;
   readonly emptyText?: true;
+  readonly automationPrompt?: true;
   readonly nativeRetryState?: true;
   // An idle message that ended the session's execution but not the run's work (see `BackgroundChildren`).
   readonly heldIdle?: true;
@@ -262,12 +291,16 @@ interface PendingProjection {
   /** What the pass changed in the known candidates; adopted when its checkpoint is committed. */
   readonly knownUpdates: ReadonlyMap<string, KnownCandidate>;
   readonly events: readonly OpenCodeReconciliationEvent[];
+  readonly shells: ReadonlyMap<number, NativeShellEvent>;
   readonly signals: ReadonlyMap<string, CodingSafeActivitySignal>;
   readonly emptyTextCount: number;
+  readonly automationPromptCount: number;
   readonly nativeRetrySignalCount: number;
   readonly heldIdleCount: number;
   readonly silentReleaseCount: number;
   readonly backgroundJobHoldCount: number;
+  readonly shellLaunchCount: number;
+  readonly shellEndCount: number;
   readonly toolErrorCount: number;
   readonly toolArgumentErrorCount: number;
   /** The children launched and not reported by the end of the scanned messages. */
@@ -504,6 +537,7 @@ export interface OpenCodeV2HistoryProjection {
     checkpoint: number | undefined,
     window?: OpenCodeV2HistoryWindow,
   ): readonly OpenCodeReconciliationEvent[];
+  shellLifecycle(event: OpenCodeReconciliationEvent): NativeShellEvent | undefined;
   takeSignal(event: OpenCodeReconciliationEvent): CodingSafeActivitySignal | undefined;
   clearSignals(): void;
   /**
@@ -739,6 +773,7 @@ function toolState(
   // of a failure (owner order 2026-11-25). Credential floor only; never logged or stored.
   const detail = openCodeToolDetail(name, part, state, displayState, {
     managedMemoryRecall: tools.memoryRecallRows === "managed",
+    mcpToolNames: tools.mcpToolNames,
   });
   // #4546: an edit the runtime refused because the file is not UTF-8 names that closed reason in
   // place of the runtime's own error text, which repeats it with the file's path.
@@ -804,6 +839,7 @@ function shellExitEvidence(
   readonly exitStatusCheck?: VerificationKind;
   readonly checkScopeDigest?: string;
   readonly ownWorkdir?: true;
+  readonly workdir?: string;
 } {
   const exitCode = shellExitCode(state);
   if (exitCode === undefined) return {};
@@ -817,16 +853,13 @@ function shellExitEvidence(
   if (exitStatusCheck === undefined) return { exitCode };
   const ownWorkdir = shellOwnWorkdir(state);
   if (ownWorkdir && typeof input.workdir !== "string") return { exitCode };
-  const checkScopeDigest = openCodeNativeCheckDigest(
-    command,
-    ownWorkdir ? String(input.workdir) : ".",
-    windows,
-  );
+  const workdir = ownWorkdir ? String(input.workdir) : ".";
+  const checkScopeDigest = openCodeNativeCheckDigest(command, workdir, windows);
   return {
     exitCode,
     exitStatusCheck,
     checkScopeDigest,
-    ...(ownWorkdir ? { ownWorkdir: true as const } : {}),
+    ...(ownWorkdir ? { ownWorkdir: true as const, workdir } : {}),
   };
 }
 
@@ -843,11 +876,18 @@ function shellOwnWorkdir(state: Readonly<Record<string, unknown>>): boolean {
   return trimmed.length > 0 && trimmed !== ".";
 }
 
-/** A completed shell call's own exit status; a job moved to the background reports none. */
+function numericExit(exit: unknown): number | undefined {
+  return typeof exit === "number" && Number.isSafeInteger(exit) ? exit : undefined;
+}
+
+/** A completed shell call's own exit status. A job moved to the background reports none. */
 function shellExitCode(state: Readonly<Record<string, unknown>>): number | undefined {
   if (state.status !== "completed") return undefined;
-  const exit = record(state.metadata)?.exit;
-  return typeof exit === "number" && Number.isInteger(exit) ? exit : undefined;
+  const metadata = record(state.metadata);
+  if (!metadata) return undefined;
+  if (metadata.status === "running" || metadata.timeout === true || metadata.background === true)
+    return undefined;
+  return numericExit(metadata.exit);
 }
 
 // A completed part is a succeeded tool unless its own metadata says the work failed. A subagent
@@ -1080,7 +1120,9 @@ function assistantPartCandidates(
         part,
         toolOrPlanSignal(part, messageId, signal),
       ),
+      shell: shellHandoff(part, messageId, signal.callId),
       ...toolErrorClass(part),
+      ...(signal.state === "succeeded" ? { toolPart: part } : {}),
     },
   ];
 }
@@ -1125,46 +1167,40 @@ function compactionKeptMessages(message: Readonly<Record<string, unknown>>): boo
   );
 }
 
-function nativeCompactionActivity(
+function nativeCompactionCandidates(
   message: Readonly<Record<string, unknown>>,
   id: string,
-): OpenCodeCompactionActivity {
+): readonly Candidate[] {
   if (!compactionFits(message)) throw new OpenCodeV2HistoryError("reason=compaction-shape-invalid");
   const compactionIdSha256 = createHash("sha256").update(id, "utf8").digest("hex");
+  // A settled snapshot proves the attempt began. The same candidate key and digest deduplicate
+  // a start already observed while the compaction was running.
+  const activities: OpenCodeCompactionActivity[] = [
+    { event: "started", compactionIdSha256, auto: message.reason === "auto", retainedTail: false },
+  ];
   if (message.status === "failed") {
-    return {
+    activities.push({
       event: "failed",
       compactionIdSha256,
       errorKind: "OpenCodeCompactionFailure",
       finishReason: "error",
-    };
-  }
-  if (message.status === "completed") {
-    return {
+    });
+  } else if (message.status === "completed") {
+    activities.push({
       event: "completed",
       compactionIdSha256,
       retainedTail: compactionKeptMessages(message),
-    };
+    });
   }
-  // A running compaction has kept nothing yet: the completed one says what it kept.
-  return {
-    event: "started",
-    compactionIdSha256,
-    auto: message.reason === "auto",
-    retainedTail: false,
-  };
-}
-
-function nativeCompactionCandidate(
-  message: Readonly<Record<string, unknown>>,
-  id: string,
-): Candidate {
-  const compaction = nativeCompactionActivity(message, id);
   // Compaction failure is an observation; only native execution settlement ends the task.
-  return {
+  return activities.map((compaction) => ({
     ...candidate(`${id}:compaction:${compaction.event}`, "observation", compaction),
     compaction,
-  };
+  }));
+}
+
+function missingPrompt(): OpenCodeV2HistoryError {
+  return new OpenCodeV2HistoryError("reason=opencode-v2-parent-message-missing");
 }
 
 function messageCandidates(
@@ -1179,10 +1215,21 @@ function messageCandidates(
   const id = messageId(message);
   const occurredAt = eventTime(message);
   if (message.type === "assistant") {
-    if (parentMessageId === undefined) throw new Error("opencode-v2-parent-message-missing");
+    if (parentMessageId === undefined) throw missingPrompt();
     return assistantCandidates(message, parentMessageId, live, tools);
   }
-  if (message.type === "user" && typeof message.text === "string") {
+  if (openCodePromptKind(message) === "automation") {
+    // The scheduled intent already belongs to Coding History. Supply only the turn anchor:
+    // neither the automation's private prompt nor its metadata belongs on the live timeline.
+    const anchor = candidate(`${id}:message`, "observation", id, {
+      kind: "message",
+      role: "user",
+      messageId: id,
+      occurredAt,
+    });
+    return [{ ...anchor, automationPrompt: true }];
+  }
+  if (message.type === "user") {
     return [
       candidate(`${id}:message`, "observation", id, {
         kind: "message",
@@ -1199,11 +1246,17 @@ function messageCandidates(
       textCandidate(id, 0, userDisplay ?? visibleUserText(message), occurredAt),
     ];
   }
-  if (message.type === "compaction") return [nativeCompactionCandidate(message, id)];
+  if (message.type === "compaction") return nativeCompactionCandidates(message, id);
   if (message.type === "idle") return idleCandidates(id, message.outcome, children);
   const reports = subagentReportCandidates(message, id, children);
   if (reports.length > 0) return reports;
-  return [candidate(`${id}:other`, "observation", message.type)];
+  return [otherCandidate(message, id)];
+}
+
+function otherCandidate(message: Readonly<Record<string, unknown>>, id: string): Candidate {
+  const shell = endedShell(message);
+  const data = shell === undefined ? message.type : [message.type, shell];
+  return { ...candidate(`${id}:other`, "observation", data), shell };
 }
 
 // The images, PDFs and text files a user message carried, by the name and kind its chip shows; a
@@ -1384,7 +1437,7 @@ interface BackgroundChildren {
    * and no exit status, and the runtime appends a synthetic message naming the shell id when the
    * command ends (completed, failed or cancelled) and runs the session again. As `opencode run` does
    * (upstream parity scenario `packages/cli-rs/parity/scenarios/C.10/background.cli.ts`), the run
-   * waits only for commands its current prompt started: a user message clears the set, so a dev
+   * waits only for commands its current prompt started: a new prompt clears the set, so a dev
    * server of an earlier prompt never holds a later one. The session tree already holds the run while
    * the runtime lists a running job; this closes the gap between the job's end and the wake turn
    * without a clock. A subagent's own background command is reported to the child, not here.
@@ -1447,6 +1500,25 @@ function backgroundShellReport(message: Readonly<Record<string, unknown>>): stri
   return backgroundShellId(metadata.shellID);
 }
 
+function shellHandoff(
+  part: unknown,
+  messageId: string,
+  callId: string,
+): NativeShellEvent | undefined {
+  const shellId = backgroundShellLaunch(part);
+  return shellId === undefined ? undefined : { state: "running", shellId, messageId, callId };
+}
+
+function endedShell(message: Readonly<Record<string, unknown>>): NativeShellEvent | undefined {
+  const shellId = backgroundShellReport(message);
+  if (shellId === undefined) return undefined;
+  const metadata = record(message.metadata);
+  const state = metadata?.state;
+  if (state !== "completed" && state !== "failed" && state !== "cancelled") return undefined;
+  if (!Number.isSafeInteger(metadata?.exit)) return undefined;
+  return { state: "ended", shellId };
+}
+
 function backgroundReport(message: Readonly<Record<string, unknown>>): string | undefined {
   const metadata = record(message.metadata);
   if (message.type !== "synthetic" || metadata?.source !== "subagent") return undefined;
@@ -1457,7 +1529,7 @@ function observeBackgroundChildren(
   message: Readonly<Record<string, unknown>>,
   children: BackgroundChildren,
 ): void {
-  if (message.type === "user") children.jobs.clear();
+  if (isOpenCodePrompt(message)) children.jobs.clear();
   const reported = backgroundReport(message);
   if (reported !== undefined && effectiveReportState(message) !== "running")
     children.reported.add(reported);
@@ -1591,7 +1663,7 @@ function settleReuse(reuse: MessageReuse): OpenCodeV2ProjectionReuse {
 }
 
 /**
- * What a scan carries from one message to the next: the user message the next assistant message
+ * What a scan carries from one message to the next: the prompt the next assistant message
  * answers and the background children launched and reported so far. A tail read resumes from it.
  */
 interface ScanState {
@@ -1665,7 +1737,9 @@ function scanMessage(
   context: ScanContext,
 ): void {
   const { live, known, tools, reuse } = context;
-  if (message.type === "user") cursor.parentMessageId = messageId(message);
+  const prompt = openCodePromptKind(message);
+  if (prompt === "invalid") throw missingPrompt();
+  if (prompt !== undefined) cursor.parentMessageId = messageId(message);
   observeBackgroundChildren(message, cursor.children);
   const { parentMessageId, children } = cursor;
   cursor.candidates.push(
@@ -1750,6 +1824,7 @@ function makePending(
   // length on every sync, and the set is adopted into the owned map when the checkpoint commits.
   const knownUpdates = new Map<string, KnownCandidate>();
   const events: OpenCodeReconciliationEvent[] = [];
+  const shells = new Map<number, NativeShellEvent>();
   const signals = new Map<string, CodingSafeActivitySignal>();
   const counts = { ...NO_PASS_COUNTS };
   for (const item of candidates) {
@@ -1772,6 +1847,7 @@ function makePending(
       digest: item.digest,
       ...(text === undefined ? {} : { textLength: text.length }),
     });
+    if (item.shell !== undefined) shells.set(sequence, item.shell);
     countPassCandidate(counts, item);
     const signal = incrementalSignal(item, previous);
     if (signal !== undefined) signals.set(`${sessionId}\u0000${String(sequence)}`, signal);
@@ -1780,6 +1856,7 @@ function makePending(
   return {
     knownUpdates,
     events,
+    shells,
     signals,
     ...counts,
     capped: events.length === PASS_EVENT_CAP,
@@ -1789,20 +1866,26 @@ function makePending(
 type PassCounts = Pick<
   PendingProjection,
   | "emptyTextCount"
+  | "automationPromptCount"
   | "nativeRetrySignalCount"
   | "heldIdleCount"
   | "silentReleaseCount"
   | "backgroundJobHoldCount"
+  | "shellLaunchCount"
+  | "shellEndCount"
   | "toolErrorCount"
   | "toolArgumentErrorCount"
 >;
 
 const NO_PASS_COUNTS: PassCounts = {
   emptyTextCount: 0,
+  automationPromptCount: 0,
   nativeRetrySignalCount: 0,
   heldIdleCount: 0,
   silentReleaseCount: 0,
   backgroundJobHoldCount: 0,
+  shellLaunchCount: 0,
+  shellEndCount: 0,
   toolErrorCount: 0,
   toolArgumentErrorCount: 0,
 };
@@ -1811,20 +1894,26 @@ function countPassCandidate(
   counts: { -readonly [K in keyof PassCounts]: number },
   item: Candidate,
 ): void {
+  counts.automationPromptCount += Number(item.automationPrompt === true);
   counts.emptyTextCount += Number(item.emptyText === true);
   counts.nativeRetrySignalCount += Number(item.nativeRetryState === true);
   counts.heldIdleCount += Number(item.heldIdle === true);
   counts.silentReleaseCount += Number(item.silentRelease === true);
   counts.backgroundJobHoldCount += Number(item.backgroundJobHold === true);
+  counts.shellLaunchCount += Number(item.shell?.state === "running");
+  counts.shellEndCount += Number(item.shell?.state === "ended");
   counts.toolErrorCount += Number(item.toolError !== undefined);
   counts.toolArgumentErrorCount += Number(item.toolError === "invalid-arguments");
 }
 
 /** The pass counts a line carries only when they are not zero. */
 const NON_ZERO_PASS_COUNTS = [
+  "automationPromptCount",
   "heldIdleCount",
   "silentReleaseCount",
   "backgroundJobHoldCount",
+  "shellLaunchCount",
+  "shellEndCount",
   "toolErrorCount",
   "toolArgumentErrorCount",
 ] as const satisfies readonly (keyof PassCounts)[];
@@ -1871,11 +1960,26 @@ function incrementalSignal(
 ): CodingSafeActivitySignal | undefined {
   const text = candidateText(item);
   const offset = previous?.textLength;
-  if (text === undefined || offset === undefined) return item.signal;
+  if (text === undefined || offset === undefined) return historyToolDiffSignal(item);
   if (offset > text.length || digest([item.key, text.slice(0, offset)]) !== previous?.digest)
     throw new OpenCodeV2HistoryError(OPENCODE_V2_TEXT_PREFIX_INVALID);
   const growing = growingTextSignal(item);
   return growing === undefined ? item.signal : { ...growing, text: text.slice(offset) };
+}
+
+function historyToolDiffSignal(item: Candidate): CodingSafeActivitySignal | undefined {
+  const { signal, toolPart } = item;
+  if (
+    signal?.kind !== "tool" ||
+    signal.tool === undefined ||
+    signal.presentation === undefined ||
+    toolPart === undefined
+  )
+    return signal;
+  const state = record(toolPart.state);
+  if (state === undefined) return signal;
+  const fullDiff = openCodeFullToolDiff(signal.tool, state, signal.presentation);
+  return fullDiff === undefined ? signal : { ...signal, fullDiff };
 }
 
 function recordNativeQuestions(
@@ -2035,12 +2139,7 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
     private readonly activity: HistoryActivity | undefined,
     options: OpenCodeV2HistoryProjectionOptions | undefined,
   ) {
-    this.tools = {
-      profile: activity?.toolProfile ?? "direct",
-      mappedMcpToolNames: new Set(activity?.mappedMcpToolNames),
-      windowsShell: activity?.windowsShell === true,
-      memoryRecallRows: activity?.memoryRecallRows ?? "managed",
-    };
+    this.tools = historyTools(activity);
     openCodeVisibleToolNames(this.tools.profile);
     this.ledger = new ConversationLedger(activity?.captureMessages);
     this.reuse = options?.reuseMessages === false ? undefined : newMessageReuse();
@@ -2221,6 +2320,10 @@ class HistoryProjection implements OpenCodeV2HistoryProjection {
       windowIds: new Set(messages.slice(anchorIndex).map((message) => messageId(message))),
       truncated,
     };
+  }
+
+  shellLifecycle(event: OpenCodeReconciliationEvent): NativeShellEvent | undefined {
+    return this.pending?.shells.get(event.sequence);
   }
 
   takeSignal(event: OpenCodeReconciliationEvent): CodingSafeActivitySignal | undefined {

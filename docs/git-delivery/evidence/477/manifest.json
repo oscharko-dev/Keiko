@@ -5,7 +5,7 @@
   "appPath": "packaged-cli-ui",
   "route": "/",
   "evidencePath": "docs/git-delivery/evidence/477",
-  "generatedAt": "2026-09-09T00:48:51.596Z",
+  "generatedAt": "2026-12-27T03:46:51.556Z",
   "governedRoutes": [
     "/api/git-delivery/pr/preview",
     "/api/git-delivery/pr/approve",
@@ -27,13 +27,13 @@
     "createdPrNumberSurfaced": true
   },
   "requestLedger": {
-    "previewRequests": 2,
-    "executeRequests": 2
+    "previewRequests": 4,
+    "executeRequests": 1
   },
   "notes": [
     "Real packaged CLI UI; governedPullRequest window rendered through the real WindowsRegistry.",
     "PR routes intercepted with governed JSON for determinism; routing enforcement is proven by the integration/route/contract suites.",
-    "The UI exposes no open-anyway escape: the Open button always routes through /pr/execute and renders its governed response verbatim."
+    "The UI exposes no open-anyway escape: Create always asks the server first, and a refusal ends there in words."
   ],
   "artifacts": ["manifest.json", "governed-pr-block.png"]
 }

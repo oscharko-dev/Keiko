@@ -229,14 +229,20 @@ in their original scopes until a person deletes them.
   the memories weighed together (`poolWordsOf`; no stopword list of any language, see
   [the standing profile](memoria-viva-standing-profile.md) for what that gives up). Without a query
   signal nothing is recalled.
-- **Coding recall.** A Coding run's recall has no semantic score yet (#4859), so it also reads how
+- **Word evidence.** Both Chat and Coding recall read how
   the person writes: a question word stated by at least 3 and more than one in ten of the person's
   own Chat messages names no topic. The counts come from the local Chat word index
   (`messageWordCounts`), which also holds the text of the documents attached to those messages;
   they are read once per recall and only while Memory is on, and only counts leave the database.
-  A word is counted as the person wrote it (case folded, accents kept). With fewer than 50 of the
-  person's messages (`MIN_BACKGROUND_DOCUMENTS`), or when the counts cannot be read, a shared word
-  alone is no evidence and recall finds nothing on words. The recall's Activity Log line names which
+  A word is counted as the person wrote it (case folded, accents kept).
+  Below 20 user messages, Chat uses the vault's topic filter and a single informative match,
+  as in 1.15.0. From 20 through 49, a new fact needs two independent matches in one statement.
+  The local index must confirm one of them in at least two messages and at most one in ten.
+  A line already selected for the standing profile can move to recall on one match when it
+  has no history. At 50 messages the usual frequency filter admits a single informative match.
+  Chat requires two independent matches at every history size before including earlier values.
+  Coding requires semantic evidence below 50 messages.
+  Missing or invalid counts supply no lexical evidence for Chat. Coding recall's Activity Log line names which
   case applied (`wordEvidence`: `read`, `too-small` or `unavailable`).
 - **Ranking.** The signals (semantic similarity, relevance, pin, correction, recency, confidence,
   importance, reinforcement, graph) are fused by reciprocal rank fusion, then the admitted
@@ -331,7 +337,10 @@ is hidden, an unset variable switches memory off on every path, even for a perso
 before, and stored memory stays untouched. Set to `on`, which is how labs and fixtures offer memory,
 the person's **Allow memory** switch and the Chat's own setting still apply. **Allow memory** is off until it is switched on, and since 1.5.18 the
 interface offers no way to switch it on: while memory is off, the rail button, the Chat controls and
-the MemoriaViva command are not shown. Someone whose memory is on keeps them and can switch it off.
+the MemoriaViva command are not shown. Since 1.5.19 they are not shown where memory is on either
+(owner decision 2026-12-18, #4846), so the interface has no window or control that lists, edits or
+deletes stored memory until MemoriaViva is offered again; a clear "Vergiss das" / "forget" in Chat
+still removes it.
 `PUT /api/memory/enablement` with an authorized app session still sets either state. So a new or
 updated installation without a stored decision runs Chat, Coding Workbench and every other surface
 without memory (owner decision 2026-12-17). Learning that still waits when such an installation

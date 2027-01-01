@@ -1,10 +1,13 @@
 import { autonomyOptions } from "../../autonomyOptions";
 import { ModelSpeedGauge } from "../../model-speed/ModelSpeedGauge";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
+import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
 import {
   useCallback,
+  useContext,
   useEffect,
   useId,
+  useImperativeHandle,
   useRef,
   useState,
   type KeyboardEvent,
@@ -38,13 +41,33 @@ import {
   useCodingWorkbenchAttachments,
   type WorkbenchAttachments,
 } from "./useCodingWorkbenchAttachments";
-import { CodingWorkbenchAgentToggle } from "./CodingWorkbenchAgentToggle";
+import { offeredAgents, shownAgent, type OfferedAgent } from "./codingWorkbenchOfferedAgents";
+import {
+  ComposerBar,
+  chipWidth,
+  STACKED_CHIP_WIDTH,
+  useModelPlace,
+  useComposerControl,
+} from "../../composer/ComposerBar";
+import { COMPOSER_ICON_WIDTH } from "../../composer/composerBarPlan";
 import { FileReferenceChips, FileReferencePopover } from "./CodingWorkbenchFileReferences";
+import {
+  COMPOSER_ACTIONS_CLASS,
+  COMPOSER_ICON_CLASS,
+  COMPOSER_MODEL_GROUP_CLASS,
+  COMPOSER_SELECT_CLASS,
+} from "../../composer/composerClasses";
 import composerParts from "../../composer/composerParts.module.css";
 import { SkillMentionPopover, SlashCommandPopover } from "./CodingWorkbenchComposerMenu";
 import { useComposerMentions, type ComposerMentions } from "./useComposerMentions";
 import { useCodingWorkbenchCommands } from "@/lib/useCodingWorkbenchCommands";
 import type { PromptDeliveryNotice } from "./usePromptDeliveryNotice";
+import {
+  useDeferredWorkbenchStart,
+  type StartAdmission,
+  type StartArrivals,
+} from "./useDeferredWorkbenchStart";
+import { ignoresHeldEnter } from "./codingWorkbenchEnterHold";
 import { activeRunState } from "./codingWorkbenchLabels";
 import type { SlashSubmission } from "./codingWorkbenchSlashCommands";
 import {
@@ -67,13 +90,12 @@ import {
   COMPOSER_BOX_CLASS,
   COMPOSER_CANCEL_CLASS,
   COMPOSER_SEND_CLASS,
-  COMPOSER_WRAP_CLASS,
   ComposerNotice,
   ComposerShell,
   composerEnterSubmits,
   useComposerAutoGrow,
 } from "../../composer/ComposerShell";
-import KeikoSelect from "../../KeikoSelect";
+import KeikoSelect, { type KeikoSelectSection } from "../../KeikoSelect";
 import { VoiceDictationButton, VoiceDictationComposerStatus } from "../../VoiceDictation";
 import { VoiceDictationWaveform } from "../../VoiceDictationWaveform";
 import { KeikoAvatarScene } from "../../KeikoAvatarScene";
@@ -89,12 +111,16 @@ import { dictationCaptureSupported } from "../../hooks/dictation-recorder";
 import { requestGatewayModelCatalogRefresh } from "../shared/gatewaySetupBus";
 import styles from "./CodingWorkbenchWindow.module.css";
 import type { CodingWorkbenchConnectors } from "./useCodingWorkbenchConnectors";
+import type { DraftJoinHold } from "./useSentDraftHold";
 import { ConnectorsMenu } from "../../ConnectorsMenu";
 import { useConnectorWindows } from "../../connector-windows-context";
-import { useWorkbenchModelSetupStep } from "./workbenchSetupStep";
+import { WorkbenchPickers, useWorkbenchModelSetupStep } from "./workbenchSetupStep";
+import { useComposerMenuPress } from "./useComposerMenuPress";
+import { ComposerDraftNote, type ComposerDraftLine } from "./CodingWorkbenchDraftLine";
 
+const MODE_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModeChipSelect ?? ""}`;
 // The model picker trigger: the global look plus the chip's own unbounded width.
-const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+const MODEL_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const AUTHORITY_MARKS = {
@@ -106,7 +132,7 @@ const PauseIcon = Icons.pause;
 const FwdIcon = Icons.fwd;
 const ArrowUpIcon = Icons.arrowUp;
 const CubeIcon = Icons.cube;
-const BrainIcon = Icons.brain;
+const FolderIcon = Icons.folder;
 const LayersIcon = Icons.layers;
 
 // Only the workbench uses this glyph; retain it behind the workbench's lazy boundary.
@@ -199,6 +225,10 @@ export interface ComposerHandle {
   readonly retryReferences: () => readonly CodingWorkbenchPromptReference[] | undefined;
   /** Moves the focus into the draft, the caret after its last character. */
   readonly focus: () => void;
+  /** Keeps unfinished question text in the same run's draft. */
+  readonly keepAnswer: (runId: string | undefined, text: string) => boolean;
+  /** Whether an element belongs to the composer's form: the message field or one of its controls. */
+  readonly contains: (element: Node) => boolean;
 }
 
 interface TaskStartSectionProps {
@@ -233,6 +263,11 @@ interface TaskStartSectionProps {
   /** A start is on its way and has no run yet, so it can still be given up. */
   readonly startCancellable: boolean;
   readonly startBlockedReason: string | null;
+  readonly startSelection?: string | undefined;
+  /** What Keiko supplies while it reads; a value that only arrives is no change. */
+  readonly startArrivals?: StartArrivals | undefined;
+  readonly startSelectionPending?: boolean | undefined;
+  readonly draftJoinHold?: DraftJoinHold;
   /** The person sent a task and Start was withheld; the window reports the condition (#4630). */
   readonly onStartBlocked?: (() => void) | undefined;
   readonly autonomyMode: CodingWorkbenchMode | null;
@@ -281,6 +316,8 @@ interface TaskStartSectionProps {
    * every one still being prepared, as the draft's text is reset.
    */
   readonly draftOwner?: number | undefined;
+  /** Says the text is a draft and offers "Clear" and "Undo"; absent where nothing is kept. */
+  readonly draftLine?: ComposerDraftLine | undefined;
   /** The answer to the last prompt-consuming request; an accepted one takes its files along. */
   readonly draftSettlement?: DraftSettlement | undefined;
   /** Filled by the composer: what the Issue Retry and the Recovery Retry send with the draft. */
@@ -297,6 +334,9 @@ interface TaskComposerController {
   readonly submitBlocked: boolean;
   readonly submitFeedback: string | null;
   readonly submitFeedbackId: string;
+  readonly deferredStart: boolean;
+  readonly cancelDeferredStart: () => void;
+  readonly composeOverDeferredStart: () => void;
   /** `mode` is set by Send now and Queue; a plain submit lets the run state decide. */
   readonly submit: (mode?: CodingWorkbenchPromptDelivery) => void;
   /** The `@` file picker; inert unless the runtime offers references and there is a root. */
@@ -486,6 +526,9 @@ interface ComposerSubmit {
   readonly submit: (mode?: CodingWorkbenchPromptDelivery) => void;
   readonly submitBlocked: boolean;
   readonly submitFeedback: string | null;
+  readonly deferredStart: boolean;
+  readonly cancelDeferredStart: () => void;
+  readonly composeOverDeferredStart: () => void;
 }
 
 // The files go with the prompt they were sent with: the answer to that request decides, never the
@@ -605,6 +648,68 @@ function submitComposerDraft(
   submitTask(input, displayedDraft, mode, attachments, draftCommand.submission);
 }
 
+function deferredStartKey(input: TaskStartSectionProps, files: WorkbenchAttachments): string {
+  const ids = [...files.attachments, ...files.reading]
+    .map((item) => item.id)
+    .sort((left, right) => left.localeCompare(right));
+  return JSON.stringify([input.startSelection, ids]);
+}
+
+function acceptsStartIntent(input: TaskStartSectionProps): boolean {
+  return (
+    input.startSelection !== undefined &&
+    !input.startBusy &&
+    !draftLocked(input) &&
+    input.taskIntent.trim() !== "" &&
+    input.runState !== "paused" &&
+    !activeRunState(input.runState)
+  );
+}
+
+function startAdmissionOf(
+  input: TaskStartSectionProps,
+  blockedReason: string | null,
+  preparing: boolean,
+): StartAdmission {
+  if (!acceptsStartIntent(input)) return "blocked";
+  if (input.startSelectionPending === true || (preparing && input.canStart)) return "waiting";
+  return blockedReason === null && !preparing ? "ready" : "blocked";
+}
+
+function useStartSubmission(
+  context: ComposerDraftContext,
+  blockedReason: string | null,
+  preparing: boolean,
+): {
+  readonly start: ReturnType<typeof useDeferredWorkbenchStart>;
+  readonly waiting: boolean;
+  readonly submit: ComposerSubmit["submit"];
+} {
+  const { input, lists, setBlockedSubmitAttempted, textareaRef } = context;
+  const admission = startAdmissionOf(input, blockedReason, preparing);
+  const choice = { selection: deferredStartKey(input, lists.attachments), text: input.taskIntent };
+  const matchesDraft = (): boolean => textareaRef.current?.value === input.taskIntent;
+  const start = useDeferredWorkbenchStart(
+    choice,
+    input.startArrivals ?? [],
+    admission,
+    matchesDraft,
+    () => submitComposerDraft(context),
+    () => setBlockedSubmitAttempted(true),
+  );
+  const waiting = admission === "waiting";
+  const submit = (mode?: CodingWorkbenchPromptDelivery): void => {
+    if (start.pending) return;
+    if (mode === undefined && waiting && matchesDraft()) {
+      start.defer(choice, input.draftJoinHold);
+      return;
+    }
+    start.resetNotice();
+    submitComposerDraft(context, mode);
+  };
+  return { start, waiting, submit };
+}
+
 function useComposerSubmit(
   input: TaskStartSectionProps,
   t: CodingWorkbenchTranslate,
@@ -613,17 +718,15 @@ function useComposerSubmit(
 ): ComposerSubmit {
   const [blockedSubmitAttempted, setBlockedSubmitAttempted] = useState(false);
   useFilesFollowSettlement(lists.attachments.settled, input.draftSettlement);
-  const blockedReason = submitBlockedReason(
-    input,
-    t,
-    undefined,
-    lists.menu.inspect(input.taskIntent),
-  );
+  const command = lists.menu.inspect(input.taskIntent);
+  const blockedReason = submitBlockedReason(input, t, undefined, command);
   const feedbackReason = submitFeedbackReason(input, t, blockedReason, lists.attachments.preparing);
   const context = { input, t, textareaRef, lists, setBlockedSubmitAttempted };
-  const submit = (mode?: CodingWorkbenchPromptDelivery): void => {
-    submitComposerDraft(context, mode);
-  };
+  const { start, waiting, submit } = useStartSubmission(
+    context,
+    blockedReason,
+    command.pending || lists.attachments.preparing,
+  );
   const retryReferences: ComposerHandle["retryReferences"] = () =>
     input.draftHeld === true
       ? undefined
@@ -633,16 +736,35 @@ function useComposerSubmit(
           true,
           setBlockedSubmitAttempted,
         );
-  useComposerHandle(input.composerHandle, submit, retryReferences, textareaRef);
+  useComposerHandle(input, submit, retryReferences, textareaRef);
   const feedbackShown = feedbackReason !== null;
   useEffect(() => {
     if (!feedbackShown) setBlockedSubmitAttempted(false);
   }, [feedbackShown]);
   return {
     submit,
-    submitBlocked: blockedReason !== null || lists.attachments.preparing,
-    submitFeedback: blockedSubmitAttempted ? feedbackReason : null,
+    submitBlocked: !waiting && (blockedReason !== null || lists.attachments.preparing),
+    submitFeedback:
+      (blockedSubmitAttempted ? feedbackReason : null) ??
+      deferredStartNotice(start, feedbackReason, t),
+    deferredStart: start.pending,
+    cancelDeferredStart: start.cancel,
+    composeOverDeferredStart: start.compose,
   };
+}
+
+function deferredStartNotice(
+  start: ReturnType<typeof useDeferredWorkbenchStart>,
+  reason: string | null,
+  t: CodingWorkbenchTranslate,
+): string | null {
+  if (start.pending) {
+    const waiting = t("codingWorkbench.task.deferred");
+    return reason === null ? waiting : `${waiting}. ${reason}`;
+  }
+  return start.cancelled === undefined
+    ? null
+    : t(`codingWorkbench.task.startCancelled.${start.cancelled}`);
 }
 
 function isQueueChord(event: KeyboardEvent<HTMLTextAreaElement>): boolean {
@@ -672,7 +794,8 @@ function useComposerPicker(
     agents: mentions.agents,
     root: files ? (input.referenceRoot ?? null) : null,
     draft: input.taskIntent,
-    draftSetAside: input.temporaryDraft,
+    // A cleared draft is only set aside: "Undo" brings its picked files back with the text.
+    draftSetAside: input.temporaryDraft === true || input.draftLine?.cleared !== undefined,
     onDraftChange: input.onTaskIntentChange,
     textareaRef,
   });
@@ -716,15 +839,20 @@ function useComposerMenu(
   });
 }
 
-// An open list gets a key first (it owns the arrows, Enter, Tab and Escape; the `@` picker and the
-// `/` menu are never open together); then Ctrl/Cmd+Enter queues while a turn runs; then Enter
-// submits as it always has.
+// An Enter held after a question left does nothing, not even in a list. Then an open list gets a key
+// first (it owns the arrows, Enter, Tab and Escape; the `@` picker and the `/` menu are never open
+// together); then Ctrl/Cmd+Enter queues while a turn runs; then Enter submits as it always has.
 function useComposerKeys(
   lists: ComposerLists,
   deliveryEnabled: boolean,
   submit: (mode?: CodingWorkbenchPromptDelivery) => void,
+  setEnterIgnored: (ignored: boolean) => void,
 ): (event: KeyboardEvent<HTMLTextAreaElement>) => void {
   return (event): void => {
+    if (ignoresHeldEnter(event, () => setEnterIgnored(false))) {
+      setEnterIgnored(true);
+      return;
+    }
     if (
       lists.picker.handleKey(event) ||
       lists.menu.handleKey(event) ||
@@ -786,13 +914,12 @@ function useComposerDictation(
 
 // The window's retry controls send through the composer, with the files and references it shows.
 function useComposerHandle(
-  handle: RefObject<ComposerHandle | null> | undefined,
+  input: TaskStartSectionProps,
   submit: () => void,
   retryReferences: ComposerHandle["retryReferences"],
   textareaRef: RefObject<HTMLTextAreaElement | null>,
 ): void {
-  useEffect(() => {
-    if (handle === undefined) return undefined;
+  useImperativeHandle(input.composerHandle, () => {
     // After the next paint, so the caret lands after text the same gesture added to the draft.
     const focus = (): void => {
       requestAnimationFrame(() => {
@@ -802,10 +929,19 @@ function useComposerHandle(
         textarea.setSelectionRange(textarea.value.length, textarea.value.length);
       });
     };
-    handle.current = { submit, retryReferences, focus };
-    return (): void => {
-      handle.current = null;
+    const contains = (element: Node): boolean =>
+      textareaRef.current?.form?.contains(element) === true;
+    const keepAnswer: ComposerHandle["keepAnswer"] = (runId, text) => {
+      const area = textareaRef.current;
+      if (area === null || input.runId !== runId || input.draftHeld === true) return false;
+      if (text !== "") {
+        const draft = area.value;
+        const separator = draft === "" || /\s$/u.test(draft) ? "" : "\n";
+        input.onTaskIntentChange(`${draft}${separator}${text}`);
+      }
+      return true;
     };
+    return { submit, retryReferences, focus, contains, keepAnswer };
   });
 }
 
@@ -890,19 +1026,20 @@ function useTaskComposerController(
   const menu = useComposerMenu(input, t, textareaRef);
   const { model, attachments } = useComposerAttachments(input);
   const lists: ComposerLists = { picker, menu, mentions, attachments };
-  const { submit, submitBlocked, submitFeedback } = useComposerSubmit(input, t, textareaRef, lists);
+  const submission = useComposerSubmit(input, t, textareaRef, lists);
+  const { submit, submitFeedback } = submission;
   const deliveryEnabled = canDeliver(input);
-  const onKeyDown = useComposerKeys(lists, deliveryEnabled, submit);
+  const [enterIgnored, setEnterIgnored] = useState(false);
+  const onKeyDown = useComposerKeys(lists, deliveryEnabled, submit, setEnterIgnored);
   useComposerAutoGrow(textareaRef, taskIntent);
   return {
     textareaRef,
     micButtonRef,
     dictation,
     dictationVisible,
-    submitBlocked,
-    submitFeedback,
+    ...submission,
+    submitFeedback: enterIgnored ? t("codingWorkbench.composer.enterIgnored") : submitFeedback,
     submitFeedbackId,
-    submit,
     picker,
     menu,
     skillMenu: mentions.skillMenu,
@@ -947,51 +1084,97 @@ export function TaskStartSection(props: TaskStartSectionProps): ReactNode {
   );
 }
 
+interface ComposerPlace {
+  /** The conversation has begun, so its place is chosen. */
+  readonly settled: boolean;
+  readonly open: boolean;
+  readonly toggle: () => void;
+}
+
+function useComposerPlace(input: TaskStartSectionProps): ComposerPlace {
+  const settled = input.runId !== undefined || input.continuesConversation === true;
+  const [opened, setOpened] = useState(false);
+  useEffect(() => {
+    if (!settled) setOpened(false);
+  }, [settled]);
+  return {
+    settled,
+    open: !settled || opened,
+    toggle: (): void => setOpened((current) => !current),
+  };
+}
+
+function composerPlaceholder(input: TaskStartSectionProps, t: CodingWorkbenchTranslate): string {
+  return t(
+    input.runId === undefined && input.continuesConversation !== true
+      ? "codingWorkbench.task.placeholder"
+      : "codingWorkbench.task.placeholder.followUp",
+  );
+}
+
+/** Project, location and branch: their names arrive late and move the chips under a press. */
+function PlaceLine({
+  open,
+  children,
+}: {
+  readonly open: boolean;
+  readonly children: ReactNode;
+}): ReactNode {
+  return (
+    <div data-place-open={open} {...useComposerMenuPress()}>
+      {children}
+    </div>
+  );
+}
+
 function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode {
+  const place = useComposerPlace(input);
   const wid = useWorkbenchDomId();
   const followUpHelpId = useId();
   const showFollowUpHelp =
     input.runState === "running" && !controller.deliveryEnabled && input.taskIntent.trim() !== "";
   return (
-    <div className={`cmp-box ${COMPOSER_BOX_CLASS}`}>
-      <ComposerShell
-        id={wid("coding-workbench-task-intent")}
-        value={input.taskIntent}
-        placeholder={t(
-          input.runId === undefined && input.continuesConversation !== true
-            ? "codingWorkbench.task.placeholder"
-            : "codingWorkbench.task.placeholder.followUp",
-        )}
-        textareaRef={controller.textareaRef}
-        maxLength={CODING_WORKBENCH_TASK_INTENT_MAX_CHARS}
-        readOnly={draftLocked(input)}
-        ariaControls={
-          controller.picker.controls ?? controller.menu.controls ?? controller.skillMenu.controls
-        }
-        ariaDescribedBy={showFollowUpHelp ? followUpHelpId : undefined}
-        onChange={(event): void => {
-          input.onTaskIntentChange(event.target.value);
-          controller.onTextChange(event.target.value, event.target.selectionStart);
-        }}
-        onSelect={(event): void =>
-          controller.onTextChange(event.currentTarget.value, event.currentTarget.selectionStart)
-        }
-        onKeyDown={controller.onKeyDown}
-        onPasteFiles={controller.attachments.add}
-        aboveInput={
-          <ComposerPickers controller={controller} held={input.draftHeld === true} t={t} />
-        }
-        belowInput={
-          <ComposerBelowInput
-            input={input}
-            controller={controller}
-            helpId={showFollowUpHelp ? followUpHelpId : undefined}
-            t={t}
-          />
-        }
-        footer={<ComposerFooter input={input} controller={controller} t={t} />}
-      />
-    </div>
+    <>
+      <PlaceLine open={place.open}>{input.workspaceControls}</PlaceLine>
+      <div
+        className={`cmp-box ${COMPOSER_BOX_CLASS}`}
+        onCompositionStart={controller.composeOverDeferredStart}
+      >
+        <ComposerShell
+          id={wid("coding-workbench-task-intent")}
+          value={input.taskIntent}
+          placeholder={composerPlaceholder(input, t)}
+          textareaRef={controller.textareaRef}
+          maxLength={CODING_WORKBENCH_TASK_INTENT_MAX_CHARS}
+          readOnly={draftLocked(input)}
+          ariaControls={
+            controller.picker.controls ?? controller.menu.controls ?? controller.skillMenu.controls
+          }
+          ariaDescribedBy={showFollowUpHelp ? followUpHelpId : undefined}
+          onChange={(event): void => {
+            input.onTaskIntentChange(event.target.value);
+            controller.onTextChange(event.target.value, event.target.selectionStart);
+          }}
+          onSelect={(event): void =>
+            controller.onTextChange(event.currentTarget.value, event.currentTarget.selectionStart)
+          }
+          onKeyDown={controller.onKeyDown}
+          onPasteFiles={controller.attachments.add}
+          aboveInput={
+            <ComposerPickers controller={controller} held={input.draftHeld === true} t={t} />
+          }
+          belowInput={
+            <ComposerBelowInput
+              input={input}
+              controller={controller}
+              helpId={showFollowUpHelp ? followUpHelpId : undefined}
+              t={t}
+            />
+          }
+          footer={<ComposerFooter input={input} controller={controller} place={place} t={t} />}
+        />
+      </div>
+    </>
   );
 }
 
@@ -1004,6 +1187,15 @@ function ComposerBelowInput({
   return (
     <>
       <FileReferenceChips picker={controller.picker} locked={input.draftHeld === true} t={t} />
+      {input.draftLine === undefined || draftLocked(input) ? null : (
+        <ComposerDraftNote
+          line={input.draftLine}
+          text={input.taskIntent}
+          onChange={input.onTaskIntentChange}
+          inputRef={controller.textareaRef}
+          t={t}
+        />
+      )}
       <WorkbenchAttachmentNotice attachments={controller.attachments} t={t} />
       {helpId === undefined ? null : (
         <ComposerNotice tone="hint" id={helpId}>
@@ -1091,9 +1283,15 @@ function SubmitBlockedFeedback({
   );
 }
 
-function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode {
+function ComposerFooter({
+  input,
+  controller,
+  place,
+  t,
+}: ComposerViewProps & { readonly place: ComposerPlace }): ReactNode {
   return (
-    <div className={`cmp-bar cmp-bar-compact ${COMPOSER_WRAP_CLASS}`}>
+    <ComposerBar actions={barActions(input, controller)}>
+      <PlaceControl place={place} t={t} />
       <ComposerConfigurationControls
         input={input}
         t={t}
@@ -1105,12 +1303,47 @@ function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode 
         controller={controller.dictation}
         visible={controller.dictationVisible}
       />
-      <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
+      <div className={COMPOSER_ACTIONS_CLASS}>
         <DictationControl controller={controller} />
         <ComposerControls input={input} controller={controller} t={t} />
       </div>
-    </div>
+    </ComposerBar>
   );
+}
+
+/** Send and Stop, which never give way: how many of the two the run state shows. */
+function barActions(input: TaskStartSectionProps, controller: TaskComposerController): number {
+  if (input.runState === "paused") return 2;
+  return input.runState === "running" && controller.deliveryEnabled ? 2 : 1;
+}
+
+// After the first message the place leaves the composer; the plus brings its line back.
+function PlaceControl({
+  place,
+  t,
+}: {
+  readonly place: ComposerPlace;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  useComposerControl(
+    place.settled
+      ? {
+          id: "place",
+          width: 0,
+          always: true,
+          menu: {
+            label: t(
+              place.open
+                ? "codingWorkbench.composer.place.hide"
+                : "codingWorkbench.composer.place.show",
+            ),
+            icon: <FolderIcon size={16} />,
+            onSelect: place.toggle,
+          },
+        }
+      : null,
+  );
+  return null;
 }
 
 function DictationControl({
@@ -1125,7 +1358,6 @@ function DictationControl({
       onStart={controller.dictation.start}
       onStop={controller.dictation.stop}
       buttonRef={controller.micButtonRef}
-      compact
     />
   ) : null;
 }
@@ -1148,34 +1380,24 @@ function useCustomPrimaryAgents(
   return wanted ? listing.primaryAgents : NO_CUSTOM_AGENTS;
 }
 
-// Attach leads the row in both composers, before the model chip (components.html#composer).
+// The plus leads the row in both composers, then the model (components.html#composer).
 function ComposerConfigurationControls({
   input,
   t,
   leading,
 }: ControlProps & { readonly leading: ReactNode }): ReactNode {
-  const customAgents = useCustomPrimaryAgents(input);
-  const efforts = selectedComposerModel(input)?.reasoningEfforts ?? [];
+  const menuPress = useComposerMenuPress();
   // #3563 owner directive: only Keiko Gateway ships today; a Codex-subscription source is not
   // decided yet. Hiding the source dropdown avoids offering a choice that does not exist. The
   // `SourceControl` component below stays defined so re-enabling it is a one-line change once
   // that decision lands (add `<SourceControl input={input} t={t} />` back into this row).
   return (
-    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS} ${styles.cmpComposerConfiguration}`}>
+    <div className={COMPOSER_MODEL_GROUP_CLASS} {...menuPress}>
       {leading}
       <CodingModelControl input={input} t={t} />
       <ModelSpeedGauge />
-      {input.workspaceControls}
-      <ReasoningControl input={input} efforts={efforts} t={t} />
-      <AuthorityControl input={input} t={t} />
+      <ModeControl input={input} t={t} />
       <ConnectorsControl input={input} t={t} />
-      <CodingWorkbenchAgentToggle
-        agents={input.offeredAgents}
-        customAgents={customAgents}
-        value={input.agent}
-        disabled={input.agentLocked}
-        onChange={input.onAgentChange}
-      />
     </div>
   );
 }
@@ -1185,33 +1407,113 @@ function ComposerConfigurationControls({
 // and its accessible name and tooltip always carry the full identifier of the selected model.
 function modelChipNaming(
   input: TaskStartSectionProps,
+  effort: string | undefined,
   t: CodingWorkbenchTranslate,
 ): { readonly name: string; readonly title: string | undefined } {
   // A chosen model that cannot be used now is not among the options, and is named all the same.
   if (input.selectedModelId === null) {
     return { name: t("codingWorkbench.composer.model.label"), title: undefined };
   }
-  const name = t("codingWorkbench.composer.model.selected", { model: input.selectedModelId });
+  const model =
+    effort === undefined ? input.selectedModelId : `${input.selectedModelId}, ${effort}`;
+  const name = t("codingWorkbench.composer.model.selected", { model });
   return { name, title: name };
 }
 
-function CodingModelControl({ input, t }: ControlProps): ReactNode {
+/** The model's thinking effort as a second choice in the model list; most models have none. */
+function effortSections(
+  input: TaskStartSectionProps,
+  t: CodingWorkbenchTranslate,
+): readonly KeikoSelectSection[] {
+  const efforts = selectedComposerModel(input)?.reasoningEfforts ?? [];
+  if (efforts.length < 2) return [];
+  return [
+    {
+      label: t("codingWorkbench.composer.effort.label"),
+      options: efforts.map((effort) => ({
+        value: effort,
+        label: t(`codingWorkbench.composer.effort.${effort}`),
+      })),
+      choice: {
+        value: input.reasoningEffort ?? "",
+        onValueChange: (value): void => {
+          const effort = efforts.find((item) => item === value);
+          if (effort !== undefined) input.onReasoningEffortChange(effort);
+        },
+      },
+    },
+  ];
+}
+
+/** The chosen thinking effort, named behind the model; none where the model offers no choice. */
+function chosenEffort(
+  input: TaskStartSectionProps,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  if (input.reasoningEffort === null || effortSections(input, t).length === 0) return undefined;
+  return t(`codingWorkbench.composer.effort.${input.reasoningEffort}`);
+}
+
+function modelPlaceholder(
+  input: TaskStartSectionProps,
+  setupStep: ReturnType<typeof useWorkbenchModelSetupStep>,
+  t: CodingWorkbenchTranslate,
+): string {
+  if (input.selectedModelId !== null) return input.selectedModelId;
+  return setupStep === null
+    ? t("codingWorkbench.composer.model.none")
+    : t(`codingWorkbench.composer.model.setup.${setupStep}`);
+}
+
+interface ModelChip {
+  readonly effort: string | undefined;
+  readonly placeholder: string;
+  readonly label: string | undefined;
+  readonly iconOnly: boolean;
+  /** Read behind the plus while a recording needs the room of its icon. */
+  readonly inMenu: boolean;
+}
+
+/** What the model chip says, and whether the row still has room for the words. */
+function useModelChip(
+  input: TaskStartSectionProps,
+  shown: boolean,
+  t: CodingWorkbenchTranslate,
+): ModelChip {
   const setupStep = useWorkbenchModelSetupStep();
-  if (input.runtimePreference !== "managed-gateway") return null;
+  const effort = chosenEffort(input, t);
+  const placeholder = modelPlaceholder(input, setupStep, t);
+  const label = effort === undefined ? undefined : `${placeholder} · ${effort}`;
+  const place = useModelPlace(
+    label ?? placeholder,
+    t("codingWorkbench.composer.model.label"),
+    shown,
+  );
+  return { effort, placeholder, label, ...place };
+}
+
+function CodingModelControl({ input, t }: ControlProps): ReactNode {
+  const pickers = useContext(WorkbenchPickers);
+  const shown = input.runtimePreference === "managed-gateway";
+  const empty = shown && input.models.length === 0;
+  const { effort, placeholder, label, iconOnly, inMenu } = useModelChip(input, shown, t);
+  useEffect(() => {
+    if (empty) reportCodingWorkbenchInteraction({ interaction: "model-menu-unavailable" });
+  }, [empty]);
+  if (!shown || inMenu) return null;
   const options = input.models.map((model) => ({ value: model.id, label: model.id }));
-  const naming = modelChipNaming(input, t);
+  const naming = modelChipNaming(input, effort, t);
   return (
-    <div className={`cmp-model mono ${composerParts.cmpModelChip ?? ""}`}>
+    <div
+      className={`cmp-model mono ${iconOnly ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
+    >
       <KeikoSelect
         triggerClassName={MODEL_CHIP_SELECT_CLASS}
         triggerTitle={naming.title}
         value={input.selectedModelId ?? ""}
-        placeholder={
-          input.selectedModelId ??
-          (setupStep === null
-            ? t("codingWorkbench.composer.model.none")
-            : t(`codingWorkbench.composer.model.setup.${setupStep}`))
-        }
+        placeholder={placeholder}
+        triggerLabel={label}
+        openRef={pickers?.model ?? null}
         ariaLabel={naming.name}
         menuTitle={t("codingWorkbench.composer.model.menu")}
         menuMinWidth={280}
@@ -1220,11 +1522,11 @@ function CodingModelControl({ input, t }: ControlProps): ReactNode {
         attached={false}
         disabled={input.configurationLocked}
         mono
-        leadingVisual={<CubeIcon size={14} />}
+        leadingVisual={<CubeIcon size={iconOnly ? 16 : 14} />}
         onOpen={(): void => {
           requestGatewayModelCatalogRefresh({ check: true });
         }}
-        sections={[{ options }]}
+        sections={[{ options }, ...effortSections(input, t)]}
         onValueChange={(value): void => {
           if (input.models.some((model) => model.id === value)) input.onSelectedModelChange(value);
         }}
@@ -1258,49 +1560,16 @@ function SourceControl({ input, t }: ControlProps): ReactNode {
   );
 }
 
-interface ReasoningControlProps extends ControlProps {
-  readonly efforts: readonly ModelReasoningEffort[];
-}
-
-function ReasoningControl({ input, efforts, t }: ReasoningControlProps): ReactNode {
-  if (efforts.length < 2) return null;
-  const options = efforts.map((effort) => ({
-    value: effort,
-    label: t(`codingWorkbench.composer.effort.${effort}`),
-  }));
-  return (
-    <div className={`cmp-model mono ${styles.reasoningControl}`}>
-      <KeikoSelect
-        triggerClassName="cmp-model-select"
-        value={input.reasoningEffort ?? ""}
-        ariaLabel={t("codingWorkbench.composer.effort.label")}
-        menuTitle={t("codingWorkbench.composer.effort.menu")}
-        menuMinWidth={180}
-        menuPopoverMinWidth={180}
-        menuPlacement="up"
-        attached={false}
-        disabled={input.configurationLocked}
-        mono
-        leadingVisual={<BrainIcon size={14} />}
-        sections={[{ options }]}
-        onValueChange={(value): void => {
-          const effort = efforts.find((item) => item === value);
-          if (effort !== undefined) input.onReasoningEffortChange(effort);
-        }}
-      />
-    </div>
-  );
-}
-
 // The run's connectors: MCP servers and a Jira Pod, switched in one menu like an ordinary Chat. A
 // Pod is the run's Jira read grant; Jira writes keep following the autonomy mode.
-function ConnectorsControl({ input }: ControlProps): ReactNode {
+function ConnectorsControl({ input, t }: ControlProps): ReactNode {
   const windows = useConnectorWindows();
   const connectors = input.connectors;
   if (connectors === undefined) return null;
   return (
     <ConnectorsMenu
       {...connectors}
+      serverHelp={t("codingWorkbench.mcp.selectionHelp")}
       busy={input.configurationLocked}
       onManageServers={windows?.manageServers}
       onManagePods={windows?.managePods}
@@ -1308,40 +1577,138 @@ function ConnectorsControl({ input }: ControlProps): ReactNode {
   );
 }
 
-function AuthorityControl({ input, t }: ControlProps): ReactNode {
-  const confirmed = input.autonomyMode !== null;
-  const confirmedModeId = useId();
+/** What Keiko may do without asking, in the words of the chip. */
+function rightsSection(
+  input: TaskStartSectionProps,
+  shownMode: CodingWorkbenchMode,
+  label: string | undefined,
+  t: CodingWorkbenchTranslate,
+): KeikoSelectSection {
+  return {
+    ...(label === undefined ? {} : { label }),
+    options: autonomyOptions(t, (mode) => t(`codingWorkbench.mode.${mode}.short`)).map(
+      (option) => ({ ...option, disabled: option.disabled || input.configurationLocked }),
+    ),
+    choice: {
+      value: shownMode,
+      onValueChange: (value): void => {
+        if (isCodingWorkbenchMode(value)) input.onRequestedModeChange(value);
+      },
+    },
+  };
+}
+
+interface ModeChip {
+  readonly agents: readonly OfferedAgent[];
+  readonly agent: OfferedAgent | undefined;
+  readonly shownMode: CodingWorkbenchMode;
+  readonly text: ReactNode;
+  /** Two small lines in the chip's height, so that both words stay in a narrow row. */
+  readonly stacked: boolean;
+}
+
+/** What the chip says: what Keiko does and what it may do, side by side or one above the other. */
+function useModeChip(input: TaskStartSectionProps, t: CodingWorkbenchTranslate): ModeChip {
+  const agents = offeredAgents(input.offeredAgents, useCustomPrimaryAgents(input), t);
+  const agent = shownAgent(agents, input.agent, t);
   const shownMode = input.activeRunMode ?? input.requestedMode;
-  const Mark = AUTHORITY_MARKS[shownMode];
+  const rights = t(`codingWorkbench.mode.${shownMode}.label`);
+  const whole = agent === undefined ? rights : `${agent.label} · ${rights}`;
+  const { reduced } = useComposerControl({
+    id: "rights",
+    width: chipWidth(whole),
+    shortWidth: Math.min(chipWidth(whole), STACKED_CHIP_WIDTH),
+  });
+  const text =
+    reduced && agent !== undefined ? (
+      <span className={composerParts.cmpModeLines}>
+        <span>{agent.label}</span>
+        <span>{rights}</span>
+      </span>
+    ) : (
+      whole
+    );
+  return { agents, agent, shownMode, text, stacked: reduced };
+}
+
+function agentSections(
+  agents: readonly OfferedAgent[],
+  locked: boolean | undefined,
+  t: CodingWorkbenchTranslate,
+): readonly KeikoSelectSection[] {
+  if (agents.length === 0) return [];
+  return [
+    {
+      label: t("codingWorkbench.composer.agent.label"),
+      options: agents.map((offered) => ({
+        value: offered.agent,
+        label: offered.label,
+        description: offered.description,
+        disabled: locked === true,
+      })),
+    },
+  ];
+}
+
+function modeTitle({ agent, shownMode }: ModeChip, t: CodingWorkbenchTranslate): string {
+  const authority = t(`codingWorkbench.mode.${shownMode}.label`);
+  const description = t(`codingWorkbench.mode.${shownMode}.description`);
+  const own = agent === undefined ? "" : `${agent.label} · `;
+  return `${own}${authority}. ${description}`;
+}
+
+function ConfirmedMode({ id, label }: { readonly id: string; readonly label: string }): ReactNode {
   return (
-    <div className={`cmp-model ${styles.authorityControl}`}>
+    <span className="sr-only" id={id}>
+      {label}
+    </span>
+  );
+}
+
+// One chip for how Keiko works: what it does (Build, Plan or an own agent) and what it may do
+// without asking. Both are read at every width; the icon is the rights'.
+function ModeControl({ input, t }: ControlProps): ReactNode {
+  const confirmedModeId = useId();
+  const confirmed = input.autonomyMode !== null;
+  const chip = useModeChip(input, t);
+  const { agents, shownMode } = chip;
+  const Mark = AUTHORITY_MARKS[shownMode];
+  const name = t("codingWorkbench.composer.authority.label");
+  const chooseAgent = (value: string): void => {
+    const next = agents.find((offered) => offered.agent === value);
+    if (next !== undefined && next.agent !== input.agent) input.onAgentChange(next.agent);
+  };
+  return (
+    <div
+      className={`cmp-model ${composerParts.cmpModeChip ?? ""}`}
+      data-agent={chip.agent?.agent}
+      data-rights={shownMode}
+      data-stacked={chip.stacked ? "" : undefined}
+      data-testid="coding-workbench-mode"
+    >
       <KeikoSelect
-        triggerClassName={`cmp-model-select ${styles.cmpAuthorityTrigger}`}
-        value={shownMode}
-        ariaLabel={t("codingWorkbench.composer.authority.label")}
+        triggerClassName={MODE_CHIP_SELECT_CLASS}
+        showChevron={!chip.stacked}
+        value={input.agent}
+        triggerLabel={chip.text}
+        ariaLabel={name}
         ariaDescribedBy={confirmed ? confirmedModeId : undefined}
-        triggerTitle={t(`codingWorkbench.mode.${shownMode}.description`)}
-        menuTitle={t("codingWorkbench.composer.authority.menu")}
+        triggerTitle={modeTitle(chip, t)}
         menuMinWidth={180}
         menuPopoverMinWidth={296}
         menuPlacement="up"
         attached={false}
         showMenuHeader={false}
         showTriggerDescription={false}
-        disabled={input.configurationLocked}
+        disabled={input.configurationLocked && (input.agentLocked || agents.length === 0)}
         leadingVisual={<Mark size={14} aria-hidden="true" />}
         sections={[
-          { options: autonomyOptions(t, (mode) => t(`codingWorkbench.mode.${mode}.short`)) },
+          ...agentSections(agents, input.agentLocked, t),
+          rightsSection(input, shownMode, agents.length === 0 ? undefined : name, t),
         ]}
-        onValueChange={(value): void => {
-          if (isCodingWorkbenchMode(value)) input.onRequestedModeChange(value);
-        }}
+        onValueChange={chooseAgent}
       />
-      {confirmed ? (
-        <span className="sr-only" id={confirmedModeId}>
-          {input.autonomyLabel}
-        </span>
-      ) : null}
+      {confirmed ? <ConfirmedMode id={confirmedModeId} label={input.autonomyLabel} /> : null}
     </div>
   );
 }
@@ -1360,7 +1727,7 @@ function ComposerControls({ input, controller, t }: ComposerViewProps): ReactNod
     input.runState === "stopping"
   ) {
     return (
-      <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
+      <div className={COMPOSER_ACTIONS_CLASS}>
         <StopControl input={input} t={t} />
       </div>
     );
@@ -1371,7 +1738,7 @@ function ComposerControls({ input, controller, t }: ComposerViewProps): ReactNod
 function StopControl({ input, t }: Pick<ComposerViewProps, "input" | "t">): ReactNode {
   return (
     <button
-      className={`cmp-icon ui-tip ${styles.cmpRunStop}`}
+      className={`${COMPOSER_ICON_CLASS} ui-tip ${composerParts.cmpComposerStop ?? ""} ${styles.cmpRunStop}`}
       type="button"
       data-tip={t("codingWorkbench.controls.stop")}
       aria-label={t("codingWorkbench.controls.stop")}
@@ -1384,24 +1751,54 @@ function StopControl({ input, t }: Pick<ComposerViewProps, "input" | "t">): Reac
   );
 }
 
+const QUEUE_SHORTCUTS = "Control+Enter Meta+Enter";
+
+function QueueControl({ input, controller, t }: ComposerViewProps): ReactNode {
+  const blocked = controller.deliveryBlocked;
+  const label = t("codingWorkbench.composer.queue");
+  const { reduced } = useComposerControl({
+    id: "queue",
+    width: COMPOSER_ICON_WIDTH,
+    menu: {
+      label,
+      icon: <LayersIcon size={16} />,
+      disabled: input.mutationPending,
+      blocked,
+      help: t("codingWorkbench.composer.queue.help"),
+      keyShortcuts: QUEUE_SHORTCUTS,
+      onSelect: () => controller.submit("queue"),
+    },
+  });
+  if (reduced) return null;
+  return (
+    <button
+      className={`${COMPOSER_ICON_CLASS} ui-tip`}
+      type="button"
+      data-tip={t("codingWorkbench.composer.queue.help")}
+      aria-label={label}
+      aria-keyshortcuts={QUEUE_SHORTCUTS}
+      aria-disabled={blocked}
+      disabled={input.mutationPending}
+      onClick={(): void => controller.submit("queue")}
+    >
+      <LayersIcon size={16} />
+    </button>
+  );
+}
+
 // Send now and Queue are the two ways to talk to a running turn (ADR-0137 D10). Both are plain
 // buttons that submit with their mode; Enter sends now and Ctrl/Cmd+Enter queues from the draft.
-function DeliveryControls({ input, controller, t }: ComposerViewProps): ReactNode {
+function DeliveryControls({
+  input,
+  controller,
+  stop,
+  t,
+}: ComposerViewProps & { readonly stop: ReactNode }): ReactNode {
   const blocked = controller.deliveryBlocked;
   return (
     <>
-      <button
-        className="cmp-icon ui-tip"
-        type="button"
-        data-tip={t("codingWorkbench.composer.queue.help")}
-        aria-label={t("codingWorkbench.composer.queue")}
-        aria-keyshortcuts="Control+Enter Meta+Enter"
-        aria-disabled={blocked}
-        disabled={input.mutationPending}
-        onClick={(): void => controller.submit("queue")}
-      >
-        <LayersIcon size={16} />
-      </button>
+      <QueueControl input={input} controller={controller} t={t} />
+      {stop}
       <button
         className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}
         type="button"
@@ -1422,33 +1819,65 @@ function DeliveryControls({ input, controller, t }: ComposerViewProps): ReactNod
   );
 }
 
-function RunningControl({ input, controller, t }: ComposerViewProps): ReactNode {
+/** Pause or Resume: the last control that moves behind the plus. */
+function PauseControl({
+  label,
+  icon,
+  disabled,
+  onSelect,
+}: {
+  readonly label: string;
+  readonly icon: ReactNode;
+  readonly disabled: boolean;
+  readonly onSelect: () => void;
+}): ReactNode {
+  const { reduced } = useComposerControl({
+    id: "pause",
+    width: COMPOSER_ICON_WIDTH,
+    menu: { label, icon, disabled, onSelect },
+  });
+  if (reduced) return null;
   return (
-    <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
-      <button
-        className="cmp-icon ui-tip"
-        type="button"
-        data-tip={t("codingWorkbench.composer.pause")}
-        aria-label={t("codingWorkbench.composer.pause")}
+    <button
+      className={`${COMPOSER_ICON_CLASS} ui-tip`}
+      type="button"
+      data-tip={label}
+      aria-label={label}
+      disabled={disabled}
+      onClick={onSelect}
+    >
+      {icon}
+    </button>
+  );
+}
+
+function RunningControl({ input, controller, t }: ComposerViewProps): ReactNode {
+  const stop = (
+    <button
+      className={`cmp-send cmp-send-cancel cmp-tip-end ${COMPOSER_SEND_CLASS} ${COMPOSER_CANCEL_CLASS}`}
+      type="button"
+      data-on="true"
+      data-tip={t("codingWorkbench.controls.stop")}
+      aria-label={t("codingWorkbench.controls.stop")}
+      disabled={input.stopPending}
+      onClick={input.actions.onStop}
+    >
+      <StopIcon size={16} />
+    </button>
+  );
+  return (
+    <div className={COMPOSER_ACTIONS_CLASS}>
+      <PauseControl
+        label={t("codingWorkbench.composer.pause")}
+        icon={<PauseIcon size={16} />}
         disabled={input.mutationPending}
-        onClick={input.actions.onPause}
-      >
-        <PauseIcon size={16} />
-      </button>
+        onSelect={input.actions.onPause}
+      />
       {controller.deliveryEnabled ? (
-        <DeliveryControls input={input} controller={controller} t={t} />
-      ) : null}
-      <button
-        className={`cmp-send cmp-send-cancel cmp-tip-end ${COMPOSER_SEND_CLASS} ${COMPOSER_CANCEL_CLASS}`}
-        type="button"
-        data-on="true"
-        data-tip={t("codingWorkbench.controls.stop")}
-        aria-label={t("codingWorkbench.controls.stop")}
-        disabled={input.stopPending}
-        onClick={input.actions.onStop}
-      >
-        <StopIcon size={16} />
-      </button>
+        <DeliveryControls input={input} controller={controller} t={t} stop={stop} />
+      ) : (
+        stop
+      )}
     </div>
   );
 }
@@ -1459,18 +1888,14 @@ function PausedControls({ input, controller, t }: ComposerViewProps): ReactNode 
   // exit (run 16, 2026-09-10: a follow-up sent into such a pause was refused by the runtime).
   const sendBlocked = controller.submitBlocked || !input.canResume;
   return (
-    <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
-      <StopControl input={input} t={t} />
-      <button
-        className="cmp-icon ui-tip"
-        type="button"
-        data-tip={t("codingWorkbench.composer.resume")}
-        aria-label={t("codingWorkbench.composer.resume")}
+    <div className={COMPOSER_ACTIONS_CLASS}>
+      <PauseControl
+        label={t("codingWorkbench.composer.resume")}
+        icon={<FwdIcon size={16} />}
         disabled={input.mutationPending || !input.canResume}
-        onClick={input.actions.onResume}
-      >
-        <FwdIcon size={16} />
-      </button>
+        onSelect={input.actions.onResume}
+      />
+      <StopControl input={input} t={t} />
       <button
         className={`cmp-send cmp-tip-end ${COMPOSER_SEND_CLASS}`}
         type={sendBlocked ? "button" : "submit"}
@@ -1490,15 +1915,25 @@ function PausedControls({ input, controller, t }: ComposerViewProps): ReactNode 
 }
 
 function StartControl({ input, controller, t }: ComposerViewProps): ReactNode {
-  if (input.startCancellable) {
+  if (input.startCancellable || controller.deferredStart) {
+    const label = t(
+      controller.deferredStart
+        ? "codingWorkbench.task.cancelStart"
+        : "codingWorkbench.controls.stop",
+    );
     return (
       <button
         className={`cmp-send cmp-send-cancel cmp-tip-end ${COMPOSER_SEND_CLASS} ${COMPOSER_CANCEL_CLASS}`}
         type="button"
         data-on="true"
-        data-tip={t("codingWorkbench.controls.stop")}
-        aria-label={t("codingWorkbench.controls.stop")}
-        onClick={input.actions.onCancelStart}
+        data-tip={label}
+        aria-label={label}
+        onClick={(event): void => {
+          // Cancelling can turn this button back into Submit before the browser's default action.
+          event.preventDefault();
+          if (controller.deferredStart) controller.cancelDeferredStart();
+          else input.actions.onCancelStart();
+        }}
       >
         <StopIcon size={16} />
       </button>

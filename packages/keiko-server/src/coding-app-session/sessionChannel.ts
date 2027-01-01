@@ -35,6 +35,7 @@ import {
   isWellFormedSessionPairingAttestation,
   type SessionPairingPort,
 } from "./sessionPairingPort.js";
+import type { PairingHold } from "./pairingHold.js";
 import type {
   AppSession,
   SessionMint,
@@ -125,6 +126,7 @@ export function classifyReconnect(standing: SessionProofStanding): SessionReconn
 export const CODING_APP_SESSION_PAIR_DENIAL_REASONS = [
   ...SESSION_PAIRING_DENIAL_REASONS,
   "authority-unavailable",
+  "unconfined-run",
 ] as const;
 export type CodingAppSessionPairDenialReason =
   (typeof CODING_APP_SESSION_PAIR_DENIAL_REASONS)[number];
@@ -171,6 +173,8 @@ export interface CodingAppSessionChannel {
     window?: PairingWindow,
     heldRenewal?: string,
   ) => CodingAppSessionPairResult;
+  /** True while work without a sandbox keeps the channel from pairing a new browser. */
+  readonly pairingHeld?: (() => boolean) | undefined;
   readonly ensureLocalSession: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
@@ -248,6 +252,8 @@ export interface CodingAppSessionChannel {
    * generation, whether that proof was not rotated since; never refreshes it.
    */
   readonly isSessionLive?: (sessionId: string, rotationCount?: number) => boolean;
+  /** Whether this exact proof ended because its time ran out, never by a sign-out or withdrawal. */
+  readonly sessionRanOut?: (sessionId: string, rotationCount: number) => boolean;
   readonly subscribe: (
     cookieToken: string | undefined,
     listener: (snapshot: CodingAppSessionChannelSnapshot) => boolean,
@@ -274,6 +280,8 @@ export interface CodingAppSessionChannelDeps {
   readonly browserApproval?: BrowserApprovalService | undefined;
   /** Absent = fail-closed production posture: no session issuable, every read content-free. */
   readonly pairingPort?: SessionPairingPort | undefined;
+  /** Refuses new pairings while a run or check without a sandbox goes on (ADR-0141 D2). */
+  readonly pairingHold?: Pick<PairingHold, "held" | "refuses"> | undefined;
   /** Absent = channel serves content-free even to a paired session (this wave's production posture). */
   readonly contentSource?: CodingAppSessionContentSource | undefined;
   /**
@@ -648,9 +656,12 @@ function signOut(
 ): boolean {
   const session = registry.verify(cookieToken, observation);
   if (session === undefined) {
-    // Signing out after the idle end still ends the window's right to renew.
+    // Signing out after the idle end still ends the window's right to renew, and counts as the
+    // person's decision for a stream that has yet to settle.
     const ended = registry.provenSessionId(cookieToken);
-    if (ended !== undefined) approval?.endWindow(ended);
+    if (ended === undefined) return false;
+    registry.revoke(ended);
+    approval?.endWindow(ended);
     return false;
   }
   registry.revoke(session.sessionId);
@@ -703,6 +714,30 @@ function pairSession(
     cookieToken: mint.cookieToken,
     capacityDecision: mint.capacityDecision,
     reconnect,
+  };
+}
+
+/** The refusal a held pairing gets, before the port consumes the proof. */
+function heldPairing(
+  hold: CodingAppSessionChannelDeps["pairingHold"],
+  attestation: unknown,
+): CodingAppSessionPairResult | undefined {
+  if (hold === undefined || !isWellFormedSessionPairingAttestation(attestation)) return undefined;
+  return hold.refuses(attestation.requestId)
+    ? { paired: false, reason: "unconfined-run" }
+    : undefined;
+}
+
+function pairing(
+  deps: CodingAppSessionChannelDeps,
+): Pick<CodingAppSessionChannel, "pair" | "pairingHeld"> {
+  return {
+    pair: (attestation: unknown, presentedProof?, window?, held?): CodingAppSessionPairResult =>
+      heldPairing(deps.pairingHold, attestation) ??
+      pairSession(deps.registry, deps.pairingPort, attestation, presentedProof, (mint) =>
+        adoptPairedWindow(deps.browserApproval, mint, window, held),
+      ),
+    pairingHeld: (): boolean => deps.pairingHold?.held() === true,
   };
 }
 
@@ -804,14 +839,11 @@ function adoptPairedWindow(
 export function createCodingAppSessionChannel(
   deps: CodingAppSessionChannelDeps,
 ): CodingAppSessionChannel {
-  const { registry, pairingPort, contentSource, diagnostics } = deps;
+  const { registry, contentSource, diagnostics } = deps;
   const admission = deps.liveAdmission ?? createLiveSubscriptionAdmission();
   return {
     browserApproval: deps.browserApproval,
-    pair: (attestation: unknown, presentedProof?, window?, held?): CodingAppSessionPairResult =>
-      pairSession(registry, pairingPort, attestation, presentedProof, (mint) =>
-        adoptPairedWindow(deps.browserApproval, mint, window, held),
-      ),
+    ...pairing(deps),
     ensureLocalSession: (cookieToken, observation): CodingAppSessionEnsureResult =>
       ensureLocalSession(registry, cookieToken, observation),
     ...verifiedReads(registry, contentSource),
@@ -836,6 +868,7 @@ export function createCodingAppSessionChannel(
         (rotationCount === undefined || session.rotationCount === rotationCount)
       );
     },
+    sessionRanOut: registry.ranOut,
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
       beginOperation(registry, deps.browserApproval, cookieToken, observation),
     observeAdmissionAuthority: registry.observeAdmissionAuthority,

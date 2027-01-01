@@ -16,7 +16,6 @@ import {
   RepositoryItemsStop,
   scannedState,
   SKILL_FILE_NAME,
-  SOURCE_DIRECTORIES,
   type AdmissionReason,
   type CodingRuntimeRepositoryItemsInput,
   type CodingRuntimeRepositoryItemsRequest,
@@ -26,6 +25,7 @@ import {
 } from "./codingRuntimeRepositoryItems.js";
 import {
   REPOSITORY_ITEM_KINDS,
+  SOURCE_DIRECTORIES,
   repositoryAgentWithholding,
   repositoryItemNameRefusal,
   type RepositoryItemKind,

@@ -9,10 +9,8 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
-        // localStorage can throw when storage is disabled or restricted (private browsing,
-        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
-        // there is no logging sink on a static doc page to report to.
+      } catch {
+        // Restricted storage leaves the static reference usable in its default dark theme.
         document.documentElement.dataset.theme = "dark";
       }
     </script>
@@ -251,7 +249,8 @@
         color: var(--ed-syn-regexp);
       }
 
-      /* swatch tables */
+      /* swatch tables: six columns, so the narrow cell padding lets the table fit its card beside
+         the sidebar, also with a reader's expanded text spacing. */
       .swt {
         width: 100%;
         border-collapse: collapse;
@@ -263,11 +262,11 @@
         letter-spacing: 0.05em;
         text-transform: uppercase;
         color: var(--fg-faint);
-        padding: 0 12px 11px;
+        padding: 0 var(--space-2) 11px;
         border-bottom: 1px solid var(--line);
       }
       .swt td {
-        padding: 9px 12px;
+        padding: 9px var(--space-2);
         border-bottom: 1px solid var(--line-soft);
         vertical-align: middle;
         color: var(--fg-muted);
@@ -807,7 +806,9 @@
             <code style="font-family: var(--font-mono); color: var(--accent-text)"
               >--ed-diff-chg-*</code
             >
-            set, distinct from the insert and remove signs.
+            set, distinct from the insert and remove signs. Screen readers announce each pane in the
+            interface language (Original / Modified or Originalfassung / Geänderte Fassung) followed
+            by the reviewed file path.
           </p>
         </div>
         <div class="ed-demo" style="box-shadow: none">
@@ -860,6 +861,15 @@
           <p>
             Diagnostics map 1:1 onto the status palette — no new hues. Ghost text and the suggest
             widget read as clearly secondary without dropping below legibility.
+          </p>
+          <p
+            data-de="Windows-Kontrastthemen (erzwungene Farben): Die Editorfarben von Keiko sind dann die Systemfarben des Themas, hell oder dunkel, unabhängig vom App-Thema; übrige Monaco-Teile kommen aus dessen Kontrastthema. Code steht in CanvasText auf Canvas. Markierung und gewählter Vorschlag nutzen Highlight mit HighlightText. Suchtreffer, aktive Zeile und Klammerpaare werden umrandet statt getönt. Die Zuordnung steht in keiko-editor-tokens.css."
+          >
+            Windows contrast themes (forced colors): Keiko's editor colours are then the theme's
+            system colours, light or dark, whatever the app theme; Monaco's other parts come from
+            its own contrast theme. Code is CanvasText on Canvas. The selection and the chosen
+            suggestion use Highlight with HighlightText. Search hits, the active line and bracket
+            pairs are outlined instead of tinted. The mapping is in keiko-editor-tokens.css.
           </p>
         </div>
         <div class="two" style="display: grid; grid-template-columns: 1fr 1fr; gap: 18px">
@@ -998,12 +1008,14 @@
               <tr>
                 <td><code>--ed-syn-keyword</code></td>
                 <td class="mono-fg">tokenColors →</td>
-                <td><code>keyword, storage.type, keyword.control</code></td>
+                <td>
+                  <code>keyword, storage.type, keyword.control, tag, metatag, meta.directive</code>
+                </td>
               </tr>
               <tr>
                 <td><code>--ed-syn-string</code></td>
                 <td class="mono-fg">tokenColors →</td>
-                <td><code>string, string.template</code></td>
+                <td><code>string, string.template, attribute.value, metatag.content</code></td>
               </tr>
               <tr>
                 <td><code>--ed-syn-comment</code></td>
@@ -1018,12 +1030,59 @@
               <tr>
                 <td><code>--ed-syn-function</code></td>
                 <td class="mono-fg">tokenColors →</td>
-                <td><code>entity.name.function, support.function</code></td>
+                <td>
+                  <code
+                    >entity.name.function, support.function, annotation, predefined,
+                    string.link</code
+                  >
+                </td>
               </tr>
               <tr>
                 <td><code>--ed-syn-property</code></td>
                 <td class="mono-fg">tokenColors →</td>
-                <td><code>variable.other.property, meta.object-literal.key</code></td>
+                <td>
+                  <code>variable.other.property, meta.object-literal.key, attribute.name</code>
+                </td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-number</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>number, constant.numeric, attribute.value.number, .unit, .hex</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-constant</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>constant.language, keyword.constant, literal</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-variable</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>variable, identifier, namespace</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-operator</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>operator, keyword.operator</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-punct</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>delimiter, punctuation, meta.separator</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-regexp</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>regexp, string.escape</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-error</code></td>
+                <td class="mono-fg">tokenColors →</td>
+                <td><code>invalid</code></td>
+              </tr>
+              <tr>
+                <td><code>--ed-syn-punct · -function · -type</code></td>
+                <td class="mono-fg">colors →</td>
+                <td><code>editorBracketHighlight.foreground1 · 2 · 3 (by depth)</code></td>
               </tr>
               <tr>
                 <td><code>--ed-bg · --ed-fg</code></td>

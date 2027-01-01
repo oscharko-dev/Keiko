@@ -1,4 +1,6 @@
+import { unboundComposerControls } from "./composer/_composerMenuTestSupport";
 import { expectDiagnosticWireAccepted } from "@/test-utils/diagnostic-wire";
+import { regexScanGrowth } from "@/test-utils/regex-scan-work";
 // Issue #185 AC3 — tests for the grounded-request cancel button in ChatWindow.
 
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
@@ -80,6 +82,7 @@ import {
 } from "./hooks/usePdfCitationPreview";
 import type {
   Chat,
+  ChatConnectedScope,
   ChatMessage,
   ConversationMemoryActionWire,
   GroundedAnswer,
@@ -398,10 +401,10 @@ function knowledgePodSummary(
     readiness: "ready",
     counts: {
       capsuleCount: kind === "pod" ? 1 : 0,
-      sourceCount: 0,
-      documentCount: 0,
-      chunkCount: 0,
-      vectorCount: 0,
+      sourceCount: 1,
+      documentCount: 1,
+      chunkCount: 1,
+      vectorCount: 1,
     },
     sourceKinds: [],
     retrieval: {
@@ -438,7 +441,10 @@ function knowledgePodSummary(
   };
 }
 
-async function openCombobox(user: ReturnType<typeof userEvent.setup>, name: string): Promise<void> {
+async function openCombobox(
+  user: ReturnType<typeof userEvent.setup>,
+  name: string | RegExp,
+): Promise<void> {
   await user.click(await screen.findByRole("combobox", { name }));
 }
 
@@ -640,6 +646,26 @@ describe("ChatWindow cancel button", () => {
     },
   );
 
+  it("explains image reuse beside Regenerate using only the reloaded question", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        messages: [
+          makeMessage({
+            content: "What do you see?",
+            attachments: [{ id: "image", kind: "image", sizeBytes: 120 }],
+          }),
+          makeMessage({ id: "answer", role: "assistant", content: "A tree.", timestamp: 2 }),
+        ],
+      }),
+    );
+    const action = screen.getByRole("button", { name: /regenerate response/i });
+    expect(action).toHaveAccessibleDescription(
+      "Keiko needs the original images to answer again. If they have expired, attach them to a new question.",
+    );
+    expect(screen.getByText(/Keiko needs the original images/u)).toBeVisible();
+  });
+
   it("does not offer plain regeneration after connecting sources to a plain chat", () => {
     renderWindow(
       makeSession({
@@ -658,6 +684,43 @@ describe("ChatWindow cancel button", () => {
     );
     expect(screen.getByText("Plain answer")).toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /regenerate response/i })).toBeNull();
+  });
+
+  it("puts a cancelled question back in the draft for review without sending it", async () => {
+    const user = userEvent.setup();
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [makeMessage({ content: "Try this question", turnState: "cancelled" })],
+    });
+    renderWindow(session);
+    await user.click(screen.getByRole("button", { name: "Retry in composer" }));
+    expect(session.setDraft).toHaveBeenCalledWith("Try this question");
+    expect(session.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("checks a live edit before the next draft publication when retrying", () => {
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [makeMessage({ content: "Stopped question", turnState: "cancelled" })],
+    });
+    renderWindow(session);
+    const input = screen.getByRole("textbox", { name: "Chat message" });
+    const retry = screen.getByRole("button", { name: "Retry in composer" });
+    input.focus();
+    fireEvent.paste(input, { clipboardData: { getData: () => "Keep this", files: [] } });
+    fireEvent.click(retry);
+    expect(session.setDraft).not.toHaveBeenCalledWith("Stopped question");
+  });
+
+  it("does not replace a draft with a cancelled question", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        draft: "Keep my text",
+        messages: [makeMessage({ content: "Older question", turnState: "cancelled" })],
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Retry in composer" })).not.toBeInTheDocument();
   });
 
   it("does not offer regeneration on an answer a newer stopped question follows", () => {
@@ -1427,6 +1490,38 @@ describe("ChatWindow memory disclosure", () => {
         ? screen.getByText("Checked profile facts omitted by the limit (2)")
         : null,
     );
+  });
+
+  it.each([
+    ["common-only", "Those words are too common to narrow the search. Add a more specific detail."],
+    ["no-topic", "Try naming a topic, project or person to help find a memory."],
+    [undefined, "No memories retrieved for this question."],
+  ] as const)("explains an empty memory search with %s evidence", async (queryWordGap, message) => {
+    const user = userEvent.setup();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        latestMemory: {
+          context: {
+            enabled: true,
+            text: "",
+            memories: [],
+            budget: { tokens: 1200, used: 0 },
+            belowFloorCount: 4,
+            lexicalEvidence: {
+              poolSize: 4,
+              commonQueryWords: queryWordGap === "no-topic" ? 0 : 1,
+              floorDrops: 4,
+              ...(queryWordGap === undefined ? {} : { queryWordGap }),
+            },
+          },
+          actions: [],
+        },
+      }),
+    );
+    await user.click(screen.getByRole("button", { name: "No memories included" }));
+    expect(screen.getByText(message)).toBeInTheDocument();
+    expect(screen.getByText("Memories below the relevance threshold (4)")).toBeInTheDocument();
   });
 
   it("preserves what the last answer selected after a live vault deletion", async () => {
@@ -3172,6 +3267,60 @@ describe("ChatWindow local knowledge scope disclosure", () => {
     expect(screen.queryByText(/Connect a Files window to this chat/u)).toBeNull();
   });
 
+  // #4987 — with several folder or file scopes and no Knowledge Pod the choice cannot change
+  // anything: the picker snapped back to "Multiple sources" without a word.
+  it.each<{ readonly sources: string; readonly second: ChatConnectedScope }>([
+    {
+      sources: "two folders",
+      second: { kind: "workspace-root", root: "/repo-b", relativePaths: [], connectedAtMs: 2 },
+    },
+    {
+      sources: "a folder and one file from it",
+      second: { kind: "files", root: "/repo-a", relativePaths: ["src/a.ts"], connectedAtMs: 2 },
+    },
+  ])("greys out Live Files and says why when only $sources are connected", async ({ second }) => {
+    const user = userEvent.setup();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat({
+          connectedScopes: [
+            { kind: "workspace-root", root: "/repo-a", relativePaths: [], connectedAtMs: 1 },
+            second,
+          ],
+        }),
+      }),
+    );
+
+    await openCombobox(user, "Grounding mode");
+
+    const option = screen.getByRole("option", { name: /Live Files context/u });
+    expect(option).toBeDisabled();
+    expect(option).toHaveTextContent("The connected sources are already used together.");
+    await user.click(option);
+    expect(updateChatMock).not.toHaveBeenCalled();
+  });
+
+  it("keeps Live Files selectable when several folders and a Knowledge Pod are connected", async () => {
+    const user = userEvent.setup();
+    renderWindow(
+      makeSession({
+        activeChat: makeChat({
+          connectedScopes: [
+            { kind: "workspace-root", root: "/repo-a", relativePaths: [], connectedAtMs: 1 },
+            { kind: "workspace-root", root: "/repo-b", relativePaths: [], connectedAtMs: 2 },
+          ],
+          localKnowledgeScopes: [
+            { kind: "capsule", capsuleId: makeCapsuleId("cap-a"), connectedAtMs: 3 },
+          ],
+        }),
+      }),
+    );
+
+    await openCombobox(user, "Grounding mode");
+
+    expect(screen.getByRole("option", { name: "Live Files context" })).not.toBeDisabled();
+  });
+
   it("clears mixed folder and knowledge grounding when Model only is selected", async () => {
     const user = userEvent.setup();
     const replaceChat = vi.fn();
@@ -3415,6 +3564,50 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
     },
   );
 
+  // The server refuses every question of a Chat with a GitHub Pod for such a model, so the notice
+  // says that and names each way out, not only that some tools are missing.
+  it.each([
+    {
+      locale: "en",
+      notice:
+        "With a GitHub Pod selected, questions are not answered until this model passes the tool-calling check in Settings > Models, you choose a model that has passed it, or you switch the GitHub Pod off.",
+    },
+    {
+      locale: "de",
+      notice:
+        "Mit ausgewähltem GitHub-Pod werden Fragen erst beantwortet, wenn dieses Modell die Werkzeugprüfung unter Einstellungen > Modelle bestanden hat, du ein Modell wählst, das sie bestanden hat, oder du den GitHub-Pod ausschaltest.",
+    },
+  ] as const)(
+    "says in $locale that a GitHub Pod's questions wait for a model with tool calling",
+    async ({ locale, notice }) => {
+      await Promise.all([loadLocaleMessages(locale), loadOptionalWidgetMessages(locale)]);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const session = makeSession({
+        activeChat: makeChat({
+          githubPodBinding: {
+            podId: "fa9fcaa1-04e6-41ac-9748-423991f02f1d",
+            bindingGeneration: 1,
+            connectedAtMs: 1,
+          },
+        }),
+        models: [chatModelCapability("example-chat-model")],
+      });
+      try {
+        render(
+          <I18nProvider>
+            <ChatSessionProvider value={session}>
+              <ChatWindow />
+            </ChatSessionProvider>
+          </I18nProvider>,
+        );
+        const hint = (await screen.findByText(notice)).closest("output");
+        expect(hint).toHaveAttribute("data-tone", "hint");
+      } finally {
+        window.localStorage.removeItem(I18N_STORAGE_KEY);
+      }
+    },
+  );
+
   it.each([
     {
       locale: "en",
@@ -3449,7 +3642,7 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
           </I18nProvider>,
         );
 
-        expect(await screen.findByText(notice)).toHaveAttribute("role", "alert");
+        expect(await screen.findByRole("alert", { name: notice })).toBeVisible();
         const send = screen.getByRole("button", { name: sendLabel });
         expect(send).toHaveAttribute("aria-disabled", "true");
         expect(send).toHaveAttribute("aria-describedby", "cmp-no-model-alert");
@@ -3533,10 +3726,10 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
       }),
     );
     expect(
-      await screen.findByText(
-        "No conversation model is currently available. Check gateway and model status in Settings.",
-      ),
-    ).toHaveAttribute("role", "alert");
+      await screen.findByRole("alert", {
+        name: "No conversation model is currently available. Check gateway and model status in Settings.",
+      }),
+    ).toBeVisible();
   });
 
   it("offers the way to the model settings beside a failed check and an unchecked model", async () => {
@@ -3578,7 +3771,7 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         activeChat: makeChat(),
       }),
     );
-    await openCombobox(user, "Models");
+    await openCombobox(user, /^(?:Models$|Chat model: )/u);
     expect(screen.getByRole("option", { name: "test-chat-1" })).toBeInTheDocument();
     expect(screen.getByRole("option", { name: "test-chat-2" })).toBeInTheDocument();
   });
@@ -3598,9 +3791,9 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         }),
       );
 
-      await openCombobox(user, "Models");
+      await openCombobox(user, /^(?:Models$|Chat model: )/u);
       await user.keyboard("{Escape}");
-      await openCombobox(user, "Models");
+      await openCombobox(user, /^(?:Models$|Chat model: )/u);
 
       expect(onCatalogRefresh).toHaveBeenCalledTimes(2);
       for (const [event] of onCatalogRefresh.mock.calls as [Event][]) {
@@ -3627,14 +3820,23 @@ describe("ChatWindow conversation model dropdown (Issue #144)", () => {
         activeChat: makeChat(),
       }),
     );
-    await openCombobox(user, "Models");
+    await openCombobox(user, /^(?:Models$|Chat model: )/u);
     expect(screen.queryByRole("option", { name: "test-embedding-1" })).toBeNull();
     expect(screen.getByRole("option", { name: "test-chat-1" })).toBeInTheDocument();
   });
 });
 
 describe("ChatWindow compact responsive controls (#1216)", () => {
+  // The row lays itself out from its measured width, which jsdom does not know.
+  function narrowRow(): void {
+    vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(160);
+  }
+  afterEach(() => {
+    vi.restoreAllMocks();
+  });
+
   it("compacts model controls while keeping send anchored", () => {
+    narrowRow();
     const model = { ...chatModelCapability("test-chat-1"), workflowEligible: true };
     const { container } = render(
       <ChatSessionProvider
@@ -3645,7 +3847,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
           draft: "hello",
         })}
       >
-        <ChatWindow compact controlsNarrow barCompact workflowCompact />
+        <ChatWindow compact controlsNarrow workflowCompact />
       </ChatSessionProvider>,
     );
 
@@ -3653,11 +3855,15 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     expect(screen.queryByRole("button", { name: "Launch workflow" })).toBeNull();
 
     const modelControl = container.querySelector(".cmp-model");
-    // The chip sits at the left edge, so its tip opens to the right and is not cut off.
-    expect(modelControl).toHaveClass("cmp-model-compact", "cmp-tip-start");
+    expect(modelControl).toHaveClass("cmp-model-compact");
     // The compact chip hides the model's name, so its accessible name and tip carry it
     // (FU-1214-07.5).
-    expect(modelControl).toHaveAttribute("data-tip", "Chat model: test-chat-1");
+    // The tip is the trigger's own: one on the wrapper stays open while the trigger has the focus.
+    expect(modelControl).not.toHaveAttribute("data-tip");
+    expect(screen.getByRole("combobox", { name: "Chat model: test-chat-1" })).toHaveAttribute(
+      "title",
+      "Chat model: test-chat-1",
+    );
     expect(screen.getByRole("combobox", { name: "Chat model: test-chat-1" })).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Send message" })).toHaveAttribute(
       "data-tip",
@@ -3665,7 +3871,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     );
   });
 
-  it("keeps model controls compact when workflowCompact is requested by the window frame", () => {
+  it("keeps the model's name while the row has room, whatever the window frame reports", () => {
     const model = { ...chatModelCapability("test-chat-1"), workflowEligible: true };
     const { container } = render(
       <ChatSessionProvider
@@ -3675,12 +3881,15 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
           activeChat: makeChat({ selectedModel: model.id }),
         })}
       >
-        <ChatWindow compact barCompact workflowCompact />
+        <ChatWindow compact workflowCompact />
       </ChatSessionProvider>,
     );
 
     expect(screen.queryByRole("button", { name: "Launch workflow" })).toBeNull();
-    expect(container.querySelector(".cmp-model")).toHaveClass("cmp-model-compact");
+    expect(container.querySelector(".cmp-model")).not.toHaveClass("cmp-model-compact");
+    expect(screen.getByRole("combobox", { name: "Chat model: test-chat-1" })).toHaveTextContent(
+      "test-chat-1",
+    );
   });
 
   // 2026-11-29: a screenshot pasted into the chat composer is attached like a dropped one.
@@ -3706,7 +3915,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     });
   });
 
-  it("keeps attach and model controls left while action buttons stay right", () => {
+  it("keeps the plus and the model left while action buttons stay right", () => {
     const model = {
       ...chatModelCapability("test-chat-1"),
       supportsDocumentInput: true,
@@ -3726,20 +3935,18 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
 
     const leftGroup = container.querySelector(".cmp-bar-model");
     const rightGroup = container.querySelector(".cmp-bar-main:not(.cmp-bar-main-voice-dialog)");
-    const attachButton = screen.getByRole("button", { name: "Attach file" });
-    const modelTrigger = screen.getByRole("combobox", { name: "Models" });
+    const plus = screen.getByRole("button", { name: "Add and more" });
+    const modelTrigger = screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u });
     const sendButton = screen.getByRole("button", { name: "Send message" });
 
-    expect(leftGroup).toContainElement(attachButton);
     expect(leftGroup).toContainElement(modelTrigger);
-    expect(rightGroup).not.toContainElement(attachButton);
+    expect(rightGroup).not.toContainElement(plus);
     expect(rightGroup).toContainElement(sendButton);
     expect(
-      Boolean(
-        attachButton.compareDocumentPosition(modelTrigger) & Node.DOCUMENT_POSITION_FOLLOWING,
-      ),
+      Boolean(plus.compareDocumentPosition(modelTrigger) & Node.DOCUMENT_POSITION_FOLLOWING),
     ).toBe(true);
-    expect(attachButton.querySelector('path[d="M12 5v14M5 12h14"]')).not.toBeNull();
+    expect(plus.querySelector('path[d="M12 5v14M5 12h14"]')).not.toBeNull();
+    expect(unboundComposerControls()).toEqual([]);
   });
 
   it.each([9, 10, 20])(
@@ -3760,7 +3967,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
           <ChatWindow />
         </ChatSessionProvider>,
       );
-      await user.click(screen.getByRole("combobox", { name: "Models" }));
+      await user.click(screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u }));
       expect(screen.queryByRole("searchbox", { name: "Search models..." }) !== null).toBe(
         count >= 10,
       );
@@ -3768,6 +3975,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
   );
 
   it("opens a readable model menu without search for a short list", async () => {
+    narrowRow();
     const user = userEvent.setup();
     const model = { ...chatModelCapability("test-chat-1"), workflowEligible: true };
     render(
@@ -3778,7 +3986,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
           activeChat: makeChat({ selectedModel: model.id }),
         })}
       >
-        <ChatWindow compact controlsNarrow barCompact workflowCompact />
+        <ChatWindow compact controlsNarrow workflowCompact />
       </ChatSessionProvider>,
     );
 
@@ -5052,6 +5260,28 @@ describe("ChatWindow message copy", () => {
     scrollSpy.mockRestore();
   });
 
+  // FU-1222-12.13: the first loaded question is not the first question of the conversation.
+  it("numbers the questions only when the conversation is loaded from its start", () => {
+    const messages = ["u1", "u2"].map((id, index) =>
+      makeMessage({ id, role: "user", content: `Ask ${id}`, timestamp: index }),
+    );
+    const names = (load?: () => Promise<void>): (string | null)[] => {
+      cleanup();
+      renderWindow(makeSession({ activeChat: makeChat(), messages, loadEarlierMessages: load }));
+      return within(screen.getByRole("navigation", { name: "Conversation questions" }))
+        .getAllByRole("button")
+        .map((button) => button.getAttribute("aria-label"));
+    };
+    expect(names()).toEqual([
+      expect.stringMatching(/^Ask u1 .*: Jump to question 1$/u),
+      expect.stringMatching(/^Ask u2 .*: Jump to question 2$/u),
+    ]);
+    expect(names(() => Promise.resolve())).toEqual([
+      expect.stringMatching(/^Ask u1 .*: Jump to this question$/u),
+      expect.stringMatching(/^Ask u2 .*: Jump to this question$/u),
+    ]);
+  });
+
   it("offers the messages before the loaded ones, also when none is loaded yet", () => {
     const loadEarlierMessages = vi.fn().mockResolvedValue(undefined);
     const open = (messages: ChatMessage[], load?: typeof loadEarlierMessages): void => {
@@ -5715,17 +5945,17 @@ describe("ChatWindow message copy", () => {
   // whitespace that never resolves into a marker, a backtracking engine retries the whole run
   // from every offset inside it (O(n^2)). Newlines (not spaces/tabs) keep the run intact through
   // sanitizeRepositoryEvidenceText's own space/tab collapsing pass, so this exercises the citation
-  // stripper directly. Empirically, the old shape took ~300ms at this input size on ordinary
-  // hardware; the fixed implementation (matchAll + a bounded backward whitespace scan) is O(n)
-  // and completes in low single-digit milliseconds.
+  // stripper directly. The text read is counted, not timed: a loaded machine cannot fail it.
   it("strips citation markers from a huge non-matching whitespace run in O(n), not O(n^2)", () => {
-    const adversarial = `${"\n".repeat(25_000)}no marker here`;
-    const start = performance.now();
-    const result = copyableMessageText(adversarial);
-    const elapsed = performance.now() - start;
+    const adversarial = (size: number): string => `${"\n".repeat(size)}no marker here`;
 
-    expect(result).toBe(adversarial);
-    expect(elapsed).toBeLessThan(200);
+    expect(copyableMessageText(adversarial(25_000))).toBe(adversarial(25_000));
+    expect(regexScanGrowth((size) => copyableMessageText(adversarial(size), 1))).toBeLessThan(2.5);
+    // A marker after the run is stripped with its whitespace, read back once.
+    expect(copyableMessageText(`End${"\n".repeat(400)}[1]`, 1)).toBe("End");
+    expect(
+      regexScanGrowth((size) => copyableMessageText(`End${"\n".repeat(size)}[1]`, 1)),
+    ).toBeLessThan(2.5);
   });
 
   describe("rootDisplayName", () => {
@@ -5742,17 +5972,12 @@ describe("ChatWindow message copy", () => {
 
     // SonarCloud S8786 regression — `/\/+$/u` is unanchored at the start, so a backtracking
     // engine retries a long slash run that never reaches the true end from every offset inside
-    // it (O(n^2)). Empirically, the old shape took ~225ms at this input size on ordinary
-    // hardware; the fixed implementation (a manual backward scan) is O(n) and completes in
-    // low single-digit milliseconds.
+    // it (O(n^2)). The text read is counted, not timed: a loaded machine cannot fail it.
     it("trims a huge non-terminal slash run in O(n), not O(n^2)", () => {
-      const adversarial = `${"/".repeat(25_000)}x`;
-      const start = performance.now();
-      const result = rootDisplayName(adversarial);
-      const elapsed = performance.now() - start;
+      const adversarial = (size: number): string => `${"/".repeat(size)}x`;
 
-      expect(result).toBe("x");
-      expect(elapsed).toBeLessThan(200);
+      expect(rootDisplayName(adversarial(25_000))).toBe("x");
+      expect(regexScanGrowth((size) => rootDisplayName(adversarial(size)))).toBeLessThan(2.5);
     });
   });
 
@@ -7200,7 +7425,12 @@ describe("ChatWindow private draft and skill recovery", () => {
         },
       }),
     );
-    expect(screen.getByRole("alert")).toHaveTextContent("Another window changed the saved draft");
+    expect(screen.getByRole("alert")).toHaveTextContent(
+      "Two versions of this draft are available.",
+    );
+    expect(screen.getByRole("textbox", { name: "Chat message" })).toHaveTextContent(
+      "Local private text",
+    );
     expect(keepLocal).not.toHaveBeenCalled();
     expect(restoreSaved).not.toHaveBeenCalled();
     await userEvent.click(screen.getByRole("button", { name: "Keep this draft" }));
@@ -8012,7 +8242,7 @@ describe("The answer of a turn that ended early, worded in the person's language
     expect(text).toContain("In diesem Durchgang erledigt:");
     expect(text).toContain("Jira-Vorgang erstellen REQ-1");
     expect(text).toContain(
-      "Gesendet, aber nicht bestätigt — prüfe das in Jira, bevor du es erneut versuchst:",
+      "Gesendet, aber nicht bestätigt — prüfe das, bevor du es erneut versuchst:",
     );
     expect(text).toContain("Jira-Vorgänge anlegen (Eintrag 2, ohne Schlüssel) (unsicher)");
     expect(text).toContain("Gestartet, aber nicht abgeschlossen");

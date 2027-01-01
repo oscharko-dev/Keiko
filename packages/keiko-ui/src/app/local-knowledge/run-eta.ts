@@ -30,18 +30,18 @@ export interface RunMeasure {
 }
 
 export const ETA_MIN_OBSERVED_MS = 2 * 60_000;
-export const ETA_MIN_FRACTION = 0.05;
-export const ETA_MAX_RATE_DEVIATION = 1 / 3;
+const ETA_MIN_FRACTION = 0.05;
+const ETA_MAX_RATE_DEVIATION = 1 / 3;
 /** The recent rate is read over the last minute of readings. */
-export const ETA_RECENT_WINDOW_MS = 60_000;
+const ETA_RECENT_WINDOW_MS = 60_000;
 /** Readings kept per step: ten minutes at one reading every two seconds. */
 const ETA_MAX_READINGS = 300;
 /** Numbers refresh at most every two seconds; closer readings add nothing. */
 export const ETA_MIN_READING_GAP_MS = 2_000;
 
 /**
- * Adds a reading. Another step, another total or a count that went back starts a new series; a
- * reading less than two seconds after the last one changes nothing.
+ * Start a new series when the step or total changes, or the count or clock goes backwards.
+ * Otherwise ignore readings less than two seconds apart.
  */
 export function recordReading(
   measure: RunMeasure | undefined,
@@ -53,7 +53,9 @@ export function recordReading(
   if (measure?.key !== key || measure.total !== total || last === undefined) {
     return { key, total, readings: [reading] };
   }
-  if (reading.done < last.done) return { key, total, readings: [reading] };
+  if (reading.done < last.done || reading.at < last.at) {
+    return { key, total, readings: [reading] };
+  }
   if (reading.at - last.at < ETA_MIN_READING_GAP_MS) return measure;
   const readings = [...measure.readings, reading];
   return { key, total, readings: readings.slice(-ETA_MAX_READINGS) };
@@ -75,7 +77,7 @@ function advancePoints(readings: readonly RunReading[]): readonly RunReading[] {
 }
 
 /** The first and last readings, once they span two minutes and five percent of the total. */
-function observedLongEnough(
+export function observedLongEnough(
   measure: RunMeasure,
 ): { readonly first: RunReading; readonly last: RunReading } | undefined {
   const first = measure.readings[0];

@@ -136,6 +136,7 @@ export {
 // Shared, fs-agnostic SQLite corruption classifier — the pure subset lifted out of the per-store db
 // lifecycles [GEN-DUP-SEMANTIC-019 / GEN-DUP-NEAR-002].
 export type { SqliteErrorLike, SqliteErrorUnwrap } from "./sqlite-corruption.js";
+export { isStorageFullError } from "./storage-full.js";
 export {
   SqliteQuickCheckError,
   sqliteErrorLike,
@@ -205,6 +206,7 @@ export {
   readWindowsProcessCommandLine,
 } from "./windows-process-identity.js";
 export type { WindowsProcessIdentityOptions } from "./windows-process-identity.js";
+export { readAppContainerDirectories } from "./windows-appcontainer-directory-read.js";
 export {
   resolveWindowsUrlOpener,
   WINDOWS_URL_OPENER_SUCCESS_STATUS,
@@ -292,3 +294,20 @@ export {
 } from "./windows-shortcuts.js";
 
 export * from "./errors/index.js";
+export {
+  startTempRecovery,
+  tempHandoffFailures,
+  makeGitSocketDirectory,
+  sweepNpmCopies,
+  makeTempDirectory,
+  prepareTempDirectory,
+  lendTempDirectories,
+  forgetTempDirectory,
+} from "./temp-ownership.js";
+export {
+  assertQuickCheckOk,
+  duringDataUpgrade,
+  setStoredDataObserver,
+  type StoredDataObserver,
+  type StoredDataWork,
+} from "./data-upgrade-notice.js";

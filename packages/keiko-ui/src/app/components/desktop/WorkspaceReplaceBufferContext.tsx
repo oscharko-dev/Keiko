@@ -11,7 +11,7 @@ import {
 } from "react";
 import type {
   WorkspaceReplaceApplyConflict,
-  WorkspaceReplaceApplyFile,
+  WorkspaceReplacePreviewFileEdit,
 } from "@oscharko-dev/keiko-contracts";
 
 export type WorkspaceReplaceOpenBufferResult =
@@ -20,7 +20,7 @@ export type WorkspaceReplaceOpenBufferResult =
   | { readonly status: "conflict"; readonly conflict: WorkspaceReplaceApplyConflict };
 
 export type WorkspaceReplaceOpenBufferApply = (
-  file: WorkspaceReplaceApplyFile,
+  file: WorkspaceReplacePreviewFileEdit,
 ) => Promise<WorkspaceReplaceOpenBufferResult> | WorkspaceReplaceOpenBufferResult;
 
 interface WorkspaceReplaceBufferRegistryApi {
@@ -31,7 +31,7 @@ interface WorkspaceReplaceBufferRegistryApi {
   ) => () => void;
   readonly apply: (
     root: string,
-    file: WorkspaceReplaceApplyFile,
+    file: WorkspaceReplacePreviewFileEdit,
   ) => Promise<WorkspaceReplaceOpenBufferResult>;
 }
 
@@ -62,7 +62,7 @@ export function WorkspaceReplaceBufferProvider({
   const apply = useCallback(
     async (
       root: string,
-      file: WorkspaceReplaceApplyFile,
+      file: WorkspaceReplacePreviewFileEdit,
     ): Promise<WorkspaceReplaceOpenBufferResult> => {
       const handler = buffersRef.current.get(bufferKey(root, file.path));
       if (handler === undefined) return { status: "not-open" };

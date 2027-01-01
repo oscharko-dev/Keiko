@@ -493,13 +493,23 @@ export interface CapsuleSetActionResponse {
   readonly capsuleSetId: CapsuleSetId;
 }
 
+// A confirmed removal invalidates names in open chats. The event carries no source identity.
+export const KNOWLEDGE_SOURCE_REMOVED_EVENT = "keiko:knowledge-source-removed";
+
+function announceSourceRemoval(): void {
+  if (typeof window !== "undefined")
+    window.dispatchEvent(new Event(KNOWLEDGE_SOURCE_REMOVED_EVENT));
+}
+
 export async function deleteCapsuleSet(
   capsuleSetId: CapsuleSetId,
 ): Promise<CapsuleSetActionResponse> {
-  return fetchJson<CapsuleSetActionResponse>(
+  const response = await fetchJson<CapsuleSetActionResponse>(
     `/api/local-knowledge/capsule-sets/${encodeURIComponent(capsuleSetId)}`,
     { method: "DELETE" },
   );
+  announceSourceRemoval();
+  return response;
 }
 
 // ---------------------------------------------------------------------------
@@ -536,16 +546,6 @@ export async function updateCapsuleContextualRetrieval(
   return fetchJson<CapsuleDetail>(
     `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}`,
     { method: "PATCH", body: JSON.stringify({ contextualRetrieval }) },
-  );
-}
-
-export async function updateCapsuleModelUsePolicy(
-  capsuleId: KnowledgeCapsuleId,
-  modelUsePolicy: KnowledgePodModelUsePolicy,
-): Promise<CapsuleDetail> {
-  return fetchJson<CapsuleDetail>(
-    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}`,
-    { method: "PATCH", body: JSON.stringify({ modelUsePolicy }) },
   );
 }
 
@@ -663,6 +663,20 @@ export async function disconnectCapsule(
 }
 
 // ---------------------------------------------------------------------------
+// DELETE /api/local-knowledge/capsules/:id/sources/:sourceId
+// ---------------------------------------------------------------------------
+
+export async function removeCapsuleSource(
+  capsuleId: KnowledgeCapsuleId,
+  sourceId: string,
+): Promise<CapsuleActionResponse> {
+  return fetchJson<CapsuleActionResponse>(
+    `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/sources/${encodeURIComponent(sourceId)}`,
+    { method: "DELETE", body: JSON.stringify({ confirm: true }) },
+  );
+}
+
+// ---------------------------------------------------------------------------
 // PATCH /api/local-knowledge/capsules/:id/sources/:sourceId/root
 // ---------------------------------------------------------------------------
 
@@ -695,7 +709,15 @@ export interface SourceIndexStats {
 }
 
 export interface CapsuleDetail {
+  /** Passages already staged for this pod's new search model, separate from the live index. */
+  readonly replacementProgress?: { readonly embedded: number; readonly total: number };
   readonly capsule: KnowledgeCapsule;
+  /** The connection of a pod that only a sync fills, as in the pod list. */
+  readonly connectorAuthRef?: string;
+  /** Sync owns every source, even when the connection cannot be resolved for display. */
+  readonly connectorOnly?: boolean;
+  /** The current connection's pending or running Sync job. */
+  readonly activeSyncJobId?: string;
   readonly health: CapsuleHealth;
   readonly sources: readonly SourceIndexStats[];
   readonly parserDiagnostics: readonly ParserDiagnostic[];
@@ -734,10 +756,12 @@ export async function deleteCapsule(capsuleId: KnowledgeCapsuleId): Promise<Caps
     deleteIndex: true,
     deleteSources: false,
   };
-  return fetchJson<CapsuleActionResponse>(
+  const response = await fetchJson<CapsuleActionResponse>(
     `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}`,
     { method: "DELETE", body: JSON.stringify(request) },
   );
+  announceSourceRemoval();
+  return response;
 }
 
 // ---------------------------------------------------------------------------
@@ -851,14 +875,23 @@ export async function startEmbeddingMigration(
   target: EmbeddingMigrationTargetModel,
   pods: readonly EmbeddingMigrationPodRequest[],
 ): Promise<EmbeddingMigrationStatusResponse> {
-  return fetchJson<EmbeddingMigrationStatusResponse>("/api/local-knowledge/embedding-migration", {
-    method: "POST",
-    body: JSON.stringify({
-      targetModelId: target.modelId,
-      targetRevision: target.revision,
-      pods,
-    } satisfies EmbeddingMigrationStartRequest),
-  });
+  const status = await fetchJson<EmbeddingMigrationStatusResponse>(
+    "/api/local-knowledge/embedding-migration",
+    {
+      method: "POST",
+      body: JSON.stringify({
+        targetModelId: target.modelId,
+        targetRevision: target.revision,
+        pods,
+      } satisfies EmbeddingMigrationStartRequest),
+    },
+  );
+  // The server has applied the choices. Failed deletions still appear in the catalog.
+  const remaining = new Set(status.pods.map((pod) => pod.capsuleId));
+  if (pods.some((pod) => pod.choice === "delete" && !remaining.has(pod.capsuleId))) {
+    announceSourceRemoval();
+  }
+  return status;
 }
 
 // Names the run the person saw, so a window that is out of date never stops a newer change.

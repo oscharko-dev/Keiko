@@ -1,5 +1,6 @@
 import {
   approvalRequestIsLive,
+  approvalRequestSignal,
   bindApprovalRequest,
   carryApprovalRequest,
 } from "./approvalRequest.js";
@@ -244,13 +245,13 @@ export function createCodingToolApprovalBridge(
   const bindings = new Map<string, number>();
   const declined = new Set<string>();
   const refused = new Set<string>();
-  const consumedPlans = new Map<string, string>();
+  const consumedPlans = new Map<string, ApprovedAction>();
   return {
     takeApprovedPlan: ({ runId, request }): string | undefined => {
       const key = requestBindingKey(runId, request);
-      const digest = consumedPlans.get(key);
+      const record = consumedPlans.get(key);
       consumedPlans.delete(key);
-      return digest;
+      return approvalRequestSignal(record)?.aborted === true ? undefined : record?.planDigest;
     },
     ...(commitService === undefined ? {} : commitApprovalMethods(commitService)),
     ...(gitService === undefined ? {} : stageApprovalMethods(gitService)),
@@ -411,7 +412,7 @@ function activatePermission(
 
 function consumeApprovedAction(
   approved: Map<string, ApprovedAction>,
-  consumedPlans: Map<string, string>,
+  consumedPlans: Map<string, ApprovedAction>,
   input: {
     readonly runId: string;
     readonly request: ApprovableToolRequest;
@@ -438,12 +439,16 @@ function consumeApprovedAction(
  */
 function carryPlan(
   record: ApprovedAction | undefined,
-  consumedPlans: Map<string, string>,
+  consumedPlans: Map<string, ApprovedAction>,
   key: string,
 ): boolean {
   if (record?.planShown !== true) return true;
+  // Cancellation ends the handover, but the original binding still prevents replay.
+  for (const [spentKey, spent] of consumedPlans) {
+    if (approvalRequestSignal(spent)?.aborted === true) consumedPlans.delete(spentKey);
+  }
   if (record.planDigest === undefined || consumedPlans.size >= MAX_APPROVED_RECORDS) return false;
-  consumedPlans.set(key, record.planDigest);
+  consumedPlans.set(key, record);
   return true;
 }
 
@@ -564,7 +569,7 @@ function forgetRunKeys(keys: Set<string>, runId: string): void {
   }
 }
 
-function forgetRunPlans(plans: Map<string, string>, runId: string): void {
+function forgetRunPlans(plans: Map<string, ApprovedAction>, runId: string): void {
   const prefix = `${runId}\u0000`;
   for (const key of plans.keys()) {
     if (key.startsWith(prefix)) plans.delete(key);

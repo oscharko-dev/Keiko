@@ -8,6 +8,7 @@ import {
   boundedGuidance,
   JIRA_EXISTING_GUIDANCE,
   JIRA_LOCAL_REFUSAL_GUIDANCE,
+  JIRA_NEEDS_PERSON_GUIDANCE,
   JIRA_PERMISSION_GUIDANCE,
   JIRA_REJECTED_GUIDANCE,
   JIRA_UNCERTAIN_GUIDANCE,
@@ -1184,6 +1185,12 @@ describe("the guidance of a refusal says who refused it and what to do (#4357 AC
     expect(
       refuse("field-validation", { fieldErrors: [{ fieldId: "summary", message: "m" }] }),
     ).toBe(JIRA_LOCAL_REFUSAL_GUIDANCE);
+  });
+  it("tells the model to ask the person when only the person can settle the refusal", () => {
+    expect(refuse("conflict", { needsPerson: true, messages: ["m"] })).toBe(
+      JIRA_NEEDS_PERSON_GUIDANCE,
+    );
+    expect(JIRA_NEEDS_PERSON_GUIDANCE).not.toMatch(/once/u);
   });
   it("gives a permission refusal the permission words only when Jira said it", () => {
     const fromJira = refuse("permission-denied", { fromJira: true, messages: ["No permission."] });

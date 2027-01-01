@@ -35,7 +35,8 @@ missing, ambiguous, changing or malformed inputs. Local staged, unstaged and unt
 reported as divergence counts, never included in committed change evidence.
 
 `repositoryId` locates a local checkout. `remoteDigest` identifies a GitHub repository using the
-shared intake producer's SHA-256 of the lower-case identity `github.com/<owner>/<repository>`.
+shared intake producer's SHA-256 of the server's web address without its scheme and the lower-case
+`<owner>/<repository>`, for example `github.com/<owner>/<repository>` (ADR-0086 D13).
 Same-repository comparisons use the remote digest. Two equivalent clones may share a snapshot
 digest while retaining different local access bindings; local-only snapshots retain their
 checkout identity in the digest. Timestamps and transient access handles are not semantic change

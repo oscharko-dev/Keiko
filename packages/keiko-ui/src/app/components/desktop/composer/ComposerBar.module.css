@@ -1,0 +1,124 @@
+/* The composer's one row (design-system/components.html#composer). It never wraps: what does not fit
+   gives way in the order of composerBarPlan.ts. The doubled class outranks the wrapping rules
+   globals.css keeps for `.cmp-bar` in a narrow browser. */
+.cmpBar.cmpBar {
+  /* One edge for every control at rest, strong enough to be seen on the dark card. */
+  --border-subtle: var(--border-strong);
+  /* composerBarPlan.ts COMPOSER_BAR_GAP */
+  gap: 6px;
+  flex-wrap: nowrap;
+  justify-content: flex-start;
+}
+
+.cmpBar.cmpBar :is(.cmpModelGroup, .cmpActions) {
+  flex-wrap: nowrap;
+  gap: 6px;
+}
+
+.cmpBar.cmpBar .cmpModelGroup {
+  flex: 0 1 auto;
+}
+
+.cmpBar.cmpBar .cmpActions {
+  flex: none;
+}
+
+.cmpBar.cmpBar :is(.cmpIcon, .cmpSelect) {
+  color: var(--text-primary);
+}
+
+.cmpBar.cmpBar .cmpSelect {
+  gap: var(--space-4);
+}
+
+/* An icon keeps its square; a chip with a name gives the room. */
+.cmpBar.cmpBar .cmpIcon {
+  flex: none;
+}
+
+/* Something is on behind the plus: a mark, and the words in its tooltip and accessible name. */
+.cmpPlusMark {
+  position: absolute;
+  inset-block-start: -3px;
+  inset-inline-end: -3px;
+  inline-size: 10px;
+  block-size: 10px;
+  border: 2px solid var(--card-surface);
+  border-radius: 50%;
+  background: var(--accent-text);
+}
+
+.cmpMenu {
+  position: fixed;
+  z-index: 100100;
+  box-sizing: border-box;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1px;
+  max-inline-size: calc(100vw - 2 * var(--space-4));
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: var(--space-2);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-floating);
+  color: var(--text-primary);
+  background: var(--surface-overlay);
+  box-shadow: var(--card-shadow);
+  font-size: var(--text-body-sm);
+}
+
+.cmpMenuRow {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-block-size: var(--control-height);
+  margin: 0;
+  padding: var(--space-2) var(--space-5);
+  border: 0;
+  border-radius: var(--radius-control);
+  color: inherit;
+  background: transparent;
+  text-align: start;
+}
+
+button.cmpMenuRow {
+  cursor: pointer;
+}
+
+button.cmpMenuRow:hover:not(:disabled) {
+  background: var(--button-secondary-surface-hover);
+}
+
+button.cmpMenuRow:focus-visible {
+  outline: var(--focus-w) solid var(--focus-ring);
+  outline-offset: -2px;
+}
+
+button.cmpMenuRow:disabled {
+  color: var(--text-tertiary);
+  cursor: default;
+}
+
+.cmpMenuIcon {
+  display: grid;
+  flex: none;
+  inline-size: 16px;
+  place-items: center;
+  color: var(--text-secondary);
+}
+
+.cmpMenuLabel {
+  flex: 1 1 auto;
+}
+
+.cmpMenuDetail {
+  min-inline-size: 0;
+  color: var(--text-secondary);
+  overflow-wrap: anywhere;
+  text-align: end;
+}
+
+.cmpMenuDetail[data-active] {
+  color: var(--accent-on-tint);
+  font-weight: 600;
+}

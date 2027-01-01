@@ -1,7 +1,48 @@
 export const EN_MESSAGES = {
+  "askHuman.name": "Ask Human",
+  "askHuman.open": "Information requested",
+  "askHuman.manual": "Run ended. Save your answer locally",
+  "askHuman.manualNote":
+    "Permission for this run has expired. Your answer stays here. You can review, edit and send it yourself in a new run.",
+  "askHuman.saveLocally": "Save for a new run",
+  "askHuman.savedNote":
+    "The previous run ended. Only you can put the answer in a draft and send it.",
+  "askHuman.saved": "Answer saved",
+  "askHuman.closed": "Run ended",
+  "askHuman.draft": "Answer in draft",
+  "askHuman.used": "Sent in a new message",
+  "askHuman.endedNote": "This run ended. You can no longer answer this question.",
+  "askHuman.answer": "Your answer",
+  "askHuman.reading": "Loading your answer…",
+  "askHuman.again": "Start again",
+  "askHuman.busy": "Your message is still here. Send or clear it first.",
+  "askHuman.ready": "Review your draft before sending.",
+  "askHuman.prepare":
+    "Start again puts your answer in the message field. You decide when to send it.",
+  "askHuman.sent": "Information sent",
+  "askHuman.refused": "Information refused",
+  "askHuman.dismissed": "Request dismissed",
+  "askHuman.stopped": "Asking stopped",
+  "askHuman.ended": "Request ended",
+  "askHuman.needs_internet": "Information from the internet",
+  "askHuman.needs_source": "Information from a source",
+  "askHuman.why": "Why it is needed",
+  "askHuman.source": "Where to look",
+  "askHuman.entry": "Paste the information",
+  "askHuman.send": "Send information",
+  "askHuman.refuse": "Refuse",
+  "askHuman.stop": "Stop asking in this run",
+  "askHuman.rejected": "The information could not be sent. Check the text and try again.",
+  "askHuman.unavailable": "Could not update Ask Human. Try again.",
+  "askHuman.retry": "Try again",
+  "askHuman.managed": "Built-in server",
+  "askHuman.enabled": "Enabled",
+  "askHuman.disabled": "Disabled",
   "chat.pendingCancellation.unconfirmed": "Cancellation could not be confirmed. Try Stop again.",
   "chat.pendingObservation.unknown":
     "The status of this review is unknown. Reload the page to check it again.",
+  "editor.diff.original": "Original",
+  "editor.diff.modified": "Modified",
   "editor.taskWorkspaceAccess.checking": "Connecting to the task workspace…",
   "editor.taskWorkspaceAccess.checkingDescription":
     "Keiko is checking this browser's local workspace access.",
@@ -41,6 +82,7 @@ export const EN_MESSAGES = {
   "rail.quality": "Quality Intelligence",
   "rail.promptEnhancer": "Prompt Enhancer",
   "rail.coding": "Coding Workbench",
+  "rail.waitingWorkbench": "Go to pending Workbench decision",
   "rail.localKnowledge": "Knowledge Pods",
   "rail.localKnowledge.processing": "{label}, processing",
   "rail.editor": "Editor",
@@ -113,6 +155,7 @@ export const EN_MESSAGES = {
   "common.tryAgain": "Try again",
   "common.dismiss": "Dismiss",
   "common.close": "Close",
+  "common.opensInNewTab": "(opens in new tab)",
   "gatewaySetup.loading.title": "Preparing model gateway setup",
   "gatewaySetup.loading.description":
     "Loading the local setup controls. No provider request has been started.",
@@ -158,7 +201,7 @@ export const EN_MESSAGES = {
   "shell.error.body":
     "The desktop failed while rendering, so nothing could be shown. Your projects, chats and files are untouched.",
   "shell.error.hint":
-    "A saved keyboard shortcut override is the usual cause, and it is reapplied on every start. Reset the saved shortcuts to clear it, or reload if you think the failure was one-off.",
+    "Reload Keiko first. If this happens every time, a saved keyboard shortcut override can be the cause. The reset then removes all shortcuts you changed yourself.",
   "shell.error.resetShortcuts": "Reset saved shortcuts and reload",
   "shell.error.reload": "Reload Keiko",
   "shell.error.resetFailed":
@@ -170,6 +213,12 @@ export const EN_MESSAGES = {
     "Keiko was probably updated while this page stayed open. Reload Keiko to load the current version; your windows are restored afterwards.",
   "window.tooSmall.title": "Too small to show {label}",
   "window.tooSmall.body": "Enlarge the window or zoom its content out",
+  "window.tooSmall.fit": "Fit content",
+  "window.tooSmall.unlock": "Unlock the layout to enlarge this window.",
+  "window.tooSmall.fullscreen": "Use the full workspace to make room for this window.",
+  "window.tooSmall.workspaceZoom": "Zoom the workspace out to make room for this window.",
+  "window.tooSmall.zoomWorkspace": "Zoom workspace out",
+  "window.tooSmall.browserZoom": "Zoom the browser out to make room for this window.",
   "window.connectPort.title": "Click to connect to another window",
   "window.connectPort.aria": "Connect {title} from {edge} edge",
   "window.edge.top": "top",
@@ -272,6 +321,8 @@ export const EN_MESSAGES = {
   "window.minimize": "Minimize {label} window",
   "window.restore": "Restore {label} window",
   "window.fullscreen": "Full screen {label} window",
+  "window.answerRetained":
+    "Your answer is still here. Send or clear it before closing this window.",
   "window.close": "Close {label} window",
   "workspace.connect.fallbackTitle": "window",
   "workspace.connect.start":
@@ -301,10 +352,7 @@ export const EN_MESSAGES = {
   "command.toggleTheme": "Toggle light / dark theme",
   "command.undoLabelled": "Undo: {label}",
 
-  "chat.modelSelectionRemoved":
-    "The model chosen for this chat is no longer available. Choose another model to continue.",
-  "chat.modelSelectionUnavailable":
-    "The selected model is temporarily unavailable. Choose another available model or wait for it to recover.",
+  "chat.error.openModels": "Open model settings",
   "chat.error.modelNotReady.action": "Open model verification",
   "chat.error.group.retry.message": "That did not go through just now. This is usually temporary.",
   // Editor-agent surface messages live in the lazy `editor-agent-i18n.ts` namespace so opening the
@@ -333,6 +381,7 @@ export const EN_MESSAGES = {
 
   "chat.error.supportId": "Support ID: {correlationId}",
 
+  "chat.grounding.chooseSource": "Choose a source",
   "chat.grounding.sourceLimitTitle": "Source limit reached",
   "chat.grounding.sourceLimit":
     "This chat already has {connectedCount} of {cap} connected sources. Disconnect a source before connecting another.",
@@ -524,7 +573,9 @@ export const EN_MESSAGES = {
   "attachment.notice.noTextLayer":
     '"{name}" holds no readable text (a scan or a picture, for example) — your message will be sent without it. Attach the picture as an image to a model that takes images.',
   "attachment.notice.protectedDocument":
-    '"{name}" is password-protected — your message will be sent without it. Remove the protection and attach it again.',
+    '"{name}" is protected (password or certificate) or stored in an old Office format — your message will be sent without it. Remove the protection or save it in a current format, and attach it again.',
+  "attachment.notice.oversizedDocument":
+    '"{name}" is too large when unpacked — your message will be sent without it. Split the document into smaller files and attach those.',
   "attachment.notice.imageUndeliverable":
     '"{name}" won\'t be sent — the model does not receive image attachments in this conversation. Describe what matters about it in your message instead.',
   "settings.models.retrievalEmbeddingUnavailable":
@@ -538,7 +589,7 @@ export const EN_MESSAGES = {
   "permControl.fullAccess": "Full access",
   "permControl.noteKeiko":
     "No rights by default. You approve while manual; Keiko governs per policy when autonomous.",
-  "permControl.noteLegacyFull": "Legacy: agent acts without prompts.",
+  "permControl.noteLegacyFull": "Legacy: Keiko acts without prompts.",
   "permControl.noteLegacyAsk": "Legacy: you approve each privileged action.",
 } as const;
 

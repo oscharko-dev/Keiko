@@ -5,6 +5,7 @@
 // starting. The closed value is what `process.started` records; no version text leaves the process.
 import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
+import { parsePackageManifestJson } from "./package-manifest-json.js";
 
 export type NodeSupport = "supported" | "unsupported" | "unknown";
 
@@ -103,7 +104,7 @@ export function declaredNodeRange(
   const entry = env.KEIKO_CLI_BIN_PATH;
   if (entry === undefined || entry.length === 0) return undefined;
   try {
-    const manifest = JSON.parse(
+    const manifest = parsePackageManifestJson(
       readFileSync(join(resolve(dirname(entry), "..", ".."), "package.json"), "utf8"),
     ) as { readonly engines?: { readonly node?: unknown } };
     const range = manifest.engines?.node;

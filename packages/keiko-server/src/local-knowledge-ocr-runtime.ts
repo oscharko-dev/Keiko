@@ -1,8 +1,11 @@
 import { spawn, type ChildProcessWithoutNullStreams } from "node:child_process";
-import type {
-  TesseractCommandRequest,
-  TesseractCommandResult,
+import {
+  createOcrAdapterFromEnv,
+  type OcrAdapter,
+  type TesseractCommandRequest,
+  type TesseractCommandResult,
 } from "@oscharko-dev/keiko-local-knowledge";
+import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 
 const MAX_STDOUT_BYTES = 8 * 1024 * 1024;
 const MAX_STDERR_BYTES = 16 * 1024;
@@ -124,4 +127,9 @@ export function runLocalTesseractCommand(
     attachSpawnHandlers({ child, request, state, stdout, timer, onAbort, finish });
     child.stdin.end(Buffer.from(request.stdin));
   });
+}
+
+/** The recognition every indexing lane of this server reads scans and pictures with. */
+export function localOcrAdapterFromEnv(env: EnvSource): OcrAdapter {
+  return createOcrAdapterFromEnv(env, { runner: runLocalTesseractCommand });
 }

@@ -8,12 +8,15 @@ import type {
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { autonomyOptions } from "./autonomyOptions";
 import { useContextDisclosure } from "./useContextDisclosure";
+import { McpTrackingInformation } from "./widgets/panels/McpConnectionFeedback";
 import type { McpServerCatalogStatus, McpServerChoice } from "./useMcpServerChoices";
 import type { PodChoice } from "./useJiraPodChoices";
 import { jiraFailureKey } from "./jiraFailureText";
 import { useFocusFallback } from "./useFocusFallback";
 import { useReadAfterFailure } from "./useReadAfterFailure";
 import { admitsJiraPick, admitsNewPick, type JiraPodSnapshot } from "./podPickAdmission";
+import { COMPOSER_ICON_WIDTH } from "./composer/composerBarPlan";
+import { useComposerControl } from "./composer/ComposerBar";
 import styles from "./ConnectorsMenu.module.css";
 
 interface ConnectorsMenuMode {
@@ -72,6 +75,12 @@ export interface ConnectorsMenuProps {
   readonly configuredMcpSelection?: CodingWorkbenchRuntimeReadiness["configuredMcpSelection"];
   readonly serverSelectionPending?: boolean | undefined;
   readonly mappedCatalogStatus?: McpServerCatalogStatus | undefined;
+  /** What the switches mean for the caller, shown once the runtime reported its policy. */
+  readonly serverHelp?: string | undefined;
+  /** Why no server can be switched: shown in place of the switches, never as a running check. */
+  readonly serversUnavailable?: string | undefined;
+  /** The MCP list is being read again, also quietly: no server can be switched on until it is. */
+  readonly mcpCatalogChecking?: boolean | undefined;
   readonly pods: readonly PodChoice[];
   readonly boundPodId: string | undefined;
   readonly github?: GitHubPodSelectionMenu | undefined;
@@ -315,7 +324,7 @@ interface CatalogStatusProps {
   readonly failed: boolean;
   /** Whether the section shows any row; rows being read again say so themselves. */
   readonly empty: boolean;
-  readonly loadingLabel?: string | undefined;
+  readonly pendingLabel?: string | undefined;
   readonly failedLabel: string;
   readonly emptyLabel: string;
   readonly onRetry: (() => void) | undefined;
@@ -323,7 +332,8 @@ interface CatalogStatusProps {
 
 function catalogStatusText(props: CatalogStatusProps, loadingLabel: string): string | undefined {
   if (props.failed) return props.failedLabel;
-  if (props.loading) return props.loadingLabel ?? (props.empty ? loadingLabel : undefined);
+  if (props.pendingLabel !== undefined) return props.pendingLabel;
+  if (props.loading) return props.empty ? loadingLabel : undefined;
   return props.empty ? props.emptyLabel : undefined;
 }
 
@@ -378,6 +388,9 @@ type ServerSectionProps = Pick<
   | "configuredMcpSelection"
   | "serverSelectionPending"
   | "mappedCatalogStatus"
+  | "serverHelp"
+  | "serversUnavailable"
+  | "mcpCatalogChecking"
   | "loading"
   | "busy"
   | "serversFailed"
@@ -404,12 +417,20 @@ type ConnectorsPanelBodyProps = Omit<ConnectorsMenuProps, "onOpen">;
 
 function ServerSection(props: ServerSectionProps): ReactNode {
   const t = useTranslate();
+  const unavailable =
+    props.configuredMcpSelection === "unavailable"
+      ? t("chat.connectors.mcpUnavailable")
+      : props.serversUnavailable;
   return (
     <ConnectorSection title={t("chat.connectors.mcp")} onManage={props.onManageServers}>
-      {props.configuredMcpSelection === "unavailable" ? (
-        <output className={styles.cmpEmpty}>{t("chat.connectors.mcpUnavailable")}</output>
-      ) : (
+      {unavailable === undefined &&
+        props.servers.some((server) => server.windowsTracked === true) && (
+          <McpTrackingInformation />
+        )}
+      {unavailable === undefined ? (
         <ServerChoices {...props} />
+      ) : (
+        <output className={styles.cmpEmpty}>{unavailable}</output>
       )}
     </ConnectorSection>
   );
@@ -423,6 +444,7 @@ const MAPPED_MCP_CHOICE_HINTS = {
 } as const satisfies Record<MappedChoiceRefusal, Parameters<ReturnType<typeof useTranslate>>[0]>;
 
 interface ServerChoiceRowProps {
+  readonly describedBy: string | undefined;
   readonly server: McpServerChoice;
   readonly checked: boolean;
   readonly section: ServerSectionProps;
@@ -432,10 +454,12 @@ interface ServerChoiceRowProps {
 function serverRowState(
   server: McpServerChoice,
   refusal: MappedChoiceRefusal | "unconfirmed" | undefined,
-  list: Pick<ServerSectionProps, "loading" | "serversFailed">,
+  list: Pick<ServerSectionProps, "loading" | "serversFailed" | "serverSelectionPending">,
   t: ReturnType<typeof useTranslate>,
 ): { readonly tone: McpServerChoice["state"]; readonly hint: string | undefined } {
-  if (list.loading) return { tone: "idle", hint: t("chat.connectors.checking") };
+  // Until the runtime says whether servers start on or off, no switch position is a selection.
+  if (list.loading || list.serverSelectionPending === true)
+    return { tone: "idle", hint: t("chat.connectors.checking") };
   if (list.serversFailed === true || refusal === "unconfirmed")
     return { tone: "idle", hint: undefined };
   if (refusal !== undefined)
@@ -449,11 +473,17 @@ function serverRowState(
 function serversChecking(section: ServerSectionProps): boolean {
   return (
     section.loading ||
+    section.mcpCatalogChecking === true ||
     (section.configuredMcpSelection === "explicit" && section.mappedCatalogStatus === "checking")
   );
 }
 
-function ServerChoiceRow({ server, checked, section }: ServerChoiceRowProps): ReactNode {
+function ServerChoiceRow({
+  describedBy,
+  server,
+  checked,
+  section,
+}: ServerChoiceRowProps): ReactNode {
   const t = useTranslate();
   const refusal = mappedChoiceRefusal(
     server,
@@ -472,6 +502,7 @@ function ServerChoiceRow({ server, checked, section }: ServerChoiceRowProps): Re
         (!checked && serversChecking(section))
       }
       reading={section.loading}
+      describedBy={describedBy}
       disabled={!checked && !canPick}
       {...serverRowState(server, refusal, section, t)}
       onToggle={(on) => {
@@ -493,18 +524,21 @@ function ServerChoiceRow({ server, checked, section }: ServerChoiceRowProps): Re
 
 function ServerChoices(props: ServerSectionProps): ReactNode {
   const t = useTranslate();
+  const helpId = useId();
   const chosen = props.selectedServers === undefined ? undefined : new Set(props.selectedServers);
+  const help =
+    props.configuredMcpSelection !== undefined && props.servers.length > 0
+      ? props.serverHelp
+      : undefined;
+  const deciding =
+    props.serverSelectionPending === true || props.mappedCatalogStatus === "checking";
   return (
     <div className={styles.cmpRows}>
       <CatalogStatus
-        loading={props.loading || props.mappedCatalogStatus === "checking"}
+        loading={props.loading}
         failed={props.serversFailed === true}
         empty={props.servers.length === 0}
-        loadingLabel={
-          props.mappedCatalogStatus === "checking"
-            ? t("chat.connectors.mcpMappedChecking")
-            : undefined
-        }
+        pendingLabel={deciding ? t("chat.connectors.mcpMappedChecking") : undefined}
         failedLabel={t("chat.connectors.mcpLoadFailed")}
         emptyLabel={t("chat.connectors.noServers")}
         onRetry={props.onRetryServers}
@@ -512,11 +546,17 @@ function ServerChoices(props: ServerSectionProps): ReactNode {
       {props.servers.map((server) => (
         <ServerChoiceRow
           key={server.name}
+          describedBy={help === undefined ? undefined : helpId}
           server={server}
           checked={chosen?.has(server.name) ?? true}
           section={props}
         />
       ))}
+      {help === undefined ? null : (
+        <p id={helpId} className={styles.cmpEmpty}>
+          {help}
+        </p>
+      )}
     </div>
   );
 }
@@ -916,6 +956,42 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
   );
 }
 
+interface ConnectorsPlace {
+  readonly inMenu: boolean;
+  readonly disclosure: ReturnType<typeof useContextDisclosure>;
+  readonly press: () => void;
+}
+
+// In a composer row the chip stands there only while something is on; the plus menu always opens
+// the same panel (design-system/components.html#composer).
+function useConnectorsPlace(
+  count: number,
+  label: string,
+  onOpen: ConnectorsMenuProps["onOpen"],
+): ConnectorsPlace {
+  const { reduced, plus } = useComposerControl({
+    id: "connectors",
+    width: count === 0 ? 0 : COMPOSER_ICON_WIDTH + 14,
+    always: true,
+    menu: {
+      label,
+      icon: <ConnectorsIcon />,
+      detail: count === 0 ? undefined : String(count),
+      active: count > 0,
+      onSelect: () => {
+        press();
+      },
+    },
+  });
+  const inMenu = plus !== undefined && (count === 0 || reduced);
+  const disclosure = useContextDisclosure(inMenu ? plus : undefined, inMenu);
+  const press = (): void => {
+    if (!disclosure.open) onOpen?.();
+    disclosure.toggle();
+  };
+  return { inMenu, disclosure, press };
+}
+
 /**
  * The per-Chat and per-run connector selection (owner decision 2026-11-02): one switch per
  * centrally configured MCP server and per Jira Pod. What is switched off is not offered to the
@@ -924,15 +1000,15 @@ function ConnectorsPanelBody(props: ConnectorsPanelBodyProps): ReactNode {
 export function ConnectorsMenu({ onOpen, ...input }: ConnectorsMenuProps): ReactNode {
   const t = useTranslate();
   const id = useId();
-  const disclosure = useContextDisclosure();
   const body =
     input.configuredMcpSelection === "explicit" && input.selectedServers === undefined
       ? { ...input, selectedServers: [] }
       : input;
   const count = menuConnectorCount(body);
   const label = t("chat.connectors.title");
+  const { inMenu, disclosure, press } = useConnectorsPlace(count, label, onOpen);
   return (
-    <div className={styles.cmpRoot}>
+    <div className={styles.cmpRoot} hidden={inMenu}>
       <button
         type="button"
         ref={disclosure.trigger}
@@ -941,10 +1017,7 @@ export function ConnectorsMenu({ onOpen, ...input }: ConnectorsMenuProps): React
         data-tip={disclosure.open ? undefined : label}
         aria-controls={disclosure.open ? id : undefined}
         aria-expanded={disclosure.open}
-        onClick={() => {
-          if (!disclosure.open) onOpen?.();
-          disclosure.toggle();
-        }}
+        onClick={press}
       >
         <ConnectorsIcon />
         {count === 0 ? null : <span className={styles.cmpCount}>{count}</span>}

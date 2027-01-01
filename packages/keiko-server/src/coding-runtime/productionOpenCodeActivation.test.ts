@@ -538,6 +538,17 @@ describe("production OpenCode activation", () => {
     expect(create.mock.calls.at(-1)?.[0].repositoryRelay).toBeUndefined();
   });
 
+  it("does not forward a legacy project setting into the production backend", () => {
+    const staged = devLaneFixture();
+    const create = vi.spyOn(backendModule, "createProductionOpenCodeBackend");
+    const legacy = { resolveWindowsIsolation: (): string => "sandbox" };
+    resolveProductionOpenCodeActivation({
+      ...activationInput({ ...staged.env, KEIKO_UI_PORT: "1983", KEIKO_RUNTIME_PORT: "1984" }),
+      ...legacy,
+    });
+    expect(create.mock.calls.at(-1)?.[0]).not.toHaveProperty("resolveWindowsIsolation");
+  });
+
   // #3903 AC2: the operator's plugin registry is read from Keiko's own state directory, at each
   // native run's prepare, never from the workspace.
   it("hands the backend the operator plugin registry of the runtime state directory", () => {

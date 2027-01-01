@@ -21,7 +21,7 @@ import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
 export type UpdateRemediationLeaseState =
   "acquired" | "busy" | "owner-held" | "released" | "failed";
 
-export type UpdateRuntimeStateWriteStatus = "written" | "busy" | "failed";
+export type UpdateRuntimeStateWriteStatus = "written" | "busy" | "failed" | "damaged-put-aside";
 
 const UPDATE_RUNTIME_STATE_WRITE_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -36,7 +36,7 @@ const UPDATE_RUNTIME_STATE_WRITE_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["written", "busy", "failed"],
+      values: ["written", "busy", "failed", "damaged-put-aside"],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -49,6 +49,10 @@ const UPDATE_RUNTIME_STATE_WRITE_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
+const STATE_WRITE_ERROR_KINDS: Readonly<
+  Record<Exclude<UpdateRuntimeStateWriteStatus, "written">, ActivityLogErrorKind>
+> = { busy: "conflict", failed: "write-failed", "damaged-put-aside": "read-failed" };
+
 export function updateRuntimeStateWriteEvent(
   correlationId: string | undefined,
   writeId: string,
@@ -59,7 +63,7 @@ export function updateRuntimeStateWriteEvent(
     {
       correlationId: correlationIdOrUnknown(correlationId),
       level: state === "written" ? "info" : "warn",
-      ...(state === "written" ? {} : { errorKind: state === "busy" ? "conflict" : "write-failed" }),
+      ...(state === "written" ? {} : { errorKind: STATE_WRITE_ERROR_KINDS[state] }),
     },
     { writeId, state, completeness: "complete", loss: "none" },
   );
@@ -167,6 +171,7 @@ const UPDATE_RUNTIME_EVENT_OPERATION = defineActivityLogOperation({
         "remediation-completed",
         "remediation-failed",
         "remediation-deferred",
+        "remediation-blocked",
       ],
     },
     occurredAt: { type: "string", dataClass: "opaque-id", required: true, maxLength: 32 },

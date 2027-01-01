@@ -22,13 +22,15 @@ import {
 } from "../../../../../lib/api";
 import type { EditorSurfaceProps } from "./EditorSurface";
 import type { EditorDiffSurfaceProps } from "./EditorDiffSurface";
+import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
+import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import EditorRuntimeWidget from "./EditorRuntimeWidget";
 import {
   useWorkspaceReplaceBuffers,
   WorkspaceReplaceBufferProvider,
   type WorkspaceReplaceOpenBufferResult,
 } from "../../WorkspaceReplaceBufferContext";
-import type { WorkspaceReplaceApplyFile } from "@oscharko-dev/keiko-contracts";
+import type { WorkspaceReplacePreviewFileEdit } from "@oscharko-dev/keiko-contracts";
 
 vi.mock("../../../../../lib/api", async () => {
   const actual =
@@ -70,6 +72,10 @@ vi.mock(
   "@/lib/client-only-component",
   () => import("@/test-utils/client-only-component-via-dynamic"),
 );
+const surface = vi.hoisted(() => ({
+  change: undefined as EditorSurfaceProps["onContentChange"] | undefined,
+}));
+
 vi.mock("next/dynamic", () => {
   let dynamicComponentIndex = 0;
   return {
@@ -83,7 +89,9 @@ vi.mock("next/dynamic", () => {
         return EditorDiffSurfaceProbe;
       }
       function EditorSurfaceProbe(props: EditorSurfaceProps): ReactElement {
-        useEffect(() => {}, []);
+        useEffect(() => {
+          surface.change = props.onContentChange;
+        }, [props.onContentChange]);
         return <div data-testid="editor-surface">{props.buffer.content.text}</div>;
       }
       return EditorSurfaceProbe;
@@ -92,6 +100,7 @@ vi.mock("next/dynamic", () => {
 });
 
 const BASE_VERSION = { sizeBytes: 26, modifiedAt: 1, contentHash: "a".repeat(64) };
+const BASE_TEXT = "const value = parseConfig;\n";
 
 function fileResponse(over?: Partial<FilesContentResponse>): FilesContentResponse {
   return {
@@ -103,7 +112,7 @@ function fileResponse(over?: Partial<FilesContentResponse>): FilesContentRespons
     extension: "ts",
     mime: "text/plain",
     symlink: false,
-    content: "const value = parseConfig;\n",
+    content: BASE_TEXT,
     maxBytes: 1_000_000,
     session: { schemaVersion: "1", version: BASE_VERSION },
     ...over,
@@ -111,7 +120,8 @@ function fileResponse(over?: Partial<FilesContentResponse>): FilesContentRespons
 }
 
 let applyRef:
-  ((file: WorkspaceReplaceApplyFile) => Promise<WorkspaceReplaceOpenBufferResult>) | null = null;
+  ((file: WorkspaceReplacePreviewFileEdit) => Promise<WorkspaceReplaceOpenBufferResult>) | null =
+  null;
 
 function ReplaceBufferProbe(): null {
   const api = useWorkspaceReplaceBuffers();
@@ -121,18 +131,56 @@ function ReplaceBufferProbe(): null {
   return null;
 }
 
-async function renderOpenBuffer(): Promise<void> {
-  vi.mocked(fetchFilesContent).mockResolvedValueOnce(fileResponse());
+async function renderOpenBuffer(
+  content = BASE_TEXT,
+): Promise<EditorSurfaceProps["onContentChange"]> {
+  const sizeBytes = new TextEncoder().encode(content).byteLength;
+  const version = { ...BASE_VERSION, sizeBytes, contentHash: sha256Hex(content) };
+  vi.mocked(fetchFilesContent).mockResolvedValueOnce(
+    fileResponse({ content, sizeBytes, session: { schemaVersion: "1", version } }),
+  );
   render(
     <WorkspaceReplaceBufferProvider>
       <ReplaceBufferProbe />
       <EditorRuntimeWidget windowId="replace-buffer-test" root="/repo" file="src/app.ts" />
     </WorkspaceReplaceBufferProvider>,
   );
-  await screen.findByTestId("editor-surface");
+  // The text is visible at commit. The surface publishes its handler in a passive effect.
+  return waitFor(() => {
+    expect(screen.getByTestId("editor-surface").textContent).toBe(content);
+    if (surface.change === undefined) throw new Error("editor content change was not registered");
+    return surface.change;
+  });
 }
 
-function replaceEdit(): WorkspaceReplaceApplyFile {
+function insertEdit(reviewed: string, newText: string): WorkspaceReplacePreviewFileEdit {
+  return {
+    path: "src/app.ts",
+    baseContentHash: sha256Hex(reviewed),
+    edits: [
+      {
+        range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 1 },
+        originalText: "",
+        newText,
+      },
+    ],
+  };
+}
+
+async function applyReviewedInsertion(
+  file: WorkspaceReplacePreviewFileEdit,
+): Promise<WorkspaceReplaceOpenBufferResult> {
+  const apply = applyRef;
+  if (apply === null) throw new Error("replace buffer registry did not register");
+  let result: WorkspaceReplaceOpenBufferResult | undefined;
+  await act(async () => {
+    result = await apply(file);
+  });
+  if (result === undefined) throw new Error("replace buffer registry did not return a result");
+  return result;
+}
+
+function replaceEdit(): WorkspaceReplacePreviewFileEdit {
   return {
     path: "src/app.ts",
     baseContentHash: "a".repeat(64),
@@ -147,7 +195,7 @@ function replaceEdit(): WorkspaceReplaceApplyFile {
 }
 
 async function applyWhenReady(
-  file: WorkspaceReplaceApplyFile,
+  file: WorkspaceReplacePreviewFileEdit,
   expectedStatus: WorkspaceReplaceOpenBufferResult["status"],
 ): Promise<WorkspaceReplaceOpenBufferResult> {
   let result: WorkspaceReplaceOpenBufferResult | undefined;
@@ -183,6 +231,8 @@ beforeEach(() => {
 
 afterEach(() => {
   applyRef = null;
+  surface.change = undefined;
+  resetClientDiagnosticWriter();
   vi.clearAllMocks();
 });
 
@@ -198,12 +248,48 @@ describe("EditorRuntimeWidget — open-buffer replace apply (issue #2110)", () =
     );
   });
 
+  it("refuses a reviewed insertion after the open buffer changes", async () => {
+    const diagnostic = vi.fn();
+    setClientDiagnosticWriter(diagnostic);
+    const change = await renderOpenBuffer();
+    const reviewed = insertEdit(BASE_TEXT, "// reviewed\n");
+    const changed = "// typed after review\n" + BASE_TEXT;
+    act(() => {
+      change({ text: changed, sizeBytes: changed.length }, "human");
+    });
+    expect(screen.getByTestId("editor-surface").textContent).toBe(changed);
+
+    const result = await applyReviewedInsertion(reviewed);
+
+    expect(result).toMatchObject({ status: "conflict", conflict: { reason: "write-conflict" } });
+    expect(screen.getByTestId("editor-surface").textContent).toBe(changed);
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Workspace navigation settled",
+      expect.objectContaining({
+        stageReport: expect.objectContaining({
+          stage: "editor replace buffer check",
+          navigationOutcome: "stale",
+        }),
+      }),
+    );
+  });
+
+  it("applies a reviewed insertion when the open buffer exactly matches its CRLF base", async () => {
+    const current = "const value = parseConfig;\r\n";
+    await renderOpenBuffer(current);
+
+    const result = await applyReviewedInsertion(insertEdit(current, "// reviewed\r\n"));
+
+    expect(result).toEqual({ status: "applied", path: "src/app.ts" });
+    expect(screen.getByTestId("editor-surface").textContent).toBe("// reviewed\r\n" + current);
+  });
+
   it("reports a write-conflict instead of silently applying when the buffer no longer matches the preview", async () => {
     await renderOpenBuffer();
 
     // Simulate the user having edited the buffer since the replace preview was computed: the
     // previewed originalText ("parseConfig") no longer appears at the previewed range.
-    const staleEdit: WorkspaceReplaceApplyFile = {
+    const staleEdit: WorkspaceReplacePreviewFileEdit = {
       ...replaceEdit(),
       edits: [
         {

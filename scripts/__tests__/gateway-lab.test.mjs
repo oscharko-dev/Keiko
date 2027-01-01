@@ -9,14 +9,18 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { pathToFileURL, URL } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { CaseFailure, closedCode } from "../testing/gateway-lab/cases.mjs";
 import { startDenyProxy } from "../testing/gateway-lab/deny-proxy.mjs";
 import {
   isDirectStart,
   parseArgs,
+  runCase,
   selectedCases,
   verdictText,
 } from "../testing/gateway-lab/run.mjs";
 import { startGatewayTap } from "../testing/gateway-lab/tap.mjs";
+
+import { checkUpdatePair } from "../testing/gateway-lab/negative-control.mjs";
 
 const closers = [];
 afterEach(async () => {
@@ -48,6 +52,39 @@ function get(url) {
 }
 
 describe("gateway lab instruments", () => {
+  it("accepts only a regressed update check and a clean positive control", () => {
+    const good = {
+      lab: "gateway-only",
+      labVersion: "same",
+      passed: true,
+      publicEgressAttempted: false,
+      egressAttempts: [],
+      cases: [{ id: "update-check", status: "passed", details: { latestVersion: "2.0.0" } }],
+    };
+    const bad = {
+      ...good,
+      passed: false,
+      publicEgressAttempted: false,
+      egressAttempts: [],
+      cases: [{ id: "update-check", status: "failed", reason: "update-host-blocked-before-proxy" }],
+    };
+    expect(() => checkUpdatePair(0, good, 1, bad)).not.toThrow();
+    for (const exit of [0, 2, null]) expect(() => checkUpdatePair(0, good, exit, bad)).toThrow();
+    expect(() => checkUpdatePair(0, good, 1, good)).toThrow();
+    expect(() => checkUpdatePair(0, good, 1, { ...bad, cases: [] })).toThrow();
+    expect(() =>
+      checkUpdatePair(0, good, 1, { ...bad, egressAttempts: ["other.invalid"] }),
+    ).toThrow();
+    expect(() => checkUpdatePair(0, good, 1, { ...bad, labVersion: "other" })).toThrow();
+    expect(() =>
+      checkUpdatePair(0, good, 1, {
+        ...bad,
+        cases: [{ ...bad.cases[0], reason: "module-missing" }],
+      }),
+    ).toThrow();
+    expect(() => checkUpdatePair(1, bad, 1, bad)).toThrow();
+  });
+
   it("the deny proxy refuses and records a CONNECT and a plain request", async () => {
     const proxy = await startDenyProxy();
     closers.push(() => proxy.close());
@@ -91,6 +128,28 @@ describe("gateway lab instruments", () => {
     await expect(startGatewayTap("https://gateway.example.test/")).rejects.toThrow(
       "gateway-tap-needs-http",
     );
+  });
+
+  it("distinguishes a failed case from an interrupted measurement", async () => {
+    const context = { tap: { refusals: () => ({}) } };
+    const entry = {
+      id: "fixture",
+      title: "fixture",
+      run: async () => {
+        throw new CaseFailure("missing dependency");
+      },
+    };
+    await expect(runCase(entry, context)).resolves.toMatchObject({
+      status: "failed",
+      reason: "missing dependency",
+    });
+    const broken = {
+      ...entry,
+      run: async () => {
+        throw new Error("private client output");
+      },
+    };
+    await expect(runCase(broken, context)).rejects.toThrow(/^case interrupted: fixture$/u);
   });
 
   it("a tried public host fails a run whose cases all passed", () => {
@@ -137,5 +196,16 @@ describe("gateway lab instruments", () => {
       nexus: "http://127.0.0.1:8081",
       setup: true,
     });
+  });
+});
+
+describe("gateway lab failure reasons", () => {
+  it("admits a plain code and replaces free text", () => {
+    expect(closedCode("integrity-mismatch")).toBe("integrity-mismatch");
+    expect(closedCode(undefined)).toBe("none");
+    expect(closedCode(undefined, "not-covered")).toBe("not-covered");
+    for (const text of ["GET https://host/x failed", "/home/me/pkg", "Line\nbreak", 7]) {
+      expect(closedCode(text)).toBe("unrecognized");
+    }
   });
 });

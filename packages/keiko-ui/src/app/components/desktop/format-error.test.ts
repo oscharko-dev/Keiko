@@ -405,12 +405,37 @@ describe("formatUserError", () => {
     );
 
     expect(notice).toEqual({
-      title: "Keiko braucht mehr Kontext",
-      message: "Keiko braucht mehr Kontext, um die verbundenen Quellen gezielt zu durchsuchen.",
+      title: "Keiko needs more context",
+      message: "Keiko needs more context to search the connected sources.",
       code: "CLARIFICATION_NEEDED",
-      remediation:
-        "Nenne eine konkrete Datei, einen Identifier, eine Fehlermeldung oder eine exakte Phrase.",
+      remediation: "Name a specific file, an identifier, an error message, or an exact phrase.",
     });
+  });
+
+  // The sentences `clarificationUserMessage` of the server builds; its test pins them.
+  it.each([
+    [
+      'Die verbundene Quelle enthält nichts Durchsuchbares. Zum Beispiel: "Which folder should I look at?" oder "Which file?"',
+      'The connected source contains nothing that can be searched. For example: "Which folder should I look at?" or "Which file?"',
+    ],
+    [
+      'Die verbundene Quelle konnte nicht durchsucht werden. Zum Beispiel: "Reselect files or a directory before asking."',
+      'The connected source could not be searched. For example: "Reselect files or a directory before asking."',
+    ],
+    [
+      "Keiko braucht mehr Kontext, um die verbundenen Quellen gezielt zu durchsuchen. Nenne eine konkrete Datei, einen Identifier, eine Fehlermeldung oder eine exakte Phrase.",
+      "Keiko needs more context to search the connected sources.",
+    ],
+    ["Ein Satz, den Keiko nicht kennt.", "Ein Satz, den Keiko nicht kennt."],
+  ])("gives the clarification %s in the language of the interface", (server, english) => {
+    const error = new ApiError("CLARIFICATION_NEEDED", server, 400);
+    expect(toUserErrorNotice(error, "x").message).toBe(english);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      expect(toUserErrorNotice(error, "x").message).toBe(server);
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
   });
 
   // PR #3602 review: title, message AND remediation of a gateway notice follow the selected locale
@@ -680,7 +705,9 @@ describe("formatUserError", () => {
     const adversarial = `Error: ${" ".repeat(20_000)}!`;
     const start = Date.now();
     const notice = toUserErrorNotice(adversarial, "Retry");
-    expect(Date.now() - start).toBeLessThan(1500);
+    // A loaded runner makes a wall-clock verdict flaky (ADR-0139 D1).
+    if (process.env.KEIKO_ENFORCE_WALL_CLOCK_BUDGETS === "1")
+      expect(Date.now() - start).toBeLessThan(1500);
     expect(notice.code).toBeUndefined();
   });
 

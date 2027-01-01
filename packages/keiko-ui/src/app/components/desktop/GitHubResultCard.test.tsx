@@ -40,12 +40,16 @@ vi.mock("@/lib/github-pods-api", async (original) => ({
 }));
 vi.mock("./context/ChatSessionContext", async (original) => ({
   ...(await original<typeof import("./context/ChatSessionContext")>()),
+  useOptionalChatSessionCatalog: (): { readonly loading: boolean } => ({
+    loading: sessionLoading(),
+  }),
   useOptionalChatSessionActions: (): { readonly sendMessage: typeof sendMessage } => ({
     sendMessage,
   }),
 }));
 
 const sendMessage = vi.fn();
+const sessionLoading = vi.fn(() => false);
 
 const POD_ID = "ce709380-30d3-4f4a-9c44-507157a34269";
 const CURRENT_POD = {
@@ -542,12 +546,26 @@ it("continues only a saved, explicitly paused Pod search using its server-minted
   failed.unmount();
   sendMessage.mockResolvedValue({ status: "completed" });
   renderTranscript(refusalExchange(data), POD_ID);
-  await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+  const more = screen.getByRole("button", { name: "Show more GitHub results" });
+  let answered!: () => void;
+  sendMessage.mockReturnValueOnce(
+    new Promise((resolve) => {
+      answered = (): void => resolve({ status: "completed" });
+    }),
+  );
+  await userEvent.click(more);
   expect(sendMessage).toHaveBeenCalledWith(
     expect.objectContaining({
       text: expect.stringContaining("[github-continue:synthetic-result:cursor=" + cursor + "]"),
     }),
   );
+  // Busy, not natively disabled: it keeps the focus and a second press sends nothing.
+  expect(more).toHaveAttribute("aria-disabled", "true");
+  expect(more).toHaveAttribute("aria-busy", "true");
+  expect(more).toHaveFocus();
+  await userEvent.click(more);
+  expect(sendMessage).toHaveBeenCalledTimes(1);
+  await act(async () => answered());
 });
 
 const FOLDER_WITH_BACKTICK = "src/version`_draft_";
@@ -950,6 +968,42 @@ it("shows provenance as a labelled disclosure on the staged review", async () =>
   expect(screen.getByText("Template revision")).toBeVisible();
   expect(screen.getByText("b".repeat(40))).toBeVisible();
   expect(screen.queryByText(/Review provenance \|/u)).toBeNull();
+});
+
+it("blocks pagination and draft publication while the chat is loading", async () => {
+  sendMessage.mockClear();
+  sessionLoading.mockReturnValue(true);
+  try {
+    const page = renderTranscript(
+      readExchange({
+        operation: "github.pull-request-files",
+        repository: "synthetic/review",
+        nextPage: 2,
+      }),
+      POD_ID,
+    );
+    const more = screen.getByRole("button", { name: "Show more GitHub results" });
+    expect(more).toHaveAttribute("aria-disabled", "true");
+    await userEvent.click(more);
+    page.unmount();
+
+    renderTranscript(
+      readExchange({
+        operation: "github.stage-review",
+        outcome: "staged",
+        body: "Review draft.",
+        ...DRAFT_BINDING,
+      }),
+      POD_ID,
+    );
+    const approve = screen.getByRole("button", { name: "Approve the pull request" });
+    expect(approve).toBeDisabled();
+    await userEvent.click(approve);
+    expect(sendMessage).not.toHaveBeenCalled();
+    expect(screen.queryByRole("alert")).toBeNull();
+  } finally {
+    sessionLoading.mockReturnValue(false);
+  }
 });
 
 it.each([
@@ -1624,6 +1678,7 @@ describe("GitHub tool receipts in Chat history", () => {
         nextPage: 2,
         truncated: true,
       }),
+      POD_ID,
     );
     const card = within(screen.getByRole("region", { name: "Changed files" }));
     expect(card.getByText("Only this page is shown. More results are available.")).toBeVisible();
@@ -1704,7 +1759,12 @@ describe("GitHub tool receipts in Chat history", () => {
       const action = screen.getByRole("button", { name: /Add synthetic\/outside/u });
       await userEvent.click(action);
       expect(listGitHubPods).toHaveBeenCalledExactlyOnceWith(undefined, { repairSession: false });
-      expect(action).toBeDisabled();
+      // Busy, not natively disabled: the button keeps the focus and a second press does nothing.
+      expect(action).toHaveAttribute("aria-disabled", "true");
+      expect(action).toHaveAttribute("aria-busy", "true");
+      expect(action).toHaveFocus();
+      await userEvent.click(action);
+      expect(addGitHubPodRepository).toHaveBeenCalledTimes(1);
       expect(changed).not.toHaveBeenCalled();
       await act(async () => {
         listing.resolve([
@@ -1863,6 +1923,11 @@ describe("GitHub tool receipts in Chat history", () => {
     const dialog = within(screen.getByRole("dialog", { name: "fixture.ts" }));
     // The window names the file once, with its repository, folder and what was added and removed.
     expect(dialog.getByText("synthetic/review · src")).toBeVisible();
+    // One file's window is headed by that file's type.
+    expect(screen.getByRole("dialog").querySelector("header [data-file-type]")).toHaveAttribute(
+      "data-file-type",
+      "typescript",
+    );
     expect(dialog.getAllByText("+1")).toHaveLength(2);
     // The shared diff view highlights syntax, so one line is several elements.
     const window = screen.getByRole("dialog");
@@ -1960,6 +2025,8 @@ describe("GitHub tool receipts in Chat history", () => {
     const text = dialog.getByRole("region", { name: /notes\.txt/u });
     expect(code.querySelector(".hl-key")?.textContent).toBe("export");
     expect(text.querySelector("[class^='hl-']")).toBeNull();
+    // Two files: the window is headed by the diff sign, not by one file's type.
+    expect(window.querySelector("header [data-file-type]")).toBeNull();
     // Two files: a list to jump from.
     const files = within(dialog.getByRole("navigation", { name: "Files in this diff" }));
     expect(files.getByText("Files: 2")).toBeVisible();
@@ -2371,6 +2438,28 @@ describe("GitHub tool receipts in Chat history", () => {
       ),
     ).toBeVisible();
     expect(screen.queryByRole("button", { name: "Show more GitHub results" })).toBeNull();
+  });
+
+  it("keeps the pagination request private when the Pod is missing or sending fails", async () => {
+    const exchange = readExchange({
+      operation: "github.pull-request-files",
+      repository: "synthetic/review",
+      truncated: true,
+      nextPage: 2,
+    });
+    const hint = OPTIONAL_WIDGET_EN_MESSAGES["githubResults.morePagesAsk"];
+    const withoutPod = renderTranscript(exchange);
+    expect(screen.getByText(hint)).toBeVisible();
+    // One notice: without a button the hint already says that only this page is shown.
+    expect(screen.getAllByText(/More results are available/u)).toHaveLength(1);
+    expect(screen.queryByText(/github\.pull-request-files|github-continue:/u)).toBeNull();
+    withoutPod.unmount();
+
+    sendMessage.mockResolvedValueOnce({ status: "failed" });
+    renderTranscript(exchange, POD_ID);
+    await userEvent.click(screen.getByRole("button", { name: "Show more GitHub results" }));
+    expect(screen.getByRole("alert")).toHaveTextContent("The follow-up could not be sent");
+    expect(screen.queryByText(/github\.pull-request-files|github-continue:/u)).toBeNull();
   });
 
   it.each([

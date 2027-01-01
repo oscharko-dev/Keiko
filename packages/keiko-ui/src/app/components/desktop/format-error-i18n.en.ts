@@ -6,6 +6,23 @@ export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.title.tooBroad": "Narrow the connected-source question",
   "chat.error.title.tooBroad.remediation":
     "Ask about a specific file, folder, symbol, identifier, or exact phrase. For broad questions over large project folders, narrow the Files scope first.",
+  "chat.error.modelChecking.title": "The model is still being checked",
+  "chat.error.attachmentsUnsaved.title": "Your attachments are not saved yet",
+  "chat.error.attachmentCleanup.title": "The image copy is removed later",
+  "chat.error.skillSelection.title": "The skill selection could not be updated",
+  "chat.error.clarification.message": "Keiko needs more context to search the connected sources.",
+  "chat.error.clarification.empty": "The connected source contains nothing that can be searched.",
+  "chat.error.clarification.unsearchable": "The connected source could not be searched.",
+  "chat.error.clarification.examples": "For example:",
+  "chat.error.clarification.title": "Keiko needs more context",
+  "chat.error.clarification.remediation":
+    "Name a specific file, an identifier, an error message, or an exact phrase.",
+  "chat.error.modelHeld.title": "Choose another model",
+  "chat.error.modelHeld.message": "The selected model can't answer right now.",
+  "chat.error.modelHeld.remediation": "Choose another model, or try this one again later.",
+  "chat.error.modelRemoved.title": "Choose another model",
+  "chat.error.modelRemoved.message": "The model chosen for this chat is no longer available.",
+  "chat.error.modelRemoved.remediation": "Choose another model to continue.",
   "chat.error.modelNotReady.title": "Model verification needed",
   "chat.error.modelNotReady.message":
     "A readiness check is missing, no longer valid, or failed for the selected model.",
@@ -41,6 +58,8 @@ export const ERROR_TEXT_EN_MESSAGES = {
     "The Jira Pod bound to this chat is no longer available. Choose a Jira Pod again.",
   "chat.error.jiraPodUnavailable.remediation":
     "Open the Connectors menu above the conversation and switch on a Jira Pod, then send your message again.",
+  "chat.error.jiraSignInCheck.title": "Keiko could not confirm your Jira sign-in",
+  "chat.error.jiraSignInCheck.message": "Open Knowledge Pods and verify the Jira connection.",
   "chat.error.jiraPodVerification.title": "Jira Pod needs verification",
   "chat.error.jiraPodVerification.message":
     "The Jira Pod must be verified again before this chat can use it. Verify it in the Knowledge Pods window.",
@@ -86,7 +105,7 @@ export const ERROR_TEXT_EN_MESSAGES = {
   "chat.error.attemptAdmission.remediation":
     "Check the model gateway before sending a new request.",
   "chat.error.imageUnavailable.message":
-    "Keiko keeps an attached image for a short time only. Attach it again and ask once more.",
+    "Keiko keeps an attached image for a short time and for the current browser connection only. Attach it again and ask once more.",
   "chat.error.attachmentOversized.message": "Attached content is too large. Shorten or remove it.",
   "chat.error.group.retry.title": "Please try again",
   "chat.error.group.retry.remediation":

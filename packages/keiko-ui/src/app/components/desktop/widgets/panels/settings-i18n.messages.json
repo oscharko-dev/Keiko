@@ -3,9 +3,25 @@
     "en": "Model gateway",
     "de": "Modell-Gateway"
   },
-  "settings.models.updateCredentials": {
+  "settings.models.editConnection": {
     "en": "Edit connection",
     "de": "Verbindung bearbeiten"
+  },
+  "settings.models.restoreKey": {
+    "en": "Restore the API key for {models}",
+    "de": "API-Schlüssel für {models} ergänzen"
+  },
+  "settings.models.restoreKeyBody": {
+    "en": "Keiko couldn’t find the key. Set it in the credential store or environment variable, then restart Keiko before saving model settings.",
+    "de": "Keiko hat den Schlüssel nicht gefunden. Hinterlege ihn im Schlüsselspeicher oder in der Umgebungsvariable und starte Keiko neu, bevor du die Modelleinstellungen speicherst."
+  },
+  "settings.models.memoryRefused": {
+    "en": "Saved model settings not used",
+    "de": "Gespeicherte Modelleinstellungen nicht verwendet"
+  },
+  "settings.models.memoryRefusedBody": {
+    "en": "The file’s permissions let others change it or stop Keiko from opening it, so Keiko did not use it and left it unchanged. Restore a trusted backup with its permissions, then restart Keiko. Or make sure only you can change the folder, activate your model again and pick it again for Chat and the Coding Workbench. Keiko keeps the old files beside the new ones.",
+    "de": "Die Berechtigungen der Datei lassen andere sie ändern oder hindern Keiko daran, sie zu öffnen. Darum hat Keiko sie nicht verwendet und nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder sorge dafür, dass nur du den Ordner ändern kannst, aktiviere dein Modell neu und wähle es für Chat und Coding Workbench erneut aus. Keiko behält die alten Dateien neben den neuen."
   },
   "settings.models.connectGateway": {
     "en": "Connect gateway",
@@ -44,8 +60,8 @@
     "de": "Prüfung fehlgeschlagen"
   },
   "settings.models.detailNotVerified": {
-    "en": "Models are configured but not activated. Activate one below to use it in Chat and the Coding Workbench.",
-    "de": "Modelle sind konfiguriert, aber nicht aktiviert. Aktiviere unten eines, um es im Chat und in der Coding Workbench zu nutzen."
+    "en": "Activate a model below for Chat and the Coding Workbench.",
+    "de": "Aktiviere unten ein Modell für Chat und Coding Workbench."
   },
   "settings.models.detailProbeFailed": {
     "en": "At least one model failed its check. Models marked Active keep working; check the failed one again or edit the connection.",
@@ -218,6 +234,10 @@
   "settings.models.activationHint": {
     "en": "Activate a chat model once. Keiko checks it, remembers it and asks again only after an update or a changed connection.",
     "de": "Aktiviere ein Chat-Modell einmal. Keiko prüft es, merkt es sich und fragt erst nach einem Update oder einer geänderten Verbindung wieder."
+  },
+  "settings.models.deepProbesHint": {
+    "en": "Sends a long prompt to check how much context the model can use.",
+    "de": "Sendet eine lange Eingabe, um zu prüfen, wie viel Kontext das Modell nutzen kann."
   },
   "settings.models.deepProbes": {
     "en": "Check thoroughly (takes longer)",
@@ -407,6 +427,22 @@
     "en": "Rejected",
     "de": "Abgelehnt"
   },
+  "settings.profiles.rejected.secret": {
+    "en": "It looks like a password, key or token.",
+    "de": "Der Wert sieht wie ein Passwort, Schlüssel oder Token aus."
+  },
+  "settings.profiles.rejected.path": {
+    "en": "It names a folder that only exists on another computer.",
+    "de": "Der Wert nennt einen Ordner, den es nur auf einem anderen Computer gibt."
+  },
+  "settings.profiles.rejected.bounds": {
+    "en": "The value is outside the allowed range.",
+    "de": "Der Wert liegt außerhalb des erlaubten Bereichs."
+  },
+  "settings.profiles.rejected.other": {
+    "en": "Keiko cannot use this setting here.",
+    "de": "Keiko kann diese Einstellung hier nicht verwenden."
+  },
   "settings.profiles.applyImport": {
     "en": "Apply import",
     "de": "Import anwenden"
@@ -548,32 +584,64 @@
     "de": "Neustart"
   },
   "settings.editor.policyLocked": {
-    "en": "Locked by policy: {reason}",
-    "de": "Durch Richtlinie gesperrt: {reason}"
+    "en": "Locked by policy. Only the operator of this installation can change it.",
+    "de": "Durch Richtlinie gesperrt. Nur der Betreiber dieser Installation kann das ändern."
   },
-  "settings.editor.aiStatus": {
-    "en": "AI status: {state} ({reason})",
-    "de": "KI-Status: {state} ({reason})"
+  "settings.editor.aiReason.ACTIVE": {
+    "en": "AI is active",
+    "de": "KI ist aktiv"
   },
-  "settings.editor.aiStatusUnverified": {
-    "en": "AI status: not verified — no gateway readiness check has confirmed a model for this feature",
-    "de": "KI-Status: nicht verifiziert — keine Gateway-Bereitschaftsprüfung hat ein Modell für diese Funktion bestätigt"
+  "settings.editor.aiReason.OPERATOR_CEILING_DENIED": {
+    "en": "AI is switched off for this installation. Only its operator can allow it.",
+    "de": "KI ist für diese Installation abgeschaltet. Nur ihr Betreiber kann sie erlauben."
+  },
+  "settings.editor.aiReason.SECURITY_PREREQUISITE_MISSING": {
+    "en": "AI is not allowed here because a security requirement is not met. The operator of this installation can change that.",
+    "de": "KI ist hier nicht erlaubt, weil eine Sicherheitsvoraussetzung fehlt. Der Betreiber dieser Installation kann das ändern."
+  },
+  "settings.editor.aiReason.EXPLICIT_OPT_IN_REQUIRED": {
+    "en": "AI is off. Switch the setting on to use it.",
+    "de": "KI ist aus. Schalte die Einstellung ein, um sie zu nutzen."
+  },
+  "settings.editor.aiReason.MODEL_CAPABILITY_MISSING": {
+    "en": "No active model can do this",
+    "de": "Kein aktives Modell kann das"
+  },
+  "settings.editor.aiReason.BUDGET_UNAVAILABLE": {
+    "en": "The model budget is not available",
+    "de": "Das Modellbudget ist nicht verfügbar"
+  },
+  "settings.editor.aiReason.PROVIDER_UNHEALTHY": {
+    "en": "The model connection failed its last check",
+    "de": "Die Modellverbindung hat die letzte Prüfung nicht bestanden"
+  },
+  "settings.editor.aiReason.PRODUCT_UNSUPPORTED": {
+    "en": "Not available in this version",
+    "de": "In dieser Version nicht verfügbar"
+  },
+  "settings.editor.aiReason.other": {
+    "en": "AI is not available right now",
+    "de": "KI ist gerade nicht verfügbar"
+  },
+  "settings.editor.aiReason.PROVIDER_UNVERIFIED": {
+    "en": "Not checked yet: no model check has confirmed a model for this function",
+    "de": "Noch nicht geprüft: Keine Modellprüfung hat ein Modell für diese Funktion bestätigt"
   },
   "settings.editor.confirmInlineCompletion": {
     "en": "Enable inline AI completion for this user? Keiko will route optional ghost-text requests through the governed Model Gateway only when operator policy, model capability, budget, and health allow it. This does not grant patch, execution, delivery, or wider authority.",
-    "de": "Inline-KI-Vervollständigung für diesen Benutzer aktivieren? Keiko sendet optionale Ghost-Text-Anfragen nur über das governte Model Gateway, wenn Operator-Policy, Modellfähigkeit, Budget und Health es erlauben. Das gewährt keine Patch-, Ausführungs-, Delivery- oder weitergehende Autorität."
+    "de": "Inline-KI-Vervollständigung für dich aktivieren? Keiko fragt das Modell nur dann nach Vorschlägen, wenn Richtlinie, Modell, Budget und Verbindung es zulassen. Damit darf Keiko nichts ändern, ausführen oder ausliefern."
   },
   "settings.editor.confirmTestGeneration": {
     "en": "Enable AI test generation for this workspace? Generated tests remain review-only, use the governed Model Gateway when available, and cannot execute or apply without the existing review and verification gates.",
-    "de": "KI-Testgenerierung für diesen Arbeitsbereich aktivieren? Generierte Tests bleiben review-pflichtig, nutzen bei Verfügbarkeit das governte Model Gateway und können ohne bestehende Review- und Verification-Gates nicht ausgeführt oder angewendet werden."
+    "de": "KI-Testgenerierung für diesen Arbeitsbereich aktivieren? Du prüfst die erzeugten Tests selbst. Ohne die bestehende Prüfung werden sie weder ausgeführt noch übernommen."
   },
   "settings.editor.confirmPatchApply": {
     "en": "Enable governed AI patch apply for this workspace? Keiko will still require explicit human review for each patch, revalidate the diff server-side, and will not grant delivery, merge, or authority-widening rights.",
-    "de": "Governten KI-Patch-Apply für diesen Arbeitsbereich aktivieren? Keiko verlangt weiterhin explizites menschliches Review für jeden Patch, validiert den Diff serverseitig erneut und gewährt keine Delivery-, Merge- oder Authority-Erweiterung."
+    "de": "Übernehmen von KI-Änderungen für diesen Arbeitsbereich aktivieren? Du bestätigst weiterhin jede Änderung, und Keiko prüft sie vor dem Übernehmen noch einmal. Damit darf Keiko nichts ausliefern oder zusammenführen."
   },
   "settings.editor.confirmTitle": {
     "en": "Confirm AI-assist activation",
-    "de": "KI-Unterstützung aktivieren bestätigen"
+    "de": "KI-Unterstützung aktivieren?"
   },
   "settings.editor.confirmAccept": {
     "en": "Enable",
@@ -588,8 +656,8 @@
     "de": "Diese Einstellung kann im ausgewählten Geltungsbereich nicht geändert werden."
   },
   "settings.editor.followupExternalReload": {
-    "en": "External reload automation is enabled in the watcher milestone; this release shows the effective policy.",
-    "de": "Automatisches externes Neuladen wird im Watcher-Meilenstein aktiviert; diese Version zeigt die effektive Richtlinie."
+    "en": "This version shows the setting but can't change it yet.",
+    "de": "Diese Version zeigt die Einstellung an, kann sie aber noch nicht ändern."
   },
   "settings.editor.setting.fontSize": {
     "en": "Font size",
@@ -633,39 +701,191 @@
   },
   "settings.editor.setting.patchApply": {
     "en": "AI patch apply",
-    "de": "KI-Patch-Apply"
+    "de": "KI-Änderungen übernehmen"
   },
   "settings.editor.setting.watcherExclusions": {
-    "en": "Watcher exclusions",
-    "de": "Watcher-Ausschlüsse"
+    "en": "Folders not watched",
+    "de": "Nicht beobachtete Ordner"
   },
   "settings.editor.setting.largeFileMode": {
     "en": "Large-file mode",
     "de": "Große Dateien"
   },
   "settings.editor.setting.modelRetentionCount": {
-    "en": "Retained model count",
-    "de": "Behaltene Modellanzahl"
+    "en": "Files kept ready",
+    "de": "Bereitgehaltene Dateien"
   },
   "settings.editor.setting.modelRetentionBytes": {
-    "en": "Retained model bytes",
-    "de": "Behaltene Modellbytes"
+    "en": "Memory for files kept ready",
+    "de": "Speicher für bereitgehaltene Dateien"
   },
   "settings.editor.setting.keybindingOverrides": {
     "en": "Keyboard shortcut overrides",
-    "de": "Tastenkürzel-Overrides"
+    "de": "Geänderte Tastenkürzel"
   },
   "settings.editor.setting.gitCommitMessagePolicy": {
     "en": "Commit message policy",
-    "de": "Commit-Nachrichtenrichtlinie"
+    "de": "Form der Commit-Nachricht"
+  },
+  "settings.editor.setting.debuggingEnabled": {
+    "en": "Debugging",
+    "de": "Debugging"
+  },
+  "settings.editor.help.fontSize": {
+    "en": "Size of the text in the editor, in pixels.",
+    "de": "Größe des Textes im Editor, in Pixeln."
+  },
+  "settings.editor.help.tabSize": {
+    "en": "How many columns one tab takes.",
+    "de": "Wie viele Spalten ein Tabulator einnimmt."
+  },
+  "settings.editor.help.insertSpaces": {
+    "en": "Uses spaces instead of tabs when a line is indented.",
+    "de": "Rückt Zeilen mit Leerzeichen statt mit Tabulatoren ein."
+  },
+  "settings.editor.help.wordWrap": {
+    "en": "How lines that are wider than the editor continue.",
+    "de": "Wie Zeilen weitergehen, die breiter als der Editor sind."
+  },
+  "settings.editor.help.renderWhitespace": {
+    "en": "Which spaces and tabs are made visible.",
+    "de": "Welche Leerzeichen und Tabulatoren sichtbar sind."
+  },
+  "settings.editor.help.minimap": {
+    "en": "Shows a small overview of the file at the side. Applies to you, not to a workspace.",
+    "de": "Zeigt am Rand eine kleine Übersicht der Datei. Gilt für dich, nicht für einen Arbeitsbereich."
+  },
+  "settings.editor.help.formatOnSave": {
+    "en": "Formats the file each time it is saved.",
+    "de": "Formatiert die Datei bei jedem Speichern."
+  },
+  "settings.editor.help.externalReload": {
+    "en": "What happens when an open file changes outside Keiko. Unsaved changes always ask first.",
+    "de": "Was geschieht, wenn sich eine offene Datei außerhalb von Keiko ändert. Bei ungespeicherten Änderungen fragt Keiko immer nach."
+  },
+  "settings.editor.help.inlineCompletion": {
+    "en": "The model suggests how a line goes on while you type.",
+    "de": "Das Modell schlägt beim Tippen vor, wie eine Zeile weitergeht."
+  },
+  "settings.editor.help.testGeneration": {
+    "en": "The model drafts tests in this workspace. You review every test before it is used.",
+    "de": "Das Modell entwirft Tests in diesem Arbeitsbereich. Du prüfst jeden Test, bevor er verwendet wird."
+  },
+  "settings.editor.help.patchApply": {
+    "en": "Applies changes proposed by the model in this workspace. You review every change first.",
+    "de": "Übernimmt Änderungen, die das Modell in diesem Arbeitsbereich vorschlägt. Du prüfst jede Änderung zuerst."
+  },
+  "settings.editor.help.watcherExclusions": {
+    "en": "Folders in which Keiko does not watch for changes.",
+    "de": "Ordner, in denen Keiko nicht auf Änderungen achtet."
+  },
+  "settings.editor.help.largeFileMode": {
+    "en": "How very large files are opened.",
+    "de": "Wie sehr große Dateien geöffnet werden."
+  },
+  "settings.editor.help.modelRetentionCount": {
+    "en": "How many closed files stay ready in memory, so that they open again at once.",
+    "de": "Wie viele geschlossene Dateien im Arbeitsspeicher bereitbleiben, damit sie sofort wieder öffnen."
+  },
+  "settings.editor.help.modelRetentionBytes": {
+    "en": "How much memory closed files may use, in bytes.",
+    "de": "Wie viel Arbeitsspeicher geschlossene Dateien belegen dürfen, in Byte."
+  },
+  "settings.editor.help.keybindingOverrides": {
+    "en": "Keyboard shortcuts you changed.",
+    "de": "Tastenkürzel, die du geändert hast."
+  },
+  "settings.editor.help.debuggingEnabled": {
+    "en": "Allows debugging of Node.js and TypeScript in this workspace.",
+    "de": "Erlaubt das Debugging von Node.js und TypeScript in diesem Arbeitsbereich."
+  },
+  "settings.editor.help.gitCommitMessagePolicy": {
+    "en": "Which form a commit message must have.",
+    "de": "Welche Form eine Commit-Nachricht haben muss."
+  },
+  "settings.editor.value.wordWrap.off": {
+    "en": "Off",
+    "de": "Aus"
+  },
+  "settings.editor.value.wordWrap.on": {
+    "en": "At the editor's width",
+    "de": "An der Breite des Editors"
+  },
+  "settings.editor.value.wordWrap.wordWrapColumn": {
+    "en": "At a fixed column",
+    "de": "An einer festen Spalte"
+  },
+  "settings.editor.value.wordWrap.bounded": {
+    "en": "At whichever is narrower",
+    "de": "An der schmaleren von beiden"
+  },
+  "settings.editor.value.renderWhitespace.none": {
+    "en": "None",
+    "de": "Keine"
+  },
+  "settings.editor.value.renderWhitespace.selection": {
+    "en": "In the selection",
+    "de": "In der Auswahl"
+  },
+  "settings.editor.value.renderWhitespace.boundary": {
+    "en": "All except single spaces between words",
+    "de": "Alle außer einzelnen Leerzeichen zwischen Wörtern"
+  },
+  "settings.editor.value.renderWhitespace.all": {
+    "en": "All",
+    "de": "Alle"
+  },
+  "settings.editor.value.externalReload.prompt": {
+    "en": "Ask me",
+    "de": "Nachfragen"
+  },
+  "settings.editor.value.externalReload.autoClean": {
+    "en": "Reload files without unsaved changes",
+    "de": "Dateien ohne ungespeicherte Änderungen neu laden"
+  },
+  "settings.editor.value.externalReload.manual": {
+    "en": "Never reload by itself",
+    "de": "Nie von selbst neu laden"
+  },
+  "settings.editor.value.largeFileMode.default": {
+    "en": "Normal",
+    "de": "Normal"
+  },
+  "settings.editor.value.largeFileMode.degraded": {
+    "en": "With fewer functions",
+    "de": "Mit weniger Funktionen"
+  },
+  "settings.editor.value.largeFileMode.readonly": {
+    "en": "Read only",
+    "de": "Nur lesen"
+  },
+  "settings.editor.value.gitCommitMessagePolicy.keiko-conventional": {
+    "en": "Keiko's form (type: subject)",
+    "de": "Form von Keiko (Typ: Betreff)"
+  },
+  "settings.editor.value.gitCommitMessagePolicy.repository-native": {
+    "en": "The repository's own form",
+    "de": "Eigene Form des Repositorys"
+  },
+  "settings.editor.valueOn": {
+    "en": "On",
+    "de": "Ein"
+  },
+  "settings.editor.valueOff": {
+    "en": "Off",
+    "de": "Aus"
+  },
+  "settings.editor.entryCount": {
+    "en": "Entries: {count}",
+    "de": "Einträge: {count}"
   },
   "settings.keyboard.title": {
     "en": "Keyboard shortcuts",
     "de": "Tastenkürzel"
   },
   "settings.keyboard.description": {
-    "en": "Search effective shell, editor, and supported Monaco shortcuts. Rebindable commands persist through the server-owned M7 settings control plane.",
-    "de": "Suche effektive Shell-, Editor- und unterstützte Monaco-Kürzel. Änderbare Befehle werden über die serververwaltete M7-Einstellungssteuerung gespeichert."
+    "en": "Find the shortcuts of Keiko and the editor, and change the ones that can be changed.",
+    "de": "Finde die Tastenkürzel von Keiko und dem Editor und ändere die, die sich ändern lassen."
   },
   "settings.keyboard.search": {
     "en": "Search keyboard shortcuts",
@@ -680,16 +900,24 @@
     "de": "Tastenkürzel zurücksetzen"
   },
   "settings.keyboard.fallback": {
-    "en": "Keyboard shortcut overrides were ignored and defaults are active: {reason}.",
-    "de": "Tastenkürzel-Overrides wurden ignoriert und Vorgaben sind aktiv: {reason}."
+    "en": "Your saved keyboard shortcuts could not be used. The default shortcuts are active.",
+    "de": "Deine gespeicherten Tastenkürzel konnten nicht verwendet werden. Die Standardkürzel sind aktiv."
   },
   "settings.keyboard.recordingLive": {
     "en": "Recording keyboard shortcut.",
     "de": "Tastenkürzel wird aufgezeichnet."
   },
-  "settings.keyboard.reason": {
-    "en": "Shortcut rejected: {reason}",
-    "de": "Tastenkürzel abgelehnt: {reason}"
+  "settings.keyboard.reason.reserved": {
+    "en": "This shortcut is reserved by the browser or the operating system. Choose another one.",
+    "de": "Dieses Tastenkürzel ist für den Browser oder das Betriebssystem reserviert. Wähle ein anderes."
+  },
+  "settings.keyboard.reason.collision": {
+    "en": "Another command already uses this shortcut. Choose another one.",
+    "de": "Dieses Tastenkürzel gehört schon zu einem anderen Befehl. Wähle ein anderes."
+  },
+  "settings.keyboard.reason.invalid": {
+    "en": "This shortcut can't be used. Choose another one.",
+    "de": "Dieses Tastenkürzel kann nicht verwendet werden. Wähle ein anderes."
   },
   "settings.keyboard.refusal.invalid": {
     "en": "This saved shortcut cannot be used. The default shortcut remains active.",
@@ -900,16 +1128,32 @@
     "de": "Arbeitsbereichs-Snippets"
   },
   "settings.snippets.description": {
-    "en": "Create governed workspace snippets. Keiko validates the bounded TextMate-compatible subset before it appears in completions.",
-    "de": "Erstelle governte Arbeitsbereichs-Snippets. Keiko validiert die begrenzte TextMate-kompatible Teilmenge, bevor sie in Vervollständigungen erscheint."
+    "en": "Create text blocks for this workspace. The editor offers them while you type.",
+    "de": "Erstelle Snippets, also Textbausteine, für diesen Arbeitsbereich. Der Editor schlägt sie beim Tippen vor."
   },
   "settings.snippets.noWorkspace": {
     "en": "Open a workspace to manage workspace snippets.",
     "de": "Öffne einen Arbeitsbereich, um Arbeitsbereichs-Snippets zu verwalten."
   },
-  "settings.snippets.issue": {
-    "en": "Snippet operation failed: {issue}",
-    "de": "Snippet-Aktion fehlgeschlagen: {issue}"
+  "settings.snippets.issue.load": {
+    "en": "The snippets could not be loaded.",
+    "de": "Die Snippets konnten nicht geladen werden."
+  },
+  "settings.snippets.issue.mutation": {
+    "en": "The snippets could not be saved.",
+    "de": "Die Snippets konnten nicht gespeichert werden."
+  },
+  "settings.snippets.issue.conflict": {
+    "en": "The snippets changed in the meantime. Check them and save again.",
+    "de": "Die Snippets haben sich inzwischen geändert. Prüfe sie und speichere erneut."
+  },
+  "settings.snippets.issue.invalid": {
+    "en": "This snippet can't be saved. Check its fields.",
+    "de": "Dieses Snippet kann nicht gespeichert werden. Prüfe seine Felder."
+  },
+  "settings.snippets.issue.unavailable": {
+    "en": "The snippets are not available right now.",
+    "de": "Die Snippets sind gerade nicht verfügbar."
   },
   "settings.snippets.name": {
     "en": "Name",
@@ -924,12 +1168,12 @@
     "de": "Sprache"
   },
   "settings.snippets.include": {
-    "en": "Include glob",
-    "de": "Include-Glob"
+    "en": "For files matching",
+    "de": "Für Dateien nach Muster"
   },
   "settings.snippets.body": {
-    "en": "Body",
-    "de": "Body"
+    "en": "Text",
+    "de": "Text"
   },
   "settings.snippets.preview": {
     "en": "Preview",
@@ -1451,6 +1695,14 @@
     "en": "Local MCP is unavailable on this installation. Use a remote MCP server.",
     "de": "Lokales MCP ist auf dieser Installation nicht verfügbar. Verwende einen entfernten MCP-Server."
   },
+  "settings.mcp.outsideSandbox": {
+    "en": "Local servers run outside the sandbox.",
+    "de": "Lokale Server laufen außerhalb der Sandbox."
+  },
+  "settings.mcp.outsideSandboxHelp": {
+    "en": "On Windows, Keiko starts the programs of local MCP servers with your user rights, not in the sandbox for coding tasks. The same approvals and limits apply to their tools.",
+    "de": "Unter Windows startet Keiko die Programme lokaler MCP-Server mit deinen Benutzerrechten, nicht in der Sandbox für Coding-Aufgaben. Für ihre Tools gelten dieselben Freigaben und Grenzen."
+  },
   "settings.mcp.savedConnectionFailed": {
     "en": "Server saved. Connection failed.",
     "de": "Server gespeichert. Verbindung fehlgeschlagen."
@@ -1819,6 +2071,10 @@
     "en": "Last used chat model",
     "de": "Zuletzt verwendetes Chat-Modell"
   },
+  "settings.models.searchModels": {
+    "en": "Configured search models",
+    "de": "Eingerichtete Suchmodelle"
+  },
   "settings.models.roleEmbedding": {
     "en": "Search model",
     "de": "Suchmodell"
@@ -1964,8 +2220,8 @@
     "de": "Chat"
   },
   "settings.models.groupEmbedding": {
-    "en": "Embedding",
-    "de": "Embedding"
+    "en": "Search (embedding)",
+    "de": "Suche (Embedding)"
   },
   "settings.models.groupOther": {
     "en": "Other",
@@ -2106,6 +2362,10 @@
   "settings.models.probeNotPassed": {
     "en": "{label} · not confirmed",
     "de": "{label} · nicht bestätigt"
+  },
+  "settings.models.checkedOn": {
+    "en": "Checked on {date}",
+    "de": "Geprüft am {date}"
   },
   "settings.models.checkedAt": {
     "en": "Checked at {time}",

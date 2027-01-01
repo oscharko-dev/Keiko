@@ -22,6 +22,7 @@ import { redact } from "@oscharko-dev/keiko-security";
 import type { EvidenceStore } from "@oscharko-dev/keiko-evidence";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { MemoryRecord, MemoryScope } from "@oscharko-dev/keiko-contracts";
+import { memoryWordsText } from "@oscharko-dev/keiko-contracts/memory";
 import { mapWithConcurrency } from "@oscharko-dev/keiko-contracts/runtime/bounded-concurrency";
 import { cliActivityLogSink } from "./cli-activity-log.js";
 import { loadGatewayConfigFromFile } from "./gateway-config.js";
@@ -335,7 +336,8 @@ async function embedOne(
     counts.skipped += 1;
     return;
   }
-  if (embed.withholds?.(record.body) === true) {
+  const document = memoryWordsText(record);
+  if (embed.withholds?.(document) === true) {
     counts.withheld += 1;
     return;
   }
@@ -344,7 +346,7 @@ async function embedOne(
   // provider error aborts the whole reembed pass with an unreported partial state.
   let input;
   try {
-    input = await embed(record.body);
+    input = await embed(document);
   } catch {
     counts.failed += 1;
     return;
@@ -558,13 +560,14 @@ async function embedOneForForce(
   record: MemoryRecord,
   counts: ReembedCounts,
 ): Promise<StagedVector | null> {
-  if (embed.withholds?.(record.body) === true) {
+  const document = memoryWordsText(record);
+  if (embed.withholds?.(document) === true) {
     counts.withheld += 1;
     return { memoryId: record.id, input: null };
   }
   let input;
   try {
-    input = await embed(record.body);
+    input = await embed(document);
   } catch {
     counts.failed += 1;
     return null;

@@ -1,11 +1,10 @@
 // The Node.js lanes of the repository's workflows, derived from the YAML (verify:generated).
 //
-// Two workflow tests used to pin hand-maintained totals: the number of jobs that run
-// actions/setup-node (workflow-node-toolchain-parity.test.mjs) and the number of governed Node pins
-// in the runtime workflows (ci-test-gate-wiring.test.mjs). Every new job made both tests red until
-// someone edited two numbers by hand. The totals were tripwires: a lane appearing or disappearing
-// must be visible in review. That stays true here, by name instead of by number: the generator
-// writes the sorted lane labels and the per-workflow pin counts to
+// Two workflow tests watch these lanes: the jobs that run actions/setup-node
+// (workflow-node-toolchain-parity.test.mjs) and the governed Node pins in the runtime workflows
+// (ci-test-gate-wiring.test.mjs). A lane that appears or disappears must be visible in review, and
+// by name rather than as a total someone edits by hand: the generator writes the sorted lane labels
+// and the per-workflow pin counts to
 // docs/qa/workflow-node-lanes.generated.json, the tests compare the live tree with that file, and
 // `npm run verify:generated` fails while the file is stale. The diff names the lane that moved.
 

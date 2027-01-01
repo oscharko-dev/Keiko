@@ -12,7 +12,11 @@ import {
   validateWorkspaceReplacePreviewRequest,
   validateWorkspaceSearchRequest,
   validateWorkspaceSymbolSearchRequest,
+  WORKSPACE_REPLACE_APPLY_MAX_BODY_BYTES,
+  WORKSPACE_REPLACE_MAX_FILES,
+  WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES,
 } from "./workspace-search.js";
+import { WORKSPACE_PORTABLE_PATH_MAX_BYTES } from "./workspace-contract-primitives.js";
 import {
   compileSafeWorkspaceSearchRegex,
   hasDangerousGroupOrClassRepetition,
@@ -71,19 +75,11 @@ function applyRequest(
 ): WorkspaceReplaceApplyRequest {
   return {
     root: "/workspace",
-    files: [
-      {
-        path: "src/config.ts",
-        baseContentHash: "a".repeat(64),
-        edits: [
-          {
-            range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 10 },
-            originalText: "old",
-            newText: "new",
-          },
-        ],
-      },
-    ],
+    query: "old",
+    mode: "literal",
+    caseSensitive: false,
+    replacement: "new",
+    files: [{ path: "src/config.ts", baseContentHash: "a".repeat(64) }],
     ...overrides,
   };
 }
@@ -270,75 +266,44 @@ describe("workspace replace apply wire validators", () => {
     expect(validateWorkspaceReplaceApplyRequest(applyRequest())).toEqual({ ok: true });
   });
 
-  it("rejects an edit whose range fields are not positive integers", () => {
-    expectInvalidWithReason(
-      validateWorkspaceReplaceApplyRequest(
-        applyRequest({
-          files: [
-            {
-              path: "src/config.ts",
-              baseContentHash: "a".repeat(64),
-              edits: [
-                {
-                  range: { startLine: 0, startColumn: 1, endLine: 1, endColumn: 10 },
-                  originalText: "old",
-                  newText: "new",
-                },
-              ],
-            },
-          ],
-        }),
-      ),
-      "edit range",
-    );
-  });
-
-  // KEIKO-0498: the four bounds were each checked in isolation, so a backwards range passed the
-  // contract and reached the patch applier, which would then slice from a start position after its
-  // end. The sibling isValidLineRange in connected-context.ts already enforces this ordering rule.
   it.each([
-    ["end line before start line", { startLine: 10, startColumn: 1, endLine: 1, endColumn: 1 }],
+    ["query", { query: " " }],
+    ["regex", { mode: "regex", query: "(a+)+" }],
+    ["mode", { mode: "fuzzy" }],
+    ["caseSensitive", { caseSensitive: "no" }],
+    ["wholeWord", { wholeWord: "yes" }],
+    ["replacement invalid", { replacement: undefined }],
     [
-      "same line, end column before start column",
-      { startLine: 3, startColumn: 9, endLine: 3, endColumn: 4 },
+      "replacement too large",
+      { replacement: "x".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES + 1) },
     ],
-  ])("rejects an edit range whose end precedes its start (%s)", (_label, range) => {
+  ])("holds the replace terms to the preview's own rule (%s)", (reason, overrides) => {
     expectInvalidWithReason(
-      validateWorkspaceReplaceApplyRequest(
-        applyRequest({
-          files: [
-            {
-              path: "src/config.ts",
-              baseContentHash: "a".repeat(64),
-              edits: [{ range, originalText: "old", newText: "new" }],
-            },
-          ],
-        }),
-      ),
-      "edit range",
+      validateWorkspaceReplaceApplyRequest({ ...applyRequest(), ...overrides }),
+      reason,
+    );
+    expectInvalidWithReason(
+      validateWorkspaceReplacePreviewRequest({ ...replaceRequest(), ...overrides }),
+      reason,
     );
   });
 
-  it("accepts an empty (zero-width) range where end equals start", () => {
-    expect(
-      validateWorkspaceReplaceApplyRequest(
-        applyRequest({
-          files: [
-            {
-              path: "src/config.ts",
-              baseContentHash: "a".repeat(64),
-              edits: [
-                {
-                  range: { startLine: 3, startColumn: 4, endLine: 3, endColumn: 4 },
-                  originalText: "",
-                  newText: "inserted",
-                },
-              ],
-            },
-          ],
-        }),
-      ),
-    ).toEqual({ ok: true });
+  // FU-1222-13.29: whatever a preview may return, its apply request fits the body limit.
+  it("fits the longest valid apply request into the body limit", () => {
+    // A control character takes six bytes in JSON, the most one byte of text can take.
+    const longest = applyRequest({
+      root: `/${"\u0001".repeat(WORKSPACE_PORTABLE_PATH_MAX_BYTES)}`,
+      query: "\u0001".repeat(200),
+      replacement: "\u0001".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES),
+      files: Array.from({ length: WORKSPACE_REPLACE_MAX_FILES }, () => ({
+        path: "\u0001".repeat(WORKSPACE_PORTABLE_PATH_MAX_BYTES),
+        baseContentHash: "a".repeat(64),
+      })),
+    });
+    expect(validateWorkspaceReplaceApplyRequest(longest)).toEqual({ ok: true });
+    expect(Buffer.byteLength(JSON.stringify(longest), "utf8")).toBeLessThanOrEqual(
+      WORKSPACE_REPLACE_APPLY_MAX_BODY_BYTES,
+    );
   });
 });
 
@@ -409,6 +374,29 @@ describe("compileSafeWorkspaceSearchRegex", () => {
     expect(expression.test("parseConfig()")).toBe(true);
     expect(literalPipe.test("parse|config")).toBe(true);
     expect(literalPipe.test("parse")).toBe(false);
+  });
+
+  it.each([
+    [String.raw`\-`, "-"],
+    [String.raw`\_`, "_"],
+    [String.raw`\:`, ":"],
+    ["items{", "items{"],
+    [String.raw`[\B]`, "B"],
+  ])("preserves the legacy search pattern %s", (source, literal) => {
+    expect(regexSafetyIssue(source)).toBeUndefined();
+    expect(compileSafeWorkspaceSearchRegex(source, true).test(literal)).toBe(true);
+  });
+
+  it("keeps the non-boundary assertion outside a character class", () => {
+    const pattern = compileSafeWorkspaceSearchRegex(String.raw`a\Bb`, true);
+    expect(pattern.test("ab")).toBe(true);
+    expect(pattern.test("aBb")).toBe(false);
+  });
+
+  it("matches supplementary characters as units and refuses a half-character match", () => {
+    expect("😀".match(compileSafeWorkspaceSearchRegex(".", true))).toEqual(["😀"]);
+    expect(compileSafeWorkspaceSearchRegex("😀", true).test("😀")).toBe(true);
+    expect(compileSafeWorkspaceSearchRegex("\ud83d", true).test("😀")).toBe(false);
   });
 
   it("rejects unsafe input before compiling a regular expression", () => {

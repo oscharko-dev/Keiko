@@ -64,7 +64,9 @@ Each surface page lists its files exactly once and links to the [usage, do, avoi
 
 ### Changes in the 1.6.0 baseline
 
-The shared Button and ActionsMenu now own actions across panels. The model role view and new gauge bring their own component styles. The gauge keeps the owner-decided scale (green fast, amber moderate, red slow); a slow reading is never an error message. At that revision the [catalogue](tokens.html) separated 408 compiled bindings, 28 selector-local product names and 52 reference additions. A name in a canonical source alone does not establish that it ships.
+The shared Button and ActionsMenu now own actions across panels. The model role view and new gauge bring their own component styles. The gauge keeps the owner-decided scale (green fast, amber moderate, red slow); a slow reading is never an error message. The catalogue at `8e8ffb32d` listed 493 names after the 1.6.0 sync (408 compiled, 34 component and 51 reference).
+
+The current catalogue lists 544 names across 414 compiled bindings, 53 component names and 77 reference additions. The [catalogue test](reference.test.js) cross-checks each name in [the table](tokens.html) against compiled output, product styles and reference sheets. A name in a canonical source alone does not establish that it ships.
 
 ### Computed values and responsive rules
 
@@ -116,7 +118,16 @@ The text files are a snapshot. A path starts a group. Numbers are one-based sour
 
 ## How to verify
 
-Open [Start here](index.html) locally. Follow the guide to the affected entry, change appearance, try compact density and use Tab through the relevant example. Run `node --test design-system/reference.test.js` with the repository dependencies and Playwright Chromium installed. It checks inventory membership, published token coverage and all reference pages in light and dark. The [migration plan](MIGRATION.md) covers product validation and inventory refresh.
+Open [Start here](index.html) locally. Follow the guide to the affected entry, change appearance, try compact density and use Tab through the relevant example. Run the following with the repository dependencies and Playwright Chromium installed.
+
+```sh
+node design-system/run-tests.js chromium
+npx playwright test --config tests/e2e/config/playwright.config.ts --project=chromium tests/e2e/workbench-frame-4876.spec.ts --grep "the frame prototype"
+```
+
+The reference tests check inventory membership, published token coverage and both themes. The Playwright case checks the Workbench frame's German state selector. The [migration plan](MIGRATION.md) covers product validation and inventory refresh.
+
+CI runs the reference tests through `node design-system/run-tests.js chromium` in the Chromium release smoke and `node design-system/run-tests.js webkit` in the WebKit one. Run `node design-system/run-tests.js` to check the reference in both engines locally. This includes nested suites and the rendered control, paint, input, layout and tooltip guards. Tests for one engine use its test wrapper from [test-engines.js](test-engines.js). Tests that loop over the selected `engines` register each case with `node:test`.
 
 ### Reproducing the style snapshot
 

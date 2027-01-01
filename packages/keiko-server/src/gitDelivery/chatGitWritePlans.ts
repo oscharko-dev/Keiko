@@ -2,14 +2,12 @@ import {
   type ChatGitChangeKind,
   type ChatGitWriteApprovalPreview,
   type ChatGitWriteOperation,
-  CHAT_GIT_DESTINATION_MAX_CHARS,
   isChatGitBranchName,
   isChatGitPullRequestNumber,
   isChatGitPullStrategy,
   isChatGitRemoteName,
   isChatGitStartPoint,
   type ChatGitPullStrategy,
-  markedCharacter,
   messageWithHiddenCharactersMarked,
   withHiddenCharactersMarked,
 } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
@@ -29,21 +27,17 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { dirname, join } from "node:path";
-import { domainToASCII } from "node:url";
 import {
-  ambiguousRemoteAuthority,
   GIT_BASE_ARGS,
   createGitProcessRunner,
   defaultGitProcessRunner,
   gitWorktreeWriteRunner,
-  isAdmittedPushDestination,
   networkGitEnv,
 } from "@oscharko-dev/keiko-git";
 import {
   GIT_INDEX_UNMERGED,
   GitWorktreeReadError,
   readGitFetchRemoteUrl,
-  readGitPushRemoteUrls,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type {
   GitMutationCommand,
@@ -72,7 +66,13 @@ import {
   type ChatGitCommitIndex,
 } from "./chatGitStagePlan.js";
 import type { GitWriteApproval } from "./chatGitWriteApproval.js";
+import {
+  readPushDestinations,
+  reviewDestinations,
+  type GitDestinations,
+} from "./gitDestinationReview.js";
 import { resolveGovernedCommitMessagePolicyDecision } from "./commitPolicySettings.js";
+import { gitSendingAllowed } from "./sendingSwitch.js";
 import {
   executeGovernedMutation,
   governedMutationRefusal,
@@ -142,6 +142,7 @@ export const CHAT_GIT_PLAN_REASONS = [
   "rebase-in-progress",
   "revert-in-progress",
   "start-point-not-found",
+  "takes-unnamed-changes",
   "some-paths-not-staged",
   "some-paths-unchanged",
   "turn-aborted",
@@ -163,7 +164,8 @@ export type ChatGitWriteReason =
   | GitSyncOutcome
   | GitSyncBlockReason
   | GitPublishRejectionReason
-  | InitializationOutcome;
+  | InitializationOutcome
+  | "sending-switched-off";
 
 export interface ChatGitWriteResult {
   readonly outcome: "completed" | "blocked" | "failed";
@@ -442,8 +444,7 @@ async function planIndex(
   );
   if (command === "nothing-selected" || command === "partly-selected")
     return selectionRefused(context, operation, requested, command);
-  if (command === "output-truncated" || command === "unrepresentable-path")
-    return { refused: "blocked", reason: command };
+  if (typeof command === "string") return { refused: "blocked", reason: command };
   if (command === undefined || command.pathspecs.some((path) => deps.redactor(path) !== path))
     return INVALID;
   const paths = command.pathspecs;
@@ -929,7 +930,7 @@ async function reviewedFetchDestination(
 > {
   // The person approves a fetch from the address the remote has now, as its transport reaches it.
   const review = reviewDestinations(
-    context,
+    context.deps.redactor,
     await fetchDestinations(context, remoteAlias, reviewed, seams),
     "fetch",
   );
@@ -1057,35 +1058,6 @@ function pushRemote(current: GitWorktreeSnapshot, requested: unknown): string | 
   return current.remoteAliases.length === 1 ? current.remoteAliases[0] : undefined;
 }
 
-/** The push URLs Git resolves, or why they cannot be shown unambiguously. */
-type PushDestinations = readonly string[] | "too-long" | "ambiguous";
-
-/**
- * Where a push to this remote goes, as Git resolves it now: every push URL, read without a
- * credential. More addresses than one bounded read holds are too long to show; an answer that does
- * not read as addresses (an empty one, a carriage return) cannot be shown unambiguously.
- */
-async function readPushDestinations(
-  context: ChatGitWriteContext,
-  remoteAlias: string,
-): Promise<PushDestinations> {
-  try {
-    return await readPushDestinationUrls(context, remoteAlias);
-  } catch (error) {
-    if (!(error instanceof GitWorktreeReadError)) throw error;
-    if (error.reason === "truncated") return "too-long";
-    if (error.reason === undefined) return "ambiguous";
-    throw error;
-  }
-}
-
-function readPushDestinationUrls(
-  context: ChatGitWriteContext,
-  remoteAlias: string,
-): Promise<readonly string[]> {
-  return readGitPushRemoteUrls(remoteReadDeps(context), remoteAlias);
-}
-
 /**
  * The upstream a pull's card shows and the remote branch it names, read once in the network run's
  * own configuration scope; the run is held to both, so a custom fetch mapping is kept as it is.
@@ -1117,7 +1089,7 @@ async function fetchDestinations(
   remoteAlias: string,
   preview: GitSyncPreview,
   seams: GitDeliverySyncSeams,
-): Promise<PushDestinations> {
+): Promise<GitDestinations> {
   const connected = await connectedSyncAddress(context.workspace.root, preview, seams);
   return connected === undefined ? readFetchDestinations(context, remoteAlias) : [connected];
 }
@@ -1126,7 +1098,7 @@ async function fetchDestinations(
 async function readFetchDestinations(
   context: ChatGitWriteContext,
   remoteAlias: string,
-): Promise<PushDestinations> {
+): Promise<GitDestinations> {
   try {
     return [await readGitFetchRemoteUrl(remoteReadDeps(context), remoteAlias)];
   } catch (error) {
@@ -1137,7 +1109,7 @@ async function readFetchDestinations(
   }
 }
 
-function remoteReadDeps(context: ChatGitWriteContext): Parameters<typeof readGitPushRemoteUrls>[0] {
+function remoteReadDeps(context: ChatGitWriteContext): Parameters<typeof readPushDestinations>[0] {
   const log = context.deps.activityLog ?? processServerLogSink();
   return {
     workspace: context.workspace,
@@ -1149,139 +1121,7 @@ function remoteReadDeps(context: ChatGitWriteContext): Parameters<typeof readGit
   };
 }
 
-// Git's own reading of a remote address: a URL has "scheme://"; otherwise a colon before the first
-// slash makes it the scp form "[user@]host:path", unless it is a drive on Windows ("c:/x" is the
-// ssh host "c" elsewhere); anything else is a local path. In the scp form the login ends at the
-// first colon, unless it is bracketed ("[::1]:path", "user@[::1]:path"), and ssh connects to the
-// host after the login's last "@".
-const URL_FORM = /^[A-Za-z][A-Za-z0-9+.-]*:\/\//u;
-const CURL_URL = /^(?:https?|ftps?):\/\//iu;
-const SCP_FORM = /^((?:[^/[\]]*@)?\[[^\]/]*\]|[^:/[\]]+):(.*)$/u;
-const BRACKET = /[[\]]/u;
-const DRIVE_PATH = /^[A-Za-z]:[\\/]/u;
-
-const NON_ASCII = /[^\u0020-\u007E]/gu;
-const PRINTABLE_ASCII = /^[\u0020-\u007E]*$/u;
-
-/**
- * A push URL as a person reads it: host and path, never a user name, password, query or fragment.
- * A character that would hide or reorder the text shows as a mark naming its code point, so a
- * destination cannot hide or reorder its host. Undefined when Git's host cannot be shown
- * unambiguously.
- */
-export function pushDestinationText(
-  url: string,
-  platform: NodeJS.Platform = process.platform,
-): string | undefined {
-  return destinationOf(url, platform);
-}
-
-/** Every character outside printable ASCII shown as its mark, in one pass. */
-function withNonAsciiMarked(text: string): string {
-  return text.replace(NON_ASCII, (character) => markedCharacter(character));
-}
-
-/**
- * A browser URL parser reads a backslash as "/" and drops a tab or a zero-width mark; Git passes
- * them on as written. Such a URL is read as Git reads it, so the card names no other host.
- */
-function rewrittenByUrlParser(url: string): boolean {
-  return url.includes("\\") || withHiddenCharactersMarked(url) !== url;
-}
-
-/**
- * An scp address with a bracket before its colon that is not a bracketed host: Git ends a host that
- * starts with "[" at the first "]", so the card could not name Git's host unambiguously.
- */
-function strayScpBracket(url: string): boolean {
-  const slash = url.indexOf("/");
-  const authority = slash === -1 ? url : url.slice(0, slash);
-  const colon = authority.indexOf(":");
-  return colon !== -1 && BRACKET.test(authority.slice(0, colon));
-}
-
-function destinationOf(url: string, platform: NodeJS.Platform): string | undefined {
-  if (URL_FORM.test(url)) return urlDestination(url);
-  const scp = platform === "win32" && DRIVE_PATH.test(url) ? null : SCP_FORM.exec(url);
-  if (scp === null) return strayScpBracket(url) ? undefined : withHiddenCharactersMarked(url);
-  const [, login = "", path = ""] = scp;
-  // "evil:x@github.com:team/r.git" goes to the host "evil": a path with an "@" of its own reads as
-  // another login, so the card could not name Git's host unambiguously.
-  if (path.includes("@")) return undefined;
-  return `${asciiHost(login.slice(login.lastIndexOf("@") + 1))}:${withHiddenCharactersMarked(path)}`;
-}
-
-/** A "scheme://" address as the transport Git hands it to reads it. */
-function urlDestination(url: string): string | undefined {
-  if (ambiguousRemoteAuthority(url)) return undefined;
-  if (!CURL_URL.test(url)) return sshHostAndPath(url);
-  const parsed = rewrittenByUrlParser(url) ? null : URL.parse(url);
-  if (parsed === null) return withNonAsciiMarked(hostAndPath(url));
-  return parsed.host === "" ? parsed.pathname : parsed.host + parsed.pathname;
-}
-
-/**
- * A URL Git hands to ssh or its own transport, as they read it: the host is everything before the
- * first "/" after the login (the authority is unambiguous here), and the path is sent as written,
- * query and fragment included.
- */
-function sshHostAndPath(url: string): string {
-  const address = url.slice(url.indexOf("://") + 3);
-  const slash = address.indexOf("/");
-  const authority = slash === -1 ? address : address.slice(0, slash);
-  const path = slash === -1 ? "" : address.slice(slash);
-  return (
-    asciiHost(authority.slice(authority.lastIndexOf("@") + 1)) + withHiddenCharactersMarked(path)
-  );
-}
-
-/** A URL read as Git and curl read it: the login ends at the authority's last "@". */
-function hostAndPath(url: string): string {
-  const address = url.slice(url.indexOf("://") + 3);
-  const authorityEnd = address.search(/[/?#]/u);
-  const authority = authorityEnd === -1 ? address : address.slice(0, authorityEnd);
-  const rest = address.slice(authority.lastIndexOf("@") + 1);
-  const queryStart = rest.search(/[?#]/u);
-  return queryStart === -1 ? rest : rest.slice(0, queryStart);
-}
-
-/**
- * A host as an address bar shows it: an international name in its ASCII form, so a look-alike
- * letter (a Cyrillic "і" in "gіthub.com") never reads as the host it imitates.
- */
-function asciiHost(host: string): string {
-  if (PRINTABLE_ASCII.test(host)) return host;
-  const ascii = withHiddenCharactersMarked(host) === host ? domainToASCII(host) : "";
-  return ascii === "" ? withNonAsciiMarked(host) : ascii;
-}
-
-type DestinationReview =
-  | { readonly urls: readonly string[]; readonly preview: string }
-  | { readonly reason: ChatGitPlanReason };
-
-/**
- * Every destination, in full: a push, fetch or pull to a destination the card cannot show whole and
- * unambiguously is refused, so the person never approves an address, or a second address, they
- * could not read.
- */
-function reviewDestinations(
-  context: ChatGitWriteContext,
-  urls: PushDestinations,
-  direction: "push" | "fetch",
-): DestinationReview {
-  if (urls === "too-long") return { reason: "destination-too-long" };
-  if (urls === "ambiguous") return { reason: "destination-ambiguous" };
-  const shown = urls.map((url) => pushDestinationText(url));
-  if (shown.includes(undefined)) return { reason: "destination-ambiguous" };
-  // The push executor's own admission rule: an address it would refuse is refused before the card.
-  if (direction === "push" && !urls.every((url) => isAdmittedPushDestination(url)))
-    return { reason: "destination-not-allowed" };
-  const redacted = context.deps.redactor(shown.join(", "));
-  const preview = typeof redacted === "string" ? redacted : "";
-  if (preview === "") return { reason: "no-remote" };
-  if (preview.length > CHAT_GIT_DESTINATION_MAX_CHARS) return { reason: "destination-too-long" };
-  return { urls, preview };
-}
+const SENDING_OFF: ChatGitWriteRefusal = { refused: "blocked", reason: "sending-switched-off" };
 
 async function planPush(context: ChatGitWriteContext, args: Args): Promise<Planned> {
   if (args.remote !== undefined && !isChatGitRemoteName(args.remote)) return INVALID;
@@ -1302,12 +1142,12 @@ async function planPush(context: ChatGitWriteContext, args: Args): Promise<Plann
     setUpstreamTracking: !current.hasUpstream,
     verifiedCommitSha: head,
   };
-  const refusal = governedPublishRefusal(command, current, {});
+  const refusal = governedPublishRefusal(command, current, context.deps, {});
   if (refusal !== undefined) return { refused: "blocked", reason: refusal };
   // The person approves a push to the address the remote has now.
   const destinations = reviewDestinations(
-    context,
-    await readPushDestinations(context, remoteAlias),
+    context.deps.redactor,
+    await readPushDestinations(remoteReadDeps(context), remoteAlias),
     "push",
   );
   if ("reason" in destinations) return { refused: "blocked", reason: destinations.reason };
@@ -1335,6 +1175,13 @@ function runPush(
   return async (approval): Promise<ChatGitWriteResult> => {
     const claim = approval.approvals[0];
     if (claim === undefined) return { outcome: "blocked", reason: "authority-denied" };
+    // Only the dispatch guard can prove that authority stopped the push. Tracking runs
+    // after a successful write and has its own check.
+    const dispatch = { denied: false };
+    const beforeRemoteDispatch = (): boolean => {
+      dispatch.denied ||= !approval.current();
+      return !dispatch.denied;
+    };
     const published = await executeGovernedPublish(
       command,
       claim,
@@ -1342,12 +1189,14 @@ function runPush(
       context.deps,
       {
         activityLog: context.deps.activityLog,
-        beforeRemoteDispatch: approval.current,
+        beforeRemoteDispatch,
         beforeUpstreamTracking: approval.current,
         reviewedPushUrls: destinations,
+        authoritySource: "accepted-run",
       },
       context.correlationId,
     );
+    if (dispatch.denied) return { outcome: "blocked", reason: "authority-denied" };
     return publishResult(published);
   };
 }
@@ -1585,7 +1434,8 @@ const PLANNERS: Readonly<Record<ChatGitWriteOperation, Planner>> = {
   "git.fetch": (context, args) => planSync(context, "git.fetch", args),
   "git.pull": (context, args) => planSync(context, "git.pull", args),
   "git.pr-checkout": planPullRequestCheckout,
-  "git.push": planPush,
+  "git.push": (context, args) =>
+    gitSendingAllowed(context.deps) ? planPush(context, args) : Promise.resolve(SENDING_OFF),
   "git.init": (context) => planInit(context),
 };
 

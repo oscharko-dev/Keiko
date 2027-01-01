@@ -13,7 +13,10 @@ import type {
   CodingWorkbenchRuntimeDelegationUsage,
   EditorAgentGovernedAuthorityReference,
 } from "@oscharko-dev/keiko-contracts";
-import type { ConnectedRepositoryChatToolAuthoritySubject } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
+import type {
+  AskHumanChatToolAuthoritySubject,
+  ConnectedRepositoryChatToolAuthoritySubject,
+} from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type { Chat } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { UiHandlerDeps } from "./deps.js";
 import type { AcceptedJiraChatTurn } from "./atlassian/jiraChatAuthority.js";
@@ -25,11 +28,13 @@ import { chatToolTurnBudget } from "./chat-tool-turn-budget.js";
 // The subject contract distinguishes local reads from network connector access.
 
 export type LocalChatSourceSubject =
+  | AskHumanChatToolAuthoritySubject
   | KnowledgeChatToolAuthoritySubject
   | ConnectedFolderChatToolAuthoritySubject
   | ConnectedRepositoryChatToolAuthoritySubject
   | GitHubChatToolAuthoritySubject;
-export type LocalChatSourceScope = "knowledge.read" | "folder.read" | "source-control.read";
+export type LocalChatSourceScope =
+  "human-information.request" | "knowledge.read" | "folder.read" | "source-control.read";
 
 export type LocalChatSourceAuthorityDeps = Pick<
   UiHandlerDeps,

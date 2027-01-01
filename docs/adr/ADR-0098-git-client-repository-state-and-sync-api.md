@@ -156,6 +156,21 @@ The three routes are registered in `routes.ts` immediately after `/api/git/branc
 `handler: (ctx, deps) => handleX(ctx, deps, deps.gitRouteOptions)`, matching the existing reads'
 injection of `gitRouteOptions` so tests can supply a fake runner.
 
+#### Keiko files in the Git window (#5050)
+
+The window requests `hideKeikoFiles=true` on status reads, including refresh probes. The server
+counts unstaged changes and untracked files under the running composition's data roots and the
+installation layouts of ADR-0121 D9 before it fills the row budget. It returns `hiddenKeikoCount`
+separately. A byte cut still means an incomplete listing. Staged entries, renames and conflicts
+stay visible because commits take the entire index and conflicts block staging. A hidden-only
+checkout stays dirty. The unfiltered read, scoped reads and ignored-file metadata retain their
+existing semantics.
+
+Show Keiko files reads the ordinary listing. Stage all selects the listed unstaged and untracked
+paths in each complete view. If a folder replaces a tracked file, even Git's literal pathspec
+would add its hidden descendants. The window disables staging that row and Stage all until the
+person shows the files. Changing the view leaves Git's index and ignore rules alone.
+
 #### Repository-bound Chat (#4615)
 
 A Chat bound to a single registered project root reads through the typed Git read owners.
@@ -167,7 +182,9 @@ Every local Git write the Git client window offers has one Chat path, the `git.w
 (`gitDelivery/chatGitWrite.ts`). It works with any remote and needs no Pod. Each operation runs
 on the existing owner, so the Chat adds no Git engine:
 
-- stage and unstage use the governed Git mutation and its index transaction;
+- stage and unstage use the governed Git mutation and its index transaction. Both the Git window and
+  Chat take a staged rename back whole: unstaging its new name also restores the old one, so no
+  deletion stays staged for the next commit;
 - branch creation and switching use the same governed mutation;
 - a commit is bound to the exact HEAD, branch and staged tree it shows, so anything staged or
   moved while the card is open makes the kernel refuse it; the commit-message policy and the
@@ -338,10 +355,22 @@ The Git window's settled Fetch/Pull result uses only the execute response's post
 (#4414, 2026-11-16). It shows each known ahead/behind count and omits unknown counts; the cached
 summary from before the operation never supplies these values. Push has no post-operation counts
 in its response, so its result carries status and duration alone. No extra read is added for these
-metrics. Existing repository invalidation, scope sequencing and Pull's editor-buffer reconciliation
-remain unchanged. The existing client stage lifecycle records `git-sync-outcome` when the current
+metrics. Settling Fetch or Pull clears the shared server summary cache before the caller can ask
+for a refresh. This covers a Pull that changes tracking refs before its join fails. The client
+stage lifecycle records `git-sync-outcome` when the current
 scope accepts a result presentation, with no repository or text content; this immediate presentation
 decision has duration zero, independently of the operation duration shown in the window.
+It records `git-repository-closed` the same way when a person closes the shown repository. Closing
+only changes the window's own saved configuration: the window stays on its start page, also after a
+reload, until a repository is chosen or opened there again. Removing a repository from Keiko's list
+in this window uses the Coding Workbench's confirmation and removal unchanged (#4666, #4667).
+A successful Fetch that observes a deleted upstream omits the incomparable counts. The
+window offers a normal Push to that tracking branch and names the deletion while the selected
+branch and its tracking state match the observation.
+
+The toolbar can identify local branch divergence before a push review. While a confirmation is
+open, the toolbar and the question use the same server-reviewed delivery count when their
+repository, remote, source branch and target branch agree.
 
 ### D4 — Fetch/pull deliberately do NOT enter `GitDeliveryActionKind` / `runGitMutation`
 
@@ -638,9 +667,15 @@ the extension grants no new authority and requires no schema-version bump.
 ## Presentation convention
 
 The git-client surfaces that consume these routes compose existing `globals.css` design-system
-tokens through inline styles and introduce no `globals.css` changes. They therefore respect the
+tokens and introduce no `globals.css` changes. What stands inside the window is styled by one CSS
+Module, `GitClient.module.css`, because container queries and hover states cannot be inline styles.
+The shell, whose two columns become rows in a narrow window, keeps its inline styles in
+`git-client-styles.ts`; the dialogs keep inline styles of their own and share a few from that file.
+Every action button of the window and its dialogs is the shared `Button`; the pull request and merge
+views keep their own buttons, and tabs, rows, menu options and the diff scope switch are native
+controls (#4967). The surfaces respect the
 [ADR-0051](ADR-0051-design-system-visual-regression-and-acceptance-gate.md) visual-regression and
-acceptance gate by construction: no new token, theme override, or stylesheet rule is added, so the
+acceptance gate by construction: no new token, theme override, or global rule is added, so the
 `#1300` `globals.css.test.ts` proof remains untouched.
 
 ## Related

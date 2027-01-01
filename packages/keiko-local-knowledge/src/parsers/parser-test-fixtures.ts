@@ -271,23 +271,39 @@ export interface TextPdfOptions {
    * Adds an /Encrypt dictionary: a password (`true`), a certificate, or a method no reader knows.
    * None of them opens without its owner.
    */
-  readonly encrypted?: boolean | "certificate" | "unknown-method";
+  readonly encrypted?: boolean | "certificate" | "unknown-method" | "unknown-crypt-filter";
+  /** A string in every page object, which the engine decrypts while it loads the page. */
+  readonly datedPages?: boolean;
 }
 
 function encryptDictionary(encrypted: Exclude<TextPdfOptions["encrypted"], undefined>): string {
+  if (encrypted === "unknown-crypt-filter") return unknownCryptFilterDictionary();
   if (encrypted === "certificate") return "<< /Filter /Adobe.PubSec /V 1 >>";
   const version = encrypted === "unknown-method" ? "9" : "1";
   return `<< /Filter /Standard /V ${version} /R 2 /P -4 /O <${"ab".repeat(32)}> /U <${"cd".repeat(32)}> >>`;
 }
 
+const FILE_ID = "00112233445566778899aabbccddeeff";
+
+// A protection the empty password opens, whose streams name a method no reader knows. The engine
+// loads such a file and refuses it only when it decrypts a page. The user entry is the one the
+// standard computes for this owner entry, these permissions and the file id above (ISO 32000-1,
+// 7.6.3, revision 4).
+function unknownCryptFilterDictionary(): string {
+  const owner = "ab".repeat(32);
+  const user = `0f42064f6a0413f1820b8b64b7e75d67${"00".repeat(16)}`;
+  return `<< /Filter /Standard /V 4 /R 4 /Length 128 /P -4 /O <${owner}> /U <${user}> /CF << /StdCF << /CFM /Foo /Length 16 >> >> /StmF /StdCF /StrF /StdCF >>`;
+}
+
 const FIRST_PAGE_OBJECT = 4;
 
-function pdfPageObjects(pages: readonly string[]): readonly string[] {
+function pdfPageObjects(pages: readonly string[], dated: boolean): readonly string[] {
+  const modified = dated ? "/LastModified (D:20260101000000Z) " : "";
   return pages.flatMap((text, index) => {
     const content = `BT /F1 18 Tf 72 700 Td (${pdfStringLiteral(text)}) Tj ET`;
     const contentNumber = FIRST_PAGE_OBJECT + index * 2 + 1;
     return [
-      `<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${String(contentNumber)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
+      `<< /Type /Page ${modified}/Parent 2 0 R /MediaBox [0 0 612 792] /Contents ${String(contentNumber)} 0 R /Resources << /Font << /F1 3 0 R >> >> >>`,
       `<< /Length ${String(content.length)} >>\nstream\n${content}\nendstream`,
     ];
   });
@@ -303,15 +319,12 @@ export function buildTextPdf(pages: readonly string[], options: TextPdfOptions =
     "<< /Type /Catalog /Pages 2 0 R >>",
     `<< /Type /Pages /Kids [${kids}] /Count ${String(pages.length)} >>`,
     "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>",
-    ...pdfPageObjects(pages),
+    ...pdfPageObjects(pages, options.datedPages === true),
   ];
   const encrypted = options.encrypted ?? false;
   const encryptEntries: readonly string[] =
     encrypted !== false
-      ? [
-          `/Encrypt ${String(bodies.length + 1)} 0 R`,
-          "/ID [<00112233445566778899aabbccddeeff> <00112233445566778899aabbccddeeff>]",
-        ]
+      ? [`/Encrypt ${String(bodies.length + 1)} 0 R`, `/ID [<${FILE_ID}> <${FILE_ID}>]`]
       : [];
   if (encrypted !== false) bodies.push(encryptDictionary(encrypted));
   let document = "%PDF-1.4\n";

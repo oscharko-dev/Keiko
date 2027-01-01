@@ -482,7 +482,11 @@ function succeeded(
   };
 }
 
-function failed(failure: AtlassianWriteActionFailure): AtlassianConnectorActionExecutionResult {
+function unconfirmedOrFailed(
+  failure: AtlassianWriteActionFailure,
+): AtlassianConnectorActionExecutionResult {
+  if (failure.outcome === "succeeded-unconfirmed" && failure.httpStatus !== undefined)
+    return { status: failure.outcome, httpStatus: failure.httpStatus };
   return {
     status: "failed",
     reason: failure.reason,
@@ -502,15 +506,15 @@ async function executeConfluenceAction(
   switch (action.type) {
     case "create-page": {
       const result = await createConfluencePage(deps, action);
-      return result.ok ? succeeded(result.pageId, result.version) : failed(result);
+      return result.ok ? succeeded(result.pageId, result.version) : unconfirmedOrFailed(result);
     }
     case "update-page": {
       const result = await updateConfluencePage(deps, action);
-      return result.ok ? succeeded(result.pageId, result.version) : failed(result);
+      return result.ok ? succeeded(result.pageId, result.version) : unconfirmedOrFailed(result);
     }
     case "add-page-comment": {
       const result = await addConfluencePageComment(deps, action);
-      return result.ok ? succeeded(result.commentId) : failed(result);
+      return result.ok ? succeeded(result.commentId) : unconfirmedOrFailed(result);
     }
   }
 }
@@ -525,7 +529,7 @@ function executeWriteAction(
     case "update-issue-fields":
     case "transition-issue":
     case "add-issue-comment":
-      return Promise.resolve(failed({ ok: false, reason: "effect-denied" }));
+      return Promise.resolve(unconfirmedOrFailed({ ok: false, reason: "effect-denied" }));
     case "create-page":
     case "update-page":
     case "add-page-comment":
@@ -560,7 +564,7 @@ async function executeAndRespond(
     connectorId: connectorIdForAuthRef(credential.authRef),
     actionType: action.type,
     disposition,
-    outcome: result.status === "failed" ? "failed" : "succeeded",
+    outcome: result.status,
     ...(reasonCode === undefined ? {} : { reasonCode }),
     targetRef:
       result.status === "succeeded"
@@ -865,6 +869,7 @@ async function approveSyncStart(
     {
       credential,
       ...syncStart,
+      correlationId: entry.approval.correlationId,
       governance: {
         disposition: "review-required",
         reasonCode: entry.approval.reviewReason,

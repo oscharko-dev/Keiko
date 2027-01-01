@@ -16,6 +16,7 @@ import {
   JIRA_EXISTING_LINKS_UNCONFIRMED_MESSAGE,
   JIRA_ATTACHMENT_OPERATIONS,
   isJiraReleaseScopeRefusal,
+  parseJiraMutationIdentityConflict,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { WidgetMessageKey } from "@/lib/optional-widget-i18n";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
@@ -230,6 +231,9 @@ interface JiraOutcomeProblem {
   readonly message: string;
   /** A catalog sentence that replaces `message` where the raw text is the model's instruction. */
   readonly messageKey?: WidgetMessageKey;
+  readonly messageValues?: Readonly<Record<string, string | number>>;
+  /** The possible matches the sentence's `{issues}` names, linked where the address is known. */
+  readonly issues?: readonly JiraOutcomeIssue[];
 }
 /**
  * One card sentence per draft refusal that is not a field problem, by `data.draftRefusal`: the
@@ -878,15 +882,37 @@ function compactKeys(data: UnknownRecord | undefined): ListedKeys {
     count: created.count + found.count + (count(data.unlistedKeyCount) ?? 0),
   };
 }
+function identityConflictProblem(
+  data: UnknownRecord | undefined,
+  prefix?: unknown,
+): JiraOutcomeProblem | undefined {
+  const conflict = parseJiraMutationIdentityConflict(data?.identityConflict);
+  if (conflict === undefined) return undefined;
+  const message = conflict.issueKeys.join(", ");
+  if (message.length === 0) return { message, messageKey: "chat.jira.outcome.identityConflict" };
+  const moreKey =
+    conflict.moreCount === 1
+      ? "chat.jira.outcome.identityConflictMoreOne"
+      : "chat.jira.outcome.identityConflictMore";
+  return {
+    message,
+    messageKey: conflict.moreCount === 0 ? "chat.jira.outcome.identityConflictKeys" : moreKey,
+    messageValues: { issues: message, count: conflict.moreCount },
+    issues: conflict.issueKeys.map((key) => linked({ key }, prefix)),
+  };
+}
 function problemsOf(
   data: UnknownRecord | undefined,
   item?: JiraOutcomeItemName,
+  prefix?: unknown,
 ): JiraOutcomeProblem[] {
+  const own = item === undefined ? {} : { item };
+  const conflict = identityConflictProblem(data, prefix ?? data?.browseUrlPrefix);
+  if (conflict !== undefined) return [{ ...own, ...conflict }];
   const fieldErrors = Array.isArray(data?.fieldErrors) ? data.fieldErrors : [];
   // `messages` of a refusal Keiko's own field check made are the model's instructions, never the
   // person's text; Jira's own field errors stay (#4357).
   const messages = Array.isArray(data?.messages) && !keikoRefused(data) ? data.messages : [];
-  const own = item === undefined ? {} : { item };
   return [
     ...fieldErrors.flatMap((entry): JiraOutcomeProblem[] => {
       const error = record(entry);
@@ -986,7 +1012,7 @@ function itemProblemsOf(
 ): JiraOutcomeProblem[] {
   const items = Array.isArray(data?.items) ? data.items : [];
   return items.flatMap((entry, index) =>
-    problemsOf(record(entry), itemName(entry, index, reviewed)),
+    problemsOf(record(entry), itemName(entry, index, reviewed), data?.browseUrlPrefix),
   );
 }
 /** Whether Keiko's own field check refused this result or item before Jira saw it. */
@@ -1064,7 +1090,7 @@ const FAILURE_MESSAGES: Readonly<Record<string, WidgetMessageKey>> = {
   "catalog:invalid-arguments": "chat.jira.catalog.invalidArguments",
   "source-changed": "chat.jira.outcome.failure.sourceChanged",
   "auth-failed": "chat.jira.outcome.failure.auth",
-  "auth-unverified": "chat.jira.outcome.failure.authUnverified",
+  "auth-unverified": "chat.jira.failure.connection",
   "permission-denied": "chat.jira.outcome.failure.permission",
   forbidden: "chat.jira.outcome.failure.permission",
   "not-found": "chat.jira.outcome.failure.notFound",
@@ -1178,15 +1204,38 @@ function reasonMessage(
     ? FAILURE_MESSAGES[reason]
     : undefined;
 }
+
+/** A title conflict already tells the person what to check on each affected draft row. */
+function identityConflictExplainsFailure(
+  data: UnknownRecord | undefined,
+  reason: string | undefined,
+): boolean {
+  if (identityConflictProblem(data) !== undefined) return true;
+  if (reason !== "conflict" || !Array.isArray(data?.items)) return false;
+  const failed = data.items.map(record).filter((row) => row?.state === "failed");
+  return (
+    failed.length > 0 &&
+    containsAllFailedRows(data, failed.length) &&
+    failed.every((row) => identityConflictProblem(row) !== undefined)
+  );
+}
+
+function containsAllFailedRows(data: UnknownRecord, visible: number): boolean {
+  if (Object.hasOwn(data, "failedCount")) return count(data.failedCount) === visible;
+  return !Object.hasOwn(data, "omittedRowCount") || count(data.omittedRowCount) === 0;
+}
+
 function failureMessage(
   exchange: ChatToolExchange,
   data: UnknownRecord | undefined,
 ): WidgetMessageKey | undefined {
-  if (outcomeStatedElsewhere(exchange)) return undefined;
+  const reason = failureReason(data, exchange);
+  if (outcomeStatedElsewhere(exchange) || identityConflictExplainsFailure(data, reason))
+    return undefined;
   const localRead = jiraLocalReadFailureNotice(exchange);
   if (localRead !== undefined) return localRead;
   if (releaseScopeRefusal(exchange, data)) return "chat.jira.outcome.failure.releaseScope";
-  const known = reasonMessage(exchange, data, failureReason(data, exchange));
+  const known = reasonMessage(exchange, data, reason);
   if (known !== undefined) return known;
   if (
     data?.outcome === "failed" ||

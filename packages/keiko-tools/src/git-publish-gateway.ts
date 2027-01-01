@@ -1,3 +1,4 @@
+import { gitPushTrackingWitness } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 // The governed remote publish gateway (Issue #476, Epic #470) — AC1–AC5.
 //
 // This is the SEPARATE remote execution authority the #472 kernel deferred: its command-union comment
@@ -69,7 +70,7 @@ export interface GitPushCommand {
    * Server-approved immutable source, mandatory (#3394 review, finding 1). Every governed push is
    * now pinned to the exact commit its preview/approval was minted against — there is no more
    * unpinned, branch-name-only push. Tracking updates are a separate, best-effort local action (see
-   * `applyUpstreamTrackingIfRequested` in git-publish-node.ts) run only after a successful pinned
+   * `applyUpstreamTracking` in git-publish-node.ts) run only after a successful pinned
    * push, never folded into the push argv itself.
    */
   readonly verifiedCommitSha: string;
@@ -126,6 +127,9 @@ export type GitPublishRejectionReason =
   // The address names no repository (or one the account cannot see): a wrong address, not an outage.
   | "repository-not-found"
   | "remote-unavailable"
+  // The connection was there and ended before the server's answer: the push may have arrived, so it
+  // is neither a refusal nor an outage, and nobody may be told that nothing was sent.
+  | "no-answer"
   | "unknown";
 
 export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[] = [
@@ -141,6 +145,7 @@ export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[]
   "certificate-not-trusted",
   "repository-not-found",
   "remote-unavailable",
+  "no-answer",
   "unknown",
 ] as const;
 
@@ -199,12 +204,36 @@ const REMOTE_TO_PUBLISH_REASON: Readonly<
   "git-error": undefined,
 };
 
+// What Git prints when the sending itself breaks off: the server had been reached, and the same lines
+// appear whether it stored the commits or not, so they never mean "refused" or "not reached".
+const SENDING_BROKE_OFF: readonly string[] = [
+  "unexpected disconnect while reading sideband packet",
+  "error in sideband demultiplexer",
+  "send disconnect: broken pipe",
+  "read from remote host",
+  "remote failed to report status",
+  "rpc failed",
+];
+// Older Git prints this for a host it never reached as well, so a named outage goes first.
+const REMOTE_HUNG_UP = "the remote end hung up unexpectedly";
+// The server did answer: a per-branch refusal, or an HTTP request it turned down (413 and the like).
+const SERVER_ANSWERED =
+  /\[(?:remote )?rejected\]|rpc failed; (?:http|result=\d+, http code =) 4\d\d/u;
+
+function lostTheAnswer(haystack: string, reason: GitPublishRejectionReason | undefined): boolean {
+  if (SERVER_ANSWERED.test(haystack)) return false;
+  if (SENDING_BROKE_OFF.some((phrase) => haystack.includes(phrase)))
+    return reason === undefined || reason === "remote-unavailable";
+  return reason === undefined && haystack.includes(REMOTE_HUNG_UP);
+}
+
 // Pure classifier. Deterministic: same output text always yields the same reason. Matches
 // lower-cased so capitalisation differences across git versions do not change the classification.
 // Publish-specific phrases (non-fast-forward/fetch-first/protected-ref/no-upstream) are checked
 // FIRST — the remote-vocabulary phrases from keiko-git are broader and would otherwise steal a
 // publish-specific verdict (e.g. a "permission denied" clause on a protected-branch pre-receive
 // hook must stay classified as protected-ref).
+// A lost answer is read last, after every reason that is a definite answer of its own.
 export function classifyGitPublishRejection(output: string): GitPublishRejectionReason {
   const haystack = output.toLowerCase();
   for (const [reason, phrases] of PUBLISH_LOCAL_PHRASES) {
@@ -224,7 +253,8 @@ export function classifyGitPublishRejection(output: string): GitPublishRejection
     truncated: false,
     timedOut: false,
   });
-  return REMOTE_TO_PUBLISH_REASON[remote] ?? "unknown";
+  const reason = REMOTE_TO_PUBLISH_REASON[remote];
+  return lostTheAnswer(haystack, reason) ? "no-answer" : (reason ?? "unknown");
 }
 
 // ─── Reason → contract error code + recovery (reuses #471/#473/#474 vocabularies) ───────────
@@ -246,6 +276,7 @@ const REJECTION_ERROR_CODE: Readonly<
   "certificate-not-trusted": "provider-rejected",
   "repository-not-found": "provider-rejected",
   "remote-unavailable": "network-failure",
+  "no-answer": "network-failure",
   unknown: "provider-rejected",
 } as const;
 
@@ -270,6 +301,8 @@ const REJECTION_DISPOSITION: Readonly<
   "certificate-not-trusted": "user-fixable",
   "repository-not-found": "user-fixable",
   "remote-unavailable": "retryable",
+  // Sending again before looking is the one wrong step: the person fetches first.
+  "no-answer": "user-fixable",
   unknown: "user-fixable",
 } as const;
 
@@ -290,6 +323,7 @@ const REJECTION_ACTION_HINT: Readonly<
   "certificate-not-trusted": undefined,
   "repository-not-found": undefined,
   "remote-unavailable": "retry",
+  "no-answer": undefined,
   unknown: undefined,
 } as const;
 
@@ -391,7 +425,7 @@ export function buildPushArgv(command: GitPushCommand): GitPushArgv {
 // commit is not "a branch" from `--set-upstream`'s point of view), so the refusal used to exist only
 // to stop a combination that would otherwise silently fail to track. The Node adapter now runs the
 // local-only `git branch --set-upstream-to=…` follow-up explicitly after a successful pinned push
-// (see `applyUpstreamTrackingIfRequested`, git-publish-node.ts), so the combination is handled rather
+// (see `applyUpstreamTracking`, git-publish-node.ts), so the combination is handled rather
 // than refused.
 function verifiedPushArgv(command: GitPushCommand, remote: string, target: string): GitPushArgv {
   if (
@@ -481,7 +515,7 @@ const TRACKING_REF_UPDATE_RULES: readonly CommandRule[] = Object.freeze([
   {
     executable: "git",
     allowedSubcommands: Object.freeze(["update-ref"]),
-    valueFlags: Object.freeze(["-c"]),
+    valueFlags: Object.freeze(["-c", "-m"]),
     denyFlags: Object.freeze(["--stdin", "--delete", "-d"]),
   },
 ]);
@@ -494,7 +528,7 @@ export interface GitTrackingRefPreparation {
   readonly ref: string;
   readonly mapping: GitUpstreamRead;
   readonly read: GitUpstreamRead;
-  readonly update: (previous: string) => GitUpstreamRead;
+  readonly update: (previous: string, addressDigest?: string) => GitUpstreamRead;
 }
 
 /** Git does not update the checkout's tracking ref for a push from private Git metadata. */
@@ -520,8 +554,17 @@ export function buildTrackingRefPreparation(
       argv: ["for-each-ref", "--format=%(refname)%00%(objectname)%00%(symref)", ref],
       commandRules: TRACKING_REF_READ_RULES,
     },
-    update: (previous): GitUpstreamRead => ({
-      argv: ["update-ref", "--no-deref", ref, verifiedCommitSha, previous],
+    update: (previous, addressDigest): GitUpstreamRead => ({
+      argv: [
+        "update-ref",
+        "--no-deref",
+        ...(addressDigest === undefined
+          ? []
+          : ["--create-reflog", "-m", gitPushTrackingWitness(addressDigest)]),
+        ref,
+        verifiedCommitSha,
+        previous,
+      ],
       commandRules: TRACKING_REF_UPDATE_RULES,
     }),
   };
@@ -873,8 +916,10 @@ export async function runGitPublish(
   // outcome (the run was cancelled) is not a remote rejection, so it carries no "user-fixable" recovery
   // hint — surfacing one would mislead the operator into thinking the remote refused the push.
   if (result.outcome !== "succeeded" && result.outcome !== "aborted") {
-    const reason = result.rejectionReason ?? "unknown";
-    return { lifecycle, rejection: gitPublishRejectionFor(reason) };
+    const rejection = gitPublishRejectionFor(result.rejectionReason ?? "unknown");
+    // The record keeps the recovery the person was told, not one read from the coarser error code.
+    const { disposition, actionHint } = rejection;
+    return { lifecycle: { ...lifecycle, recovery: { disposition, actionHint } }, rejection };
   }
   return { lifecycle };
 }

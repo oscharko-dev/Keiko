@@ -1122,6 +1122,15 @@ describe("Jira write approvals never show the request as JSON (#4178)", () => {
     expect(await axe(review.container)).toHaveNoViolations();
   });
 
+  it("says before approval that an item is created beside an equally titled issue", async () => {
+    const item = { ref: "a", projectId: "10000", issueTypeId: "10001" };
+    const review = await reviewed("jira.draft", {
+      items: [{ ...item, fields: { summary: "Item A" }, distinctFrom: ["KER-4"] }],
+    });
+    expect(review.text).toContain("Created anyway as separate work beside KER-4 (same title).");
+    expectNoJson(review);
+  });
+
   it("shows a large backlog draft as its tree alone, with no second, raw copy", async () => {
     const items = Array.from({ length: 32 }, (_, index) => ({
       ref: `item${index}`,

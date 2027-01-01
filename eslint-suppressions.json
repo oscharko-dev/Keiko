@@ -99,11 +99,6 @@
       "count": 1
     }
   },
-  "packages/keiko-local-knowledge/src/parsers/csv-parser.tables.test.ts": {
-    "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
-      "count": 2
-    }
-  },
   "packages/keiko-local-knowledge/src/parsers/docx-parser.structure.test.ts": {
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 1
@@ -329,9 +324,6 @@
     }
   },
   "packages/keiko-server/src/coding-runtime/opencodeNativeQualification.real.test.ts": {
-    "keiko-test-determinism/no-fixed-sleep": {
-      "count": 3
-    },
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 1
     }
@@ -495,9 +487,6 @@
     }
   },
   "packages/keiko-server/src/memory-learning.test.ts": {
-    "keiko-test-determinism/no-fixed-sleep": {
-      "count": 1
-    },
     "keiko-test-determinism/no-unguarded-wall-clock-assertion": {
       "count": 1
     }

@@ -1,14 +1,17 @@
 import {
+  chmodSync,
   existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
+  renameSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -144,6 +147,32 @@ describe("prepareNativeBuildSettings (#4271)", () => {
     const events: ServerLogEvent[] = [];
     return { sink: { write: (event) => void events.push(event) }, events };
   }
+
+  it.skipIf(process.platform === "win32")("sanitizes linked user profiles for every tool", () => {
+    const { realHome: home, stateRoot } = fixture();
+    const realHome = realpathSync(home);
+    for (const name of [".npmrc", ".m2/settings.xml", ".gradle/gradle.properties"]) {
+      const file = join(realHome, name);
+      chmodSync(dirname(file), 0o700);
+      chmodSync(file, 0o600);
+      renameSync(file, `${file}.office`);
+      symlinkSync(`${file}.office`, file);
+    }
+    const result = prepareNativeBuildSettings({
+      runId: "linked-settings",
+      mode: "supervised-coding",
+      realHome,
+      stateRoot,
+      activityLog: sink().sink,
+    });
+    const maven = readFileSync(join(stateRoot, "home", ".m2", "settings.xml"), "utf8");
+    expect(maven).toContain("<mirrors>");
+    expect(maven).not.toContain("PLANTED");
+    expect(readFileSync(result.env.NPM_CONFIG_USERCONFIG ?? "", "utf8")).toContain("registry.corp");
+    expect(readFileSync(join(stateRoot, "home", ".gradle", "gradle.properties"), "utf8")).toBe(
+      "org.gradle.daemon=false\n",
+    );
+  });
 
   it("writes sanitized copies into the private state and logs counts only", () => {
     const { realHome, stateRoot } = fixture();

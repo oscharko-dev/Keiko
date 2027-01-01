@@ -11,6 +11,7 @@
 //   - Static top-level imports from "@/lib/types" only.
 //   - All session deps injected via ChatSessionProvider.
 
+import { openComposerMenu } from "./composer/_composerMenuTestSupport";
 import {
   act,
   fireEvent,
@@ -38,6 +39,7 @@ import {
   OmittedDocumentsNote,
 } from "./AttachmentStrip";
 import * as api from "@/lib/api";
+import { waitForReadySession } from "@/test-utils/wait-for-ready-session";
 import type { Chat, ModelCapability } from "@/lib/types";
 
 // ─── Fixtures ──────────────────────────────────────────────────────────────────
@@ -202,7 +204,7 @@ describe("AC #1 — text-only model blocks image upload", () => {
 
     renderWindow(session);
 
-    expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    expect(openComposerMenu().getByRole("button", { name: "Attach file" })).toBeEnabled();
     const input = document.querySelector('input[type="file"]');
     expect(input).toBeInTheDocument();
     expect(input).not.toHaveAttribute("accept");
@@ -215,7 +217,7 @@ describe("AC #1 — text-only model blocks image upload", () => {
 
     renderWindow(session);
 
-    const attachBtn = screen.getByRole("button", { name: "Attach file" });
+    const attachBtn = openComposerMenu().getByRole("button", { name: "Attach file" });
     expect(attachBtn).not.toHaveAttribute("aria-disabled", "true");
   });
 });
@@ -690,10 +692,8 @@ describe("AC #3 — pending attachment removal", () => {
     });
 
     const view = renderHook(() => useChatSession());
-    await waitFor(() => {
-      expect(view.result.current.loading).toBe(false);
-      expect(view.result.current.activeChat).toBeDefined();
-    });
+    await waitForReadySession(view.result);
+    expect(view.result.current.activeChat).toBeDefined();
 
     // Queue a document attachment (document kind avoids the object-URL preview path).
     const file = new File(["report"], "report.txt", { type: "text/plain" });
@@ -872,11 +872,11 @@ describe("AC #4 — no absolute paths leaked in chip display", () => {
 // ─── Accessibility checks ─────────────────────────────────────────────────────
 
 describe("Accessibility", () => {
-  it("attach button has aria-label='Attach file'", () => {
+  it("the plus menu offers 'Attach file'", () => {
     const session = makeSession();
     renderWindow(session);
 
-    expect(screen.getByRole("button", { name: "Attach file" })).toBeInTheDocument();
+    expect(openComposerMenu().getByRole("button", { name: "Attach file" })).toBeInTheDocument();
   });
 
   it("drop zone is decorative and hidden until a file drag is active (uiux-fix F040 C207/C320)", () => {
@@ -979,6 +979,25 @@ describe("Send works without attachments", () => {
 // ─── Pure-logic unit tests (no rendering) ────────────────────────────────────
 
 describe("rejectionMessage", () => {
+  it.each([
+    ["text-only-model", "status", "warning", /model/iu],
+    ["delivery-refused", "alert", "error", /add it again/iu],
+  ] as const)(
+    "gives a named %s refusal its own severity and recovery",
+    (reason, role, tone, action) => {
+      render(<AttachRejectionAlert reason={reason} refused={["chart.png"]} />);
+      const notice = screen.getByRole(role);
+      expect(notice).toHaveAttribute("data-tone", tone);
+      expect(notice).toHaveTextContent("chart.png");
+      expect(notice).toHaveTextContent(action);
+    },
+  );
+
+  it("announces a failed image delivery even without a file name", () => {
+    render(<AttachRejectionAlert reason="delivery-refused" />);
+    expect(screen.getByRole("alert")).toHaveTextContent(/add it again/iu);
+  });
+
   it("text-only-model reason includes model-choice guidance", () => {
     const msg = rejectionMessage("text-only-model");
     expect(msg).toMatch(/model/i);

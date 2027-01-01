@@ -11,6 +11,7 @@ import { ModelSpeedGauge } from "./ModelSpeedGauge";
 import { ModelSpeedReadingProvider, useReportModelSpeed } from "./ModelSpeedReadingContext";
 import { ModelSpeedThresholdsContext } from "./ModelSpeedThresholdsContext";
 import { createModelSpeedReadingStore, MODEL_SPEED_REST_DELAY_MS } from "./modelSpeedReading";
+import { useChatModelProgress } from "./useChatModelProgress";
 import type { ModelSpeedView } from "./useModelSpeed";
 
 function view(overrides: Partial<ModelSpeedView>): ModelSpeedView {
@@ -130,6 +131,19 @@ function Reporter({
   return null;
 }
 
+function ChatTurn({ step, chars }: { readonly step: number; readonly chars: number }): ReactNode {
+  const { modelSpeed } = useChatModelProgress({
+    live: true,
+    measuring: true,
+    chatKey: "chat-1",
+    messages: [],
+    streamingAssistantMessage: undefined,
+    progress: { step, chars },
+  });
+  useReportModelSpeed("chat-1", modelSpeed);
+  return null;
+}
+
 interface WindowProps {
   readonly modelKey?: string;
   readonly scope?: string;
@@ -183,6 +197,19 @@ describe("ModelSpeedGauge", () => {
     expect(face()).not.toHaveAccessibleDescription(/tokens\/s Green|24/u);
   });
 
+  it.each([
+    [19.6, "19.6"],
+    [19.99, "19.99"],
+    [19.60000000000001, "19.6"],
+  ] as const)("keeps %s distinct from the next threshold", (tokensPerSecond, expected) => {
+    const speed = view({ level: "moderate", tokensPerSecond });
+    renderWindow("en", { scope: "run-1", speed });
+    expect(face()).toHaveAccessibleName(
+      `Model speed: Moderate, about ${expected} tokens per second. First output of the measured step after 4.2 s.`,
+    );
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(`${expected} tokens/s`);
+  });
+
   it("describes the resting gauge with its thresholds", () => {
     renderWindow("en", {});
     expect(face()).toHaveAccessibleDescription(/Green from/u);
@@ -216,12 +243,12 @@ describe("ModelSpeedGauge", () => {
     const { container } = renderWindow("en", { scope: "turn-1", speed: view({}) });
     expect(gauge()).toHaveAttribute("data-level", "fast");
     expect(face()).toHaveAccessibleName(
-      "Model speed: Fast, about 24 tokens per second. First output after 4.2 s.",
+      "Model speed: Fast, about 24 tokens per second. First output of the measured step after 4.2 s.",
     );
     const tip = screen.getByRole("tooltip", { hidden: true });
     expect(tip).toHaveTextContent("Model speed · Fast");
     expect(tip).toHaveTextContent("24 tokens/s");
-    expect(tip).toHaveTextContent("First output after 4.2 s");
+    expect(tip).toHaveTextContent("First output of the measured step after 4.2 s");
     expect(tip).toHaveTextContent("Green from 20 tokens/s, amber from 5, red below 5.");
     expect(await axe(container)).toHaveNoViolations();
   });
@@ -240,8 +267,52 @@ describe("ModelSpeedGauge", () => {
     const tip = screen.getByRole("tooltip", { hidden: true });
     expect(tip).toHaveTextContent("Modellgeschwindigkeit · Langsam");
     expect(tip).toHaveTextContent("3,3 Token/s");
-    expect(tip).toHaveTextContent("Erste Ausgabe nach 12,3 s");
+    expect(tip).toHaveTextContent("Erste Ausgabe des gemessenen Schritts nach 12,3 s");
     expect(tip).toHaveTextContent("Grün ab 40 Token/s, Gelb ab 8, Rot unter 8.");
+  });
+
+  // FU-1218-13.2: a Chat turn's step after a tool round is measured on its own too.
+  it("says the first output of a Chat turn's later step is that step's", () => {
+    vi.useFakeTimers();
+    const turn = (step: number, chars: number): ReactNode => (
+      <I18nProvider>
+        <ModelSpeedReadingProvider modelKey="model-a">
+          <ChatTurn step={step} chars={chars} />
+          <ModelSpeedGauge />
+        </ModelSpeedReadingProvider>
+      </I18nProvider>
+    );
+    window.localStorage.setItem(I18N_STORAGE_KEY, "en");
+    const { rerender } = render(turn(1, 0));
+    for (const [step, waitMs] of [
+      [1, 2_000],
+      [2, 5_000],
+    ] as const) {
+      rerender(turn(step, 0));
+      act(() => {
+        vi.advanceTimersByTime(waitMs);
+      });
+      for (let index = 1; index <= 8; index += 1) {
+        rerender(turn(step, 60 * index));
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+      }
+    }
+    expect(face()).toHaveAccessibleName(/First output of the measured step after 5 s\.$/u);
+  });
+
+  it("keeps the threshold precision when the answer finishes", () => {
+    vi.useFakeTimers();
+    const speed = view({ level: "moderate", tokensPerSecond: 19.6 });
+    const { rerender } = renderWindow("en", { scope: "run-1", speed });
+    rerender(windowWith({}));
+    act(() => {
+      vi.advanceTimersByTime(MODEL_SPEED_REST_DELAY_MS);
+    });
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
+      "Last measured speed: 19.6 tokens/s",
+    );
   });
 
   it("describes a retained speed as the last measured rate after a short answer", () => {
@@ -316,6 +387,34 @@ describe("ModelSpeedGauge", () => {
     expect(gauge()).toHaveAttribute("data-open");
     fireEvent.blur(face());
     expect(gauge()).not.toHaveAttribute("data-open");
+  });
+
+  it("lets Escape reach another control while the pointer rests on the gauge", () => {
+    renderWindow("en", {});
+    fireEvent.pointerEnter(face(), { pointerType: "mouse" });
+    expect(screen.getByRole("tooltip")).toBeVisible();
+    const onKey = vi.fn();
+    document.body.addEventListener("keydown", onKey, { once: true });
+    try {
+      expect(fireEvent.keyDown(document.body, { key: "Escape" })).toBe(true);
+      expect(onKey).toHaveBeenCalledOnce();
+      expect(gauge()).toHaveAttribute("data-dismissed");
+    } finally {
+      document.body.removeEventListener("keydown", onKey);
+    }
+  });
+
+  it("keeps the Escape that closes the tooltip from stopping a run", () => {
+    renderWindow("en", {});
+    fireEvent.pointerEnter(face(), { pointerType: "mouse" });
+    const field = document.body.appendChild(document.createElement("textarea"));
+    try {
+      expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(false);
+      expect(gauge()).toHaveAttribute("data-dismissed");
+      expect(fireEvent.keyDown(field, { key: "Escape" })).toBe(true);
+    } finally {
+      field.remove();
+    }
   });
 
   it("ignores other keys", () => {

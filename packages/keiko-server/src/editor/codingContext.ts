@@ -15,6 +15,11 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-context";
 import type { GatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { WorkspaceFs } from "@oscharko-dev/keiko-workspace";
+import type { KnowledgeEmbeddingEpoch } from "../knowledge-embedding-epoch.js";
+import {
+  checkEditorKnowledgeEpoch,
+  type EditorContextOperation,
+} from "./localKnowledgeRetrieval.js";
 import { currentGatewayConfig, type UiHandlerDeps } from "../deps.js";
 import { rerankSelection } from "../grounded-rerank-facade.js";
 import {
@@ -45,6 +50,7 @@ const CONNECTED_CONTEXT_ORDER = 5;
 const DEFERRED_CONTEXT_ORDER_BASE = 6;
 
 export interface AssembleCodingContextDeps {
+  readonly editorOperation?: EditorContextOperation;
   readonly deps: UiHandlerDeps;
   readonly realRoot: string;
   readonly fs: WorkspaceFs;
@@ -232,6 +238,22 @@ async function rerankCodingContext(
   return { ...pack, excerpts: withContextRanks(ordered) };
 }
 
+// The excerpts must still come from the index that is current when they are handed on.
+function checkKnowledgeStillCurrent(
+  context: AssembleCodingContextDeps,
+  pack: CodingContextPack,
+  epoch: KnowledgeEmbeddingEpoch | undefined,
+): void {
+  if (epoch === undefined) return;
+  if (!pack.excerpts.some(({ citation }) => citation.sourceKind === "local-knowledge")) return;
+  checkEditorKnowledgeEpoch(
+    context.deps,
+    context.correlationId,
+    epoch,
+    context.editorOperation ?? "context",
+  );
+}
+
 export async function assembleCodingContext(
   request: CodingContextRequest,
   context: AssembleCodingContextDeps,
@@ -242,7 +264,14 @@ export async function assembleCodingContext(
   const allowEmbeddingProviders =
     context.allowEmbeddingProviders ?? embeddingProvidersAllowed(request.purpose);
   const gatewayConfig = currentGatewayConfig(context.deps);
-  const providerContext = buildProviderContext(context, budget, currentTimeMs);
+  let epoch: KnowledgeEmbeddingEpoch | undefined;
+  const providerContext: ProviderContext = {
+    ...buildProviderContext(context, budget, currentTimeMs),
+    editorOperation: context.editorOperation ?? "context",
+    onKnowledgeRead: (captured) => {
+      epoch = captured;
+    },
+  };
   const lease =
     request.editorSessionId === undefined
       ? undefined
@@ -256,5 +285,17 @@ export async function assembleCodingContext(
     providers: codingProviders(request, providerContext, lease),
     tierForSourceKind: tierForCodingContextSource,
   });
-  return rerankCodingContext(request, context, pack, gatewayConfig, allowEmbeddingProviders);
+  const check = (): void => {
+    checkKnowledgeStillCurrent(context, pack, epoch);
+  };
+  check();
+  const ranked = await rerankCodingContext(
+    request,
+    context,
+    pack,
+    gatewayConfig,
+    allowEmbeddingProviders,
+  );
+  check();
+  return ranked;
 }

@@ -17,7 +17,6 @@ import {
   bindGitHubWorkspaceRemote,
   type GitHubWorkspaceBinding,
 } from "../github/workspaceBinding.js";
-import { githubWorkspaceRepository } from "../github/workspaceRemote.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   buildGitHubCodeContextArgv,
@@ -193,10 +192,9 @@ async function bindWorkspace(
   workspace: WorkspaceInfo,
 ): Promise<GitHubWorkspaceBinding | undefined> {
   const remote = await checkoutRemote(deps, workspace);
-  // The legacy context reference contains only the slug and implies github.com.
-  return githubWorkspaceRepository(remote, "https://github.com") === undefined
-    ? undefined
-    : bindGitHubWorkspaceRemote(deps, remote);
+  // The context reference contains only the slug. It is relative to the checkout, so the server is
+  // the one whose Pod holds the checkout's own remote.
+  return bindGitHubWorkspaceRemote(deps, remote);
 }
 
 function workspaceBindingProbe(

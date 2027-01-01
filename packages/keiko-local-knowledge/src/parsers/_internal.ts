@@ -20,7 +20,7 @@ import {
   LOCAL_KNOWLEDGE_WEB_DOCUMENT_FILE_EXTENSIONS,
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
 
-import { isEncryptedOoxmlContainer } from "./ooxml-zip.js";
+import { isEncryptedOoxmlContainer, isOoxmlEntryOversized } from "./ooxml-zip.js";
 import type {
   ParserAdapter,
   ParserCapability,
@@ -138,6 +138,25 @@ export function encryptedOoxmlRefusal(
       "error",
     ),
   ]);
+}
+
+/**
+ * Names a valid Office package whose content inflates beyond the size ceiling as a size refusal with
+ * a next step; undefined when the read failed for another reason. Shared by the docx, xlsx and pptx
+ * adapters, so no format reports such a document as malformed.
+ */
+export function oversizedOoxmlDiagnostic(
+  error: unknown,
+  documentId: DocumentId,
+  format: "docx" | "xlsx" | "pptx",
+): ParserDiagnostic | undefined {
+  if (!isOoxmlEntryOversized(error)) return undefined;
+  return diagnostic(
+    "OVERSIZED_FILE",
+    `${format} content exceeds the inflated size limit of the parser; split the document and reindex`,
+    documentId,
+    "info",
+  );
 }
 
 // V8 cannot build a string longer than 0x1fffffe8 UTF-16 code units, and a decoded document has at

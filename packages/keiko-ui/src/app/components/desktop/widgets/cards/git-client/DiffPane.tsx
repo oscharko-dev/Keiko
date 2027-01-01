@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../../files/FileTypeIcon";
 import { isGitEditorReadAvailable } from "@/lib/api";
 import { isGitReadTimeout } from "@/lib/http";
 import {
@@ -26,18 +27,7 @@ import { DiffFileSection } from "../shared/diffView";
 import type { GitClientSeam } from "./git-client-seam";
 import { formatGitError } from "./git-client-seam";
 import { CommitDetailMeta } from "./HistoryPane";
-import {
-  avatarStyle,
-  COMMIT_DETAIL_HEADER_STYLE,
-  DIFF_HEADER_STYLE,
-  DIFF_PATH_STYLE,
-  HASH_CHIP_STYLE,
-  LOADING_STATE_STYLE,
-  scopeButtonStyle,
-  SCOPE_TOGGLE_STYLE,
-  SUBTLE_TEXT_STYLE,
-} from "./git-client-styles";
-import { NATIVE_BLOCK_STYLE } from "../../../native-element-styles";
+import styles from "./GitClient.module.css";
 
 interface DiffState {
   readonly timedOut?: boolean;
@@ -49,14 +39,10 @@ interface DiffState {
 
 const EMPTY_DIFF: DiffState = { loading: false, response: null, error: null };
 
-const SCOPES: readonly { readonly id: GitDiffScope; readonly label: string }[] = [
-  { id: "worktree", label: "Worktree" },
-  { id: "staged", label: "Staged" },
-];
-
-// The truncation notice is English copy, so its numbers use English grouping whatever the host's
-// default locale is (#4068: a de-DE Windows host rendered "524.288 bytes").
-const ENGLISH_NUMBER = new Intl.NumberFormat("en-US");
+const SCOPES = [
+  { id: "worktree", label: "gitClientWindow.diff.scopeWorktree" },
+  { id: "staged", label: "gitClientWindow.diff.scopeStaged" },
+] as const satisfies readonly { readonly id: GitDiffScope; readonly label: string }[];
 
 function structuredScope(scope: GitDiffScope): GitEditorDiffScope {
   return scope === "staged" ? "staged" : "unstaged";
@@ -91,6 +77,8 @@ interface DiffPaneProps {
   readonly onRevealFile?: ((path: string, line: number) => void) | undefined;
   /** Bumped after a staging/commit mutation so the visible diff reloads. */
   readonly revision: number;
+  /** Whether the selected change is an unresolved conflict; an empty diff then says why. */
+  readonly conflicted?: boolean | undefined;
 }
 
 function failedDiff(error: unknown): DiffState {
@@ -126,6 +114,7 @@ export function DiffPane({
   revealRequestId = 0,
   onRevealFile,
   revision,
+  conflicted = false,
 }: DiffPaneProps): ReactNode {
   const t = useTranslate();
   const [state, setState] = useState<DiffState>(EMPTY_DIFF);
@@ -199,15 +188,14 @@ export function DiffPane({
   ]);
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", minWidth: 0, minHeight: 0, flex: 1 }}>
+    <div className={styles.cmpColumn}>
       {selectedCommit !== null && <CommitDetailHeader entry={selectedCommit} />}
       {selectedCommit === null && selectedChangePath !== null && (
-        <div style={DIFF_HEADER_STYLE}>
+        <div className={styles.cmpDiffHeader}>
           <DiffPathLabel path={selectedChangePath} />
-          <span style={{ flex: 1 }} />
           <fieldset
             aria-label={t("gitClientWindow.diff.scopeAriaLabel")}
-            style={{ ...SCOPE_TOGGLE_STYLE, border: 0, margin: 0, padding: 0, minWidth: 0 }}
+            className={styles.cmpScope}
           >
             {SCOPES.map((entry) => {
               const active = entry.id === scope;
@@ -215,11 +203,11 @@ export function DiffPane({
                 <button
                   key={entry.id}
                   type="button"
-                  style={scopeButtonStyle(active)}
+                  className={styles.cmpScopeButton}
                   aria-pressed={active}
                   onClick={() => onScopeChange(entry.id)}
                 >
-                  {entry.label}
+                  {t(entry.label)}
                 </button>
               );
             })}
@@ -227,13 +215,13 @@ export function DiffPane({
         </div>
       )}
       <section
-        style={{ flex: 1, minHeight: 0, overflow: "auto" }}
-        className="review"
+        className={`review ${styles.cmpDiffRegion}`}
         aria-label={t("gitClientWindow.diff.regionAriaLabel")}
         // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- Long diffs need a named, keyboard-scrollable region.
         tabIndex={0}
       >
         <DiffBody
+          conflicted={conflicted}
           selectedChangePath={selectedChangePath}
           selectedCommit={selectedCommit}
           state={state}
@@ -250,51 +238,42 @@ export function DiffPane({
 function DiffPathLabel({ path }: { readonly path: string }): ReactNode {
   const { dir, name } = splitPath(path);
   return (
-    <span style={DIFF_PATH_STYLE} title={path}>
-      {dir}
-      <span style={{ color: "var(--fg)" }}>{name}</span>
+    <span className={styles.cmpDiffPath} title={path}>
+      {dir === "" ? null : <span>{dir}</span>}
+      <span>
+        <FileTypeIcon name={path} size={14} inline />
+        {name}
+      </span>
     </span>
   );
 }
 
 // Commit-detail header (History view): subject as the pane heading + an author/hash/stats meta row.
 function CommitDetailHeader({ entry }: { readonly entry: GitHistoryEntry }): ReactNode {
+  const t = useTranslate();
   const locale = useLocale();
   return (
-    <div style={COMMIT_DETAIL_HEADER_STYLE}>
-      <h2
-        tabIndex={-1}
-        style={{
-          margin: 0,
-          fontSize: 14,
-          fontWeight: 600,
-          color: "var(--fg)",
-          overflowWrap: "anywhere",
-        }}
-      >
+    <div className={styles.cmpDetail}>
+      <h2 tabIndex={-1} className={styles.cmpDetailTitle}>
         {entry.subject}
       </h2>
-      <div
-        style={{
-          display: "flex",
-          alignItems: "center",
-          gap: 9,
-          flexWrap: "wrap",
-          fontSize: 11.5,
-          color: "var(--fg-muted)",
-        }}
-      >
-        <span aria-hidden="true" style={{ ...avatarStyle(22), fontSize: 9.5 }}>
+      <div className={styles.cmpMeta}>
+        <span aria-hidden="true" className={`${styles.cmpAvatar} ${styles.cmpAvatarSmall}`}>
           {authorInitials(entry.author)}
         </span>
-        <span style={{ color: "var(--fg)" }}>{entry.author}</span>
-        <span>committed</span>
-        <span style={HASH_CHIP_STYLE}>{entry.shortSha}</span>
+        <span className={styles.cmpMetaStrong}>{entry.author}</span>
+        <span>{t("gitClientWindow.history.committed")}</span>
+        <span className={styles.cmpHash}>{entry.shortSha}</span>
         <span>·</span>
         <span>{formatMediumDateTime(entry.date, locale)}</span>
-        <span style={{ flex: 1 }} />
-        <span style={{ color: "var(--fg-faint)" }}>
-          {entry.changedFileCount} {entry.changedFileCount === 1 ? "file changed" : "files changed"}
+        <span>·</span>
+        <span>
+          {t(
+            entry.changedFileCount === 1
+              ? "gitClientWindow.history.filesChangedOne"
+              : "gitClientWindow.history.filesChangedMany",
+            { count: entry.changedFileCount },
+          )}
         </span>
       </div>
     </div>
@@ -311,7 +290,7 @@ function DiffReadFailure({
   const t = useTranslate();
   const unavailable = state.unavailable === true;
   return (
-    <div style={{ padding: 14 }}>
+    <div className={styles.cmpState}>
       <GitReadNotice
         read="gitDiff"
         message={unavailable ? t("gitClientWindow.diff.unavailable") : (state.error ?? undefined)}
@@ -324,18 +303,32 @@ function DiffReadFailure({
   );
 }
 
+function NoDiff({ conflicted }: { readonly conflicted: boolean }): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className="rv-empty">
+      <p className="rv-empty-p">
+        {t(conflicted ? "gitClientWindow.ui.noConflictDiff" : "gitClientWindow.ui.noDiff")}
+      </p>
+    </div>
+  );
+}
+
 function DiffBody({
+  conflicted,
   selectedChangePath,
   selectedCommit,
   state,
   onRetry,
 }: {
+  readonly conflicted: boolean;
   readonly onRetry: () => void;
   readonly selectedChangePath: string | null;
   readonly selectedCommit: GitHistoryEntry | null;
   readonly state: DiffState;
 }): ReactNode {
   const t = useTranslate();
+  const number = new Intl.NumberFormat(useLocale());
   if (selectedCommit !== null) return <CommitDetailMeta entry={selectedCommit} />;
   if (selectedChangePath === null) {
     return (
@@ -350,30 +343,22 @@ function DiffBody({
   }
   if (state.loading) {
     return (
-      <output className="rv-empty" style={LOADING_STATE_STYLE}>
+      <output className={`${styles.cmpText} ${styles.cmpEmpty}`}>
         {t("gitClientWindow.ui.loadingDiff")}
       </output>
     );
   }
   if (state.response === null || state.response.files.length === 0) {
-    return (
-      <div className="rv-empty">
-        <p className="rv-empty-p" style={SUBTLE_TEXT_STYLE}>
-          {t("gitClientWindow.ui.noDiff")}
-        </p>
-      </div>
-    );
+    return <NoDiff conflicted={conflicted} />;
   }
   return (
     <div className="rv-body">
       {state.response.truncated ? (
-        <output
-          className="rv-truncated"
-          style={{ ...NATIVE_BLOCK_STYLE, ...SUBTLE_TEXT_STYLE, padding: 14 }}
-        >
-          This diff is large and has been truncated at{" "}
-          {ENGLISH_NUMBER.format(state.response.maxBytes)} bytes or{" "}
-          {ENGLISH_NUMBER.format(state.response.maxFiles)} files.
+        <output className={`${styles.cmpText} ${styles.cmpTruncated}`}>
+          {t("gitClientWindow.diff.truncated", {
+            bytes: number.format(state.response.maxBytes),
+            files: number.format(state.response.maxFiles),
+          })}
         </output>
       ) : null}
       {state.response.files.map((file, index) => (

@@ -310,6 +310,33 @@ describe("the wait for the model's first step", () => {
   });
 
   // #4698 review: a paused run's next model call is held by Keiko, so its wait is not the model's.
+  it("keeps the wait of an admitted provider call across Pause but resets for a new step", () => {
+    vi.useFakeTimers();
+    const waiting = feedOf([], [userMessage("msg-1")]);
+    const frame = (step: number, held: boolean): ReactNode => (
+      <TimelineOf
+        feed={waiting}
+        active
+        modelHeld={held}
+        modelProgress={{ kind: "model-progress", runId: "run-1", turnId: "turn-1", step, chars: 0 }}
+      />
+    );
+    const { rerender } = render(frame(1, false));
+    act(() => {
+      vi.advanceTimersByTime(12_000);
+    });
+    expect(screen.getByRole("status")).toHaveTextContent("slow to answer");
+    rerender(frame(1, true));
+    expect(screen.queryByText(/slow to answer/u)).toBeNull();
+    act(() => {
+      vi.advanceTimersByTime(60_000);
+    });
+    rerender(frame(1, false));
+    expect(screen.getByRole("status")).toHaveTextContent(/slow to answer\.1:12$/u);
+    rerender(frame(2, false));
+    expect(screen.getByRole("status")).toHaveTextContent(/first step/u);
+  });
+
   it("pauses the first-step clock while the run is paused and starts it afresh on Resume", () => {
     vi.useFakeTimers();
     const waiting = feedOf([], [userMessage("msg-1")]);
@@ -556,7 +583,39 @@ describe("the model's speed in a run", () => {
         vi.advanceTimersByTime(1_000);
       });
     }
-    expect(speedButton()).toHaveAccessibleName(/First output after 3 s/u);
+    expect(speedButton()).toHaveAccessibleName(/First output of the measured step after 3 s/u);
+  });
+
+  // FU-1218-13.2: the run's first output came after 2 s, the shown step's after 5 s. The time
+  // belongs to the step the rate was measured in, so the details must not present it as the run's.
+  it("says the first output is the measured step's in a run of several steps", () => {
+    vi.useFakeTimers();
+    const view = render(providerFrame(1, 0));
+    const stream = (step: number, waitMs: number): void => {
+      view.rerender(providerFrame(step, 0));
+      act(() => {
+        vi.advanceTimersByTime(waitMs);
+      });
+      for (let index = 1; index <= 8; index += 1) {
+        view.rerender(providerFrame(step, 60 * index));
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+      }
+    };
+    stream(1, 2_000);
+    expect(speedButton()).toHaveAccessibleName(/First output of the measured step after 2 s\.$/u);
+    stream(2, 5_000);
+    expect(speedButton()).toHaveAccessibleName(/First output of the measured step after 5 s\.$/u);
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
+      "First output of the measured step after 5 s",
+    );
+    // While the third step waits, the gauge keeps the second step's rate and its time.
+    view.rerender(providerFrame(3, 0));
+    act(() => {
+      vi.advanceTimersByTime(4_000);
+    });
+    expect(speedButton()).toHaveAccessibleName(/First output of the measured step after 5 s\.$/u);
   });
 
   it("does not read a long reasoning fetched on opening it as new model text", () => {

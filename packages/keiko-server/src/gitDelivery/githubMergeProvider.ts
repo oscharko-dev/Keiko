@@ -142,7 +142,7 @@ function mergeTarget(call: Write, repository: GitHubRepository): MergeTarget | u
     headBranchName: headBranch,
     expectedHeadRefHash,
   } = call.target;
-  const head = nativeCommit(expectedHeadRefHash);
+  const head = nativeGitHubCommit(expectedHeadRefHash);
   if (number === undefined || head === undefined || !isGitHubBranchName(baseBranch))
     return undefined;
   return {
@@ -158,7 +158,7 @@ function mergeTarget(call: Write, repository: GitHubRepository): MergeTarget | u
   };
 }
 
-function nativeCommit(value: unknown): string | undefined {
+export function nativeGitHubCommit(value: unknown): string | undefined {
   return typeof value === "string" && /^[a-f0-9]{40}$/iu.test(value)
     ? value.toLowerCase()
     : undefined;
@@ -202,7 +202,7 @@ function readBackMerge(
   if (result.kind !== "response" || result.status !== 200 || result.truncated === true)
     return undefined;
   const pull = gitHubDeliveryObject(result.body);
-  const commit = nativeCommit(pull?.merge_commit_sha);
+  const commit = nativeGitHubCommit(pull?.merge_commit_sha);
   if (commit === undefined || (acknowledgedCommit !== undefined && commit !== acknowledgedCommit))
     return undefined;
   return matchesMergedPull(pull, target) ? mergedPullHead(pull, target) : undefined;
@@ -333,7 +333,7 @@ function moved(
   if (!matchesPullIdentity(pull, target)) return "destination-changed";
   if (gitHubDeliveryObject(pull.base)?.ref !== target.baseBranch) return "base-moved";
   const head = gitHubDeliveryObject(pull.head);
-  if (head?.ref !== target.headBranch || nativeCommit(head.sha) !== target.operation.head)
+  if (head?.ref !== target.headBranch || nativeGitHubCommit(head.sha) !== target.operation.head)
     return "head-moved";
   return undefined;
 }
@@ -516,7 +516,7 @@ function mergeAcknowledgement(write: GitHubReviewWriteResult | undefined): strin
   if (write?.kind !== "response" || write.status !== 200 || write.truncated === true)
     return undefined;
   const body = gitHubDeliveryObject(write.body);
-  return body?.merged === true ? nativeCommit(body.sha) : undefined;
+  return body?.merged === true ? nativeGitHubCommit(body.sha) : undefined;
 }
 
 function unconfirmedMergeResult(

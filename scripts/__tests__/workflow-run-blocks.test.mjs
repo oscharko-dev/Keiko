@@ -28,16 +28,22 @@ function bashBlocks(file) {
 }
 
 // GitHub puts the value of an expression in place before bash reads the block.
-const readByBash = (run) =>
-  spawnSync("bash", ["-n"], {
-    input: run.replace(/\$\{\{[^}]*(?:\}(?!\})[^}]*)*\}\}/gu, "x"),
-    encoding: "utf8",
-    // Without a locale of its own: a bash that lacks the caller's would warn about it.
-    env: { ...process.env, LC_ALL: "C" },
-  });
+function readByBash(run) {
+  const block = run.replace(/\$\{\{[^}]*(?:\}(?!\})[^}]*)*\}\}/gu, "x");
+  const read = (input) =>
+    spawnSync("bash", ["-n"], {
+      input,
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    });
+  const result = read(block);
+  // Bash 3.2 can accept an unfinished here-document silently. A real end
+  // of input must also expose an unmatched closing parenthesis to the parser.
+  const seesEnd = read(block + "\n)\n");
+  return { ...result, closed: seesEnd.status !== null && seesEnd.status !== 0 };
+}
 
-// An unterminated here-document ends with status 0 and a warning, so silence is asked for too.
-const accepted = (read) => read.status === 0 && read.stderr === "";
+const accepted = (read) => read.status === 0 && read.stderr === "" && read.closed;
 
 describe.skipIf(process.platform === "win32")("the shell of the workflows", () => {
   const blocks = readdirSync(WORKFLOWS)
@@ -48,7 +54,7 @@ describe.skipIf(process.platform === "win32")("the shell of the workflows", () =
     expect(blocks.length).toBeGreaterThan(100);
     const broken = blocks.flatMap(({ step, at }) => {
       const read = readByBash(step.run);
-      return accepted(read) ? [] : [`${at}: ${read.stderr.trim()}`];
+      return accepted(read) ? [] : [`${at}: ${read.stderr.trim() || "unclosed here-document"}`];
     });
     expect(broken).toEqual([]);
   });

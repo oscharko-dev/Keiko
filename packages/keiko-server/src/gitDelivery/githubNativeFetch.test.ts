@@ -170,7 +170,7 @@ it("starts the connected fetch through the governed proxy", async () => {
       remoteAlias: "origin",
       remoteUrl: "https://example.invalid/team/project.git",
       credential: { configArgs: [], wrapSpawn },
-      transport: { httpsProxy: "http://proxy.example:3128", noProxy: ["intranet.example"] },
+      transport: { httpsProxy: "http://proxy.example:3128" },
       fetchIsCurrent: () => true,
       importIsCurrent: () => Promise.resolve(true),
       activityLog: captureActivityLog().sink,
@@ -180,10 +180,7 @@ it("starts the connected fetch through the governed proxy", async () => {
     expect(started).toHaveLength(1);
     const [start] = started;
     expect(start?.args.join(" ")).toContain("-c http.proxy=http://proxy.example:3128");
-    expect(start?.env).toMatchObject({
-      NO_PROXY: "intranet.example",
-      no_proxy: "intranet.example",
-    });
+    expect(start?.env).not.toHaveProperty("NO_PROXY");
   } finally {
     await rm(cwd, { recursive: true, force: true, maxRetries: 3 });
   }

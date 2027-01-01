@@ -197,3 +197,8 @@ const PR_NUMBER_RE = /^[1-9]\d{0,9}$/;
 
 export const isPrNumberString = (value: unknown): value is string =>
   typeof value === "string" && PR_NUMBER_RE.test(value);
+
+/** The person's own click states itself with `true`; anything else but absence is malformed. */
+export function isValidUserInitiatedMarker(value: unknown): value is true | undefined {
+  return value === undefined || value === true;
+}

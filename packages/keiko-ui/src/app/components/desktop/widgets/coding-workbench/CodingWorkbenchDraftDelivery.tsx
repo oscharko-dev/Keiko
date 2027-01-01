@@ -492,8 +492,10 @@ export function DeliveryBindingFacts({
   delivery,
   t,
   includeRecord = true,
+  server,
 }: {
   readonly delivery: DraftDeliveryRecord;
+  readonly server?: string | undefined;
   readonly t: CodingWorkbenchTranslate;
   /**
    * The approval card shows the exact target the human approves and leaves out the record's own
@@ -506,6 +508,9 @@ export function DeliveryBindingFacts({
     <DeliveryFacts
       facts={[
         ...deliveryIdentityFacts(target, t),
+        ...(server === undefined
+          ? []
+          : [{ id: "server", label: t("codingWorkbench.draftDelivery.server"), value: server }]),
         { id: "headRef", label: t("codingWorkbench.draftDelivery.headRef"), value: target.headRef },
         { id: "headSha", label: t("codingWorkbench.draftDelivery.headSha"), value: target.headSha },
         { id: "baseRef", label: t("codingWorkbench.draftDelivery.baseRef"), value: target.baseRef },
@@ -534,7 +539,7 @@ function deliveryRecordFacts(
   ];
 }
 
-// An issue-bound delivery names its repository and accepted issue. An issue-free run on a github.com
+// An issue-bound delivery names its repository and accepted issue. An issue-free run on a GitHub
 // origin names its repository alone, because no issue exists to name (ADR-0086 D13). An issue-free
 // branch push to any other remote names neither, and names the remote it pushes to instead
 // (ADR-0085 D1b).

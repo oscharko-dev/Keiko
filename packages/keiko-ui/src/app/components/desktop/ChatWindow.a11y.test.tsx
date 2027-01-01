@@ -16,6 +16,7 @@ import { ChatWindow, clearKnowledgeCatalogCacheForTests } from "./ChatWindow";
 import { ChatSessionProvider } from "./context/ChatSessionContext";
 import type { ChatSessionApi } from "./hooks/useChatSession";
 import type { Chat, ChatMessage, ProjectWithAvailability } from "@/lib/types";
+import * as memoryApi from "@/lib/memory-api";
 import { fetchFilesSearch, updateChat } from "@/lib/api";
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
@@ -184,6 +185,29 @@ beforeEach(() => {
 });
 
 describe("ChatWindow a11y", () => {
+  it("keeps memory out of the composer in the hidden release even for an enabled chat", async () => {
+    const read = vi.spyOn(memoryApi, "fetchMemoryEnablement").mockResolvedValue({
+      operator: "on",
+      person: true,
+      effective: true,
+      decidedBy: "none",
+    });
+    try {
+      const { container } = renderWindow(
+        makeSession({ activeChat: makeChat(), memoryEnabled: true }),
+      );
+      expect(await screen.findByRole("textbox")).toBeInTheDocument();
+      expect(container.querySelector(".chat-scope-header")).toBeInTheDocument();
+      expect(
+        screen.queryAllByRole("button", { name: /MemoriaViva|memories included/i }),
+      ).toHaveLength(0);
+      expect(screen.queryByLabelText("Memory context budget")).toBeNull();
+      expect(read).not.toHaveBeenCalled();
+    } finally {
+      read.mockRestore();
+    }
+  });
+
   it("jest-axe: idle empty conversation has no violations", async () => {
     const { container } = renderWindow(makeSession({ activeChat: makeChat(), draft: "" }));
     const results = await axe(container);
@@ -465,14 +489,14 @@ describe("ChatWindow first-run setup hint", () => {
       name: "configured models nobody activated",
       capabilities: [setupCapability("inactive-chat")],
       title: "Activate a model to start chatting",
-      body: "No model is ready yet. Open Settings > Models and activate a model, then you can chat.",
+      body: "Your models are set up.",
       action: "Activate a model",
     },
     {
       name: "no configured model",
       capabilities: [],
       title: "Set up a model to start chatting",
-      body: "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
+      body: "Keiko needs a model from your gateway before you can chat.",
       action: "Set up a model",
     },
   ])("shows a calm hint for $name and opens Settings > Models", async (scenario) => {
@@ -483,12 +507,19 @@ describe("ChatWindow first-run setup hint", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
     const hint = screen.getByTestId("chat-setup-hint");
     expect(hint).toHaveTextContent(scenario.title);
-    expect(hint).toHaveTextContent(scenario.body);
+    expect(within(hint).getByText(scenario.body)).toBeVisible();
     // The blocked send keeps pointing at the sentence that says why.
     expect(container.querySelector("#cmp-no-model-alert")).toHaveTextContent(scenario.title);
     await userEvent.setup().click(within(hint).getByRole("button", { name: scenario.action }));
     expect(onOpenModelSettings).toHaveBeenCalledOnce();
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("names the path to Settings in the sentence when the host offers no action", () => {
+    renderWindow(noModelSession([]));
+    const hint = screen.getByTestId("chat-setup-hint");
+    expect(hint).toHaveTextContent("Add one in Settings > Models.");
+    expect(within(hint).queryByRole("button")).not.toBeInTheDocument();
   });
 
   it("says the German hint in the du form", async () => {
@@ -502,9 +533,9 @@ describe("ChatWindow first-run setup hint", () => {
         </I18nProvider>,
       );
       expect(await screen.findByText("Aktiviere ein Modell, um zu chatten")).toBeVisible();
-      expect(screen.getByTestId("chat-setup-hint")).toHaveTextContent(
-        "Es ist noch kein Modell bereit. Öffne Einstellungen > Modelle und aktiviere ein Modell, dann kannst du chatten.",
-      );
+      expect(
+        within(screen.getByTestId("chat-setup-hint")).getByText("Deine Modelle sind eingerichtet."),
+      ).toBeVisible();
     } finally {
       window.localStorage.removeItem(I18N_STORAGE_KEY);
     }
@@ -514,6 +545,7 @@ describe("ChatWindow first-run setup hint", () => {
     const { container } = renderWindow(noModelSession([setupCapability("failed-chat", false)]), {
       onOpenModelSettings: vi.fn(),
     });
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "danger");
     expect(screen.getByRole("alert")).toHaveTextContent(
       "No conversation model is currently available. Check gateway and model status in Settings.",
     );

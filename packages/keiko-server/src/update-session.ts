@@ -1,6 +1,5 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { makeTempDirectory } from "@oscharko-dev/keiko-security";
+import { rmSync } from "node:fs";
 import { currentProcessId } from "@oscharko-dev/keiko-security/process-scope";
 import {
   type CommandResult,
@@ -496,7 +495,9 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     this.runDeps = runtime.runDeps;
     this.policy = runtime.policy;
     this.egress =
-      options.egress ?? ((): OutboundHttpEgressConfig | undefined => updateEgressFromEnv(this.env));
+      options.egress ??
+      ((): OutboundHttpEgressConfig | undefined =>
+        resolveOutboundHttpEgressConfig(undefined, this.env));
     this.timeoutMs = runtime.timeoutMs;
     this.beforeExecute = runtime.beforeExecute;
     this.lock = options.lock;
@@ -1575,7 +1576,7 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     let workingDirectory: string | undefined;
     let stage: PackageStage | undefined;
     try {
-      workingDirectory = mkdtempSync(join(tmpdir(), "keiko-update-"));
+      workingDirectory = makeTempDirectory("keiko-update-");
       stage = await this.prepareStage(session, mode, candidate, cancelled);
       const command = buildUpdateCommand(manager, session.targetVersion);
       const result = await this.runInstallCommand(session, command, controller.signal, {
@@ -1764,9 +1765,4 @@ export function createUpdateSessionManager(
   options: UpdateSessionManagerOptions = {},
 ): UpdateSessionManager {
   return new UpdateSessionManagerImpl(options);
-}
-
-/** Keiko's egress from its environment when no configuration supplies one (invalid fields skipped). */
-function updateEgressFromEnv(env: NodeJS.ProcessEnv): OutboundHttpEgressConfig | undefined {
-  return resolveOutboundHttpEgressConfig(undefined, env);
 }

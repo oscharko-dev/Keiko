@@ -82,9 +82,18 @@ export async function taskWorkspaceFetch<T>(
 // #445 route. #446 exposes it so the switcher can create the workspaces it then binds; the governed
 // worktree/branch creation and all policy stay owned by #445 — this is only the wire call.
 export type TaskWorkspaceProvisionSource =
-  | { readonly baseBranch: string; readonly source?: never }
+  | {
+      readonly baseBranch: string;
+      readonly source?: never;
+      /**
+       * Only go on in this task's worktree. The server never makes one for such a request: a worktree
+       * that is gone, or a task it has no row for, is refused (#4931).
+       */
+      readonly resumeOnly?: true;
+    }
   | {
       readonly baseBranch?: never;
+      readonly resumeOnly?: never;
       readonly source: {
         readonly kind: "github-issue";
         readonly issueRef: string;
@@ -174,6 +183,7 @@ export async function setActiveTaskWorkspace(
     readonly workspaceId: string;
     readonly requestedBy: string;
     readonly acquireLock?: boolean;
+    readonly preserveCheckout?: true;
     readonly correlationId?: string;
   },
 ): Promise<WorkspaceMutationResult> {
@@ -193,8 +203,13 @@ export async function selectLocalCheckout(
     readonly requestedBy: string;
     /** The person chose this place just now, so it may be their own folder after a worktree. */
     readonly placeChosen?: true;
+    /** An automatic bind must leave the checkout on the branch that is already checked out. */
+    readonly preserveCheckout?: true;
+    readonly continueTaskId?: string;
+    readonly previousTaskBranch?: string;
     readonly correlationId?: string;
   },
+  onDispatch?: () => void,
 ): Promise<ActiveWorkspaceView> {
   const { correlationId, workbenchSlot, ...request } = input;
   const body = await taskWorkspaceFetch<{ active: ActiveWorkspaceView }>(
@@ -202,6 +217,7 @@ export async function selectLocalCheckout(
     { method: "POST", body: JSON.stringify(request) },
     correlationId,
     workbenchSlot,
+    onDispatch,
   );
   return body.active;
 }

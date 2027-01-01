@@ -1,7 +1,13 @@
 import { describe, expect, it } from "vitest";
 import type { CapsuleHealth } from "@oscharko-dev/keiko-contracts";
 import { translateLocalKnowledge, type I18nTranslate } from "./local-knowledge-i18n";
-import { compatibilityReasonText, runErrorText, staleReasonTexts } from "./run-reason-text";
+import {
+  compatibilityReasonLabel,
+  compatibilityReasonText,
+  contextualSourceText,
+  runErrorText,
+  staleReasonTexts,
+} from "./run-reason-text";
 
 const english: I18nTranslate = (key, values) => translateLocalKnowledge("en", key, values);
 const german: I18nTranslate = (key, values) => translateLocalKnowledge("de", key, values);
@@ -24,6 +30,8 @@ describe("runErrorText", () => {
 
 describe("the codes a run or a document ends with", () => {
   it.each([
+    "PDF_BROKEN",
+    "ENOSPC",
     "INDEXING_INTERNAL_ERROR",
     "INTERNAL_ERROR",
     "ENCRYPTED_PDF",
@@ -40,6 +48,16 @@ describe("the codes a run or a document ends with", () => {
 });
 
 describe("what a refusal is about", () => {
+  // FU-1223-01.3: content above the size ceiling is no damaged file, and splitting it helps.
+  it("names the size and the next step for a document that is too large", () => {
+    expect(runErrorText("DISCOVERY_FAILED:OVERSIZED_FILE", english)).toMatch(
+      /larger than Keiko can process\. Split it into smaller documents/u,
+    );
+    expect(runErrorText("DISCOVERY_FAILED:OVERSIZED_FILE", german)).toMatch(
+      /größer, als Keiko verarbeiten kann\. Teile es in kleinere Dokumente auf/u,
+    );
+  });
+
   it("tells a refused location, the pod's own rules and a link out of the folder apart", () => {
     expect(runErrorText("DISCOVERY_FAILED:POLICY_DENIED", english)).toMatch(/this location/u);
     expect(runErrorText("POLICY_DENIED", english)).toMatch(/^The rules of this pod/u);
@@ -55,6 +73,48 @@ describe("compatibilityReasonText", () => {
       /^Embedding compatibility could not be confirmed/u,
     );
   });
+});
+
+describe("compatibilityReasonLabel", () => {
+  const reasons = [
+    "current-model-matches-pinned",
+    "gateway-config-missing",
+    "no-current-embedding-model",
+    "pinned-model-not-configured",
+    "configured-model-not-embedding",
+    "gateway-provider-mismatch",
+    "pinned-model-not-central",
+  ] as const;
+
+  it.each([
+    ["en", english, "The pod's search model is no longer set up"],
+    ["de", german, "Das Suchmodell des Pods ist nicht mehr eingerichtet"],
+  ] as const)("tells every cause apart in words (%s)", (_locale, t, notConfigured) => {
+    const labels = reasons.map((reason) => compatibilityReasonLabel(reason, t));
+    expect(new Set(labels).size).toBe(reasons.length);
+    for (const label of labels) expect(label).not.toMatch(/\w-\w+-\w|localKnowledge\./u);
+    expect(compatibilityReasonLabel("pinned-model-not-configured", t)).toBe(notConfigured);
+  });
+
+  it.each([undefined, "", "constructor", "a-reason-of-a-newer-server"])(
+    "never shows the unknown reason %j",
+    (reason) => {
+      expect(compatibilityReasonLabel(reason as never, english)).toBe("No details available");
+      expect(compatibilityReasonLabel(reason as never, german)).toBe(
+        "Keine Einzelheiten verfügbar",
+      );
+    },
+  );
+});
+
+describe("contextualSourceText", () => {
+  it.each(["constructor", "a-source-of-a-newer-server"])(
+    "never shows the unknown source %j",
+    (source) => {
+      expect(contextualSourceText(source as never, english)).toBe("unknown");
+      expect(contextualSourceText(source as never, german)).toBe("unbekannt");
+    },
+  );
 });
 
 describe("staleReasonTexts", () => {

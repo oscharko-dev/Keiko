@@ -779,6 +779,8 @@ export interface CodingWorkbenchRuntimeReadiness {
    * reads as not reported, never as native.
    */
   readonly toolProfile?: CodingWorkbenchRuntimeToolProfile | undefined;
+  /** Native Windows Workbench runs execute as the signed-in person. */
+  readonly windowsNativeCommands?: true | undefined;
   /**
    * The full Pod set (Jira, GitHub and Knowledge) on the native sidecar. A subscription run
    * never serves Pods. The mapped sidecar reports Knowledge separately.
@@ -1182,17 +1184,40 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_LIVE_STATES: readonly CodingWorkben
 export const CODING_WORKBENCH_RUNTIME_REVERT_HELD_STATES: readonly CodingWorkbenchRuntimeStateName[] =
   Object.freeze(["succeeded", "failed"] as const);
 
+/**
+ * The end states a run without a runtime can be in when a crash, or its own end, cut off an Undo or
+ * Restore. Such a run takes no new one; the same action only finishes the one that began.
+ */
+export const CODING_WORKBENCH_RUNTIME_REVERT_INTERRUPTED_STATES: readonly CodingWorkbenchRuntimeStateName[] =
+  Object.freeze(["succeeded", "failed", "cancelled", "taken-over", "recovery-required"] as const);
+
 export function isCodingWorkbenchRuntimeRevertAction(
   value: unknown,
 ): value is CodingWorkbenchRuntimeRevertAction {
   return isOneOf(value, CODING_WORKBENCH_RUNTIME_REVERT_ACTIONS);
 }
 
+/** The answers to a cut-off Undo or Restore: finish it, or hear no more of it. */
+export const CODING_WORKBENCH_RUNTIME_INTERRUPTED_REVERT_ACTIONS = [
+  ...CODING_WORKBENCH_RUNTIME_REVERT_ACTIONS,
+  "dismiss",
+] as const;
+export type CodingWorkbenchRuntimeInterruptedRevertAction =
+  (typeof CODING_WORKBENCH_RUNTIME_INTERRUPTED_REVERT_ACTIONS)[number];
+
+export function isCodingWorkbenchRuntimeInterruptedRevertAction(
+  value: unknown,
+): value is CodingWorkbenchRuntimeInterruptedRevertAction {
+  return isOneOf(value, CODING_WORKBENCH_RUNTIME_INTERRUPTED_REVERT_ACTIONS);
+}
+
 /** Body of `POST /runs/:runId/revert`: the usual revision-bound envelope plus the closed action. */
 export interface CodingWorkbenchRuntimeRevertRequest {
   readonly requestId: string;
   readonly expectedRevision: number;
-  readonly action: CodingWorkbenchRuntimeRevertAction;
+  /** `dismiss` only answers a cut-off write of an ended run. */
+  readonly action: CodingWorkbenchRuntimeInterruptedRevertAction;
+  readonly includePaths?: readonly string[] | undefined;
 }
 
 /** Upper bound on a revert file or line count; matches the approval-review count bound. */
@@ -1210,17 +1235,32 @@ export interface CodingWorkbenchRuntimeTurnFile {
 }
 
 /**
- * What an undo would do or has done. `staged` says an undo is in place and a `restore` can bring
- * the changes back; otherwise the counts and files describe the run's newest turn. No patch or
+ * Files of the newest turn that somebody besides the turn's own edits may have changed while it
+ * ran: a command, an agent, another run or a program outside Keiko. Keiko cannot tell which, and an
+ * undo leaves them alone unless the person explicitly selects them. `count` is the whole number;
+ * `paths` leaves out those past the bound and those a list cannot show.
+ */
+export interface CodingWorkbenchRuntimeUnattributedFiles {
+  readonly count: number;
+  readonly paths: readonly string[];
+}
+
+/**
+ * What an undo would do or has done. `staged` says an undo is in place. Otherwise the counts and
+ * files describe the run's newest turn. No patch or
  * message ever rides this projection; the paths reach only the paired browser that reads the run.
  */
 export interface CodingWorkbenchRuntimeRevertState {
   readonly staged: boolean;
+  /** The staged undo lacks the file witness needed for Restore. */
+  readonly restoreUnavailable?: true | undefined;
   readonly fileCount: number;
   readonly additions: number;
   readonly deletions: number;
   /** The first files of the newest turn, in the runtime's order; absent for a staged undo. */
   readonly files?: readonly CodingWorkbenchRuntimeTurnFile[] | undefined;
+  /** Absent when the turn's own edits explain every file, and for a staged undo. */
+  readonly unattributed?: CodingWorkbenchRuntimeUnattributedFiles | undefined;
   /** What the undo did to the Git index; absent when the turn staged nothing (U-34b). */
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
   /**
@@ -1241,13 +1281,46 @@ export interface CodingWorkbenchRuntimeRevertState {
    * nothing is unsettled.
    */
   readonly unsettled?: boolean | undefined;
+  /** What is left of an Undo or Restore that Keiko's own end cut off; absent when none was. */
+  readonly interrupted?: CodingWorkbenchRuntimeInterruptedRevert | undefined;
+  /**
+   * The run's newest settled turn changed files, and this run offers no Undo for them:
+   * `windows` for a sandboxed Windows run, `state-path-too-long` for a missing Windows
+   * record under a deep state directory, or `turn-not-recorded` for other unrecorded edits.
+   * The reason survives runtime shutdown.
+   */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+}
+
+/** Files of a cut-off write in one state: the whole number, and those a list can show. */
+export interface CodingWorkbenchRuntimeInterruptedFiles {
+  readonly count: number;
+  readonly paths: readonly string[];
+}
+
+/**
+ * An Undo or Restore that was writing files when Keiko ended. Every file is compared with the two
+ * states the write knows, now and not then: `written` shows the new one, `outstanding` the old one,
+ * and `unclear` neither, so it may be half written or changed since. Nothing is ever guessed.
+ */
+export interface CodingWorkbenchRuntimeInterruptedRevert {
+  readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly written: CodingWorkbenchRuntimeInterruptedFiles;
+  /** Asking for `action` again finishes every one of these. */
+  readonly outstanding: CodingWorkbenchRuntimeInterruptedFiles;
+  /** Still in the old state, but nothing proves that Keiko would write them right. */
+  readonly byHand: CodingWorkbenchRuntimeInterruptedFiles;
+  /** In neither state: half written, or changed since. */
+  readonly unclear: CodingWorkbenchRuntimeInterruptedFiles;
+  /** The turn staged Git paths; whether they were put back is not known, and finishing does not. */
+  readonly staged?: true | undefined;
 }
 
 /**
  * What an undo did to the paths the undone turn staged through Keiko's governed staging (U-34b).
  * `restored`: they are unstaged again, back to their state when the turn began. `partial`: some
  * could not be put back. `changed-after-turn`: the index changed after the turn, so it was left as
- * it is. `head-moved`: the turn committed, so the index was left as it is. `unavailable`: the index
+ * it is. `head-moved`: a commit was made since the turn began, so the index was left as it is. `unavailable`: the index
  * could not be read or written. `index-flags-changed`: a person or a sparse checkout set a flag (such
  * as skip-worktree) on an entry after the turn, so that entry was not touched. Everything but `restored` means staged changes may remain.
  */
@@ -1269,8 +1342,27 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES = ["active", "unpair
 export type CodingWorkbenchRuntimeRevertSession =
   (typeof CODING_WORKBENCH_RUNTIME_REVERT_SESSION_STATES)[number];
 
-/** Why a delivered system offers no Undo at all, so that the Workbench can say it (#74). Closed. */
-export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = ["windows"] as const;
+/** Closed reasons a run offers no Undo for the newest turn. */
+export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = [
+  "windows",
+  "state-path-too-long",
+  "turn-not-recorded",
+  "undo-record-damaged",
+] as const;
+
+/**
+ * Why a run has no Undo whatever its newest turn did: `windows` on a delivered system without it,
+ * `keiko-restarted` for a run that ended before Keiko was started again. Its runtime, and with it
+ * the record an undo is proven against, lived only as long as that Keiko did.
+ */
+export const CODING_WORKBENCH_RUNTIME_REVERT_RUN_UNAVAILABLE = [
+  "windows",
+  "keiko-restarted",
+  "run-stopped",
+] as const;
+
+export type CodingWorkbenchRuntimeRevertRunUnavailable =
+  (typeof CODING_WORKBENCH_RUNTIME_REVERT_RUN_UNAVAILABLE)[number];
 
 export type CodingWorkbenchRuntimeRevertUnavailable =
   (typeof CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)[number];
@@ -1285,8 +1377,8 @@ export interface CodingWorkbenchRuntimeRevertChannelPayload {
   readonly revert?: CodingWorkbenchRuntimeRevertState | undefined;
   /** What Git holds after the newest turn; absent without Git or a turn Keiko saw begin. */
   readonly git?: CodingWorkbenchRuntimeGitOutcome | undefined;
-  /** Set on a delivered system that offers no Undo for any run (Windows). */
-  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+  /** Set while the run has no Undo at all; the Workbench says it beside changed files only. */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertRunUnavailable | undefined;
 }
 
 /**
@@ -1337,14 +1429,18 @@ function validateRevertState(value: unknown, errors: string[]): void {
       value,
       [
         "staged",
+        "restoreUnavailable",
         "fileCount",
         "additions",
         "deletions",
         "files",
+        "unattributed",
         "index",
         "indexPathCount",
         "indexIncomplete",
         "unsettled",
+        "interrupted",
+        "unavailable",
       ],
       "revertChannelPayload",
     ),
@@ -1367,6 +1463,50 @@ function validateRevertState(value: unknown, errors: string[]): void {
 function validateRevertFiles(value: Record<string, unknown>, errors: string[]): void {
   if (value.files !== undefined && !turnFilesValid(value.files, value.fileCount))
     errors.push("revertChannelPayload.files is invalid");
+  if (value.interrupted !== undefined && !interruptedRevertValid(value.interrupted))
+    errors.push("revertChannelPayload.interrupted is invalid");
+  if (value.unattributed !== undefined && !unattributedValid(value.unattributed, value.fileCount))
+    errors.push("revertChannelPayload.unattributed is invalid");
+}
+
+function interruptedRevertValid(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    exactKeys(
+      value,
+      ["action", "written", "outstanding", "byHand", "unclear", "staged"],
+      "interrupted",
+    ).length === 0 &&
+    isCodingWorkbenchRuntimeRevertAction(value.action) &&
+    [value.written, value.outstanding, value.byHand, value.unclear].every(interruptedFilesValid) &&
+    (value.staged === undefined || value.staged === true)
+  );
+}
+
+function interruptedFilesValid(value: unknown): boolean {
+  return (
+    isRecord(value) &&
+    exactKeys(value, ["count", "paths"], "files").length === 0 &&
+    revertCountValid(value.count) &&
+    Array.isArray(value.paths) &&
+    value.paths.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES &&
+    value.paths.length <= Number(value.count) &&
+    value.paths.every(isCodingWorkbenchTurnFilePath)
+  );
+}
+
+function unattributedValid(value: unknown, fileCount: unknown): boolean {
+  return (
+    isRecord(value) &&
+    exactKeys(value, ["count", "paths"], "unattributed").length === 0 &&
+    revertCountValid(value.count) &&
+    Number(value.count) > 0 &&
+    Number(value.count) <= Number(fileCount) &&
+    Array.isArray(value.paths) &&
+    value.paths.length <= CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES &&
+    value.paths.length <= Number(value.count) &&
+    value.paths.every(isCodingWorkbenchTurnFilePath)
+  );
 }
 
 function turnFilesValid(value: unknown, fileCount: unknown): boolean {
@@ -1404,6 +1544,16 @@ export function isCodingWorkbenchTurnFilePath(value: unknown): value is string {
 }
 
 function validateRevertFlags(value: Readonly<Record<string, unknown>>, errors: string[]): void {
+  if (
+    value.restoreUnavailable !== undefined &&
+    (value.restoreUnavailable !== true || value.staged !== true || value.unsettled === true)
+  )
+    errors.push("revertChannelPayload.restoreUnavailable is invalid");
+  if (
+    value.unavailable !== undefined &&
+    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)
+  )
+    errors.push("revertChannelPayload.unavailable is invalid");
   for (const key of ["indexIncomplete", "unsettled"] as const) {
     if (value[key] !== undefined && typeof value[key] !== "boolean")
       errors.push(`revertChannelPayload.${key} is invalid`);
@@ -1457,7 +1607,7 @@ export function validateCodingWorkbenchRuntimeRevertChannelPayload(
   );
   if (
     value.unavailable !== undefined &&
-    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE)
+    !isOneOf(value.unavailable, CODING_WORKBENCH_RUNTIME_REVERT_RUN_UNAVAILABLE)
   ) {
     errors.push("revertChannelPayload.unavailable is invalid");
   }
@@ -1717,6 +1867,7 @@ export type CodingWorkbenchContextUsage =
 
 const CODING_WORKBENCH_STARTUP_MEMORY_WAIT_REASONS = [
   "memory-pressure",
+  "os-memory-pressure",
   "in-flight-starts",
   "observation-unavailable",
 ] as const;
@@ -1778,6 +1929,8 @@ export interface CodingWorkbenchRuntimeSnapshot {
   readonly rollbackIncomplete?: true | undefined;
   /** Present only for the Windows process-tree fallback. */
   readonly windowsProcessTracking?: true | undefined;
+  /** The guard is missing because the person chose that for the project, not because it can't start. */
+  readonly windowsSandboxDeclined?: true | undefined;
   /** The guard is missing because its start check gave no answer, not because a start was refused. */
   readonly processGuardUnanswered?: true | undefined;
   /** The run's project checks wait for the person: they could only run without the sandbox. */
@@ -2278,9 +2431,11 @@ export type CodingWorkbenchRetryWidenedField =
  * `revertRefusalReason`, so the Workbench can say it instead of the sentence of a refused start:
  * a file cannot be confirmed unchanged (changed since, written by a command, or in use by
  * another run), the Git index changed, nothing is left to
- * undo or restore, or this run's changes cannot be taken back.
+ * undo or restore, this run's changes cannot be taken back, or another Git step, such as the
+ * person's own commit or push, uses the checkout right now.
  */
 export const CODING_WORKBENCH_REVERT_REFUSAL_REASONS = [
+  "checkout-busy",
   "files-changed",
   "index-changed",
   "nothing-left",
@@ -2298,6 +2453,7 @@ export const CODING_WORKBENCH_SLOT_HOLDS = [
   "run-starting",
   "task-held-elsewhere",
   "checkout-switching",
+  "undo-open",
 ] as const;
 export type CodingWorkbenchSlotHold = (typeof CODING_WORKBENCH_SLOT_HOLDS)[number];
 
@@ -2591,6 +2747,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
   "processGuardUnavailable",
   "rollbackIncomplete",
   "windowsProcessTracking",
+  "windowsSandboxDeclined",
   "processGuardUnanswered",
   "unprotectedCheck",
   "freshSessionReason",
@@ -2629,7 +2786,7 @@ const CODING_WORKBENCH_RUNTIME_SNAPSHOT_KEYS = [
 /** A statement about a missing guard needs the run's missing guard marker. */
 function validateGuardMarker(
   value: Record<string, unknown>,
-  field: "windowsProcessTracking" | "processGuardUnanswered",
+  field: "windowsProcessTracking" | "windowsSandboxDeclined" | "processGuardUnanswered",
   errors: string[],
 ): void {
   if (
@@ -2645,7 +2802,8 @@ function validateGuardStatus(value: Record<string, unknown>, errors: string[]): 
     (value.processGuardUnavailable !== true || value.runId === undefined || value.state === "idle")
   )
     errors.push("processGuardUnavailable must be true and bound to a run");
-  validateGuardMarker(value, "windowsProcessTracking", errors);
+  for (const marker of ["windowsProcessTracking", "windowsSandboxDeclined"] as const)
+    validateGuardMarker(value, marker, errors);
   validateGuardMarker(value, "processGuardUnanswered", errors);
   validateOptionalEnum(
     value.unprotectedCheck,
@@ -3051,6 +3209,7 @@ const CODING_WORKBENCH_RUNTIME_READINESS_KEYS = [
   "selectableAgents",
   "promptInputs",
   "toolProfile",
+  "windowsNativeCommands",
   "podTools",
   "knowledgePodTools",
   "configuredMcpSelection",
@@ -3079,6 +3238,7 @@ export function validateCodingWorkbenchRuntimeReadiness(
     "toolProfile",
     errors,
   );
+  validateWindowsCommands(value, errors);
   for (const key of ["podTools", "knowledgePodTools"]) {
     if (value[key] !== undefined && typeof value[key] !== "boolean")
       errors.push(`${key} is invalid`);
@@ -3150,6 +3310,14 @@ function validateRuntimeUnavailableReason(value: Record<string, unknown>, errors
   if (value.runtimeAvailable === false && reason === undefined) {
     errors.push("runtimeUnavailableReason is required when the runtime is unavailable");
   }
+}
+
+function validateWindowsCommands(value: Record<string, unknown>, errors: string[]): void {
+  if (
+    value.windowsNativeCommands !== undefined &&
+    (value.windowsNativeCommands !== true || value.toolProfile !== "native")
+  )
+    errors.push("windowsNativeCommands is invalid");
 }
 
 /**

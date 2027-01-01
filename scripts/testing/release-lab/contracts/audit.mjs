@@ -10,11 +10,23 @@ const INVENTORY = "docs/qa/instruments/release-lab/contracts/inventory.json";
 const OWNER = "docs/owner-decisions.md";
 const MEMORY = "docs/adr/ADR-0146-mode-aware-memory-capture.md";
 const CONFIRMATION = "https://github.com/oscharko-dev/Keiko/issues/4905#issuecomment-7886664348";
+// A moved passage is followed only while it stays under the heading it was reviewed under.
+const SLOW_WAIT = "## Keiko waits for slow gateways and MCP servers (2026-12-12)";
 const DECISIONS = new Map([
-  ["workbench-deadlines", [496, 521]],
-  ["synthesis-grant", [496, 510]],
-  ["memory-mode", [54, 56]],
+  ["workbench-deadlines", { span: [496, 521], heading: SLOW_WAIT }],
+  ["synthesis-grant", { span: [496, 510], heading: SLOW_WAIT }],
+  [
+    "memory-mode",
+    {
+      span: [54, 56],
+      heading: "## Coding Workbench availability and Memory learning (2026-09-27)",
+    },
+  ],
 ]);
+const MEMORY_DECISION = {
+  span: [106, 122],
+  heading: "### D2 — A routine fact is accepted at once; the mode does not hold it for review",
+};
 const COMPONENTS = new Map([
   ["workbench-deadlines", ["browser", { client: "owner", server: "server" }]],
   ["synthesis-grant", ["owner", { installedTransport: "browser", installedCeiling: "browser" }]],
@@ -58,24 +70,26 @@ function locate(lines, first, length, sha256) {
   return found.length === 1 ? found[0] : undefined;
 }
 
-function requireSource(state, decision, file, [first, last]) {
+function requireSource(state, decision, file, { span: [first, last], heading }) {
   if (decision?.path !== file || decision.lines?.[0] !== first || decision.lines[1] !== last)
     throw new Error(`expected ${file}:${first}-${last}`);
   const source = state.readSource(file).replaceAll("\r\n", "\n").split("\n");
-  bindSource(source, decision, new Set(), file);
+  const start = bindSource(source, decision, new Set(), file);
+  if (source.slice(0, start).findLast((line) => /^#{1,6} /u.test(line)) !== heading)
+    throw new Error(`review moved decision in ${file}: expected under "${heading}"`);
 }
 
 // A newer decision resolves older wording. It cannot supply a case or replace a control.
 function checkDecision(row, state) {
-  const span = DECISIONS.get(row.id);
+  const reviewed = DECISIONS.get(row.id);
   const decision = row.decision;
-  if (!span) {
+  if (!reviewed) {
     if (decision !== undefined) throw new Error("unreviewed contract override");
     return;
   }
   if (!named(decision?.superseded)) throw new Error("missing superseded wording");
-  requireSource(state, decision, OWNER, span);
-  if (row.id === "memory-mode") requireSource(state, decision.adr, MEMORY, [106, 122]);
+  requireSource(state, decision, OWNER, reviewed);
+  if (row.id === "memory-mode") requireSource(state, decision.adr, MEMORY, MEMORY_DECISION);
   else if (decision.issue !== CONFIRMATION) throw new Error("missing confirmed owner decision");
 }
 
@@ -125,7 +139,8 @@ function checkRow(row, state) {
   if (!named(row.id) || !/^[a-z][a-z0-9-]+$/u.test(row.id))
     throw new Error("missing or invalid id");
   track(state.ids, row.id, "id");
-  state.passages.push([row.lines?.[0], bindSource(state.lines, row, state.owned, DOCUMENT)]);
+  const start = bindSource(state.lines, row, state.owned, DOCUMENT);
+  state.passages.push({ id: row.id, recorded: row.lines[0], start });
   checkDecision(row, state);
   checkComponents(row, state);
   if (!named(row.promise)) throw new Error("missing promise");
@@ -165,12 +180,17 @@ function checkDisposition(row, state) {
   } else if (row.gap !== undefined) throw new Error(`open evidence gap — ${row.gap}`);
 }
 
-// A passage under another heading can mean something else, so moved wording keeps its order.
+// A passage under another heading can mean something else, so moved wording keeps its order. A row
+// whose `lines` stayed behind while other moved rows were refreshed reads as a new order too.
 function reordered(passages) {
-  const starts = passages.toSorted(([left], [right]) => left - right).map(([, start]) => start);
-  return starts.some((start, index) => index > 0 && start < starts[index - 1])
-    ? [`${DOCUMENT}: review passages in a new order`]
-    : [];
+  const sorted = passages.toSorted((left, right) => left.recorded - right.recorded);
+  const at = sorted.findIndex((row, index) => index > 0 && row.start < sorted[index - 1].start);
+  if (at < 0) return [];
+  const [before, after] = [sorted[at - 1], sorted[at]];
+  return [
+    `${DOCUMENT}: review passages in a new order: ${after.id} (line ${after.start}) now precedes ` +
+      `${before.id} (line ${before.start}); refresh the \`lines\` of every moved row`,
+  ];
 }
 
 function missingLines(lines, owned) {
@@ -219,8 +239,8 @@ function auditContracts(root = resolve(import.meta.dirname, "../../../..")) {
   return reviewContracts(read(DOCUMENT), JSON.parse(read(INVENTORY)), read, required);
 }
 
-function report({ reviewedSourceControls }) {
-  const { obligations, trackedHigh, problems } = auditContracts();
+export function report({ reviewedSourceControls }, audit = auditContracts) {
+  const { obligations, trackedHigh, problems } = audit();
   for (const { name, accepted, problems: found } of reviewedSourceControls())
     if (accepted !== (found.length === 0))
       problems.push(

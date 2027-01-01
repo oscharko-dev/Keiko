@@ -122,9 +122,21 @@ it("restores the stock container access before every hosted Windows OpenCode qua
   const workflows = resolve(repoRoot, ".github/workflows");
   for (const file of readdirSync(workflows).filter((name) => /\.ya?ml$/u.test(name))) {
     const { jobs } = parse(readFileSync(resolve(workflows, file), "utf8"));
-    for (const [name, { steps = [] }] of Object.entries(jobs)) {
+    for (const [name, job] of Object.entries(jobs)) {
+      const steps = job.steps ?? [];
       const proof = steps.findIndex((step) => entries.test(step.run ?? ""));
       if (proof === -1) continue;
+      if (file === "coding-workbench-customer-shape.yml" && name === "published-mac-runtime") {
+        // This second entry invokes the same admission harness only on the two native Macs.
+        expect(job["runs-on"]).toBe("${{ matrix.runner }}");
+        expect(job.strategy.matrix.include.map(({ runner }) => runner)).toStrictEqual([
+          "macos-26",
+          "macos-15-intel",
+        ]);
+        expect(job.strategy.matrix).toStrictEqual({ include: job.strategy.matrix.include });
+        expect(steps[proof].run).toContain("--npm-runtime-release");
+        continue;
+      }
       qualified.push(`${file}:${name}`);
       expect(steps[proof - 1], `${file}:${name}`).toEqual({
         name: "Restore the stock container access of the hosted Windows image",
@@ -234,6 +246,7 @@ const REQUIRED_CI_COMMANDS = [
   // ADR numbering-collision fix so a duplicate/unindexed ADR can never silently return.
   "npm run format:check",
   "npm run check:adr-index",
+  "npm run check:instrument-register",
   // Sonar scope and native compensation must remain required CI evidence.
   "npm run check:sonar-scope",
   "npm run check:native:macos",
@@ -292,9 +305,11 @@ describe("CI test/gate wiring guard", () => {
     expect(windowsJobStart).toBeGreaterThan(-1);
     // Only the macOS leg ever leaves its platform, where our Mac proved it (docs/qa/local-ci.md).
     expect(windowsJob).toContain(
-      "runs-on: ${{ matrix.os == 'macos-latest' && needs.mac-smoke-proof.outputs.ours == 'true' && 'ubuntu-latest' || matrix.os }}",
+      "runs-on: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (!startsWith(github.run_id, '0') && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) && 'ubuntu-latest' || matrix.os }}",
     );
-    expect(windowsJob).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
+    expect(windowsJob).toContain(
+      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
+    );
     expect(buildStep).toBeGreaterThan(-1);
     expect(buildStep).toBeLessThan(windowsJobEnd);
     expect(fixtureStep).toBeGreaterThan(buildStep);
@@ -545,7 +560,9 @@ describe("CI test/gate wiring guard", () => {
     const start = ci.indexOf("  cross-platform-smoke:");
     const end = ci.indexOf("\n  firefox-smoke:", start);
     const crossPlatform = ci.slice(start, end);
-    expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
+    expect(crossPlatform).toContain(
+      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
+    );
     // #4810: the Linux leg is gone; macOS and Windows keep their own typecheck, Linux's is Core
     // quality's single one.
     expect(crossPlatform).toContain("Typecheck the complete package graph");
@@ -575,7 +592,9 @@ describe("CI test/gate wiring guard", () => {
     const end = ci.indexOf("\n  firefox-smoke:", start);
     const crossPlatform = ci.slice(start, end);
     expect(ci).not.toContain("windows-cross-platform-smoke");
-    expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
+    expect(crossPlatform).toContain(
+      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
+    );
     expect(crossPlatform).toContain("npm run typecheck");
     expect(crossPlatform).toContain("npm run build");
     expect(crossPlatform).toContain("npm run prepare:bin");
@@ -601,14 +620,14 @@ describe("CI test/gate wiring guard", () => {
   it("splits the cross-platform smoke legs without duplicating or dropping a proof", () => {
     const job = parse(ci).jobs["cross-platform-smoke"];
     expect(job.strategy.matrix.os).toBe(
-      "${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}",
+      "${{ fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os) }}",
     );
     expect(job.strategy.matrix.leg).toEqual(["full", "install", "install-optional"]);
     expect(job.strategy.matrix.include).toBeUndefined();
     // docs/qa/hotfix-lane.md: change scope names the excluded legs. Every run but an admitted
     // hotfix gets the full split below; a hotfix keeps the macOS proof and the Windows install leg.
     expect(job.strategy.matrix.exclude).toBe(
-      "${{ fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}",
+      "${{ fromJSON(needs.verified-tree.outputs.plan-exclude || '{}')['cross-platform-smoke'] || fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}",
     );
     const scope = parse(ci).jobs["change-scope"].outputs["cross-platform-exclude"];
     const [, hotfixExclude, fullExclude] =
@@ -654,7 +673,13 @@ describe("CI test/gate wiring guard", () => {
         String(step.if).includes("runner.os == 'Windows'"),
     );
     expect(windowsOnly.length).toBeGreaterThan(10);
-    for (const step of windowsOnly) expect(step.if, label(step)).toBe(WINDOWS_FULL_LEG);
+    const updates = windowsOnly.filter((step) => step.run?.includes("npm run lab:upgrade"));
+    expect(updates).toHaveLength(1);
+    for (const step of windowsOnly) {
+      const upgrade =
+        "needs.verified-tree.outputs.ci-plan == 'Version cut' && matrix.leg == 'install' && runner.os == 'Windows'";
+      expect(step.if, label(step)).toBe(step === updates[0] ? upgrade : WINDOWS_FULL_LEG);
+    }
     // A step without a condition runs in every leg, so it must be shared setup, never a proof
     // that belongs to one OS: such a step would run three times on Windows.
     for (const step of job.steps.filter((candidate) => candidate.if === undefined)) {

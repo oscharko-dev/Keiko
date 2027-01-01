@@ -129,7 +129,7 @@ function writeEvidence(captures: readonly Capture[]): void {
   );
 }
 
-test("Issue #3187 exposes an accessible boot recovery after watchdog exhaustion", async ({
+test("Issue #3187 exposes an accessible boot recovery after watchdog exhaustion @smoke", async ({
   browser,
 }) => {
   const captures: Capture[] = [];

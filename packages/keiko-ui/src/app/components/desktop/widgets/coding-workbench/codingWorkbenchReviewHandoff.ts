@@ -1,7 +1,16 @@
 "use client";
 
-import { createContext, useEffect, useRef } from "react";
+import {
+  createContext,
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  type RefObject,
+} from "react";
 import { useModalInteractionLockState } from "../../hooks/useModalInteractionLock";
+import { desktopChatInputSizeCheck, seededDraft } from "../../hooks/chat-draft-state";
+import type { ComposerHandle } from "./CodingWorkbenchSections";
 
 type ReviewHandoff = (action: () => void) => void;
 
@@ -29,4 +38,36 @@ export function useWorkbenchReviewHandoff(
     pending.current = { scope, action };
     close();
   };
+}
+
+export type AcceptLineReference = (reference: string, source?: "review") => boolean;
+
+/**
+ * A diff line's reference goes after the draft's own words, and the person writes on from there.
+ * None while a pending send owns the draft (#4698 review): the reference would keep the delivered
+ * text from being cleared, ready to be sent again.
+ */
+export function useAddLineReference(
+  taskIntent: string,
+  onTaskIntentChange: (taskIntent: string) => void,
+  composerHandle: RefObject<ComposerHandle | null>,
+  draftOwned: boolean,
+): AcceptLineReference | null {
+  const latest = useRef({ taskIntent, onTaskIntentChange, draftOwned });
+  useLayoutEffect(() => {
+    latest.current = { taskIntent, onTaskIntentChange, draftOwned };
+  });
+  const add = useCallback(
+    (reference: string, source?: "review"): boolean => {
+      if (latest.current.draftOwned) return false;
+      const { taskIntent: draft, onTaskIntentChange: change } = latest.current;
+      const next = `${seededDraft(draft, reference)} `;
+      if (source === "review" && !desktopChatInputSizeCheck(next).withinLimits) return false;
+      change(next);
+      composerHandle.current?.focus();
+      return true;
+    },
+    [composerHandle],
+  );
+  return draftOwned ? null : add;
 }

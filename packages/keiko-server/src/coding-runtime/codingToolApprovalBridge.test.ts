@@ -510,6 +510,7 @@ describe("verification plan bound to the approval that is spent (ADR-0124 D6)", 
       readonly planShown?: boolean;
       readonly planDigest?: string;
       readonly packageDir?: string;
+      readonly requestingSignal?: AbortSignal;
     },
     time: { readonly nowMs: number; readonly expiresAt: string } = {
       nowMs: NOW_MS,
@@ -619,6 +620,48 @@ describe("verification plan bound to the approval that is spent (ADR-0124 D6)", 
   it("refuses a digest that is not a digest", () => {
     const bridge = createCodingToolApprovalBridge();
     expect(approve(bridge, "call-4", { planShown: true, planDigest: "not-a-digest" })).toBe(false);
+  });
+
+  it("withholds a cancelled plan before any subsequent call", () => {
+    const bridge = createCodingToolApprovalBridge();
+    const controller = new AbortController();
+    const plan = {
+      planShown: true,
+      planDigest: "d".repeat(64),
+      requestingSignal: controller.signal,
+    };
+    expect(approve(bridge, "cancel", plan)).toBe(true);
+    const input = { runId: RUN_ID, request: call("cancel"), nowMs: NOW_MS };
+    expect(bridge.consume(input)).toBe(true);
+    controller.abort();
+    expect(bridge.takeApprovedPlan(input)).toBeUndefined();
+    expect(bridge.consume(input)).toBe(false);
+  });
+
+  it("releases a cancelled handover without reviving its spent permission", () => {
+    const bridge = createCodingToolApprovalBridge();
+    const controller = new AbortController();
+    const plan = { planShown: true, planDigest: "d".repeat(64) };
+    for (let index = 0; index < 64; index += 1) {
+      const id = "live-" + String(index);
+      expect(
+        approve(bridge, id, {
+          ...plan,
+          ...(index === 0 ? { requestingSignal: controller.signal } : {}),
+        }),
+      ).toBe(true);
+      expect(bridge.consume({ runId: RUN_ID, request: call(id), nowMs: NOW_MS })).toBe(true);
+    }
+    controller.abort();
+    expect(approve(bridge, "live-0", plan)).toBe(false);
+    expect(approve(bridge, "next", plan)).toBe(true);
+    expect(bridge.consume({ runId: RUN_ID, request: call("next"), nowMs: NOW_MS })).toBe(true);
+    const take = (id: string): string | undefined =>
+      bridge.takeApprovedPlan({ runId: RUN_ID, request: call(id) });
+    expect(take("live-0")).toBeUndefined();
+    expect(take("live-1")).toBe(plan.planDigest);
+    expect(take("next")).toBe(plan.planDigest);
+    expect(take("next")).toBeUndefined();
   });
 
   it("never fails open at capacity: past the bounded records the approval cannot be spent", () => {

@@ -29,8 +29,13 @@ import {
 import { hashContent, loadState, saveState, upsertEntry } from "./launcher-state.js";
 import { MAX_SMALL_STATE_BYTES } from "./small-state-file.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
+import { resolveCliControlStateDir } from "./cli-control-state.js";
 
-function withEnvVar<T>(key: string, value: string | undefined, run: () => T): T {
+async function withEnvVar<T>(
+  key: string,
+  value: string | undefined,
+  run: () => Promise<T>,
+): Promise<T> {
   const previous = process.env[key];
   if (value === undefined) {
     Reflect.deleteProperty(process.env, key);
@@ -38,7 +43,7 @@ function withEnvVar<T>(key: string, value: string | undefined, run: () => T): T 
     process.env[key] = value;
   }
   try {
-    return run();
+    return await run();
   } finally {
     if (previous === undefined) {
       Reflect.deleteProperty(process.env, key);
@@ -82,7 +87,7 @@ interface Harness {
 function makeHarness(platform: NodeJS.Platform = "linux", exe = "/usr/local/bin/keiko"): Harness {
   const root = makeRoot();
   const home = join(root, "home");
-  const stateDir = join(root, "state");
+  const stateDir = join(home, ".keiko");
   mkdirSync(home, { recursive: true });
   mkdirSync(stateDir, { recursive: true });
   // Per-platform expected install dir (computed exactly as the platform module would).
@@ -105,12 +110,18 @@ function makeHarness(platform: NodeJS.Platform = "linux", exe = "/usr/local/bin/
     approvedDir,
     targetPath: join(approvedDir, fileName),
     deps: {
+      cwd: home,
       homedir: () => home,
       platform: () => platform,
       resolveExe: () => exe,
       stateDir,
     },
   };
+}
+
+function recordingDeps(deps: LauncherCliDeps, events: SecurityLogEvent[]): LauncherCliDeps {
+  const sink = { write: (event: SecurityLogEvent): void => void events.push(event) };
+  return { ...deps, securityLogSinkFactory: (): typeof sink => sink };
 }
 
 describe("runLauncherCli — help and unknown subcommand", () => {
@@ -133,16 +144,16 @@ describe("runLauncherCli — help and unknown subcommand", () => {
     expect(c.err()).toContain("unknown subcommand");
   });
 
-  it("returns 2 on unknown install flag", () => {
+  it("returns 2 on unknown install flag", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--whatever"], c.io, {}, h.deps)).toBe(2);
+    expect(await runLauncherCli(["install", "--whatever"], c.io, {}, h.deps)).toBe(2);
     expect(c.err()).toContain("unknown flag");
   });
 });
 
 describe("runLauncherCli install — happy paths", () => {
-  it("does not require PowerShell for a safe legacy Windows launcher", () => {
+  it("does not require PowerShell for a safe legacy Windows launcher", async () => {
     const h = makeHarness("win32", String.raw`C:\Tools\keiko.exe`);
     const c = makeIo();
     const resolveWindowsPowerShell = vi.fn(() => {
@@ -150,7 +161,7 @@ describe("runLauncherCli install — happy paths", () => {
     });
 
     expect(
-      runLauncherCli(
+      await runLauncherCli(
         ["install", "--dry-run", "--explain"],
         c.io,
         {},
@@ -164,33 +175,33 @@ describe("runLauncherCli install — happy paths", () => {
     expect(c.out()).toContain('@start "" C:\\Tools\\keiko.exe start --open');
   });
 
-  it("install --dry-run writes nothing but reports the plan", () => {
+  it("install --dry-run writes nothing but reports the plan", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--dry-run"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install", "--dry-run"], c.io, {}, h.deps)).toBe(0);
     expect(c.out()).toContain(h.targetPath);
     expect(c.out()).toContain("dry run");
     expect(existsSync(h.targetPath)).toBe(false);
   });
 
-  it("install --explain writes nothing but shows full content + removal command", () => {
+  it("install --explain writes nothing but shows full content + removal command", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--explain"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install", "--explain"], c.io, {}, h.deps)).toBe(0);
     expect(c.out()).toContain("--- begin generated content ---");
     expect(c.out()).toContain("Exec=/usr/local/bin/keiko start --open");
     expect(c.out()).toContain("Remove with: keiko launcher remove");
     expect(existsSync(h.targetPath)).toBe(false);
   });
 
-  it("install writes the linux .desktop file at the expected path with correct content", () => {
+  it("install writes the linux .desktop file at the expected path with correct content", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(0);
     expect(existsSync(h.targetPath)).toBe(true);
     const content = readFileSync(h.targetPath, "utf8");
     expect(content).toContain("[Desktop Entry]");
-    expect(content).toContain("Exec=/usr/local/bin/keiko start --open\n");
+    expect(content).toContain("Exec=/usr/local/bin/keiko start --open --shortcut-location ");
     const state = loadState(h.stateDir);
     expect(state.entries).toHaveLength(1);
     const first = state.entries[0];
@@ -198,16 +209,16 @@ describe("runLauncherCli install — happy paths", () => {
     expect(first?.contentSha256).toBe(hashContent(content));
   });
 
-  it("install accepts a scoped npm path containing @ in the executable location", () => {
+  it("install accepts a scoped npm path containing @ in the executable location", async () => {
     const scopedExe = "/workspace/node_modules/@oscharko-dev/keiko/bin/keiko";
     const h = makeHarness("linux", scopedExe);
     const c = makeIo();
-    expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(0);
     const content = readFileSync(h.targetPath, "utf8");
-    expect(content).toContain(`Exec=${scopedExe} start --open\n`);
+    expect(content).toContain(`Exec=${scopedExe} start --open --shortcut-location `);
   });
 
-  it("prefers the active absolute entry over an older keiko on PATH", () => {
+  it("prefers the active absolute entry over an older keiko on PATH", async () => {
     const h = makeHarness();
     const staleBinDir = join(makeRoot(), "stale-bin");
     mkdirSync(staleBinDir, { recursive: true });
@@ -220,50 +231,95 @@ describe("runLauncherCli install — happy paths", () => {
     const originalArgv = [...process.argv];
     const pathValue = `${staleBinDir}:${process.env.PATH ?? ""}`;
 
+    const node = process.execPath;
+    Object.defineProperty(process, "execPath", { value: "/opt/node/bin/node", configurable: true });
     process.argv.splice(0, process.argv.length, originalArgv[0] ?? "node", currentEntry);
     try {
-      withEnvVar("KEIKO_CLI_BIN_PATH", undefined, () => {
-        withEnvVar("PATH", pathValue, () => {
+      await withEnvVar("KEIKO_CLI_BIN_PATH", undefined, async () => {
+        await withEnvVar("PATH", pathValue, async () => {
           const deps: LauncherCliDeps = {
+            cwd: h.home,
             homedir: () => h.home,
             platform: () => "linux",
             stateDir: h.stateDir,
           };
-          expect(runLauncherCli(["install"], c.io, {}, deps)).toBe(0);
+          expect(await runLauncherCli(["install"], c.io, {}, deps)).toBe(0);
         });
       });
     } finally {
       process.argv.splice(0, process.argv.length, ...originalArgv);
+      Object.defineProperty(process, "execPath", { value: node, configurable: true });
     }
 
     const content = readFileSync(h.targetPath, "utf8");
-    expect(content).toContain(`Exec=${currentEntry} start --open\n`);
+    expect(content).toContain(
+      `Exec=/opt/node/bin/node -- ${currentEntry} start --open --shortcut-location `,
+    );
   });
 
-  it("install --port 3000 bakes the port into the Exec line", () => {
+  it.each(["linux", "darwin"] as const)(
+    "names the entry alone on %s when the Node path cannot stand in the launcher",
+    async (platform) => {
+      const entry = "/opt/keiko/dist/cli/index.js";
+      const events: SecurityLogEvent[] = [];
+      const h = makeHarness(platform, entry);
+      const c = makeIo();
+      const node = process.execPath;
+      Object.defineProperty(process, "execPath", {
+        value: "/Users/pat/My Tools/bin/node",
+        configurable: true,
+      });
+      try {
+        const deps = recordingDeps(h.deps, events);
+        expect(await runLauncherCli(["install"], c.io, {}, deps)).toBe(0);
+      } finally {
+        Object.defineProperty(process, "execPath", { value: node, configurable: true });
+      }
+      const content = readFileSync(h.targetPath, "utf8");
+      expect(content).toContain(`${entry} start --open --shortcut-location `);
+      expect(content).not.toContain("My Tools");
+      expect(events.filter((event) => event.op === "cli.launcher.entry-selected")).toMatchObject([
+        { extra: { entryForm: "entry-only-unsafe-node-path" } },
+      ]);
+    },
+  );
+
+  it.each(["--dry-run", "--explain"])("writes no log line for %s", async (flag) => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--port", "3000"], c.io, {}, h.deps)).toBe(0);
+    const events: SecurityLogEvent[] = [];
+    const deps = recordingDeps(h.deps, events);
+
+    expect(await runLauncherCli(["install", flag], c.io, {}, deps)).toBe(0);
+    expect(existsSync(h.targetPath)).toBe(false);
+
+    expect(events.filter((event) => event.op === "cli.launcher.entry-selected")).toEqual([]);
+  });
+
+  it("install --port 3000 bakes the port into the Exec line", async () => {
+    const h = makeHarness();
+    const c = makeIo();
+    expect(await runLauncherCli(["install", "--port", "3000"], c.io, {}, h.deps)).toBe(0);
     const content = readFileSync(h.targetPath, "utf8");
     expect(content).toContain("Exec=/usr/local/bin/keiko start --open --port 3000");
   });
 
-  it("install is idempotent — a second run with identical content does not error", () => {
+  it("install is idempotent — a second run with identical content does not error", async () => {
     const h = makeHarness();
     const c1 = makeIo();
-    expect(runLauncherCli(["install"], c1.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install"], c1.io, {}, h.deps)).toBe(0);
     const c2 = makeIo();
-    expect(runLauncherCli(["install"], c2.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install"], c2.io, {}, h.deps)).toBe(0);
     expect(c2.out()).toContain("idempotent");
     const state = loadState(h.stateDir);
     expect(state.entries).toHaveLength(1);
   });
 
-  it("install writes a macOS .command with 0o755 mode and exec line", (ctx) => {
+  it("install writes a macOS .command with 0o755 mode and exec line", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness("darwin");
     const c = makeIo();
-    expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(0);
     const content = readFileSync(h.targetPath, "utf8");
     expect(content.startsWith("#!/usr/bin/env bash")).toBe(true);
     expect(content).toContain("exec /usr/local/bin/keiko start --open");
@@ -271,7 +327,7 @@ describe("runLauncherCli install — happy paths", () => {
     expect(mode).toBe(0o755);
   });
 
-  it("install writes a windows .bat with CRLF and @start", (ctx) => {
+  it("install writes a windows .bat with CRLF and @start", async (ctx) => {
     // Only run when actually on Windows: simulating win32 on a Posix host would have the
     // launcher attempt to mkdir a path with backslash separators, which the host POSIX
     // mkdir cannot create. The content shape is already golden-tested in
@@ -279,21 +335,23 @@ describe("runLauncherCli install — happy paths", () => {
     if (osPlatform() !== "win32") ctx.skip();
     const h = makeHarness("win32", "C:\\Tools\\keiko.exe");
     const c = makeIo();
-    expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(0);
     const content = readFileSync(h.targetPath, "utf8");
-    expect(content).toBe('@start "" C:\\Tools\\keiko.exe start --open\r\n');
+    expect(content).toMatch(
+      /^@start "" C:\\Tools\\keiko\.exe start --open --shortcut-location [\w-]+\r\n$/u,
+    );
   });
 });
 
 describe("runLauncherCli install — refusals (security)", () => {
-  it("records install-layout normalization before consuming the corrected CLI path", () => {
+  it("records install-layout normalization before consuming the corrected CLI path", async () => {
     const h = makeHarness();
     const c = makeIo();
     const events: SecurityLogEvent[] = [];
     const correlationId = "00000000-0000-4000-8000-000000000001";
 
     expect(
-      runLauncherCli(
+      await runLauncherCli(
         ["install", "--dry-run"],
         c.io,
         {
@@ -302,8 +360,12 @@ describe("runLauncherCli install — refusals (security)", () => {
         },
         {
           ...h.deps,
+          resolveExe: (env): string => {
+            expect(events).toHaveLength(1);
+            return h.deps.resolveExe?.(env) ?? h.exe;
+          },
           securityLogSinkFactory: (stateDir) => {
-            expect(stateDir).toBe(h.stateDir);
+            expect(stateDir).toBe(resolveCliControlStateDir(process.platform, h.home));
             return { write: (event): void => void events.push(event) };
           },
         },
@@ -334,7 +396,7 @@ describe("runLauncherCli install — refusals (security)", () => {
       error: new WindowsSystemBinaryMissingError(),
       op: "security.windows-launcher.system-binary-missing",
     },
-  ])("logs a body-free $op failure and exits cleanly", ({ error, op }) => {
+  ])("logs a body-free $op failure and exits cleanly", async ({ error, op }) => {
     const h = makeHarness("win32", String.raw`C:\Program Files\Keiko\keiko.exe`);
     const c = makeIo();
     const events: SecurityLogEvent[] = [];
@@ -349,7 +411,7 @@ describe("runLauncherCli install — refusals (security)", () => {
     };
 
     expect(
-      runLauncherCli(
+      await runLauncherCli(
         ["install", "--dry-run"],
         c.io,
         {},
@@ -374,34 +436,34 @@ describe("runLauncherCli install — refusals (security)", () => {
     expect(JSON.stringify(events)).not.toContain("attack-marker");
   });
 
-  it("refuses --port below 1024", () => {
+  it("refuses --port below 1024", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--port", "80"], c.io, {}, h.deps)).toBe(2);
+    expect(await runLauncherCli(["install", "--port", "80"], c.io, {}, h.deps)).toBe(2);
     expect(c.err().toLowerCase()).toContain("port");
   });
-  it("refuses --port above 65535", () => {
+  it("refuses --port above 65535", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--port", "70000"], c.io, {}, h.deps)).toBe(2);
+    expect(await runLauncherCli(["install", "--port", "70000"], c.io, {}, h.deps)).toBe(2);
   });
-  it("refuses a 6-digit port string (regex rejects before range check)", () => {
+  it("refuses a 6-digit port string (regex rejects before range check)", async () => {
     // RED reason: the old regex /^\d{1,6}$/ accepted "100000"; after the fix to
     // /^\d{1,5}$/ the format check rejects it immediately as invalid.
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--port", "100000"], c.io, {}, h.deps)).toBe(2);
+    expect(await runLauncherCli(["install", "--port", "100000"], c.io, {}, h.deps)).toBe(2);
     expect(c.err().toLowerCase()).toContain("port");
   });
-  it("refuses --port non-integer", () => {
+  it("refuses --port non-integer", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--port", "abc"], c.io, {}, h.deps)).toBe(2);
+    expect(await runLauncherCli(["install", "--port", "abc"], c.io, {}, h.deps)).toBe(2);
   });
-  it("refuses --port missing value", () => {
+  it("refuses --port missing value", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["install", "--port"], c.io, {}, h.deps)).toBe(2);
+    expect(await runLauncherCli(["install", "--port"], c.io, {}, h.deps)).toBe(2);
   });
 
   // Adversarial exec paths — the launcher MUST refuse each individually with exit 1.
@@ -415,27 +477,27 @@ describe("runLauncherCli install — refusals (security)", () => {
     ["~/bin/keiko", "tilde"],
   ];
   for (const [bad, label] of ADVERSARIAL) {
-    it(`refuses install when exec path is adversarial (${label}): ${JSON.stringify(bad)}`, () => {
+    it(`refuses install when exec path is adversarial (${label}): ${JSON.stringify(bad)}`, async () => {
       const h = makeHarness("linux", bad);
       const c = makeIo();
-      expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
+      expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
       expect(c.err()).toMatch(/disallowed characters|cannot locate/i);
       expect(existsSync(h.targetPath)).toBe(false);
     });
   }
 
-  it("refuses to overwrite a foreign file at the target path", () => {
+  it("refuses to overwrite a foreign file at the target path", async () => {
     const h = makeHarness();
     mkdirSync(h.approvedDir, { recursive: true });
     writeFileSync(h.targetPath, "DEFINITELY NOT KEIKO\n");
     const c = makeIo();
-    expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
+    expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
     expect(c.err()).toContain("refusing to overwrite");
     // Foreign content untouched.
     expect(readFileSync(h.targetPath, "utf8")).toBe("DEFINITELY NOT KEIKO\n");
   });
 
-  it("refuses to write through a symlink at the target path", (ctx) => {
+  it("refuses to write through a symlink at the target path", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     mkdirSync(h.approvedDir, { recursive: true });
@@ -444,7 +506,7 @@ describe("runLauncherCli install — refusals (security)", () => {
     symlinkSync(realFile, h.targetPath);
     expect(lstatSync(h.targetPath).isSymbolicLink()).toBe(true);
     const c = makeIo();
-    expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
+    expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
     // Either the containment check (realpath now follows the symlink and escapes the
     // approved dir) or the explicit symlink refusal MUST refuse — we accept either.
     expect(c.err()).toMatch(/symlink|refusing to write outside/);
@@ -452,7 +514,7 @@ describe("runLauncherCli install — refusals (security)", () => {
     expect(readFileSync(realFile, "utf8")).toBe("evil");
   });
 
-  it("refuses when the approved dir itself is a symlink", (ctx) => {
+  it("refuses when the approved dir itself is a symlink", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     // Make ~/.local/share/applications a symlink to a non-approved directory.
@@ -461,7 +523,7 @@ describe("runLauncherCli install — refusals (security)", () => {
     mkdirSync(evilDir, { recursive: true });
     symlinkSync(evilDir, h.approvedDir);
     const c = makeIo();
-    expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
+    expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
     // Containment realpath catches this (approved dir resolves to evil-dir; target is
     // textually under the symlink path, which lives at the home temp root, so containment
     // fails OR the explicit symlink-refusal fires — either is correct.
@@ -470,65 +532,78 @@ describe("runLauncherCli install — refusals (security)", () => {
 });
 
 describe("runLauncherCli remove", () => {
-  it("returns 2 on unknown remove flag without touching state", () => {
+  it("returns 2 on unknown remove flag without touching state", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["remove", "--whatever"], c.io, {}, h.deps)).toBe(2);
+    expect(await runLauncherCli(["remove", "--whatever"], c.io, {}, h.deps)).toBe(2);
     expect(c.err()).toContain("keiko launcher remove");
     expect(c.err()).toContain("unknown flag");
     expect(loadState(h.stateDir).entries).toEqual([]);
   });
 
-  it("returns 0 + 'nothing to remove' when state is empty", () => {
+  it("returns 0 + 'nothing to remove' when state is empty", async () => {
     const h = makeHarness();
     const c = makeIo();
-    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
     expect(c.out()).toContain("nothing to remove");
   });
 
-  it("deletes a recorded shortcut and clears its state entry", () => {
+  it("deletes a recorded shortcut and clears its state entry", async () => {
     const h = makeHarness();
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     expect(existsSync(h.targetPath)).toBe(true);
     const c = makeIo();
-    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
     expect(existsSync(h.targetPath)).toBe(false);
     expect(loadState(h.stateDir).entries).toEqual([]);
   });
 
-  it("--dry-run lists what would be deleted but deletes nothing", () => {
+  it("--dry-run lists what would be deleted but deletes nothing", async () => {
     const h = makeHarness();
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     const c = makeIo();
-    expect(runLauncherCli(["remove", "--dry-run"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["remove", "--dry-run"], c.io, {}, h.deps)).toBe(0);
     expect(c.out()).toContain("would-delete");
     expect(existsSync(h.targetPath)).toBe(true);
     expect(loadState(h.stateDir).entries).toHaveLength(1);
   });
 
-  it("refuses to delete a tampered (foreign) file at a recorded path", () => {
+  it("refuses to delete a tampered (foreign) file at a recorded path", async () => {
     const h = makeHarness();
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     // Tamper: overwrite the file but keep state hash from the original.
     chmodSync(h.targetPath, 0o644);
     writeFileSync(h.targetPath, "FOREIGN CONTENT");
     const c = makeIo();
-    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(1);
+    expect(await runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(1);
     expect(c.err()).toContain("refusing");
     // Foreign content untouched; state entry retained.
     expect(readFileSync(h.targetPath, "utf8")).toBe("FOREIGN CONTENT");
     expect(loadState(h.stateDir).entries).toHaveLength(1);
   });
 
-  it("clears state for a recorded path that is already missing", () => {
+  it("clears state for a recorded path that is already missing", async () => {
     const h = makeHarness();
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     rmSync(h.targetPath);
     const c = makeIo();
-    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
     expect(c.out()).toContain("missing");
     expect(loadState(h.stateDir).entries).toEqual([]);
   });
+  it.each(["--dry-run", "--explain"])(
+    "keeps the record of a missing path under %s and says so",
+    async (flag) => {
+      const h = makeHarness();
+      await runLauncherCli(["install"], makeIo().io, {}, h.deps);
+      rmSync(h.targetPath);
+      const c = makeIo();
+      expect(await runLauncherCli(["remove", flag], c.io, {}, h.deps)).toBe(0);
+      expect(c.out()).toContain("state would be cleared");
+      expect(c.out()).not.toContain("state cleared");
+      expect(loadState(h.stateDir).entries).toHaveLength(1);
+    },
+  );
 });
 
 // Helper for the parse-time-containment regression tests (F1/F2): plants a state file
@@ -554,7 +629,7 @@ function plantTamperedStateFile(
 }
 
 describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
-  it("F1 — remove REFUSES to unlink an out-of-bounds path planted in the state file", (ctx) => {
+  it("F1 — remove REFUSES to unlink an out-of-bounds path planted in the state file", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     // Sensitive target lives OUTSIDE the approved installDir; create it via mkdtempSync
@@ -566,19 +641,17 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     // Plant tampered state with a CORRECT content hash so only containment can save us.
     plantTamperedStateFile(h.stateDir, "linux", sensitive, sensitiveContent);
     const c = makeIo();
-    const code = runLauncherCli(["remove"], c.io, {}, h.deps);
-    // Tampered entry is silently dropped at parse-time → loadState yields no entries →
-    // `cmdRemove` reports "nothing to remove" and exits 0. The KEY assertion is that the
-    // sensitive file is STILL THERE — `unlinkSync` was never reached.
+    const code = await runLauncherCli(["remove"], c.io, {}, h.deps);
+    // The target stays untouched and the damaged record blocks removal.
     expect(existsSync(sensitive)).toBe(true);
     expect(readFileSync(sensitive, "utf8")).toBe(sensitiveContent);
     expect(c.err()).toContain("refusing tampered state entry");
-    expect(code).toBe(0);
+    expect(code).toBe(1);
   });
 
   // The text of `<home>/lnk/../.local/...` collapses to a path inside the approved folder, while
   // the file system follows the link first and arrives somewhere else.
-  it("refuses a recorded path that climbs back through a link", (ctx) => {
+  it("refuses a recorded path that climbs back through a link", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     const other = join(makeRoot(), "other");
@@ -591,7 +664,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     plantTamperedStateFile(h.stateDir, "linux", recorded, "somebody else's shortcut\n");
     const c = makeIo();
 
-    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(1);
 
     expect(readFileSync(reached, "utf8")).toBe("somebody else's shortcut\n");
     expect(c.out()).not.toContain("removed:");
@@ -600,7 +673,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
 
   // Off Windows, a Windows launcher folder is one relative name, so a link of that name in the
   // start folder could lead anywhere.
-  it("refuses a Windows record on a host where its folder is not a full path", (ctx) => {
+  it("refuses a Windows record on a host where its folder is not a full path", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     const started = makeRoot();
@@ -620,7 +693,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     vi.spyOn(process, "cwd").mockReturnValue(started);
     const c = makeIo();
 
-    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(1);
 
     expect(readFileSync(notes, "utf8")).toBe("my notes\n");
     expect(c.out()).not.toContain("removed:");
@@ -628,7 +701,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
   });
 
   // The refusal comes before anything is looked at: a link of that name may lead nowhere, or to a share.
-  it("refuses a Windows record without following a link of the folder's name", (ctx) => {
+  it("refuses a Windows record without following a link of the folder's name", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     const started = makeRoot();
@@ -646,7 +719,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     vi.spyOn(process, "cwd").mockReturnValue(started);
     const c = makeIo();
 
-    expect(runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["remove"], c.io, {}, h.deps)).toBe(1);
 
     expect(c.err()).toContain("refusing tampered state entry");
   });
@@ -660,21 +733,21 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     plantTamperedStateFile(h.stateDir, "linux", sensitive, "secret\n");
     const c = makeIo();
     const code = runLauncherCli(["status"], c.io, {}, h.deps);
-    // Entry filtered out at parse time → status reports "no shortcuts recorded" and the
-    // sensitive file's path/content/existence is never enumerated on stdout.
-    expect(c.out()).toContain("no shortcuts recorded");
+    // The outside path never reaches the shortcut probe and the records are reported as damaged.
+    expect(c.out()).not.toContain("no shortcuts recorded");
+    expect(c.err()).toContain("launcher-state.json is damaged");
     expect(c.out()).not.toContain(sensitive);
     expect(c.err()).toContain("refusing tampered state entry");
-    expect(code).toBe(0);
+    expect(code).toBe(1);
     expect(readFileSync(sensitive, "utf8")).toBe("secret\n");
   });
 
-  it("F2 — status reports 'unreadable' instead of leaking a read error stack", (ctx) => {
+  it("F2 — status reports 'unreadable' instead of leaking a read error stack", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     // Install a real shortcut first, then replace the file with a directory (EISDIR on
     // readFileSync) — forces cmdStatus to take the new catch path.
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     rmSync(h.targetPath);
     mkdirSync(h.targetPath);
     const c = makeIo();
@@ -685,9 +758,9 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
 
   it.each(["status", "remove"] as const)(
     "%s refuses an oversized recorded shortcut whose contents match its record",
-    (command) => {
+    async (command) => {
       const h = makeHarness();
-      expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+      expect(await runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
       const content = "x".repeat(MAX_SMALL_STATE_BYTES + 1);
       writeFileSync(h.targetPath, content);
       const state = loadState(h.stateDir);
@@ -698,7 +771,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
 
       const c = makeIo();
       const events: SecurityLogEvent[] = [];
-      const code = runLauncherCli(
+      const code = await runLauncherCli(
         [command],
         c.io,
         {},
@@ -724,7 +797,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     },
   );
 
-  it("reports an oversized existing shortcut as unreadable during install", () => {
+  it("reports an oversized existing shortcut as unreadable during install", async () => {
     const h = makeHarness();
     mkdirSync(h.approvedDir, { recursive: true });
     const size = MAX_SMALL_STATE_BYTES + 1;
@@ -732,7 +805,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     const c = makeIo();
     const events: SecurityLogEvent[] = [];
     expect(
-      runLauncherCli(
+      await runLauncherCli(
         ["install"],
         c.io,
         {},
@@ -759,7 +832,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
   // was a directory or otherwise unreadable. The handleExistingTarget catch converts that
   // into a typed LauncherError("TARGET_UNREADABLE") that runLauncherCli's own catch
   // surfaces as exit 1 with a launcher-prefixed stderr line.
-  it("KEIKO-0795 — install returns 1 and reports a clean stderr line when the shortcut path is a directory", (ctx) => {
+  it("KEIKO-0795 — install returns 1 and reports a clean stderr line when the shortcut path is a directory", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     mkdirSync(h.approvedDir, { recursive: true });
@@ -767,21 +840,21 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
     // throws EISDIR.
     mkdirSync(h.targetPath);
     const c = makeIo();
-    expect(runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
+    expect(await runLauncherCli(["install"], c.io, {}, h.deps)).toBe(1);
     expect(c.err()).toContain("keiko launcher");
     expect(c.err()).toContain(h.targetPath);
   });
 
   it.skipIf(osPlatform() === "win32").each(["status", "remove"] as const)(
     "%s does not follow a recorded shortcut that became a link to the same content",
-    (command) => {
+    async (command) => {
       const h = makeHarness();
-      expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+      expect(await runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
       const moved = join(h.approvedDir, "moved.desktop");
       renameSync(h.targetPath, moved);
       symlinkSync(moved, h.targetPath);
       const c = makeIo();
-      expect(runLauncherCli([command], c.io, {}, h.deps)).toBe(command === "remove" ? 1 : 0);
+      expect(await runLauncherCli([command], c.io, {}, h.deps)).toBe(command === "remove" ? 1 : 0);
       expect(c.out() + c.err()).toContain("unreadable");
       expect(lstatSync(h.targetPath).isSymbolicLink()).toBe(true);
       expect(existsSync(moved)).toBe(true);
@@ -798,12 +871,12 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
   // loop CONTINUES past a refusal (a loop that aborts on the first refusal and a loop that
   // keeps going both produce the exact same one refused-and-nothing-else outcome). Seed a
   // second, valid shortcut after the refused one so only a loop that truly continues removes it.
-  it("KEIKO-0795 — remove reports 'refused' for an unreadable shortcut and keeps processing the rest", (ctx) => {
+  it("KEIKO-0795 — remove reports 'refused' for an unreadable shortcut and keeps processing the rest", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
     // Install one real shortcut, then swap the underlying file for a directory so
     // readFileSync fails when processRemoveEntry visits it.
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     rmSync(h.targetPath);
     mkdirSync(h.targetPath);
     // A second, valid, readable shortcut recorded AFTER the refused one.
@@ -820,7 +893,7 @@ describe("runLauncherCli — state-file tamper regression (F1/F2)", () => {
       }),
     );
     const c = makeIo();
-    const code = runLauncherCli(["remove"], c.io, {}, h.deps);
+    const code = await runLauncherCli(["remove"], c.io, {}, h.deps);
     // cmdRemove is deterministic: any refusal forces exit 1. Accepting [0, 1] masked exactly
     // the regression this test protects against.
     expect(code).toBe(1);
@@ -884,17 +957,17 @@ describe("runLauncherCli status", () => {
     expect(c.out()).toContain("no shortcuts recorded");
   });
 
-  it("reports ok for an unmodified shortcut", () => {
+  it("reports ok for an unmodified shortcut", async () => {
     const h = makeHarness();
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     const c = makeIo();
     expect(runLauncherCli(["status"], c.io, {}, h.deps)).toBe(0);
     expect(c.out()).toContain(`${h.targetPath}\tok`);
   });
 
-  it("reports modified for a tampered shortcut", () => {
+  it("reports modified for a tampered shortcut", async () => {
     const h = makeHarness();
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     chmodSync(h.targetPath, 0o644);
     writeFileSync(h.targetPath, "TAMPERED");
     const c = makeIo();
@@ -902,9 +975,9 @@ describe("runLauncherCli status", () => {
     expect(c.out()).toContain("modified");
   });
 
-  it("reports missing for a deleted shortcut", () => {
+  it("reports missing for a deleted shortcut", async () => {
     const h = makeHarness();
-    runLauncherCli(["install"], makeIo().io, {}, h.deps);
+    await runLauncherCli(["install"], makeIo().io, {}, h.deps);
     rmSync(h.targetPath);
     const c = makeIo();
     expect(runLauncherCli(["status"], c.io, {}, h.deps)).toBe(0);
@@ -912,11 +985,42 @@ describe("runLauncherCli status", () => {
   });
 });
 
+describe("launcher records that cannot be read in full", () => {
+  it.each(["install", "remove", "status"])(
+    "preserves malformed records during %s",
+    async (command) => {
+      const h = makeHarness();
+      const io = makeIo();
+      const record = join(h.stateDir, "launcher-state.json");
+      const original = '{"version":1,"entries":[';
+      writeFileSync(record, original);
+      expect(await runLauncherCli([command], io.io, {}, h.deps)).toBe(1);
+      expect(readFileSync(record, "utf8")).toBe(original);
+      expect(existsSync(h.targetPath)).toBe(false);
+      expect(io.err()).toContain("launcher-state.json is damaged");
+      expect(io.out()).not.toContain("no shortcuts recorded");
+    },
+  );
+
+  it("does not delete a shortcut when the state also contains an unrecognised record", async () => {
+    const h = makeHarness();
+    const io = makeIo();
+    expect(await runLauncherCli(["install"], io.io, {}, h.deps)).toBe(0);
+    const state = loadState(h.stateDir);
+    const file = join(h.stateDir, "launcher-state.json");
+    const original = JSON.stringify({ ...state, entries: [...state.entries, {}] });
+    writeFileSync(file, original);
+    expect(await runLauncherCli(["remove"], io.io, {}, h.deps)).toBe(1);
+    expect(readFileSync(file, "utf8")).toBe(original);
+    expect(existsSync(h.targetPath)).toBe(true);
+  });
+});
+
 describe("runLauncherCli status log lines", () => {
-  it("writes the refused record and the unreadable shortcut under one correlation", (ctx) => {
+  it("writes the refused record and the unreadable shortcut under one correlation", async (ctx) => {
     if (osPlatform() === "win32") ctx.skip();
     const h = makeHarness();
-    expect(runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
+    expect(await runLauncherCli(["install"], makeIo().io, {}, h.deps)).toBe(0);
     rmSync(h.targetPath);
     mkdirSync(h.targetPath);
     const state = loadState(h.stateDir);
@@ -926,7 +1030,7 @@ describe("runLauncherCli status log lines", () => {
     });
     const events: SecurityLogEvent[] = [];
 
-    runLauncherCli(
+    await runLauncherCli(
       ["status"],
       makeIo().io,
       {},

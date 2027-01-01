@@ -621,6 +621,36 @@ describe("Linux gateway launcher validation", () => {
 });
 
 describe("Linux gateway launcher cleanup", () => {
+  it("retains the first cleanup cause when a second cleanup phase also fails", async () => {
+    const first = new Error("relay close");
+    const run = runWithLinuxGatewayCleanup(
+      () =>
+        runWithLinuxGatewayCleanup(
+          () => runLinuxGatewayLauncher([]),
+          () => Promise.reject(first),
+        ),
+      () => Promise.reject(new Error("namespace cleanup")),
+    );
+    await expect(run).rejects.toHaveProperty("cause", first);
+  });
+
+  it("keeps the launcher diagnostic and the first cleanup cause through final teardown", async () => {
+    const cleanup = new Error("private-cleanup-path");
+    const disconnect = vi.fn(() => {
+      throw new Error("disconnect failed");
+    });
+    const result = runWithLinuxGatewayCleanup(
+      () => runLinuxGatewayLauncher([]),
+      () => Promise.resolve(),
+      () => Promise.reject(cleanup),
+      disconnect,
+    );
+    const failure: unknown = await result.catch((error: unknown) => error);
+    expect(linuxGatewayDiagnosticKind(failure)).toBe("invalid-mode");
+    expect(failure).toHaveProperty("cause", cleanup);
+    expect(disconnect).toHaveBeenCalledOnce();
+  });
+
   it("preserves the primary run failure while attempting every cleanup step", async () => {
     const primary = new Error("primary-run-failure");
     const remove = vi.fn<() => Promise<void>>().mockResolvedValue();

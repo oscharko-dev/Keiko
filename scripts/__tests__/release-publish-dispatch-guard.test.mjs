@@ -95,35 +95,40 @@ describe("release dispatch guard (#3505, ADR-0177 D9)", () => {
       TRIGGERING_ACTOR: "${{ github.triggering_actor }}",
     });
     expect(authorize.environment).toBeUndefined();
-    // checks: read serves only the #4804 tree-proof lookup, which can skip a qualification but never
-    // authorize a publish; the publisher re-derives that proof itself.
     expect(authorize.permissions).toStrictEqual({
       actions: "read",
       checks: "read",
       contents: "read",
     });
-    const treeProof = authorize.steps.find((entry) => entry.id === "tree-proof");
-    expect(treeProof.run).toBe("node scripts/release-tree-proof.mjs");
-    expect(treeProof["continue-on-error"]).toBe(true);
-    expect(authorize.steps.indexOf(treeProof)).toBeGreaterThan(authorize.steps.indexOf(step));
+    // Only the hosted route's nightly lookup may fail without stopping: its jobs then run.
+    expect(
+      authorize.steps.filter((step) => step["continue-on-error"]).map((step) => step.id),
+    ).toStrictEqual(["tree-proof"]);
     expect(JSON.stringify(authorize)).not.toMatch(/secrets\./u);
   });
 
   it("starts the publish only after authorization and all native qualifications succeeded", () => {
-    // #4931: the npm root is staged and natively qualified by the stable tag build authorize
-    // names, so the publish needs only the release's own authorization and macOS qualifications.
-    expect(publish.needs).toStrictEqual(["authorize", "qualify-customer-shape", "native-boundary"]);
-    // #4804: a macOS qualification may be skipped only when authorize named it proven by the pull
-    // request on this tree; the publisher then re-derives that proof before it accepts the skip.
-    expect(normalized(publish.if)).toBe(
-      "${{ !cancelled() && needs.authorize.result == 'success' && (needs.qualify-customer-shape.result == 'success' || (needs.qualify-customer-shape.result == 'skipped' && needs.authorize.outputs.customer-shape == 'proven')) && (needs.native-boundary.result == 'success' || (needs.native-boundary.result == 'skipped' && needs.authorize.outputs.native-boundary == 'proven')) && startsWith(github.ref, 'refs/tags/v') }}",
-    );
-    for (const [job, output] of [
-      [release.jobs["qualify-customer-shape"], "customer-shape"],
-      [release.jobs["native-boundary"], "native-boundary"],
-    ]) {
-      expect(normalized(job.if)).toContain(`needs.authorize.outputs.${output} != 'proven'`);
+    const admission = release.jobs["mac-admission"];
+    expect(publish.needs).toStrictEqual([
+      "authorize",
+      "mac-admission",
+      "qualify-customer-shape",
+      "native-boundary",
+    ]);
+    // Which combinations publish is decided in release-mac-evidence.test.mjs.
+    expect(normalized(publish.if)).toContain("needs.authorize.outputs.mac-evidence == 'signed'");
+    expect(normalized(publish.if)).toContain("needs.authorize.outputs.mac-evidence == 'hosted'");
+    expect(admission.needs).toBe("authorize");
+    expect(admission.permissions).toStrictEqual({ contents: "read", actions: "read" });
+    expect(admission["runs-on"]).toBe("ubuntu-latest");
+    expect(admission.steps.at(-1).run).toContain("scripts/collect-release-mac-proofs.mjs");
+    for (const name of ["qualify-customer-shape", "native-boundary"]) {
+      expect(release.jobs[name].if).toContain("needs.authorize.outputs.mac-evidence == 'hosted'");
+      expect(JSON.stringify(release.jobs[name])).not.toMatch(/secrets\./u);
     }
+    expect(
+      publish.steps.find((step) => step.name === "Publish package").env.KEIKO_RELEASE_MAC_PROOFS,
+    ).toBe("${{ runner.temp }}/mac-release.json");
     expect(impliedSuccessTraps(release)).toStrictEqual([]);
   });
 

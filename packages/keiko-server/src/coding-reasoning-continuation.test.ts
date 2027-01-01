@@ -1,4 +1,4 @@
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
 import {
   CODING_SAFE_ACTIVITY_CONTRACT_VERSION,
   CODING_SAFE_ACTIVITY_MAX_TURN_UTF8_BYTES,
@@ -7,6 +7,7 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import type { CodingSafeActivityContent } from "./coding-runtime/codingSafeActivityProjection.js";
 import { createCodingSafeActivityProjection } from "./coding-runtime/codingSafeActivityProjection.js";
+import * as toolDetails from "./coding-runtime/codingSafeActivityToolDetail.js";
 import {
   codingSafeActivityContentSource,
   presentCodingReasoning,
@@ -165,6 +166,33 @@ function toolContent(
   };
 }
 
+it("withholds every text field when a changed tool presentation cannot fit", ({
+  onTestFinished,
+}) => {
+  const project = vi.spyOn(toolDetails, "redactToolTexts").mockImplementation((presentation) => ({
+    ...presentation,
+    command: { text: "A substantially longer safe presentation", truncated: false },
+  }));
+  onTestFinished(() => {
+    project.mockRestore();
+  });
+  const content = toolContent(["echo ready"]);
+  if (content.feed.availability !== "available") throw new Error("Missing test feed.");
+  const feed = {
+    ...content.feed,
+    turns: content.feed.turns.map((turn) => ({
+      ...turn,
+      tools: turn.tools.map((tool) => ({
+        ...tool,
+        presentation: { ...tool.presentation, mcpTool: { text: "docs_search", truncated: false } },
+      })),
+    })),
+  };
+  const shown = presentCodingToolTexts({ ...content, feed }, ["fixture"]);
+
+  expect(commandsOf(shown)).toEqual([{ exitCode: 0, detailOmitted: true }]);
+});
+
 function commandsOf(content: CodingSafeActivityContent | null): readonly unknown[] {
   if (content?.feed.availability !== "available") return [];
   return content.feed.turns.flatMap((turn) => turn.tools.map((tool) => tool.presentation));
@@ -273,11 +301,13 @@ it("removes a deployment secret from a held call's texts and leaves the ids alon
       hiddenLineCount: 0,
       truncated: false,
     },
+    fullDiff: `--- a/config.txt\n+++ b/config.txt\n@@ -1 +1 @@\n-old\n+${SECRET}`,
   } as const;
   const served = presentToolDetail(detail, [SECRET]);
   expect(JSON.stringify(served)).not.toContain(SECRET);
   expect(served).toMatchObject({ schemaVersion: "1", runId: "run-secret", callId: "call-secret" });
   expect(served?.command?.text).toContain("[REDACTED]");
+  expect(served?.fullDiff).toContain("+[REDACTED]");
   expect(presentToolDetail(detail, [])).toBe(detail);
   expect(presentToolDetail(null, [SECRET])).toBeNull();
 });

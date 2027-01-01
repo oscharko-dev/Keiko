@@ -2,6 +2,7 @@ import {
   CONNECTED_CONTEXT_RELATIVE_SELECTION_FLOOR_PERMILLE,
   type CandidateFile,
   type EvidenceAtom,
+  hasSemanticContext,
   type OmittedContextEntry,
   type SelectedScope,
 } from "@oscharko-dev/keiko-contracts/connected-context";
@@ -242,12 +243,19 @@ function strongerAtom(a: EvidenceAtom, b: EvidenceAtom): EvidenceAtom {
   return compareEvidencePosition(a, b) <= 0 ? a : b;
 }
 
+function mergeRangeEvidence(a: EvidenceAtom, b: EvidenceAtom): EvidenceAtom {
+  const winner = strongerAtom(a, b);
+  const other = winner === a ? b : a;
+  if (hasSemanticContext(winner.provenance) || !hasSemanticContext(other.provenance)) return winner;
+  return { ...winner, provenance: { ...winner.provenance, includesSemanticContext: true } };
+}
+
 function deduplicateRanges(atoms: readonly EvidenceAtom[]): readonly EvidenceAtom[] {
   const byRange = new Map<string, EvidenceAtom>();
   for (const atom of atoms) {
     const key = atomRangeKey(atom);
     const existing = byRange.get(key);
-    byRange.set(key, existing === undefined ? atom : strongerAtom(existing, atom));
+    byRange.set(key, existing === undefined ? atom : mergeRangeEvidence(existing, atom));
   }
   return [...byRange.values()];
 }
@@ -257,8 +265,17 @@ function rangeSpan(atom: EvidenceAtom): number {
   return range === undefined ? 0 : range.endLine - range.startLine + 1;
 }
 
+function locatedSelection(atom: EvidenceAtom): number {
+  return Number(atom.provenance.tool === "repo.selectedFile" && atom.lineRange !== undefined);
+}
+
 function compareByScore(a: EvidenceAtom, b: EvidenceAtom): number {
-  return b.score - a.score || rangeSpan(b) - rangeSpan(a) || compareEvidencePosition(a, b);
+  return (
+    b.score - a.score ||
+    locatedSelection(b) - locatedSelection(a) ||
+    rangeSpan(b) - rangeSpan(a) ||
+    compareEvidencePosition(a, b)
+  );
 }
 
 function withoutRedundantDiscoveryHeaders(

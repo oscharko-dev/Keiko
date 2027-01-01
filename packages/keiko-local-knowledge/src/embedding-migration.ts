@@ -18,25 +18,33 @@ import type {
   KnowledgeCapsuleId,
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
-import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
+import {
+  EMBEDDING_NORMALIZATION,
+  type OpenAIEmbeddingAdapter,
+} from "@oscharko-dev/keiko-model-gateway";
 
 import { getCapsule, writeCapsuleEmbeddingIdentity } from "./capsule-lifecycle.js";
 import { readDocumentTextSpan } from "./discovery/persist.js";
 import {
+  ACTIVE_KEY,
   COUNT_CHUNKS_SQL,
   TARGET_KEY,
   countRows,
-  isModelRef,
-  readMeta,
+  discardMigrationRecord,
+  inTransaction,
+  mostCommonPodModel,
+  readActiveRecord,
   readMigrationTarget,
   upsertPod,
   writeMeta,
+  type CentralEmbeddingModelRef,
   type EmbeddingMigrationChoice,
   type EmbeddingMigrationPodState,
   type EmbeddingMigrationTarget,
 } from "./embedding-migration-record.js";
 import { KnowledgeStoreError } from "./errors.js";
 import { isPodBeingIndexed } from "./indexing/active-runs.js";
+import type { RawTableRow } from "./indexing/document-version.js";
 import { embedChunkBatch } from "./indexing/embedding-batcher.js";
 import type {
   ChunkToEmbed,
@@ -45,20 +53,16 @@ import type {
   PodModelReplacement,
 } from "./indexing/types.js";
 import type { KnowledgeLogSink } from "./knowledge-log.js";
+import { sameModelRef } from "./retrieval/central-embedding-model.js";
 import { resolveCapsuleModelUsePolicy } from "./model-use-policy.js";
 import type { KnowledgeStore } from "./store.js";
-
-const ACTIVE_KEY = "central_embedding:active";
-
-export interface CentralEmbeddingModelRef {
-  readonly modelId: string;
-  readonly provider: string;
-}
 
 // Closed failure codes of a pod's shadow re-embed; the embedding batcher's own codes pass through.
 export type EmbeddingMigrationPodErrorCode =
   | "chunk-text-unavailable"
   | "incomplete"
+  | "changed-during-migration"
+  | "shadow-identity-mismatch"
   | "cancelled"
   | "interrupted"
   | "policy-denied"
@@ -81,80 +85,60 @@ export interface EmbeddingMigrationPodChoice {
 
 type Db = KnowledgeStore["_internal"]["db"];
 
-export type { EmbeddingMigrationChoice, EmbeddingMigrationPodState, EmbeddingMigrationTarget };
-
-interface ActiveCentralEmbedding extends CentralEmbeddingModelRef {
-  readonly epoch: number;
-}
-
-function readActiveCentralEmbeddingRecord(
-  store: KnowledgeStore,
-): ActiveCentralEmbedding | undefined {
-  const value = readMeta(store._internal.db, ACTIVE_KEY);
-  if (value === undefined) return undefined;
-  if (!isModelRef(value)) throw new KnowledgeStoreError(`Corrupt schema_meta for ${ACTIVE_KEY}.`);
-  const epoch = "epoch" in value ? value.epoch : 0;
-  if (typeof epoch !== "number" || !Number.isSafeInteger(epoch) || epoch < 0) {
-    throw new KnowledgeStoreError(`Corrupt schema_meta epoch for ${ACTIVE_KEY}.`);
-  }
-  return { modelId: value.modelId, provider: value.provider, epoch };
-}
+export type {
+  CentralEmbeddingModelRef,
+  EmbeddingMigrationChoice,
+  EmbeddingMigrationPodState,
+  EmbeddingMigrationTarget,
+};
 
 export function readActiveCentralEmbedding(
   store: KnowledgeStore,
 ): CentralEmbeddingModelRef | undefined {
-  const active = readActiveCentralEmbeddingRecord(store);
+  const active = readActiveRecord(store._internal.db);
   return active === undefined ? undefined : { modelId: active.modelId, provider: active.provider };
 }
 
 // Advances on publication, even if a later cutover returns to the same model and endpoint.
 export function readActiveCentralEmbeddingEpoch(store: KnowledgeStore): number {
-  return readActiveCentralEmbeddingRecord(store)?.epoch ?? 0;
+  return readActiveRecord(store._internal.db)?.epoch ?? 0;
 }
 
-// The first time a store is asked, it records its active model. A store that already holds pods
-// adopts the model most of them were indexed with, so an upgrade never re-points existing pods to a
-// newly configured model. While a store holds no pod and no change runs, there is nothing to
-// re-index, so its active model simply follows the configured one. Otherwise only a cutover changes
-// it, so a configuration change never re-points the query model of existing pods on its own.
+// A legacy store starts on the model most of its Pods already use. An empty store follows
+// configuration until a migration starts. Both reads and publication must make the same choice.
+function selectActiveModel(
+  db: Db,
+  existing: CentralEmbeddingModelRef | undefined,
+  configured: CentralEmbeddingModelRef,
+): CentralEmbeddingModelRef {
+  const podModel = mostCommonPodModel(db);
+  const followsConfig = podModel === undefined && readMigrationTarget(db) === undefined;
+  const model = followsConfig ? configured : (existing ?? podModel ?? configured);
+  return { modelId: model.modelId, provider: model.provider };
+}
+
+/** A question must work even while another connection has the write lock. */
+export function resolveActiveCentralEmbedding(
+  store: KnowledgeStore,
+  configured: CentralEmbeddingModelRef,
+): CentralEmbeddingModelRef {
+  const db = store._internal.db;
+  return selectActiveModel(db, readActiveRecord(db), configured);
+}
+
+/** Only a management operation records the first model or advances an empty store. */
 export function adoptActiveCentralEmbedding(
   store: KnowledgeStore,
   configured: CentralEmbeddingModelRef,
 ): CentralEmbeddingModelRef {
   const db = store._internal.db;
-  const existing = readActiveCentralEmbeddingRecord(store);
-  const podModel = mostCommonPodModel(store);
-  if (podModel === undefined && readMigrationTarget(db) === undefined) {
-    const followed = { modelId: configured.modelId, provider: configured.provider };
-    if (existing === undefined || !sameModelRef(existing, followed)) {
-      writeMeta(db, ACTIVE_KEY, {
-        ...followed,
-        epoch: existing === undefined ? 0 : existing.epoch + 1,
-      });
-    }
-    return followed;
+  const existing = readActiveRecord(db);
+  const active = selectActiveModel(db, existing, configured);
+  if (existing === undefined || !sameModelRef(existing, active)) {
+    const epoch = existing === undefined ? 0 : existing.epoch + 1;
+    writeMeta(db, ACTIVE_KEY, { ...active, epoch });
   }
-  if (existing !== undefined) return { modelId: existing.modelId, provider: existing.provider };
-  const adopted = podModel ?? { modelId: configured.modelId, provider: configured.provider };
-  writeMeta(db, ACTIVE_KEY, { ...adopted, epoch: 0 });
-  return adopted;
-}
-
-function sameModelRef(left: CentralEmbeddingModelRef, right: CentralEmbeddingModelRef): boolean {
-  return left.modelId === right.modelId && left.provider === right.provider;
-}
-
-function mostCommonPodModel(store: KnowledgeStore): CentralEmbeddingModelRef | undefined {
-  const row = store._internal.db
-    .prepare(
-      [
-        "SELECT embedding_model_id AS modelId, embedding_model_provider AS provider",
-        "FROM capsules GROUP BY embedding_model_id, embedding_model_provider",
-        "ORDER BY COUNT(*) DESC, MIN(created_at) ASC LIMIT 1",
-      ].join(" "),
-    )
-    .get() as { readonly modelId: string; readonly provider: string } | undefined;
-  return row === undefined ? undefined : { modelId: row.modelId, provider: row.provider };
+  return active;
 }
 
 export function readEmbeddingMigrationTarget(
@@ -199,8 +183,7 @@ const COUNT_SHADOW_SQL = "SELECT COUNT(*) AS n FROM vectors_shadow WHERE capsule
 // shadow work never mixes with the earlier one.
 function sameTarget(left: EmbeddingModelIdentity, right: EmbeddingModelIdentity): boolean {
   return (
-    left.modelId === right.modelId &&
-    left.provider === right.provider &&
+    sameModelRef(left, right) &&
     left.vectorDimensions === right.vectorDimensions &&
     left.vectorMetric === right.vectorMetric &&
     left.modelRevision === right.modelRevision &&
@@ -215,30 +198,17 @@ function dropShadowRows(db: Db, capsuleId: KnowledgeCapsuleId): void {
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c: String(capsuleId) });
 }
 
-// Takes the write lock at once: a check read before a later write cannot be overtaken by another
-// connection, which would end the transaction with a raw database error.
-function inTransaction<T>(db: Db, work: () => T): T {
-  db.exec("BEGIN IMMEDIATE");
-  try {
-    const result = work();
-    db.exec("COMMIT");
-    return result;
-  } catch (error) {
-    db.exec("ROLLBACK");
-    throw error;
-  }
-}
-
 // Starts a migration to `target`, or records further choices for the one already running. A
 // different target discards the earlier shadow work first, so shadow rows never mix two models.
 //
 // `runId` names this start: a person who stops a change names the run they saw, so a stale window
-// never stops a newer one.
+// never stops a newer one. `startCorrelationId` is the correlation of the request that made it.
 export function startEmbeddingMigration(
   store: KnowledgeStore,
   target: EmbeddingModelIdentity,
   choices: readonly EmbeddingMigrationPodChoice[],
   runId: string = randomUUID(),
+  startCorrelationId?: string,
 ): void {
   const db = store._internal.db;
   const now = store._internal.now();
@@ -248,7 +218,7 @@ export function startEmbeddingMigration(
       db.exec("DELETE FROM vectors_shadow");
       db.exec("DELETE FROM embedding_migration_pods");
     }
-    writeMeta(db, TARGET_KEY, { identity: target, startedAt: now, runId });
+    writeMeta(db, TARGET_KEY, { identity: target, startedAt: now, runId, startCorrelationId });
     for (const { capsuleId, choice } of choices) {
       // A retry to the same target keeps what is finished; a pod that is left has no use for it.
       if (choice === "leave") dropShadowRows(db, capsuleId);
@@ -264,15 +234,7 @@ export function cancelEmbeddingMigration(store: KnowledgeStore): {
   readonly droppedShadowRowCount: number;
 } {
   const db = store._internal.db;
-  return inTransaction(db, () => {
-    const row = db.prepare("SELECT COUNT(*) AS n FROM vectors_shadow").get() as {
-      readonly n: number;
-    };
-    db.exec("DELETE FROM vectors_shadow");
-    db.exec("DELETE FROM embedding_migration_pods");
-    db.prepare("DELETE FROM schema_meta WHERE key = :k").run({ k: TARGET_KEY });
-    return { droppedShadowRowCount: row.n };
-  });
+  return inTransaction(db, () => ({ droppedShadowRowCount: discardMigrationRecord(db) }));
 }
 
 interface StoredChunkRow {
@@ -390,23 +352,36 @@ function findPod(
   return listEmbeddingMigrationPods(store).find((entry) => entry.capsuleId === capsuleId);
 }
 
+type PodProgress = Omit<EmbeddingMigrationPod, "state" | "errorCode">;
+
+function currentPodProgress(store: KnowledgeStore, pod: EmbeddingMigrationPod): PodProgress {
+  const { db } = store._internal;
+  return {
+    capsuleId: pod.capsuleId,
+    choice: pod.choice,
+    chunkCount: countRows(db, COUNT_CHUNKS_SQL, pod.capsuleId),
+    embeddedCount: countRows(db, COUNT_SHADOW_SQL, pod.capsuleId),
+  };
+}
+
+function recordPodProgress(
+  store: KnowledgeStore,
+  progress: PodProgress,
+  state: EmbeddingMigrationPodState,
+  errorCode?: EmbeddingMigrationPodErrorCode,
+): EmbeddingMigrationPod {
+  const settled = { ...progress, state, ...(errorCode === undefined ? {} : { errorCode }) };
+  upsertPod(store._internal.db, settled, store._internal.now());
+  return settled;
+}
+
 function settlePod(
   store: KnowledgeStore,
   pod: EmbeddingMigrationPod,
   state: EmbeddingMigrationPodState,
   errorCode?: EmbeddingMigrationPodErrorCode,
 ): EmbeddingMigrationPod {
-  const db = store._internal.db;
-  const settled = {
-    capsuleId: pod.capsuleId,
-    choice: pod.choice,
-    state,
-    chunkCount: countRows(db, COUNT_CHUNKS_SQL, pod.capsuleId),
-    embeddedCount: countRows(db, COUNT_SHADOW_SQL, pod.capsuleId),
-    ...(errorCode === undefined ? {} : { errorCode }),
-  };
-  upsertPod(db, settled, store._internal.now());
-  return settled;
+  return recordPodProgress(store, currentPodProgress(store, pod), state, errorCode);
 }
 
 type EmbedRound =
@@ -571,8 +546,11 @@ export async function reembedPodIntoShadow(
     failOwnPod(store, pod, options.runId);
     throw error;
   }
-  if (!stillOwns(store, capsuleId, options.runId)) return undefined;
-  return settleRound(store, pod, round, options.signal);
+  return inTransaction(store._internal.db, () =>
+    stillOwns(store, capsuleId, options.runId)
+      ? settleRound(store, pod, round, options.signal)
+      : undefined,
+  );
 }
 
 // A pod is never left "reindexing" by a run that died: it is failed, and a new start embeds what is
@@ -585,6 +563,8 @@ function failOwnPod(
   if (targetOfRun(store, runId) !== undefined) settlePod(store, pod, "failed", "unexpected");
 }
 
+const POD_CONTENT_CHANGED = "changed-during-migration";
+
 function settleRound(
   store: KnowledgeStore,
   pod: EmbeddingMigrationPod,
@@ -593,10 +573,13 @@ function settleRound(
 ): EmbeddingMigrationPod {
   if (signal?.aborted === true) return settlePod(store, pod, "pending", "cancelled");
   if (!round.ok) return settlePod(store, pod, "failed", round.code);
-  const settled = settlePod(store, pod, "ready");
-  return settled.embeddedCount === settled.chunkCount
-    ? settled
-    : settlePod(store, pod, "failed", "incomplete");
+  const progress = currentPodProgress(store, pod);
+  // Success covers the snapshot of chunk ids. A new chunk or a rewritten chunk whose vector was
+  // refused by the persistence guard still needs work. Provider and persistence failures have
+  // already taken their own paths.
+  return progress.embeddedCount === progress.chunkCount
+    ? recordPodProgress(store, progress, "ready")
+    : recordPodProgress(store, progress, "pending", POD_CONTENT_CHANGED);
 }
 
 export type EmbeddingMigrationCutover =
@@ -637,9 +620,8 @@ function resumeInterruptedPods(store: KnowledgeStore): void {
   }
 }
 
-// A pod that changed after its shadow re-embed (new or removed chunks) is no longer ready. It is
-// reopened as pending so the run embeds it again; on the run's last round it is failed instead, with
-// a reason the person can read. Returns the pods it reopened or failed.
+// A pod can change during its shadow embedding or after it was ready. It is queued again, or
+// settled as failed on the last round. Returns just the pods affected by such changes.
 export function reopenChangedPods(
   store: KnowledgeStore,
   options: { readonly finalRound: boolean },
@@ -647,11 +629,14 @@ export function reopenChangedPods(
   const db = store._internal.db;
   resumeInterruptedPods(store);
   const changed = listEmbeddingMigrationPods(store).filter(
-    (pod) => pod.choice === "reindex" && pod.state === "ready" && !podIsReady(db, pod),
+    (pod) =>
+      pod.choice === "reindex" &&
+      ((pod.state === "ready" && !podIsReady(db, pod)) ||
+        (pod.state === "pending" && pod.errorCode === POD_CONTENT_CHANGED)),
   );
   return changed.map((pod) =>
     options.finalRound
-      ? settlePod(store, pod, "failed", "changed-during-migration")
+      ? settlePod(store, pod, "failed", POD_CONTENT_CHANGED)
       : settlePod(store, pod, "pending"),
   );
 }
@@ -704,6 +689,107 @@ function movePodOntoTarget(
   db.prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c").run({ c });
 }
 
+// Both cutovers compare the whole embedding space, so a retry embeds a foreign passage again. The
+// revision is no part of it: a gateway may answer one run from replicas that name different ones, and
+// such rows are compatible (`assertCompatibleEmbeddingIdentity`).
+function rejectMismatchedShadow(
+  db: Db,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): boolean {
+  const { modelRevision: _revision, ...space } = identity;
+  return dropForeignShadow(db, capsuleId, space) > 0;
+}
+
+// What an earlier, paused move of this pod left behind is kept only where it belongs to the space the
+// pod moves onto now. Everything else would be published as a vector of a model that never made it.
+// A target that names a revision is a target of its own, so earlier rows of another one go as well.
+function dropForeignShadow(
+  db: Db,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): number {
+  const result = db
+    .prepare(
+      `DELETE FROM vectors_shadow WHERE capsule_id = :c AND (
+      embedding_model_provider <> :provider OR embedding_model_id <> :model
+      OR vector_dimensions <> :dimensions OR embedding_space_fingerprint IS NOT :space
+      OR vector_metric IS NOT :metric OR embedding_normalization IS NOT :normalization
+      OR embedding_instruction_version IS NOT :instruction
+      OR embedding_dimensions_param IS NOT :param
+      OR (:revision IS NOT NULL AND embedding_model_revision IS NOT :revision)
+    )`,
+    )
+    .run({
+      c: String(capsuleId),
+      provider: identity.provider,
+      model: identity.modelId,
+      dimensions: identity.vectorDimensions,
+      space: identity.embeddingSpaceFingerprint ?? null,
+      metric: identity.vectorMetric,
+      normalization: identity.normalization ?? EMBEDDING_NORMALIZATION,
+      instruction: identity.instructionVersion ?? null,
+      param: identity.dimensionsParam ?? null,
+      revision: identity.modelRevision ?? null,
+    });
+  return Number(result.changes);
+}
+
+// Drops what belongs elsewhere and counts both sides for the run's evidence line.
+function takeOverShadow(
+  db: Db,
+  capsuleId: KnowledgeCapsuleId,
+  identity: EmbeddingModelIdentity,
+): CarriedShadow {
+  const discardedVectorCount = dropForeignShadow(db, capsuleId, identity);
+  const reusedVectorCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
+  return {
+    ...(reusedVectorCount === 0 ? {} : { reusedVectorCount }),
+    ...(discardedVectorCount === 0 ? {} : { discardedVectorCount }),
+  };
+}
+
+// Equal row counts can hide one missing chunk behind two vectors for a neighbour.
+// Remove all ambiguous copies so a retry embeds just the affected chunks. The
+// shadow's foreign keys check the source, document and chunk independently.
+function rejectInvalidChunkLinks(db: Db, capsuleId: KnowledgeCapsuleId): boolean {
+  const result = db
+    .prepare(
+      `DELETE FROM vectors_shadow AS shadow WHERE capsule_id = :c AND (
+        NOT EXISTS (
+          SELECT 1 FROM chunks AS chunk WHERE chunk.capsule_id = :c
+            AND chunk.id = shadow.chunk_id AND chunk.document_id = shadow.document_id
+            AND chunk.source_id = shadow.source_id
+        ) OR chunk_id IN (
+          SELECT chunk_id FROM vectors_shadow WHERE capsule_id = :c
+          GROUP BY chunk_id HAVING COUNT(*) > 1
+        )
+      )`,
+    )
+    .run({ c: String(capsuleId) });
+  return result.changes !== 0;
+}
+
+function readyToPublish(
+  store: KnowledgeStore,
+  pods: readonly EmbeddingMigrationPod[],
+  identity: EmbeddingModelIdentity,
+): boolean {
+  if (!pods.every((pod) => podIsReady(store._internal.db, pod))) return false;
+  let ready = true;
+  for (const pod of pods) {
+    if (pod.choice !== "reindex") continue;
+    if (rejectInvalidChunkLinks(store._internal.db, pod.capsuleId)) {
+      settlePod(store, pod, "pending", POD_CONTENT_CHANGED);
+      ready = false;
+    } else if (rejectMismatchedShadow(store._internal.db, pod.capsuleId, identity)) {
+      settlePod(store, pod, "failed", "shadow-identity-mismatch");
+      ready = false;
+    }
+  }
+  return ready;
+}
+
 function precheckCutover(
   store: KnowledgeStore,
 ):
@@ -718,7 +804,7 @@ function precheckCutover(
   if (pods.some((pod) => pod.choice === "reindex" && isPodBeingIndexed(pod.capsuleId))) {
     return { ok: false, reason: "pods-being-indexed" };
   }
-  const ready = pods.every((pod) => podIsReady(db, pod));
+  const ready = readyToPublish(store, pods, target.identity);
   return ready ? { ok: true, target } : { ok: false, reason: "pods-not-ready" };
 }
 
@@ -751,9 +837,17 @@ export function cutOverEmbeddingMigration(store: KnowledgeStore): EmbeddingMigra
   });
 }
 
-export type PodIndexReplacement =
-  | { readonly ok: true; readonly movedVectorCount: number }
-  | { readonly ok: false; readonly code: string };
+// What a paused earlier move left behind: taken over as it is, or dropped as another space's.
+interface CarriedShadow {
+  readonly reusedVectorCount?: number;
+  readonly discardedVectorCount?: number;
+}
+
+export type PodIndexReplacement = CarriedShadow &
+  (
+    | { readonly ok: true; readonly movedVectorCount: number }
+    | { readonly ok: false; readonly code: string }
+  );
 
 /** The search model of all pods is being changed: the pod moves with that change, not on its own. */
 export const SEARCH_MODEL_CHANGE_RUNNING_CODE = "SEARCH_MODEL_CHANGE_RUNNING";
@@ -793,14 +887,14 @@ const COUNT_CHUNKS_WITHOUT_SHADOW_SQL = [
 
 // Complete: every chunk has its vector, except those of the documents the model refused, which are
 // left out as a whole. A model that refused most of the pod offers no replacement for its index.
-function shadowIsComplete(
+function completeShadowCount(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   refusedDocuments: ReadonlySet<DocumentId>,
-): boolean {
+): number {
   const db = store._internal.db;
   const documents = countRows(db, COUNT_CHUNKED_DOCUMENTS_SQL, capsuleId);
-  if (refusedDocuments.size * 2 > documents) return false;
+  if (refusedDocuments.size * 2 > documents) return 0;
   const refused = JSON.stringify([...refusedDocuments].map(String));
   db.prepare(
     "DELETE FROM vectors_shadow WHERE capsule_id = :c AND document_id IN (SELECT value FROM json_each(:refused))",
@@ -808,7 +902,7 @@ function shadowIsComplete(
   const missing = db
     .prepare(COUNT_CHUNKS_WITHOUT_SHADOW_SQL)
     .get({ c: String(capsuleId), refused }) as { readonly n: number };
-  return missing.n === 0 && countRows(db, COUNT_SHADOW_SQL, capsuleId) > 0;
+  return missing.n === 0 ? countRows(db, COUNT_SHADOW_SQL, capsuleId) : 0;
 }
 
 const MARK_DOCUMENTS_FAILED_SQL = [
@@ -820,13 +914,24 @@ function publishReplacement(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   replacement: PodModelReplacement,
-  refusedDocuments: ReadonlySet<DocumentId>,
+  refused: RefusedTexts,
 ): PodIndexReplacement {
   const db = store._internal.db;
   return inTransaction(db, (): PodIndexReplacement => {
     const code = replacementBlocked(store, replacement.modelEpoch);
     if (code !== undefined) return { ok: false, code };
-    const movedVectorCount = countRows(db, COUNT_SHADOW_SQL, capsuleId);
+    if (
+      rejectInvalidChunkLinks(db, capsuleId) ||
+      rejectMismatchedShadow(db, capsuleId, replacement.identity)
+    ) {
+      return { ok: false, code: POD_INDEX_INCOMPLETE_CODE };
+    }
+    // Coverage and publication must observe the same passages under the same write lock.
+    const refusedDocuments = refused.documents;
+    const movedVectorCount = completeShadowCount(store, capsuleId, refusedDocuments);
+    if (movedVectorCount === 0) {
+      return { ok: false, code: refused.code ?? POD_INDEX_INCOMPLETE_CODE };
+    }
     movePodOntoTarget(db, capsuleId, replacement.identity, store._internal.now());
     // Without vectors now, so they are on record as failed even if this run does not read them.
     db.prepare(MARK_DOCUMENTS_FAILED_SQL).run({
@@ -840,12 +945,30 @@ function publishReplacement(
 // Moves ONE pod onto another search model outside a migration (a full re-index of a pod an earlier
 // change left behind). The replacement is built in the shadow table first and published with the new
 // identity in one transaction, so an interrupted run leaves the pod exactly as it was: old identity,
-// old index. The caller holds the pod for indexing meanwhile.
+// old index. A paused run keeps its finished shadow rows, so continuing sends only the passages that
+// are still missing. The caller holds the pod for indexing meanwhile.
 export async function replacePodIndexModel(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   replacement: PodModelReplacement,
-  options: Omit<ReembedPodIntoShadowOptions, "ownsShadow">,
+  options: ReplacePodIndexOptions,
+): Promise<PodIndexReplacement> {
+  const blocked = replacementBlocked(store, replacement.modelEpoch);
+  if (blocked !== undefined) return { ok: false, code: blocked };
+  const carried = takeOverShadow(store._internal.db, capsuleId, replacement.identity);
+  // Every ending states what was carried over: the discarded rows are gone for the next run.
+  return { ...(await replaceFromShadow(store, capsuleId, replacement, options)), ...carried };
+}
+
+type ReplacePodIndexOptions = Omit<ReembedPodIntoShadowOptions, "ownsShadow"> & {
+  readonly requireAllDocuments?: boolean;
+};
+
+async function replaceFromShadow(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  replacement: PodModelReplacement,
+  options: ReplacePodIndexOptions,
 ): Promise<PodIndexReplacement> {
   const ownsShadow = (): boolean => readEmbeddingMigrationTarget(store) === undefined;
   const dropShadow = (): void => {
@@ -854,9 +977,6 @@ export async function replacePodIndexModel(
       .prepare("DELETE FROM vectors_shadow WHERE capsule_id = :c")
       .run({ c: String(capsuleId) });
   };
-  const blocked = replacementBlocked(store, replacement.modelEpoch);
-  if (blocked !== undefined) return { ok: false, code: blocked };
-  dropShadow();
   try {
     const refused: RefusedTexts = { documents: new Set(), inARow: 0 };
     const round = await embedAllStoredChunks(
@@ -868,14 +988,49 @@ export async function replacePodIndexModel(
     );
     const overtaken = replacementBlocked(store, replacement.modelEpoch);
     if (overtaken !== undefined) return { ok: false, code: overtaken };
-    const complete = round.ok && shadowIsComplete(store, capsuleId, refused.documents);
-    if (!complete || options.signal?.aborted === true) {
+    if (options.requireAllDocuments === true && refused.documents.size > 0) {
+      return { ok: false, code: POD_INDEX_INCOMPLETE_CODE };
+    }
+    if (!round.ok || options.signal?.aborted === true) {
       return { ok: false, code: replacementFailureCode(round, refused, options.signal) };
     }
-    return publishReplacement(store, capsuleId, replacement, refused.documents);
+    return publishReplacement(store, capsuleId, replacement, refused);
   } finally {
-    dropShadow();
+    if (options.signal?.aborted !== true) dropShadow();
   }
+}
+
+const SELECT_CHUNK_VECTOR_SQL = "SELECT * FROM vectors WHERE capsule_id = :c AND chunk_id = :id";
+
+/**
+ * The stored vector of a passage, as its raw row. A model move just embedded the stored text.
+ * A staged refresh on the verified current model can also keep that vector. A row is reusable
+ * only while its passage text and pinned embedding space both match the new passage.
+ */
+export function storedVectorOf(
+  store: KnowledgeStore,
+  chunk: ChunkToEmbed,
+  identity: EmbeddingModelIdentity,
+): RawTableRow | undefined {
+  if (!holdsText(store, chunk)) return undefined;
+  const row = store._internal.db
+    .prepare(SELECT_CHUNK_VECTOR_SQL)
+    .get({ c: String(chunk.capsuleId), id: String(chunk.id) });
+  const space = identity.embeddingSpaceFingerprint ?? null;
+  return row?.embedding_space_fingerprint === space ? row : undefined;
+}
+
+// Where a reading left off counts on the stored text. A checkpoint can stay compatible with the
+// identity a pod moves to, so whenever a pod moves without taking its vectors along, no page and no
+// passage may count as read: the text behind them may be unreadable, and the run would resume after
+// the last page (FU-1229-02.6). The retries already spent stay.
+export function forgetReadPages(store: KnowledgeStore, capsuleId: KnowledgeCapsuleId): void {
+  store._internal.db
+    .prepare(
+      "UPDATE extraction_checkpoints SET page_cursor = 0, chunk_cursor = 0, " +
+        "embedded_chunk_cursor = 0 WHERE capsule_id = :c",
+    )
+    .run({ c: String(capsuleId) });
 }
 
 // The one case without a replacement to publish: the pod's stored text cannot be read, so only a new
@@ -891,8 +1046,9 @@ export function dropPodIndexForModel(
   inTransaction(db, () => {
     db.prepare("DELETE FROM vectors WHERE capsule_id = :c").run({ c: String(capsuleId) });
     db.prepare(
-      "UPDATE documents SET status = 'pending' WHERE capsule_id = :c AND status = 'extracted'",
+      "UPDATE documents SET status = 'pending' WHERE capsule_id = :c AND status IN ('extracted', 'extracted-image')",
     ).run({ c: String(capsuleId) });
+    forgetReadPages(store, capsuleId);
     writeCapsuleEmbeddingIdentity(db, capsuleId, identity, store._internal.now());
   });
 }

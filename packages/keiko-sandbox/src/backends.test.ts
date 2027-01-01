@@ -920,6 +920,27 @@ describe("executionRootSeatbeltEnvironment", () => {
 });
 
 describe("executionRootSystemReadRoots", () => {
+  it.skipIf(process.platform === "win32").each([
+    ["/opt/homebrew", "/usr/local"],
+    ["/usr/local", "/opt/homebrew"],
+  ])(
+    "admits the Node keg library and only the active prefix's dylibs under %s",
+    (prefix, inactive) => {
+      const keg = `${prefix}/Cellar/node/26.13.1`;
+      const roots = executionRootSystemReadRoots(`${keg}/bin/node`);
+      expect(roots).toContain(`${keg}/lib`);
+      const profile = executionRootSeatbeltProfile(
+        { ...plan, filesystem: "execution-root" },
+        roots,
+      );
+      expect(profile).toContain(`(subpath "${keg}/lib")`);
+      const library = (base: string): string =>
+        `(allow file-read-data (regex "^${base}/(Cellar/[^/]+/[^/]+|opt/[^/]+)/lib/[^/]+[.]dylib$"))`;
+      expect(profile).toContain(library(prefix));
+      expect(profile).not.toContain(library(inactive));
+    },
+  );
+
   it.each(["/opt/homebrew", "/usr/local"])(
     "scopes the relocated npm package to the active Homebrew prefix %s",
     (prefix) => {
@@ -939,6 +960,24 @@ describe("executionRootSystemReadRoots", () => {
       }
     },
   );
+
+  it.skipIf(process.platform === "win32")("derives a custom Cellar from the Node keg alone", () => {
+    const prefix = "/Volumes/Build.Tools/brew";
+    const roots = executionRootSystemReadRoots(`${prefix}/Cellar/node@26/26.13.1/bin/node`);
+    expect(roots).toContain(`${prefix}/lib/node_modules/npm`);
+    const profile = executionRootSeatbeltProfile({ ...plan, filesystem: "execution-root" }, roots);
+    expect(profile).toContain("^/Volumes/Build[.]Tools/brew/");
+    expect(profile).toContain("/lib/ossl-modules/legacy[.]dylib$");
+    expect(profile).toContain("/share/icu/[0-9.]+/icudt[0-9]+l[.]dat$");
+    expect(profile).not.toContain(`(subpath "${prefix}/lib")`);
+    expect(profile).not.toContain(`(subpath "${prefix}/share")`);
+    for (const invalid of ["/tmp/../brew", "/Home/.*", "/Home/a|b", "/tmp//brew"]) {
+      const bad = executionRootSystemReadRoots(`${invalid}/Cellar/node/26/bin/node`);
+      expect(bad).not.toContain(`${invalid}/lib/node_modules/npm`);
+      expect(executionRootSeatbeltProfile(plan, bad)).not.toContain("ossl-modules");
+    }
+  });
+
   it("names the OS folders and a Homebrew runtime's own lib folder", () => {
     expect(executionRootSystemReadRoots("/opt/homebrew/Cellar/node/26.13.1/bin/node")).toEqual([
       "/bin",

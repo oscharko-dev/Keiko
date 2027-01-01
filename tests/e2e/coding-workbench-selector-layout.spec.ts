@@ -1,8 +1,14 @@
 import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
+import { framePainted, savedDraftRead } from "./support/saved-draft.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
 import { writeFile } from "node:fs/promises";
+import type { CodingSafeActivityTool } from "@oscharko-dev/keiko-contracts";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
-import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
+import {
+  activeWorkspace,
+  FIXTURE_RUN_ID,
+} from "./support/coding-workbench-live-runtime-fixtures.js";
+import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expectComposerControlsToFit } from "./support/chat-composer.js";
 import {
   RUN_CHANNEL_READS,
@@ -16,9 +22,10 @@ const MODES = [
     width: 1280,
     height: 720,
     // A size at which the dock is taller than its space once the session is lost.
-    overflowing: { width: 390, height: 700 },
+    overflowing: { width: 390, height: 540 },
     connect: "Connect browser",
     choose: "Choose coding repository",
+    authority: "Run authority",
     draft: "Task instructions",
     attention: "This browser is not connected.",
     skillsUnavailable: "The approved skills could not be read.",
@@ -30,9 +37,10 @@ const MODES = [
     locale: "de",
     width: 390,
     height: 860,
-    overflowing: { width: 390, height: 860 },
+    overflowing: { width: 390, height: 600 },
     connect: "Browser verbinden",
     choose: "Coding-Repository auswählen",
+    authority: "Rechte für diesen Lauf",
     draft: "Aufgabenanweisungen",
     attention: "Dieser Browser ist nicht verbunden.",
     skillsUnavailable: "Die freigegebenen Skills konnten nicht gelesen werden.",
@@ -59,35 +67,6 @@ async function installRepositoryCatalog(page: Page): Promise<void> {
         ],
       },
     }),
-  );
-}
-
-// The composer's draft lives on the server and outlives a test. One that arrives between Playwright's
-// selection and its insertion is kept in front of the new text, so a test types only after the read.
-function savedDraftRead(page: Page): () => Promise<void> {
-  const read = page.waitForResponse(
-    (response) =>
-      response.request().method() === "GET" &&
-      new URL(response.url()).pathname.startsWith("/api/coding-workbench/drafts/"),
-  );
-  return async (): Promise<void> => {
-    await (await read).finished();
-    await framePainted(page);
-  };
-}
-
-// The dock follows its end before the browser paints. A box read between two frames, such as right
-// after a draft was filled in, would measure a layout nobody sees.
-async function framePainted(page: Page): Promise<void> {
-  await page.evaluate(
-    () =>
-      new Promise<void>((resolve) => {
-        requestAnimationFrame(() =>
-          requestAnimationFrame(() => {
-            resolve();
-          }),
-        );
-      }),
   );
 }
 
@@ -157,6 +136,80 @@ test("active Workbench composer actions fit beside its context controls @smoke",
   fixture.assertValidRequests();
 });
 
+test("a restored linked repository shows its registration and the verified checkout branch", async ({
+  page,
+}) => {
+  const instance = activeWorkspace().instance;
+  const alias = "/e2e/linked-repository";
+  const fixture = await installLiveCodingWorkbenchRuntime(page);
+  await page.route("**/api/projects", (route) =>
+    route.fulfill({
+      json: {
+        projects: [
+          {
+            path: alias,
+            workspaceRoot: instance.repositoryRoot,
+            name: "Linked fixture",
+            favorite: false,
+            createdAt: 1,
+            lastOpenedAt: 1,
+            available: true,
+            workspaceAvailable: true,
+          },
+        ],
+      },
+    }),
+  );
+  await page.addInitScript(
+    ({ argument: { path, branch }, storageKeys }) => {
+      localStorage.setItem(
+        storageKeys.workspace,
+        JSON.stringify([
+          {
+            id: "coding-linked-repository",
+            type: "coding",
+            x: 64,
+            y: 40,
+            w: 940,
+            h: 680,
+            z: 10,
+            max: false,
+            cfg: {
+              repositoryPath: path,
+              targetBranch: branch,
+              targetBranchRoot: path,
+              executionLocation: "worktree",
+              executionLocationRoot: path,
+            },
+          },
+        ]),
+      );
+    },
+    await workspaceStorageArgs(page, { path: alias, branch: instance.baseBranch }),
+  );
+  const branches = page.waitForResponse((response) => {
+    const url = new URL(response.url());
+    return (
+      url.pathname === "/api/git/branches" &&
+      url.searchParams.get("root") === instance.repositoryRoot &&
+      response.ok()
+    );
+  });
+  await page.goto("/");
+  const restored = page.locator('[data-window-id="coding-linked-repository"]');
+  await expect(
+    restored.getByRole("heading", { name: "Coding Workbench", exact: true }),
+  ).toBeVisible();
+  await branches;
+  await expect(restored.getByRole("combobox", { name: "Choose coding repository" })).toContainText(
+    "Linked fixture",
+  );
+  await expect(restored.getByRole("combobox", { name: "Choose coding branch" })).toContainText(
+    instance.taskBranch,
+  );
+  fixture.assertValidRequests();
+});
+
 test("the task menu stays inside a window whose header wraps @smoke", async ({ page }) => {
   await page.setViewportSize({ width: 340, height: 860 });
   const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
@@ -171,7 +224,11 @@ test("the task menu stays inside a window whose header wraps @smoke", async ({ p
 });
 
 // The run holds the person's request, which then stands in its own line above the transcript.
-async function sendRequestToRun(page: Page, text: string): Promise<void> {
+async function sendRequestToRun(
+  page: Page,
+  text: string,
+  tools: readonly CodingSafeActivityTool[] = [],
+): Promise<void> {
   const occurredAt = new Date().toISOString();
   const message = {
     messageId: "message-1",
@@ -185,13 +242,76 @@ async function sendRequestToRun(page: Page, text: string): Promise<void> {
     availability: "available",
     runId: FIXTURE_RUN_ID,
     updatedAt: occurredAt,
-    turns: [{ turnId: "turn-1", messages: [message], tools: [], truncated: false }],
+    turns: [{ turnId: "turn-1", messages: [message], tools, truncated: false }],
     truncated: false,
     droppedEventCount: 0,
   };
   await page.route("**/api/coding-workbench/app-session/channel", (route) =>
     route.fulfill({ json: { schemaVersion: "1", content: { kind: "safe-activity", feed } } }),
   );
+}
+
+async function toolLabelsFit(row: Locator): Promise<boolean> {
+  return row.evaluate((summary) => {
+    const title = summary.querySelector("p");
+    const outcome = summary.querySelector("span[data-state]");
+    if (title === null || outcome === null) return false;
+    const bounds = summary.getBoundingClientRect();
+    if (bounds.left < -1 || bounds.right > window.innerWidth + 1) return false;
+    const textRects = (label: Element): DOMRect[] => {
+      const range = document.createRange();
+      range.selectNodeContents(label);
+      return [...range.getClientRects()];
+    };
+    const titles = textRects(title);
+    const outcomes = textRects(outcome);
+    if (titles.length === 0 || outcomes.length === 0) return false;
+    const outcomeLeft = Math.min(...outcomes.map((rect) => rect.left));
+    const titleRight = title.getBoundingClientRect().right;
+    return (
+      titles.every(
+        (rect) =>
+          rect.left >= bounds.left - 1 && rect.right <= Math.min(outcomeLeft, titleRight + 1),
+      ) && outcomes.every((rect) => rect.right <= bounds.right + 1)
+    );
+  });
+}
+
+for (const { locale } of MODES) {
+  test(`check outcome and action both fit in a narrow Workbench ${locale} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 390, height: 650 });
+    await page.addInitScript((language) => {
+      localStorage.setItem("keiko.locale", language);
+    }, locale);
+    const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+    await sendRequestToRun(page, "Run the checks.", [
+      {
+        callId: "check-unavailable",
+        tool: "keiko_verification",
+        state: "failed",
+        occurredAt: new Date().toISOString(),
+        presentation: { verificationOutcome: "runner-unavailable" },
+      },
+    ]);
+    await fixture.open();
+    const card = fixture.workbench.locator('details[data-tool-state="runner-unavailable"]');
+    const summary = card.locator("summary");
+    await expect(summary).toContainText(
+      locale === "de" ? "Prüfprogramm nicht verfügbar" : "Check runner unavailable",
+    );
+    await expect(summary).toContainText(locale === "de" ? "Prüfung ausführen" : "Run check");
+    await expect.poll(() => toolLabelsFit(summary)).toBe(true);
+    await page.setViewportSize({ width: 360, height: 650 });
+    await expect(summary).toBeVisible();
+    await expect.poll(() => toolLabelsFit(summary)).toBe(true);
+    const initiallyOpen = (await card.getAttribute("open")) !== null;
+    await summary.press("Enter");
+    if (initiallyOpen) await expect(card).not.toHaveAttribute("open", "");
+    else await expect(card).toHaveAttribute("open", "");
+    fixture.assertValidRequests();
+  });
 }
 
 // A failed read stands below the header. In a short window it gives way: it used to take the header's
@@ -265,9 +385,6 @@ for (const { locale } of MODES) {
       localStorage.setItem("keiko.locale", language);
     }, locale);
     const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
-    await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/questions`, (route) =>
-      route.fulfill({ json: { session: "active", questions: [] } }),
-    );
     await page.route(`**/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/mcp`, (route) =>
       route.fulfill({ json: { session: "active" } }),
     );
@@ -300,6 +417,8 @@ for (const { locale } of MODES) {
     );
     expect(hit).toBe(true);
 
+    // Narrow, the gauge stands behind the plus as a line of text; its button is there in a wider row.
+    await page.setViewportSize({ width: 900, height: 490 });
     const speed = fixture.workbench.getByRole("button", {
       name: german ? /^Modellgeschwindigkeit/u : /^Model speed/u,
     });
@@ -403,7 +522,7 @@ for (const mode of MODES) {
     await expect(
       fixture.workbench.getByRole("note").filter({ hasText: mode.skillsUnavailable }),
     ).toBeVisible();
-    await expect(log.getByRole("note").filter({ hasText: mode.mcpUnavailable })).toBeVisible();
+    await expect(log.getByText(mode.mcpUnavailable)).toBeVisible();
     await expect(
       log.getByText(mode.locale === "en" ? "Changes" : "Änderungen", { exact: true }),
     ).toBeAttached();
@@ -421,7 +540,7 @@ for (const mode of MODES) {
     // Native focus can scroll nested panes; observe their visibility before navigation.
     await expect(log).toBeInViewport({ ratio: 1 });
     // Shorter than the shortest transcript, so its keyboard scrolling never depends on the notices.
-    await page.setViewportSize({ width: 390, height: 700 });
+    await page.setViewportSize({ width: 390, height: 640 });
     await expect
       .poll(() => log.evaluate((node) => node.scrollHeight - node.clientHeight > 80))
       .toBe(true);
@@ -465,7 +584,7 @@ for (const mode of MODES) {
     await expect(
       region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
     ).toBeVisible();
-    const trigger = region.getByRole("combobox", { name: mode.choose });
+    const trigger = region.getByRole("combobox", { name: mode.authority });
     const draft = region.getByRole("textbox", { name: mode.draft });
     await draftRead();
     session.lose();
@@ -511,7 +630,7 @@ for (const mode of MODES) {
       const draftRead = savedDraftRead(page);
       await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
       const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
-      const trigger = region.getByRole("combobox", { name: mode.choose });
+      const trigger = region.getByRole("combobox", { name: mode.authority });
       await expect(
         region.getByRole("alert").filter({ hasText: mode.gitStatusUnavailable }),
       ).toBeVisible();
@@ -543,10 +662,12 @@ for (const mode of MODES) {
   });
   // The draft lives on the server and outlives a test, so each case states its own. Twelve lines fill
   // the narrow dock, where a longer status line has no room left to grow upward.
-  for (const { timing, draftLines } of [
-    { timing: "during-press", draftLines: 0 },
-    { timing: "during-press", draftLines: 12 },
-    { timing: "settled-control", draftLines: 0 },
+  // Project, location and branch stand above the input: a long draft takes them out of view, so there
+  // the press goes to the chip in the row below it.
+  for (const { timing, draftLines, chip, option } of [
+    { timing: "during-press", draftLines: 0, chip: "choose", option: "fixture-repo" },
+    { timing: "during-press", draftLines: 12, chip: "authority", option: /access|zugriff/u },
+    { timing: "settled-control", draftLines: 0, chip: "choose", option: "fixture-repo" },
   ] as const) {
     test(`repository gesture survives real readiness reflow ${mode.locale} ${timing} with ${String(draftLines)} draft lines @smoke`, async ({
       page,
@@ -563,7 +684,7 @@ for (const mode of MODES) {
         const draftRead = savedDraftRead(page);
         await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
         const region = page.getByRole("region", { name: "Coding Workbench", exact: true });
-        const trigger = region.getByRole("combobox", { name: mode.choose });
+        const trigger = region.getByRole("combobox", { name: mode[chip] });
         await expect(trigger).toBeVisible();
         await expect(trigger).toBeEnabled();
         // #4349: the catalog's fixture folder has no checkout and no Git status, so both reads
@@ -624,9 +745,9 @@ for (const mode of MODES) {
         expect(after).toEqual({ ...before, y: expect.any(Number) });
         expect(Math.abs((after?.y ?? Number.NaN) - before.y)).toBeLessThanOrEqual(0.5);
         await expect(trigger).toHaveAttribute("aria-expanded", "true");
-        const menu = page.getByRole("listbox", { name: mode.choose });
+        const menu = page.getByRole("listbox", { name: mode[chip] });
         await expect(menu).toBeVisible();
-        await expect(menu.getByRole("option", { name: "fixture-repo" })).toBeVisible();
+        await expect(menu.getByRole("option", { name: option })).toBeVisible();
         // Opening the list changes the dock once more. The selector stays where it was pressed.
         await framePainted(page);
         await expectUnmoved(trigger, before.y);

@@ -29,6 +29,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../tests/support/activity-log-proof.js";
 import { runDoctorCli } from "./doctor.js";
+import * as undoMaintenance from "./undo-maintenance.js";
 import { runRepairCli, type RepairCliDeps } from "./repair.js";
 import { ATLASSIAN_CREDENTIAL_ARTIFACTS, defaultUiDataDir } from "./state-paths.js";
 import { runLauncherCli } from "./launcher.js";
@@ -175,14 +176,16 @@ function seedInstalledLayout(root: string): void {
   writeFileSync(join(pkgRoot, "dist", "ui", "static", "index.html"), "<html></html>\n", "utf8");
 }
 
-function installLauncher(root: string, stateDir = join(root, ".keiko")): string {
+async function installLauncher(root: string, stateDir = join(root, ".keiko")): Promise<string> {
   const c = makeIo();
-  const code = runLauncherCli(
+  const project = join(root, "project");
+  mkdirSync(project, { recursive: true });
+  const code = await runLauncherCli(
     ["install"],
     c.io,
     {},
     {
-      cwd: root,
+      cwd: project,
       homedir: (): string => root,
       platform: (): NodeJS.Platform => "linux",
       resolveExe: (): string => "/usr/local/bin/keiko",
@@ -385,6 +388,43 @@ describe("runRepairCli — healthy", () => {
   });
 });
 
+describe("runRepairCli — offline Windows Undo", () => {
+  it("plans cleanup, preserves a live run and cleans only with the UI stopped", async () => {
+    const root = makeRoot();
+    seedInstalledLayout(root);
+    const state = join(root, ".keiko");
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue("cleaned");
+    try {
+      const deps = healthyDeps(root);
+      const preview = makeIo();
+      await runRepairCli(["--dry-run"], preview.io, {}, deps);
+      expect(sweep).toHaveBeenCalledWith(state, true, expect.any(String));
+      expect(preview.out()).toContain("Workbench Undo");
+      sweep.mockClear();
+      writeFileSync(join(state, "ui.pid"), "4242\n");
+      await runRepairCli([], makeIo().io, {}, { ...deps, isProcessAlive: () => true });
+      expect(sweep).not.toHaveBeenCalled();
+      await runRepairCli([], makeIo().io, {}, deps);
+      expect(sweep).toHaveBeenLastCalledWith(state, false, expect.any(String));
+      sweep.mockClear();
+      writeFileSync(join(state, "ui.pid"), "");
+      await runRepairCli(["--dry-run"], makeIo().io, {}, deps);
+      expect(sweep).toHaveBeenCalledWith(state, true, expect.any(String));
+      sweep.mockResolvedValue("left");
+      const left = makeIo();
+      await runRepairCli([], left.io, {}, deps);
+      expect(left.out()).toContain(`old run data stays in ${undoMaintenance.WINDOWS_UNDO_FOLDER}`);
+      sweep.mockResolvedValue("none");
+      const none = makeIo();
+      await runRepairCli([], none.io, {}, deps);
+      expect(none.out()).not.toContain("Workbench Undo");
+    } finally {
+      sweep.mockRestore();
+    }
+  });
+});
+
 describe("runRepairCli — stale pid", () => {
   it("removes a stale pid file on apply and exits 0", async () => {
     const root = makeRoot();
@@ -476,7 +516,7 @@ describe("runRepairCli — launcher records", () => {
   it("verifies an intact shortcut as ok", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    installLauncher(root);
+    await installLauncher(root);
     const c = makeIo();
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(0);
     expect(c.out()).toContain("shortcut(s) verified");
@@ -485,7 +525,7 @@ describe("runRepairCli — launcher records", () => {
   it("prunes a dangling record when the shortcut file was deleted", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     rmSync(shortcut, { force: true });
     const c = makeIo();
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(0);
@@ -497,7 +537,7 @@ describe("runRepairCli — launcher records", () => {
   it("flags a modified shortcut as an action item and exits 1", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     writeFileSync(shortcut, "tampered\n", "utf8");
     const c = makeIo();
     expect(await runRepairCli([], c.io, {}, healthyDeps(root))).toBe(1);
@@ -507,7 +547,7 @@ describe("runRepairCli — launcher records", () => {
   it("prunes a missing shortcut record despite another shortcut needing manual action", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     const stateDir = join(root, ".keiko");
     const state = loadState(stateDir, { homedir: root });
     const [modified] = state.entries;
@@ -557,7 +597,7 @@ describe("runRepairCli — launcher records", () => {
   it("keeps all launcher records when the inventory also reports a damaged state file", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     const stateDir = join(root, ".keiko");
     const file = join(stateDir, "launcher-state.json");
     const state = loadState(stateDir, { homedir: root });
@@ -581,7 +621,7 @@ describe("runRepairCli — launcher records", () => {
       const root = makeRoot();
       seedInstalledLayout(root);
       const stateDir = join(root, "selected-state");
-      const shortcut = installLauncher(root, stateDir);
+      const shortcut = await installLauncher(root, stateDir);
       const file = join(stateDir, "launcher-state.json");
       const original = readFileSync(file, "utf8");
       rmSync(shortcut);
@@ -635,7 +675,7 @@ describe("runRepairCli — launcher records", () => {
   it("reports an oversized matching shortcut as requiring action and keeps its record", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    const shortcut = installLauncher(root);
+    const shortcut = await installLauncher(root);
     const stateDir = join(root, ".keiko");
     const state = loadState(stateDir, { homedir: root });
     const content = "x".repeat(MAX_SMALL_STATE_BYTES + 1);
@@ -684,7 +724,7 @@ describe("runRepairCli — launcher records", () => {
   it("logs a refused record and its verdict under one correlation", async () => {
     const root = makeRoot();
     seedInstalledLayout(root);
-    installLauncher(root);
+    await installLauncher(root);
     const stateDir = join(root, ".keiko");
     const state = loadState(stateDir, { homedir: root });
     // A record outside the shortcut folder is refused: one line per destination of the run.

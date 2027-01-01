@@ -55,17 +55,15 @@
 
 /* In the Knowledge Pods overview the Jira and GitHub groups sit inside the one framed list
    (knowledge-pods.html#overview): rows are separated by a hairline, not drawn as cards. */
+/* The list is the container its rows measure themselves against (pod-row.module.css). Without it a
+   narrow window squeezes the name and address of a Jira or GitHub row to nothing. */
 .scope.cmpEmbedded .cmpPodList {
   gap: 0;
+  container-type: inline-size;
 }
 
 .scope.cmpEmbedded .cmpPodList > li + li {
   border-top: 1px solid var(--border-subtle);
-}
-
-/* The group band sits directly on its first row, as the Documents group does (pod-row.module.css). */
-.scope.cmpEmbedded .cmpPodSection {
-  gap: 0;
 }
 
 .scope.cmpEmbedded .cmpPodCard,
@@ -84,6 +82,11 @@
 .scope.cmpEmbedded:focus-visible {
   outline: var(--focus-width, 2px) solid var(--focus-ring);
   outline-offset: calc(-1 * var(--focus-width, 2px));
+}
+
+/* Keep the announcement mounted before Retry without reserving another action gap. */
+.cmpPodUnread > output:empty {
+  position: absolute;
 }
 
 .scope.cmpEmbedded .cmpPodUnread > :first-child {
@@ -272,14 +275,28 @@
 }
 
 .scope :global(.acx-input[aria-invalid="true"]) {
-  border-color: var(--feedback-danger);
+  border-color: var(--feedback-warning);
 }
 
-.scope :global(.acx-hint) {
+.cmpFieldMessage,
+.cmpTokenGuide {
   margin: 0;
-  font-size: 11px;
-  color: var(--text-tertiary, var(--text-secondary));
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
   line-height: 1.4;
+  overflow-wrap: anywhere;
+}
+
+.cmpFieldMessage[data-tone="warn"] {
+  color: var(--text-primary);
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.cmpFieldMessage svg {
+  flex: none;
+  color: var(--feedback-warning);
 }
 
 .cmpTokenGuide summary {
@@ -298,13 +315,6 @@
 
 .cmpTokenGuideList {
   padding-left: var(--space-7);
-}
-
-.scope :global(.acx-error) {
-  margin: 0;
-  font-size: 11.5px;
-  color: var(--feedback-danger);
-  line-height: 1.4;
 }
 
 .scope :global(.acx-notice) {

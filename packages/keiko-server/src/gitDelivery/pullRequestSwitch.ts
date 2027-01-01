@@ -21,6 +21,7 @@ import { recordWriteGateTimeout } from "../coding-runtime/opencodeRevert.js";
 import type { GitProcessResult } from "../gitRoutes.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
+import { releaseAbandonedLocksBefore } from "./abandonedGitLocks.js";
 import type { ChatGitWriteResult } from "./chatGitWritePlans.js";
 import { logGitDeliveryNoSpawnRefusal } from "./execution.js";
 import { UNTRACKED_OVERWRITE_PHRASE } from "./syncIntegration.js";
@@ -228,6 +229,12 @@ async function switchWhileReserved(
   if (request.signal?.aborted === true) return refuseSwitchDispatch(request, "cancelled");
   if (request.current?.() === false) return refuseSwitchDispatch(request, "authority-denied");
   if (refusal !== undefined) return refusal;
+  releaseAbandonedLocksBefore(
+    "pull-request-switch",
+    root,
+    request.activityLog,
+    request.correlationId,
+  );
   // `--no-overwrite-ignore`: Git's default replaces a file `.gitignore` names, which the dirty
   // check never sees and Git keeps no copy of.
   return request.run(

@@ -29,6 +29,7 @@ import {
   type RetainedSessionStore,
   type RetentionAuditCheck,
 } from "./opencodeSessionRetention.js";
+import { hasActiveRetainedSchedule } from "./opencodeRetainedSchedules.js";
 
 export type { RetainedMemoryProvenance, RetainedMemoryUse } from "./opencodeSessionRetention.js";
 
@@ -224,6 +225,8 @@ export function freshSessionNotice(
 export interface CodingSessionContinuity {
   /** Absent when retention is switched off; every continuation then falls back to a fresh run. */
   readonly store: RetainedSessionStore | undefined;
+  /** Previously retained schedules may still be active when retention is switched off. */
+  readonly blocksCheckoutBranchMove?: ((taskId: string) => boolean) | undefined;
   /** Memory's side of continuity; absent while the server has no memory vault. */
   readonly memory: () => SessionMemoryContinuity | undefined;
   /** Binds Memory once the server's memory port exists. */
@@ -245,6 +248,7 @@ export interface CodingSessionContinuity {
 
 export interface CodingSessionContinuityInput {
   readonly store?: RetainedSessionStore | undefined;
+  readonly blocksCheckoutBranchMove?: CodingSessionContinuity["blocksCheckoutBranchMove"];
   readonly taskOfRun: (runId: string) => string | undefined;
   /** Where a bound fresh session's notice is kept: the run's own snapshot row. */
   readonly recordFreshSession?:
@@ -272,6 +276,7 @@ export function createCodingSessionContinuity(
   };
   return {
     store: input.store,
+    blocksCheckoutBranchMove: input.blocksCheckoutBranchMove,
     memory: () => memory,
     useMemory: (bound): void => {
       memory = bound;
@@ -359,15 +364,15 @@ export interface StateCodingSessionContinuityInput {
 export function createStateCodingSessionContinuity(
   input: StateCodingSessionContinuityInput,
 ): CodingSessionContinuity {
-  const store = sessionRetentionEnabled(input.retention)
-    ? createRetainedSessionStore({
-        root: retainedSessionRoot(input.stateDir),
-        isLiveTask: (taskId) => input.history?.get(taskId) !== undefined,
-      })
-    : undefined;
+  const retained = createRetainedSessionStore({
+    root: retainedSessionRoot(input.stateDir),
+    isLiveTask: (taskId) => input.history?.get(taskId) !== undefined,
+  });
+  const store = sessionRetentionEnabled(input.retention) ? retained : undefined;
   if (store !== undefined) pruneAtStartup(store, input.activityLog);
   return createCodingSessionContinuity({
     store,
+    blocksCheckoutBranchMove: (taskId) => hasActiveRetainedSchedule(retained, taskId),
     taskOfRun: (runId) => input.history?.forRun(runId)?.id,
     recordFreshSession: input.recordFreshSession,
     activityLog: input.activityLog,

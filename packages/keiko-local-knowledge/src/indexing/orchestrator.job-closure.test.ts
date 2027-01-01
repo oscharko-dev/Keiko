@@ -20,7 +20,7 @@ import { addSourceToCapsule } from "../source-lifecycle.js";
 import { DEFAULT_EMBEDDING, freshStore, sampleCapsuleInput } from "../_support.js";
 import { folderScope, memoryFs } from "../discovery/test-support.js";
 import { documentIdFor } from "../discovery/index.js";
-import { disambiguateSectionPaths } from "../discovery/persist.js";
+import { disambiguateSectionPaths, resolveDocumentStructure } from "../discovery/persist.js";
 import {
   createDefaultParserRegistry,
   createParserRegistry,
@@ -104,6 +104,7 @@ async function run(
   store: KnowledgeStore,
   jobId: string,
   logEvents: KnowledgeLogEvent[] = [],
+  force = false,
 ): Promise<readonly IndexingEvent[]> {
   const out: IndexingEvent[] = [];
   for await (const event of runIndexingJob({
@@ -113,6 +114,7 @@ async function run(
     workspaceFs: memoryFs(ROOT, [{ relativePath: "info.leaflet", content: TEXT }]),
     embeddingAdapter: happyAdapter(),
     idSource: () => jobId,
+    force,
     logSink: {
       write: (event): void => {
         logEvents.push(event);
@@ -132,6 +134,33 @@ function sectionCount(store: KnowledgeStore): number {
 }
 
 describe("runIndexingJob — job closure", () => {
+  it("keeps a legacy section path on unchanged input and renews it on a full rebuild", async () => {
+    const { store, cleanup } = fixture();
+    try {
+      await run(store, "job-legacy");
+      const { db, contentCipher } = store._internal;
+      const last = db.prepare(
+        "SELECT section_path_json AS path FROM parsed_units WHERE kind = 'section' " +
+          "ORDER BY character_start DESC LIMIT 1",
+      );
+      const lastPath = (): string => contentCipher.openText(String(last.get()?.path));
+      // Legacy readers kept the first heading on both passage records.
+      db.exec(
+        "UPDATE parsed_units SET section_path_json = (SELECT section_path_json FROM sections " +
+          "ORDER BY character_start LIMIT 1) WHERE kind = 'section'",
+      );
+      expect(lastPath()).toBe(JSON.stringify([HEADING]));
+      const unchanged = await run(store, "job-unchanged");
+      expect(unchanged.some((event) => event.kind === "document-skipped")).toBe(true);
+      expect(lastPath()).toBe(JSON.stringify([HEADING]));
+      const rebuilt = await run(store, "job-rebuilt", [], true);
+      expect(rebuilt.at(-1)?.kind).toBe("job-completed");
+      expect(lastPath()).toBe(JSON.stringify([`${HEADING} (2)`]));
+    } finally {
+      cleanup();
+    }
+  });
+
   it("indexes a document whose sections repeat one heading path", async () => {
     const { store, cleanup } = fixture();
     try {
@@ -139,6 +168,22 @@ describe("runIndexingJob — job closure", () => {
       expect(events.at(-1)?.kind).toBe("job-completed");
       expect(selectJobById(store._internal.db, "job-repeated")?.status).toBe("succeeded");
       expect(sectionCount(store)).toBe(2);
+      const { db, contentCipher } = store._internal;
+      const passages = db
+        .prepare(
+          `SELECT s.section_path_json AS heading, u.section_path_json AS passage
+           FROM sections s JOIN parsed_units u
+           ON s.capsule_id = u.capsule_id AND s.document_id = u.document_id
+           AND s.character_start = u.character_start AND s.character_end = u.character_end
+           WHERE u.kind = 'section' ORDER BY s.character_start`,
+        )
+        .all();
+      const names = passages.map(({ heading, passage }) => {
+        const path = contentCipher.openText(String(passage));
+        expect(path).toBe(contentCipher.openText(String(heading)));
+        return path;
+      });
+      expect(names).toEqual([JSON.stringify([HEADING]), JSON.stringify([`${HEADING} (2)`])]);
     } finally {
       cleanup();
     }
@@ -248,6 +293,27 @@ describe("runIndexingJob — one broken document", () => {
       .get({ p: path }) as { readonly status: string } | undefined;
     return row?.status;
   }
+
+  it("rejects a mismatched vector update inside an indexing job", async () => {
+    const { store, cleanup } = fixture();
+    try {
+      // Exercise the real identity guard inside the job's write transaction.
+      store._internal.db.exec(`
+        CREATE TRIGGER change_model AFTER INSERT ON vectors BEGIN
+          UPDATE vectors SET embedding_model_id = 'replacement' WHERE rowid = NEW.rowid;
+        END;
+      `);
+      const events = await indexThree(store, batchAdapter(), "v1");
+      expect(events.at(-1)).toMatchObject({
+        kind: "job-failed",
+        error: { code: DOCUMENT_INTERNAL_ERROR_CODE },
+        result: { processedDocuments: 0 },
+      });
+      expect(vectorsOf(store, "a.txt")).toBe(0);
+    } finally {
+      cleanup();
+    }
+  });
 
   it.each([
     ["extraction", "parsed_units", happyAdapter],
@@ -422,6 +488,34 @@ describe("disambiguateSectionPaths", () => {
       ["(2)"],
       ["A (3)"],
     ]);
+  });
+
+  it("keeps unit positions across reordered spans, equal intervals and a real numbered title", () => {
+    const first = section(["Notes"]);
+    const second = { ...first, characterStart: 10, characterEnd: 20 };
+    const other: ParsedUnit = {
+      kind: "page",
+      documentId,
+      pageNumber: 1,
+      characterStart: 0,
+      characterEnd: 20,
+    };
+    const passage = (item: SectionRecord): ParsedUnit => ({ ...item, kind: "section" });
+    const detached = passage(section(["Unrelated"]));
+    const input = [passage(second), other, passage(first), detached, passage(second)];
+    const { units } = resolveDocumentStructure(
+      [first, second, section(["Notes (2)"]), { ...second }],
+      input,
+    );
+    expect(units).toEqual([
+      { ...passage(second), sectionPath: ["Notes (3)"] },
+      other,
+      passage(first),
+      detached,
+      { ...passage(second), sectionPath: ["Notes (4)"] },
+    ]);
+    expect(input[0]).toEqual(passage(second));
+    expect(units[3]).toBe(detached);
   });
 
   it("never reuses a path a real heading already holds", () => {

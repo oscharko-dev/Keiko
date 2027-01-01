@@ -3,19 +3,18 @@
 import type { ReactNode } from "react";
 import { memo } from "react";
 import { useTranslate } from "@/lib/i18n";
-import { Icons } from "./Icons";
+import {
+  CascadeIcon,
+  ExpandIcon as FitIcon,
+  LockIcon,
+  SplitIcon,
+  TileIcon,
+  UnlockIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "./ShellIcons";
 import { MAX_ZOOM, MIN_ZOOM } from "./hooks/useWorkspace";
 import styles from "./Header.module.css";
-
-// PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
-const TileIcon = Icons.tile;
-const SplitIcon = Icons.split;
-const CascadeIcon = Icons.cascade;
-const LockIcon = Icons.lock;
-const UnlockIcon = Icons.unlock;
-const ZoomOutIcon = Icons.zoomOut;
-const FitIcon = Icons.expand;
-const ZoomInIcon = Icons.zoomIn;
 
 export type HeaderStatusTone = "ok" | "warn" | "danger";
 

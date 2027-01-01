@@ -139,7 +139,7 @@ describe("Composer shared Monaco runtime", () => {
     await adapter.setLanguage("json");
     release();
     await stale;
-    expect(runtime.setModelLanguage).toHaveBeenCalledExactlyOnceWith(fake.model, "javascript");
+    expect(runtime.setModelLanguage).toHaveBeenCalledExactlyOnceWith(fake.model, "json");
     expect(runtime.create).toHaveBeenCalledOnce();
     expect(fake.model.setValue).not.toHaveBeenCalled();
     fake.model.isDisposed.mockReturnValue(true);
@@ -150,20 +150,20 @@ describe("Composer shared Monaco runtime", () => {
     expect(runtime.setModelLanguage).toHaveBeenCalledOnce();
     adapter.dispose();
   });
-  it("mounts locally with the shared theme and loads the JSON-compatible language before creating the editor", async () => {
+  it("mounts locally with the shared theme and loads the JSON grammar before creating the editor", async () => {
     const fake = editorDouble();
     runtime.create.mockReturnValue(fake.instance);
     const host = hostElement();
     const port = { ...testPort(), language: "json" };
     const adapter = await mountComposerCode(host, port);
-    expect(runtime.language).toHaveBeenCalledWith("javascript");
+    expect(runtime.language).toHaveBeenCalledWith("json");
     expect(runtime.language.mock.invocationCallOrder[0]).toBeLessThan(
       runtime.create.mock.invocationCallOrder[0]!,
     );
     expect(runtime.create).toHaveBeenCalledWith(
       host,
       expect.objectContaining({
-        language: "javascript",
+        language: "json",
         value: port.value,
         theme: "keiko-dark",
         ariaLabel: port.label,
@@ -179,6 +179,27 @@ describe("Composer shared Monaco runtime", () => {
     expect(runtime.theme).toHaveBeenCalledTimes(2);
     expect(fake.instance.dispose).toHaveBeenCalledOnce();
     expect(fake.model.dispose).toHaveBeenCalledOnce();
+  });
+
+  it("re-applies the theme when the system's contrast settings change", async () => {
+    const listeners = new Map<string, () => void>();
+    vi.stubGlobal("matchMedia", (query: string) => ({
+      matches: false,
+      addEventListener: (_type: string, listener: () => void): void => {
+        listeners.set(query, listener);
+      },
+      removeEventListener: (): void => {
+        listeners.delete(query);
+      },
+    }));
+    runtime.create.mockReturnValue(editorDouble().instance);
+    const adapter = await mountComposerCode(hostElement(), testPort());
+    const applied = runtime.theme.mock.calls.length;
+    listeners.get("(forced-colors: active)")?.();
+    expect(runtime.theme).toHaveBeenCalledTimes(applied + 1);
+    adapter.dispose();
+    expect(listeners.size).toBe(0);
+    vi.unstubAllGlobals();
   });
 
   it("keeps edits, selection and empty-block state synchronized without resetting an unchanged model", async () => {

@@ -268,8 +268,10 @@ describe("the bounded Java parser worker", () => {
         parserPath,
         [
           'const { workerData } = require("node:worker_threads");',
+          "let first = true;",
           "exports.parse = () => {",
-          '  workerData.port.postMessage({ id: -1, kind: "syntax" });',
+          "  if (first) first = false;",
+          '  else workerData.port.postMessage({ id: -1, kind: "syntax" });',
           '  return { name: "compilationUnit", children: {}, comments: [] };',
           "};",
         ].join("\n"),
@@ -341,6 +343,93 @@ describe("the bounded Java parser worker", () => {
     );
     return { parserPath, loaded: join(directory, "loaded") };
   };
+
+  it("retires a grammar that loads but cannot parse the fixed probe", () => {
+    const directory = mkdtempSync(join(tmpdir(), "keiko-java-broken-probe-"));
+    try {
+      const parserPath = writeParserFixture(
+        directory,
+        [],
+        ['module.exports = { parse() { throw new Error("private diagnostic"); } };'],
+      );
+      resetJavaParserWorker({ parserPath });
+      expect(parseJavaBounded(valid)).toEqual({ kind: "unavailable" });
+      expect(eventAt(0).extra).toMatchObject({ reason: "start-failed", parseCount: 0 });
+      expect(eventAt(1).extra).toMatchObject({ reason: "start-refused" });
+      expect(JSON.stringify(events)).not.toContain("private diagnostic");
+    } finally {
+      resetJavaParserWorker();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  // Hold the first prediction until the test releases it. The simulated Windows clock changes
+  // only the parent's observation of a pending start. Real requests still use the real grammar.
+  async function holdColdParse(directory: string): Promise<void> {
+    const parserPath = writeParserFixture(
+      directory,
+      [],
+      [
+        "const real = module.exports;",
+        "let cold = true;",
+        "module.exports = { parse(text) {",
+        "  if (cold) {",
+        "    cold = false;",
+        '    fs.writeFileSync(here("loading"), "");',
+        '    while (!fs.existsSync(here("release"))) {}',
+        "  }",
+        "  return real.parse(text);",
+        "} };",
+      ],
+    );
+    resetJavaParserWorker({ parserPath });
+    prewarmJavaParserWorker();
+    await vi.waitFor(
+      () => {
+        expect(existsSync(join(directory, "loading"))).toBe(true);
+      },
+      { timeout: 15_000, interval: 50 },
+    );
+  }
+
+  it.each([75_500, 120_000])(
+    "bounds a cold first parse at %i ms of startup",
+    async (ageMs) => {
+      const directory = mkdtempSync(join(tmpdir(), "keiko-java-cold-parse-"));
+      try {
+        await holdColdParse(directory);
+        const now = performance.now.bind(performance);
+        const clock = vi.spyOn(performance, "now").mockImplementation(() => now() + ageMs);
+        try {
+          expect(parseJavaBounded(valid)).toEqual({ kind: "unavailable" });
+        } finally {
+          clock.mockRestore();
+        }
+        if (ageMs === 120_000) {
+          expect(eventAt(0).extra).toMatchObject({ reason: "start-deadline", parseCount: 0 });
+          expect(eventAt(1).extra?.reason).toBe("start-refused");
+          return;
+        }
+        expect(eventAt(0).extra?.reason).toBe("starting");
+        writeFileSync(join(directory, "release"), "");
+        await vi.waitFor(() => {
+          expect(parseJavaBounded(valid).kind).toBe("parsed");
+        });
+        expect(parseJavaBounded("class Next {}").kind).toBe("parsed");
+        const source = 'class C { String password = "hidden"; }';
+        expect(redact(source, [], options)).not.toContain("hidden");
+        expect(ops()).toEqual([
+          "security.java-parser.unavailable",
+          "security.java-parser.worker-started",
+        ]);
+        expect(eventAt(1).correlationId).toBe(eventAt(0).correlationId);
+      } finally {
+        resetJavaParserWorker();
+        rmSync(directory, { recursive: true, force: true });
+      }
+    },
+    30_000,
+  );
 
   it("waits for a starting worker once and briefly, then uses it when it is ready", async () => {
     const directory = mkdtempSync(join(tmpdir(), "keiko-java-slow-start-"));

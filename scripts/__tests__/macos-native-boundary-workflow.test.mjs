@@ -1,10 +1,7 @@
-import { execFileSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
-import { selectedReportVerdict } from "../check-vitest-report-ran.mjs";
 
 // #4521: the macOS native boundary lane proves the published sandbox statements from the shell of
 // real runs. These pins keep it a lane that can fail: as the standard account, over the suites below,
@@ -55,36 +52,35 @@ function proofSelection(run = proofStep().run) {
   return pattern;
 }
 
-function functionalVitest(args, env) {
-  return execFileSync(
-    process.execPath,
-    [resolve(root, "node_modules/vitest/vitest.mjs"), ...args, "--maxWorkers=4", "--no-cache"],
-    { cwd: root, env, encoding: "utf8", timeout: 45_000, maxBuffer: 1024 * 1024 },
-  );
-}
-
 describe("macOS native boundary lane (#4521)", () => {
-  it("runs on a boundary pull request, every night, on demand and when the release calls it", () => {
+  it("runs the boundary nightly, on demand and for releases without a PR runner", () => {
     expect(Object.keys(boundary.on).sort()).toEqual(
-      ["pull_request", "schedule", "workflow_call", "workflow_dispatch"].sort(),
+      ["schedule", "workflow_call", "workflow_dispatch"].sort(),
     );
-    expect(boundary.on.pull_request.paths).toEqual(
-      expect.arrayContaining([
-        "packages/keiko-sandbox/**",
-        "packages/keiko-security/src/browser-handoff-page.ts",
-        "packages/keiko-security/src/loopback-browser-url.ts",
-        "packages/keiko-security/src/macos-url-opener*.ts",
-        "packages/keiko-server/src/coding-runtime/**",
-        ".github/workflows/macos-native-boundary.yml",
-      ]),
+    expect(boundary.on.schedule).toHaveLength(1);
+    expect(boundary.on.schedule[0].cron).toMatch(/^\d+ \d+ \* \* \*$/u);
+    expect(boundary.jobs["native-boundary"].if).toContain(
+      "needs.nightly-need.outputs.proven != 'true'",
     );
     expect(boundary.jobs["native-boundary"]["runs-on"]).toBe("macos-26");
   });
 
-  it("is granted by the release call everything any of its jobs asks for", () => {
-    const granted = release.jobs["native-boundary"].permissions;
+  it("grants no publishing permissions or deployment to a native Mac", () => {
+    // The hosted route calls the same workflow, with nothing but read access.
+    expect(release.jobs["native-boundary"].permissions).toStrictEqual({ contents: "read" });
+    expect(release.jobs["native-boundary"].uses).toBe(
+      "./.github/workflows/macos-native-boundary.yml",
+    );
+    expect(release.jobs["native-boundary"].if).toContain(
+      "needs.authorize.outputs.mac-evidence == 'hosted'",
+    );
+    expect(release.jobs["mac-admission"].permissions).toStrictEqual({
+      contents: "read",
+      actions: "read",
+    });
     for (const job of Object.values(boundary.jobs)) {
-      expect(granted).toMatchObject(job.permissions);
+      expect(job.permissions).toStrictEqual({ contents: "read" });
+      expect(job.environment).toBeUndefined();
     }
   });
 
@@ -119,43 +115,34 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(created).toBeLessThan(steps.indexOf(proofStep()));
   });
 
-  it("keeps the Windows candidate out of the selected report without its input", () => {
-    const ordinary = "leaves no available feed when backend construction fails";
-    const selected = new RegExp(
-      proofSelection() + ".*(?:" + ordinary + "|" + WINDOWS_CANDIDATE + ")$",
-      "u",
-    );
-    const env = { ...process.env };
-    delete env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT;
-    const scratch = mkdtempSync(join(tmpdir(), "keiko-mac-boundary-report-"));
-    try {
-      const report = join(scratch, "report.json");
-      functionalVitest(
-        ["run", FUNCTIONAL_SUITE, "-t", selected.source, "--reporter=json", "--outputFile", report],
-        env,
-      );
-      expect(selectedReportVerdict(JSON.parse(readFileSync(report, "utf8")), selected)).toEqual({
-        ok: true,
-        reason: "1 selected passed, none skipped",
-      });
-    } finally {
-      rmSync(scratch, { recursive: true, force: true });
-    }
-  }, 50_000);
+  // A test the job's Mac can never run is a skip in its report. Such a case is declared only where it
+  // can run (`if (WINDOWS)`, an operator's input), as the Windows candidate assertion is.
+  it("declares no case in a boundary suite that the job can only skip", () => {
+    const unmeetable = /skipIf\([^\n]*(?:!WINDOWS\b|!== "win32"|LAB_REPORT)/u;
+    const offenders = BOUNDARY_SUITES.filter((suite) => unmeetable.test(read(suite)));
+    expect(offenders).toEqual([]);
+  });
 
-  it("registers exactly the named Windows candidate assertion when its runner supplies input", () => {
-    // Listing collects the real file without executing the Windows journey or reading the input.
-    const listed = functionalVitest(["list", FUNCTIONAL_SUITE, "-t", WINDOWS_CANDIDATE, "--json"], {
-      ...process.env,
-      KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT: "synthetic-qualification-input",
-    });
-    expect(JSON.parse(listed)).toEqual([
-      {
-        name: "production OpenCode backend functional pipeline > " + WINDOWS_CANDIDATE,
-        file: expect.stringMatching(/[/\\]productionOpenCodeBackend\.functional\.test\.ts$/u),
-      },
-    ]);
-  }, 50_000);
+  // Read from the source: collecting this suite in a child process needed a time limit, and a loaded
+  // runner broke it. What running it also showed is checked where the suite really runs: that it
+  // loads and that an ordinary case is selected and passes, by the boundary lane's report check; that
+  // the candidate runs exactly once, by qualify-opencode-windows-candidate.mjs, which refuses a skip.
+  it("declares the Windows candidate only for a runner that supplies its input", () => {
+    const source = read(FUNCTIONAL_SUITE);
+    expect(source).toContain(
+      "const windowsQualificationInput = process.env.KEIKO_OPENCODE_WINDOWS_QUALIFICATION_INPUT;",
+    );
+    expect(source.split(WINDOWS_CANDIDATE)).toHaveLength(2);
+    expect(source).toMatch(
+      new RegExp(
+        // Under the unskipped outer describe, before it closes.
+        `\\ndescribe\\("production OpenCode backend functional pipeline", \\(\\) => \\{\\n` +
+          `(?:(?!\\n\\}\\);)[\\s\\S])*?` +
+          `\\n  if \\(windowsQualificationInput !== undefined\\) \\{\\n    it\\("${WINDOWS_CANDIDATE}",`,
+        "u",
+      ),
+    );
+  });
 
   it("names, for every published statement, a proof that exists in a suite the lanes run", () => {
     const sources = [...BOUNDARY_SUITES, ACCEPTANCE_SUITE].map((suite) => read(suite));
@@ -183,12 +170,17 @@ describe("macOS native boundary lane (#4521)", () => {
     expect(relay?.with).toEqual({ jdk: "true" });
   });
 
-  it("holds the npm publish until the boundary lane succeeded on the release commit", () => {
-    const job = release.jobs["native-boundary"];
-    expect(job.uses).toBe("./.github/workflows/macos-native-boundary.yml");
+  it("requires the boundary of the exact reviewed tree before publishing", () => {
+    const job = release.jobs["mac-admission"];
     expect(job.needs).toBe("authorize");
-    expect(job.permissions).toEqual({ contents: "read" });
-    expect(release.jobs.publish.needs).toContain("native-boundary");
-    expect(release.jobs.publish.if).toContain("needs.native-boundary.result == 'success'");
+    expect(job.steps.at(-1).run).toContain("scripts/collect-release-mac-proofs.mjs");
+    expect(job.steps.at(-1)["continue-on-error"]).toBeUndefined();
+    expect(release.jobs.publish.needs).toContain("mac-admission");
+    expect(release.jobs.publish.if).toContain("needs.mac-admission.result == 'success'");
+    const register = parse(read("docs/qa/mac-proof.json"));
+    const entry = register.releaseChecks.find((check) => check.purpose === "native-boundary");
+    expect(entry.product).toBe("checkout");
+    expect(entry.workflow).toBe(".github/workflows/macos-native-boundary.yml");
+    expect(entry.steps).toContain(proofStep().name);
   });
 });

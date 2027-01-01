@@ -164,6 +164,15 @@ describe("validateGitRepositorySummary", () => {
     }
   });
 
+  it("rejects a GitHub repository in the compact summary", () => {
+    const github = { webUrl: "https://git.example.test", ownerAndRepo: "acme/app" };
+    const remotes = [{ name: "origin", github }];
+    expect(validateGitRepositorySummary({ ...validSummary(), remotes })).toMatchObject({
+      ok: false,
+      reasons: ["remotes[0].github is not allowed in summary"],
+    });
+  });
+
   it("rejects remote push URL fields in the compact summary", () => {
     const result = validateGitRepositorySummary({
       ...validSummary(),
@@ -300,6 +309,32 @@ describe("validateGitRemotesResponse", () => {
     const result = validateGitRemotesResponse({ ...validRemotes(), remotes: [{ name: 1 }] });
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reasons).toContain("remotes[0].name must be a string");
+  });
+
+  it.each(["https://github.com", "https://git.example.test:8443/github"])(
+    "accepts the GitHub repository a remote belongs to on %s",
+    (webUrl) => {
+      const github = { webUrl, ownerAndRepo: "acme/app" };
+      const result = validateGitRemotesResponse({
+        ...validRemotes(),
+        remotes: [{ name: "origin", github }],
+      });
+      expect(result.ok).toBe(true);
+    },
+  );
+
+  it.each([
+    ["a plain-text address", { webUrl: "http://git.example.test", ownerAndRepo: "acme/app" }],
+    ["credentials", { webUrl: "https://user:pw@git.example.test", ownerAndRepo: "acme/app" }],
+    ["a trailing slash", { webUrl: "https://git.example.test/", ownerAndRepo: "acme/app" }],
+    ["a repository that is a path", { webUrl: "https://github.com", ownerAndRepo: "../app" }],
+    ["a string", "acme/app"],
+  ])("refuses a GitHub repository with %s", (_case, github) => {
+    const result = validateGitRemotesResponse({
+      ...validRemotes(),
+      remotes: [{ name: "origin", github }],
+    });
+    expect(result.ok).toBe(false);
   });
 
   it("rejects a remote with a non-string fetchUrl when present", () => {

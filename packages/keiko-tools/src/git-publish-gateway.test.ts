@@ -29,6 +29,7 @@ import {
   type GitPushCommand,
   type GitRemotePublishAdapter,
 } from "./git-publish-gateway.js";
+import { buildGitDeliveryEvidenceRecord } from "./git-mutation-evidence.js";
 import { isCommandAllowed } from "./sandbox.js";
 
 const NO_APPROVAL: GitDeliveryApprovalRequirement = { required: false };
@@ -376,6 +377,52 @@ describe("classifyGitPublishRejection", () => {
     ],
     ["remote: Repository not found.", "repository-not-found"],
     ["something entirely unexpected happened", "unknown"],
+    // Git's real output for a push that broke off before and after the server stored the commits.
+    [
+      "send-pack: unexpected disconnect while reading sideband packet\nfatal: the remote end hung up unexpectedly",
+      "no-answer",
+    ],
+    [
+      "send-pack: unexpected disconnect while reading sideband packet\nerror: error in sideband demultiplexer\nTo ../r.git\n   63d5fe7..8e27516  main -> main\nerror: failed to push some refs to '../r.git'",
+      "no-answer",
+    ],
+    [
+      "error: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: the remote end hung up unexpectedly",
+      "no-answer",
+    ],
+    ["error: RPC failed; curl 28 Operation timed out after 300000 milliseconds", "no-answer"],
+    ["error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502", "no-answer"],
+    ["client_loop: send disconnect: Broken pipe", "no-answer"],
+    ["fatal: the remote end hung up unexpectedly", "no-answer"],
+    [
+      " ! [remote failure] main -> main (remote failed to report status)\nerror: failed to push some refs",
+      "no-answer",
+    ],
+    [
+      "Read from remote host h: Operation timed out\nfatal: the remote end hung up unexpectedly",
+      "no-answer",
+    ],
+    // A definite answer or a host never reached keeps its own reason beside the same lines.
+    [
+      "error: RPC failed; HTTP 403 curl 22 The requested URL returned error: 403\nfatal: the remote end hung up unexpectedly",
+      "permission-denied",
+    ],
+    [
+      "error: RPC failed; HTTP 413 curl 22 The requested URL returned error: 413\nsend-pack: unexpected disconnect while reading sideband packet\nfatal: the remote end hung up unexpectedly",
+      "unknown",
+    ],
+    [
+      "error: RPC failed; result=22, HTTP code = 413\nfatal: The remote end hung up unexpectedly",
+      "unknown",
+    ],
+    [
+      " ! [remote rejected] main -> main (unpacker error)\nfatal: the remote end hung up unexpectedly",
+      "unknown",
+    ],
+    [
+      "ssh: connect to host h port 22: Connection refused\nfatal: The remote end hung up unexpectedly",
+      "remote-unavailable",
+    ],
   ];
   it.each(cases)("classifies %s", (text, reason) => {
     expect(classifyGitPublishRejection(text)).toBe(reason);
@@ -418,6 +465,12 @@ describe("classifyGitPublishRejection", () => {
     expect(gitPublishRejectionToErrorCode("auth-failed")).toBe("provider-rejected");
     expect(gitPublishRejectionToErrorCode("remote-unavailable")).toBe("network-failure");
     expect(gitPublishRejectionFor("remote-unavailable").disposition).toBe("retryable");
+    expect(gitPublishRejectionToErrorCode("no-answer")).toBe("network-failure");
+    // No "retry": the push may have arrived, so the person looks first.
+    expect(gitPublishRejectionFor("no-answer")).toEqual({
+      reason: "no-answer",
+      disposition: "user-fixable",
+    });
     // A host key to verify and a repository that is not there are for the person to fix, not retries.
     expect(gitPublishRejectionToErrorCode("untrusted-host-key")).toBe("provider-rejected");
     expect(gitPublishRejectionFor("untrusted-host-key").disposition).toBe("user-fixable");
@@ -801,6 +854,40 @@ describe("runGitPublish — execution + rejection surfacing", () => {
       disposition: "user-fixable",
       actionHint: "resolve-conflicts",
     });
+  });
+
+  it.each([
+    ["no-answer", "network-failure"],
+    ["no-answer", "timeout"],
+    ["remote-unavailable", "network-failure"],
+    ["auth-failed", "provider-rejected"],
+  ] as const)("records the recovery the person was told for %s (%s)", async (reason, errorCode) => {
+    const { adapter } = fakeAdapter({
+      schemaVersion: "1",
+      outcome: "failed",
+      durationMs: 9,
+      errorCode,
+      rejectionReason: reason,
+    });
+    const state = snapshot();
+    const { lifecycle } = await runGitPublish(
+      { command: command(), approval: NO_APPROVAL },
+      {
+        adapter,
+        snapshot: state,
+        repoPolicyPack: safePack(),
+        now: () => 0,
+        newActionId: () => "a1",
+      },
+    );
+    const record = buildGitDeliveryEvidenceRecord(
+      { result: lifecycle, snapshot: state, workflowRunId: "run-1" },
+      { now: () => 0 },
+    );
+    const told = gitPublishRejectionFor(reason);
+    expect(record.recovery.disposition).toBe(told.disposition);
+    expect(record.recovery.actionHint).toBe(told.actionHint);
+    expect(record.recovery.executionErrorCode).toBe(errorCode);
   });
 
   it("classifies a provider rejection as a failed/provider-failure outcome", async () => {

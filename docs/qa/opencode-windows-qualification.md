@@ -3,12 +3,11 @@
 Issue [#4068](https://github.com/oscharko-dev/Keiko/issues/4068), parent epic
 [#3897](https://github.com/oscharko-dev/Keiko/issues/3897). Execution date: **2026-10-26**.
 
-## Decision and current result
+## Historical decision and result
 
-The task owner selected **qualification of the existing mapped profile**, with the remaining
-native gaps explicitly retained, on 2026-10-26. Windows continues to select `direct` through
-`productionOpenCodeToolProfile`; this is not native OpenCode parity. No native filesystem policy,
-release approval, runtime package approval, or authority ceiling changes in this increment.
+The task owner selected **qualification of the existing mapped profile** on 2026-10-26. The runs
+below used `direct` through `productionOpenCodeToolProfile`. The current Windows candidate selects
+OpenCode's own tools and requires separate installed-product proof under a standard desktop account.
 
 **Overall result: customer Workbench launch remains unqualified.** The production adapter now
 selects SCM/WFP for a release-qualified Windows x64 package with a pinned supervisor. The
@@ -2344,8 +2343,8 @@ hidden and system attributes (Node exposes no attribute API to restore them); a 
 refused through the existing filesystem error mapping, where POSIX would replace it. Keiko's own
 state files are created new (`wx`) and are unaffected.
 
-The coding runtime does not write workspace files itself on Windows. The mapped profile admits only
-the `keiko_*` tools (`APPROVED_MAPPED_RUNTIME_TOOLS`), so a Workbench edit reaches the workspace
+The mapped runtime in this Windows measurement delegated workspace writes through the `keiko_*`
+tools (`APPROVED_MAPPED_RUNTIME_TOOLS`). A Workbench edit reached the workspace
 through `applyRuntimeChangeset`, `applyPatch` and `createContainedNodeWorkspaceWriter`, the same
 temporary-file-and-rename writer. Measured through the built `applyPatch` and writer on this host:
 
@@ -2359,8 +2358,8 @@ temporary-file-and-rename writer. Measured through the built `applyPatch` and wr
 The refusal reaches the runtime only as the fixed "The changeset write failed and was rolled back."
 (`applyChangesetErrorMessage`), so the host path in the underlying error stays out of the tool
 result. A read-only file is the one divergence from POSIX, where the rename replaces it; it fails
-closed and needs no repair. Native `write`, `edit` and `patch` would apply only to the native
-profile, which Windows does not use.
+closed and needs no repair. The current native Windows candidate requires its own measurements for
+`write`, `edit` and `patch`.
 
 ## Model gateway faults through Chat (W11, 2026-11-08)
 

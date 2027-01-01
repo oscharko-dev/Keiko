@@ -446,6 +446,60 @@ describe("ConnectorsMenu", () => {
     );
   });
 
+  const serverHelp = "The task uses only the servers switched on here.";
+
+  // FU-1221-31.19: a fresh window showed every switch off and inert before the runtime had said
+  // whether servers start on or off, and never said what a switched-off server means for the task.
+  it("says a fresh window is still checking which servers the runtime starts with", async () => {
+    const user = userEvent.setup();
+    render(
+      <ConnectorsMenu
+        {...props({ serverHelp, selectedServers: [], serverSelectionPending: true, pods: [] })}
+      />,
+    );
+    const mcp = within(within(await openMenu(user)).getByRole("region", { name: "MCP servers" }));
+    expect(mcp.getByRole("status")).toHaveTextContent(
+      "Checking which MCP servers this runtime can use…",
+    );
+    for (const { name } of SERVERS) {
+      const row = mcp.getByRole("switch", { name: new RegExp(`^${name}`, "u") });
+      expectWaiting(row);
+      expect(row).toHaveTextContent("Checking…");
+    }
+    expect(mcp.queryByText(serverHelp)).toBeNull();
+  });
+
+  it.each(["implicit", "explicit"] as const)(
+    "says in a fresh %s window that the task uses only the servers switched on",
+    async (configuredMcpSelection) => {
+      const user = userEvent.setup();
+      const { container } = render(
+        <ConnectorsMenu {...props({ serverHelp, configuredMcpSelection })} />,
+      );
+      const panel = await openMenu(user);
+      const mcp = within(within(panel).getByRole("region", { name: "MCP servers" }));
+      const row = mcp.getByRole("switch", { name: /^wiki/u });
+      expect(row).toHaveAttribute("aria-checked", String(configuredMcpSelection === "implicit"));
+      expect(row).toHaveAccessibleDescription(serverHelp);
+      expect(await axe(container)).toHaveNoViolations();
+    },
+  );
+
+  it("shows no help without a caller's text or without a server", async () => {
+    const user = userEvent.setup();
+    const { rerender } = render(
+      <ConnectorsMenu {...props({ configuredMcpSelection: "implicit" })} />,
+    );
+    await openMenu(user);
+    expect(screen.queryByText(serverHelp)).toBeNull();
+    rerender(
+      <ConnectorsMenu
+        {...props({ serverHelp, servers: [], configuredMcpSelection: "implicit" })}
+      />,
+    );
+    expect(screen.queryByText(serverHelp)).toBeNull();
+  });
+
   it("reflects an explicit server selection", async () => {
     const user = userEvent.setup();
     render(<ConnectorsMenu {...props({ selectedServers: ["wiki"] })} />);
@@ -1483,6 +1537,27 @@ describe("ConnectorsMenu catalog states (#4698 review)", () => {
     expect(onServersChange).not.toHaveBeenCalled();
   });
 
+  it("holds an off server while the list is read again, in an implicit selection too", async () => {
+    const user = userEvent.setup();
+    const onServersChange = vi.fn();
+    render(
+      <ConnectorsMenu
+        {...props({
+          selectedServers: [],
+          mcpCatalogChecking: true,
+          servers: [{ name: "wiki", state: "connected" }],
+          onServersChange,
+        })}
+      />,
+    );
+    const row = within(await openMenu(user)).getByRole("switch", { name: /wiki/ });
+    expectWaiting(row);
+    row.focus();
+    await user.keyboard("[Space]");
+    expect(row).toHaveFocus();
+    expect(onServersChange).not.toHaveBeenCalled();
+  });
+
   it("shows Checking… on a held Jira row only while the Jira list loads", async () => {
     const user = userEvent.setup();
     const { rerender } = render(
@@ -1645,6 +1720,33 @@ describe("ConnectorsMenu list states, one rule for every provider", () => {
     expect(status).not.toBeEmptyDOMElement();
     rerender(view({ loading: true }));
     expect(status).toHaveTextContent("Loading…");
+  });
+
+  it("finishes an MCP catalog retry while the runtime decision is still pending", async () => {
+    const user = userEvent.setup();
+    const onRetry = vi.fn();
+    const view = (serversFailed: boolean, loading: boolean): ReactNode => (
+      <ConnectorsMenu
+        {...props({
+          serversFailed,
+          loading,
+          serverSelectionPending: true,
+          onRetryServers: onRetry,
+        })}
+      />
+    );
+    const { rerender } = render(view(true, false));
+    const menu = await openMenu(user);
+    const retry = within(menu).getByRole("button", { name: /MCP.*Load again/u });
+    await user.click(retry);
+    expect(onRetry).toHaveBeenCalledOnce();
+    rerender(view(false, true));
+    expect(retry).toHaveAttribute("aria-disabled", "true");
+    rerender(view(false, false));
+    expect(retry).not.toBeInTheDocument();
+    expect(
+      within(menu).getByText("Checking which MCP servers this runtime can use…"),
+    ).toBeVisible();
   });
 
   it.each(PROVIDERS)("%s: keeps focus on the switch while its change is saved", async (name) => {

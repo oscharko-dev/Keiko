@@ -10,6 +10,7 @@ import type { CodingRuntimeHoldResult } from "./codingRuntimeManager.js";
 import type {
   CodingRuntimeRevertState,
   CodingRuntimeStagedRevertOutcome,
+  CodingRuntimeUndoUnavailable,
 } from "./codingRuntimeRevert.js";
 
 /**
@@ -49,7 +50,7 @@ const CODING_RUNTIME_UNDO_WINDOW_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["opened", "closed", "hold-failed"],
+      values: ["opened", "closed", "hold-failed", "ended-with-keiko"],
     },
     reason: {
       type: "string",
@@ -94,6 +95,8 @@ export interface CodingRuntimeUndoWindowDeps {
   readonly canHold: () => boolean;
   /** What the run's newest turn changed, or the undo staged for it. */
   readonly revertState: (runId: string) => Promise<CodingRuntimeRevertState | undefined>;
+  /** Told when the run offers no Undo for a turn that changed files; the run is not held for it. */
+  readonly noteUndoUnavailable?: (runId: string, reason: CodingRuntimeUndoUnavailable) => void;
   /** Ends the run's authority but keeps its runtime (`CodingRuntimeManager.hold`). */
   readonly hold: (
     runId: string,
@@ -135,6 +138,7 @@ export class CodingRuntimeUndoWindow {
   private window: OpenWindow | undefined;
   /** Runs whose window is closing: their staged undo commits and their runtime stops and retains. */
   private readonly ending = new Set<string>();
+  private readonly endedWithKeiko = new Set<string>();
   /** Every close or release still committing or stopping; a later close waits for them. */
   private readonly endingWork = new Set<Promise<void>>();
 
@@ -160,7 +164,7 @@ export class CodingRuntimeUndoWindow {
 
   private async undoable(runId: string): Promise<boolean> {
     try {
-      const state = await this.deps.revertState(runId);
+      const state = await this.readRevertState(runId);
       return (
         state !== undefined &&
         (state.staged ||
@@ -176,6 +180,12 @@ export class CodingRuntimeUndoWindow {
       recordUndoWindowHoldFailed(this.deps.activityLog, runId, error);
       return false;
     }
+  }
+
+  private async readRevertState(runId: string): Promise<CodingRuntimeRevertState | undefined> {
+    const state = await this.deps.revertState(runId);
+    if (state?.unavailable !== undefined) this.deps.noteUndoUnavailable?.(runId, state.unavailable);
+    return state;
   }
 
   /** The settled run whose runtime is held for undo, if any. */
@@ -201,6 +211,22 @@ export class CodingRuntimeUndoWindow {
     timer.unref();
     this.window = { runId, openedAtMs: this.deps.now(), timer };
     recordUndoWindowOpened(this.deps.activityLog, runId, windowMs);
+  }
+
+  /**
+   * Records once that a finished run has no Undo because the Keiko that ran it has ended. After a
+   * crash no `closed` line was written, so this line is what completes that run's timeline.
+   */
+  public noteEndedWithKeiko(runId: string): void {
+    if (this.endedWithKeiko.has(runId)) return;
+    this.endedWithKeiko.add(runId);
+    undoWindowLog(this.deps.activityLog).write(
+      activityLogEvent(
+        CODING_RUNTIME_UNDO_WINDOW_OPERATION,
+        { level: "info", correlationId: correlationIdOrUnknown(runId) },
+        { runId, event: "ended-with-keiko" },
+      ),
+    );
   }
 
   /** Closes the open window, if any: commits a staged undo, then stops the held runtime. */

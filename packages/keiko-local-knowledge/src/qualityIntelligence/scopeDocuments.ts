@@ -140,13 +140,20 @@ function readWholeText(
     const text = cipher.openText(single.normalized_text);
     return text.length <= maxChars ? text : undefined;
   }
+  // Check size in the same statement so a concurrent write cannot change it between the
+  // bound check and the text read. Oversized windows never leave SQLite.
   const windows = db
     .prepare(
-      "SELECT normalized_text, character_start, character_end FROM document_text_windows WHERE capsule_id = :c AND document_id = :d ORDER BY window_index",
+      [
+        "SELECT normalized_text, character_start, character_end FROM document_text_windows",
+        "WHERE capsule_id = :c AND document_id = :d",
+        "AND NOT EXISTS (SELECT 1 FROM document_text_windows",
+        "WHERE capsule_id = :c AND document_id = :d AND character_end > :bound)",
+        "ORDER BY window_index",
+      ].join(" "),
     )
-    .all(params) as unknown as readonly WindowRow[];
+    .all({ ...params, bound: maxChars }) as unknown as readonly WindowRow[];
   if (windows.length === 0) return undefined;
-  if ((windows.at(-1)?.character_end ?? Number.POSITIVE_INFINITY) > maxChars) return undefined;
   const parts: string[] = [];
   let expected = 0;
   for (const window of windows) {
@@ -256,9 +263,52 @@ function documentIdentity(row: DocumentRow): Omit<ScopeDocument, "text" | "secti
   };
 }
 
-export interface ScopeDocumentText extends Omit<ScopeDocument, "sections"> {
+export interface ScopeDocumentIdentity extends Omit<ScopeDocument, "sections" | "text"> {
   readonly mediaType: string;
   readonly extractionStatus: typeof EXTRACTED_STATUS;
+}
+
+export interface ScopeDocumentText extends ScopeDocumentIdentity {
+  readonly text: string;
+}
+
+type ExtractedDocumentRow = DocumentRow & { readonly media_type: string };
+
+function exactDocumentRow(
+  db: DatabaseSync,
+  scope: ScopeDocumentScope,
+  document: Pick<ScopeDocument, "capsuleId" | "documentId">,
+): ExtractedDocumentRow | undefined {
+  if (!scope.capsuleIds.includes(document.capsuleId)) return undefined;
+  const row = db
+    .prepare(
+      "SELECT id, capsule_id, source_id, content_hash, safe_display_name, media_type FROM documents WHERE id = :d AND capsule_id = :c AND status = :s",
+    )
+    .get({ d: document.documentId, c: document.capsuleId, s: EXTRACTED_STATUS }) as
+    ExtractedDocumentRow | undefined;
+  return row !== undefined &&
+    (scope.sourceFilter === undefined ||
+      scope.sourceFilter.includes(row.source_id as KnowledgeSourceId))
+    ? row
+    : undefined;
+}
+
+function extractedIdentity(row: ExtractedDocumentRow): ScopeDocumentIdentity {
+  return {
+    ...documentIdentity(row),
+    mediaType: row.media_type,
+    extractionStatus: EXTRACTED_STATUS,
+  };
+}
+
+/** Resolve one exact extracted document in the current scope without loading its text. */
+export function readScopeDocumentIdentity(
+  store: KnowledgeStore,
+  scope: ScopeDocumentScope,
+  document: Pick<ScopeDocument, "capsuleId" | "documentId">,
+): ScopeDocumentIdentity | undefined {
+  const row = exactDocumentRow(store._internal.db, scope, document);
+  return row === undefined ? undefined : extractedIdentity(row);
 }
 
 /** Read one exact extracted document from its current resolved scope using the document key. */
@@ -267,22 +317,11 @@ export function readScopeDocumentText(
   scope: ScopeDocumentScope,
   document: Pick<ScopeDocument, "capsuleId" | "documentId">,
 ): ScopeDocumentText | undefined {
-  if (!scope.capsuleIds.includes(document.capsuleId)) return undefined;
   const { db, contentCipher } = store._internal;
-  const row = db
-    .prepare(
-      "SELECT id, capsule_id, source_id, content_hash, safe_display_name, media_type FROM documents WHERE id = :d AND capsule_id = :c AND status = :s",
-    )
-    .get({ d: document.documentId, c: document.capsuleId, s: EXTRACTED_STATUS }) as
-    (DocumentRow & { readonly media_type: string }) | undefined;
+  const row = exactDocumentRow(db, scope, document);
   if (row === undefined) return undefined;
-  const identity = documentIdentity(row);
-  if (scope.sourceFilter !== undefined && !scope.sourceFilter.includes(identity.sourceId))
-    return undefined;
   const text = readWholeText(db, contentCipher, row, SCOPE_DOCUMENT_CHARS_MAX);
-  return text === undefined
-    ? undefined
-    : { ...identity, mediaType: row.media_type, extractionStatus: EXTRACTED_STATUS, text };
+  return text === undefined ? undefined : { ...extractedIdentity(row), text };
 }
 
 function toDocument(store: KnowledgeStore, row: DocumentRow, text: string): ScopeDocument {

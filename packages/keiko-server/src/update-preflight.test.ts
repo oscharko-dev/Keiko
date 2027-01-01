@@ -884,53 +884,56 @@ describe("update preflight service", () => {
     deps.store.close();
   });
 
-  it("uses GitHub Release Assets instead of the npm registry for portable-managed preflight", async () => {
-    const target: UpdatePortableTarget = "macos-arm64";
-    const fetchImpl = vi.fn<typeof fetch>((input) => {
-      const url = requestUrl(input);
-      if (url.endsWith("/releases/latest"))
-        return Promise.resolve(jsonResponse(portableRelease(target)));
-      if (url.endsWith(`${target}-portable-manifest.json`)) {
-        return Promise.resolve(textResponse(JSON.stringify(portableManifest(target))));
-      }
-      if (url.endsWith(`${target}-SHA256SUMS.txt`)) {
-        return Promise.resolve(
-          textResponse(`${ARCHIVE_SHA}  ${UPDATE_PORTABLE_TARGET_ASSET_NAMES[target]}\n`),
-        );
-      }
-      return Promise.resolve(new Response("not found", { status: 404 }));
-    });
-    const deps = depsWith(fetchImpl);
+  it.each([undefined, "https://mirror.example"])(
+    "checks portable metadata and evidence via %s without npm",
+    async (mirror) => {
+      const target: UpdatePortableTarget = "macos-arm64";
+      const fetchImpl = vi.fn<typeof fetch>((input) => {
+        const url = requestUrl(input);
+        if (url.endsWith("/releases/latest"))
+          return Promise.resolve(jsonResponse(portableRelease(target)));
+        if (url.endsWith(`${target}-portable-manifest.json`)) {
+          return Promise.resolve(textResponse(JSON.stringify(portableManifest(target))));
+        }
+        if (url.endsWith(`${target}-SHA256SUMS.txt`)) {
+          return Promise.resolve(
+            textResponse(`${ARCHIVE_SHA}  ${UPDATE_PORTABLE_TARGET_ASSET_NAMES[target]}\n`),
+          );
+        }
+        return Promise.resolve(new Response("not found", { status: 404 }));
+      });
+      const deps = depsWith(fetchImpl, { env: { KEIKO_PORTABLE_RELEASE_MIRROR: mirror } });
 
-    const report = await runUpdatePreflight(deps, {
-      currentVersion: "0.2.10",
-      bundledCatalog: baseCatalog(),
-      installMode: () => portableMode(target),
-    });
+      const report = await runUpdatePreflight(deps, {
+        currentVersion: "0.2.10",
+        bundledCatalog: baseCatalog(),
+        installMode: () => portableMode(target),
+      });
 
-    expect(report.status).toBe("update-available");
-    expect(report.registryStatus).toBe("not-used");
-    expect(report.installabilitySource).toBe("github-release-asset");
-    expect(report.targetVersion).toBe("0.2.11");
-    expect(report.portableAsset).toMatchObject({
-      source: "github-release-asset",
-      target,
-      status: "eligible",
-      asset: {
-        assetId: 42,
-        releaseId: 987_654_321,
-        sha256: ARCHIVE_SHA,
-        checksumVerified: true,
-      },
-    });
-    expect(report.oneClickEligible).toBe(true);
-    expect(fetchImpl.mock.calls.map((call) => requestUrl(call[0]))).toEqual([
-      "https://api.github.com/repos/oscharko-dev/keiko/releases/latest",
-      `https://github.com/oscharko-dev/Keiko/releases/download/v0.2.11/${target}-portable-manifest.json`,
-      `https://github.com/oscharko-dev/Keiko/releases/download/v0.2.11/${target}-SHA256SUMS.txt`,
-    ]);
-    deps.store.close();
-  });
+      expect(report.status).toBe("update-available");
+      expect(report.registryStatus).toBe("not-used");
+      expect(report.installabilitySource).toBe("github-release-asset");
+      expect(report.targetVersion).toBe("0.2.11");
+      expect(report.portableAsset).toMatchObject({
+        source: "github-release-asset",
+        target,
+        status: "eligible",
+        asset: {
+          assetId: 42,
+          releaseId: 987_654_321,
+          sha256: ARCHIVE_SHA,
+          checksumVerified: true,
+        },
+      });
+      expect(report.oneClickEligible).toBe(true);
+      expect(fetchImpl.mock.calls.map((call) => requestUrl(call[0]))).toEqual([
+        `${mirror ?? "https://api.github.com"}/repos/oscharko-dev/keiko/releases/latest`,
+        `${mirror ?? "https://github.com"}/oscharko-dev/Keiko/releases/download/v0.2.11/${target}-portable-manifest.json`,
+        `${mirror ?? "https://github.com"}/oscharko-dev/Keiko/releases/download/v0.2.11/${target}-SHA256SUMS.txt`,
+      ]);
+      deps.store.close();
+    },
+  );
 
   it.each([true, false])(
     "allows release-trusted updates with platform-signed sidecars=%s",
@@ -2583,14 +2586,160 @@ describe("update preflight service", () => {
     review: () => Promise.resolve({ status: "reviewed", catalog: baseCatalog() }),
   };
 
+  const hour = 60 * 60_000;
+
+  it("shares one passive check at 24 hours and one after sleeping for three days", async () => {
+    let now = 0;
+    const review = vi.fn(REVIEWED.review);
+    const latest = vi.fn(() => "0.2.11");
+    const { deps, service } = npmService(
+      { known: () => "not-loaded", review },
+      { clock: () => new Date(now) },
+      latest,
+    );
+    const first = await service.getStartupReport(deps);
+    const startupCalls = latest.mock.calls.length;
+    now += 23 * hour;
+    expect(await service.getStartupReport(deps)).toBe(first);
+    expect(latest).toHaveBeenCalledTimes(startupCalls);
+    now += hour;
+    const [left, right] = await Promise.all([
+      service.getStartupReport(deps),
+      service.getStartupReport(deps),
+    ]);
+    expect(left).not.toBe(first);
+    expect(right).toBe(left);
+    expect(latest).toHaveBeenCalledTimes(2 * startupCalls);
+    now += 72 * hour;
+    const awake = await service.getStartupReport(deps);
+    expect(awake).not.toBe(left);
+    expect(await service.getStartupReport(deps)).toBe(awake);
+    expect(latest).toHaveBeenCalledTimes(3 * startupCalls);
+    expect(review).not.toHaveBeenCalled();
+    deps.store.close();
+  });
+
+  it("hands out the current report while a manual check is still running", async () => {
+    let release: () => void = () => undefined;
+    let entered: () => void = () => undefined;
+    const reviewing = new Promise<void>((resolve) => {
+      entered = resolve;
+    });
+    const reviewed = { status: "reviewed" as const, catalog: baseCatalog() };
+    const { deps, service } = npmService(
+      {
+        known: () => reviewed,
+        review: () =>
+          new Promise((resolve) => {
+            release = (): void => {
+              resolve(reviewed);
+            };
+            entered();
+          }),
+      },
+      { clock: () => new Date(0) },
+    );
+    const first = await service.getStartupReport(deps);
+    const manual = service.runManualCheck(deps);
+    await reviewing;
+    await expect(service.getStartupReport(deps)).resolves.toBe(first);
+    release();
+    await manual;
+    deps.store.close();
+  });
+
+  it("names a malformed mirror setting in the fetch failure line", async () => {
+    const events: ServerLogEvent[] = [];
+    const deps = depsWith(vi.fn<typeof fetch>(), {
+      env: { KEIKO_PORTABLE_RELEASE_MIRROR: "http://mirror.example" },
+      activityLog: { write: (event: ServerLogEvent): void => void events.push(event) },
+    });
+    await runUpdatePreflight(
+      deps,
+      {
+        currentVersion: "0.2.10",
+        bundledCatalog: baseCatalog(),
+        installMode: () => portableMode("macos-arm64"),
+      },
+      "mirror-setting-0001",
+    );
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        op: "update.portable-fetch.failed",
+        correlationId: "mirror-setting-0001",
+        errorKind: "validation-failed",
+        extra: expect.objectContaining({
+          reason: "mirror-setting-invalid",
+          releaseOrigin: "mirror",
+        }) as unknown,
+      }),
+    );
+    deps.store.close();
+  });
+
+  it("keeps the good report and waits an hour after a failed repeat", async () => {
+    let now = 0;
+    let version: string | undefined = "0.2.11";
+    const latest = vi.fn(() => version);
+    const { deps, service } = npmService(REVIEWED, { clock: () => new Date(now) }, latest);
+    const events: ServerLogEvent[] = [];
+    const logged = {
+      ...deps,
+      activityLog: { write: (event: ServerLogEvent): void => void events.push(event) },
+    };
+    const good = await service.getStartupReport(logged);
+    now += 24 * hour;
+    version = undefined;
+    latest.mockClear();
+    expect(await service.getStartupReport(logged, "repeat-check-0001")).toBe(good);
+    expect(latest).toHaveBeenCalled();
+    const line = events.find(
+      (event) =>
+        event.correlationId === "repeat-check-0001" && event.op === "update.registry.checked",
+    );
+    expect(line).toMatchObject({ level: "warn" });
+    expect(line?.extra).toMatchObject({ status: "unavailable", updateAvailable: false });
+    version = "0.2.12";
+    now += hour - 1;
+    expect(await service.getStartupReport(deps)).toBe(good);
+    now += 1;
+    expect((await service.getStartupReport(deps)).targetVersion).toBe(version);
+    deps.store.close();
+  });
+
+  it("retries a failed startup after an hour and dates the next day from manual success", async () => {
+    let now = 0;
+    const source: { version?: string } = {};
+    const { deps, service } = npmService(
+      REVIEWED,
+      { clock: () => new Date(now) },
+      () => source.version,
+    );
+    const failed = await service.getStartupReport(deps);
+    source.version = "0.2.11";
+    now += hour - 1;
+    expect(await service.getStartupReport(deps)).toBe(failed);
+    now += 1;
+    expect((await service.getStartupReport(deps)).targetVersion).toBe(source.version);
+    now += 23 * hour;
+    const asked = await service.runManualCheck(deps);
+    now += hour;
+    expect(await service.getStartupReport(deps)).toBe(asked);
+    now += 23 * hour;
+    expect(await service.getStartupReport(deps)).not.toBe(asked);
+    deps.store.close();
+  });
+
   // The window is opened again hours after the check; a button that then only fails is no offer.
   it("offers an update that can still be started when the window is opened later", async () => {
     let now = Date.parse("2026-12-22T08:00:00.000Z");
     const candidateAuthority = createUpdateCandidateAuthority({ now: () => now });
-    const { deps, service } = npmService(REVIEWED, {
-      candidateAuthority,
-      clock: () => new Date(now),
-    });
+    let version: string | undefined = "0.2.11";
+    const { deps, service } = npmService(
+      REVIEWED,
+      { candidateAuthority, clock: () => new Date(now) },
+      () => version,
+    );
     const asked = await service.runManualCheck(deps, "asked-correlation");
     expect(await service.getStartupReport(deps)).toBe(asked);
     now += 3 * 60 * 60_000;
@@ -2600,6 +2749,15 @@ describe("update preflight service", () => {
     expect({ ...later, candidate: undefined }).toEqual({ ...asked, candidate: undefined });
     // The renewed offer is the one that stays.
     expect(await service.getStartupReport(deps)).toBe(later);
+    now += 24 * hour;
+    version = undefined;
+    const [first, second] = await Promise.all([
+      service.getStartupReport(deps),
+      service.getStartupReport(deps),
+    ]);
+    expect(Date.parse(first.candidate?.expiresAt ?? "")).toBeGreaterThan(now);
+    expect(second).toBe(first);
+    expect({ ...first, candidate: undefined }).toEqual({ ...asked, candidate: undefined });
     deps.store.close();
   });
 
@@ -2655,6 +2813,56 @@ describe("update preflight service", () => {
     deps.store.close();
   });
 });
+
+describe.each(["1.13.0", "1.14.0"])(
+  "while next is 1.14.0 and latest is 1.13.0",
+  (currentVersion) => {
+    it("keeps the npm installation at the running version", async () => {
+      const fetchImpl = vi
+        .fn<typeof fetch>()
+        .mockResolvedValueOnce(jsonResponse({ latest: "1.13.0", next: "1.14.0" }))
+        .mockResolvedValueOnce(
+          jsonResponse({
+            ...portableRelease("windows-x64"),
+            tag_name: "v" + currentVersion,
+            html_url: "https://github.com/oscharko-dev/Keiko/releases/tag/v" + currentVersion,
+          }),
+        );
+      const deps = depsWith(fetchImpl);
+      const report = await runUpdatePreflight(deps, { currentVersion });
+      expect(report).toMatchObject({
+        status: "current",
+        updateAvailable: false,
+        targetVersion: currentVersion,
+        blockers: [],
+        warnings: [],
+        release: { tag: "v" + currentVersion },
+      });
+      expect(requestUrl(fetchImpl.mock.calls.at(0)?.[0] ?? "")).toContain("/dist-tags");
+      deps.store.close();
+    });
+    it("leaves Windows downloads current without asking for an older archive", async () => {
+      const release: unknown = JSON.parse(
+        JSON.stringify(portableRelease("windows-x64")).replaceAll("0.2.11", "1.13.0"),
+      );
+      const fetchImpl = vi.fn<typeof fetch>().mockResolvedValueOnce(jsonResponse(release));
+      const deps = depsWith(fetchImpl);
+      const report = await runUpdatePreflight(deps, {
+        currentVersion,
+        installMode: () => portableMode("windows-x64"),
+      });
+      expect(report).toMatchObject({
+        status: "current",
+        updateAvailable: false,
+        blockers: [],
+        warnings: [],
+      });
+      expect(fetchImpl).toHaveBeenCalledTimes(1);
+      expect(requestUrl(fetchImpl.mock.calls.at(0)?.[0] ?? "")).toMatch(/\/releases\/latest$/u);
+      deps.store.close();
+    });
+  },
+);
 
 describe("update preflight route handlers", () => {
   it("reuses the startup session on GET and retries on manual POST", async () => {

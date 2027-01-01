@@ -28,6 +28,11 @@ import { EvidenceReadError, EvidenceWriteError, InvalidRunIdError } from "./erro
 const OVER_LONG_RUN_ID = "a".repeat(251);
 
 describe("resolveEvidenceDir — precedence (C4)", () => {
+  it("uses the workspace evidence folder when KEIKO_EVIDENCE_DIR is empty", () => {
+    expect(resolveEvidenceDir(undefined, { KEIKO_EVIDENCE_DIR: "" })).toBe("./.keiko/evidence");
+    expect(resolveEvidenceDir("/explicit", { KEIKO_EVIDENCE_DIR: "" })).toBe("/explicit");
+  });
+
   it("prefers the explicit value over env and default", () => {
     expect(resolveEvidenceDir("/explicit", { KEIKO_EVIDENCE_DIR: "/env" })).toBe("/explicit");
   });

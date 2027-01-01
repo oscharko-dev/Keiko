@@ -8,7 +8,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   foreignOriginDigest,
   readVerifiedRepositoryIdentity,
@@ -54,7 +54,7 @@ describe("readVerifiedRepositoryIdentity", () => {
     git(["remote", "add", "origin", "git@github.com:acme/widgets.git"]);
     await expect(readVerifiedRepositoryIdentity({ workspace }, LOCAL_DIGEST)).resolves.toEqual({
       kind: "github-origin",
-      digest: codingWorkbenchRemoteDigest("acme/widgets"),
+      digest: githubOriginDigest(githubComOrigin("acme/widgets")),
     });
   });
 
@@ -68,6 +68,56 @@ describe("readVerifiedRepositoryIdentity", () => {
       kind: "foreign-origin",
       digest: foreignOriginDigest(url),
     });
+  });
+});
+
+describe("a run on a connected GitHub server", () => {
+  const REMOTE = "https://git.example.test/acme/app.git";
+  const ORIGIN = { webUrl: "https://git.example.test", ownerAndRepo: "acme/app" };
+  const DIGEST = githubOriginDigest(ORIGIN);
+  const resolveOrigin = (url: string): typeof ORIGIN | undefined =>
+    url === REMOTE ? ORIGIN : undefined;
+
+  beforeEach(() => {
+    git(["remote", "add", "origin", REMOTE]);
+  });
+
+  it("is admitted as a GitHub repository while the server is connected", async () => {
+    await expect(
+      readVerifiedRepositoryIdentity({ workspace }, LOCAL_DIGEST, { resolveOrigin }),
+    ).resolves.toEqual({ kind: "github-origin", digest: DIGEST });
+  });
+
+  it("keeps its repository when the connection is removed", async () => {
+    await expect(
+      readVerifiedRepositoryIdentity({ workspace }, LOCAL_DIGEST, {
+        resolveOrigin: () => undefined,
+        admittedDigest: DIGEST,
+      }),
+    ).resolves.toEqual({ kind: "github-origin", digest: DIGEST });
+  });
+
+  it("stays a plain Git run when the server is connected only later", async () => {
+    const admittedDigest = foreignOriginDigest(REMOTE);
+    await expect(
+      readVerifiedRepositoryIdentity({ workspace }, LOCAL_DIGEST, {
+        resolveOrigin,
+        admittedDigest,
+      }),
+    ).resolves.toEqual({ kind: "foreign-origin", digest: admittedDigest });
+  });
+
+  it.each([
+    ["the same name on github.com", "https://github.com/acme/app.git"],
+    ["another repository on the server", "https://git.example.test/acme/other.git"],
+    ["the same name on another server", "https://git.attacker.test/acme/app.git"],
+  ])("sees that the remote was replaced by %s", async (_case, url) => {
+    git(["remote", "set-url", "origin", url]);
+    const identity = await readVerifiedRepositoryIdentity({ workspace }, LOCAL_DIGEST, {
+      resolveOrigin,
+      admittedDigest: DIGEST,
+    });
+    expect(identity.digest).not.toBe(DIGEST);
   });
 });
 

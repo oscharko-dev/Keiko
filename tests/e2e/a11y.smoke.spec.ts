@@ -1,3 +1,5 @@
+import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
+import { expectCentredButtonIcons, pressComposerEntry } from "./support/chat-composer.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -13,6 +15,8 @@ import {
 } from "./support/a11y-surfaces.js";
 import { type AxeViolation, formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import { allControlsTabKey } from "./support/keyboard-navigation.js";
+import { settleAnimations } from "./support/settle-animations.js";
 import { openEditorWorkspace, seedEditorWindow } from "./support/editorWorkspace.js";
 
 // Documented baseline of pre-existing real-browser serious/critical violations that this gate does
@@ -130,13 +134,13 @@ async function registerProject(request: APIRequestContext, root: string): Promis
  * Pin locale and theme through the app's OWN persistence keys, so the scan measures the real
  * themed render rather than an attribute poked onto <html> after hydration.
  */
-async function seedShell(page: Page, theme: A11yTheme): Promise<void> {
+async function seedShell(page: Page, theme: A11yTheme, locale = "en"): Promise<void> {
   await page.addInitScript(
     ({ argument: value }) => {
-      window.localStorage.setItem("keiko.locale", "en");
-      window.localStorage.setItem("keiko.theme", value);
+      window.localStorage.setItem("keiko.locale", value.locale);
+      window.localStorage.setItem("keiko.theme", value.theme);
     },
-    await workspaceStorageArgs(page, theme),
+    await workspaceStorageArgs(page, { theme, locale }),
   );
 }
 
@@ -211,29 +215,73 @@ function updateNoticeOpener(severity: UpdateNoticeSeverity): SurfaceOpener {
     const notice = page.getByRole(role, { name: "Keiko update notification" });
     await expect(notice).toBeVisible();
     // The notice fades in from opacity 0; a scan during that fade measures a blend, not its colours.
-    await notice.evaluate(async (element) => {
-      await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
-    });
+    await settleAnimations(notice);
     return ".update-notice";
   };
 }
 
-const openChatWindow: SurfaceOpener = async (page, request, theme) => {
+async function openChatWindow(
+  page: Page,
+  request: APIRequestContext,
+  theme: A11yTheme,
+  locale?: string,
+): Promise<string> {
   const chat = await createChat(request);
-  await seedShell(page, theme);
+  await seedShell(page, theme, locale);
   await seedWindow(
     page,
     windowEntry(CHAT_WINDOW_ID, "chat", { chatId: chat.id, title: chat.title }),
   );
-  await page.goto("/");
+  await page.goto(locale === undefined ? "/" : `/${editorM11PairingFragment("skills-a11y")}`);
   const chatWindow = page.getByRole("region", { name: `Chat — ${chat.title}` });
   await expect(chatWindow).toBeVisible();
-  await expect(chatWindow.getByRole("textbox", { name: "Chat message" })).toBeVisible();
-  await chatWindow.locator(".chatw-empty").evaluate(async (element) => {
-    await Promise.allSettled(element.getAnimations().map((animation) => animation.finished));
-  });
+  await expect(
+    chatWindow.getByRole("textbox", { name: locale === "de" ? "Chatnachricht" : "Chat message" }),
+  ).toBeVisible();
+  await settleAnimations(chatWindow.locator(".chatw-empty"));
   return `.window[data-window-id="${CHAT_WINDOW_ID}"]`;
-};
+}
+
+for (const theme of A11Y_THEMES) {
+  for (const locale of ["de", "en"]) {
+    test(`Skills dialog accessibility ${locale} ${theme} @smoke`, async ({ page, request }) => {
+      await page.setViewportSize({ width: 1280, height: 900 });
+      const chat = await openChatWindow(page, request, theme, locale);
+      await pressComposerEntry(page.locator(chat), "skill");
+      const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
+      const create = dialog.getByRole("button", {
+        name: locale === "de" ? "Neuer Skill" : "New skill",
+        exact: true,
+      });
+      await expect(create).toBeVisible();
+      const upload = dialog.getByLabel(locale === "de" ? "Importieren" : "Import", { exact: true });
+      await expect(upload).toBeEnabled();
+      await expect(
+        dialog.getByRole("button", {
+          name: locale === "de" ? "Mit KI entwerfen" : "Draft with AI",
+        }),
+      ).toHaveCount(1);
+      await settleAnimations(dialog);
+      const frame = await dialog.boundingBox();
+      expect(frame?.x).toBeGreaterThanOrEqual(32);
+      expect(frame?.y).toBeGreaterThanOrEqual(32);
+      await expectNoViolations(
+        page,
+        'dialog[open][aria-modal="true"]',
+        `Skills (${locale}, ${theme})`,
+      );
+      await create.click();
+      await expect(
+        dialog.getByRole("button", { name: locale === "de" ? "Speichern" : "Save", exact: true }),
+      ).toBeVisible();
+      await expectNoViolations(
+        page,
+        'dialog[open][aria-modal="true"]',
+        `Skill editor (${locale}, ${theme})`,
+      );
+    });
+  }
+}
 
 const openCommandPalette: SurfaceOpener = async (page, _request, theme) => {
   await shellReady(page, theme);
@@ -333,12 +381,7 @@ const openDeleteConfirm: SurfaceOpener = async (page, request, theme) => {
   expect(await dialog.evaluate((element) => element.tagName)).toBe("DIALOG");
   const confirm = dialog.getByRole("button", { name: "Delete" });
   const cancel = dialog.getByRole("button", { name: "Cancel" });
-  // macOS WebKit follows Safari's default field-only Tab navigation; Option-Tab includes buttons.
-  // Linux WebKit and the other engines retain ordinary Tab navigation.
-  const tab =
-    process.platform === "darwin" && page.context().browser()?.browserType().name() === "webkit"
-      ? "Alt+Tab"
-      : "Tab";
+  const tab = await allControlsTabKey(page);
   await expect(confirm).toBeFocused();
   await page.keyboard.press(tab);
   await expect(cancel).toBeFocused();
@@ -402,6 +445,7 @@ for (const surface of A11Y_SURFACES) {
     }) => {
       const selector = await open(page, request, theme);
       await expectNoViolations(page, selector, `${surface.label} (${theme})`);
+      await expectCentredButtonIcons(page);
     });
   }
 }

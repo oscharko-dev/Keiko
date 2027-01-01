@@ -1,3 +1,4 @@
+import { cleanChatProjects } from "./support/chat-project-cleanup.js";
 import { directStreamSlotNames } from "../../packages/keiko-ui/src/lib/browser-stream-slots.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
@@ -11,7 +12,11 @@ import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 import { refuseLostSessionReads } from "./support/lost-browser-session.js";
 import { runAxe, formatViolations } from "./support/axe.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
-import { expectComposerControlsToFit } from "./support/chat-composer.js";
+import {
+  expectCentredButtonIcons,
+  expectComposerControlsToFit,
+  pressComposerEntry,
+} from "./support/chat-composer.js";
 
 // GEN-TEST-RELEASE-GATE-002 / GEN-TEST-E2E-006 — the ONLY CI browser gate never sent a chat message:
 // the central product flow (composer -> POST /api/desktop/chat/stream -> BFF -> gateway -> provider
@@ -114,17 +119,19 @@ async function seedChatWindow(page: Page, chat: ChatResponse["chat"]): Promise<v
 // This server outlives the browser context. Retire the registered project before removing
 // its directory so the next New Chat cannot open a missing workspace.
 test.afterEach(async ({ request }): Promise<void> => {
-  for (const root of tempProjects.splice(0)) {
-    try {
+  await cleanChatProjects(
+    tempProjects.splice(0),
+    async (root) => {
       const removed = await request.delete("/api/projects", {
         params: { path: root },
         headers: { ...MUTATION_HEADERS, "Content-Type": "application/json" },
       });
       expect(removed.status(), await removed.text()).toBe(204);
-    } finally {
+    },
+    (root) => {
       rmSync(root, { recursive: true, force: true });
-    }
-  }
+    },
+  );
 });
 
 async function connectedReadMetadataChat(request: APIRequestContext): Promise<{
@@ -431,7 +438,7 @@ test("keeps a long private skill preview keyboard-scrollable and accessible @smo
   await page.addInitScript({ path: createRequire(import.meta.url).resolve("axe-core/axe.min.js") });
   await openFixtureComposer(page, request);
   await page.goto(`/${editorM11PairingFragment("skill-preview-keyboard")}`);
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "skill");
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   const body = "# Long synthetic method\n\n" + "Review the next boundary.\n\n".repeat(60);
   const upload = dialog.getByLabel("Import", { exact: true });
@@ -466,6 +473,13 @@ test("keeps a long private skill preview keyboard-scrollable and accessible @smo
 
 async function uploadAndSelectBoundarySkill(page: Page): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
+  await expect(dialog).toBeVisible();
+  const inset = await dialog.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return Math.min(box.left, box.top, innerWidth - box.right, innerHeight - box.bottom);
+  });
+  expect(inset).toBeGreaterThanOrEqual(32);
+  await expect(dialog.getByRole("button", { name: "New skill", exact: true })).toHaveCount(1);
   const body = readFileSync(new URL("./fixtures/private-markdown-skill.md", import.meta.url));
   await expect(dialog.getByLabel("Import", { exact: true })).toBeEnabled();
   const chooser = page.waitForEvent("filechooser");
@@ -479,6 +493,7 @@ async function uploadAndSelectBoundarySkill(page: Page): Promise<void> {
     .filter({ hasText: "Synthetic boundary method" })
     .getByRole("button", { name: "Use in this chat", exact: true });
   await expect(selection).toBeVisible();
+  await expectCentredButtonIcons(page);
   await selection.click();
   await expect(dialog.getByRole("button", { name: "Active in this chat" })).toBeVisible();
   await dialog.getByRole("button", { name: "Close skills" }).click();
@@ -500,7 +515,7 @@ test("restores an open private skill dialog after same-document launcher pairing
   ]);
   const inventory = "**/api/coding-workbench/app-session/browser";
   await page.route(inventory, (route) => route.fulfill({ json: { state: "unavailable" } }));
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "skill");
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   const unpaired = dialog.getByText(/choose Connect browser, then open Skills again/u);
   await expect(unpaired).toBeVisible();
@@ -537,6 +552,14 @@ test("restores an open private skill dialog after same-document launcher pairing
   await expect(dialog).toHaveAttribute("data-pairing-witness", "same-dialog");
   await expect(page).toHaveURL(/\/$/u);
   await uploadAndSelectBoundarySkill(page);
+  const remove = page.getByRole("button", { name: "Remove skill from this chat" });
+  await expect(remove).toBeVisible();
+  await expectCentredButtonIcons(page, remove);
+  const name = page
+    .getByRole("button", { name: /Synthetic boundary method.*v1/u })
+    .getByText("Synthetic boundary method", { exact: true });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   await expect(composer).toHaveText(draft);
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.locator('article[data-role="assistant"]').last()).toContainText(
@@ -551,7 +574,7 @@ test("applies a selected private skill once across compaction and reload, then r
   const fixture = await openFixtureComposer(page, request);
   await page.goto(`/${editorM11PairingFragment("chat-skills")}`);
   const composer = page.getByRole("textbox", { name: "Chat message" });
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "skill");
   await uploadAndSelectBoundarySkill(page);
   const chip = page.getByRole("button", { name: /Synthetic boundary method.*v1/ });
   await expect(chip).toBeVisible();
@@ -599,7 +622,7 @@ test("creates, reviews, exports and reimports a private skill without automatic 
 }, testInfo) => {
   await openFixtureComposer(page, request);
   await page.goto(`/${editorM11PairingFragment("skill-authoring")}`);
-  await page.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "skill");
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   await dialog
     .getByRole("complementary", { name: "Skill library" })
@@ -919,7 +942,7 @@ test("keeps model selection and context disclosure inside a short viewport @smok
 }) => {
   await page.setViewportSize({ width: 1116, height: 850 });
   await openFixtureComposer(page, request);
-  const model = page.getByRole("combobox", { name: "Models", exact: true });
+  const model = page.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u });
   await model.click();
   await expect(page.getByPlaceholder("Search models...")).toHaveCount(0);
   const menu = page.getByRole("listbox");
@@ -964,8 +987,10 @@ test("scrolls and searches twelve models while offering attachments to text-only
     },
   );
   await openFixtureComposer(page, request);
+  await page.locator("[data-composer-plus]").click();
   await expect(page.getByRole("button", { name: "Attach file", exact: true })).toBeEnabled();
-  await page.getByRole("combobox", { name: "Models", exact: true }).click();
+  await page.keyboard.press("Escape");
+  await page.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u }).click();
   const menu = page.getByRole("listbox");
   await menu.hover();
   await page.mouse.wheel(0, 1000);

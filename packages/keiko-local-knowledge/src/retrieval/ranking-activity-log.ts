@@ -50,6 +50,7 @@ const KNOWLEDGE_POD_RANKED = defineActivityLogOperation({
     refusedPodCount: COUNT,
     queryVariantCount: COUNT,
     denseCandidateCount: COUNT,
+    vectorRefreshFallbackCount: { ...COUNT, required: false },
     lexicalCandidateCount: COUNT,
     fusedCandidateCount: COUNT,
     returnedPassageCount: COUNT,
@@ -58,6 +59,7 @@ const KNOWLEDGE_POD_RANKED = defineActivityLogOperation({
     lexicalZeroCoverageCount: COUNT,
     lexicalCountQueryCount: COUNT,
     weightedTermGroupCount: COUNT,
+    excessiveGroupCount: COUNT,
     weighedPassageCount: COUNT,
     weightRaisedPassageCount: COUNT,
     exactTermPassageCount: COUNT,
@@ -109,6 +111,7 @@ export interface KnowledgePodRanking extends RankingEffects {
   readonly activity: LexicalActivity;
   readonly durationMs: number;
   readonly admittedPodCount: number;
+  readonly vectorRefreshFallbackCount: number;
   readonly refusedPodCount: number;
   readonly returnedPassageCount: number;
   readonly noEvidenceReason: SearchEmptyReason | undefined;
@@ -140,6 +143,9 @@ export function logKnowledgePodRanking(
         lexicalIndex: diagnostics.lexicalIndex,
         queryVariantCount: diagnostics.queryVariantCount,
         denseCandidateCount: diagnostics.denseCandidateCount,
+        ...(ranking.vectorRefreshFallbackCount === 0
+          ? {}
+          : { vectorRefreshFallbackCount: ranking.vectorRefreshFallbackCount }),
         lexicalCandidateCount: diagnostics.lexicalCandidateCount,
         fusedCandidateCount: diagnostics.fusedCandidateCount,
         lexicalOrFallbackUsed: diagnostics.lexicalOrFallbackUsed,
@@ -163,6 +169,7 @@ export function logKnowledgePodRanking(
 function lexicalActivityFields(activity: LexicalActivity): {
   readonly lexicalCountQueryCount: number;
   readonly weightedTermGroupCount: number;
+  readonly excessiveGroupCount: number;
   readonly weighedPassageCount: number;
   readonly weightRaisedPassageCount: number;
   readonly exactTermPassageCount: number;
@@ -174,6 +181,7 @@ function lexicalActivityFields(activity: LexicalActivity): {
   return {
     lexicalCountQueryCount: activity.countQueries,
     weightedTermGroupCount: activity.weightedGroups,
+    excessiveGroupCount: activity.excessiveGroupCounts,
     weighedPassageCount: activity.weighedPassages,
     weightRaisedPassageCount: activity.weightRaisedPassages,
     exactTermPassageCount: activity.exactTermPassages,

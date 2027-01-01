@@ -1,33 +1,14 @@
-// Issue #1563, Epic #1556 — AC4 accessibility verification for the voice dialogue mode surfaces.
-//
-// VoiceDialogMode.test.tsx pins each surface's individual a11y attributes; this suite is the
-// CONSOLIDATED accessibility audit the issue requires for maintainer review before epic closure. It runs
-// the seven WCAG-relevant checks across every dialogue surface and session state, then feeds the results
-// into the production evaluation engine (scoreDialogueAccessibility) so the accessibility verdict is part
-// of the same GO / NO-GO scorecard the report renders.
-//
-// Checks: an automated axe pass over the whole composed surface; keyboard operability (native
-// button/switch semantics); stable accessible names; focus return to a recovery control on error; a
-// live-region status that announces the session state; comprehension that does not depend on motion (the
-// animated dot is decorative and the headline text always carries the state); and status that does not
-// depend on colour alone (every state has a distinct text headline and a state data attribute).
-
+import type { ReactNode } from "react";
 import { render, screen, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
-import type { VoicePersona } from "@oscharko-dev/keiko-contracts";
 import {
-  VoiceDialogControls,
+  VoiceDialogAnnouncement,
+  VoiceDialogInterruptButton,
   VoiceDialogModeSwitch,
-  VoiceDialogSessionStatus,
-  VoiceDialogTurnControls,
-  VoiceProfileSelect,
 } from "../../VoiceDialogMode";
-import {
-  voiceDialogStateHeadline,
-  voiceDialogStateIsLive,
-  type VoiceDialogState,
-} from "../voice-dialog-state";
+import { VoiceRealtimeStatus } from "../../VoiceRealtime";
+import { voiceAuraStateHeadline, type VoiceAuraState } from "../voice-dialog-state";
 import {
   DIALOGUE_A11Y_CHECKS,
   scoreDialogueAccessibility,
@@ -35,9 +16,11 @@ import {
   type DialogueAccessibilityObservation,
 } from "./index";
 
-const ALL_STATES: readonly VoiceDialogState[] = [
-  "idle",
-  "connecting",
+const ALL_STATES: readonly VoiceAuraState[] = [
+  "ready",
+  "preparing",
+  "reconnecting",
+  "checking-sources",
   "listening",
   "thinking",
   "speaking",
@@ -46,58 +29,43 @@ const ALL_STATES: readonly VoiceDialogState[] = [
   "error",
 ];
 
-const PERSONAS: readonly VoicePersona[] = ["male", "female", "neutral"];
-
-function renderControls(state: VoiceDialogState): void {
-  render(
-    <VoiceDialogControls
-      state={state}
-      muted={false}
-      onToggleMute={vi.fn()}
-      onStop={vi.fn()}
-      onLeave={vi.fn()}
-      personas={PERSONAS}
-      selectedPersona="neutral"
-      onSelectPersona={vi.fn()}
-    />,
+function liveFeedback(state: VoiceAuraState): ReactNode {
+  return (
+    <>
+      <VoiceDialogAnnouncement headline={voiceAuraStateHeadline(state)} />
+      {state === "error" ? (
+        <VoiceRealtimeStatus
+          phase="error"
+          error={{ reason: "connection-failed", message: "Connection lost." }}
+          onRetry={vi.fn()}
+          onDismiss={vi.fn()}
+        />
+      ) : null}
+    </>
   );
 }
 
-// A composed dialogue panel mirroring how ChatWindow renders an active session: the switch, the live
-// status strip, the session controls cluster, and the per-turn controls together.
-function renderPanel(state: VoiceDialogState): HTMLElement {
+function renderPanel(state: VoiceAuraState): HTMLElement {
   const { container } = render(
     <div>
       <VoiceDialogModeSwitch active onToggle={vi.fn()} />
-      <VoiceProfileSelect personas={PERSONAS} selected="neutral" onSelect={vi.fn()} />
-      <VoiceDialogSessionStatus state={state} />
-      <VoiceDialogControls
-        state={state}
-        muted={false}
-        onToggleMute={vi.fn()}
-        onStop={vi.fn()}
-        onLeave={vi.fn()}
-        personas={PERSONAS}
-        selectedPersona="neutral"
-        onSelectPersona={vi.fn()}
-      />
-      <VoiceDialogTurnControls
-        listening={state === "listening"}
-        speaking={state === "speaking"}
-        canInterrupt={state === "speaking"}
-        onListen={vi.fn()}
-        onInterrupt={vi.fn()}
-      />
+      {state === "error" ? null : (
+        <VoiceDialogInterruptButton
+          iconOnly
+          canInterrupt={state === "speaking"}
+          onInterrupt={vi.fn()}
+        />
+      )}
+      {liveFeedback(state)}
     </div>,
   );
   return container;
 }
 
 describe("AC4 — dialogue accessibility checks", () => {
-  it("axe-clean: the composed dialogue surface has no accessibility violations in any session state", async () => {
+  it("axe-clean: checks isolated controls across voice headlines", async () => {
     for (const state of ALL_STATES) {
       const container = renderPanel(state);
-      // eslint-disable-next-line no-await-in-loop -- axe must run per rendered state, serially
       const results = await axe(container);
       expect(results).toHaveNoViolations();
     }
@@ -106,15 +74,9 @@ describe("AC4 — dialogue accessibility checks", () => {
   it("keyboard-operable: every interactive control exposes a native button/switch role", () => {
     renderPanel("speaking");
     expect(screen.getByRole("switch", { name: "Voice dialogue mode" })).toBeEnabled();
-    // The cluster buttons (mute/stop/leave/persona) and the turn buttons are all real <button>s.
-    for (const name of [
-      "Stop voice dialogue",
-      "Leave voice dialogue",
-      "Start speaking",
-      "Interrupt the assistant",
-    ]) {
-      expect(screen.getByRole("button", { name })).toBeInstanceOf(HTMLButtonElement);
-    }
+    expect(screen.getByRole("button", { name: "Interrupt the assistant" })).toBeInstanceOf(
+      HTMLButtonElement,
+    );
   });
 
   it("stable-accessible-names: the dialogue switch name is stable across its on/off state", () => {
@@ -124,40 +86,30 @@ describe("AC4 — dialogue accessibility checks", () => {
     expect(screen.getByRole("switch", { name: "Voice dialogue mode" })).toBeInTheDocument();
   });
 
-  it("focus-return-on-error: focus moves to the Leave recovery control when the session errors", () => {
-    renderControls("error");
-    expect(screen.getByRole("button", { name: "Leave voice dialogue" })).toHaveFocus();
+  it("focus-return-on-error: focus moves to the retry control when the session errors", () => {
+    render(liveFeedback("error"));
+    expect(screen.getByRole("button", { name: "Try again" })).toHaveFocus();
   });
 
-  it("live-region-status: the status strip is a polite live region, and an alert on error", () => {
-    const { rerender } = render(<VoiceDialogSessionStatus state="listening" />);
-    const status = screen.getByRole("status");
-    expect(status).toHaveAttribute("aria-live", "polite");
-    rerender(<VoiceDialogSessionStatus state="error" />);
+  it("announces listening and moves to an alert on error", () => {
+    const { rerender } = render(liveFeedback("listening"));
+    expect(screen.getByRole("status")).toHaveAttribute("aria-live", "polite");
+    rerender(liveFeedback("error"));
     expect(screen.getByRole("alert")).toBeInTheDocument();
+    expect(screen.getByRole("status")).toHaveTextContent(voiceAuraStateHeadline("error"));
   });
 
-  it("reduced-motion-independent: the live dot is decorative and the headline carries the state in text", () => {
-    const { container } = render(<VoiceDialogSessionStatus state="listening" />);
-    expect(voiceDialogStateIsLive("listening")).toBe(true);
-    const dot = container.querySelector(".cmp-voice-dot");
-    expect(dot).not.toBeNull();
-    expect(dot).toHaveAttribute("aria-hidden", "true");
-    // Comprehension does not need the animation: the headline text states the session is listening.
-    expect(screen.getByText(voiceDialogStateHeadline("listening"))).toBeInTheDocument();
+  it("communicates listening in text without motion or colour", () => {
+    render(liveFeedback("listening"));
+    expect(screen.getByRole("status")).toHaveTextContent(voiceAuraStateHeadline("listening"));
   });
 
-  it("color-independent-status: every session state has a distinct text headline and a state attribute", () => {
-    const headlines = ALL_STATES.map(voiceDialogStateHeadline);
+  it("keeps all dialogue state names distinct", () => {
+    const headlines = ALL_STATES.map((state) => voiceAuraStateHeadline(state));
     expect(new Set(headlines).size).toBe(ALL_STATES.length);
-    for (const state of ALL_STATES) {
-      const { container } = render(<VoiceDialogSessionStatus state={state} />);
-      expect(container.querySelector(`[data-dialog-state="${state}"]`)).not.toBeNull();
-    }
   });
 
-  it("scores the consolidated accessibility audit as a full pass that the evaluation can consume", async () => {
-    // Re-run the audit assertions, recording each as a content-free observation for the scorecard.
+  it("scores the mounted composer controls", async () => {
     const observations: DialogueAccessibilityObservation[] = [];
     const record = (check: DialogueA11yCheck, satisfied: boolean): void => {
       observations.push({ check, satisfied });
@@ -179,36 +131,27 @@ describe("AC4 — dialogue accessibility checks", () => {
         0,
     );
 
-    const errorControls = render(
-      <VoiceDialogControls
-        state="error"
-        muted={false}
-        onToggleMute={vi.fn()}
-        onStop={vi.fn()}
-        onLeave={vi.fn()}
-        personas={PERSONAS}
-        selectedPersona="neutral"
-        onSelectPersona={vi.fn()}
-      />,
-    );
+    const errorControls = render(liveFeedback("error"));
     record(
       "focus-return-on-error",
-      within(errorControls.container).getByRole("button", { name: "Leave voice dialogue" }) ===
+      within(errorControls.container).getByRole("button", { name: "Try again" }) ===
         document.activeElement,
     );
 
-    const liveStatus = render(<VoiceDialogSessionStatus state="listening" />);
+    const liveStatus = render(liveFeedback("listening"));
     record(
       "live-region-status",
       within(liveStatus.container).getByRole("status").getAttribute("aria-live") === "polite",
     );
     record(
       "reduced-motion-independent",
-      liveStatus.container.querySelector(".cmp-voice-dot")?.getAttribute("aria-hidden") === "true",
+      within(liveStatus.container)
+        .getByRole("status")
+        .textContent?.includes(voiceAuraStateHeadline("listening")) === true,
     );
     record(
       "color-independent-status",
-      new Set(ALL_STATES.map(voiceDialogStateHeadline)).size === ALL_STATES.length,
+      new Set(ALL_STATES.map((state) => voiceAuraStateHeadline(state))).size === ALL_STATES.length,
     );
 
     const results = scoreDialogueAccessibility(observations);

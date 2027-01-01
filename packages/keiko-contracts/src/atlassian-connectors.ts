@@ -296,6 +296,16 @@ export const ATLASSIAN_CONNECTOR_PROVIDERS: readonly AtlassianConnectorProvider[
   "jira",
 ] as const satisfies readonly AtlassianConnectorProvider[]);
 
+export function isSafeAtlassianItemId(id: string): boolean {
+  return /^\d{1,32}$/u.test(id);
+}
+
+/** Mount path for a stable provider item id. Jira issue keys are not stable ids. */
+export function atlassianSyncItemPath(provider: AtlassianConnectorProvider, id: string): string {
+  if (!isSafeAtlassianItemId(id)) throw new RangeError("Invalid Atlassian sync item id");
+  return `${provider === "jira" ? "issues" : "pages"}/${id}.html`;
+}
+
 // Cloud uses Basic API tokens; Jira Data Center uses an explicitly selected Bearer PAT variant.
 export type AtlassianConnectorAuthScheme = "basic-api-token" | "bearer-pat";
 
@@ -670,6 +680,26 @@ export interface JiraSyncScope {
 
 export type AtlassianSyncScope = ConfluenceSyncScope | JiraSyncScope;
 
+// ─── Sync start requests ──────────────────────────────────────────────────────
+export interface StartConfluenceSyncInput {
+  readonly spaceKeys: readonly string[];
+  readonly displayName?: string;
+}
+
+export interface StartJiraSyncInput {
+  readonly projectKeys: readonly string[];
+  readonly jql?: string;
+  readonly displayName?: string;
+}
+
+// A new sync of a pod that exists. The server takes the scope from the pod, never from the request.
+export interface ResyncConnectorPodInput {
+  readonly capsuleId: string;
+}
+
+export type StartAtlassianSyncInput =
+  StartConfluenceSyncInput | StartJiraSyncInput | ResyncConnectorPodInput;
+
 // ─── Sync job lifecycle (ADR-0128 D5) ─────────────────────────────────────────
 export type AtlassianSyncJobStatus =
   "pending" | "running" | "partial" | "succeeded" | "failed" | "cancelled";
@@ -707,6 +737,7 @@ export type AtlassianSyncFailureReason =
   | "bounds-exceeded"
   | "cancelled"
   | "malformed-payload"
+  | "search-model-change-open"
   // Fetched from Atlassian, but Keiko could not index it: nothing is wrong with the connection.
   | "indexing-failed";
 
@@ -721,6 +752,7 @@ export const ATLASSIAN_SYNC_FAILURE_REASONS: readonly AtlassianSyncFailureReason
   "bounds-exceeded",
   "cancelled",
   "malformed-payload",
+  "search-model-change-open",
   "indexing-failed",
 ] as const satisfies readonly AtlassianSyncFailureReason[]);
 
@@ -1476,7 +1508,7 @@ export const ATLASSIAN_CONNECTOR_HUMAN_INITIATION_REASON: AtlassianConnectorHuma
 // text, ADF/storage-format payloads, field values, raw JQL, tokens, token-bearing URLs. The type
 // has no field that could hold any of them, and the validator additionally rejects unknown keys.
 export type AtlassianConnectorActivityOutcome =
-  "succeeded" | "failed" | "denied" | "cancelled" | "pending-review";
+  "succeeded" | "succeeded-unconfirmed" | "failed" | "denied" | "cancelled" | "pending-review";
 
 export const ATLASSIAN_CONNECTOR_ACTIVITY_OUTCOMES: readonly AtlassianConnectorActivityOutcome[] =
   Object.freeze([
@@ -1484,6 +1516,7 @@ export const ATLASSIAN_CONNECTOR_ACTIVITY_OUTCOMES: readonly AtlassianConnectorA
     "failed",
     "denied",
     "cancelled",
+    "succeeded-unconfirmed",
     "pending-review",
   ] as const satisfies readonly AtlassianConnectorActivityOutcome[]);
 
@@ -1544,7 +1577,9 @@ export interface AtlassianConnectorActionExecutionFailed {
 }
 
 export type AtlassianConnectorActionExecutionResult =
-  AtlassianConnectorActionExecutionSucceeded | AtlassianConnectorActionExecutionFailed;
+  | AtlassianConnectorActionExecutionSucceeded
+  | { readonly status: "succeeded-unconfirmed"; readonly httpStatus: number }
+  | AtlassianConnectorActionExecutionFailed;
 
 // ─── Pending-approval projection (Issue #2244 → rendered by the #2245 UI) ─────
 
@@ -2134,6 +2169,8 @@ export {
   type JiraMutationAttempt,
   JIRA_FIELD_VALIDATION_FAILURES,
   JIRA_RESULT_GUIDANCE_MAX_CHARS,
+  JIRA_IDENTITY_CONFLICT_KEYS_MAX,
+  parseJiraMutationIdentityConflict,
   JIRA_MUTATION_DETAIL_LIMITS,
   sanitizeJiraMutationFailureDetail,
   JIRA_MUTATION_LINKS_MAX,

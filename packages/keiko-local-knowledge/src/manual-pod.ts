@@ -183,7 +183,7 @@ function runManualIndexing(
   deps: CreateHtmlManualPodDeps,
   rootPath: string,
   crawl: ManualCrawlResult,
-): Promise<DrainedIndexing> {
+): Promise<IndexingResult | undefined> {
   const workspaceFs = createManualPageWorkspaceFs(rootPath, crawl.pages);
   const events = runIndexingJob({
     capsuleId: deps.capsuleId,
@@ -193,7 +193,11 @@ function runManualIndexing(
     store: deps.store,
     ...givenRunPorts(deps),
   });
-  return drainIndexingRun(events, deps.onIndexEvent);
+  return drainIndexingRun(events, deps.onIndexEvent, (indexed) => {
+    const crawlRunId = deps.idSource?.() ?? randomUUID();
+    publishIndexedManualPages(deps, pagesToFingerprints(crawl), indexed, crawlRunId);
+    return indexed.result;
+  });
 }
 
 async function indexAttachedPages(
@@ -201,11 +205,7 @@ async function indexAttachedPages(
   rootPath: string | null,
   crawl: ManualCrawlResult,
 ): Promise<IndexingResult | undefined> {
-  if (rootPath === null) return undefined;
-  const indexed = await runManualIndexing(deps, rootPath, crawl);
-  const crawlRunId = deps.idSource?.() ?? randomUUID();
-  publishIndexedManualPages(deps, pagesToFingerprints(crawl), indexed, crawlRunId);
-  return indexed.result;
+  return rootPath === null ? undefined : runManualIndexing(deps, rootPath, crawl);
 }
 
 // Create a local Knowledge Pod from an approved HTML manual: crawl → index reachable pages → build a

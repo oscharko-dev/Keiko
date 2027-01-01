@@ -39,6 +39,8 @@ export interface ActiveWorkspaceApi {
   readonly inventoryUnavailable: boolean;
   // True while a switch/pause/resume/handoff/provision mutation is in flight (atomic-switch guard).
   readonly switching: boolean;
+  // Whether this exact provision still owns the mutation and the previous binding is confirmed.
+  readonly canReplaceProvision?: (correlationId: string) => boolean;
   // The last action error (already redacted server-side), or null: a refused mutation's reason or a
   // failed read's.
   readonly error: string | null;
@@ -66,6 +68,15 @@ export interface ActiveWorkspaceApi {
    * here: nothing is active then, and the answer is `false`. Without it that is a refusal.
    */
   readonly switchTo: (workspaceId: string, onPlaceOpen?: () => void) => Promise<boolean>;
+  /** Continues a task on the exact branch the person confirmed in its existing checkout. */
+  readonly confirmLocalTaskBranch?:
+    | ((input: {
+        readonly root: string;
+        readonly taskId: string;
+        readonly previousBranch: string;
+        readonly branch: string;
+      }) => Promise<boolean>)
+    | undefined;
   // Clear the active pointer → unbound mode.
   readonly clearActive: () => Promise<boolean>;
   readonly pause: (workspaceId: string) => Promise<boolean>;

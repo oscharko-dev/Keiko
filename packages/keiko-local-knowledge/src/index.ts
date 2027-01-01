@@ -25,6 +25,7 @@ export {
   type KnowledgeLogLevel,
   type KnowledgeLogSink,
 } from "./knowledge-log.js";
+export { withKnowledgeSnapshot } from "./transaction.js";
 export { resolveKnowledgeStorePath, type ResolveKnowledgeStorePathOptions } from "./store-paths.js";
 export {
   openKnowledgeStore,
@@ -68,7 +69,10 @@ export {
   readActiveCentralEmbeddingEpoch,
   readEmbeddingMigrationTarget,
   reembedPodIntoShadow,
+  replacePodIndexModel,
+  POD_INDEX_TEXT_UNAVAILABLE_CODE,
   reopenChangedPods,
+  resolveActiveCentralEmbedding,
   SEARCH_MODEL_CHANGE_RUNNING_CODE,
   SEARCH_MODEL_CHANGED_CODE,
   isEmptyEmbeddingMigration,
@@ -84,6 +88,7 @@ export {
   type EmbeddingMigrationTarget,
   type ReembedPodIntoShadowOptions,
 } from "./embedding-migration.js";
+export { settleInterruptedPod } from "./indexing/settled-pod-state.js";
 export {
   holdPodForIndexing,
   isPodBeingIndexed,
@@ -221,6 +226,10 @@ export {
   readCitationExcerpt,
   readRedactedCitationExcerpt,
   type ExcerptRedactor,
+  capExcerpt,
+  readCappedCitationExcerpt,
+  readCappedRedactedCitationExcerpt,
+  type CappedExcerpt,
 } from "./conversation/citation-excerpts.js";
 export {
   lookupCitationPreviewSnapshot,
@@ -381,10 +390,12 @@ export {
   createConnectorPodShell,
   recordUnappliedConnectorSyncRun,
   requireConnectorSourceMetadata,
+  withdrawConfirmedConnectorItems,
   type ConnectorPodDeps,
   type ConnectorPodIndexingDeps,
   type ConnectorSyncApplyResult,
   type ConnectorSyncContentItem,
+  type ConnectorSyncEnumeration,
   type ConnectorSyncRunInput,
   type CreateConnectorPodShellInput,
   type UnappliedConnectorSyncRunInput,
@@ -418,3 +429,4 @@ export {
   type RepositoryFileFingerprint,
   type RepositoryFingerprintKind,
 } from "./indexing/repository-fingerprints.js";
+export { READ_STARTED_CODE } from "./discovery/persist.js";

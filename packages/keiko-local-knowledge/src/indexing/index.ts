@@ -17,7 +17,16 @@ export {
   type ContextualRetrievalStatus,
 } from "./contextual-retrieval.js";
 
-export { findResumableJob } from "./job-resume.js";
+export {
+  findResumableJob,
+  interruptedIndexingJobs,
+  type InterruptedIndexingJob,
+  latestIndexingJobPerPod,
+  type LatestIndexingJob,
+} from "./job-resume.js";
+
+// The one validated reader of a stored job entry; a route never converts a row itself.
+export { rowToIndexingJobRecord, type IndexingJobRow } from "./job-persist.js";
 
 // Bounded large-document ingestion checkpoints + resume (Epic #1160, Issue #1286).
 export {
@@ -33,6 +42,8 @@ export {
   listLargeDocumentCheckpoints,
   checkpointToProgress,
   listResumableDocuments,
+  podReadingCounters,
+  type PodReadingCounters,
   type CheckpointResumeDecision,
 } from "./checkpoint-resume.js";
 

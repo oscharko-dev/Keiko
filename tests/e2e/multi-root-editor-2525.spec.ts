@@ -152,10 +152,14 @@ async function verifyResponsiveExplorer(page: Page): Promise<void> {
         Number.parseFloat(getComputedStyle(element).getPropertyValue("--workspace-scene-zoom")),
       ),
     )
-    .toBeLessThan(1);
+    .toBe(1);
   // The Editor raised by the preceding journey covers part of Files. Raise Files
   // before checking the actual click targets and scanning its entire explorer.
   await activateWindow(page.locator('[data-window-id="issue-2525-files"]'));
+  await expect(page.locator('[data-window-id="issue-2525-files"] .win-body')).toHaveAttribute(
+    "data-mode",
+    "full",
+  );
   await test.step("#4885 keeps both folder paths usable at 320 px and 200% text", async () => {
     await expectHitTargets(explorer.locator(".files-root-input"), 2);
   });

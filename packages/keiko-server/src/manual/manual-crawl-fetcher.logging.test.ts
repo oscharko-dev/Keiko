@@ -46,7 +46,7 @@ describe("manual crawl gateway policy activity logging", () => {
       { maxBytes: 1_024 },
     );
 
-    expect(result).toEqual({ ok: false, reason: "fetch-failed" });
+    expect(result).toEqual({ ok: false, reason: "fetch-failed", sourceRefusal: "access-denied" });
     expect(persistedEvents(stateDir)).toContainEqual(
       expect.objectContaining({
         op: "http.gateway.fetch.failed",

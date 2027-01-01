@@ -277,9 +277,13 @@ export function anchorCamera(
   };
 }
 
-/** The camera for an arrangement: zoomed out for a larger canvas, never in beyond the choice. */
+/** At the 320 CSS pixel reflow width, fit one window at the chosen zoom. */
+export function fitsFrontWindow(screen: CanvasSize): boolean {
+  return screen.w > 0 && screen.h > 0 && screen.w <= 320;
+}
+
 export function cameraFor(anchor: CameraAnchor, arrangement: WorkspaceArrangement): View {
-  const factor = canvasFactor(arrangement);
+  const factor = fitsFrontWindow(arrangement.screen) ? 1 : canvasFactor(arrangement);
   const zoom = Math.max(MIN_WORKSPACE_ZOOM, anchor.zoom * Math.min(1, anchor.factor / factor));
   return {
     zoom,

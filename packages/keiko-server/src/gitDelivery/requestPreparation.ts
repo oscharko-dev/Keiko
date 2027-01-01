@@ -9,6 +9,10 @@
 // composite-dispatch parameter) and share only the lower-level readParsedGitDeliveryBody guard, not
 // this scaffold.
 
+import {
+  GITHUB_COM_WEB_URL,
+  sameGitHubOwnerAndRepo,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { GitRepositoryAgentOperationKind } from "@oscharko-dev/keiko-contracts";
 import {
@@ -23,6 +27,10 @@ import {
   correlationIdOrUnknown,
   UNKNOWN_CORRELATION_ID,
 } from "../correlation.js";
+import {
+  unrecognisedOriginRecorder,
+  type GitHubIssueReaderAuthorizationObservation,
+} from "../coding-context/githubIssueReaderAuthorization.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { ServerLogSink } from "../observability/index.js";
 import { errorKindOf, causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
@@ -31,19 +39,26 @@ import {
   hasOnlyAllowedKeys,
   isNonEmptyString,
   isPlainObject,
+  isValidUserInitiatedMarker,
   readParsedGitDeliveryBody,
   scanForbiddenStrings,
   scanUnsafeFormatChars,
 } from "./requestGuards.js";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
-import { readVerifiedGitHubOwnerAndRepo } from "./verifiedRepositoryIdentity.js";
+import { readVerifiedGitHubOrigin } from "./verifiedRepositoryIdentity.js";
 import {
   authorizeGitDelivery,
   type GitDeliveryApprovalRedemption,
+  type GitDeliveryAuthorityDecision,
   type GitDeliveryAuthorityDenial,
   type GitDeliveryDescriptionAuthorityAdmission,
   type GitDeliveryDeliveredPullRequestAdmission,
 } from "./runBoundAuthority.js";
+import {
+  githubOriginDigest,
+  githubRepositoryOrigin,
+  type GitHubRepositoryOrigin,
+  type GitHubRepositoryOriginDeps,
+} from "../github/repositoryOrigin.js";
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
   parseGitDeliveryApprovalRequest,
@@ -98,6 +113,7 @@ const AUTHORITY_DENIED_OPERATION = defineActivityLogOperation({
         "accepted-run-unavailable",
         "authority-expired",
         "workspace-out-of-envelope",
+        "repository-out-of-envelope",
         "mode-denied",
         "approval-required",
         "permission-scope-missing",
@@ -187,7 +203,7 @@ export interface GitDeliveryRequestErrors {
   readonly badRequest: RouteResult;
   readonly unknownProject: RouteResult;
   // #3384 B5-8: present only for the route groups whose validated request names an explicit GitHub
-  // mutation target (PR create/update, mark-ready, merge) — required together with `prepareGitDeliveryRequest`'s
+  // mutation target (PR create/update, mark-ready, merge) — required together with `prepareGitHubDeliveryRequest`'s
   // `ownerAndRepoOf` extractor. Returned when the resolved workspace's own `origin` remote does not
   // resolve to the request's `ownerAndRepo` (or carries no verifiable GitHub origin at all), so a
   // client can never redirect a governed mutation at a repository the workspace does not own.
@@ -254,7 +270,7 @@ export function createGitDeliveryWorktreeRequestErrors(
       ? {
           repositoryMismatch: result(
             "repositoryMismatch",
-            "The requested repository does not match this project's own Git remote.",
+            "The requested repository does not match this project's own Git remote, or the remote's GitHub server is not connected in Knowledge Pods.",
           ),
         }
       : {}),
@@ -280,9 +296,31 @@ interface GitDeliveryCommandValidation<Command> {
   readonly buildCommand: (parsed: Record<string, unknown>) => Command | undefined;
 }
 
+/** The person's own way (no accepted run): the explicit marker, and what they confirmed. */
+export interface GitDeliveryPersonRequest {
+  readonly reviewDigest?: string | undefined;
+}
+
 interface GitDeliveryCommandRequest<Command> {
   readonly projectId: string;
   readonly command: Command;
+  /** Only an explicit `userInitiated: true` sets this; it is never inferred from a missing run. */
+  readonly person?: GitDeliveryPersonRequest | undefined;
+}
+
+const REVIEW_DIGEST = /^[0-9a-f]{64}$/u;
+
+// The keys reach here only on a route whose allow-list names them: push and pull request.
+function personRequestOf(
+  parsed: Readonly<Record<string, unknown>>,
+): { readonly person?: GitDeliveryPersonRequest } | undefined {
+  const { userInitiated, reviewDigest } = parsed;
+  if (!isValidUserInitiatedMarker(userInitiated)) return undefined;
+  if (userInitiated !== true) return reviewDigest === undefined ? {} : undefined;
+  if (reviewDigest === undefined) return { person: {} };
+  return typeof reviewDigest === "string" && REVIEW_DIGEST.test(reviewDigest)
+    ? { person: { reviewDigest } }
+    : undefined;
 }
 
 interface GitDeliveryApprovedCommandRequest<Command> extends GitDeliveryCommandRequest<Command> {
@@ -307,7 +345,9 @@ function createGitDeliveryCommandValidator<
     if (scanError !== undefined) return { kind: "err", result: scanError };
     const command = buildCommand(parsed);
     if (command === undefined) return bad;
-    const value = complete({ projectId: parsed.projectId, command }, parsed);
+    const person = personRequestOf(parsed);
+    if (person === undefined) return bad;
+    const value = complete({ projectId: parsed.projectId, command, ...person }, parsed);
     return value === undefined ? bad : { kind: "ok", value };
   };
 }
@@ -339,10 +379,33 @@ export type PreparedGitDeliveryRequest<V> =
   | { readonly ok: true; readonly value: V; readonly workspace: WorkspaceInfo }
   | { readonly ok: false; readonly result: RouteResult };
 
+export type PreparedGitHubDeliveryRequest<V> =
+  | {
+      readonly ok: true;
+      readonly value: V;
+      readonly workspace: WorkspaceInfo;
+      readonly origin: GitHubRepositoryOrigin;
+    }
+  | { readonly ok: false; readonly result: RouteResult };
+
+/**
+ * The repository part of an approval binding. A request names only `owner/repository`, so on a
+ * connected server the approval also carries the server: a checkout repointed to the same
+ * `owner/repository` elsewhere no longer matches it. A github.com binding stays as it always was.
+ */
+export function approvedRepositoryDigest(origin: GitHubRepositoryOrigin): {
+  readonly repositoryDigest?: string;
+} {
+  return origin.webUrl === GITHUB_COM_WEB_URL
+    ? {}
+    : { repositoryDigest: githubOriginDigest(origin) };
+}
+
 export interface GitDeliveryAuthorityTarget {
   readonly headBranchName?: string | undefined;
   readonly baseBranchName?: string | undefined;
   readonly remoteBranchName?: string | undefined;
+  readonly repositoryDigest?: string | undefined;
   readonly descriptionApply?: boolean | undefined;
   readonly handoff?: "pr-mark-ready" | undefined;
 }
@@ -403,7 +466,7 @@ export interface GitDeliveryAuthorityAuditSeams {
   readonly deliveredPullRequest?: GitDeliveryDeliveredPullRequestAdmission | undefined;
 }
 
-export type GitDeliveryAuthorityPhase = "admission" | "continuity";
+export type GitDeliveryAuthorityPhase = (typeof GIT_DELIVERY_PHASE_FIELD.values)[number];
 
 export interface GitDeliveryAuthorityIdentity {
   readonly runId: string;
@@ -611,11 +674,26 @@ function gitDeliveryApprovalRedemption(
     });
 }
 
-/**
- * Applies the sole delivery-write admission decision after a project workspace has been resolved.
- * This intentionally consumes only the live server-owned runtime authority; headers, browser state,
- * and deployment defaults cannot grant access here.
- */
+/** Evaluates live server-owned authority without recording an admission or issuing a claim. */
+export function inspectGitDeliveryAuthority(
+  deps: Pick<UiHandlerDeps, "gitDeliveryAuthority">,
+  projectId: string,
+  workspace: WorkspaceInfo,
+  operation: GitRepositoryAgentOperationKind,
+  target: GitDeliveryAuthorityTarget,
+  audit: GitDeliveryAuthorityAuditSeams,
+): GitDeliveryAuthorityDecision {
+  return authorizeGitDelivery(
+    deps.gitDeliveryAuthority,
+    { projectId, workspaceRoot: workspace.root, operation, ...target },
+    audit.nowIso ?? new Date().toISOString(),
+    gitDeliveryApprovalRedemption(projectId, audit),
+    audit.descriptionAuthority,
+    audit.deliveredPullRequest,
+  );
+}
+
+/** Applies and records the delivery-write admission decision for a resolved workspace. */
 export function gitDeliveryAuthorityGate(
   ctx: RouteContext,
   deps: Pick<UiHandlerDeps, "gitDeliveryAuthority">,
@@ -625,13 +703,13 @@ export function gitDeliveryAuthorityGate(
   target: GitDeliveryAuthorityTarget = {},
   audit: GitDeliveryAuthorityAuditSeams = {},
 ): GitDeliveryAuthorityGate {
-  const decision = authorizeGitDelivery(
-    deps.gitDeliveryAuthority,
-    { projectId, workspaceRoot: workspace.root, operation, ...target },
-    audit.nowIso ?? new Date().toISOString(),
-    gitDeliveryApprovalRedemption(projectId, audit),
-    audit.descriptionAuthority,
-    audit.deliveredPullRequest,
+  const decision = inspectGitDeliveryAuthority(
+    deps,
+    projectId,
+    workspace,
+    operation,
+    target,
+    audit,
   );
   const logSink = audit.logSink ?? processServerLogSink();
   const phase = authorityPhaseFor(audit);
@@ -706,9 +784,8 @@ export function gitDeliveryAuthorityDenial(
 // #3384 B5-8: the workspace's own `origin` remote is the ONLY repository a governed Git-delivery
 // mutation may name — never the client-supplied `ownerAndRepo` alone, format-valid or not. Reuses
 // the same origin-identity read `verifiedRepositoryIdentity.ts`'s commit-path producer performs
-// (`readGitRemoteAliases`/`readGitRemoteUrl`/`githubOwnerAndRepoFromRemoteUrl`), compared with the
-// same `codingWorkbenchRemoteDigest` every PR-lifecycle command already hashes its `ownerAndRepo`
-// through — so a case-insensitive match still binds, exactly like every other repository-identity
+// (`readGitRemoteAliases`/`readGitRemoteUrl`/`githubRepositoryOrigin`), compared the way GitHub
+// compares names — so a case-insensitive match still binds, exactly like every other repository-identity
 // comparison in this package.
 // Body-free evidence for a read failure underneath the repository-binding check (reviewer
 // 3941877976): the closed `errorKind` vocabulary, the dist-anchored Keiko-code stack, and the
@@ -719,32 +796,42 @@ export interface GitDeliveryRepositoryReadFailure {
   readonly causeChain: readonly string[];
 }
 
-export async function gitDeliveryRepositoryBindingMismatch(
+/**
+ * The workspace's own live GitHub origin when the request names exactly that repository, else
+ * `undefined`. Every digest a route derives comes from this answer, never from the request, so the
+ * same `owner/repository` on another server is another repository. An origin that is not recognised
+ * is logged with its reason, which the refusal alone does not carry.
+ */
+export async function requestedGitHubOrigin(
+  deps: GitHubRepositoryOriginDeps,
   workspace: WorkspaceInfo,
   ownerAndRepo: string,
-  onReadFailure?: (failure: GitDeliveryRepositoryReadFailure) => void,
-): Promise<boolean> {
+  observation: GitHubIssueReaderAuthorizationObservation,
+  reportReadFailure?: (failure: GitDeliveryRepositoryReadFailure) => void,
+): Promise<GitHubRepositoryOrigin | undefined> {
   // Fails closed on a read failure (an unreadable or non-Git worktree, a broken `git`) exactly like
-  // `githubRemoteOwnerAndRepoFor`'s own resolver already does for the coding-context surface: a
+  // `githubRemoteOriginFor`'s own resolver already does for the coding-context surface: a
   // denial that is really a broken read is still a denial, never a silent admit. The failure itself
-  // is reported to `onReadFailure` (when supplied) before translating it to the closed refusal, so
+  // is reported to `reportReadFailure` (when supplied) before translating it to the closed refusal, so
   // the caller can preserve structured evidence instead of the exception being discarded.
-  let remote: string | undefined;
   try {
-    remote = await readVerifiedGitHubOwnerAndRepo({ workspace });
+    const origin = await readVerifiedGitHubOrigin({ workspace }, (remoteUrl) =>
+      githubRepositoryOrigin(deps, remoteUrl, unrecognisedOriginRecorder(remoteUrl, observation)),
+    );
+    return origin !== undefined && sameGitHubOwnerAndRepo(origin.ownerAndRepo, ownerAndRepo)
+      ? origin
+      : undefined;
   } catch (error) {
-    onReadFailure?.({
+    reportReadFailure?.({
       errorKind: errorKindOf(error),
       frames: keikoStackFrames(error),
       causeChain: causeChain(error),
     });
-    return true;
+    return undefined;
   }
-  if (remote === undefined) return true;
-  return codingWorkbenchRemoteDigest(remote) !== codingWorkbenchRemoteDigest(ownerAndRepo);
 }
 
-function logGitDeliveryRepositoryMismatch(
+export function logGitDeliveryRepositoryMismatch(
   ctx: RouteContext,
   logSink: ServerLogSink,
   readFailure?: GitDeliveryRepositoryReadFailure,
@@ -774,15 +861,13 @@ function logGitDeliveryRepositoryMismatch(
 
 // Runs the shared read → validate → resolve-workspace prologue. Returns the validated request value
 // together with its authorized workspace, or the first typed error result encountered. `V` must carry
-// the `projectId` the workspace is resolved (and authorized) from. `ownerAndRepoOf`, when supplied,
-// extracts the request's own GitHub mutation target for the #3384 B5-8 repository-binding check
-// above — omitted by route groups (push/sync) whose request names no explicit repository.
+// the `projectId` the workspace is resolved (and authorized) from. Used as it is by the route groups
+// (push/sync) whose request names no explicit repository.
 export const prepareGitDeliveryRequest = async <V extends { readonly projectId: string }>(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   errors: GitDeliveryRequestErrors,
   validate: (parsed: unknown) => GitDeliveryValidation<V>,
-  ownerAndRepoOf?: (value: V) => string,
 ): Promise<PreparedGitDeliveryRequest<V>> => {
   const read = await readParsedGitDeliveryBody(
     ctx.req,
@@ -794,19 +879,44 @@ export const prepareGitDeliveryRequest = async <V extends { readonly projectId: 
   if (validation.kind === "err") return { ok: false, result: validation.result };
   const workspace = resolveProjectWorkspace(deps, validation.value.projectId);
   if (workspace === undefined) return { ok: false, result: errors.unknownProject };
-  if (ownerAndRepoOf !== undefined) {
-    let readFailure: GitDeliveryRepositoryReadFailure | undefined;
-    const mismatch = await gitDeliveryRepositoryBindingMismatch(
-      workspace,
-      ownerAndRepoOf(validation.value),
-      (failure) => {
-        readFailure = failure;
-      },
-    );
-    if (mismatch) {
-      logGitDeliveryRepositoryMismatch(ctx, processServerLogSink(), readFailure);
-      return { ok: false, result: errors.repositoryMismatch ?? errors.badRequest };
-    }
-  }
   return { ok: true, value: validation.value, workspace };
 };
+
+/**
+ * The same prologue for a request that names its GitHub repository: `ownerAndRepoOf` extracts it for
+ * the #3384 B5-8 repository-binding check above, and the prepared request carries the origin the
+ * server verified.
+ */
+export const prepareGitHubDeliveryRequest = async <V extends { readonly projectId: string }>(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  errors: GitDeliveryRequestErrors,
+  validate: (parsed: unknown) => GitDeliveryValidation<V>,
+  ownerAndRepoOf: (value: V) => string,
+): Promise<PreparedGitHubDeliveryRequest<V>> => {
+  const prepared = await prepareGitDeliveryRequest(ctx, deps, errors, validate);
+  return prepared.ok ? bindGitHubOrigin(ctx, deps, errors, prepared, ownerAndRepoOf) : prepared;
+};
+
+/** The second step of a GitHub mutation request: the checkout's own origin is the one it names. */
+export async function bindGitHubOrigin<V>(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  errors: GitDeliveryRequestErrors,
+  prepared: Extract<PreparedGitDeliveryRequest<V>, { readonly ok: true }>,
+  ownerAndRepoOf: (value: V) => string,
+): Promise<PreparedGitHubDeliveryRequest<V>> {
+  let readFailure: GitDeliveryRepositoryReadFailure | undefined;
+  const origin = await requestedGitHubOrigin(
+    deps,
+    prepared.workspace,
+    ownerAndRepoOf(prepared.value),
+    { correlationId: ctx.correlationId },
+    (failure) => {
+      readFailure = failure;
+    },
+  );
+  if (origin !== undefined) return { ...prepared, origin };
+  logGitDeliveryRepositoryMismatch(ctx, processServerLogSink(), readFailure);
+  return { ok: false, result: errors.repositoryMismatch ?? errors.badRequest };
+}

@@ -31,11 +31,14 @@ vi.mock("node:child_process", async (importOriginal) => {
       const child = new FakeChild();
       spawned.push(args);
       queueMicrotask(() => {
-        const config = args.includes("config");
-        if (config) beforeListing?.();
-        child.stdout.end(config ? listing.stdout : "");
-        child.stderr.end(config ? "synthetic-private-config-detail" : "");
-        child.emit("close", config ? listing.exitCode : 0, null);
+        const credentialQuery = args.includes("--show-scope");
+        if (credentialQuery) beforeListing?.();
+        const result = credentialQuery
+          ? listing
+          : { stdout: "", exitCode: args.includes("config") ? 1 : 0 };
+        child.stdout.end(result.stdout);
+        child.stderr.end(credentialQuery ? "synthetic-private-config-detail" : "");
+        child.emit("close", result.exitCode, null);
       });
       return child;
     },
@@ -112,27 +115,38 @@ describe("Git Delivery fetch credential reset", () => {
     }
   });
 
-  it("does not run fetch when configured origin metadata was unavailable", async () => {
-    const activity = captureActivityLog();
-    const sync = await runSyncExecute(
-      "fetch",
-      process.cwd(),
-      "origin",
-      {
-        activityLog: activity.sink,
+  it.each([undefined, "origin"])(
+    "runs no Git command when origin metadata is unavailable (reviewed remote %s)",
+    async (reviewed) => {
+      const activity = captureActivityLog();
+      const sync = await runSyncExecute(
+        "fetch",
+        process.cwd(),
+        "origin",
+        {
+          activityLog: activity.sink,
+          correlationId: "fixture-sync-no-origin-metadata",
+          githubCredentialWebUrls: () => undefined,
+          destinationPin:
+            reviewed === undefined
+              ? undefined
+              : {
+                  remoteAlias: reviewed,
+                  url: "https://github.com/fixture/project.git",
+                  onChanged: vi.fn(),
+                },
+        },
+        FETCH_PREVIEW,
+      );
+      expect(sync.outcome).toBe("git-error");
+      expect(spawned).toEqual([]);
+      const refusal = activity.events.find((event) => event.op === "git.process.refused");
+      expect(refusal).toMatchObject({
         correlationId: "fixture-sync-no-origin-metadata",
-        githubCredentialWebUrls: () => undefined,
-      },
-      FETCH_PREVIEW,
-    );
-    expect(sync.outcome).toBe("git-error");
-    expect(spawned).toEqual([]);
-    const refusal = activity.events.find((event) => event.op === "git.process.refused");
-    expect(refusal).toMatchObject({
-      correlationId: "fixture-sync-no-origin-metadata",
-      extra: { refusal: "credential-discovery-unavailable" },
-    });
-  });
+        extra: { refusal: "credential-discovery-unavailable" },
+      });
+    },
+  );
 
   it("refuses the network process when authority changes during helper discovery", async () => {
     let current = true;
@@ -148,9 +162,8 @@ describe("Git Delivery fetch credential reset", () => {
       FETCH_PREVIEW,
     );
     expect(sync.outcome).toBe("authority-denied");
-    expect(spawned).toHaveLength(1);
-    expect(spawned[0]).toContain("config");
-    expect(spawned[0]).not.toContain("fetch");
+    expect(spawned.filter((args) => args.includes("--show-scope"))).toEqual([spawned.at(-1)]);
+    expect(spawned.every((args) => args.includes("config"))).toBe(true);
   });
 });
 

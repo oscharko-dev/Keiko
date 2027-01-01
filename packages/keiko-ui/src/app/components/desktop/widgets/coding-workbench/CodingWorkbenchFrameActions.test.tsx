@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from "@testing-library/react";
+import { fireEvent, render, renderHook, screen, within } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { describe, expect, it, vi } from "vitest";
 import type {
@@ -8,6 +8,7 @@ import type {
 
 import {
   activateDecisionKey,
+  useWorkbenchMenuActions,
   withQuestionKeys,
   WorkbenchCurrentRequest,
   WorkbenchShortcuts,
@@ -199,4 +200,30 @@ it("lists what each key does in every state of the Workbench", () => {
   expect(action("Ctrl+Enter")).toBe("Queue the message while a run is working");
   expect(action("1–4")).toBe("Answer a single-choice question, outside text fields");
   expect(action("1 / 2")).toBe("Allow or deny, while the approval has focus");
+});
+
+describe("the task menu", () => {
+  const menu = (on: boolean): ReturnType<typeof useWorkbenchMenuActions> =>
+    renderHook(() =>
+      useWorkbenchMenuActions(vi.fn(), {
+        bound: on,
+        hasEvents: on,
+        hasTask: on,
+        canQueue: on,
+      }),
+    ).result.current;
+
+  it("says why an entry cannot be chosen yet", () => {
+    expect(menu(false).map(({ key, description }) => [key, description])).toEqual([
+      ["schedules", "Available once a task and its history are loaded."],
+      ["inbox", "Only while a task is running and can take new messages."],
+      ["technical", "No technical events to show yet."],
+      ["find", "Choose a repository first."],
+      ["shortcuts", undefined],
+    ]);
+  });
+
+  it("gives no reason beside an entry that can be chosen", () => {
+    expect(menu(true).every(({ description }) => description === undefined)).toBe(true);
+  });
 });

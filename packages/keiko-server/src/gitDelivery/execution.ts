@@ -12,6 +12,7 @@ import type {
   CommandTerminationEvidence,
   GitDeliveryActionEnvelope,
   GitDeliveryActionKind,
+  GitDeliveryAuthoritySource,
   GitDeliveryApprovalRequirement,
   GitDeliveryBlockReason,
   GitPreflightFindingCode,
@@ -60,6 +61,7 @@ import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
 import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { logGitCommitRefused } from "./commitRefusalLog.js";
+import { logAbandonedGitLocksReleased } from "./abandonedGitLocks.js";
 import { logGitIndexCleanupIncomplete } from "./indexCleanupLog.js";
 import { logWorkspaceLifecycleFailure } from "../task-workspace/activity-log.js";
 import { asRepositoryUnreachable, TaskWorkspaceError } from "../task-workspace/errors.js";
@@ -80,12 +82,14 @@ import {
 import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 import { recordGitDeliveryMutationEvidence } from "./mutationEvidenceLedger.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
+import { withGitSendingSwitch } from "./sendingSwitch.js";
 import {
   errorKindOf,
   type ServerLogSink,
   causeChain,
   keikoStackFrames,
 } from "@oscharko-dev/keiko-activity-log";
+import { type GitHubRepositoryOriginResolver } from "../github/repositoryOrigin.js";
 import { logCommandTermination, processServerLogSink } from "../process-log-sink.js";
 
 /** The branches a governed local commit refuses, and a task branch may therefore not be named after. */
@@ -193,6 +197,14 @@ export function commitSigningReadFailureOf(
     : undefined;
 }
 
+function renameSourceCountOf(outcome: GitMutationLifecycleResult["outcome"]): {
+  readonly renameSourceCount?: number;
+} {
+  const count =
+    "executionResult" in outcome ? outcome.executionResult.renameSourceCount : undefined;
+  return count === undefined ? {} : { renameSourceCount: count };
+}
+
 const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
@@ -232,6 +244,8 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
     preflightFindingCount: { type: "integer", dataClass: "count", required: true },
     preflightBlockingCount: { type: "integer", dataClass: "count", required: true },
     requiredApproverCount: { type: "integer", dataClass: "count", required: true },
+    // Staged renames an unstage took back, each with its old name.
+    renameSourceCount: { type: "integer", dataClass: "count", required: false },
     // A branch that starts at a commit or detached HEAD rather than at a local branch (#4615).
     startPointKind: {
       type: "string",
@@ -295,6 +309,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "certificate-not-trusted",
         "repository-not-found",
         "remote-unavailable",
+        "no-answer",
         "not-mergeable",
         "checks-failing",
         "approvals-missing",
@@ -432,6 +447,8 @@ export const KEIKO_DEFAULT_LOCAL_GIT_POLICY_PACK: GitDeliveryRepoPolicyPack = {
 
 export interface GitDeliveryExecutionSeams {
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
+  /** Which GitHub server and repository `origin` is, from the GitHub Pods. Absent: github.com only. */
+  readonly resolveOrigin?: GitHubRepositoryOriginResolver | undefined;
   readonly beforeCommitRefUpdate?: (() => boolean) | undefined;
   readonly beforeIndexUpdate?: (() => boolean) | undefined;
   readonly signal?: AbortSignal | undefined;
@@ -465,6 +482,8 @@ export interface GitDeliveryExecutionSeams {
   // whole operation (the Git Client's switch, a run's governed task branch): the kernel then takes
   // no claim of its own. Absent, every branch switch takes the claim around its own Git process.
   readonly checkoutClaimHeld?: true | undefined;
+  /** A person explicitly chose this branch in the Git window. */
+  readonly followHumanCheckoutBranch?: (() => boolean) | undefined;
 }
 
 // projectId IS the workspace root path (mirrors the terminal execution manager). Resolving it through
@@ -485,11 +504,14 @@ export function resolveProjectWorkspace(
  */
 export type GitDeliveryMutationDeps = Pick<
   UiHandlerDeps,
+  | "env"
   | "evidenceStore"
   | "redactor"
   | "managedTaskWorkspaceRoot"
   | "workspaceProvisioning"
   | "reserveCodingCheckoutMutation"
+  | "workspaceLifecycle"
+  | "codingHistory"
 > &
   GitHubDeliveryTransportDeps;
 
@@ -864,7 +886,7 @@ export function logGitDeliveryNoSpawnRefusal(
 }
 
 // The interactive pinned-push path's post-push `git branch --set-upstream-to=…` follow-up
-// (git-publish-node.ts's `applyUpstreamTrackingIfRequested`, #3394 review, ADR-0085 D6) could not
+// (git-publish-node.ts's `applyUpstreamTracking`, #3394 review, ADR-0085 D6) could not
 // establish tracking — either the local-only command exited non-zero or the run itself was
 // terminated/denied. Deliberately its OWN op, never folded into `git.delivery.mutation.failed`: the
 // governed push already succeeded by the time this can fire, so this line must never read, to an
@@ -906,6 +928,7 @@ export function readWorktreeSnapshotFor(
 
 async function prepareRemoteDelivery(
   workspace: WorkspaceInfo,
+  deps: Pick<UiHandlerDeps, "env">,
   seams: GitDeliveryExecutionSeams,
   correlationId: string | undefined,
   command: { readonly kind: GitDeliveryActionKind },
@@ -917,7 +940,12 @@ async function prepareRemoteDelivery(
 }> {
   const now = seams.now ?? Date.now;
   const activityLog = seams.activityLog ?? processServerLogSink();
-  const packs = seams.policyPacks ?? defaultMintableRepoPack(defaultPack);
+  // Every push passes here, whoever asked, and every new pull request but the one of Chat's GitHub
+  // tool, which asks the switch itself (`everydayWriteGuardRefusal`).
+  const packs = withGitSendingSwitch(
+    deps,
+    seams.policyPacks ?? defaultMintableRepoPack(defaultPack),
+  );
   try {
     const snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
     return {
@@ -1093,6 +1121,26 @@ async function signatureRequirementOfVerifiedBranch(
   return signatureAnswerAt(workspace, branchName, aliases, seams, correlationId);
 }
 
+function gitLockLogPorts(
+  seams: GitDeliveryExecutionSeams,
+  correlationId: string | undefined,
+): Pick<
+  Parameters<typeof createNodeGitMutationAdapter>[0],
+  "onAbandonedLocksReleased" | "onCleanupIncomplete"
+> {
+  const log = seams.activityLog ?? processServerLogSink();
+  return {
+    onAbandonedLocksReleased: (lockCount): void => {
+      logAbandonedGitLocksReleased(log, { caller: "git-mutation", lockCount }, correlationId);
+    },
+    // A transaction whose cleanup left a quarantine, private index or lock behind: the settled
+    // result stands, and this line makes the leftover visible (counts and flags only).
+    onCleanupIncomplete: (report): void => {
+      logGitIndexCleanupIncomplete(log, report, correlationId);
+    },
+  };
+}
+
 function adapterFor(
   workspace: WorkspaceInfo,
   seams: GitDeliveryExecutionSeams,
@@ -1134,15 +1182,7 @@ function adapterFor(
         correlationId,
       );
     },
-    // A transaction whose cleanup left a quarantine, private index or lock behind: the settled
-    // result stands, and this line makes the leftover visible (counts and flags only).
-    onCleanupIncomplete: (report): void => {
-      logGitIndexCleanupIncomplete(
-        seams.activityLog ?? processServerLogSink(),
-        report,
-        correlationId,
-      );
-    },
+    ...gitLockLogPorts(seams, correlationId),
     // A refused or failed interactive commit: one closed cause per refusal (body-free).
     onCommitRefused: (report): void => {
       logGitCommitRefused(seams.activityLog ?? processServerLogSink(), report, correlationId);
@@ -1190,6 +1230,7 @@ export function persistGitDeliveryEvidence(
   snapshot: GitWorktreeSnapshot,
   repoId: string,
   now: () => number,
+  authoritySource?: GitDeliveryAuthoritySource,
 ): void {
   const record = buildGitDeliveryEvidenceRecord(
     {
@@ -1205,6 +1246,7 @@ export function persistGitDeliveryEvidence(
       },
       workflowRunId: `local-git-delivery:${repoId}`,
       repoId,
+      ...(authoritySource === undefined ? {} : { authoritySource }),
     },
     { now },
   );
@@ -1257,6 +1299,7 @@ interface GitDeliveryLifecycleRecordInput {
   readonly failureDetail?: GitDeliveryFailureDetail | undefined;
   /** How long the action ran and how many Git processes its scope started (body-free numbers). */
   readonly timing?: GitDeliveryMutationTiming | undefined;
+  readonly authoritySource?: GitDeliveryAuthoritySource | undefined;
 }
 
 /** The two numbers that show what a governed mutation cost: its duration and its Git processes. */
@@ -1278,7 +1321,14 @@ export function recordGitDeliveryLifecycle(
     input.dispatchBlockReason === undefined
       ? input.result
       : dispatchBlockedGitDeliveryLifecycle(input.result, input.dispatchBlockReason);
-  persistGitDeliveryEvidence(input.deps, lifecycle, input.snapshot, input.repoId, input.now);
+  persistGitDeliveryEvidence(
+    input.deps,
+    lifecycle,
+    input.snapshot,
+    input.repoId,
+    input.now,
+    input.authoritySource,
+  );
   logGitDeliveryMutation(
     input.activityLog,
     lifecycle,
@@ -1295,6 +1345,7 @@ export function recordGitDeliveryLifecycle(
 /** Record the exact governed outcome even when a continuity check stopped remote dispatch. */
 interface GitDeliveryRemoteExecutionSeams extends GitDeliveryExecutionSeams {
   readonly authorityDenialCapture?: { readonly result?: unknown } | undefined;
+  readonly authoritySource?: GitDeliveryAuthoritySource | undefined;
 }
 
 function recordRemoteGitDeliveryLifecycle<
@@ -1307,7 +1358,10 @@ function recordRemoteGitDeliveryLifecycle<
   result: Result,
   snapshot: GitWorktreeSnapshot,
   repoId: string,
-  seams: Pick<GitDeliveryRemoteExecutionSeams, "now" | "activityLog" | "authorityDenialCapture">,
+  seams: Pick<
+    GitDeliveryRemoteExecutionSeams,
+    "now" | "activityLog" | "authorityDenialCapture" | "authoritySource"
+  >,
   correlationId: string | undefined,
 ): Result {
   const lifecycle = recordGitDeliveryLifecycle({
@@ -1321,6 +1375,7 @@ function recordRemoteGitDeliveryLifecycle<
     dispatchBlockReason:
       seams.authorityDenialCapture?.result === undefined ? undefined : "authority-denied",
     failureDetail: result.failure,
+    authoritySource: seams.authoritySource,
   });
   return { ...result, lifecycle };
 }
@@ -1333,7 +1388,7 @@ export async function executeRemoteDelivery<
   },
 >(
   workspace: WorkspaceInfo,
-  deps: GitDeliveryLifecycleRecordInput["deps"],
+  deps: GitDeliveryLifecycleRecordInput["deps"] & Pick<UiHandlerDeps, "env">,
   seams: GitDeliveryRemoteExecutionSeams,
   correlationId: string | undefined,
   command: { readonly kind: GitDeliveryActionKind },
@@ -1342,6 +1397,7 @@ export async function executeRemoteDelivery<
 ): Promise<Result> {
   const prepared = await prepareRemoteDelivery(
     workspace,
+    deps,
     seams,
     correlationId,
     command,
@@ -1615,9 +1671,10 @@ function reserveMutation(
   command: GitMutationCommand,
   deps: GitDeliveryMutationDeps,
 ): GitDeliveryMutationDeps["reserveCodingCheckoutMutation"] {
-  return command.kind === "commit" || gitCommandMovesCheckoutHead(command)
-    ? deps.reserveCodingCheckoutMutation
-    : undefined;
+  const reserve = deps.reserveCodingCheckoutMutation;
+  if (gitCommandMovesCheckoutHead(command)) return reserve;
+  if (command.kind !== "commit" || reserve === undefined) return undefined;
+  return (root) => reserve(root, { leavesFiles: true });
 }
 
 type RedeemGitDeliveryApproval = () => GitDeliveryApprovalRequirement | undefined;
@@ -1639,6 +1696,53 @@ function checkoutMutationApproval(
   if (typeof input.approval !== "function") return input.approval;
   // A refused reservation still reports the governed block, with no approval or Git write.
   return input.admitted ? input.approval() : { required: false };
+}
+
+function branchMovedByGitWindow(command: GitMutationCommand): string | undefined {
+  if (command.kind === "branch-switch") return command.branchName;
+  return command.kind === "branch-create" && isGitZeroObjectId(command.startPointRefHash)
+    ? command.branchName
+    : undefined;
+}
+
+function prepareCheckoutBranchFollow(
+  input: CheckoutMutationInput,
+  logging: WorkspaceRootAccessDenialLogging,
+): (() => void) | undefined {
+  const { command, deps, seams, workspace, correlationId } = input;
+  if (!input.admitted || seams.followHumanCheckoutBranch === undefined) return undefined;
+  const branch = branchMovedByGitWindow(command);
+  if (branch === undefined) return undefined;
+  const stillPaired = seams.followHumanCheckoutBranch;
+  try {
+    if (!stillPaired()) return undefined;
+    const apply = deps.workspaceLifecycle?.prepareLocalCheckoutBranchFollow?.({
+      root: workspace.root,
+      branch,
+      correlationId,
+      followHistory: (previous, next) =>
+        deps.codingHistory?.followCheckoutBranch(previous, next) ?? 0,
+    });
+    if (apply === undefined) return undefined;
+    return (): void => {
+      try {
+        if (stillPaired()) apply();
+      } catch (error) {
+        reportRestampFailure(
+          logging,
+          workspace.root,
+          asRepositoryUnreachable(error, "The selected branch could not be recorded."),
+        );
+      }
+    };
+  } catch (error) {
+    reportRestampFailure(
+      logging,
+      workspace.root,
+      asRepositoryUnreachable(error, "The previous checkout could not be verified."),
+    );
+    return undefined;
+  }
 }
 
 async function executeCheckoutMutation(
@@ -1663,6 +1767,7 @@ async function executeCheckoutMutation(
     command.kind === "commit"
       ? withGitHubBranchProtection(deps, seams, correlationId, root.stillAuthorized)
       : seams;
+  const followBranch = prepareCheckoutBranchFollow(input, root.logging);
   const result = await runGovernedMutationKernel({
     command,
     approval,
@@ -1682,6 +1787,7 @@ async function executeCheckoutMutation(
     dispatchBlockReason: root.refusal.reason(),
     timing: mutationTiming(seams.readSession, startedAtMs, now()),
   });
+  if (lifecycle.outcome.status === "succeeded") followBranch?.();
   await restampManagedTaskWorkspaceHead(deps, workspace, command, lifecycle, seams, root.logging);
   return lifecycle;
 }
@@ -1895,6 +2001,7 @@ export function logGitDeliveryMutation(
         requiredApproverCount:
           outcome.status === "approval-required" ? outcome.requiredApprovers.length : 0,
         ...branchStartPointOf(envelope),
+        ...renameSourceCountOf(outcome),
         ...(blockReason === undefined ? {} : { blockReason }),
         ...(executionErrorCode === undefined ? {} : { executionErrorCode }),
         ...(signing === undefined ? {} : { signing }),

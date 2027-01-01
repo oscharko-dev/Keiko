@@ -26,7 +26,7 @@ const OPEN_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["opened", "busy", "unavailable", "failed"],
+      values: ["opened", "busy", "unavailable", "failed", "held"],
     },
     failureKind: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
   },
@@ -68,13 +68,7 @@ export async function handleLauncherBrowserOpen(
   const body = await readPairingBody(ctx.req);
   let outcome: LauncherBrowserOutcome;
   try {
-    outcome = validRequest(body, ctx)
-      ? ((await deps.launcherBrowser?.open(
-          browserTarget(ctx.req.headers["user-agent"]),
-          body.origin,
-          ctx.correlationId,
-        )) ?? "unavailable")
-      : "unavailable";
+    outcome = await openBrowser(ctx, deps, body);
   } catch (error) {
     recordBrowserOpenOutcome(
       ctx,
@@ -86,6 +80,21 @@ export async function handleLauncherBrowserOpen(
   }
   recordBrowserOpenOutcome(ctx, deps, outcome);
   return { status: 200, body: { state: outcome }, headers: { "Cache-Control": "no-store" } };
+}
+
+async function openBrowser(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  body: unknown,
+): Promise<LauncherBrowserOutcome> {
+  if (!validRequest(body, ctx)) return "unavailable";
+  if (deps.codingAppSessionChannel?.pairingHeld?.() === true) return "held";
+  const opened = await deps.launcherBrowser?.open(
+    browserTarget(ctx.req.headers["user-agent"]),
+    body.origin,
+    ctx.correlationId,
+  );
+  return opened ?? "unavailable";
 }
 
 function recordBrowserOpenOutcome(

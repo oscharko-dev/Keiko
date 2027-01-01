@@ -37,6 +37,15 @@ describe("nightly test-selection control", () => {
     expect(control.uses).toBe("./.github/workflows/ci.yml");
     expect(control.secrets).toBeUndefined();
   });
+
+  it("keeps provenance signing out of scheduled runs", () => {
+    const ci = loadWorkflow("ci.yml");
+    // The nightly caller needs the callee's permissions at startup. Its branch gate
+    // also relies on scheduled runs using the default branch (dev).
+    const provenance = ci.jobs["sbom-provenance"];
+    expect(conditionAllowsEvent(provenance.if, "schedule")).toBe(false);
+    expect(conditionAllowsEvent(provenance.if, "push")).toBe(true);
+  });
 });
 
 describe("CI pull-request lifecycle admission", () => {

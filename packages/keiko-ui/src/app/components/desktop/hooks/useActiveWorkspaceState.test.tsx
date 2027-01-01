@@ -27,6 +27,7 @@ import { clearProjectRequestForTests } from "@/lib/api";
 import { useCodingTaskSession } from "../widgets/coding-workbench/useCodingTaskSession";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
 import { notifyCodingAppSessionEstablished } from "@/lib/coding-app-session-client";
+import { CODING_HISTORY_CHANGED } from "@/lib/coding-history-events";
 
 function instance(workspaceId: string, root: string): WorkspaceInstance {
   return {
@@ -323,6 +324,51 @@ afterEach(() => {
 });
 
 describe("useActiveWorkspaceState", () => {
+  it("announces confirmations across Workbenches with only the changed task identity", async () => {
+    const workspace = { active: null, instances: [] };
+    vi.stubGlobal("fetch", (url: string, init?: RequestInit): Promise<Response> =>
+      url === "/api/task-workspaces/local"
+        ? Promise.resolve(json({ active: null }))
+        : (workspaceReadResponse(workspace, url, requestMethod(init)) ??
+          Promise.resolve(json({}, 404))),
+    );
+    const { result } = renderHook(() => ({
+      first: useActiveWorkspaceState(0),
+      second: useActiveWorkspaceState(1),
+    }));
+    const seen: unknown[] = [];
+    const listener = new AbortController();
+    window.addEventListener(
+      CODING_HISTORY_CHANGED,
+      (event) => {
+        if (event instanceof CustomEvent) seen.push(event.detail);
+      },
+      { signal: listener.signal },
+    );
+    const input = { root: "/repo", taskId: "local-task" };
+    try {
+      await act(async () => {
+        const applied = await result.current.first.confirmLocalTaskBranch?.({
+          ...input,
+          previousBranch: "first",
+          branch: "second",
+        });
+        expect(applied).toBe(true);
+      });
+      await act(async () => {
+        const applied = await result.current.second.confirmLocalTaskBranch?.({
+          ...input,
+          previousBranch: "second",
+          branch: "third",
+        });
+        expect(applied).toBe(true);
+      });
+      expect(seen).toEqual([{ changedTaskId: input.taskId }, { changedTaskId: input.taskId }]);
+    } finally {
+      listener.abort();
+    }
+  });
+
   it("refresh loads the inventory and active binding", async () => {
     installRouter({ active: null, instances: [instance("ws-1", "/wt/1")] });
     const { result } = renderHook(() => useActiveWorkspaceState());
@@ -517,7 +563,13 @@ describe("useActiveWorkspaceState", () => {
     expect(onPlaceOpen).toHaveBeenCalledTimes(opened);
     expect(result.current.activeRoot).toBe(root);
     expect(result.current.errorCode).toBe(opened === 1 ? null : code);
-    expect(sent).toEqual([{ workspaceId: "local:1", requestedBy: "studio-operator" }]);
+    expect(sent).toEqual([
+      {
+        workspaceId: "local:1",
+        requestedBy: "studio-operator",
+        ...(asks ? { preserveCheckout: true } : {}),
+      },
+    ]);
   });
 
   // Two refreshes issued back to back: the first is superseded before it lists the inventory, so

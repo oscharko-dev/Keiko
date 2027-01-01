@@ -11,7 +11,7 @@ import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widge
 // client is injectable (`client` prop) so tests substitute a mock; production binds the real
 // same-origin BFF client.
 
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useEffect, useEffectEvent, useId, useRef, useState, type ReactNode } from "react";
 
 import {
   ATLASSIAN_CONNECTORS_CHANGED_EVENT,
@@ -26,7 +26,13 @@ import { ConnectDialog } from "./ConnectDialog";
 import { JiraMark } from "@/app/local-knowledge/pod-icon";
 import { ConnectorApprovalsPanel } from "./ConnectorApprovalsPanel";
 import { ConnectorCard } from "./ConnectorCard";
-import { UnreadList, useUnreadList, type UnreadListState } from "./UnreadList";
+import {
+  UnreadList,
+  useReportedPodCount,
+  useUnreadList,
+  type PodCount,
+  type UnreadListState,
+} from "./UnreadList";
 import styles from "./connectors.module.css";
 
 export interface AtlassianConnectorsPanelProps {
@@ -39,8 +45,8 @@ export interface AtlassianConnectorsPanelProps {
    * list could not be read.
    */
   readonly createRequest?: number;
-  /** Told how many Jira pods the overview group shows, so the overview knows it is not empty. */
-  readonly onPodCount?: (count: number) => void;
+  /** Told how many Jira pods the group shows, or that this is not known yet. */
+  readonly onPodCount?: (count: PodCount) => void;
 }
 
 interface ConnectorsController {
@@ -60,17 +66,24 @@ interface ConnectorListState {
 type Connectors = readonly AtlassianConnectorMetadata[];
 const UNREAD: ConnectorListState = { connectors: [], loading: true, failed: false };
 
-function useCredentialChanges(reload: () => void): void {
+function useCredentialChanges(reload: () => void, failed: boolean): void {
+  // Read when the focus arrives, so it already sees a failure whose alert is on screen.
+  const reloadUnlessFailed = useEffectEvent((): void => {
+    if (!failed) reload();
+  });
   useEffect(() => {
+    const refresh = (): void => {
+      reloadUnlessFailed();
+    };
     window.addEventListener(ATLASSIAN_CONNECTORS_CHANGED_EVENT, reload);
-    window.addEventListener("focus", reload);
+    window.addEventListener("focus", refresh);
     return (): void => {
       window.removeEventListener(ATLASSIAN_CONNECTORS_CHANGED_EVENT, reload);
-      window.removeEventListener("focus", reload);
+      window.removeEventListener("focus", refresh);
     };
   }, [reload]);
 }
-function useConnectors(client: AtlassianConnectorsClient): ConnectorsController {
+function useConnectors(client: AtlassianConnectorsClient, jiraLive: boolean): ConnectorsController {
   const requestRevision = useRef(0);
   const [view, setView] = useState<ConnectorListState>(UNREAD);
   const [revision, setRevision] = useState(0);
@@ -89,7 +102,7 @@ function useConnectors(client: AtlassianConnectorsClient): ConnectorsController 
       })
       .catch((error: unknown) => {
         // Also when nobody waits for this read any more: the failure still says why Jira was slow.
-        reportConnectorListFailure("Jira Pods", error);
+        reportConnectorListFailure(jiraLive ? "Jira Pods" : "Connectors", error);
         if (!current()) return;
         listed.current = false;
         setView((old) => ({ ...old, loading: false, failed: true }));
@@ -97,7 +110,7 @@ function useConnectors(client: AtlassianConnectorsClient): ConnectorsController 
     return (): void => {
       active = false;
     };
-  }, [client, revision]);
+  }, [client, revision, jiraLive]);
   const reload = (): void => {
     requestRevision.current += 1;
     setRevision((value) => value + 1);
@@ -326,14 +339,12 @@ function useConnectorsSection({
   createRequest,
   onPodCount,
 }: ConnectorsSectionProps): ConnectorsSectionState {
-  const ctrl = useConnectors(client);
-  useCredentialChanges(ctrl.reload);
+  const ctrl = useConnectors(client, jiraLive);
+  useCredentialChanges(ctrl.reload, ctrl.failed);
   const list = useUnreadList(ctrl);
   const headingId = useId();
   const connectors = shownConnectors(ctrl.connectors, jiraLive);
-  useEffect(() => {
-    onPodCount?.(connectors.length);
-  }, [connectors.length, onPodCount]);
+  useReportedPodCount({ shown: connectors.length, read: ctrl, unread: list, onPodCount });
   const [adding, setAdding] = useState(false);
   const hub = useCreateRequest(createRequest, setAdding);
   return { ctrl, list, connectors, headingId, adding, setAdding, hub };
@@ -344,7 +355,7 @@ interface ConnectorsSectionProps {
   readonly pollIntervalMs: number | undefined;
   readonly jiraLive: boolean;
   readonly createRequest?: number | undefined;
-  readonly onPodCount?: ((count: number) => void) | undefined;
+  readonly onPodCount?: ((count: PodCount) => void) | undefined;
 }
 
 function ConnectorsSection(props: ConnectorsSectionProps): ReactNode {
@@ -356,7 +367,7 @@ function ConnectorsSection(props: ConnectorsSectionProps): ReactNode {
     <section
       ref={section}
       tabIndex={-1}
-      className={`acx-section ${styles.cmpPodSection}`}
+      className={hub ? styles.cmpPodSection : `acx-section ${styles.cmpPodSection}`}
       aria-labelledby={headingId}
     >
       <ConnectorsHeading
@@ -406,7 +417,7 @@ function JiraLivePodsSection({
   readonly client: AtlassianConnectorsClient;
   readonly pollIntervalMs: number | undefined;
   readonly createRequest: number | undefined;
-  readonly onPodCount: ((count: number) => void) | undefined;
+  readonly onPodCount: ((count: PodCount) => void) | undefined;
 }): ReactNode {
   return (
     <div className={`acx-panel ${styles.scope} ${styles.cmpEmbedded}`} data-testid="acx-panel">

@@ -60,6 +60,7 @@ import {
   optionsWithDefaults,
   DEFAULT_MAX_CHANGES,
   parseStatus,
+  keikoFileFilter,
   selectedRootPathspecArgs,
   type GitProcessRunner,
 } from "./gitRoutes.js";
@@ -331,6 +332,37 @@ describe("one deadline for a whole Git read (#4795)", () => {
     },
   );
 
+  it.each([
+    [
+      "diff",
+      handleGitStructuredDiff,
+      "/api/git/diff/structured?scope=unstaged&",
+      "GIT_DIFF_FAILED",
+    ],
+    [
+      "blame",
+      handleGitBlame,
+      "/api/git/blame?path=app.ts&startLine=1&maxLines=1&",
+      "GIT_BLAME_FAILED",
+    ],
+  ] as const)("reports Git lookup failure for %s", async (_name, handle, path, code) => {
+    for (const exitCode of [127, 128]) {
+      const runner = vi
+        .fn<GitProcessRunner>()
+        .mockResolvedValueOnce(fail("could not run Git in /private/repository", exitCode));
+      const result = await handle(
+        ctx(`${path}root=${encodeURIComponent(root)}`, "membership-failed"),
+        deps(runner),
+      );
+      expect(result).toMatchObject({
+        status: 500,
+        body: { error: { code, correlationId: "membership-failed" } },
+      });
+      expect(JSON.stringify(result.body)).not.toContain("private/repository");
+      expect(runner).toHaveBeenCalledTimes(1);
+    }
+  });
+
   it("answers a status read whose deadline is spent as unavailable without starting Git", async () => {
     const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
     const activity = captureActivityLog();
@@ -468,6 +500,144 @@ describe.each([
 });
 
 describe("GET /api/git/status", () => {
+  it("counts Keiko files before the row bound without swallowing project paths (#5050)", async () => {
+    await runRealGit(["init", "-q"]);
+    const activity = captureActivityLog();
+    const payload = "node_modules/@oscharko-dev/keiko";
+    const rows = Array.from({ length: 500 }, (_, i) => `?? ${payload}/dist/${String(i)}.js`);
+    const project = [
+      "logs/server.log",
+      "evidence/run.json",
+      "node_modules/project/index.js",
+      "src/.keiko/logs/mine",
+      ".keiko-old/logs/a",
+      `${payload}-extra/logs/b`,
+      "src/app.ts",
+    ];
+    const stdout = [
+      "## main",
+      ...rows,
+      " M .keiko/logs/private.log",
+      "?? .keiko/evidence/run.json",
+      ...project.map((name) => `?? ${name}`),
+      "A  .keiko/staged",
+      "UU .keiko/conflict",
+      "",
+    ].join("\0");
+    const runner = vi.fn<GitProcessRunner>((args) =>
+      Promise.resolve(ok(args.includes("status") ? stdout : `${root}\n`)),
+    );
+    const base = deps(runner);
+    vi.stubEnv("KEIKO_STATE_DIR", join(root, ".keiko"));
+    try {
+      const read = async (option: string): Promise<unknown> =>
+        (
+          await handleGitStatus(
+            ctx(`/api/git/status?root=${encodeURIComponent(root)}${option}`, "filter-5050"),
+            { ...base, gitRouteOptions: { ...base.gitRouteOptions, activityLog: activity.sink } },
+          )
+        ).body;
+      expect(await read("&hideKeikoFiles=true")).toMatchObject({
+        hiddenKeikoCount: 502,
+        totalChanges: 9,
+        truncated: false,
+        clean: false,
+        untrackedCount: 7,
+        stagedCount: 2,
+        conflictedCount: 1,
+        changes: [...project, ".keiko/staged", ".keiko/conflict"].map((path) => ({ path })),
+      });
+      expect(await read("")).toMatchObject({ totalChanges: 511, truncated: true });
+      const line = activity.withOp("git.status.bounded")[0];
+      expect(line).toMatchObject({
+        correlationId: "filter-5050",
+        extra: { hiddenKeikoCount: 502, shownRecordCount: 9 },
+      });
+      expect(JSON.stringify(line)).not.toContain("private.log");
+      expect(
+        expectActivityLogProof(
+          "git.status.bounded.emitted-line",
+          formatActivityLogProofLine(line ?? {}),
+        ),
+      ).toMatchObject({ hiddenKeikoCount: 502, shownRecordCount: 9 });
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  it("matches the selected checkout, including Windows case, without guessing by basename", () => {
+    const state = join(root, "nested", ".keiko");
+    const owns = keikoFileFilter(root, [state, join(root, "..", "sibling", ".keiko")]);
+    const raw = [
+      "## main",
+      "?? sub/nested/.keiko/logs/x",
+      "?? sub/nested/.keiko/node_modules/a",
+      "?? sub/nested/.keiko/evidence/x",
+      "?? sub/nested/.keiko-old/logs/x",
+      "?? sub/logs/x",
+      "",
+    ].join("\0");
+    const status = parseStatus(raw, root, root, "sub", 2, false, { owns });
+    expect(status).toMatchObject({
+      changes: [{ path: "nested/.keiko-old/logs/x" }, { path: "logs/x" }],
+      hiddenKeikoCount: 3,
+      totalChanges: 2,
+      truncated: false,
+    });
+    expect(owns("nested/.KEIKO/logs/x")).toBe(process.platform === "win32");
+    expect(owns("node_modules/@oscharko-dev/keiko-ui/app.js")).toBe(false);
+    expect(owns("node_modules/@oscharko-dev/keiko/dist/app.js")).toBe(true);
+    expect(owns("node_modules\\@oscharko-dev\\keiko/file")).toBe(false);
+    expect(owns("system/Keiko/app/index.js")).toBe(true);
+    expect(owns("system/Keiko/logs/notes.txt")).toBe(false);
+  });
+
+  // macOS temporary and home folders can be spelled through a link, while the root under review
+  // is the real path: the data folder must be recognised under either spelling.
+  it("knows a data folder that is configured through a link to the checkout (#5050)", async () => {
+    const outside = await mkdtemp(join(tmpdir(), "keiko-git-alias-"));
+    try {
+      const alias = join(outside, "checkout");
+      await symlink(root, alias, "junction");
+      const owns = keikoFileFilter(await realpath(root), [join(alias, ".keiko")]);
+      expect(owns(".keiko/logs/x")).toBe(true);
+      expect(owns("src/app.ts")).toBe(false);
+    } finally {
+      await rm(outside, { recursive: true, force: true });
+    }
+  });
+
+  it("keeps an all-hidden tree dirty and a byte-cut listing incomplete (#5050)", () => {
+    const raw = "## main\0?? .keiko/logs/server.log\0";
+    const owns = keikoFileFilter(root, [join(root, ".keiko")]);
+    const read = (cut: boolean): ReturnType<typeof parseStatus> =>
+      parseStatus(raw, root, root, "", 1, cut, { owns });
+    expect(read(false)).toMatchObject({
+      changes: [],
+      clean: false,
+      totalChanges: 0,
+      hiddenKeikoCount: 1,
+      truncated: false,
+    });
+    expect(read(true)).toMatchObject({ changes: [], hiddenKeikoCount: 1, truncated: true });
+    expect(read(true)).not.toHaveProperty("totalChanges");
+    expect(
+      parseStatus(raw, root, root, "", 1, false, { owns: keikoFileFilter(root, []) }),
+    ).toMatchObject({ changes: [{ path: ".keiko/logs/server.log" }], hiddenKeikoCount: 0 });
+  });
+
+  it("marks a file replaced by a folder because even a literal Git add descends into it", () => {
+    const raw =
+      "## main\0 D node_modules\0?? node_modules/@oscharko-dev/keiko/index.js\0?? src/main.ts\0";
+    expect(
+      parseStatus(raw, root, root, "", 2, false, { owns: keikoFileFilter(root, []) }),
+    ).toMatchObject({
+      hiddenKeikoCount: 1,
+      truncated: false,
+      changes: [{ path: "node_modules", containsHiddenKeikoFiles: true }, { path: "src/main.ts" }],
+    });
+  });
+
   it("returns a clean branch status", async () => {
     const runner = vi
       .fn<GitProcessRunner>(() => Promise.resolve(ok("")))
@@ -1786,6 +1956,82 @@ describe("GET /api/git/diff", () => {
     expect(structured.body).toMatchObject({ truncated: true });
   });
 
+  // Without a side to compare with, Git shows a file in conflict in its three-column form, which
+  // the reader of the Git window dropped: the window said the file had no change to show.
+  it("shows both sides of a file in conflict, and leaves the other files as they were", async () => {
+    const commit = async (args: readonly string[]): Promise<void> => {
+      await runRealGit([
+        "-c",
+        "user.name=Keiko Test",
+        "-c",
+        "user.email=keiko@example.test",
+        "-c",
+        "commit.gpgsign=false",
+        ...args,
+      ]);
+    };
+    await runRealGit(["init", "--quiet", "--initial-branch=main"]);
+    await runRealGit(["config", "core.autocrlf", "false"]);
+    await writeFile(join(root, "price.txt"), "base\n", "utf8");
+    await writeFile(join(root, "other.txt"), "one\n", "utf8");
+    await runRealGit(["add", "."]);
+    await commit(["commit", "--quiet", "-m", "base"]);
+    await runRealGit(["checkout", "--quiet", "-b", "theirs"]);
+    await writeFile(join(root, "price.txt"), "from them\n", "utf8");
+    await commit(["commit", "--quiet", "-a", "-m", "theirs"]);
+    await runRealGit(["checkout", "--quiet", "main"]);
+    await writeFile(join(root, "price.txt"), "from me\n", "utf8");
+    await commit(["commit", "--quiet", "-a", "-m", "ours"]);
+    await expect(commit(["merge", "--quiet", "theirs"])).rejects.toBeDefined();
+    await writeFile(join(root, "other.txt"), "two\n", "utf8");
+    const routeDeps = deps(defaultGitProcessRunner);
+    const read = async (query: string): Promise<string> => {
+      const result = await handleGitStructuredDiff(
+        ctx(`/api/git/diff/structured?root=${encodeURIComponent(root)}&${query}`),
+        routeDeps,
+      );
+      expect(result.status).toBe(200);
+      return JSON.stringify(result.body);
+    };
+
+    const conflict = await read("scope=unstaged&path=price.txt");
+    for (const part of ["<<<<<<< ", "from me", "=======", "from them", ">>>>>>> "])
+      expect(conflict).toContain(part);
+    const all = await read("scope=unstaged");
+    expect(all).toContain("from them");
+    expect(all).toContain("two");
+    expect(all).toContain('"truncated":false,"totalFiles":2');
+
+    // A capped view that starts with Git's note about the conflict is still a bounded diff.
+    const capped = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
+      routeDeps,
+      {
+        runner: async (args, options) => {
+          const result = await defaultGitProcessRunner(args, options);
+          return args.includes("--ours")
+            ? {
+                ...result,
+                exitCode: null,
+                signal: "SIGTERM",
+                truncated: true,
+                stdout: `* Unmerged path price.txt\n${result.stdout}`,
+              }
+            : result;
+        },
+        maxDiffBytes: 4_096,
+        maxStatusBytes: 4_096,
+        maxChanges: 10,
+      },
+    );
+    expect(capped).toMatchObject({ status: 200, body: { truncated: true } });
+
+    await runRealGit(["add", "other.txt"]);
+    const staged = await read("scope=staged");
+    expect(staged).toContain("two");
+    expect(staged).toContain('"truncated":false,"totalFiles":1');
+  });
+
   const cutPrefix = "diff --git a/a.ts b/a.ts\n--- a/a.ts\n+++ b/a.ts\n@@ -1,4 +1,4 @@\n-old\n";
   const cutRun = (
     overrides: Partial<Awaited<ReturnType<GitProcessRunner>>>,
@@ -1796,6 +2042,41 @@ describe("GET /api/git/diff", () => {
     stderr: "",
     truncated: true,
     ...overrides,
+  });
+
+  it("correlates a bounded diff timeout with the process failure and one route diagnostic", async () => {
+    const activity = captureActivityLog();
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValue(cutRun({ timedOut: true, stderr: "private/repository" }));
+    const base = deps(runner);
+    const result = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=all`, "diff-timeout"),
+      {
+        ...base,
+        gitRouteOptions: { ...base.gitRouteOptions, activityLog: activity.sink },
+        diagnostics: { record: (record): void => void diagnostics.push(record) },
+      },
+    );
+
+    expect(result).toMatchObject({
+      status: 504,
+      body: { error: { code: "GIT_READ_TIMEOUT", correlationId: "diff-timeout" } },
+    });
+    expect(activity.withOp("git.process.failed")).toHaveLength(2);
+    expect(diagnostics).toMatchObject([
+      {
+        correlationId: "diff-timeout",
+        operation: "GET /api/git/diff",
+        source: "git-routes",
+        code: "ETIMEDOUT",
+        message: "The bounded diff read was unavailable.",
+      },
+    ]);
+    expect(JSON.stringify(diagnostics)).not.toContain("private/repository");
+    expect(JSON.stringify(diagnostics)).not.toContain(root);
   });
 
   // Git's own notices are not error output. On Windows nearly every diff of a file with LF line
@@ -3366,7 +3647,9 @@ describe("workspace writer names in Git read views", () => {
       totalChanges: 2,
       changes: [{ path: written, oldPath: removed }],
     });
-    expect(parseStatus(extra, "/repo", "/repo", "", 1, false, "other.ts")).toMatchObject({
+    expect(
+      parseStatus(extra, "/repo", "/repo", "", 1, false, { scopedPath: "other.ts" }),
+    ).toMatchObject({
       truncated: false,
       totalChanges: 1,
       changes: [{ path: "other.ts" }],
@@ -3375,7 +3658,7 @@ describe("workspace writer names in Git read views", () => {
 
   it("keeps a byte cut unknown even if the only complete record is a staging name", () => {
     const raw = `## main\0?? ${removed}\0`;
-    const result = parseStatus(raw, "/repo", "/repo", "", 1, true, removed);
+    const result = parseStatus(raw, "/repo", "/repo", "", 1, true, { scopedPath: removed });
     expect(result).toMatchObject({ clean: false, changes: [], truncated: true, untrackedCount: 0 });
     expect(result).not.toHaveProperty("totalChanges");
   });

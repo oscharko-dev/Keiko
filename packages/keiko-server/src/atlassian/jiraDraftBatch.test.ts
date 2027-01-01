@@ -997,6 +997,34 @@ describe("runJiraDraftBatch summaries", () => {
     expect(summaries[0]).toBe("Same summary");
     expect(summaries[1]).toBe("Same summary (R2)");
   });
+
+  // FU-1222-12.2: a generated id is salted with the document, so a re-added Pod renames it. A
+  // summary that carried it would give the same work a new draft identity and a second issue.
+  it("tells identical summaries apart without a generated requirement id", async () => {
+    const summariesFor = async (ids: readonly string[]): Promise<string[]> => {
+      const h = harness({
+        fill: (keys) => ({
+          kind: "text",
+          text: JSON.stringify({
+            items: keys.map((key) => ({
+              key,
+              summary: "Same summary",
+              sections: { Context: "c", Acceptance: "a" },
+            })),
+          }),
+        }),
+      });
+      const generated = requirements(ids.length).map((item, index) => ({
+        ...item,
+        ref: `doc:${ids[index] ?? ""}`,
+      }));
+      await runJiraDraftBatch(input(ids.length, { requirements: generated }), h.ports);
+      return h.staged.map((item) => (item.fields as { summary: string }).summary);
+    };
+    const before = await summariesFor(["DRV-ABCDEFGH", "DRV-BBBBBBBB", "DRV-CCCCCCCC"]);
+    expect(before).toEqual(["Same summary", "Same summary (2)", "Same summary (3)"]);
+    expect(await summariesFor(["DRV-IJKLMNOP", "DRV-DDDDDDDD", "DRV-EEEEEEEE"])).toEqual(before);
+  });
 });
 
 describe("runJiraDraftBatch oversized groups", () => {

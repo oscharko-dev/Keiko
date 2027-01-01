@@ -126,7 +126,10 @@ function feedWithBlankAgentMessage(): AvailableCodingSafeActivityFeed {
   };
 }
 
-function feedWithMarkdownAnswer(role: "assistant" | "user"): AvailableCodingSafeActivityFeed {
+function feedWithMarkdownAnswer(
+  role: "assistant" | "user",
+  text = "Uses **TypeScript `~6.0.3`**.\n\n- Read `package.json`",
+): AvailableCodingSafeActivityFeed {
   return {
     schemaVersion: "1",
     availability: "available",
@@ -143,7 +146,7 @@ function feedWithMarkdownAnswer(role: "assistant" | "user"): AvailableCodingSafe
             segments: [
               {
                 kind: "text",
-                text: "Uses **TypeScript `~6.0.3`**.\n\n- Read `package.json`",
+                text,
                 truncated: false,
               },
             ],
@@ -246,6 +249,31 @@ function feedWithPresentedTools(): AvailableCodingSafeActivityFeed {
   return { ...feed, turns: [{ turnId: "turn-tools", messages: [], tools, truncated: false }] };
 }
 
+describe("Timeline file type icons", () => {
+  it.each([
+    ["src/settings.json", "json"],
+    ["packages/ui", undefined],
+  ])("draws the type of %s only where it has a known one", (relativePath, type) => {
+    const tool = {
+      callId: "read-1",
+      tool: "keiko_workspace_read",
+      state: "succeeded" as const,
+      occurredAt: AT,
+      presentation: { relativePath },
+    };
+    const turns = [{ turnId: "turn-1", messages: [], tools: [tool], truncated: false }];
+    const { container } = render(
+      <Timeline
+        events={[]}
+        activity={activityLike({ ...bareFeed(), turns })}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    const icon = container.querySelector('[data-timeline-kind="tool"] [data-file-type]');
+    expect(icon?.getAttribute("data-file-type")).toBe(type);
+  });
+});
+
 // The two failed calls of a real run (#3897): a command that exited non-zero and a Code Mode
 // program that reported an error to the model. Neither carries any other presentation fact.
 function feedWithFailedNativeCalls(): AvailableCodingSafeActivityFeed {
@@ -289,6 +317,8 @@ function feedWithVerificationOutcomes(): AvailableCodingSafeActivityFeed {
       | "no-runnable-steps"
       | "not-run"
       | "isolation-unavailable"
+      | "runner-refused"
+      | "runner-unavailable"
       | "scripts-refused"
       | "dependencies-unavailable",
   ): AvailableCodingSafeActivityFeed["turns"][number]["tools"][number] => ({
@@ -303,6 +333,8 @@ function feedWithVerificationOutcomes(): AvailableCodingSafeActivityFeed {
     call("verify-empty", "failed", "no-runnable-steps"),
     call("verify-skipped", "failed", "not-run"),
     call("verify-no-isolation", "failed", "isolation-unavailable"),
+    call("verify-unavailable", "failed", "runner-unavailable"),
+    call("verify-refused", "failed", "runner-refused"),
     call("verify-no-scripts", "failed", "scripts-refused"),
     call("verify-no-dependencies", "failed", "dependencies-unavailable"),
     call("verify-red", "failed", "failed-check"),
@@ -386,6 +418,26 @@ function paintRowHeights(container: HTMLElement, heightFor: (li: HTMLLIElement) 
 }
 
 describe("CodingWorkbenchTimeline", () => {
+  // FU-1220-11.8: a run that only waits, for an MCP server say, has no question. The transcript then
+  // shows no questions panel, and a read that failed is said there without an alert.
+  it.each([
+    ["loading", false],
+    ["empty", false],
+    ["error", true],
+    ["offline", true],
+  ] as const)("raises no question alert while none is known: %s", (status, shown) => {
+    render(
+      <Timeline
+        active
+        events={[]}
+        activity={activityLike(feedWithMessages(1))}
+        questions={{ ...IDLE_QUESTIONS, status }}
+      />,
+    );
+    expect(screen.queryAllByTestId("coding-workbench-questions")).toHaveLength(shown ? 1 : 0);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
   it("says why a failed call failed instead of opening to its tool name alone", () => {
     const { container } = render(
       <Timeline
@@ -412,7 +464,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(execute?.dataset.failureOrigin).toBe("tool-error");
     expect(execute).toHaveTextContent("Tool error");
     expect(execute).toHaveTextContent("The tool could not complete this step.");
-    expect(execute).toHaveTextContent("The agent sees this result and can continue from it.");
+    expect(execute).toHaveTextContent("Keiko sees this result and can continue from it.");
     expect(execute).not.toHaveTextContent("reported an error");
     // A command that ran and returned non-zero is the command's failure, not a red "Failed": its row
     // names the origin and the exit code, and still opens to the reason (#4098 acceptance).
@@ -429,6 +481,32 @@ describe("CodingWorkbenchTimeline", () => {
   // nothing for the verifier to run and a run whose steps never executed are not failed checks. The
   // row says so in its badge and stays one line, because the result card gives the reason; opened, it
   // holds that same reason. Only a check that ran and went red keeps "Failed" and opens by itself.
+  it.each(["en", "de"] as const)("shows the local Mac dependency rule in %s", async (locale) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    try {
+      const { container } = render(
+        <I18nProvider>
+          <Timeline
+            active={false}
+            events={[]}
+            activity={activityLike(feedWithVerificationOutcomes())}
+            questions={IDLE_QUESTIONS}
+          />
+        </I18nProvider>,
+      );
+      const result = container.querySelector('[data-tool-state="dependencies-unavailable"]');
+      expect(result).toHaveTextContent("macOS");
+      expect(result).toHaveTextContent("node_modules");
+      expect(result).toHaveTextContent(
+        locale === "de" ? "Installationsskripte" : "install scripts",
+      );
+      expect(result).toHaveTextContent(locale === "de" ? "Yarn oder pnpm" : "Yarn or pnpm");
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("shows why a verification did not run instead of a red failed badge", () => {
     const { container } = render(
       <Timeline
@@ -480,6 +558,13 @@ describe("CodingWorkbenchTimeline", () => {
     expect(noIsolation).toHaveTextContent("Ask your IT to allow Keiko's helper program.");
     expect(noIsolation).not.toHaveTextContent(/reinstall|the change is kept/iu);
 
+    const unavailable = card("runner-unavailable");
+    expect(unavailable).toHaveTextContent("Check runner unavailable");
+    expect(unavailable).toHaveTextContent("Keiko could not start the check runner.");
+    const refused = card("runner-refused");
+    expect(refused).toHaveTextContent("Check refused");
+    expect(refused).toHaveTextContent("Keiko refused the check before it ran.");
+
     // ADR-0043 D21: a rule of the organization kept Windows from running the check's script file.
     const noScripts = card("scripts-refused");
     expect(noScripts.open).toBe(false);
@@ -497,6 +582,10 @@ describe("CodingWorkbenchTimeline", () => {
     ).toHaveTextContent("Dependencies missing");
     expect(noDependencies).toHaveTextContent("The project's dependencies could not be installed.");
     expect(noDependencies).toHaveTextContent("Check the package source in Settings.");
+    expect(noDependencies).toHaveTextContent("macOS");
+    expect(noDependencies).toHaveTextContent("install scripts");
+    expect(noDependencies).toHaveTextContent("Yarn or pnpm");
+    expect(noDependencies).toHaveTextContent("node_modules");
     expect(noDependencies).not.toHaveTextContent("Install the dependencies in the project folder");
 
     for (const unrun of [trust, empty, skipped, noIsolation, noScripts, noDependencies]) {
@@ -1269,7 +1358,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(container).not.toHaveTextContent("15 ms");
     // The refusal reads as a sentence, never the raw code.
     expect(
-      screen.getByText("The file changed since the last read. Ask the agent to read it again."),
+      screen.getByText("The file changed since the last read. Ask Keiko to read it again."),
     ).toBeInTheDocument();
     expect(container).not.toHaveTextContent("CONTENT_HASH_MISMATCH");
     expect(screen.getByText("Affected file: packages/ui/deep/Conflict.tsx")).toBeInTheDocument();
@@ -1404,6 +1493,20 @@ describe("CodingWorkbenchTimeline", () => {
 
     expect(container.querySelectorAll('[data-timeline-kind="message"]')).toHaveLength(1);
     expect(container).toHaveTextContent("Visible answer");
+  });
+
+  it("keeps a model's sandbox report in the answer, even when it resembles a notice (N317)", () => {
+    const report = "I could not find the sandbox. The command finished.";
+    const { container } = render(
+      <Timeline
+        events={[]}
+        activity={activityLike(feedWithMarkdownAnswer("assistant", report))}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(container.querySelector('[data-message-role="assistant"]')).toHaveTextContent(report);
+    expect(container.querySelector('[data-message-origin="keiko"]')).toBeNull();
+    expect(screen.queryByTestId("coding-runtime-process-guard")).toBeNull();
   });
 
   it("renders assistant activity messages with the safe markdown renderer", () => {

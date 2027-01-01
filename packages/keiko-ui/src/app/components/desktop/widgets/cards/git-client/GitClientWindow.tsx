@@ -8,10 +8,19 @@
 // through the existing governed mutation routes via the injected seam (stage/unstage/commit*).
 //
 // Visible product text says "Git" only — never "Governed Git", "Governance", or "Delivery path"
-// (contract §7). Styling composes existing globals.css tokens via inline styles (ADR-0051); no new CSS.
+// (contract §7). git-client-styles.ts holds the shell, GitClient.module.css what stands inside it, both
+// on the existing tokens (#4967).
 // See ADR-0098 for the git-client window conventions (layout contract, vocabulary, seam boundaries).
 
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import {
+  useCallback,
+  useEffect,
+  useEffectEvent,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+} from "react";
 import type {
   CSSProperties,
   Dispatch,
@@ -21,10 +30,15 @@ import type {
   RefObject,
   SetStateAction,
 } from "react";
-import type { GitBranchListEntry, GitBranchListResponse } from "@/lib/api";
+import {
+  isGitPersonSendRefused,
+  type GitBranchListEntry,
+  type GitBranchListResponse,
+} from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
+import { isFailedGitRead, isGitReadTimeout, newClientCorrelationId } from "@/lib/http";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
+import type { GitPersonPushReview } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type { ClientGitRetryOperation } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import type {
   GitSyncExecuteResponse,
@@ -81,6 +95,7 @@ import {
 } from "./git-client-ui";
 import {
   beginGitReadRetry,
+  reportAutomaticReadFailure,
   settleGitReadRetry,
   type GitReadRetryReport,
 } from "./git-client-operation-diagnostics";
@@ -91,6 +106,13 @@ import { RepositoryToolbar } from "./RepositoryToolbar";
 import { ConnectPanel, RepositoryErrorNotice } from "./ConnectPanel";
 import { ConnectToChatDialog } from "./ConnectToChatDialog";
 import { AddRepositoryDialog } from "./AddRepositoryDialog";
+import {
+  CLOSED_REPOSITORY_CFG,
+  requestStartPageFocus,
+  takeStartPageFocus,
+} from "./closed-repository";
+import type { RepositoryRemoval } from "../../coding-workbench/CodingWorkbenchRepositoryRemove";
+import { GitRepositoryRemoveDialog, useGitRepositoryRemoval } from "./GitRepositoryRemoval";
 import { ChangesPane } from "./ChangesPane";
 import type { ChangesTab } from "./ChangesPane";
 import { InitializeRepositoryAction } from "./InitializeRepositoryAction";
@@ -102,6 +124,16 @@ import {
   type PullConfirmation,
   type WorktreeMutationConfirmation,
 } from "./WorktreeMutationConfirmDialog";
+import { isBrowserSessionWait } from "@/lib/browser-session-wait";
+import { UnansweredSendError } from "@/lib/unanswered-send";
+import { PersonPushConfirmDialog, pushReviewCountText } from "./PersonSendConfirmDialog";
+import {
+  knownRefusal,
+  PersonSendNotice,
+  pushRejectionReason,
+  type PersonSendReason,
+  type PersonSendSteps,
+} from "./person-send-notice";
 import { deriveSyncView } from "./SyncControl";
 import {
   pushOutcomePresentation,
@@ -112,20 +144,21 @@ import { notifyGitRepositoryStateInvalidated } from "../git-repository-state-eve
 import { requestEditorBufferReconciliation } from "../editor-buffer-reconciliation-events";
 import { restoreModalTriggerFocus } from "../../../hooks/useModalInteractionLock";
 import { subscribeProjectRemoved } from "../../../hooks/useChatSession";
+import { RepositoryCommitDraftNotice } from "./RepositoryCommitDraftNotice";
+import { useRepositoryCommitDraft } from "./useRepositoryCommitDraft";
 import { useCommitDraftRevision } from "./commitDraftRevision";
 import {
   BODY_STYLE,
   STACKED_BODY_STYLE,
   STACKED_RIGHT_STYLE,
   STACKED_SIDEBAR_STYLE,
-  COMMIT_WORKSPACE_PANE_STYLE,
-  DIFF_HEADER_STYLE,
   PANE_STYLE,
-  SECONDARY_BTN,
   SIDEBAR_RESIZER_STYLE,
   sidebarStyle,
   WORKSPACE_STYLE,
 } from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 
 const EMPTY_BRANCHES: readonly GitBranchListEntry[] = [];
 const HISTORY_PAGE_SIZE = 50;
@@ -157,63 +190,8 @@ function widePaneStyles(sidebarWidth: number): PaneStyles {
   };
 }
 
-interface RepositoryCommitDraft {
-  readonly repositoryPath: string | null;
-  readonly summary: string;
-  readonly body: string;
-}
-
-interface RepositoryCommitDraftController {
-  readonly summary: string;
-  readonly body: string;
-  readonly setSummary: (value: string) => void;
-  readonly setBody: (value: string) => void;
-  readonly clear: () => void;
-}
-
-function emptyRepositoryCommitDraft(repositoryPath: string | null): RepositoryCommitDraft {
-  return { repositoryPath, summary: "", body: "" };
-}
-
-function useRepositoryCommitDraft(repositoryPath: string | null): RepositoryCommitDraftController {
-  const [draft, setDraft] = useState<RepositoryCommitDraft>(() =>
-    emptyRepositoryCommitDraft(repositoryPath),
-  );
-  const active =
-    draft.repositoryPath === repositoryPath ? draft : emptyRepositoryCommitDraft(repositoryPath);
-  useEffect(() => {
-    if (draft.repositoryPath === repositoryPath) return;
-    if (draft.summary.trim() !== "" || draft.body.trim() !== "") {
-      reportClientDiagnostic("git-client: commit draft cleared (repository-selection-changed)");
-    }
-    setDraft(emptyRepositoryCommitDraft(repositoryPath));
-  }, [draft, repositoryPath]);
-  const setSummary = useCallback(
-    (summary: string): void =>
-      setDraft((current) => ({
-        repositoryPath,
-        summary,
-        body: current.repositoryPath === repositoryPath ? current.body : "",
-      })),
-    [repositoryPath],
-  );
-  const setBody = useCallback(
-    (body: string): void =>
-      setDraft((current) => ({
-        repositoryPath,
-        summary: current.repositoryPath === repositoryPath ? current.summary : "",
-        body,
-      })),
-    [repositoryPath],
-  );
-  const clear = useCallback(
-    (): void => setDraft(emptyRepositoryCommitDraft(repositoryPath)),
-    [repositoryPath],
-  );
-  return { summary: active.summary, body: active.body, setSummary, setBody, clear };
-}
-
 export interface GitClientWindowProps {
+  readonly windowId?: string | undefined;
   /** Repository path to preselect when opened from Files, Editor, or Runtime (resolveBoundRoot). */
   readonly projectId?: string | undefined;
   /** The desktop locked this window to the active task workspace: `projectId` is that managed
@@ -260,31 +238,6 @@ function normalizeDiffScopeForChange(current: GitDiffScope, change: GitChangedFi
     return "worktree";
   }
   return current;
-}
-
-function ownerRepoFromRemoteUrl(value: string | undefined): string | undefined {
-  if (value === undefined || value === "") return undefined;
-  const trimmed = value.replace(/\.git$/u, "");
-  const sshMatch = /^git@github\.com:([A-Za-z0-9._-]+\/[A-Za-z0-9._-]+)$/u.exec(trimmed);
-  if (sshMatch?.[1] !== undefined) return sshMatch[1];
-  try {
-    const url = new URL(trimmed);
-    if (url.hostname !== "github.com") return undefined;
-    const parts = url.pathname.split("/").filter(Boolean);
-    if (parts.length >= 2) return `${parts[0]}/${parts[1]}`;
-  } catch {
-    return undefined;
-  }
-  return undefined;
-}
-
-function inferOwnerAndRepo(remotes: readonly GitRemoteSummary[]): string | undefined {
-  for (const remote of remotes) {
-    const ownerRepo =
-      ownerRepoFromRemoteUrl(remote.fetchUrl) ?? ownerRepoFromRemoteUrl(remote.pushUrl);
-    if (ownerRepo !== undefined) return ownerRepo;
-  }
-  return undefined;
 }
 
 const INTEGRATION_BRANCH_PREFERENCE = ["dev", "develop", "main", "master"] as const;
@@ -361,7 +314,7 @@ function useRightPaneFocus(
         heading.focus();
       }
     });
-    return () => window.cancelAnimationFrame(frame);
+    return (): void => window.cancelAnimationFrame(frame);
   }, [rightPaneMode, rightPaneRef]);
 }
 
@@ -464,6 +417,13 @@ function diffScopeNormalizer(change: GitChangedFile): (current: GitDiffScope) =>
   return (current: GitDiffScope): GitDiffScope => normalizeDiffScopeForChange(current, change);
 }
 
+function isConflictedChange(
+  status: GitRepositoryStatusResponse | null,
+  path: string | null,
+): boolean {
+  return status?.changes.find((change) => change.path === path)?.conflicted === true;
+}
+
 function selectedChangeResolver(
   changes: readonly GitChangedFile[],
   setDiffScope: Dispatch<SetStateAction<GitDiffScope>>,
@@ -486,8 +446,21 @@ interface SyncExecutionContext {
   readonly setBusy: Dispatch<SetStateAction<boolean>>;
   readonly setOutcome: Dispatch<SetStateAction<SyncOutcomeView | null>>;
   readonly setError: Dispatch<SetStateAction<string | null>>;
+  readonly setPushStage: Dispatch<SetStateAction<PushStage | null>>;
   readonly reconcileEditorBuffers: (root: string) => Promise<void>;
 }
+
+/** What the person's own push waits on: their answer, or the next step after a refusal. */
+type PushStage =
+  | { readonly kind: "ask"; readonly input: PushInput; readonly review: GitPersonPushReview }
+  | {
+      readonly kind: "notice";
+      readonly reason: PersonSendReason;
+      /** The branch on the server, as the push names it. */
+      readonly branch: string;
+      readonly sourceBranch: string;
+      readonly projectId: string;
+    };
 
 function beginSyncExecution(
   input: Omit<SyncExecutionContext, "sequence" | "startedAt">,
@@ -497,6 +470,7 @@ function beginSyncExecution(
   input.setBusy(true);
   input.setOutcome(null);
   input.setError(null);
+  input.setPushStage(null);
   return { ...input, sequence, startedAt: performance.now() };
 }
 
@@ -542,7 +516,7 @@ function blockedOutcome(message: string): SyncOutcomeView {
 }
 
 function recordGitPresentation(
-  stageName: "git sync outcome" | "git conflict controls blocked",
+  stageName: "git sync outcome" | "git conflict controls blocked" | "git repository closed",
 ): void {
   const correlationId = newClientCorrelationId();
   const stage = { stage: stageName, ordinal: 1 } as const;
@@ -576,6 +550,26 @@ function failSync(context: SyncExecutionContext, error: unknown): void {
   context.setError(formatGitError(error));
 }
 
+function fetchOrPullOutcome(
+  context: SyncExecutionContext,
+  operation: "fetch" | "pull",
+  result: GitSyncExecuteResponse,
+  t: I18nTranslate,
+): SyncOutcomeView {
+  const label = t(
+    operation === "fetch" ? "gitClientWindow.sync.fetch" : "gitClientWindow.sync.pull",
+  );
+  const presentation = syncOutcomePresentation(label, result.status, t);
+  const upstream = result.upstream;
+  if (operation === "fetch" && result.status === "succeeded" && upstream?.gone === true) {
+    return {
+      ...syncOutcomeWithMetrics(context, presentation, t),
+      deletedUpstream: { ref: upstream.ref, sourceBranch: result.branch },
+    };
+  }
+  return syncOutcomeWithMetrics(context, presentation, t, result);
+}
+
 function settleFetchOrPullSync(
   context: SyncExecutionContext,
   operation: "fetch" | "pull",
@@ -584,14 +578,7 @@ function settleFetchOrPullSync(
   optionalT: OptionalWidgetTranslate,
 ): Promise<void> | undefined {
   if (result === undefined) return undefined;
-  const label =
-    operation === "fetch" ? t("gitClientWindow.sync.fetch") : t("gitClientWindow.sync.pull");
-  const outcome = syncOutcomeWithMetrics(
-    context,
-    syncOutcomePresentation(label, result.status, t),
-    t,
-    result,
-  );
+  const outcome = fetchOrPullOutcome(context, operation, result, t);
   if (operation !== "pull" || result.status !== "succeeded") {
     completeSync(context, outcome, true);
     return undefined;
@@ -660,8 +647,12 @@ function runFetchOrPullSync(
 
 type PushInput = Parameters<GitClientSeam["pushPreview"]>[0];
 
+function sendsCommits(syncView: SyncView): boolean {
+  return syncView.action === "push" || syncView.action === "publish-upstream";
+}
+
 function pushInput(projectId: string, syncView: SyncView): PushInput | null {
-  if (syncView.action !== "push" && syncView.action !== "publish-upstream") return null;
+  if (!sendsCommits(syncView)) return null;
   if (
     syncView.remoteAlias === undefined ||
     syncView.remoteBranchName === undefined ||
@@ -678,77 +669,84 @@ function pushInput(projectId: string, syncView: SyncView): PushInput | null {
   };
 }
 
-type PushPreviewResult = Awaited<ReturnType<GitClientSeam["pushPreview"]>>;
+/** The push stopped with a reason the window has words and a next step for. */
+function settlePushNotice(
+  context: SyncExecutionContext,
+  input: PushInput,
+  reason: PersonSendReason,
+  repositoryMayHaveChanged: boolean,
+): void {
+  if (repositoryMayHaveChanged)
+    notifyGitRepositoryStateInvalidated(context.projectId, context.repositoryRoot);
+  if (context.sequenceRef.current !== context.sequence) return;
+  context.setBusy(false);
+  const { projectId, remoteBranchName: branch, sourceBranchName: sourceBranch } = input;
+  context.setPushStage({ kind: "notice", reason, branch, sourceBranch, projectId });
+  recordGitPresentation("git sync outcome");
+}
 
-// Resolves a completed preview into either the execute input (with the reviewed head SHA captured
-// from THIS preview — never re-read at click time) or `undefined` once the block has already been
-// reported through `completeSync`. Extracted from `runPushSync` purely to stay under the repo's
-// max-lines-per-function budget (AGENTS.md §6) — no behavioral seam of its own.
-function pushProposeInput(
-  preview: PushPreviewResult,
+function failPush(context: SyncExecutionContext, input: PushInput, error: unknown): void {
+  if (isBrowserSessionWait(error)) settlePushNotice(context, input, "session-ended", false);
+  // Without an answer the commits may have arrived: the person looks, nothing is sent again.
+  else if (error instanceof UnansweredSendError)
+    settlePushNotice(context, input, "no-answer", true);
+  else failSync(context, error);
+}
+
+/** Reads what would leave the computer and asks the person, or says why it can't go out. */
+function reviewPush(
+  client: GitClientSeam,
+  input: PushInput | null,
+  context: SyncExecutionContext,
+): void {
+  if (input === null) {
+    context.setBusy(false);
+    return;
+  }
+  void client.pushPreview({ ...input, userInitiated: true }).then(
+    ({ review, headCommitSha }) => {
+      if (context.sequenceRef.current !== context.sequence) return;
+      const refusal = review?.refusal;
+      if (review === undefined || refusal !== undefined || headCommitSha === undefined) {
+        settlePushNotice(context, input, knownRefusal(refusal ?? "no-branch"), false);
+        return;
+      }
+      context.setBusy(false);
+      // #3394: the commit is the one this review names, never read again when the person confirms.
+      const reviewed = { ...input, verifiedCommitSha: headCommitSha, reviewDigest: review.digest };
+      context.setPushStage({ kind: "ask", input: reviewed, review });
+    },
+    (error: unknown) => failPush(context, input, error),
+  );
+}
+
+function sendPush(
+  client: GitClientSeam,
   input: PushInput,
   context: SyncExecutionContext,
   t: I18nTranslate,
-): PushInput | undefined {
-  if (preview.policyOutcome !== "allowed" || preview.preflightBlockingCodes.length > 0) {
-    completeSync(
-      context,
-      blockedOutcome(
-        t("gitClientWindow.sync.blocked", {
-          reason: preview.policyBlockReason ?? preview.preflightBlockingCodes.join(", "),
-        }),
-      ),
-      false,
-    );
-    return undefined;
-  }
-  // #3394 review: the reviewed head SHA is captured HERE, once, from the preview response that was
-  // just evaluated — never re-read at click time. `verifiedCommitSha` is mandatory for execute
-  // (pushExecution.ts fails closed on absence), so an unborn-HEAD preview (no `headCommitSha`) must
-  // not silently execute an unpinned push.
-  if (preview.headCommitSha === undefined) {
-    completeSync(
-      context,
-      blockedOutcome(
-        t("gitClientWindow.sync.blocked", { reason: preview.preflightBlockingCodes.join(", ") }),
-      ),
-      false,
-    );
-    return undefined;
-  }
-  return { ...input, verifiedCommitSha: preview.headCommitSha };
-}
-
-function runPushSync(
-  client: GitClientSeam,
-  projectId: string,
-  syncView: SyncView,
-  context: SyncExecutionContext,
-  t: I18nTranslate,
 ): void {
-  const input = pushInput(projectId, syncView);
-  if (input === null) return;
-  void client
-    .pushPreview(input)
-    .then((preview) => {
-      const proceedInput = pushProposeInput(preview, input, context, t);
-      return proceedInput === undefined ? undefined : client.pushPropose(proceedInput);
-    })
-    .then(
-      (result) => {
-        if (result === undefined) return;
-        const label =
-          syncView.action === "push"
-            ? t("gitClientWindow.sync.push")
-            : t("gitClientWindow.sync.publishUpstream");
-        completeSync(
-          context,
-          syncOutcomeWithMetrics(context, pushOutcomePresentation(label, result, t), t),
-          true,
-        );
-      },
-      (error: unknown) => failSync(context, error),
-    );
+  void client.pushPropose(input).then(
+    (result) => {
+      if (isGitPersonSendRefused(result)) {
+        settlePushNotice(context, input, knownRefusal(result.refusal), false);
+        return;
+      }
+      const reason = pushRejectionReason(result.publishRejectionReason);
+      if (reason !== undefined) {
+        settlePushNotice(context, input, reason, true);
+        return;
+      }
+      const label = t(
+        input.setUpstreamTracking === true
+          ? "gitClientWindow.sync.publishUpstream"
+          : "gitClientWindow.sync.push",
+      );
+      const outcome = pushOutcomePresentation(label, result, t);
+      completeSync(context, syncOutcomeWithMetrics(context, outcome, t), true);
+    },
+    (error: unknown) => failPush(context, input, error),
+  );
 }
 
 interface GitSyncActionOptions {
@@ -760,59 +758,60 @@ interface GitSyncActionOptions {
   readonly setBusy: Dispatch<SetStateAction<boolean>>;
   readonly setOutcome: Dispatch<SetStateAction<SyncOutcomeView | null>>;
   readonly setError: Dispatch<SetStateAction<string | null>>;
+  readonly setPushStage: Dispatch<SetStateAction<PushStage | null>>;
   readonly reconcileEditorBuffers: (root: string) => Promise<void>;
   readonly t: I18nTranslate;
   readonly optionalT: OptionalWidgetTranslate;
 }
 
-function useGitSyncAction(options: GitSyncActionOptions): (pull?: PullConfirmation) => void {
-  const {
-    client,
-    repositoryRoot,
-    selectedPath,
-    syncView,
-    sequenceRef,
-    setBusy,
-    setOutcome,
-    setError,
-    reconcileEditorBuffers,
-    t,
-    optionalT,
-  } = options;
+/** `review` reads what a push would send and asks; `push` sends what the person then confirmed. */
+type SyncRequest =
+  | FetchOrPullRequest
+  | { readonly kind: "review"; readonly input?: PushInput }
+  | { readonly kind: "push"; readonly input: PushInput };
+
+function requestedProject(request: SyncRequest): string | undefined {
+  if (request.kind === "pull") return request.projectId;
+  return request.kind === "push" || request.kind === "review"
+    ? request.input?.projectId
+    : undefined;
+}
+
+/** What the sync button does now; a pull only comes with its own confirmation. */
+function buttonRequest({ action, remoteAlias }: SyncView): SyncRequest | undefined {
+  if (action === "fetch") return { kind: "fetch", remoteAlias };
+  return action === "pull" ? undefined : { kind: "review" };
+}
+
+function runSyncRequest(
+  { client, syncView, t, optionalT }: GitSyncActionOptions,
+  request: SyncRequest,
+  context: SyncExecutionContext,
+): void {
+  if (request.kind === "review")
+    reviewPush(client, request.input ?? pushInput(context.projectId, syncView), context);
+  else if (request.kind === "push") sendPush(client, request.input, context, t);
+  else runFetchOrPullSync(client, request, context, t, optionalT);
+}
+
+function canRunSync({ disabled, action }: SyncView): boolean {
+  return !disabled && action !== "blocked";
+}
+
+function useGitSyncAction(options: GitSyncActionOptions): (request?: SyncRequest) => void {
+  const latest = useCommittedValueRef(options);
   return useCallback(
-    (pull?: PullConfirmation): void => {
-      if (selectedPath === null || syncView.disabled || syncView.action === "blocked") return;
-      if (pull === undefined ? syncView.action === "pull" : pull.projectId !== selectedPath) return;
-      const context = beginSyncExecution({
-        projectId: selectedPath,
-        repositoryRoot,
-        sequenceRef,
-        setBusy,
-        setOutcome,
-        setError,
-        reconcileEditorBuffers,
-      });
-      const request =
-        pull ??
-        (syncView.action === "fetch"
-          ? { kind: "fetch" as const, remoteAlias: syncView.remoteAlias }
-          : undefined);
-      if (request === undefined) runPushSync(client, selectedPath, syncView, context, t);
-      else runFetchOrPullSync(client, request, context, t, optionalT);
+    (requested?: SyncRequest): void => {
+      const { selectedPath: projectId, syncView } = latest.current;
+      // What the person confirmed is sent whatever a refresh shows meanwhile: the server checks it.
+      const confirmed = requested?.kind === "push";
+      if (projectId === null || (!confirmed && !canRunSync(syncView))) return;
+      const request = requested ?? buttonRequest(syncView);
+      // A confirmation only counts in the repository it was given for.
+      if (request === undefined || (requestedProject(request) ?? projectId) !== projectId) return;
+      runSyncRequest(latest.current, request, beginSyncExecution({ ...latest.current, projectId }));
     },
-    [
-      client,
-      repositoryRoot,
-      reconcileEditorBuffers,
-      optionalT,
-      selectedPath,
-      sequenceRef,
-      setBusy,
-      setError,
-      setOutcome,
-      syncView,
-      t,
-    ],
+    [latest],
   );
 }
 
@@ -863,18 +862,13 @@ function syncViewForDisplay(
   hasActiveConflicts: boolean,
 ): SyncView {
   if (summaryError === null || hasActiveConflicts) return syncView;
+  if (syncView.readFailed === true) return syncView;
   return {
     action: "blocked",
     label: t("gitClientWindow.sync.unavailable"),
     description: summaryError,
     disabled: true,
   };
-}
-
-// A timeout or process failure can recover on Retry. Structural refusals (including
-// an unknown session authority) are explained by the changes pane instead.
-function isFailedGitRead(reason: GitRepositoryStatusResponse["reason"]): boolean {
-  return reason === "git-error" || reason === "timeout";
 }
 
 function readFailureKey(
@@ -928,7 +922,7 @@ function CommitWorkspacePane({
 }): ReactNode {
   return (
     <section
-      style={COMMIT_WORKSPACE_PANE_STYLE}
+      className={styles.cmpWorkspacePane}
       aria-label={label}
       // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- The right pane remains a named keyboard-scrollable region while it hosts the commit workspace.
       tabIndex={0}
@@ -957,11 +951,13 @@ function GitRightPaneContent(props: GitRightPaneContentProps): ReactNode {
   const content = props.mode === "pull-request" ? props.pullRequestPane : props.mergePane;
   return (
     <section ref={props.rightPaneRef} style={PANE_STYLE} aria-label={label}>
-      <div style={DIFF_HEADER_STYLE}>
-        <button type="button" style={SECONDARY_BTN} onClick={props.returnToDiff}>
-          <ChevronRightIcon size={12} style={{ transform: "rotate(180deg)" }} />{" "}
+      <div className={styles.cmpDiffHeader}>
+        <Button onClick={props.returnToDiff}>
+          <span aria-hidden="true" className={styles.cmpBackIcon}>
+            <ChevronRightIcon size={12} />
+          </span>
           {props.t("gitClientWindow.action.backToDiff")}
-        </button>
+        </Button>
       </div>
       {content}
     </section>
@@ -977,12 +973,14 @@ function OptionalContent({ visible, children }: OptionalContentProps): ReactNode
   return visible ? children : null;
 }
 
-function shouldUseCommitWorkspace(
+function commitComposerLayout(
   mode: RightPaneMode,
   tab: ChangesTab,
   selectedChangePath: string | null,
-): boolean {
-  return mode === "diff" && tab === "changes" && selectedChangePath === null;
+): "workspace" | "sidebar" {
+  return mode === "diff" && tab === "changes" && selectedChangePath === null
+    ? "workspace"
+    : "sidebar";
 }
 
 function shouldShowBranchOutcome(
@@ -1073,9 +1071,11 @@ interface GitReadFetchOptions {
 // `git status` failing answers HTTP 200 with `available: false`, and that gets the same message and
 // Retry as a rejection (PR #3625 review).
 interface GitReadSpec<T> {
+  // Set where an empty answer is one a later refresh may replace.
+  readonly isEmpty?: (response: T) => boolean;
   readonly operation: GitReadOperation;
   // `correlationId` is a manual retry's minted id, sent with its request so the server's lines for
-  // that read join the retry's attempt and settlement lines; an automatic read passes none.
+  // that read join the retry's attempt and settlement lines; an automatic read carries its own request id.
   readonly fetch: (client: GitClientSeam, path: string, options: GitReadFetchOptions) => Promise<T>;
   readonly failureKey: (response: T) => OptionalWidgetMessageKey | null;
   readonly reason: (response: T) => string | undefined;
@@ -1087,13 +1087,59 @@ interface GitReadSpec<T> {
 // other unavailable reason is still explained by the changes pane itself, never as a failure.
 const STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
   operation: "status-read",
-  fetch: (client, path, options) => client.getStatus(path, options),
+  fetch: (client, path, options) => client.getStatus(path, { ...options, hideKeikoFiles: true }),
   failureKey: (response) =>
     isFailedGitRead(response.reason)
       ? readFailureKey(response, "gitClientWindow.status.loadFailed")
       : null,
   reason: (response) => response.reason,
 };
+
+const UNFILTERED_STATUS_READ: GitReadSpec<GitRepositoryStatusResponse> = {
+  ...STATUS_READ,
+  fetch: (client, path, options) => client.getStatus(path, { ...options, hideKeikoFiles: false }),
+};
+
+// Only where neither read names a remote: a single one is enough to leave the way open.
+function hasNoRemote(
+  summary: GitRepositorySummary | null | undefined,
+  remotes: readonly unknown[],
+): boolean {
+  return summary?.available === true && summary.remotes.length === 0 && remotes.length === 0;
+}
+
+// Adding a remote changes no `git status`, so nothing else re-reads it: while none is known, the
+// return to the window does, and so does the timed check (FU-1220-11.14).
+function useRemoteRecheck(): {
+  readonly revision: number;
+  readonly missingRef: RefObject<boolean>;
+  readonly onReturn: () => void;
+} {
+  const [revision, setRevision] = useState(0);
+  const missingRef = useRef(false);
+  const onReturn = useCallback((): void => {
+    if (missingRef.current) setRevision((value): number => value + 1);
+  }, []);
+  return { revision, missingRef, onReturn };
+}
+
+/** Keiko's own files stay out of the changes until the person asks, per repository and per visit. */
+function useKeikoFileReveal(selectedPath: string | null): {
+  readonly hideKeikoFiles: boolean;
+  readonly statusSpec: GitReadSpec<GitRepositoryStatusResponse>;
+  readonly toggleKeikoFiles: () => void;
+} {
+  const [revealedRoot, setRevealedRoot] = useState<string | null>(null);
+  const hideKeikoFiles = revealedRoot === null || revealedRoot !== selectedPath;
+  useLayoutEffect((): void => {
+    setRevealedRoot(null);
+  }, [selectedPath]);
+  return {
+    hideKeikoFiles,
+    statusSpec: hideKeikoFiles ? STATUS_READ : UNFILTERED_STATUS_READ,
+    toggleKeikoFiles: () => setRevealedRoot(hideKeikoFiles ? selectedPath : null),
+  };
+}
 
 const BRANCHES_READ: GitReadSpec<GitBranchListResponse> = {
   operation: "branches-read",
@@ -1113,6 +1159,8 @@ const SUMMARY_READ: GitReadSpec<GitRepositorySummary> = {
 // is a failed read must never look like a repository without remotes.
 const REMOTES_READ: GitReadSpec<GitRemotesResponse> = {
   operation: "remotes-read",
+  // A list with nothing in it is not one to keep: the person may have added a remote since.
+  isEmpty: (response) => response.remotes.length === 0,
   fetch: (client, path, options) => client.getRemotes(path, options),
   failureKey: (response) =>
     isFailedGitRead(response.reason)
@@ -1178,6 +1226,7 @@ function takeRetry(
 // stay small extracted functions rather than closures re-capturing `useGitRead`'s own locals — kept
 // under the repo's max-lines-per-function ceiling as its own concern, not a behavioral seam.
 interface GitReadSettleArgs<T> {
+  readonly correlationId: string | undefined;
   readonly spec: GitReadSpec<T>;
   readonly selectedPath: string;
   readonly sequence: number;
@@ -1200,7 +1249,8 @@ function settleGitReadResponse<T>(args: GitReadSettleArgs<T>, response: T): void
   args.setState({ response, projectKey: args.selectedPath, loading: false, error, timedOut });
   args.onLoaded?.(response);
   if (error === null) retried?.recovered();
-  else retried?.failed(undefined, args.spec.reason(response));
+  else if (retried !== undefined) retried.failed(undefined, args.spec.reason(response));
+  else reportAutomaticReadFailure(args.spec.operation, args.correlationId);
 }
 
 // A newer read of the window aborts the older read's request; the rejection that follows is that
@@ -1213,6 +1263,9 @@ function isCancelledRead(error: unknown): boolean {
 
 function settleGitReadFailure<T>(args: GitReadSettleArgs<T>, error: unknown): void {
   const retried = takeRetry(args.retryAttempts, args.sequence);
+  if (retried === undefined && !isCancelledRead(error)) {
+    reportAutomaticReadFailure(args.spec.operation, args.correlationId, error);
+  }
   if (args.sequenceRef.current !== args.sequence) {
     if (isCancelledRead(error)) {
       retried?.superseded();
@@ -1241,6 +1294,7 @@ const PROBED_STATUS_TTL_MS = 2_000;
 interface ProbedStatus {
   readonly path: string;
   readonly response: GitRepositoryStatusResponse;
+  readonly hideKeikoFiles: boolean;
   readonly at: number;
 }
 
@@ -1269,8 +1323,46 @@ function readAgain<T>(selectedPath: string) {
   };
 }
 
+function useGitReadRefresh<T>(
+  { spec, redemptions, statusRevision }: GitReadInput<T>,
+  state: GitReadState<T>,
+  load: (manualRetry: boolean) => void,
+): void {
+  // A working-tree refresh can recover a failed remotes read. Reuse a good list and
+  // leave an in-flight attempt alone. A new repository or session always reads.
+  const refresh = useEffectEvent((): void => {
+    const wanted =
+      spec.operation !== "remotes-read" ||
+      state.error !== null ||
+      (state.response !== null && spec.isEmpty?.(state.response) === true);
+    if (wanted && !(spec.operation === "remotes-read" && state.loading)) load(false);
+  });
+  const previous = useRef({ load, redemptions, statusRevision });
+  useEffect(() => {
+    const last = previous.current;
+    previous.current = { load, redemptions, statusRevision };
+    if (
+      last.load === load &&
+      last.redemptions === redemptions &&
+      last.statusRevision !== statusRevision
+    ) {
+      refresh();
+    } else {
+      load(false);
+    }
+  }, [load, redemptions, statusRevision]);
+}
+
+// A prefetched status already has its probe's request. Assign an id only for a new read.
+function gitReadCorrelationId(
+  prefetched: unknown,
+  retry: GitReadRetryReport | undefined,
+): string | undefined {
+  return prefetched === null ? (retry?.correlationId ?? newClientCorrelationId()) : undefined;
+}
+
 function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
-  const { client, selectedPath, spec, optionalT, redemptions, statusRevision, onLoaded } = input;
+  const { client, selectedPath, spec, optionalT, onLoaded } = input;
   const { takePrefetched } = input;
   const [state, setState] = useState<GitReadState<T>>(IDLE_READ);
   const sequenceRef = useRef(0);
@@ -1289,7 +1381,10 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
       const retried = manualRetry ? beginGitReadRetry(spec.operation) : undefined;
       if (retried !== undefined) retryAttemptsRef.current.set(sequence, retried);
       setState(readAgain<T>(selectedPath));
+      const prefetched = manualRetry ? null : (takePrefetched?.(selectedPath) ?? null);
+      const correlationId = gitReadCorrelationId(prefetched, retried);
       const args: GitReadSettleArgs<T> = {
+        correlationId,
         spec,
         selectedPath,
         sequence,
@@ -1299,10 +1394,9 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
         setState,
         onLoaded,
       };
-      const prefetched = manualRetry ? null : (takePrefetched?.(selectedPath) ?? null);
       const read =
         prefetched === null
-          ? spec.fetch(client, selectedPath, { correlationId: retried?.correlationId, signal })
+          ? spec.fetch(client, selectedPath, { correlationId, signal })
           : Promise.resolve(prefetched);
       void read.then(
         (response) => settleGitReadResponse(args, response),
@@ -1311,9 +1405,7 @@ function useGitRead<T>(input: GitReadInput<T>): GitRead<T> {
     },
     [client, onLoaded, optionalT, selectedPath, spec, takePrefetched],
   );
-  useEffect(() => {
-    load(false);
-  }, [load, redemptions, statusRevision]);
+  useGitReadRefresh(input, state, load);
   const retry = useCallback((): void => {
     load(true);
   }, [load]);
@@ -1332,7 +1424,7 @@ function RemotesReadNotice({
   const optionalT = useOptionalWidgetTranslate();
   if (failure === null) return null;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       <GitReadNotice
         read="gitRemotes"
         message={optionalT("gitClientWindow.remotes.loadFailed")}
@@ -1343,13 +1435,6 @@ function RemotesReadNotice({
     </div>
   );
 }
-
-const CREATED_BRANCH_NOTICE_STYLE: CSSProperties = {
-  display: "block",
-  margin: "0 0 8px",
-  font: "500 12.5px var(--font-ui)",
-  color: "var(--fg)",
-};
 
 // A branch action's outcome, and the branch a failed follow-up switch left created (#3645).
 function BranchOutcomeBanner({
@@ -1363,15 +1448,87 @@ function BranchOutcomeBanner({
 }): ReactNode {
   const createdBranchName = outcome?.createdBranchName;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       {createdBranchName === undefined ? null : (
-        <output data-testid="git-branch-created-notice" style={CREATED_BRANCH_NOTICE_STYLE}>
+        <output data-testid="git-branch-created-notice" className={styles.cmpCreatedBranch}>
           {optionalT("gitClientWindow.branch.createdPendingSwitch", { branch: createdBranchName })}
         </output>
       )}
       <MutationOutcome outcome={outcome} error={error} testid="git-branch-outcome" />
     </div>
   );
+}
+
+/**
+ * Why the last push did not go out. A step can take the notice away, so its place keeps the focus.
+ */
+function PushNotice({
+  stage,
+  projectId,
+  branch,
+  steps,
+}: {
+  readonly stage: PushStage | null;
+  readonly projectId: string | null;
+  /** The branch in use; the steps would act on it. */
+  readonly branch: string | undefined;
+  readonly steps: PersonSendSteps;
+}): ReactNode {
+  const place = useRef<HTMLDivElement>(null);
+  const shown = stage?.kind === "notice" && stage.projectId === projectId ? stage : null;
+  const stepsFromHere = Object.fromEntries(
+    Object.entries(shown?.sourceBranch === branch ? steps : {}).map(([step, run]) => [
+      step,
+      (trigger: HTMLButtonElement): void => {
+        place.current?.focus();
+        run(trigger);
+      },
+    ]),
+  );
+  return (
+    <div ref={place} tabIndex={-1} className={shown === null ? undefined : styles.cmpPushNotice}>
+      {shown === null ? null : (
+        <PersonSendNotice
+          reason={shown.reason}
+          operation="push"
+          branch={shown.branch}
+          steps={stepsFromHere}
+        />
+      )}
+    </div>
+  );
+}
+
+/**
+ * The push button is disabled while a push runs, which can take longer than the dialog waits to give
+ * the focus back. Once it is over the button gets it, unless the person went elsewhere.
+ */
+function useFocusAfterPush(busy: boolean): (target: HTMLElement | null) => void {
+  const waiting = useRef<HTMLElement | null>(null);
+  // Finish the preview commit before a person can answer. A late passive effect
+  // from that preview could consume the trigger saved for the actual push.
+  useLayoutEffect(() => {
+    if (busy) return;
+    const target = waiting.current;
+    waiting.current = null;
+    if (target?.isConnected === true && document.activeElement === document.body) target.focus();
+  }, [busy]);
+  return useCallback((target): void => {
+    waiting.current = target;
+  }, []);
+}
+
+/** The notice belongs to the branch it was shown on: switching away answers it. */
+function useNoticeOfBranch(
+  branch: string | undefined,
+  setPushStage: Dispatch<SetStateAction<PushStage | null>>,
+): void {
+  const shownBranch = useRef(branch);
+  useEffect(() => {
+    if (branch === undefined || branch === shownBranch.current) return;
+    shownBranch.current = branch;
+    setPushStage((stage) => (stage?.kind === "notice" ? null : stage));
+  }, [branch, setPushStage]);
 }
 
 /**
@@ -1395,7 +1552,7 @@ function ConnectedRepositoryError({
 }): ReactNode {
   if (lockedToActiveRoot || selectedPath === null || error === null) return null;
   return (
-    <div style={{ padding: "10px 18px" }}>
+    <div className={styles.cmpNotice}>
       <RepositoryErrorNotice error={error} busy={busy} onRetry={onRetry} />
     </div>
   );
@@ -1415,7 +1572,7 @@ type RepositoryRetry =
 interface RepositoryFailure {
   readonly message: string;
   readonly retry: RepositoryRetry;
-  /** Its Retry loaded the list again. The notice stays until the selection is decided on it. */
+  /** The list is or was loaded again. The notice stays until the selection is decided on it. */
   readonly reread?: true;
 }
 
@@ -1461,21 +1618,36 @@ function retriesRepository(failure: RepositoryFailure | null, path: string | nul
   return retry !== undefined && retry.kind !== "reload-list" && retry.path === path;
 }
 
-// While Retry owns the notice, a background read of the list cannot drop it. Removing the
-// notice's own target still invalidates it. An unrelated removal preserves a switch or hand-off
-// failure even when its Retry has not started yet (#4667).
-function keepsFailureDuringListRefresh(
-  failure: RepositoryFailure | null,
+// While Retry owns the notice, a background read of the list cannot drop it. An unrelated removal
+// preserves a switch or hand-off failure even when its Retry has not started yet (#4667).
+function keepsFailureAcrossListRefresh(
+  failure: RepositoryFailure,
   listRetry: RepositoryFailure | undefined,
   connectingPath: string | null,
   removedPath: string | undefined,
 ): boolean {
-  if (failure === null || retriesRepository(failure, removedPath ?? null)) return false;
   return (
     failure === listRetry ||
     retriesRepository(failure, connectingPath) ||
     (removedPath !== undefined && failure.retry.kind !== "reload-list")
   );
+}
+
+/**
+ * The notice while the list is read again. Removing its own target ends it at once. Any other notice
+ * stays in place, so a focused Retry keeps the focus: one that outlives the read unchanged, one that
+ * does not until the reloaded list has decided (`failureAfterDecision`).
+ */
+function failureDuringListRefresh(
+  failure: RepositoryFailure | null,
+  listRetry: RepositoryFailure | undefined,
+  connectingPath: string | null,
+  removedPath: string | undefined,
+): RepositoryFailure | null {
+  if (failure === null || retriesRepository(failure, removedPath ?? null)) return null;
+  return keepsFailureAcrossListRefresh(failure, listRetry, connectingPath, removedPath)
+    ? failure
+    : { ...failure, reread: true };
 }
 
 /**
@@ -1558,7 +1730,251 @@ function operationBlockedReason(
   return operation === undefined ? undefined : t(`gitClientWindow.ui.operation.${operation}`);
 }
 
+interface SendSteps {
+  readonly createBranch: (trigger: HTMLButtonElement) => void;
+  readonly sync: () => void;
+  readonly fetch: () => void;
+}
+
+/** What the window can do after a push stopped. */
+function pushSteps(syncView: SyncView, { createBranch, sync, fetch }: SendSteps): PersonSendSteps {
+  return {
+    createBranch,
+    fetch,
+    ...(sendsCommits(syncView) ? { checkAgain: sync, tryAgain: sync } : {}),
+  };
+}
+
+/** What the window can do after a pull request stopped: nothing it could not start right now. */
+function pullRequestSteps(
+  syncView: SyncView,
+  syncBusy: boolean,
+  origin: boolean,
+  steps: Pick<SendSteps, "createBranch"> & Pick<PersonSendSteps, "fetch" | "push">,
+): PersonSendSteps {
+  return syncBusy || !canRunSync(syncView) || !origin
+    ? { createBranch: steps.createBranch }
+    : steps;
+}
+
+function reviewPushStep(
+  projectId: string | null,
+  branch: string | undefined,
+  returnFocus: RefObject<HTMLElement | null>,
+  runSync: (request: SyncRequest) => void,
+): Pick<PersonSendSteps, "push"> {
+  if (projectId === null || branch === undefined) return {};
+  return {
+    push: (): void => {
+      returnFocus.current = document.activeElement as HTMLElement | null;
+      runSync(reviewOriginPush(projectId, branch));
+    },
+  };
+}
+
+function reviewOriginPush(projectId: string, branch: string): SyncRequest {
+  return {
+    kind: "review",
+    input: {
+      projectId,
+      sourceBranchName: branch,
+      remoteAlias: "origin",
+      remoteBranchName: branch,
+      forcePush: false,
+      setUpstreamTracking: false,
+    },
+  };
+}
+
+type PendingPushReview = Extract<PushStage, { readonly kind: "ask" }>;
+
+function pushQuestionFor(
+  stage: PushStage | null,
+  projectId: string | null,
+): PendingPushReview | null {
+  return stage?.kind === "ask" && stage.input.projectId === projectId ? stage : null;
+}
+
+function syncViewWithPushReview(
+  view: SyncView,
+  stage: PendingPushReview | null,
+  t: OptionalWidgetTranslate,
+): SyncView {
+  if (stage === null || !sendsCommits(view)) return view;
+  const { remoteAlias, sourceBranchName, remoteBranchName } = stage.input;
+  if (
+    view.remoteAlias !== remoteAlias ||
+    view.sourceBranchName !== sourceBranchName ||
+    view.remoteBranchName !== remoteBranchName
+  )
+    return view;
+  return { ...view, description: pushReviewCountText(stage.review.commitCount, t) };
+}
+
+function PushQuestion({
+  stage,
+  onAnswer,
+}: {
+  readonly stage: PendingPushReview | null;
+  readonly onAnswer: (confirmed: boolean) => void;
+}): ReactNode {
+  if (stage === null) return null;
+  return (
+    <PersonPushConfirmDialog
+      review={stage.review}
+      headCommit={stage.input.verifiedCommitSha}
+      onCancel={() => onAnswer(false)}
+      onConfirm={() => onAnswer(true)}
+    />
+  );
+}
+
+function usePushAnswer({
+  stage,
+  setStage,
+  busy,
+  returnFocusRef,
+  runSync,
+}: {
+  readonly stage: PushStage | null;
+  readonly setStage: (stage: PushStage | null) => void;
+  readonly busy: boolean;
+  readonly returnFocusRef: { current: HTMLElement | null };
+  readonly runSync: (request: SyncRequest) => void;
+}): (confirmed: boolean) => void {
+  const focusAfterPush = useFocusAfterPush(busy);
+  return useCallback(
+    (confirmed: boolean): void => {
+      const target = returnFocusRef.current;
+      returnFocusRef.current = null;
+      if (confirmed && stage?.kind === "ask") {
+        focusAfterPush(target);
+        runSync({ kind: "push", input: stage.input });
+      } else setStage(null);
+      restoreModalTriggerFocus(target);
+    },
+    [focusAfterPush, returnFocusRef, runSync, setStage, stage],
+  );
+}
+
+// Only a status read for this selection may authorize writes or restore a private commit draft.
+function useCheckoutDraft(
+  selectedPath: string | null,
+  statusRead: GitReadState<GitRepositoryStatusResponse>,
+  windowId: string | undefined,
+): {
+  readonly mutationRepositoryRoot: string | undefined;
+  readonly draft: ReturnType<typeof useRepositoryCommitDraft>;
+  readonly composerProjectId: string | null;
+  readonly notice: ReactNode;
+} {
+  const mutationRepositoryRoot = repositoryRootForMutation(
+    statusRead.response,
+    statusRead.projectKey,
+    selectedPath,
+  );
+  const draft = useRepositoryCommitDraft(
+    selectedPath,
+    mutationRepositoryRoot === undefined ? undefined : statusRead.response?.commitDraftOwner,
+    windowId,
+  );
+  return {
+    mutationRepositoryRoot,
+    draft,
+    composerProjectId: draft.persistence === undefined ? null : selectedPath,
+    notice: (
+      <RepositoryCommitDraftNotice
+        persistence={draft.persistence}
+        recovery={draft.recovery}
+        unverified={selectedPath !== null && !statusRead.loading}
+      />
+    ),
+  };
+}
+
+interface RepositoryClosing {
+  /** Missing where the window is bound to one repository or keeps no configuration to say so in. */
+  readonly closeRepository: (() => void) | undefined;
+  readonly removal: RepositoryRemoval;
+  readonly startPageHeadingRef: RefObject<HTMLHeadingElement | null>;
+}
+
+// Both closing and confirming removal can unmount the checkout. Reuse the same save barrier
+// as repository switching, and discard a delayed answer after cancellation or a newer selection.
+function useGuardedDeparture(
+  leaveCheckout: () => Promise<boolean>,
+  sequence: { current: number },
+  selectedPath: string | null,
+  removal: RepositoryRemoval,
+): (action: () => void) => void {
+  const mounted = useMountedRef();
+  const latest = useCommittedValueRef({ selectedPath, state: removal.state });
+  const pending = useRef(false);
+  return (action): void => {
+    if (pending.current) return;
+    pending.current = true;
+    const request = sequence.current;
+    void leaveCheckout().then((ready) => {
+      pending.current = false;
+      if (!mounted.current || sequence.current !== request) return;
+      if (latest.current.selectedPath !== selectedPath || latest.current.state !== removal.state)
+        return;
+      if (ready) action();
+      else removal.cancel();
+    });
+  };
+}
+
+// The window's configuration owns which repository it shows, so closing one only changes that: the
+// desktop then mounts this window anew on its start page and nothing of the closed one is left.
+function useRepositoryClosing({
+  leaveCheckout,
+  sequence,
+  configuredPath,
+  lockedToActiveRoot,
+  repositories,
+  selectedPath,
+  updateCfg,
+}: {
+  readonly leaveCheckout: () => Promise<boolean>;
+  readonly sequence: { current: number };
+  readonly configuredPath: string | null | undefined;
+  readonly lockedToActiveRoot: boolean;
+  readonly repositories: readonly ProjectWithAvailability[];
+  readonly selectedPath: string | null;
+  readonly updateCfg: GitClientWindowProps["updateCfg"];
+}): RepositoryClosing {
+  const startPageHeadingRef = useRef<HTMLHeadingElement | null>(null);
+  useEffect((): void => {
+    if (takeStartPageFocus()) startPageHeadingRef.current?.focus();
+  }, []);
+  const close = useCallback((): void => {
+    if (updateCfg === undefined) return;
+    requestStartPageFocus();
+    updateCfg(CLOSED_REPOSITORY_CFG);
+    recordGitPresentation("git repository closed");
+  }, [updateCfg]);
+  const removal = useGitRepositoryRemoval(repositories, (removed): void => {
+    if (removed === selectedPath || removed === configuredPath) close();
+    // The row that asked is gone with its repository; the start page keeps the focus.
+    else if (selectedPath === null) restoreModalTriggerFocus(startPageHeadingRef.current);
+  });
+  const depart = useGuardedDeparture(leaveCheckout, sequence, selectedPath, removal);
+  const confirm = (): void => {
+    const target = removal.state?.target;
+    if (target === selectedPath || target === configuredPath) depart(removal.confirm);
+    else removal.confirm();
+  };
+  return {
+    closeRepository:
+      lockedToActiveRoot || updateCfg === undefined ? undefined : (): void => depart(close),
+    removal: { ...removal, confirm },
+    startPageHeadingRef,
+  };
+}
+
 export function GitClientWindow({
+  windowId,
   projectId,
   lockedToActiveRoot = false,
   initialPath,
@@ -1641,18 +2057,13 @@ export function GitClientWindow({
   const [connectToChatOpen, setConnectToChatOpen] = useState(false);
   const [worktreeConfirmation, setWorktreeConfirmation] =
     useState<WorktreeMutationConfirmation | null>(null);
+  const [pushStage, setPushStage] = useState<PushStage | null>(null);
+  const pushReturnFocusRef = useRef<HTMLElement | null>(null);
   const [syncBusy, setSyncBusy] = useState(false);
   const [syncOutcome, setSyncOutcome] = useState<SyncOutcomeView | null>(null);
   const [syncError, setSyncError] = useState<string | null>(null);
   const [rightPaneMode, setRightPaneMode] = useState<RightPaneMode>("diff");
   const [rightPaneAnnouncement, setRightPaneAnnouncement] = useState("");
-  const {
-    summary: commitSummary,
-    body: commitBody,
-    setSummary: setCommitSummary,
-    setBody: setCommitBody,
-    clear: clearCommitDraft,
-  } = useRepositoryCommitDraft(selectedPath);
   const [sidebarWidth, setSidebarWidth] = useState(SIDEBAR_DEFAULT_WIDTH);
   const syncSeqRef = useRef(0);
   const historyRequestSequenceRef = useRef(0);
@@ -1687,17 +2098,24 @@ export function GitClientWindow({
   const readInput = { client, selectedPath, optionalT, redemptions, statusRevision };
   // PERF-5: the ambient probe already holds a fresh status when it finds a difference; the refresh
   // it triggers adopts that response instead of reading the same status a second time.
+  const { hideKeikoFiles, statusSpec, toggleKeikoFiles } = useKeikoFileReveal(selectedPath);
   const probedStatusRef = useRef<ProbedStatus | null>(null);
-  const takeProbedStatus = useCallback((path: string): GitRepositoryStatusResponse | null => {
-    const probed = probedStatusRef.current;
-    probedStatusRef.current = null;
-    return probed !== null && probed.path === path && Date.now() - probed.at <= PROBED_STATUS_TTL_MS
-      ? probed.response
-      : null;
-  }, []);
+  const takeProbedStatus = useCallback(
+    (path: string): GitRepositoryStatusResponse | null => {
+      const probed = probedStatusRef.current;
+      probedStatusRef.current = null;
+      return probed !== null &&
+        probed.path === path &&
+        probed.hideKeikoFiles === hideKeikoFiles &&
+        Date.now() - probed.at <= PROBED_STATUS_TTL_MS
+        ? probed.response
+        : null;
+    },
+    [hideKeikoFiles],
+  );
   const statusRead = useGitRead({
     ...readInput,
-    spec: STATUS_READ,
+    spec: statusSpec,
     onLoaded: onStatusLoaded,
     takePrefetched: takeProbedStatus,
   });
@@ -1705,17 +2123,32 @@ export function GitClientWindow({
   // switching and New branch with no explanation and no retry.
   const branchesRead = useGitRead({ ...readInput, spec: BRANCHES_READ });
   // The repository summary carries upstream/ahead/behind/remotes for the #1576 sync control.
-  const summaryRead = useGitRead({ ...readInput, spec: SUMMARY_READ });
+  const remoteRecheck = useRemoteRecheck();
+  const remoteReadInput = {
+    ...readInput,
+    statusRevision: readInput.statusRevision + remoteRecheck.revision,
+  };
+  const summaryRead = useGitRead({ ...remoteReadInput, spec: SUMMARY_READ });
   // Dedicated remotes data may contain provider URLs for safe owner/repo inference. The compact
-  // summary remains alias-only so sync state never needs URL metadata. Remotes do not follow the
-  // working tree, so a status refresh does not read them again.
-  const remotesRead = useGitRead({ ...readInput, statusRevision: 0, spec: REMOTES_READ });
+  // summary remains alias-only so sync state never needs URL metadata.
+  const remotesRead = useGitRead({ ...remoteReadInput, spec: REMOTES_READ });
   const projectKey = selectedPath ?? "";
-  const mutationRepositoryRoot = repositoryRootForMutation(
-    statusRead.response,
-    statusRead.projectKey,
-    selectedPath,
-  );
+  const {
+    mutationRepositoryRoot,
+    composerProjectId,
+    notice: commitDraftNotice,
+    draft: {
+      summary: commitSummary,
+      body: commitBody,
+      setSummary: setCommitSummary,
+      setBody: setCommitBody,
+      commitMessage,
+      leaveCheckout,
+      canSuggest,
+      messageVersion,
+      applySuggestion,
+    },
+  } = useCheckoutDraft(selectedPath, statusRead, windowId);
   const branchActions = useGitActions(client, projectKey, mutationRepositoryRoot);
   const staging = useGitActions(client, projectKey, mutationRepositoryRoot);
   const runStaging = staging.runMutation;
@@ -1781,9 +2214,7 @@ export function GitClientWindow({
       const connectingPath = pendingRepositoryConnectionRef.current;
       setReposListLoading(true);
       setReposFailure((current) =>
-        keepsFailureDuringListRefresh(current, retrying, connectingPath, removedPath)
-          ? current
-          : null,
+        failureDuringListRefresh(current, retrying, connectingPath, removedPath),
       );
       setReposListFailed(false);
       void client.listRepositories().then(
@@ -1832,6 +2263,7 @@ export function GitClientWindow({
   useEffect(
     () =>
       subscribeProjectRemoved((removedPath) => {
+        setRepositories((current) => current.filter((project) => project.path !== removedPath));
         readRepositoryList(removedPath);
       }),
     [readRepositoryList],
@@ -1864,6 +2296,7 @@ export function GitClientWindow({
     setHistoryLimitReached(false);
     setSelectedCommitSha(null);
     setWorktreeConfirmation(null);
+    setPushStage(null);
   }, [selectedPath, resetStaging, resetCommit, resetBranchActions]);
 
   // History loads independently from status; selecting the first commit gives the detail pane a
@@ -1954,7 +2387,7 @@ export function GitClientWindow({
         setHistoryError(optionalT("gitClientWindow.history.loadFailed"));
       },
     );
-    return () => {
+    return (): void => {
       cancelled = true;
       if (historyRequestSequenceRef.current === requestSequence) {
         historyRequestSequenceRef.current += 1;
@@ -2054,6 +2487,7 @@ export function GitClientWindow({
     shownStatusRef.current = statusRead.projectKey === selectedPath ? statusRead.response : null;
     windowBusyRef.current = windowBusy;
   }, [selectedPath, statusRead.projectKey, statusRead.response, windowBusy]);
+  const { onReturn: onReturnWithoutRemote, missingRef: remoteMissingRef } = remoteRecheck;
   const ambientRefresh = useMemo(
     (): AmbientRefresh => ({
       // No probe or focus check runs while a read or a mutation is in flight.
@@ -2065,6 +2499,7 @@ export function GitClientWindow({
       // file that was already unstaged and changed again keeps its path, status and counters.
       refreshDiff: (): void => {
         setDiffRevision((revision): number => revision + 1);
+        onReturnWithoutRemote();
       },
       // A minimized window stays mounted under a hidden ancestor while the document is visible.
       isPaused: (): boolean => workspaceRef.current?.checkVisibility?.() === false,
@@ -2082,19 +2517,24 @@ export function GitClientWindow({
       },
       probe: async (signal): Promise<boolean> => {
         if (selectedPath === null) return false;
-        const fresh = await client.getStatus(selectedPath, { signal });
+        const fresh = await client.getStatus(selectedPath, { signal, hideKeikoFiles });
         // Read what is shown only now: a refresh or mutation may have settled during the request.
         // A window that shows no status (the read before failed) adopts the first one that works.
         const shown = shownStatusRef.current;
         const changed =
           !windowBusyRef.current && (shown === null || statusFingerprintDiffers(shown, fresh));
         if (changed) {
-          probedStatusRef.current = { path: selectedPath, response: fresh, at: Date.now() };
+          probedStatusRef.current = {
+            path: selectedPath,
+            response: fresh,
+            hideKeikoFiles,
+            at: Date.now(),
+          };
         }
         return changed;
       },
     }),
-    [client, selectedPath],
+    [client, selectedPath, hideKeikoFiles, onReturnWithoutRemote],
   );
   useRepositoryStatusRefresh(selectedPath, mutationRepositoryRoot, refreshStatus, ambientRefresh);
 
@@ -2103,9 +2543,8 @@ export function GitClientWindow({
   useEffect(() => {
     if (commitOutcome?.status === "succeeded") {
       setCommitNonce((n) => n + 1);
-      clearCommitDraft();
     }
-  }, [clearCommitDraft, commitOutcome]);
+  }, [commitOutcome]);
 
   const branchOutcome = branchActions.flow.outcome;
   useEffect(() => {
@@ -2122,10 +2561,20 @@ export function GitClientWindow({
   const applyRepositorySelection = useCallback(
     (path: string): void => {
       setSelectedPath(path);
-      updateCfg?.({ projectPath: path });
+      updateCfg?.({ projectPath: path, repositoryClosed: undefined });
     },
     [updateCfg],
   );
+
+  const { closeRepository, removal, startPageHeadingRef } = useRepositoryClosing({
+    leaveCheckout,
+    sequence: repositoryConnectSeqRef,
+    configuredPath,
+    lockedToActiveRoot: lockedToActiveRoot || reposConnectionLoading,
+    repositories,
+    selectedPath,
+    updateCfg,
+  });
 
   const applyConnectedRepository = useCallback(
     (project: ProjectWithAvailability, switchPath: string): boolean => {
@@ -2175,7 +2624,10 @@ export function GitClientWindow({
         mountedRef.current && requestSequence === repositoryConnectSeqRef.current;
       startRepositoryConnection(path);
       void client.reconnectRepository(path).then(
-        (response): void => {
+        async (response): Promise<void> => {
+          if (!isLive()) return;
+          // A successful selection remounts this window. Include edits made during reconnect.
+          const ready = await leaveCheckout();
           if (!isLive()) return;
           finishRepositoryConnection();
           if (supersededByNewerHandOff(handOffAtStart, pendingHandOffRef.current, path)) {
@@ -2183,7 +2635,7 @@ export function GitClientWindow({
             loadRepositories();
             return;
           }
-          if (applyConnectedRepository(response.project, path)) loadRepositories();
+          if (ready && applyConnectedRepository(response.project, path)) loadRepositories();
         },
         (error: unknown): void => {
           if (!isLive()) return;
@@ -2201,6 +2653,7 @@ export function GitClientWindow({
     },
     [
       applyConnectedRepository,
+      leaveCheckout,
       client,
       finishRepositoryConnection,
       loadRepositories,
@@ -2467,7 +2920,7 @@ export function GitClientWindow({
 
   const stageFile = useCallback(
     (change: GitChangedFile): void => {
-      if (selectedPath === null || hasActiveConflicts) return;
+      if (selectedPath === null || hasActiveConflicts || change.containsHiddenKeikoFiles) return;
       runStagingMutation(() =>
         client.stage({
           projectId: selectedPath,
@@ -2497,6 +2950,7 @@ export function GitClientWindow({
       hasActiveConflicts
     )
       return;
+    if (activeStatus.changes.some((c) => c.containsHiddenKeikoFiles)) return;
     const pathspecs = activeStatus.changes
       .filter((c) => c.unstaged || c.untracked)
       .map((c) => c.path);
@@ -2523,9 +2977,11 @@ export function GitClientWindow({
   const commitChanges = useCallback(
     (message: string): void => {
       if (selectedPath === null || hasActiveConflicts) return;
-      commit.runMutation(() => client.commitPropose({ projectId: selectedPath, message }));
+      commit.runMutation(() =>
+        commitMessage(() => client.commitPropose({ projectId: selectedPath, message })),
+      );
     },
-    [client, commit, hasActiveConflicts, selectedPath],
+    [client, commit, commitMessage, hasActiveConflicts, selectedPath],
   );
 
   const generateCommitDraft = useCallback(
@@ -2540,12 +2996,14 @@ export function GitClientWindow({
 
   const draftController = useCommitDraftController(
     {
-      revision: `${commitDraftRevision}:${commitNonce.toString()}`,
+      revision: `${commitDraftRevision}:${statusRead.response?.commitDraftOwner ?? ""}:${canSuggest.toString()}:${commitNonce.toString()}`,
+      messageVersion,
       summaryValue: commitSummary,
       bodyValue: commitBody,
       onSummaryChange: setCommitSummary,
       onBodyChange: setCommitBody,
-      onGenerateDraft: generateCommitDraft,
+      onGenerateDraft: canSuggest ? generateCommitDraft : undefined,
+      onApplySuggestion: applySuggestion,
     },
     optionalT,
   );
@@ -2642,6 +3100,7 @@ export function GitClientWindow({
   );
 
   const syncView = deriveSyncView(activeSummary, summaryRead.loading, t, hasActiveConflicts);
+  const pushQuestion = pushQuestionFor(pushStage, selectedPath);
   const toolbarRepositories = repositoryToolbarList(
     repositories,
     selectedPath,
@@ -2658,10 +3117,13 @@ export function GitClientWindow({
     setBusy: setSyncBusy,
     setOutcome: setSyncOutcome,
     setError: setSyncError,
+    setPushStage,
     reconcileEditorBuffers,
     t,
     optionalT,
   });
+
+  useNoticeOfBranch(activeSummary?.branch, setPushStage);
 
   const requestSync = useCallback((): void => {
     if (syncView.action === "pull") {
@@ -2686,8 +3148,17 @@ export function GitClientWindow({
       });
       return;
     }
+    pushReturnFocusRef.current = document.activeElement as HTMLElement | null;
     runSync();
   }, [activeSummary, runSync, selectedPath, syncView]);
+
+  const answerPush = usePushAnswer({
+    stage: pushStage,
+    setStage: setPushStage,
+    busy: syncBusy,
+    returnFocusRef: pushReturnFocusRef,
+    runSync,
+  });
 
   const closeWorktreeConfirmation = useCallback((): void => {
     setWorktreeConfirmation(null);
@@ -2730,12 +3201,17 @@ export function GitClientWindow({
 
   const visibleStagingOutcome = staging.flow.outcome;
   const currentBranch = activeStatus?.branch ?? activeSummary?.branch;
-  const inferredOwnerAndRepo = inferOwnerAndRepo(activeRemotes);
+  // Every delivery step is checked against `origin`, so a mirror never stands in for it.
+  const githubOwnerAndRepo = (
+    activeRemotes.find((remote) => remote.name === "origin") ??
+    activeRemotes.find((remote) => remote.github !== undefined)
+  )?.github?.ownerAndRepo;
   const inferredBaseBranch = inferBaseBranch(currentBranch, activeSummary, activeBranches);
   useEffect(() => {
     updateCfg?.(gitChangeConnectorCfg(currentBranch, inferredBaseBranch));
   }, [currentBranch, inferredBaseBranch, updateCfg]);
-  const useCommitWorkspace = shouldUseCommitWorkspace(rightPaneMode, tab, selectedChangePath);
+  const composerLayout = commitComposerLayout(rightPaneMode, tab, selectedChangePath);
+  const useCommitWorkspace = composerLayout === "workspace";
   const showBranchOutcome = shouldShowBranchOutcome(
     newBranchOpen,
     branchActions.flow.error,
@@ -2774,16 +3250,24 @@ export function GitClientWindow({
     [resizeSidebar, sidebarWidth],
   );
   const previewCommitDraft = useCallback(
-    (messageDraft: string): void => {
+    (messageDraft: string, retried?: GitReadRetryReport): void => {
       if (hasActiveConflicts) return;
-      runCommitPreview(messageDraft, commitPreviewRevision);
+      runCommitPreview(messageDraft, commitPreviewRevision, retried);
     },
     [commitPreviewRevision, hasActiveConflicts, runCommitPreview],
   );
+  const retryCommitPreview = (messageDraft: string): void => {
+    if (!hasActiveConflicts) previewCommitDraft(messageDraft, beginGitReadRetry("commit-preview"));
+  };
+  const remoteMissing = hasNoRemote(activeSummary, activeRemotes);
+  useLayoutEffect((): void => {
+    remoteMissingRef.current = remoteMissing;
+  }, [remoteMissing, remoteMissingRef]);
   const commitComposer = (
     <CommitComposer
-      key={`${selectedPath ?? ""}:${commitNonce.toString()}`}
-      projectId={selectedPath}
+      draftNotice={commitDraftNotice}
+      key={`${projectKey}:${commitNonce.toString()}`}
+      projectId={composerProjectId}
       branchName={currentBranch}
       stagedFileCount={activeStatus?.stagedCount ?? 0}
       hasConflicts={hasActiveConflicts}
@@ -2798,31 +3282,38 @@ export function GitClientWindow({
       previewBusy={commit.previewBusy}
       previewRevision={commitPreviewRevision}
       draftController={draftController}
-      layout={useCommitWorkspace ? "workspace" : "sidebar"}
+      layout={composerLayout}
       onPreview={previewCommitDraft}
+      onRetryPreview={retryCommitPreview}
       onCommit={commitChanges}
       onCreateBranch={unlessOperationIn(activeStatus, openNewBranchDialog)}
       operationInProgress={activeStatus?.operationInProgress}
       onCreatePullRequest={() => openRightPane("pull-request")}
       onMerge={() => openRightPane("merge")}
+      remoteMissing={remoteMissing}
     />
   );
 
   const visibleSummaryError = readErrorForDisplay(summaryRead.error, activeStatus);
+  const sendSteps: SendSteps = {
+    createBranch: openNewBranchDialog,
+    sync: requestSync,
+    fetch: () => runSync({ kind: "fetch", remoteAlias: syncView.remoteAlias }),
+  };
+  const prSteps = pullRequestSteps(
+    syncView,
+    syncBusy,
+    activeSummary?.remotes.some(({ name }) => name === "origin") === true,
+    {
+      createBranch: openNewBranchDialog,
+      fetch: () => runSync({ kind: "fetch", remoteAlias: "origin" }),
+      ...reviewPushStep(selectedPath, currentBranch, pushReturnFocusRef, runSync),
+    },
+  );
   return (
-    <div ref={workspaceRef} style={WORKSPACE_STYLE} aria-label="Git">
+    <div ref={workspaceRef} className={styles.cmpWindow} style={WORKSPACE_STYLE} aria-label="Git">
       <h2 className="rv-sr-only">Git</h2>
-      <p
-        role="status"
-        aria-live="polite"
-        style={{
-          position: "absolute",
-          width: 1,
-          height: 1,
-          overflow: "hidden",
-          clip: "rect(0 0 0 0)",
-        }}
-      >
+      <p role="status" aria-live="polite" className="rv-sr-only">
         {rightPaneAnnouncement}
       </p>
       <RepositoryToolbar
@@ -2834,7 +3325,12 @@ export function GitClientWindow({
         branchesError={readFailureForDisplay(branchesRead, activeStatus)}
         status={activeStatus}
         branchBusy={branchActions.flow.busy}
-        syncView={syncViewForDisplay(syncView, visibleSummaryError, t, hasActiveConflicts)}
+        syncView={syncViewForDisplay(
+          syncViewWithPushReview(syncView, pushQuestion, t),
+          visibleSummaryError,
+          t,
+          hasActiveConflicts,
+        )}
         syncBusy={syncBusy}
         syncOutcome={syncOutcome}
         syncError={syncError}
@@ -2850,7 +3346,10 @@ export function GitClientWindow({
         onOpenFiles={onOpenFiles}
         onConnectToChat={() => setConnectToChatOpen(true)}
         onAddRepository={() => openRepositoryDialog("open")}
+        onCloseRepository={closeRepository}
+        onRemoveRepository={reposConnectionLoading ? undefined : removal.startFor}
       />
+      <GitRepositoryRemoveDialog removal={removal} repositories={repositories} />
       <RemotesReadNotice
         failure={readFailureForDisplay(remotesRead, activeStatus)}
         onRetry={remotesRead.retry}
@@ -2865,6 +3364,12 @@ export function GitClientWindow({
         error={reposError}
         busy={reposLoading}
         onRetry={retryRepositoryError}
+      />
+      <PushNotice
+        stage={pushStage}
+        projectId={selectedPath}
+        branch={activeSummary?.branch}
+        steps={pushSteps(syncView, sendSteps)}
       />
       {showBranchOutcome ? (
         <BranchOutcomeBanner
@@ -2882,6 +3387,8 @@ export function GitClientWindow({
             onSelect={reconnectRepository}
             onConnect={() => openRepositoryDialog("open")}
             onClone={() => openRepositoryDialog("clone")}
+            onRemove={removal.startFor}
+            headingRef={startPageHeadingRef}
             onRetry={retryRepositoryError}
           />
         ) : (
@@ -2892,6 +3399,7 @@ export function GitClientWindow({
                 onTabChange={setTab}
                 status={activeStatus}
                 statusLoading={statusRead.loading}
+                onToggleKeikoFiles={toggleKeikoFiles}
                 statusFailure={readFailureForDisplay(statusRead, null)}
                 onRetryStatus={statusRead.retry}
                 initializeAction={
@@ -2907,7 +3415,7 @@ export function GitClientWindow({
                 onUnstageFile={unstageFile}
                 onStageAll={stageAll}
                 onUnstageAll={unstageAll}
-                stagingBusy={staging.flow.busy}
+                stagingBusy={staging.flow.busy || statusRead.loading}
                 stagingOutcome={visibleStagingOutcome}
                 stagingError={staging.flow.error}
                 history={{
@@ -2931,6 +3439,7 @@ export function GitClientWindow({
               min={SIDEBAR_MIN_WIDTH}
               max={SIDEBAR_MAX_WIDTH}
               value={Math.round(sidebarWidth)}
+              className={styles.cmpResizer}
               style={panes.resizer}
               onChange={(event) => resizeSidebar(event.currentTarget.valueAsNumber)}
               onPointerDown={beginSidebarResize}
@@ -2959,6 +3468,10 @@ export function GitClientWindow({
                         revealRequestId={revealRequestId}
                         onRevealFile={revealEditorFile}
                         revision={statusRevision + diffRevision}
+                        conflicted={
+                          diffScope === "worktree" &&
+                          isConflictedChange(activeStatus, selectedChangePath)
+                        }
                       />
                     )}
                   </div>
@@ -2967,16 +3480,17 @@ export function GitClientWindow({
                   <GovernedPullRequestCard
                     projectId={selectedPath}
                     headBranchName={currentBranch}
-                    ownerAndRepo={inferredOwnerAndRepo}
+                    ownerAndRepo={githubOwnerAndRepo}
                     baseBranchName={inferredBaseBranch}
                     client={client}
+                    steps={prSteps}
                   />
                 }
                 mergePane={
                   <GovernedMergeCard
                     projectId={selectedPath}
                     headBranchName={currentBranch}
-                    ownerAndRepo={inferredOwnerAndRepo}
+                    ownerAndRepo={githubOwnerAndRepo}
                     baseBranchName={inferredBaseBranch}
                     client={client}
                   />
@@ -3016,6 +3530,7 @@ export function GitClientWindow({
           onConfirm={confirmWorktreeMutation}
         />
       )}
+      <PushQuestion stage={pushQuestion} onAnswer={answerPush} />
       {connectToChatOpen && selectedPath !== null ? (
         <ConnectToChatDialog
           projectId={selectedPath}
@@ -3023,6 +3538,7 @@ export function GitClientWindow({
           baseBranchName={inferredBaseBranch}
           baseBranchChoices={activeBranches.map((branch) => branch.name)}
           onClose={() => setConnectToChatOpen(false)}
+          canStartChat={!lockedToActiveRoot}
         />
       ) : null}
     </div>

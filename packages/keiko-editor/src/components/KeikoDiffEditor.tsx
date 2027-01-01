@@ -145,9 +145,8 @@ function FileRow({
         }}
       >
         <DiffStatusDot status={file.status} />
-        <span>{file.displayPath}</span>
-        <span>{statusLabel}</span>
-        {file.truncated ? <span>(truncated)</span> : null}
+        <span>{file.displayPath}</span> <span>{statusLabel}</span>
+        {file.truncated ? <span> (truncated)</span> : null}
       </button>
       {onOpenFile === undefined ? null : (
         <button
@@ -299,6 +298,7 @@ function ToolbarButton(props: ToolbarButtonProps): ReactElement {
     <button
       type="button"
       data-testid={props.testId}
+      style={{ minHeight: 24, minWidth: 24 }}
       disabled={props.disabled}
       onClick={props.onClick}
     >
@@ -352,16 +352,21 @@ function DiffToolbar(props: DiffToolbarProps): ReactElement {
   );
 }
 
-interface DiffEditorViewProps {
+interface DiffEditorViewProps extends Pick<KeikoDiffEditorProps, "paneLabels"> {
   readonly file: PatchPreviewFile;
   readonly themeVariant: EditorThemeVariant;
   readonly onMount: DiffOnMount;
 }
 
-function DiffEditorView({ file, themeVariant, onMount }: DiffEditorViewProps): ReactElement {
+function DiffEditorView({
+  file,
+  themeVariant,
+  onMount,
+  paneLabels,
+}: DiffEditorViewProps): ReactElement {
   const options = useMemo(
-    () => buildDiffEditorOptions({ ariaLabel: `Diff: ${file.displayPath}` }),
-    [file.displayPath],
+    () => buildDiffEditorOptions({ ariaLabel: `Diff: ${file.displayPath}`, paneLabels }),
+    [file.displayPath, paneLabels],
   );
   return (
     <DiffEditor
@@ -374,12 +379,18 @@ function DiffEditorView({ file, themeVariant, onMount }: DiffEditorViewProps): R
       wrapperProps={CODE_EDITOR_HOST_PROPS}
       loading={<div data-testid="keiko-diff-editor-loading" aria-hidden="true" />}
       options={options}
-      onMount={onMount}
+      onMount={(editor, monaco): void => {
+        // Monaco's first layout replays an empty option delta, clearing the inner editor labels.
+        // Set the two pane names again once both code editors exist.
+        editor.getOriginalEditor().updateOptions({ ariaLabel: options.originalAriaLabel });
+        editor.getModifiedEditor().updateOptions({ ariaLabel: options.modifiedAriaLabel });
+        onMount(editor, monaco);
+      }}
     />
   );
 }
 
-interface DiffPaneProps {
+interface DiffPaneProps extends Pick<KeikoDiffEditorProps, "paneLabels"> {
   readonly selected: PatchPreviewFile | null;
   readonly loadState: KeikoEditorLoadState;
   readonly themeVariant: EditorThemeVariant;
@@ -419,6 +430,7 @@ function DiffPane(props: DiffPaneProps): ReactElement {
   }
   return (
     <DiffEditorView
+      paneLabels={props.paneLabels}
       file={props.selected}
       themeVariant={props.themeVariant}
       onMount={props.onMount}
@@ -512,7 +524,7 @@ function useDiffController(
   return { onMount, goToPrev, goToNext };
 }
 
-interface DiffEditorColumnProps {
+interface DiffEditorColumnProps extends Pick<KeikoDiffEditorProps, "paneLabels"> {
   readonly selected: PatchPreviewFile | null;
   readonly loadState: KeikoEditorLoadState;
   readonly themeVariant: EditorThemeVariant;
@@ -537,6 +549,7 @@ function DiffEditorColumn(props: DiffEditorColumnProps): ReactElement {
       />
       <div style={{ position: "relative", flex: "1 1 auto", minHeight: 0 }}>
         <DiffPane
+          paneLabels={props.paneLabels}
           selected={props.selected}
           loadState={props.loadState}
           themeVariant={props.themeVariant}
@@ -587,6 +600,7 @@ export function KeikoDiffEditor(props: KeikoDiffEditorProps): ReactElement {
           onOpenFile={props.onOpenFile}
         />
         <DiffEditorColumn
+          paneLabels={props.paneLabels}
           selected={selected}
           loadState={loadState}
           themeVariant={variant}

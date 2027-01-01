@@ -31,6 +31,11 @@ export interface ActiveRunConflictNotice {
   readonly superseded: CodingWorkbenchMutationState["supersededFailure"];
   /** What the composer shows and sends: the kept task while one is held, else the draft. */
   readonly taskIntent: string;
+  /**
+   * A request under way or a kept task still stands for exactly the draft's typed text, so an older
+   * saved draft that is read late must not join it yet.
+   */
+  readonly claimsDraft: boolean;
   /** The composer's own edits: the person's text replaces the kept one, and may be empty. */
   readonly onTaskIntentChange: (taskIntent: string) => void;
   /** A deliberate reset (New task, a history selection): it drops the kept task and the notice. */
@@ -99,7 +104,8 @@ export function useActiveRunConflictNotice({
   const edits = useHeldTaskEdits({ held: kept !== null, setKept, setVisible, setTaskIntent });
   const superseded =
     visible && refusedAsActiveRunConflict(mutation) ? mutation.supersededFailure : undefined;
-  return { visible, superseded, taskIntent: kept ?? taskIntent, ...edits };
+  const claimsDraft = kept !== null || startsTaskIntent(mutation);
+  return { visible, superseded, taskIntent: kept ?? taskIntent, claimsDraft, ...edits };
 }
 
 // The notice ends with the other run: when it is seen ending, or when a fresh read after the

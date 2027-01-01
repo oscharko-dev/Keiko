@@ -21,7 +21,6 @@ import {
   CODING_WORKBENCH_ISSUE_PREVIEW_EXCERPT_MAX_CHARS,
   CODING_WORKBENCH_ISSUE_PREVIEW_TITLE_MAX_CHARS,
   CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
-  canonicalGitHubOwnerAndRepo,
   parseGitHubIssueReference,
   sameGitHubOwnerAndRepo,
   type GitHubIssueReferenceRejection,
@@ -54,9 +53,10 @@ import {
   contentFreeWorkspaceFor,
   gitHubCodeContextPortFor,
   githubIssueReaderRepositoryId,
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
   isGitHubIssueReaderAuthorized,
 } from "./githubIssueReaderAuthorization.js";
+import { githubOriginDigest, type GitHubRepositoryOrigin } from "../github/repositoryOrigin.js";
 
 const ISSUE_RESOLVED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -256,11 +256,6 @@ export function codingWorkbenchIssueBindingDigest(
   return sha256Hex(canonicalise(fields));
 }
 
-/** Digest of the canonical host/owner/repository identity, shared by all remote URL spellings. */
-export function codingWorkbenchRemoteDigest(ownerAndRepo: string): string {
-  return sha256Hex(`github.com/${canonicalGitHubOwnerAndRepo(ownerAndRepo)}`);
-}
-
 // ─── the resolution ────────────────────────────────────────────────────────────────────────
 
 interface ResolutionContext {
@@ -334,10 +329,10 @@ const PRODUCTION_PORTS: GitHubIssueResolverPorts = {
 // Step 1: the checkout's own remote is the ONLY repository a reference may name, and the bound
 // repository a bare `#n` resolves against. A checkout with no readable GitHub remote resolves to
 // nothing, and the user is asked to switch, open or clone rather than have a repository guessed.
-async function resolveRemote(ctx: ResolutionContext): Promise<Step<string>> {
-  const remote = await githubRemoteOwnerAndRepoFor(
+async function resolveRemote(ctx: ResolutionContext): Promise<Step<GitHubRepositoryOrigin>> {
+  const remote = await githubRemoteOriginFor(
     ctx.input.repositoryRoot,
-    ctx.deps.env,
+    ctx.deps,
     ctx.deps.codingContextGitHubRemoteResolver,
     { correlationId: ctx.correlationId, activityLog: ctx.activityLog, signal: ctx.input.signal },
   );
@@ -350,19 +345,19 @@ async function resolveRemote(ctx: ResolutionContext): Promise<Step<string>> {
 
 // Step 2: parse, then pin the reference to the checkout. A reference naming another repository
 // is a mismatch to be resolved explicitly, never a redirect.
-function resolveReference(
-  ctx: ResolutionContext,
-  remote: string,
-): Step<{ readonly ownerAndRepo: string; readonly issueNumber: number }> {
-  const parsed = parseGitHubIssueReference(ctx.input.issueRef, { boundOwnerAndRepo: remote });
+function resolveReference(ctx: ResolutionContext, remote: GitHubRepositoryOrigin): Step<number> {
+  const parsed = parseGitHubIssueReference(ctx.input.issueRef, {
+    boundOwnerAndRepo: remote.ownerAndRepo,
+    webUrl: remote.webUrl,
+  });
   if (!parsed.ok) return refuse("invalid-reference", parsed.rejection);
-  if (!sameGitHubOwnerAndRepo(parsed.reference.ownerAndRepo, remote)) {
+  if (!sameGitHubOwnerAndRepo(parsed.reference.ownerAndRepo, remote.ownerAndRepo)) {
     return numbered(
       refuse("repository-mismatch", "reference-names-other-repository"),
       parsed.reference.issueNumber,
     );
   }
-  return produce({ ownerAndRepo: remote, issueNumber: parsed.reference.issueNumber });
+  return produce(parsed.reference.issueNumber);
 }
 
 // Step 3: the per-checkout grant, then the reader it admits. Neither a request field nor the
@@ -420,16 +415,16 @@ async function readIssue(
 // an issue that moved or was renumbered is refused, never silently rebound.
 function issueUnavailableReason(
   raw: CodeContextRawObject,
-  ownerAndRepo: string,
+  origin: GitHubRepositoryOrigin,
   issueNumber: number,
 ): GitHubIssueResolutionReason | undefined {
   if (raw.providerNodeId === undefined) return "identity-missing";
   if (raw.isPullRequest === undefined || raw.state === undefined) return "state-unknown";
   if (raw.isPullRequest) return "pull-request-as-issue";
   if (raw.state !== "open") return "closed";
-  const provenance = parseGitHubIssueReference(raw.url ?? "");
+  const provenance = parseGitHubIssueReference(raw.url ?? "", { webUrl: origin.webUrl });
   if (!provenance.ok) return "provenance-unreadable";
-  if (!sameGitHubOwnerAndRepo(provenance.reference.ownerAndRepo, ownerAndRepo))
+  if (!sameGitHubOwnerAndRepo(provenance.reference.ownerAndRepo, origin.ownerAndRepo))
     return "transferred";
   if (provenance.reference.issueNumber !== issueNumber) return "renumbered";
   return undefined;
@@ -460,7 +455,7 @@ async function resolveDefaultBranch(ctx: ResolutionContext): Promise<Step<string
 
 function bindingFor(
   repositoryId: string,
-  ownerAndRepo: string,
+  origin: GitHubRepositoryOrigin,
   issueNumber: number,
   raw: CodeContextRawObject,
   defaultBaseRef: string,
@@ -468,7 +463,7 @@ function bindingFor(
   const fields = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
     repositoryId,
-    remoteDigest: codingWorkbenchRemoteDigest(ownerAndRepo),
+    remoteDigest: githubOriginDigest(origin),
     issueNumber,
     issueIdDigest: sha256Hex(raw.providerNodeId ?? ""),
     defaultBaseRef,
@@ -488,7 +483,7 @@ function boundedText(
 }
 
 function previewFor(
-  ownerAndRepo: string,
+  origin: GitHubRepositoryOrigin,
   issueNumber: number,
   raw: CodeContextRawObject,
 ): CodingWorkbenchIssuePreview {
@@ -505,10 +500,10 @@ function previewFor(
       raw.comments.slice(0, 8).some((comment) => boundedText(comment.body, 1_024).truncated),
     state: "open",
     provenance: {
-      ownerAndRepo,
+      ownerAndRepo: origin.ownerAndRepo,
       issueNumber,
       // Server-constructed from the resolved repository, never the provider's URL echoed back.
-      url: `https://github.com/${ownerAndRepo}/issues/${String(issueNumber)}`,
+      url: `${origin.webUrl}/${origin.ownerAndRepo}/issues/${String(issueNumber)}`,
     },
   };
 }
@@ -588,7 +583,8 @@ async function runSteps(ctx: ResolutionContext, repositoryId: string): Promise<S
   if (!remote.ok) return remote;
   const reference = resolveReference(ctx, remote.value);
   if (!reference.ok) return reference;
-  const { ownerAndRepo, issueNumber } = reference.value;
+  const origin = remote.value;
+  const issueNumber = reference.value;
   if (ctx.input.signal?.aborted === true)
     return numbered(refuse("cancelled", "aborted"), issueNumber);
   const reader = resolveReader(ctx);
@@ -596,20 +592,20 @@ async function runSteps(ctx: ResolutionContext, repositoryId: string): Promise<S
   const ref: GitHubCodeContextRef = {
     source: "github",
     objectKind: "issue",
-    ownerAndRepo,
+    ownerAndRepo: origin.ownerAndRepo,
     objectId: String(issueNumber),
   };
   const raw = await readIssue(ctx, reader.value, ref);
   if (!raw.ok) return numbered(raw, issueNumber);
-  const unavailable = issueUnavailableReason(raw.value, ownerAndRepo, issueNumber);
+  const unavailable = issueUnavailableReason(raw.value, origin, issueNumber);
   if (unavailable !== undefined) {
     return numbered(refuse(failureForReason(unavailable), unavailable), issueNumber);
   }
   const defaultBaseRef = await resolveDefaultBranch(ctx);
   if (!defaultBaseRef.ok) return numbered(defaultBaseRef, issueNumber);
   return produce({
-    binding: bindingFor(repositoryId, ownerAndRepo, issueNumber, raw.value, defaultBaseRef.value),
-    preview: previewFor(ownerAndRepo, issueNumber, raw.value),
+    binding: bindingFor(repositoryId, origin, issueNumber, raw.value, defaultBaseRef.value),
+    preview: previewFor(origin, issueNumber, raw.value),
     issueNumber,
     contextObject: raw.value,
   });

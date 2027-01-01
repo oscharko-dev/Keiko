@@ -20,10 +20,13 @@ import type {
   WorkspaceBinding,
   WorkspaceInstance,
 } from "@oscharko-dev/keiko-contracts";
+import type { ClientStageId } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { useTranslate, type I18nTranslate } from "@/lib/i18n";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import controlStyles from "../WorkspaceControls.module.css";
-import { Icons, type IconName } from "../Icons";
+import { Icons } from "../Icons";
+import { Button } from "../widgets/shared/Button";
 import { useOptionalActiveWorkspace } from "../context/ActiveWorkspaceContext";
 import { useOptionalChatSessionProject } from "../context/ChatSessionContext";
 import {
@@ -54,6 +57,7 @@ import { startingProjectRoot } from "./startingProjectRoot";
 import { useHeaderFocusContinuity } from "./useHeaderFocusContinuity";
 import type { AppWindow, ConnState, View } from "./types";
 import type { WorkspaceApi, WorkspaceLinkedGitChangeComparison } from "../hooks/useWorkspace.types";
+import { MIN_WORKSPACE_ZOOM } from "../hooks/workspaceArrangement";
 import selectionStyles from "../WorkspaceSelection.module.css";
 import { clampWorkspaceWindowOrigin } from "../windowRecovery";
 import { WindowContentZoomProvider } from "./windowContentZoom";
@@ -99,7 +103,7 @@ const WINDOW_TRAFFIC_GROUP_STYLE: CSSProperties = {
 
 interface WindowFrameProps {
   readonly layoutLocked?: boolean;
-  readonly win: AppWindow;
+  readonly win: AppWindow & { readonly compactFrame?: boolean };
   readonly top: boolean;
   readonly connState: ConnState;
   readonly api: WorkspaceApi;
@@ -117,36 +121,122 @@ interface WindowFrameProps {
 }
 
 interface TooSmallProps {
-  readonly icon: IconName;
-  readonly title: string;
-  readonly body: string;
+  readonly win: AppWindow;
+  readonly t: I18nTranslate;
+  readonly layoutLocked: boolean;
+  readonly api: Pick<
+    WorkspaceApi,
+    "maximize" | "update" | "toggleLayoutLock" | "currentView" | "zoomTo"
+  >;
 }
 
-function TooSmall({ icon, title, body }: TooSmallProps): ReactNode {
-  const Icon = Icons[icon];
+function fitTinyContent(win: AppWindow, clip: HTMLElement | null): number {
+  const size = WIN_TYPES[win.type].tiny;
+  // The window's own size selects the recovery and can be fractional, while client sizes are rounded.
+  // The client size only caps it, for a frame the viewport cuts short.
+  const own = { w: win.w - WINDOW_FRAME_BORDER_PX, h: win.h - WINDOW_FRAME_BORDER_PX };
+  const width = Math.min(clip?.clientWidth || own.w, own.w);
+  const height = Math.min(clip?.clientHeight || own.h, own.h);
+  const fits = Math.min(width / size.w, height / size.h);
+  return clampContentZoom(Math.floor(fits * 10) / 10);
+}
+
+function fitMaximizedTinyWindow(win: AppWindow, workspaceZoom: number): number {
+  const { w, h } = WIN_TYPES[win.type].tiny;
+  const ratio = Math.min(
+    win.w / (w * CONTENT_MIN_ZOOM + WINDOW_FRAME_BORDER_PX),
+    win.h / (h * CONTENT_MIN_ZOOM + WINDOW_FRAME_BORDER_PX),
+  );
+  return Math.max(MIN_WORKSPACE_ZOOM, Math.floor(workspaceZoom * ratio * 100) / 100);
+}
+
+interface TooSmallRecovery {
+  readonly body: string;
+  readonly action?: {
+    readonly label: string;
+    readonly stage: ClientStageId;
+    readonly run: (clip: HTMLElement | null) => void;
+  };
+}
+
+function smallWindowRecovery({ win, t, layoutLocked, api }: TooSmallProps): TooSmallRecovery {
+  if ((win.zoom ?? 1) > CONTENT_MIN_ZOOM) {
+    return {
+      body: t("window.tooSmall.body"),
+      action: {
+        label: t("window.tooSmall.fit"),
+        stage: "window recovery fit",
+        run: (clip) => api.update(win.id, { zoom: fitTinyContent(win, clip) }),
+      },
+    };
+  }
+  if (layoutLocked) {
+    return {
+      body: t("window.tooSmall.unlock"),
+      action: {
+        label: t("header.unlockLayout"),
+        stage: "window recovery unlock",
+        run: api.toggleLayoutLock,
+      },
+    };
+  }
+  if (!win.max) {
+    return {
+      body: t("window.tooSmall.fullscreen"),
+      action: {
+        label: t("window.tip.fullscreen"),
+        stage: "window recovery full screen",
+        run: () => api.maximize(win.id),
+      },
+    };
+  }
+  const workspaceZoom = api.currentView().zoom;
+  if (workspaceZoom > MIN_WORKSPACE_ZOOM) {
+    return {
+      body: t("window.tooSmall.workspaceZoom"),
+      action: {
+        label: t("window.tooSmall.zoomWorkspace"),
+        stage: "window recovery workspace zoom",
+        run: () => api.zoomTo(fitMaximizedTinyWindow(win, api.currentView().zoom)),
+      },
+    };
+  }
+  return { body: t("window.tooSmall.browserZoom") };
+}
+
+// A person's recovery click is routine evidence of its own closed stage, never a failure report.
+function reportWindowRecovery(stage: ClientStageId): void {
+  reportClientDiagnostic("[keiko] small window recovery", {
+    correlationId: newClientCorrelationId(),
+    stageReport: { stage, phase: "settled", ordinal: 1, durationMs: 0 },
+  });
+}
+
+function TooSmall(props: TooSmallProps): ReactNode {
+  const { win, t } = props;
+  const Icon = Icons[WIN_TYPES[win.type].icon];
+  const { body, action } = smallWindowRecovery(props);
+  const recover = (event: ReactMouseEvent<HTMLButtonElement>): void => {
+    const clip = event.currentTarget.closest<HTMLElement>(".win-frame-clip");
+    clip?.closest<HTMLElement>(".window")?.focus({ preventScroll: true });
+    if (action === undefined) return;
+    reportWindowRecovery(action.stage);
+    action.run(clip);
+  };
   return (
-    <div className="too-small">
+    <div className={`too-small ${controlStyles.cmpTooSmall}`}>
       <div className="ts-ico">
         <Icon size={28} />
       </div>
-      <div className="ts-title">{title}</div>
-      {/* Tiny mode depends on window size and *content* zoom only — point at the
-          content-zoom control, not the workspace "Zoom out" button (audit C300). */}
-      <div className="ts-sub">{body}</div>
-      <div className="ts-arrow" aria-hidden="true">
-        <svg
-          width="22"
-          height="22"
-          viewBox="0 0 22 22"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="1.7"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <path d="M8 8l8 8M16 11v5h-5" />
-        </svg>
+      <div className="ts-title">
+        {t("window.tooSmall.title", { label: localizedWindowTitle(t, win.type) })}
       </div>
+      <div className="ts-sub">{body}</div>
+      {action === undefined ? null : (
+        <Button className={controlStyles.cmpTooSmallAction} onClick={recover}>
+          {action.label}
+        </Button>
+      )}
     </div>
   );
 }
@@ -218,7 +308,6 @@ interface SelectBodyOptions {
   readonly updateWindow: (id: string, patch: Partial<AppWindow>) => void;
   readonly updateWindowCfg: WindowRenderContext["updateWindowCfg"];
   readonly openEditorFile: WorkspaceApi["openEditorFile"];
-  readonly t: I18nTranslate;
 }
 
 function selectBody({
@@ -242,13 +331,11 @@ function selectBody({
   updateWindow,
   updateWindowCfg,
   openEditorFile,
-  t,
 }: SelectBodyOptions): BodySelection {
   const def = WIN_TYPES[type];
   const typedCfg = cfg as WindowCfgByType[typeof type];
   if (type === "chat") {
     const compact = ew < 640;
-    const barCompact = ew < 520;
     const minimalChat = ew < 360 || eh < 320;
     const footerControlsCompact = ew < 520;
     const controlsNarrow = footerControlsCompact;
@@ -263,7 +350,6 @@ function selectBody({
         minimalChat,
         compact,
         controlsNarrow,
-        barCompact,
         workflowCompact,
         ...linked,
         selectedRoot,
@@ -282,16 +368,7 @@ function selectBody({
     };
   }
   if (ew < def.tiny.w || eh < def.tiny.h) {
-    return {
-      mode: "tiny",
-      node: (
-        <TooSmall
-          icon={def.icon}
-          title={t("window.tooSmall.title", { label: localizedWindowTitle(t, type) })}
-          body={t("window.tooSmall.body")}
-        />
-      ),
-    };
+    return { mode: "tiny", node: null };
   }
   return {
     mode: "full",
@@ -316,7 +393,7 @@ function selectBody({
 }
 
 // GEN-PERF-RENDER-003 — selectBody only ever branches on DISCRETE breakpoint flags
-// derived from the continuous ew/eh (chat: compact<640, barCompact/footer<520,
+// derived from the continuous ew/eh (chat: compact<640, footerCompact<520,
 // minimalChat<360||<320, mini<CHAT_MINI_W; generic: tiny<def.tiny.w||<def.tiny.h).
 // Keying the body memo on raw ew/eh rebuilt the whole body subtree every resize
 // frame; this signature changes ONLY when a breakpoint is actually crossed, so the
@@ -324,10 +401,10 @@ function selectBody({
 function bodyBreakpointSignature(type: WindowType, ew: number, eh: number): string {
   if (type === "chat") {
     const compact = ew < 640 ? 1 : 0;
-    const barCompact = ew < 520 ? 1 : 0;
+    const footerCompact = ew < 520 ? 1 : 0;
     const minimalChat = ew < 360 || eh < 320 ? 1 : 0;
     const mini = ew < CHAT_MINI_W ? 1 : 0;
-    return `chat:${String(compact)}${String(barCompact)}${String(minimalChat)}${String(mini)}`;
+    return `chat:${String(compact)}${String(footerCompact)}${String(minimalChat)}${String(mini)}`;
   }
   const def = WIN_TYPES[type];
   const tiny = ew < def.tiny.w || eh < def.tiny.h ? 1 : 0;
@@ -953,11 +1030,44 @@ function resizeHandlesAllowed(maximized: boolean, layoutLocked: boolean): boolea
   return !maximized && !layoutLocked;
 }
 
+interface WindowBodyViewport {
+  readonly width: number;
+  readonly height: number;
+  readonly zoom: number;
+  readonly overflow: "hidden" | "auto" | undefined;
+}
+
+function windowBodyViewport(
+  win: AppWindow,
+  mode: BodySelection["mode"],
+  width: number,
+  height: number,
+  zoom: number,
+): WindowBodyViewport {
+  if (mode === "tiny") {
+    // Keep the recovery panel and its chrome reachable at the frame's unscaled size.
+    return {
+      width: win.w - WINDOW_FRAME_BORDER_PX,
+      height: win.h - WINDOW_FRAME_BORDER_PX,
+      zoom: 1,
+      overflow: "auto",
+    };
+  }
+  // Dense working surfaces own the scroll for the chat log and the Git file list, diff and history.
+  const ownsScroll = mode === "full" && (win.type === "chat" || win.type === "governedGit");
+  return { width, height, zoom, overflow: ownsScroll ? "hidden" : undefined };
+}
+
+/** WebKit alone: Chromium's own user agent also names AppleWebKit, but beside Chrome. */
+function leavesSkippedContentBlank(userAgent: string = globalThis.navigator.userAgent): boolean {
+  return userAgent.includes("AppleWebKit/") && !/Chrom(?:e|ium)\//u.test(userAgent);
+}
+
 function windowBodyStyle(
   enableContentVisibility: boolean,
   width: number,
   height: number,
-  overflow: "hidden" | undefined,
+  overflow: "hidden" | "auto" | undefined,
 ): CSSProperties {
   return {
     contain: "layout style paint",
@@ -979,6 +1089,18 @@ function focusMovedSince(origin: Element | null): boolean {
   return current !== null && current !== document.body && current !== origin && current.isConnected;
 }
 
+const NO_CONTENT_FLOOR = { w: 0, h: 0 } as const;
+
+// A compact frame keeps its body mounted as if it had the window type's smallest size. Only the
+// height is also laid out at that size: the width follows the frame, so content reflows at 320 px
+// instead of running out of the screen (WCAG 1.4.10).
+function contentFloor(
+  compact: boolean,
+  tiny: { readonly w: number; readonly h: number },
+): { readonly w: number; readonly h: number } {
+  return compact ? tiny : NO_CONTENT_FLOOR;
+}
+
 // `linkRevision` only feeds the React.memo comparison and the linked-context
 // useMemo dependency below — it carries the "some other window's connection or
 // cfg changed" signal so this window refreshes its derived cross-window context
@@ -989,12 +1111,14 @@ function WindowFrameImpl({
   connState,
   api,
   wsRef,
-  layoutLocked = false,
+  layoutLocked: locked = false,
   selected = false,
   selectedWindowCount = 0,
   linkRevision,
 }: WindowFrameProps): ReactNode {
   const t = useTranslate();
+  const compact = win.compactFrame === true;
+  const layoutLocked = locked || compact;
   const def = WIN_TYPES[win.type];
   const canStartConnection = hasConnectablePeer(win.type);
   const Icon = Icons[def.icon];
@@ -1023,8 +1147,15 @@ function WindowFrameImpl({
     // eslint-disable-next-line react-hooks/exhaustive-deps -- linkRevision is the cross-window invalidation signal
     [api, win.type, win.id, linkRevision],
   );
-  const ew = Math.round((Math.max(0, win.w - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
-  const eh = Math.round((Math.max(0, win.h - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
+  const contentWidth =
+    Math.round((Math.max(0, win.w - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
+  const contentHeight =
+    Math.round((Math.max(0, win.h - WINDOW_FRAME_BORDER_PX) / zoom) * 1000) / 1000;
+  // At high page zoom the viewport itself can be smaller than the recovery threshold.
+  // Keep the live body mounted and let the frame scroll down to the rest of its controls.
+  const floor = contentFloor(compact, def.tiny);
+  const ew = Math.max(contentWidth, floor.w);
+  const eh = Math.max(contentHeight, floor.h);
   // Read the live cfg through a ref so `updateCfg` keeps a STABLE identity across cfg changes
   // (GEN-PERF-WIDGET-001): consumers that pass updateCfg into an effect's dep array (e.g. the PDF
   // citation preview's document-load effect) no longer see a new identity on every view-only cfg
@@ -1109,7 +1240,6 @@ function WindowFrameImpl({
         updateWindow,
         updateWindowCfg,
         openEditorFile,
-        t,
       }),
     // eslint-disable-next-line react-hooks/exhaustive-deps -- ew/eh intentionally excluded; bodyBreakpoints is their discrete-crossing proxy (GEN-PERF-RENDER-003) so a same-band resize does not rebuild the body
     [
@@ -1132,7 +1262,6 @@ function WindowFrameImpl({
       updateWindow,
       updateWindowCfg,
       openEditorFile,
-      t,
     ],
   );
 
@@ -1476,14 +1605,16 @@ function WindowFrameImpl({
   // window box prevents any placeholder jump when a window scrolls back into view.
   // content-visibility is limited to full-mode windows (mini/tiny are already
   // cheap) and skipped for the editor so an off-screen Monaco never mis-measures.
-  const enableContentVisibility = bodyMode === "full" && win.type !== "editor";
-  // Dense working surfaces own their internal scroll regions (chat log, Git file list, diff, and
-  // history). Letting the generic window body scroll would create a second, unbounded canvas below
-  // the visible Git workspace when a repository has many changed files.
-  const bodyOverflow =
-    bodyMode === "full" && (win.type === "chat" || win.type === "governedGit")
-      ? "hidden"
-      : undefined;
+  // WebKit never gets it: there a freshly opened window can stay skipped although it is in view, an
+  // empty frame whose content is neither painted nor told its size.
+  const enableContentVisibility =
+    bodyMode === "full" && win.type !== "editor" && !leavesSkippedContentBlank();
+  const {
+    overflow: bodyOverflow,
+    width: viewWidth,
+    height: viewHeight,
+    zoom: viewZoom,
+  } = windowBodyViewport(win, bodyMode, ew, eh, zoom);
   const bodyStyle = useMemo<CSSProperties>(
     () => windowBodyStyle(enableContentVisibility, ew, eh, bodyOverflow),
     [bodyOverflow, enableContentVisibility, ew, eh],
@@ -1502,17 +1633,17 @@ function WindowFrameImpl({
   );
   const contentZoomStyle = useMemo<CSSProperties>(
     () => ({
-      width: ew,
-      height: eh,
+      width: compact ? contentWidth : viewWidth,
+      height: viewHeight,
       minWidth: 0,
-      minHeight: 0,
-      maxWidth: contentMaxWidthForZoom(zoom),
-      maxHeight: `calc(100% / ${String(zoom)})`,
+      minHeight: floor.h,
+      maxWidth: contentMaxWidthForZoom(viewZoom),
+      maxHeight: `calc(100% / ${String(viewZoom)})`,
       overflow: "clip",
-      transform: `scale(${String(zoom)})`,
+      transform: `scale(${String(viewZoom)})`,
       transformOrigin: "0 0",
     }),
-    [ew, eh, zoom],
+    [compact, contentWidth, viewWidth, viewHeight, viewZoom, floor.h],
   );
   // The selected-state ring is rendered by Workspace.tsx as a z-indexed overlay
   // on this window's stacking layer (see WorkspaceSelection.module.css
@@ -1564,7 +1695,7 @@ function WindowFrameImpl({
         }
       }}
     >
-      <div className="win-frame-clip">
+      <div className="win-frame-clip" style={compact ? { overflow: "auto" } : undefined}>
         <div className="win-content-zoom" style={contentZoomStyle}>
           <WindowContentZoomProvider value={zoom}>
             {/* Header is a drag surface; keyboard equivalent is ⌘+Arrows handled by useKeyboardCtrls. */}
@@ -1578,7 +1709,7 @@ function WindowFrameImpl({
               data-zoomed={zoom === 1 ? undefined : "true"}
               onPointerDown={onHeaderPointerDown}
               onDoubleClick={(e) => {
-                if (!layoutLocked && shouldMaximizeFromHeaderDoubleClick(e)) api.maximize(win.id);
+                if (!locked && shouldMaximizeFromHeaderDoubleClick(e)) api.maximize(win.id);
               }}
             >
               <span
@@ -1671,7 +1802,7 @@ function WindowFrameImpl({
                 <button
                   type="button"
                   className="win-traffic-btn win-traffic-maximize ui-tip"
-                  disabled={layoutLocked}
+                  disabled={locked}
                   data-tip={t(win.max ? "window.tip.restore" : "window.tip.fullscreen")}
                   aria-label={
                     win.max
@@ -1717,7 +1848,13 @@ function WindowFrameImpl({
               style={bodyStyle}
             >
               {/* GEN-STAB-WINDOW-001 — a widget render throw degrades THIS body, not the canvas. */}
-              <WindowBodyBoundary windowType={win.type}>{body}</WindowBodyBoundary>
+              <WindowBodyBoundary windowType={win.type}>
+                {bodyMode === "tiny" ? (
+                  <TooSmall win={win} t={t} layoutLocked={layoutLocked} api={api} />
+                ) : (
+                  body
+                )}
+              </WindowBodyBoundary>
             </div>
           </WindowContentZoomProvider>
         </div>

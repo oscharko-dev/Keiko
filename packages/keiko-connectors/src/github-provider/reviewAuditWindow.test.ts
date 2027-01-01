@@ -788,7 +788,7 @@ describe("windowed review audit", () => {
   it.each([401, 1190, 1301])(
     "finishes filtered walks through %i recent rows within each call's budget",
     async (count) => {
-      const rows = Array.from({ length: count }, (_, index) => ({
+      const rows: Row[] = Array.from({ length: count }, (_, index) => ({
         number: index + 1,
         author: "bob",
         updated: "2026-10-10T11:59:00Z",
@@ -806,6 +806,27 @@ describe("windowed review audit", () => {
       }
       expect(result.data).toMatchObject({ window: { scanned: 0, pulls: 0, complete: true } });
       expect(result.data.nextCursor).toBeUndefined();
+    },
+  );
+
+  // A tie longer than a whole read budget: the boundary of the tie survives the jump to the
+  // furthest page, or the walk repeats the same two stops and never ends.
+  it.each([1801, 2001])(
+    "finishes a same-second tie of %i rows that spans several read budgets",
+    async (count) => {
+      const rows: Row[] = Array.from({ length: count }, (_, index) => ({
+        number: index + 1,
+        author: "bob",
+        updated: "2026-10-10T11:59:00Z",
+      }));
+      rows.push({ number: count + 1, author: "bob", updated: "2026-10-09T00:00:00Z" });
+      const { tool } = setup({ rows, now: () => Date.UTC(2026, 9, 10, 12) });
+      const args = { since: "2026-10-10", author: "alice" };
+      let result = await tool.execute(args, context);
+      for (let call = 1; call < 20 && result.data.nextCursor !== undefined; call += 1) {
+        result = await tool.execute({ ...args, cursor: nextCursorOf(result) }, context);
+      }
+      expect(result.data).toMatchObject({ window: { scanned: 0, pulls: 0, complete: true } });
     },
   );
 
@@ -984,6 +1005,47 @@ describe("windowed review audit", () => {
       const last = passes.at(-1)?.data.window;
       return last as Record<string, number | boolean>;
     }
+
+    it.each([
+      ["2026-10-10T11:59:00Z", 401, 1],
+      ["unknown", 401, 1],
+      ["2026-10-10T11:59:00Z", 1301, 5],
+      ["2026-10-10T11:59:00Z", 2001, 6],
+    ] as const)(
+      "checks a new pull after an unchanged page boundary at %s among %i rows after %i calls",
+      async (updated, count, calls) => {
+        const rows: Row[] = Array.from({ length: count }, (_, index) => ({
+          number: index + 1,
+          author: "bob",
+          updated,
+        }));
+        const { tool, requested, observe } = setup({
+          rows: () => rows,
+          now: () => Date.UTC(2026, 9, 10, 12),
+        });
+        const args = { since: "2026-10-10", author: "alice", mergedOnly: true };
+        let result = await tool.execute(args, context);
+        for (let call = 1; call < calls; call += 1) {
+          requested.length = 0;
+          result = await tool.execute({ ...args, cursor: nextCursorOf(result) }, context);
+        }
+        expect(requested.filter((path) => path.includes("/pulls?"))).toHaveLength(
+          GITHUB_AUDIT_WINDOW_READS_PER_CALL,
+        );
+        rows.splice(GITHUB_AUDIT_LIST_PAGE_SIZE, 0, {
+          number: 9000,
+          author: "alice",
+          updated,
+          merged: "2026-10-10T11:58:00Z",
+        });
+        const rest = await drain(tool, args, nextCursorOf(result));
+        expect(windowOf(rest)).toMatchObject({ scanned: 1, pulls: 1, complete: true });
+        expect(observe).toHaveBeenLastCalledWith(
+          "window-correlation",
+          expect.objectContaining({ windowed: true, merged: 1, complete: true }),
+        );
+      },
+    );
 
     /** The page and index a cursor carries, without its token. */
     function positionOf(cursor: unknown): string | undefined {

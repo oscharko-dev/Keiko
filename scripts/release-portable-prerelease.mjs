@@ -26,7 +26,7 @@
  *    so a tag that moves or vanishes in between fails closed instead of re-binding the assets.
  *
  * `--public-release` publishes the SAME verified four-asset set at the exact stable tag
- * `v<version>` as an ordinary release carrying the Latest badge, instead of a beta prerelease.
+ * `v<version>` as an ordinary release with Latest controlled by the approved channel.
  * Every check above applies unchanged — same lane, same artifacts, same seal verification, same
  * atomic tag binding, same draft-first flow; what differs is the tag, the Latest/prerelease flag,
  * and the body, which is the stable changelog entry alone. The manifest records provenance and
@@ -34,9 +34,10 @@
  *
  * This script still owns only the GitHub Release surface; `release:publish` owns npm. Running it
  * with `--public-release` is what puts the downloads on the tag that `release:publish` then
- * verifies before it promotes the `latest` dist-tag.
+ * verifies before it updates the declared dist-tag.
  */
 
+import { publicationChannel } from "./lib/release-channel.mjs";
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import {
@@ -135,7 +136,11 @@ export function parseArgs(argv) {
     if (flag !== undefined) {
       options[flag] = true;
       index += 1;
-    } else if (field !== undefined && argv[index + 1] !== undefined) {
+    } else if (
+      field !== undefined &&
+      argv[index + 1] !== undefined &&
+      !argv[index + 1].startsWith("--")
+    ) {
       options[field] = argv[index + 1];
       index += 2;
     } else {
@@ -644,8 +649,14 @@ function evaluationBetaHeading(input) {
 }
 
 // The catalog must still render before the stable changelog entry can be published.
+function publicChannel() {
+  const catalog = JSON.parse(readFileSync(join(repoRoot, "release-impact.catalog.json"), "utf8"));
+  const manifest = JSON.parse(readFileSync(join(repoRoot, "package.json"), "utf8"));
+  return publicationChannel(catalog.entries, manifest);
+}
+
 function publicReleaseText(section) {
-  const rendered = renderReleaseImpactNotesFromRoot(repoRoot, { tag: "latest" });
+  const rendered = renderReleaseImpactNotesFromRoot(repoRoot, { tag: publicChannel() });
   if (!rendered.ok || rendered.notes.trim() === "") {
     fail(
       `the governed release notes for this version could not be rendered: ${(rendered.failures ?? []).join("; ")}`,
@@ -714,9 +725,11 @@ function createRelease(input) {
     // transient supersede failure leaves a resumable draft, never a live release without its
     // pointer.
     "--draft",
-    // A public release claims the Latest badge; a beta stays a prerelease and never does. Stated
+    // Only a public release to latest claims the badge; a beta stays a prerelease and never does. Stated
     // explicitly in both directions so the flag can never be inherited from a previous release.
-    ...(input.publicRelease ? ["--latest"] : ["--prerelease"]),
+    ...(input.publicRelease
+      ? [publicChannel() === "latest" ? "--latest" : "--latest=false"]
+      : ["--prerelease"]),
     // The tag was already created ATOMICALLY at the built commit (ensureTagRefAtBuiltCommit) —
     // --verify-tag fails closed if it vanished in the remaining window instead of silently
     // minting a new one at whatever --target would resolve to (review finding on #3037).
@@ -760,7 +773,10 @@ function assertTagRefStillAtBuiltCommit(tag, commitSha) {
 
 function publishDraftRelease(tag, commitSha, body) {
   assertTagRefStillAtBuiltCommit(tag, commitSha);
-  const notes = body === undefined ? [] : ["--notes", body];
+  const notes =
+    body === undefined
+      ? []
+      : ["--notes", body, publicChannel() === "latest" ? "--latest" : "--latest=false"];
   gh(["release", "edit", tag, "--draft=false", ...notes]);
   log(`published ${tag}.`);
 }
@@ -1027,7 +1043,7 @@ function assertReleaseOwnerApproved(repository) {
   }
   if (result.status !== 0) {
     fail(
-      `the release-owner approval for this version did not verify, or check:release-impact failed as below; refusing to publish it as the latest release.\n${String(result.stdout ?? "")}${String(result.stderr ?? "")}`,
+      `the release-owner approval for this version did not verify, or check:release-impact failed as below; refusing to publish it as a public stable release.\n${String(result.stdout ?? "")}${String(result.stderr ?? "")}`,
     );
   }
   printSearchNotice(result.stdout);
@@ -1079,21 +1095,30 @@ function assertRequiredChecksPassed(commitSha, repository, branch) {
   }
   if (result.status !== 0) {
     fail(
-      `required checks have not passed on ${commitSha}; refusing to publish it as the latest release.\n${String(result.stdout ?? "")}${String(result.stderr ?? "")}`,
+      `required checks have not passed on ${commitSha}; refusing to publish it as a public stable release.\n${String(result.stdout ?? "")}${String(result.stderr ?? "")}`,
     );
   }
 }
 
-export function runPortablePrerelease(argv) {
+function publicationOptions(argv) {
   const options = parseArgs(argv);
   if (options === undefined) {
     fail(
       "usage: release-portable-prerelease [--ref dev] [--tag vX.Y.Z-beta.N] [--run-id id] [--plan-only] [--public-release]\n" +
-        "  --public-release publishes v<version> as the latest release and takes no --tag.",
+        "  --plan-only requires --run-id for an existing evaluation build.\n" +
+        "  --public-release publishes v<version> on its declared stable channel and takes no --tag.",
     );
-    return;
   }
+  if (options.planOnly && !/^[1-9]\d*$/u.test(options.runId ?? "")) {
+    fail("--plan-only requires --run-id with the numeric ID of an existing evaluation build.");
+  }
+  return options;
+}
+
+export function runPortablePrerelease(argv) {
+  const options = publicationOptions(argv);
   const version = rootVersion();
+  if (options.publicRelease) publicChannel();
   assertRequestedTagShapeIsMintable(options, version);
   const repository = repositorySlug();
   const tags = existingReleaseTags();
@@ -1198,7 +1223,7 @@ function assertRunAttemptUnchanged(runId, attempt) {
 }
 
 /**
- * Only a public release is ever promoted to npm `latest`, so only it needs the evidence the
+ * A public release reaches a stable npm channel and requires the evidence the
  * publisher re-verifies before promotion. A beta carries its checksums in the body and nothing
  * more — it is never a promotion input.
  */
@@ -1271,7 +1296,7 @@ function runPublishSteps(input) {
   markPreviousSuperseded(previousTag, tag, repository);
   publishDraftRelease(tag, view.headSha, options.publicRelease ? body : undefined);
   log(
-    `DONE - ${tag} is live with 4 verified assets${options.publicRelease ? " and is the latest release" : ""}.`,
+    `DONE - ${tag} is live with 4 verified assets${options.publicRelease ? " on " + publicChannel() : ""}.`,
   );
 }
 

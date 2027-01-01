@@ -1067,6 +1067,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.nothingToUnstage": "There is nothing staged to unstage.",
   "chat.git.reason.someUnchanged": "Some of these files have no changes to stage.",
   "chat.git.reason.someNotStaged": "Some of these files are not staged.",
+  "chat.git.reason.takesUnnamed":
+    "Git would also unstage other staged changes that you did not name.",
   "chat.git.reason.pathNotFound": "There is no file or folder with this name.",
   "chat.git.reason.messagePolicy":
     "The commit message does not meet this repository's commit rules.",
@@ -1081,6 +1083,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "No remote can be used for this. If the repository has several, name the one to use.",
   "chat.git.reason.noUpstream": "This branch does not follow a remote branch yet.",
   "chat.git.reason.nothingToPush": "There is nothing new to push.",
+  "chat.git.reason.sendingSwitchedOff":
+    "Your administrator has switched off pushing in Keiko and can allow it again.",
   "chat.git.reason.uncommittedChanges": "There are uncommitted changes. Commit them first.",
   "chat.git.reason.pullFirst":
     "The remote branch has commits this branch does not have yet. Pull them first.",
@@ -1121,6 +1125,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.certificate":
     "This computer does not trust the remote server's certificate. If the company inspects network traffic, this computer must trust its certificate (the system's certificate store or Git's own settings).",
   "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
+  "chat.git.reason.noAnswer":
+    "The server's answer didn't arrive. The commits may already be there. Fetch before you push again.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
   "chat.git.reason.checkoutTimedOut":
     "The checkout took too long, so Keiko stopped it. Some files of the pull request may already be written. Check the Git status before you try again.",
@@ -1201,6 +1207,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.draft.showLess": "Show less",
   "chat.jira.draft.empty": "(empty)",
   "chat.jira.draft.cleared": "Cleared",
+  "chat.jira.draft.distinctFrom": "Created anyway as separate work beside {issues} (same title).",
   "chat.jira.draft.requirements": "Requirements: {ids}",
   "chat.jira.draft.requirementsMissing":
     "No requirement references: approval creates this issue without a source trace.",
@@ -2389,6 +2396,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.fact.assigneeCleared": "Cleared (unassigned)",
   "chat.jira.fact.file": "File",
   "chat.jira.fact.fileName": "File name",
+  "chat.jira.fact.distinctFrom": "Created anyway beside (same title)",
   "chat.jira.fact.requirements": "Requirements",
   "chat.jira.fact.links": "Links",
   "chat.jira.fact.updates": "Changes",
@@ -2452,6 +2460,14 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Check that the requested Jira issue or project exists and is visible to this account.",
   "chat.jira.outcome.failure.rateLimited":
     "Jira limited requests. Wait before making another request.",
+  "chat.jira.outcome.identityConflict":
+    "Check Jira for a possible match before you continue with this change.",
+  "chat.jira.outcome.identityConflictKeys":
+    "Check {issues} in Jira for a possible match before you continue with this change.",
+  "chat.jira.outcome.identityConflictMoreOne":
+    "Check {issues} and one more possible match in Jira before you continue with this change.",
+  "chat.jira.outcome.identityConflictMore":
+    "Check {issues} and {count} more possible matches in Jira before you continue with this change.",
   "chat.jira.outcome.failure.conflict":
     "The Jira state changed. Read the current issue before requesting another change.",
   "chat.jira.outcome.failure.transition":
@@ -2514,7 +2530,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.folder.refusal.notText": "This file is not text, so Keiko cannot read it.",
   "chat.folder.refusal.noTextLayer":
     "This document holds only images or scanned pages, no readable text.",
-  "chat.folder.refusal.encrypted": "This document is protected with a password.",
+  "chat.folder.refusal.encrypted":
+    "This document is protected (password or certificate) or stored in an old Office format.",
   "chat.folder.refusal.damaged": "This document is broken and cannot be opened.",
   "chat.folder.refusal.tooLarge": "This document is too large to read.",
   "chat.folder.refusal.unreadable": "The file could not be read just now.",
@@ -2534,6 +2551,16 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.knowledge.failure.documentStaleOrOutOfScope":
     "The selected document changed or is outside the currently connected Knowledge Pods.",
   "chat.knowledge.failure.sourceChanged": "The connected sources changed during this request.",
+  "chat.knowledge.failure.retrievalUnavailable":
+    "Keiko could not finish searching the connected Knowledge Pods.",
+  "chat.knowledge.search.number": "Search {number}",
+  "chat.knowledge.search.nothingNew": "No new passages found",
+  "chat.knowledge.search.spent": "All searches used",
+  "chat.knowledge.search.queryRequired": "Enter a search term.",
+  "chat.knowledge.search.reindex": "Reindex the connected Knowledge Pods before searching again.",
+  "chat.knowledge.search.stopped": "Search stopped",
+  "chat.knowledge.failure.retryRetrieval":
+    "Ask Keiko to search the documents again in a new message.",
   "chat.knowledge.failure.restartSource":
     "Ask Keiko to read the documents again from the currently connected Knowledge Pods.",
   "chat.knowledge.outcome.results": "Knowledge results",
@@ -2665,7 +2692,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub Pods",
   "chat.connectors.githubModelUnavailable":
-    "GitHub tools are unavailable until this model passes the tool-calling check in Settings.",
+    "With a GitHub Pod selected, questions are not answered until this model passes the tool-calling check in Settings > Models, you choose a model that has passed it, or you switch the GitHub Pod off.",
   "chat.connectors.githubUnavailable": "GitHub Pod unavailable",
   "chat.connectors.githubVerify": "Update the GitHub Pod's connection",
   "chat.connectors.knowledge": "Knowledge Pods",
@@ -2687,6 +2714,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.edit": "Edit GitHub Pod",
   "githubPods.namePlaceholder": "e.g. Team repositories",
   "githubPods.baseUrlPlaceholder": "https://github.com",
+  "githubPods.tokenAgain": "To check again, enter the access token again.",
   "githubPods.tokenHint":
     "Create a fine-grained personal access token in your GitHub settings. It is never shown again.",
   "githubPods.tokenGuide.summary": "Which token do I create?",
@@ -2896,17 +2924,26 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubPods.retry": "Retry",
   "githubPods.save": "Save GitHub Pod",
   "githubPods.saveFailed": "The GitHub Pod could not be saved. Reopen it and try again.",
+  "githubPods.connectionSaveFailed":
+    "The connection could not be saved. Check the address and the token, and try again.",
+  "githubPods.connectionSaveUnanswered":
+    "Keiko got no answer, so the connection may or may not be saved. If it is, you can choose it above under “GitHub connection”. Otherwise try again.",
+  "githubPods.saveUnanswered":
+    "Keiko got no answer, so the GitHub Pod may or may not be saved. Close this form and look at the list before you try again.",
   "githubPods.drag": "Drag GitHub Pod {name}",
   "githubPods.workspaceHint":
     "Drag this GitHub Pod onto the workspace, or add it with this button. Connect its port to a Chat.",
   "githubPods.state.connectionMissing": "Connection missing",
   "githubPods.state.updateRequired": "Update required",
   "githubPods.state.tokenExpired": "Token expired",
+  "githubPods.state.tokenRefused": "Renew access",
   "githubPods.hint.connectionMissing":
     "The connection of this Pod was removed. Edit the Pod and choose a connection.",
   "githubPods.hint.updateRequired":
     "The token of this connection was changed. Update the connection before you use this Pod.",
   "githubPods.hint.tokenExpired": "The token has expired. Replace it before you use this Pod.",
+  "githubPods.hint.tokenRefused":
+    "GitHub refused access at the last check. Renew it on GitHub or replace the token before you use this Pod.",
   "githubPods.updateConnection": "Update connection",
   "githubPods.tokenExpires": "Token expires on {time}",
   "githubPods.account": "Signed in as {account} · {baseUrl}",
@@ -3036,6 +3073,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "GitHub refused the re-run. The connection token needs the Actions permission set to Read and write.",
   "githubChange.rerunChanged":
     "Keiko did not re-run any jobs because the pull request or the run changed after the preview. Ask again to see the current state.",
+  "githubChange.sendingOff":
+    "New pull requests from Keiko are switched off here. Your administrator can change this. Nothing was changed on GitHub.",
   "githubChange.rerunNotCurrent":
     "Keiko did not re-run any jobs. This run belongs to an older commit of the pull request, and Keiko re-runs only runs of the pull request's current commit. Ask for the current run instead.",
   "githubChange.rerunNotFailed":
@@ -3347,6 +3386,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.connectors.failed": "Not saved. Try again.",
   "atlassianConnectors.live.title": "Jira Live Pods",
   "atlassianConnectors.connect.title": "Connect Jira",
+  "atlassianConnectors.live.connect": "Connect",
   "atlassianConnectors.live.add": "Create Jira Pod",
   "chat.mcp.tool": "MCP action",
   "chat.mcp.writeApproval.title": "Approve MCP action",
@@ -3502,18 +3542,35 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Time ran out. The remaining requirements can be drafted in a second run",
   "chat.jira.batch.stopped.tooLarge": "The backlog is larger than one draft can hold",
   "chat.jira.batch.stopped.nothingDrafted": "Nothing was drafted",
+  "damagedData.title.chats": "Your chats and projects could not be read",
+  "damagedData.title.knowledge": "Your Knowledge Pods could not be read",
+  "damagedData.title.memory": "Your memories could not be read",
+  "damagedData.happened": "Keiko found the file damaged on {date} and put it aside.",
+  "damagedData.original": "Nothing was deleted, the original is here:",
+  "damagedData.originals": "Nothing was deleted, the originals are here:",
+  "damagedData.next":
+    "If you have a backup of your Keiko data folder, end Keiko, restore it and start again. Otherwise keep the original and ask your support.",
+  "damagedData.close": "Close message",
   "browserApproval.title": "Connect this browser",
   "browserApproval.close": "Close",
   "browserApproval.notice":
     "Connect this browser to save private drafts and use protected features.",
   "browserApproval.launchNotice": "Keiko opens a connected window in this browser.",
   "browserApproval.restarted":
-    "Keiko was restarted, so this browser has to be connected again. One click on Connect browser does it. Your chats are kept. Text you have not sent stays in this window. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.",
+    "Keiko was restarted, so this browser has to be connected again. Select Connect browser. After an interrupted run, you may need to wait up to a minute and try again. Your chats are kept. Text you have not sent stays in this window. A browser you remembered under Settings → Security → Browser approvals reconnects on its own.",
   "browserApproval.restartedCompact": "Keiko was restarted. Connect again; your chats are kept.",
   "browserApproval.launchFailed":
     "Keiko could not connect this browser. Try again or reopen Keiko from its launcher.",
   "browserApproval.launchOpenedElsewhere":
     "Keiko opened the connection in a new browser window or tab. If it opened in another browser or profile, continue there.",
+  "browserApproval.short.notConnected": "Not connected",
+  "browserApproval.short.restarted": "Keiko was restarted",
+  "browserApproval.short.failed": "Connection not verified",
+  "browserApproval.short.launchFailed": "Connection failed",
+  "browserApproval.short.launchOpenedElsewhere": "Opened elsewhere",
+  "browserApproval.heldByRun":
+    "Keiko connects no new browser while a run with a shell or a project check without a sandbox is going on. Continue in the browser that is already connected or try again once it has finished. A run with a shell also counts for a while after it ends. If no browser is connected any more or Keiko keeps refusing, restart Keiko. Your files stay. After restarting, wait up to a minute and try again. Programs the run started may still be working. Check Task Manager or restart Windows.",
+  "browserApproval.heldByRunCompact": "New browsers can't connect yet.",
   "browserApproval.open": "Connect browser",
   "browserApproval.description":
     "Approve this browser from a browser already connected to this Keiko installation.",
@@ -3614,18 +3671,25 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.draft.loadFailedUnsaved":
     "The saved draft could not be loaded. Your changes have not been saved. Keep this window open and retry.",
   "chat.draft.failed": "This draft could not be saved. Keep this window open and retry.",
+  "chat.draft.diskFull":
+    "The disk of this computer is full. Keep this window open, free some space and retry.",
   "chat.draft.awaitsBrowser": "Your draft stays in this window.",
   "jiraWait.openPods": "Open Knowledge Pods",
   "browserApproval.connectToSend": "Connect the browser to send",
   "browserApproval.connectToContinue": "Connect the browser to continue",
   "browserApproval.notConnected": "This browser is not connected.",
+  "chat.answerEnded.connect":
+    "The connection of this browser ran out or was ended. Connect it again, then ask your question once more.",
+  "chat.answerEnded.connected":
+    "The connection of this browser ran out or was ended. It is connected again. Ask your question once more.",
   "chat.draft.title.notSaved": "Draft not saved",
   "chat.draft.title.notLoaded": "Saved draft not loaded",
   "chat.draft.title.conflict": "Choose which draft to keep",
   "chat.grounding.sourceUpdatePendingTitle": "Updating connected sources",
   "chat.grounding.sourceUpdateFailedTitle": "Sources not updated",
+  "chat.draft.tooLarge": "This draft exceeds the save limit. Shorten it to save your changes.",
   "chat.draft.conflict":
-    "Another window changed the saved draft. Keep this draft to replace it, or use the saved draft to replace this text.",
+    "Two versions of this draft are available. Keep your edit or use the saved draft.",
   "chat.draft.retry": "Retry draft save",
   "chat.draft.retryLoad": "Retry loading draft",
   "chat.draft.keepLocal": "Keep this draft",
@@ -3753,6 +3817,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.skills.jira.proposalTitle": "Proposed for {issueType} ({count} issues sampled)",
   "chat.skills.jira.error":
     "Jira or the template library could not be read. Check the Pod and try again.",
+  "composer.menu.title": "Add and more",
+  "composer.menu.active": "Add and more. Active: {items}",
   "chat.skills.title": "Skills",
   "chat.skills.chat.title": "Chat skills",
   "chat.skills.sessionRequired":
@@ -3868,6 +3934,62 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Unsaved edits prevent restore. Save or discard the current buffer before restoring.",
   "editor.localHistoryProtection.savedBrief": "Saved. File history unavailable.",
   "editor.localHistoryProtection.suppressedBrief": "Saved without a history entry.",
+  "editor.outline.kind.file": "file",
+  "editor.outline.kind.module": "module",
+  "editor.outline.kind.namespace": "namespace",
+  "editor.outline.kind.class": "class",
+  "editor.outline.kind.method": "method",
+  "editor.outline.kind.property": "property",
+  "editor.outline.kind.field": "field",
+  "editor.outline.kind.constructor": "constructor",
+  "editor.outline.kind.enum": "enum",
+  "editor.outline.kind.interface": "interface",
+  "editor.outline.kind.function": "function",
+  "editor.outline.kind.variable": "variable",
+  "editor.outline.kind.constant": "constant",
+  "editor.outline.kind.struct": "struct",
+  "editor.outline.kind.enumMember": "enum member",
+  "editor.outline.kind.typeParameter": "type parameter",
+  "editor.notice.renameUnavailable": "Rename is unavailable for this file.",
+  "editor.notice.renamePlaceCursor": "Place the cursor on a symbol to rename.",
+  "editor.notice.noAnswer": "Keiko did not answer. Try again.",
+  "editor.notice.actionFailed": "The action was not completed. Try again.",
+  "editor.notice.renameFailed": "Rename failed.",
+  "editor.notice.formatUnavailable": "Formatting is unavailable for this file.",
+  "editor.notice.saveNoFile": "No file open to save.",
+  "editor.notice.saveRunning": "Already saving.",
+  "editor.notice.saveLoading": "The file is still loading.",
+  "editor.notice.saveNothing": "Nothing to save.",
+  "editor.notice.moreDocuments": "{count} more open documents",
+  "editor.notice.compareExternal": "Compare external changes for {file}",
+  "editor.notice.compareRecovered": "Compare recovered changes for {file}",
+  "editor.external.thisFile": "this file",
+  "editor.external.changed": "The file changed on disk: {file}.",
+  "editor.external.changedUnsaved":
+    "The file changed on disk while you have unsaved edits: {file}.",
+  "editor.external.deleted": "The file was deleted on disk: {file}.",
+  "editor.external.moved": "The file may have moved on disk: {file}.",
+  "editor.external.movedFrom": "The file may have moved on disk from {file}.",
+  "editor.external.behind":
+    "Keiko may have missed changes to files on disk. Refresh to see the current state.",
+  "editor.external.degraded":
+    "Keiko can currently not watch the files on disk reliably. Refresh to see the current state.",
+  "editor.rename.prompt": "Rename symbol",
+  "editor.rename.notLoaded": "{file} is part of the rename but not open in the editor.",
+  "editor.rename.unsaved": "{file} is part of the rename and has unsaved changes.",
+  "editor.rename.changed": "{file} changed after the rename was prepared.",
+  "editor.replace.changed":
+    "The open editor buffer no longer matches the reviewed replacement preview.",
+  "editor.replace.readOnly": "The open editor buffer is read-only for large-file protection.",
+  "editor.replace.failed":
+    "The reviewed replacement preview could not be applied to the open buffer.",
+  "editor.formatOnSave.capped":
+    "Format-on-save stopped because the formatter hit a result limit and returned only part of the reformat. Nothing was written. Turn format-on-save off to save this file unformatted.",
+  "editor.formatOnSave.changed":
+    "Format-on-save stopped because the file changed while formatting.",
+  "editor.formatOnSave.timeout":
+    "Format-on-save timed out. Save again after formatting is available.",
+  "editor.formatOnSave.failed": "Format-on-save failed: {reason}",
   "editor.outline.title": "Outline",
   "editor.outline.workspaceLabel": "Workspace outline",
   "editor.outline.hide": "Hide outline panel",
@@ -4064,6 +4186,176 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Pull changes from {upstream} into {branch}? Open editor buffers will be reconciled after Git succeeds.",
   "gitClientWindow.confirm.pull.action": "Pull changes",
   "gitClientWindow.confirm.cancel": "Cancel",
+  "gitClientWindow.confirm.push.titleOne": "Push 1 commit?",
+  "gitClientWindow.confirm.push.title": "Push {count} commits?",
+  "gitClientWindow.confirm.push.titleUnknown": "Push this branch?",
+  "gitClientWindow.confirm.push.body": "Others can see this work on the server.",
+  "gitClientWindow.confirm.push.unknown":
+    "Keiko can't tell which commits the server already has, so it can't count the new ones.",
+  "gitClientWindow.confirm.push.repository": "Repository",
+  "gitClientWindow.confirm.push.server": "Server",
+  "gitClientWindow.confirm.push.address": "Address",
+  "gitClientWindow.confirm.push.branch": "Branch",
+  "gitClientWindow.confirm.push.branchNew": "{branch} (new on the server)",
+  "gitClientWindow.confirm.push.branchOther": "{branch}, named {target} on the server",
+  "gitClientWindow.confirm.push.branchOtherNew":
+    "{branch}, named {target} on the server (new there)",
+  "gitClientWindow.confirm.push.showOne": "Show the commit",
+  "gitClientWindow.confirm.push.show": "Show the {count} commits",
+  "gitClientWindow.confirm.push.moreOne": "and 1 more",
+  "gitClientWindow.confirm.push.more": "and {count} more",
+  "gitClientWindow.confirm.push.uncommittedOne": "1 uncommitted change stays on this computer.",
+  "gitClientWindow.confirm.push.uncommitted": "{count} uncommitted changes stay on this computer.",
+  "gitClientWindow.confirm.push.localSteps":
+    "A pre-push check or Git LFS is set up here. Keiko's push runs neither, so files in Git LFS are not uploaded.",
+  "gitClientWindow.confirm.push.action": "Push",
+  "gitClientWindow.confirm.headCommit": "Head commit",
+  "gitClientWindow.confirm.pr.title": "Create this pull request?",
+  "gitClientWindow.confirm.pr.body": "Others can see and review it on the server.",
+  "gitClientWindow.confirm.pr.name": "Title",
+  "gitClientWindow.confirm.pr.from": "From",
+  "gitClientWindow.confirm.pr.into": "Into",
+  "gitClientWindow.confirm.pr.action": "Create pull request",
+  "gitClientWindow.send.pr-exists.title": "{branch} already has a pull request",
+  "gitClientWindow.send.pr-exists.body": "Open it on the server to read or change it.",
+  "gitClientWindow.send.pr-refused.title": "The server refused this pull request",
+  "gitClientWindow.send.pr-refused.body":
+    "No pull request was created. Check your access, the title and the branches, then try again.",
+  "gitClientWindow.send.server-busy.title": "The server takes no more requests right now",
+  "gitClientWindow.send.server-busy.body":
+    "No pull request was created. Wait a few minutes, then try again.",
+  "gitClientWindow.send.fetch-elsewhere.title": "This remote fetches from another repository",
+  "gitClientWindow.send.fetch-elsewhere.body":
+    "Nothing was sent. For GitHub, Keiko needs the same repository for fetch and push. Set both addresses of this remote to the repository you push to, then check again.",
+  "gitClientWindow.send.branch-name.title": "Keiko can't push a branch with this name",
+  "gitClientWindow.send.branch-name.body":
+    "Nothing was sent. Create a branch with a simpler name and push that.",
+  "gitClientWindow.send.push-refused.title": "The server refused this push",
+  "gitClientWindow.send.push-refused.body":
+    "A rule on the server stopped it, and it took none of your commits. If the branch is protected, put them on a branch of their own. Otherwise ask whoever runs the server which rule it was.",
+  "gitClientWindow.send.not-allowed-pr.title": "The rules here don't allow this pull request",
+  "gitClientWindow.send.not-allowed-pr.body":
+    "No pull request was created. Choose another target branch.",
+  "gitClientWindow.send.not-created.title": "The pull request was not created",
+  "gitClientWindow.send.not-created.body":
+    "Your entries are still here. Look at the technical details, then try again.",
+  "gitClientWindow.send.not-updated.title": "The pull request was not updated",
+  "gitClientWindow.send.not-updated.body":
+    "Your entries are still here. Look at the technical details, then try again.",
+  "gitClientWindow.send.unconfirmed.title": "The change couldn't be confirmed",
+  "gitClientWindow.send.unconfirmed.body":
+    "The pull request may already have changed. Look on the server, then preview it again.",
+  "gitClientWindow.send.branch-differs.title":
+    "{branch} on the server doesn't match your branch here",
+  "gitClientWindow.send.branch-differs.body":
+    "No pull request was created. Fetch the latest state; the Git window then shows the next step.",
+  "gitClientWindow.send.branch-differs-update.title":
+    "{branch} on the server doesn't match your branch here",
+  "gitClientWindow.send.branch-differs-update.body":
+    "The pull request was not changed. Fetch the latest state; the Git window then shows the next step.",
+  "gitClientWindow.send.server-busy-update.title": "The server takes no more requests right now",
+  "gitClientWindow.send.server-busy-update.body":
+    "The pull request was not changed. Wait a few minutes, then try again.",
+  "gitClientWindow.confirm.push.asOf": "Counted from the last fetch.",
+  "gitClientWindow.send.no-answer-update.title": "The server's answer didn't arrive",
+  "gitClientWindow.send.no-answer-update.body":
+    "The pull request may already have changed. Look on the server before you update it again.",
+  "gitClientWindow.send.no-preview.title": "The preview could not be loaded",
+  "gitClientWindow.send.no-preview.body":
+    "Your entries are still here. Look at the technical details, then try again.",
+  "gitClientWindow.send.updated.title": "Pull request #{number} updated",
+  "gitClientWindow.send.updated.body": "Your changes are on the server.",
+  "gitClientWindow.confirm.push.upToDate": "The review found no new commits to send.",
+  "gitClientWindow.send.created.title": "Pull request #{number} created",
+  "gitClientWindow.send.created.body": "Others can review it on the server.",
+  "gitClientWindow.send.step.checkAgain": "Check again",
+  "gitClientWindow.send.step.tryAgain": "Try again",
+  "gitClientWindow.send.step.createBranch": "Create a branch",
+  "gitClientWindow.send.step.fetch": "Fetch",
+  "gitClientWindow.send.step.openPods": "Open Knowledge Pods",
+  "gitClientWindow.send.step.push": "Push",
+  "gitClientWindow.send.confirmation-required.title": "Your confirmation has expired",
+  "gitClientWindow.send.confirmation-required.body":
+    "Nothing was sent. Check the details and confirm again.",
+  "gitClientWindow.send.default-branch.title": "{branch} is the default branch",
+  "gitClientWindow.send.default-branch.body":
+    "Nothing was sent. Put your commits on a branch of their own and push that.",
+  "gitClientWindow.send.not-allowed.title": "The rules here don't allow this push",
+  "gitClientWindow.send.not-allowed.body":
+    "Nothing was sent. Put your commits on a branch of their own and push that.",
+  "gitClientWindow.send.task-workspace.title": "This folder belongs to a Workbench task",
+  "gitClientWindow.send.task-workspace.body":
+    "Nothing was sent. Send it from the task in the Workbench.",
+  "gitClientWindow.send.nothing-to-send.title": "The server already has all your commits",
+  "gitClientWindow.send.nothing-to-send.body": "There is nothing to push.",
+  "gitClientWindow.send.no-branch.title": "No branch with a commit is checked out",
+  "gitClientWindow.send.no-branch.body": "Switch to a branch with commits, or create one.",
+  "gitClientWindow.send.no-remote.title": "This repository has no server yet",
+  "gitClientWindow.send.no-remote.body": "Add a Git remote named origin, then try again.",
+  "gitClientWindow.send.several-addresses.title": "This remote has several push addresses",
+  "gitClientWindow.send.several-addresses.body":
+    "Nothing was sent. Keiko pushes to one address. Leave one in the Git settings, then check again.",
+  "gitClientWindow.send.address-unclear.title": "Keiko can't tell where this would go",
+  "gitClientWindow.send.address-unclear.body":
+    "Nothing was sent. Correct the remote's address in the Git settings, then check again.",
+  "gitClientWindow.send.github-not-in-pod.title": "This repository is in no GitHub pod",
+  "gitClientWindow.send.github-not-in-pod.body":
+    "Add it to a pod in Knowledge Pods, then try again.",
+  "gitClientWindow.send.not-github.title": "This server isn't a connected GitHub",
+  "gitClientWindow.send.not-github.body":
+    "Keiko creates pull requests on GitHub servers connected in Knowledge Pods. Connect this one, or create the pull request on the server's web page.",
+  "gitClientWindow.send.github-unavailable.title": "Keiko couldn't read the GitHub connection",
+  "gitClientWindow.send.github-unavailable.body":
+    "Nothing was sent. Your commits are safe on this computer.",
+  "gitClientWindow.send.branch-unreadable.title": "Keiko couldn't verify the branch",
+  "gitClientWindow.send.branch-unreadable.body":
+    "No pull request was created. Check repository access in Knowledge Pods, then try again.",
+  "gitClientWindow.send.branch-unreadable-update.title": "Keiko couldn't verify the branch",
+  "gitClientWindow.send.branch-unreadable-update.body":
+    "The pull request was not changed. Check repository access in Knowledge Pods, then try again.",
+  "gitClientWindow.send.created-unconfirmed.title": "Pull request #{number} couldn't be verified",
+  "gitClientWindow.send.created-unconfirmed.body":
+    "Open it on the server and check its commits before you continue.",
+  "gitClientWindow.send.send-unavailable.title": "Keiko couldn't send the pull request",
+  "gitClientWindow.send.send-unavailable.body": "The request stayed on this computer.",
+  "gitClientWindow.sync.upstreamGone":
+    "{ref} is no longer on the server. You can push this branch again.",
+  "gitClientWindow.send.branch-not-sent.title": "{branch} isn't fully on the server yet",
+  "gitClientWindow.send.branch-not-sent.body":
+    "No pull request was created. Push the branch first, then create the pull request.",
+  "gitClientWindow.send.base-not-allowed.title": "The pull request can't go into {branch}",
+  "gitClientWindow.send.base-not-allowed.body":
+    "No pull request was created. Choose another target branch.",
+  "gitClientWindow.send.switched-off-pr.title":
+    "Creating pull requests from Keiko is switched off here",
+  "gitClientWindow.send.switched-off-pr.body": "Your administrator can change this.",
+  "gitClientWindow.send.no-answer.title": "The server's answer didn't arrive",
+  "gitClientWindow.send.no-answer.body":
+    "Your commits may already be there. Fetch to see the server's state before you push again.",
+  "gitClientWindow.send.no-answer-pr.title": "The server's answer didn't arrive",
+  "gitClientWindow.send.no-answer-pr.body":
+    "The pull request may already exist. Look on the server before you create it again.",
+  "gitClientWindow.send.protected-branch.title": "{branch} is protected",
+  "gitClientWindow.send.protected-branch.body":
+    "Nothing was sent. Put your commits on a branch of their own and push that.",
+  "gitClientWindow.send.changed.title": "This has changed since you looked",
+  "gitClientWindow.send.changed.body":
+    "Nothing was sent. Check the new details, then confirm again.",
+  "gitClientWindow.send.server-ahead.title": "The server has newer commits",
+  "gitClientWindow.send.server-ahead.body":
+    "Nothing was sent. Fetch them and merge them into your branch, then push again.",
+  "gitClientWindow.send.github-not-connected.title": "This repository has no GitHub connection",
+  "gitClientWindow.send.github-not-connected.body":
+    "Connect the server in Knowledge Pods and add this repository to a pod.",
+  "gitClientWindow.send.checkout-busy.title": "This folder is in use right now",
+  "gitClientWindow.send.checkout-busy.body":
+    "Nothing was sent. A Workbench task or another Git step is using it, or a finished task's changes are being undone or restored. Try again when that is done.",
+  "gitClientWindow.send.switched-off.title": "Pushing from Keiko is switched off here",
+  "gitClientWindow.send.switched-off.body":
+    "Your administrator can change this. Your commits stay on this computer.",
+  "gitClientWindow.send.server-unreachable.title": "The server could not be reached",
+  "gitClientWindow.send.server-unreachable.body":
+    "Your commits are safe on this computer. Check the network, then try again.",
   "gitClientWindow.branch.createdPendingSwitch":
     "Branch {branch} was created, but switching to it failed. Resolve the issue, then switch to it from the branch list.",
   "gitClientWindow.addRepository.title": "Add repository",
@@ -4167,6 +4459,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.history.loadFailed": "Could not load commit history.",
   "gitClientWindow.status.loadFailed": "Could not load the repository status.",
   "gitClientWindow.read.retryNamed": "Retry: {read}",
+  "gitClientWindow.remotes.read": "Load Git remotes",
   "gitClientWindow.remotes.loadFailed": "Could not load the Git remotes.",
   "gitClientWindow.branch.loadFailed": "Could not load branches.",
   "gitClientWindow.sync.summaryUnavailable": "Could not read the sync state.",
@@ -4176,7 +4469,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.history.loadMore": "Load more commits",
   "gitClientWindow.history.loadingMore": "Loading more commits…",
   "gitClientWindow.history.retryLoadMore": "Retry loading commits",
-  "gitClientWindow.history.end": "End of history. {count} commits loaded.",
+  "gitClientWindow.history.end": "End of history. Commits loaded: {count}.",
   "gitClientWindow.history.limitReached":
     "Reached the bounded history limit. Earlier commits are not available here.",
   "gitClientWindow.history.paginationStatusAria": "History pagination status",
@@ -4186,8 +4479,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.panel.diffOpened": "Changes view opened.",
   "gitClientWindow.sync.editorReconciliationFailed":
     "Pull completed, but editor buffers need recovery. Review open files before continuing.",
+  "chat.turn.answerInterrupted": "Answer interrupted",
   "chat.turn.failed": "Turn failed",
   "chat.turn.cancelled": "Turn cancelled",
+  "chat.turn.retryInComposer": "Retry in composer",
   "chat.answerCut.length.title": "Answer stopped at the length limit",
   "chat.answerCut.length.body":
     "The model reached its maximum length. The text is kept, but it is not complete.",
@@ -4220,8 +4515,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The model asked for an action that is not available in this chat. Ask again, or name the action you want.",
   "chat.turnEnd.reason.modelFailure": "The model request failed.",
   "chat.turnEnd.completed": "Completed in this turn:",
-  "chat.turnEnd.unconfirmed": "Sent but not confirmed — check these in Jira before retrying:",
-  "chat.turnEnd.unsettled": "Started but not settled — check these in Jira before retrying:",
+  "chat.turnEnd.unconfirmed": "Sent but not confirmed — check these before retrying:",
+  "chat.turnEnd.unsettled": "Started but not settled — check these before retrying:",
   "chat.turnEnd.notDone":
     "Not done — refused by Jira, blocked by an earlier item, or not started in time:",
   "chat.turnEnd.itemWithoutKey": "(item {item}, no key)",
@@ -4303,6 +4598,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "scope.missing.failed": "The file could not be added to the scope.",
   "chat.earlier.show": "Show earlier messages",
   "chat.earlier.loading": "Loading earlier messages…",
+  "chat.earlier.loaded": "Earlier messages loaded.",
   "chat.history.purge": "Delete permanently",
   "chat.history.renameEmptyTitle": "Title cannot be empty.",
   "chat.history.renameFailed": "Rename failed.",
@@ -4368,6 +4664,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "commitComposer.draft.body": "Body",
   "commitComposer.draft.stagedChanged":
     "The staged changes changed. Generate a draft for the current selection.",
+  "commitComposer.draft.otherCheckout":
+    "This message belongs to the previous checkout. Copy any text you need before discarding the local edit.",
   "commitComposer.draft.editsKept": "Your edits were kept. The generated draft was discarded.",
   "commitComposer.draft.applied": "Commit draft added to Summary and Description.",
   "commitComposer.error.draftRepositoryRoot":
@@ -4661,6 +4959,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "searchPanel.error.allRootsFailed": "Workspace search failed for every root.",
   "searchPanel.error.applyFailed": "Workspace replace apply failed.",
   "searchPanel.error.invalidRegex": "The regular expression is not valid.",
+  "searchPanel.error.insertionPreviewChanged":
+    "A file changed after the replace preview. Preview the changes again.",
   "searchPanel.error.previewFailed": "Replace preview failed.",
   "searchPanel.error.searchFailed": "Workspace search failed.",
   "searchPanel.field.excludeGlob": "Exclude glob",
@@ -4690,6 +4990,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "{count} root previews ready. Review and apply each root separately.{errors}",
   "searchPanel.replace.noPreviewComputed": "No replace preview has been computed.",
   "searchPanel.replace.omittedSuffix": " {count} files omitted.",
+  "searchPanel.replace.openBufferRecovery":
+    " In the editor, review and save any unsaved changes, then preview again.",
   "searchPanel.replace.rootPrefixedStatus": "{rootLabel}: {message}",
   "searchPanel.replace.searchLimitSuffix":
     " Search did not scan every match; this preview may be incomplete.",
@@ -5332,6 +5634,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.activity.reason.answer-grounding-rejected": "grounding rejected",
   "grounded.activity.reason.no-evidence-stated": "no evidence stated",
   "grounded.activity.reason.no-evidence": "no evidence",
+  "grounded.activity.reason.passages-shortened": "passages shortened",
   "grounded.activity.reason.empty-query": "empty query",
   "grounded.activity.reason.empty-answer": "empty answer",
   "grounded.activity.reason.embedding-failed": "embedding failed",
@@ -5388,6 +5691,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Citation support could not be verified for part of this answer.",
   "grounded.detail.incomplete": "The answer was cut off before completion and may be partial.",
   "grounded.detail.noEvidence": "No matching evidence is available for this part of the answer.",
+  "grounded.detail.morePassages": "Keiko searched the documents again and found more passages.",
+  "grounded.detail.searchFailed": "Keiko could not search again.",
+  "grounded.detail.earlierResults":
+    "Keiko could not search again. This answer uses the results it already had.",
+  "grounded.detail.passagesShortened":
+    "Some passages were shortened. Open the document to read the full text.",
   "grounded.detail.staleEvidence":
     "Some evidence may be outdated. Check these statements against the current source.",
   "grounded.detail.scopeIncomplete":
@@ -5405,6 +5714,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "grounded.uncertainty.original": "Technical original details",
   "grounded.uncertainty.summary": "Uncertainty ({count} markers — {kinds})",
   "grounded.uncertainty.kind.noEvidence": "no evidence",
+  "grounded.uncertainty.kind.passagesShortened": "shortened passages",
   "grounded.uncertainty.kind.staleEvidence": "stale evidence",
   "grounded.uncertainty.kind.scopeIncomplete": "scope incomplete",
   "grounded.uncertainty.kind.budgetClipped": "budget clipped",
@@ -5458,6 +5768,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.regenerate.running": "Regenerating response",
   "chat.regenerate.cancel": "Cancel regeneration",
   "chat.regenerate.action": "Regenerate response",
+  "chat.regenerate.imageNote":
+    "Keiko needs the original images to answer again. If they have expired, attach them to a new question.",
   "chat.regenerate.cancelShort": "Cancel",
   "chat.regenerate.short": "Regenerate",
   "chat.repository.openInEditor": "Open {path}{range} in editor",
@@ -5478,6 +5790,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.repository.role.docs": "Docs",
   "chat.repository.role.generated": "Generated",
   "chat.repository.role.asset": "Asset",
+  "chat.repository.fileStatus.added": "added file",
+  "chat.repository.fileStatus.modified": "modified file",
+  "chat.repository.fileStatus.deleted": "deleted file",
+  "chat.repository.fileStatus.renamed": "renamed file",
   "chat.repository.role.file": "File",
   "chat.repository.match.exact": "Exact match",
   "chat.repository.match.strong": "Strong match",
@@ -5506,6 +5822,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.repository.removeReference": "Remove repository reference {path}",
   "chat.questionMap.label": "Conversation questions",
   "chat.questionMap.jump": "{preview} {time}: Jump to question {index}",
+  "chat.questionMap.jumpUnnumbered": "{preview} {time}: Jump to this question",
   "chat.answer.expand": "Expand answer",
   "chat.answer.collapse": "Collapse answer",
   "chat.messageLabel": "Chat message",
@@ -5567,9 +5884,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.noModelActivated":
     "No model is ready yet. Open Settings > Models and activate a model, then you can chat.",
   "chat.setupHint.choose-model.title": "Set up a model to start chatting",
-  "chat.setupHint.choose-model.body":
+  "chat.setupHint.choose-model.body": "Keiko needs a model from your gateway before you can chat.",
+  "chat.setupHint.choose-model.bodyWithPath":
     "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
   "chat.setupHint.activate-model.title": "Activate a model to start chatting",
+  "chat.setupHint.activate-model.body": "Your models are set up.",
   "chat.setupHint.action.choose-model": "Set up a model",
   "chat.setupHint.action.activate-model": "Activate a model",
   "chat.loadingGateway": "Connecting to your gateway...",
@@ -5583,8 +5902,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Your next message can be sent when this response is complete, or cancel the response first.",
   "chat.send.statusQueued": "Submitting your message…",
   "chat.send.statusContacting": "Preparing response…",
-  "chat.send.statusWaitingForConnection":
-    "Waiting for a free connection. Other work in Keiko is using them; this answer starts as soon as one is free.",
+  "chat.send.statusWaitingForConnection": "Waiting for a connection to Keiko…",
   "chat.send.statusAwaitingDecision": "Waiting for your decision",
   "chat.send.statusStreaming": "Receiving response…",
   "chat.send.statusCancelled": "Response cancelled.",
@@ -5613,6 +5931,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.grounding.liveFiles": "Live Files context",
   "chat.grounding.liveFilesUnavailableHint":
     "Connect a Files window to this chat to ground answers in your repository.",
+  "chat.grounding.liveFilesMultipleSourcesHint": "The connected sources are already used together.",
   "chat.grounding.multiple": "Multiple sources",
   "chat.grounding.disconnectConfirm":
     "This will disconnect {count} grounding {sourceLabel}. Continue?",
@@ -5627,6 +5946,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.grounding.withState": "{label} ({state})",
   "chat.grounding.state.draft": "not processed",
   "chat.grounding.state.indexing": "processing",
+  "chat.grounding.state.interrupted": "interrupted",
+  "chat.grounding.state.paused": "paused",
   "chat.grounding.state.stale": "needs processing",
   "chat.grounding.state.deleting": "deleting",
   "chat.grounding.state.error": "failed",
@@ -5643,6 +5964,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.memory.retrievalTokens": "Question-specific retrieval used {used} of {tokens} tokens.",
   "chat.memory.disabledLast": "MemoriaViva was disabled for the last request.",
   "chat.memory.retrievedHeading": "Memories retrieved for this question",
+  "chat.memory.commonTopic":
+    "Those words are too common to narrow the search. Add a more specific detail.",
+  "chat.memory.missingTopic": "Try naming a topic, project or person to help find a memory.",
   "chat.memory.noneRetrieved": "No memories retrieved for this question.",
   "chat.memory.profileHeading": "Personal profile",
   "chat.memory.profileDescription":
@@ -6000,6 +6324,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "updates.remediation.failedTitle": "Follow-up failed",
   "updates.remediation.failedBody":
     "The follow-up action did not complete. Run it again before continuing.",
+  "updates.remediation.connectorSync":
+    "A connected Pod is missing saved text. Use the same connection to sync a new Pod. Check its answers before removing the old Pod.",
+  "updates.remediation.searchModelChange":
+    "Finish, retry or discard the search model change in Knowledge Pods, then run this action again.",
   "updates.remediation.failedActionHelp": "Retry this action to finish the follow-up.",
   "updates.remediation.canComplete": "All required follow-up work is complete.",
   "updates.remediation.needsAction": "Run or defer this action before finishing.",
@@ -6202,7 +6530,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitChangeScope.connect.submit": "Connect",
   "gitChangeScope.connect.cancel": "Cancel",
   "gitChangeScope.connect.openButton": "Connect to Chat",
-  "gitChangeScope.connect.noChats": "No chats are open for this repository yet.",
+  "gitChangeScope.connect.newChat": "New chat for this repository",
+  "gitChangeScope.connect.noChats": "No chat was started in this repository yet.",
+  "gitChangeScope.connect.newChatHint":
+    "Keiko names the chat after the branch. You find it in the chat history.",
   "gitChangeScope.connect.noBaseBranch":
     "Choose a different base branch before connecting this Git change.",
   "gitChangeScope.connect.chatLoadError": "Unable to load chats for this repository.",
@@ -6330,6 +6661,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "relationships.impact.failed": "The impact analysis could not be loaded.",
   "relationships.impact.retry": "Retry impact",
   "relationships.impact.cardAria": "Bounded impact analysis",
+  "relationships.list.typeExample": "e.g. reads-context",
+  "relationships.list.more": "+{count} more: {summary}",
+  "relationships.create.endpointExample": "ID of the element",
   "relationships.impact.loading": "Loading…",
   "relationships.impact.none": "No further objects are affected in this direction.",
   "relationships.impact.downstreamTitle": "Downstream impact",
@@ -6489,6 +6823,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Some items returned unexpected data and were skipped.",
   "atlassianConnectors.sync.reason.indexing-failed":
     "Some content could not be indexed. Sync again. If it stays, check the search model in Settings.",
+  "atlassianConnectors.sync.reason.search-model-change-open":
+    "Start the sync again once the search model change has ended.",
   "atlassianConnectors.approvals.title": "Write-action approvals",
   "atlassianConnectors.approvals.empty": "No write actions are waiting for review.",
   "atlassianConnectors.approvals.target": "Target",
@@ -6642,6 +6978,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This mode requires approval before the action runs.",
   "atlassianConnectors.reviewReason.deterministic-risk-approval-required":
     "This high-risk action always requires approval.",
+  "atlassianConnectors.result.unconfirmedTitle": "Change not confirmed",
+  "atlassianConnectors.result.unconfirmed":
+    "Confluence accepted the request. Check the page before trying again.",
   "atlassianConnectors.result.succeededTitle": "Completed",
   "atlassianConnectors.result.succeeded": "The action completed successfully.",
   "atlassianConnectors.result.succeededTarget": "Result: {target}",
@@ -6753,6 +7092,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "managedLanguage.valueDisabled": "disabled",
   "managedLanguage.valueDefault": "default",
   "managedLanguage.editTypeChecking": "Type-checking mode",
+  "managedLanguage.typeCheckingBasic": "Basic",
+  "managedLanguage.typeCheckingStandard": "Standard",
+  "managedLanguage.typeCheckingStrict": "Strict",
   "managedLanguage.editStaticcheck": "Enable static analysis",
   "managedLanguage.editDialect": "Shell dialect",
   "managedLanguage.editJavaSource": "Java source level",
@@ -6922,15 +7264,63 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "pdfCitationPreviewWindow.loading.rendering": "Rendering verified PDF preview...",
   "pdfCitationPreviewWindow.loading.opening": "Opening verified PDF preview...",
   "pdfCitationPreviewWindow.scrollRegionLabel": "{documentLabel} PDF preview",
+  "gitClientWindow.changes.keikoHidden": "Hidden Keiko files: {count}",
+  "gitClientWindow.changes.keikoAtLeast": "Hidden Keiko files: at least {count}",
+  "gitClientWindow.changes.keikoShown":
+    "Stage all includes all listed unstaged files, including Keiko files.",
+  "gitClientWindow.changes.keikoDirectory":
+    "A folder contains hidden Keiko files. Show them before staging that folder or using Stage all.",
+  "gitClientWindow.changes.showKeiko": "Show Keiko files",
+  "gitClientWindow.changes.hideKeiko": "Hide Keiko files",
+  "gitClientWindow.changes.noVisible": "No other changes to show.",
   "gitClientWindow.changes.countOne": "{count} change",
   "gitClientWindow.changes.countMany": "{count} changes",
   "gitClientWindow.changes.stagedCount": "{count} staged",
   "gitClientWindow.changes.stagingScopeHint":
     "Select files with the checkboxes. Keiko uses only staged files for the commit draft.",
   "gitClientWindow.connect.stagedDraftHint":
-    "After changes are staged, Keiko shows their structural summary and an eligible commit draft for your review.",
+    "Keiko shows a summary of the staged changes. Use Generate with Keiko to draft the commit message.",
   "gitClientWindow.diff.regionAriaLabel": "Diff",
   "gitClientWindow.diff.scopeAriaLabel": "Diff scope",
+  "gitClientWindow.diff.scopeWorktree": "Worktree",
+  "gitClientWindow.diff.scopeStaged": "Staged",
+  "gitClientWindow.diff.truncated":
+    "This diff is large and has been truncated at {bytes} bytes or {files} files.",
+  "gitClientWindow.history.committed": "committed",
+  "gitClientWindow.history.filesChangedOne": "{count} file changed",
+  "gitClientWindow.history.filesChangedMany": "{count} files changed",
+  "gitClientWindow.changes.truncated": "The list is incomplete. {shown} shown.",
+  "gitClientWindow.ui.currentBranchNote": "current",
+  "gitClientWindow.outcome.status.succeeded": "Succeeded",
+  "gitClientWindow.outcome.status.blocked": "Blocked",
+  "gitClientWindow.outcome.status.approval-required": "Approval required",
+  "gitClientWindow.outcome.status.failed": "Failed",
+  "gitClientWindow.outcome.status.recovery-required": "Recovery required",
+  "gitClientWindow.outcome.action.stage": "stage",
+  "gitClientWindow.outcome.action.unstage": "unstage",
+  "gitClientWindow.outcome.action.commit": "commit",
+  "gitClientWindow.outcome.action.branch-create": "create branch",
+  "gitClientWindow.outcome.action.branch-switch": "switch branch",
+  "gitClientWindow.outcome.code.reason": "reason: {code}",
+  "gitClientWindow.outcome.code.preflight": "preflight: {code}",
+  "gitClientWindow.outcome.code.approver": "approver: {code}",
+  "gitClientWindow.outcome.code.error": "error: {code}",
+  "gitClientWindow.changes.stageFile": "Stage {path}",
+  "gitClientWindow.changes.unstageFile": "Unstage {path}",
+  "gitClientWindow.changes.status.added": "added",
+  "gitClientWindow.changes.status.copied": "copied",
+  "gitClientWindow.changes.status.deleted": "deleted",
+  "gitClientWindow.changes.status.modified": "modified",
+  "gitClientWindow.changes.status.renamed": "renamed",
+  "gitClientWindow.changes.status.typeChanged": "type changed",
+  "gitClientWindow.changes.status.unmerged": "unmerged",
+  "gitClientWindow.changes.status.conflicted": "conflicted",
+  "gitClientWindow.changes.status.untracked": "untracked",
+  "gitClientWindow.changes.status.changed": "changed",
+  "gitClientWindow.changes.status.other": "status {code}",
+  "gitClientWindow.changes.status.staged": "staged {staged}",
+  "gitClientWindow.changes.status.stagedAndWorktree": "staged {staged}; worktree {worktree}",
+  "gitClientWindow.sync.syncingButton": "Syncing",
   "gitClientWindow.sidebar.resizeAriaLabel": "Resize changes column",
   "gitClientWindow.toolbar.sync": "Sync",
   "gitClientWindow.sync.aheadSuffix": " (ahead {count})",
@@ -6979,6 +7369,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
   "gitClientWindow.sync.rejection.certificateNotTrusted": "the server's certificate is not trusted",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
+  "gitClientWindow.sync.rejection.noAnswer":
+    "the server's answer didn't arrive. Fetch before you push again",
   "gitClientWindow.sync.rejection.unknown": "the remote rejected the push",
   "gitClientWindow.sync.hint.retry": "Try again.",
   "gitClientWindow.sync.hint.stageChanges": "Stage the changes first.",
@@ -6993,6 +7385,11 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.panel.pullRequest": "Pull Request",
   "gitClientWindow.panel.merge": "Merge",
   "gitClientWindow.action.backToDiff": "Back to changes",
+  "governedPullRequestCard.live.busy": "Working on the pull request.",
+  "governedPullRequestCard.live.preview": "The preview is ready.",
+  "governedPullRequestCard.description.failed.title": "This step did not work",
+  "governedPullRequestCard.description.failed.body":
+    "Your entries are still here. Look at the technical details, then try again.",
   "governedPullRequestCard.description.heading": "Description",
   "governedPullRequestCard.description.regionAria": "Pull Request description",
   "governedPullRequestCard.description.state.current": "Applied and confirmed",
@@ -7053,6 +7450,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.diff": "Diff",
   "gitClientWindow.ui.loadingDiff": "Loading diff…",
   "gitClientWindow.ui.noDiff": "No diff content for this change.",
+  "gitClientWindow.ui.noConflictDiff":
+    "This file is still in conflict, but there are no lines to compare: it matches your version, one side deleted it, or it is not a text file. Keep the version you want, then stage the file.",
   "gitClientWindow.ui.selectChange": "Select a change to view its diff.",
   "gitClientWindow.ui.loadingHistory": "Loading history…",
   "gitClientWindow.ui.historyAfterSelect": "Commit history appears after selecting a repository.",
@@ -7105,7 +7504,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.divergedDesc":
     "Diverged: {ahead} ahead, {behind} behind. Fetch latest, then use Merge to reconcile.",
   "gitClientWindow.sync.behindDesc": "{behind} behind {ref}. Pull fast-forward changes.",
-  "gitClientWindow.sync.aheadDesc": "{ahead} ahead of {ref}. Push local commits.",
+  "gitClientWindow.sync.aheadDesc":
+    "Your branch is ahead of {ref}. Review the push before sending it.",
   "gitClientWindow.sync.upToDateDesc": "Up to date with {ref}. Fetch checks for remote updates.",
   "gitClientWindow.sync.mergeHint":
     "Use the Merge entry point after fetching to reconcile diverged branches.",
@@ -7121,9 +7521,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "governedDelivery.ui.strategyRebase": "Rebase and merge",
   "governedDelivery.ui.strategyMergeCommit": "Create a merge commit",
   "governedDelivery.ui.strategyProviderDefault": "Provider default",
-  "governedDelivery.ui.strategyIneligible": "The requested strategy “{strategy}” is not eligible.",
-  "governedDelivery.ui.strategyDefault": "Defaulting to “{strategy}”.",
-  "governedDelivery.ui.runPreview": "Run preview to load eligible strategies",
+  "governedDelivery.ui.strategyIneligible":
+    "You can’t use “{strategy}” for this merge. Choose one of the offered strategies and run Preview again.",
   "governedDelivery.ui.deleteBranch": "Delete head branch after merge",
   "governedDelivery.ui.highRiskAria": "High-risk merge confirmation",
   "governedDelivery.ui.highRisk": "High-risk confirmation",
@@ -7204,8 +7603,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "inspectorPanel.ui.noWindowFocused": "No window focused",
   "inspectorPanel.ui.openWindows": "Open windows",
   "searchResults.ui.workspaceSearchResults": "Workspace search results",
-  "voiceDialog.ui.stopVoiceDialogue": "Stop voice dialogue",
-  "voiceDialog.ui.leaveVoiceDialogue": "Leave voice dialogue",
   "chatWindow.ui.whenMutedKeikoCannotHear":
     "When muted, Keiko cannot hear your microphone until you unmute.",
   "workflowHandoff.ui.workflowResultActions": "Workflow result actions",
@@ -7226,16 +7623,25 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "relationshipPanel.ui.deniedAt": "Denied at",
   "relationshipPanel.ui.focusModeOn": "Focus mode: on",
   "relationshipPanel.ui.focusModeOff": "Focus mode: off",
-  "voiceDialog.ui.voiceProfile": "Voice profile: {profile}",
-  "voiceDialog.ui.voiceProfileTitle": "Voice profile",
+  "voiceDialog.status.ready": "Voice dialogue is ready.",
+  "voiceDialog.status.preparing": "Preparing the voice dialogue…",
+  "voiceDialog.status.reconnecting": "Reconnecting the voice dialogue…",
+  "voiceDialog.status.listening": "Listening to you.",
+  "voiceDialog.status.thinking": "The assistant is thinking.",
+  "voiceDialog.status.checking-sources": "Checking connected sources…",
+  "voiceDialog.status.speaking": "The assistant is speaking.",
+  "voiceDialog.status.muted": "Voice dialogue microphone is muted.",
+  "voiceDialog.status.interrupted": "Voice dialogue interrupted.",
+  "voiceDialog.status.error": "Voice dialogue could not continue. You can keep chatting in text.",
+  "voiceDialog.status.idle": "Voice dialogue is ready.",
+  "voiceDialog.status.connecting": "Connecting the voice dialogue…",
+  "voiceDialog.status.mute": "Mute voice dialogue microphone",
+  "voiceDialog.status.unmute": "Unmute voice dialogue microphone",
   "voiceDialog.ui.mode": "Voice dialogue mode",
-  "voiceDialog.ui.speak": "Speak",
-  "voiceDialog.ui.startSpeaking": "Start speaking",
-  "voiceDialog.ui.stopSpeakingAndSend": "Stop speaking and send",
   "workflowHandoff.ui.run": "Workflow run {label} - {status}",
   "governedDelivery.ui.confirmHighRisk": "I confirm this high-risk merge",
-  "governedDelivery.ui.createPr": "Create Pull Request",
-  "governedDelivery.ui.updatePr": "Update Pull Request",
+  "governedDelivery.ui.createPr": "Create pull request",
+  "governedDelivery.ui.updatePr": "Update pull request",
   "gitClientWindow.ui.tabChanges": "Changes",
   "gitClientWindow.ui.tabHistory": "History",
   "resourceLimits.ui.yes": "Yes",
@@ -7254,7 +7660,6 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "voiceDialog.ui.personaNeutral": "Neutral voice",
   "gitClientWindow.sync.run": "Run sync: {state}",
   "gitClientWindow.sync.syncing": "syncing",
-  "voiceDialog.ui.stop": "Stop",
   "workflowHandoff.ui.evidence": "Evidence",
   "relationshipDialog.ui.cancel": "Cancel",
   "relationshipDialog.ui.close": "Close",
@@ -7273,6 +7678,15 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Microsoft Foundry requires deployment names. Paste the names from the Deployments tab.",
   "gatewaySetup.ui.success.verifiedAndFigma": "{verified} and Figma access token.{skipped}",
   "gatewaySetup.ui.success.verified": "{verified}.{skipped}",
+  "gatewaySetup.roles.checking": "Checking model roles…",
+  "gatewaySetup.roles.chat": "New chats: {model}",
+  "gatewaySetup.roles.search": "Search model: {model}",
+  "gatewaySetup.roles.reranker": "Reranker: {model}",
+  "gatewaySetup.roles.noChat": "No ready model",
+  "gatewaySetup.roles.noSearch": "Needs setup",
+  "gatewaySetup.roles.off": "Off",
+  "gatewaySetup.roles.unavailable":
+    "Keiko saved the connection but could not read the model list. Check model roles in Settings.",
   "gatewaySetup.ui.verifiedModels.one": "Verified {count} workflow chat model",
   "gatewaySetup.ui.verifiedModels.other": "Verified {count} workflow chat models",
   "agentGate.ui.approve": "Approve",
@@ -7293,6 +7707,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "The commit was recorded, although Git reported a late error. Check the repository state before you commit again.",
   "gitClientWindow.ui.repositoryBusy":
     "Another Git operation has this repository locked or just changed it, for example in another Workbench. Nothing was changed. Wait until it has finished, then try again.",
+  "gitClientWindow.ui.leftoverLock":
+    "If this message stays and no Git is running any more, a crashed Git left its lock behind. Then delete its lock file and try again: usually index.lock in the repository's .git folder, for a task workspace in that repository's .git/worktrees folder.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git could not sign this commit. Check this repository's signing key (user.signingKey) and format (gpg.format). Make sure Keiko can run the signing tool (gpg for OpenPGP or ssh-keygen for SSH). Then click Commit again.",
   "figmaJson.ui.qiSource": "QI source",
@@ -7335,6 +7751,38 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "resourceLimits.ui.step": "Step",
   "relationshipPanel.ui.sourceEndpoint": "Source endpoint",
   "relationshipPanel.ui.targetEndpoint": "Target endpoint",
+  "governedDelivery.ui.readinessUnknown": "unavailable",
+  "governedDelivery.ui.policyBlocked": "blocked",
+  "governedDelivery.ui.policyAllowed": "allowed",
+  "governedDelivery.ui.blockerDetail": "Blocker: {code}",
+  "governedDelivery.ui.policyDetail": "Policy reason: {code}",
+  "governedDelivery.prRecommendation.create-as-draft": "create a draft pull request",
+  "governedDelivery.prRecommendation.create-as-ready": "create a pull request ready for review",
+  "governedDelivery.prRecommendation.update-to-ready": "mark the pull request ready for review",
+  "governedDelivery.prRecommendation.keep-as-draft": "keep the pull request as a draft",
+  "governedDelivery.prRecommendation.keep-as-is": "keep the pull request as it is",
+  "governedDelivery.prRecommendation.blocked": "resolve the issues below",
+  "governedDelivery.prBlocker.head-unpublished": "Push the source branch to the server.",
+  "governedDelivery.prBlocker.base-missing": "The target branch is unavailable.",
+  "governedDelivery.prBlocker.head-equals-base": "Choose a different target branch.",
+  "governedDelivery.prBlocker.draft-pr": "The pull request is a draft.",
+  "governedDelivery.prBlocker.required-checks-failing": "A required check failed.",
+  "governedDelivery.prBlocker.checks-pending": "Checks are still running.",
+  "governedDelivery.prBlocker.approval-insufficient": "More reviews are required.",
+  "governedDelivery.prBlocker.merge-conflict": "Resolve the merge conflicts.",
+  "governedDelivery.prBlocker.provider-error": "Keiko could not read the pull request status.",
+  "governedDelivery.prBlocker.unknown":
+    "Keiko could not establish whether the pull request is ready.",
+  "governedDelivery.ui.mergeServer": "GitHub server: {server}",
+  "governedDelivery.ui.mergeRunning": "Merge request is running.",
+  "governedDelivery.ui.mergeError": "The merge request could not be processed.",
+  "governedDelivery.ui.mergePreviewReady": "Merge preview is ready.",
+  "governedDelivery.mergeOutcome.succeeded": "Merge succeeded.",
+  "governedDelivery.mergeOutcome.blocked": "Merge is blocked.",
+  "governedDelivery.mergeOutcome.approval-required": "Merge needs approval.",
+  "governedDelivery.mergeOutcome.failed": "Merge failed.",
+  "governedDelivery.mergeOutcome.recovery-required":
+    "Check the pull request on the server before trying again.",
   "governedDelivery.ui.yes": "yes",
   "governedDelivery.ui.no": "no",
   "governedDelivery.ui.mergeable": "Mergeable: {value}",
@@ -7376,6 +7824,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Reloading from disk replaces this buffer with the saved file and discards your unsaved editor changes{location}.",
   "editor.ui.inFile": "in {file}",
   "editor.ui.unsavedTitle": "Unsaved editor changes",
+  "editor.ui.closeSaveFailed": "The file could not be saved, so it stays open.",
   "editor.ui.unsavedHint": "Choose how to handle these files before continuing.",
   "editor.ui.saving": "Saving...",
   "editor.ui.save": "Save",
@@ -7446,22 +7895,27 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.level.fast": "Fast",
   "modelSpeed.level.moderate": "Moderate",
   "modelSpeed.level.slow": "Slow",
-  "modelSpeed.details": "Model speed: {level}, about {rate} tokens per second.",
+  "modelSpeed.details": "Model speed: {level}, about {rate}.",
   "modelSpeed.detailsWithFirst":
-    "Model speed: {level}, about {rate} tokens per second. First output after {firstToken}.",
+    "Model speed: {level}, about {rate}. First output of the measured step after {firstToken}.",
   "modelSpeed.gauge.title": "Model speed",
-  "modelSpeed.gauge.rate": "{rate} tokens/s",
-  "modelSpeed.gauge.firstText": "First output after {time}",
+  "modelSpeed.gauge.rate": "{rate} {unit}",
+  "modelSpeed.gauge.unit": "tokens/s",
+  "modelSpeed.gauge.spokenUnit": "tokens per second",
+  "modelSpeed.gauge.firstText": "First output of the measured step after {time}",
   "modelSpeed.gauge.bounds":
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
-  "modelSpeed.gauge.last": "Last measured speed: {rate} tokens/s",
+  "modelSpeed.gauge.last": "Last measured speed: {rate}",
+  "modelSpeed.gauge.noneShort": "No measurement yet",
+  "modelSpeed.gauge.unratedShort": "Too few samples",
   "modelSpeed.gauge.none": "No answer measured yet.",
   "modelSpeed.gauge.unrated": "Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.unratedLabel":
     "Model speed. Output received. Too few samples to estimate speed.",
   "modelSpeed.gauge.live": "Shown live while the model answers.",
-  "modelSpeed.gauge.restLabel": "Model speed. Last measured speed: about {rate} tokens per second.",
+  "modelSpeed.gauge.restLabel": "Model speed. Last measured speed: about {rate}.",
   "modelSpeed.gauge.noneLabel": "Model speed. No answer measured yet.",
+  "modelWait.searchingAgain": "Keiko is searching the documents again.",
   "modelWait.slow": "The model is answering slowly right now. Keiko keeps waiting.",
   "modelWait.retrying": "The model service is busy right now. Keiko keeps trying.",
   "modelWait.elapsed": "waiting {elapsed}",

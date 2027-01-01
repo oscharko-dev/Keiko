@@ -71,6 +71,8 @@ async function seedUnconnectedGit(page: Page): Promise<void> {
   await page.route(/\/api\/models(?:\?|$)/u, (route) => route.abort("connectionreset"));
   await page.addInitScript(
     ({ storageKeys }) => {
+      if (window.sessionStorage.getItem("git-retry-seeded") === "yes") return;
+      window.sessionStorage.setItem("git-retry-seeded", "yes");
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
@@ -139,8 +141,38 @@ test("Git repository list and commit preview keep Retry focused @smoke", async (
   await retryList(git.getByRole("button", { name: "Retry", exact: true }));
 
   const retryPreview = await interruptRead(page, "/api/git-delivery/commit/preview", "POST");
-  await git.getByRole("button", { name: new RegExp(REPOSITORY_NAME, "u") }).click();
+  await git.getByRole("button", { name: new RegExp(`^${REPOSITORY_NAME}`, "u") }).click();
   await retryPreview(git.getByRole("button", { name: "Retry preview", exact: true }));
+});
+
+test("closing Git keeps the registration until removal is confirmed", async ({ page, request }) => {
+  const root = stagedRepository();
+  await registerRepository(request, root, REPOSITORY_NAME);
+  await seedUnconnectedGit(page);
+  await page.goto("/");
+  const git = page.getByRole("region", { name: /^Git\b/u });
+  await git.getByRole("button", { name: new RegExp(`^${REPOSITORY_NAME}`, "u") }).click();
+  await git.getByRole("button", { name: "Close repository" }).click();
+  const remove = git.getByRole("button", { name: `Remove ${REPOSITORY_NAME} from Keiko` });
+  await expect(remove).toBeVisible();
+  await expect(git.getByRole("combobox", { name: "Repository" })).toHaveCount(0);
+  const { storageKeys } = await workspaceStorageArgs(page, undefined);
+  await expect
+    .poll(() => page.evaluate((key) => localStorage.getItem(key), storageKeys.workspace))
+    .toContain('"repositoryClosed":true');
+  await page.reload();
+  await remove.click();
+  const dialog = page.getByRole("alertdialog");
+  await expect(dialog).toContainText(root);
+  const deletion = page.waitForResponse(
+    (response) =>
+      response.request().method() === "DELETE" &&
+      new URL(response.url()).pathname === "/api/projects",
+  );
+  await dialog.getByRole("button", { name: "Remove", exact: true }).click();
+  expect((await deletion).status()).toBe(204);
+  registeredRoots.splice(registeredRoots.indexOf(root), 1);
+  await expect(remove).toHaveCount(0);
 });
 
 // The list grows with every folder a person opened. Taller than the window, it has to scroll in both
@@ -160,7 +192,7 @@ test("a long repository list keeps the actions and every repository in reach @sm
   await page.goto("/");
   const git = page.getByRole("region", { name: /^Git\b/u });
   await retryList(git.getByRole("button", { name: "Retry", exact: true }));
-  const rows = git.getByRole("list").getByRole("button");
+  const rows = git.getByRole("list").getByRole("button", { name: /^Long list/u });
   await expect(rows.filter({ hasText: "Long list" })).toHaveCount(names.length);
 
   await rows.last().scrollIntoViewIfNeeded();

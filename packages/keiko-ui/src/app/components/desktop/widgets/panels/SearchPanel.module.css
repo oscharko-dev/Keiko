@@ -88,6 +88,8 @@
 }
 
 .status {
+  flex-shrink: 0;
+  overflow-wrap: anywhere;
   border-top: 1px solid var(--border-default);
   color: var(--fg-muted);
   font-size: 12px;

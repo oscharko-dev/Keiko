@@ -1,4 +1,5 @@
 // quick-check: guard
+import { RELEASE_PR_CHECKS } from "../check-release-pr-evidence.mjs";
 import {
   existsSync,
   mkdtempSync,
@@ -116,7 +117,13 @@ describe("dev quality workflows", () => {
       { maxAliasCount: 0 },
     );
     expect(workflow.permissions).toEqual({});
-    expect(Object.keys(workflow.jobs)).toEqual(["verify"]);
+    expect(Object.keys(workflow.jobs)).toEqual(["input-plan", "verify"]);
+    expect(workflow.jobs["input-plan"].permissions).toEqual({
+      contents: "read",
+      actions: "read",
+      "pull-requests": "read",
+    });
+    expect(workflow.jobs.verify.needs).toBe("input-plan");
     const job = workflow.jobs.verify;
     expect(job).toMatchObject({
       "runs-on": "windows-2025",
@@ -449,16 +456,42 @@ describe("dev quality workflows", () => {
         expect(packageJson.scripts[script]).toContain(pin);
       }
     }
-    // The release judges the pins only because its tarball stage runs the whole prepack chain
-    // before npm publish; packing with --ignore-scripts there would leave every pin unenforced.
-    // #4931: the stable tag build stages the tarball, and its qualification gates the publish.
+    // The release PR supplies the only staged archive. Its evidence gate
+    // must judge every release-only performance pin before tag promotion.
+    const gate = ciWorkflow.jobs.ui.steps.find(
+      (step) => step.run === "node scripts/check-release-pr-evidence.mjs",
+    );
+    expect(gate.if).toBe("${{ github.event_name == 'pull_request' }}");
+    expect(gate.env.KEIKO_PR_BASE_SHA).toBe("${{ github.event.pull_request.base.sha }}");
+    const versionGate = ciWorkflow.jobs["plan-checks"].steps.find(
+      (step) => step.if === "needs.change-scope.outputs.ci-plan == 'Version cut'",
+    );
+    expect(versionGate.run.split("\n")).toContain("node scripts/check-release-pr-evidence.mjs");
+    expect(versionGate.env.KEIKO_PR_BASE_SHA).toBe(gate.env.KEIKO_PR_BASE_SHA);
+    for (const pin of RELEASE_PR_CHECKS)
+      expect(packageJson.scripts.prepack).toContain("npm run " + pin);
     const tagBuild = parse(
       readFileSync(resolve(root, ".github/workflows/portable-assets.yml"), "utf8"),
       { maxAliasCount: 0 },
     );
     const stage = tagBuild.jobs["stage-npm-root"];
-    expect(stage.steps.filter((step) => step.run === "npm run prepack")).toHaveLength(1);
-    expect(tagBuild.jobs["qualify-npm-runtime"].needs).toContain("stage-npm-root");
+    const producers = stage.steps.filter((step) => step.run?.includes("--stage-release-root"));
+    expect(producers).toHaveLength(1);
+    expect(producers[0].if).toContain("github.event_name == 'pull_request'");
+    expect(tagBuild.jobs["release-files"].steps.at(-1).run).toContain("exit 1");
+    const native = parse(
+      readFileSync(resolve(root, ".github/workflows/npm-qualification.yml"), "utf8"),
+    );
+    expect(
+      native.jobs["stage-npm-root"].steps.find(
+        (step) =>
+          step.with?.["artifact-ids"] === "${{ needs.release-files.outputs.npm-artifact-id }}",
+      ).with["run-id"],
+    ).toBe("${{ needs.release-files.outputs.run-id }}");
+    expect(native.jobs["qualify-npm-runtime"].needs).toContain("stage-npm-root");
+    expect(native.jobs["release-files"].steps.find((step) => step.id === "verify").run).toContain(
+      " --verify-root ",
+    );
   });
 
   it("checks both committed performance documents nightly without running a hosted measurement", () => {
@@ -1062,7 +1095,7 @@ describe("dev quality workflows", () => {
     // tree, so SonarCloud's branch history keeps moving. The clause is pinned exactly together with
     // `!cancelled()` and the guard, so none of the three can be altered without failing here.
     expect(coverageJob).toContain(
-      "if: ${{ !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' }}",
+      "if: ${{ !contains(needs.verified-tree.outputs.ci-out, ',coverage-sonar,') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' && needs.verified-tree.outputs.measurements-only != 'true' }}",
     );
     expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
     expect(coverageJob).toContain("needs.coverage-packages.result");
@@ -1364,7 +1397,7 @@ describe("dev quality workflows", () => {
       expect(at(gate), gate).toBeLessThan(ordinaryAt);
     }
     for (const index of [ordinaryAt, optionalAt]) {
-      expect(job.steps[index].if).toBeUndefined();
+      expect(job.steps[index].if).toBe("needs.verified-tree.outputs.ci-plan != 'Version cut'");
       expect(job.steps[index]["continue-on-error"]).toBeUndefined();
     }
   });
@@ -1429,7 +1462,9 @@ describe("dev quality workflows", () => {
   it("omits the Windows matrix leg only for positively scoped non-Windows changes", () => {
     const osExpression = String(ciWorkflow.jobs["cross-platform-smoke"].strategy.matrix.os);
 
-    expect(osExpression).toBe("${{ fromJSON(needs.change-scope.outputs.cross-platform-os) }}");
+    expect(osExpression).toBe(
+      "${{ fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os) }}",
+    );
     expect(ciWorkflow.jobs["change-scope"].outputs["cross-platform-os"]).toBe(
       "${{ steps.select.outputs.cross-platform-os || steps.classify.outputs.cross-platform-os }}",
     );
@@ -1532,7 +1567,9 @@ describe("dev quality workflows", () => {
       / {2}cross-platform-smoke:\n[\s\S]*?(?=\n {2}firefox-smoke:\n)/u,
     )?.[0];
     expect(crossPlatform).toBeDefined();
-    expect(crossPlatform).toContain("fromJSON(needs.change-scope.outputs.cross-platform-os)");
+    expect(crossPlatform).toContain(
+      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
+    );
     expect(crossPlatform).toContain("npm run check:native:macos");
     // #3350: the command-spawn wrapper smoke needs no MSVC, so it runs before the compiler config.
     const cmdSpawnSmoke = ciWorkflow.jobs["cross-platform-smoke"].steps.find(
@@ -1660,4 +1697,26 @@ describe("every Sonar scan", () => {
       expect([undefined, step.if]).toContain(build.if);
     },
   );
+});
+
+describe("the pinned Sonar Scanner CLI", () => {
+  const pins = (workflow) => [
+    ...new Set(
+      workflow.match(
+        /sonar-scanner(?:-cli)?-\d+(?:\.\d+)+-linux-x64(?:-[0-9a-f]{64})?|[0-9a-f]{64}(?= {2}\$scanner_zip)/gu,
+      ),
+    ),
+  ];
+
+  // The dev analysis only restores the cache that CI saves, so both must name one archive.
+  it("names one archive, cache key and digest in CI and in the dev analysis", () => {
+    expect(pins(sonarDev)).toEqual(expect.arrayContaining(pins(ci)));
+    expect(pins(ci)).toEqual(expect.arrayContaining(pins(sonarDev)));
+    expect(pins(ci)).toEqual([
+      expect.stringMatching(/^sonar-scanner-cli-.*-[0-9a-f]{64}$/u),
+      expect.stringMatching(/^sonar-scanner-cli-.*-linux-x64$/u),
+      expect.stringMatching(/^[0-9a-f]{64}$/u),
+      expect.stringMatching(/^sonar-scanner-\d.*-linux-x64$/u),
+    ]);
+  });
 });

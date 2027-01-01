@@ -5,6 +5,7 @@ import { copyFileSync, mkdirSync } from "node:fs";
 import { fileURLToPath, URL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
 import { expect } from "@playwright/test";
+import { pressComposerEntry } from "../../../tests/e2e/support/chat-composer.ts";
 import { writeCorpusDocuments } from "./requirements/corpus-documents.mjs";
 import { GOLDEN_LASTENHEFT_FILES } from "./requirements/golden-jira-oracle.mjs";
 import { gradeTemplateListing, gradeTemplateValidation } from "./requirements/templates.mjs";
@@ -114,7 +115,7 @@ export async function closeSkillsIfOpen(dialog) {
 }
 
 export async function openSkills(page, region) {
-  await region.getByRole("button", { name: "Skills", exact: true }).click();
+  await pressComposerEntry(region, "skill");
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
   await dialog.waitFor();
   return dialog;
@@ -289,7 +290,7 @@ async function indexedBrowserPod(page, capsuleId, expected) {
   if (jobId === undefined) {
     expected.signal?.throwIfAborted();
     const admitted = await responseAfter(page, "POST", `${path}/index`, () =>
-      page.getByRole("button", { name: "Process this Knowledge Pod now", exact: true }).click(),
+      page.getByRole("button", { name: "Process now: this Knowledge Pod", exact: true }).click(),
     );
     assert.equal(admitted.status(), 202);
     ({ jobId } = await admitted.json());
@@ -316,13 +317,13 @@ async function openedBrowserKnowledgePod(page, name, capsuleId, checkpoint) {
   }
   await page.getByRole("button", { name: "Create pod", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Documents/u }).click();
-  const dialog = page.getByRole("dialog", { name: "Create Knowledge Pod", exact: true });
+  const dialog = page.getByRole("dialog", { name: "New Knowledge Pod", exact: true });
   await expect(dialog.getByRole("textbox")).toHaveCount(1);
   for (const role of ["radio", "checkbox", "combobox"])
     await expect(dialog.getByRole(role)).toHaveCount(0);
-  await dialog.getByLabel("Knowledge Pod display name", { exact: true }).fill(name);
+  await dialog.getByLabel("Name", { exact: true }).fill(name);
   const created = await responseAfter(page, "POST", "/api/local-knowledge/capsules", () =>
-    dialog.getByRole("button", { name: "Create Knowledge Pod", exact: true }).click(),
+    dialog.getByRole("button", { name: "Create pod", exact: true }).click(),
   );
   assert.equal(created.status(), 201);
   assert.deepEqual(created.request().postDataJSON(), { displayName: name });

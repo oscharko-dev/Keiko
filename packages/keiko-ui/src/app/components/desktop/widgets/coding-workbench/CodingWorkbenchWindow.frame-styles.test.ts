@@ -4,15 +4,24 @@ import { describe, expect, it } from "vitest";
 
 const css = readFileSync(join(import.meta.dirname, "CodingWorkbenchWindow.module.css"), "utf8");
 
-function cssBlock(selector: string): string {
-  const start = css.indexOf(`${selector} {`);
+function cssBlock(selector: string, sheet = css): string {
+  const start = sheet.indexOf(`${selector} {`);
   expect(start, `missing CSS rule ${selector}`).toBeGreaterThanOrEqual(0);
-  const end = css.indexOf("}", start);
+  const end = sheet.indexOf("}", start);
   expect(end, `unterminated CSS rule ${selector}`).toBeGreaterThan(start);
-  return css.slice(start, end + 1);
+  return sheet.slice(start, end + 1);
 }
 
 describe("Coding Workbench window frame styles", () => {
+  it("wraps actions before squeezing a long task name into isolated letters", () => {
+    const history = readFileSync(join(import.meta.dirname, "CodingHistory.module.css"), "utf8");
+    expect(cssBlock(".cmpSessionBar", history)).toContain("flex-wrap: wrap;");
+    const name = cssBlock(".cmpSessionIdentity", history);
+    expect(name).toContain("min-width: min(14ch, 100%);");
+    expect(name).toContain("overflow-wrap: anywhere;");
+    expect(name).toContain("line-clamp: 2;");
+  });
+
   it("keeps the restoration alert at text height in the column layout of a history preview", () => {
     const status = readFileSync(
       join(import.meta.dirname, "CodingWorkbenchRunStatus.module.css"),
@@ -41,6 +50,13 @@ describe("Coding Workbench window frame styles", () => {
     expect(css).not.toMatch(
       /\.cmpCmdCard\[data-(?:failure-origin="command-failed"|tool-state="exited")\][^{]*\{[^}]*--feedback-danger/u,
     );
+    expect(css).not.toContain('.toolCard[data-tool-state="exited"] .toolIcon');
+    expect(css).not.toContain(".toolCard[data-failure-origin] .toolIcon");
+    for (const origin of ["invalid-arguments", "timed-out", "tool-error"]) {
+      const selector = `.toolCard[data-failure-origin="${origin}"] .toolIcon`;
+      expect(css).toContain(selector);
+      expect(css.slice(css.indexOf(selector)).split("}")[0]).toContain("--feedback-danger");
+    }
     expect(cssBlock('.cmpCmdExit[data-exit="non-zero"]')).not.toContain("--feedback-danger");
     for (const failed of [
       'data-tool-state="failed"',
@@ -51,6 +67,24 @@ describe("Coding Workbench window frame styles", () => {
         new RegExp(`\\.cmpCmdCard\\[${failed}\\][^{}]*\\{[^}]*--feedback-danger`, "u"),
       );
     }
+  });
+
+  it("reveals the full path in place of its tail when a tool summary gains keyboard focus", () => {
+    const focus = ".cmpActivitySummary:focus-visible";
+    expect(cssBlock(`.cmpFullPath,\n${focus} .cmpPathTail`)).toContain("display: none;");
+    expect(cssBlock(`${focus} .cmpFullPath`)).toContain("display: inline;");
+    expect(cssBlock(`${focus} .toolName`)).toContain("overflow-wrap: anywhere;");
+  });
+
+  it("gives changed-line counts a full row only in narrow summaries", () => {
+    const narrow = css.slice(css.indexOf("@container (max-width: 520px)"));
+    expect(cssBlock(".cmpActivitySummary:has(> .cmpChangeStat)", narrow)).toContain(
+      "flex-wrap: wrap",
+    );
+    const counts = cssBlock(".cmpActivitySummary > .cmpChangeStat", narrow);
+    expect(counts).toContain("flex-basis: 100%");
+    expect(counts).toContain("order: 1");
+    expect(cssBlock(".cmpChangeStat")).toContain("flex: none");
   });
 
   it("warns on a refused step the person can free by moving a leftover file", () => {
@@ -167,14 +201,19 @@ describe("Composer model chip styles", () => {
     expect(start).toBeGreaterThanOrEqual(0);
     const block = shared.slice(start, shared.indexOf("}", start) + 1);
 
-    expect(block).toContain("flex: 0 1 auto;");
-    expect(block).toContain("min-width: min(9rem, 100%);");
+    // Its name gives way first, down to a few readable letters; then the row takes the icon alone.
+    expect(block).toContain("flex: 0 100 auto;");
+    expect(block).toContain("min-width: 110px;");
     expect(block).toMatch(/max-width: min\(\d+rem, 100%\);/u);
     // The fixed 9rem chip of #3873 must not return in either stylesheet.
     expect(shared).not.toMatch(/flex: 0 0 9rem;/u);
     expect(css).not.toMatch(/flex: 0 0 9rem;/u);
-    // Both composers wrap their controls rather than shrinking the shared chip below its floor.
-    expect(shared).toMatch(/\.cmpComposerFooter \.cmpComposerWrap \{\s*flex-wrap: wrap;/u);
+    // One row in both composers: controls give way (composerBarPlan.ts), the row never wraps.
+    const row = readFileSync(
+      join(import.meta.dirname, "../../composer/ComposerBar.module.css"),
+      "utf8",
+    );
+    expect(cssBlock(".cmpBar.cmpBar", row)).toContain("flex-wrap: nowrap;");
   });
 });
 
@@ -256,5 +295,11 @@ describe("Coding Workbench disclosure marks", () => {
     );
     expect(source).toContain("= Icons.chevron;");
     expect(source).toContain("<Chevron size={14} />");
+  });
+
+  it("shows which question is still unanswered with the warning edge of an invalid field", () => {
+    const edge = cssBlock('.questionFieldset[aria-invalid="true"]');
+    expect(edge).toContain("outline: 1px solid");
+    expect(edge).toContain("var(--feedback-warning)");
   });
 });

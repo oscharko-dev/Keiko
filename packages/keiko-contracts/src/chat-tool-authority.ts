@@ -76,7 +76,10 @@ export type ConnectedRepositoryChatToolAuthoritySubject =
   DigestBoundChatToolAuthoritySubject<"connected-repository">;
 /** A server-owned GitHub Pod generation and Chat selection bound as one digest. */
 export type GitHubChatToolAuthoritySubject = DigestBoundChatToolAuthoritySubject<"github-pod">;
+/** A turn may request information locally, without an external connector or action approval. */
+export type AskHumanChatToolAuthoritySubject = DigestBoundChatToolAuthoritySubject<"ask-human">;
 export type ChatToolAuthoritySubject =
+  | AskHumanChatToolAuthoritySubject
   | JiraChatToolAuthoritySubject
   | McpChatToolAuthoritySubject
   | KnowledgeChatToolAuthoritySubject
@@ -102,6 +105,7 @@ export interface ChatToolAuthorityEnvelope {
     | "mcp.tools"
     | "knowledge.read"
     | "folder.read"
+    | "human-information.request"
     | "source-control.read"
     | "source-control.write"
   )[];
@@ -119,6 +123,7 @@ const MCP_SUBJECT_KEYS = ["kind", "actorDigest", "chatId", "configurationDigest"
 const LOCAL_SUBJECT_SCOPES: ReadonlyMap<unknown, string> = new Map([
   ["knowledge-pods", "knowledge.read"],
   ["connected-folder", "folder.read"],
+  ["ask-human", "human-information.request"],
 ]);
 function localSubjectScope(subject: unknown): string | undefined {
   return isRecord(subject) ? LOCAL_SUBJECT_SCOPES.get(subject.kind) : undefined;

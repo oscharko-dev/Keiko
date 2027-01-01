@@ -14,6 +14,7 @@ import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type { CentralEmbeddingModel } from "../retrieval/central-embedding-model.js";
 
 interface PodHold {
+  readonly replacingModel: () => boolean;
   /** Whether the pod's stored index is complete right now, although the run is writing it. */
   readonly indexIsComplete: () => boolean;
   /** The model questions are asked with now, when the starter of the run can tell. */
@@ -34,11 +35,12 @@ export function holdPodForIndexing(
   capsuleId: KnowledgeCapsuleId,
   indexIsComplete: () => boolean = () => false,
   searchModel?: SearchModelReader,
+  replacingModel: () => boolean = () => false,
 ): () => void {
   const key = String(capsuleId);
   const holds = HOLDS.get(key) ?? new Set<PodHold>();
   HOLDS.set(key, holds);
-  const hold: PodHold = { indexIsComplete, searchModel };
+  const hold: PodHold = { indexIsComplete, searchModel, replacingModel };
   holds.add(hold);
   return (): void => {
     if (!holds.delete(hold) || holds.size > 0) return;
@@ -51,7 +53,7 @@ export function holdPodForIndexing(
 
 /**
  * Whether a run is writing the pod in this process and every one says that the index in place is
- * complete. False without a run here: nothing can vouch for the rows an interrupted run left.
+ * complete. False without a run here: what an interrupted run left is on record in the store.
  */
 export function runningIndexIsComplete(capsuleId: KnowledgeCapsuleId): boolean {
   const holds = HOLDS.get(String(capsuleId));
@@ -66,8 +68,10 @@ export function runningSearchModel(
   return holds.find((hold) => hold.searchModel !== undefined)?.searchModel?.();
 }
 
-export function isPodBeingIndexed(capsuleId: KnowledgeCapsuleId): boolean {
-  return HOLDS.has(String(capsuleId));
+export function isPodBeingIndexed(capsuleId: KnowledgeCapsuleId, phase?: "replacement"): boolean {
+  const holds = HOLDS.get(String(capsuleId));
+  if (holds === undefined) return false;
+  return phase === undefined || [...holds].some((hold) => hold.replacingModel());
 }
 
 /** Resolves once no indexing run writes the pod, or when the signal aborts. */

@@ -73,6 +73,13 @@ describe("displayLocation", () => {
 });
 
 describe("text for people", () => {
+  it("scopes Windows npm compatibility to the process running doctor", () => {
+    const report = inventory([entry({})]);
+    const note = "Doctor checks npm installs against the Node.js running doctor.";
+    expect(renderInstallInventory(report, { home: "", platform: "win32" })).toContain(note);
+    expect(renderInstallInventory(report, { home: "", platform: "linux" })).not.toContain(note);
+  });
+
   it("says what current means, also for a single old install", () => {
     const text = renderInstallInventory(
       inventory([entry({ version: "0.9.0", location: "/home/dev/keiko" })]),

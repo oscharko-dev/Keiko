@@ -289,7 +289,9 @@ function endOutcome(root: string, ends: (state: SharedRunState) => boolean): voi
   const current = entry.pendingState ?? entry.state;
   if (current.tone === undefined || !ends(current)) return;
   clearDismissTimer(entry);
-  emit(root, entry, current.over === undefined ? IDLE : { ...current.over, announced: true });
+  const restored = current.over;
+  if (restored === undefined) emit(root, entry, IDLE);
+  else emit(root, entry, restored.running ? restored : { ...restored, announced: true });
 }
 
 function subscribe(root: string, listener: () => void): () => void {
@@ -573,9 +575,9 @@ function endWaiting(): void {
   for (const [root, { previous, shown }] of waitingRoots) {
     const entry = projectStates.get(root);
     const current = entry?.pendingState ?? entry?.state;
-    if (entry !== undefined && current === shown) {
-      emit(root, entry, previous);
-    }
+    if (entry === undefined) continue;
+    if (current === shown) emit(root, entry, previous);
+    else if (current?.over === shown) emit(root, entry, { ...current, over: previous });
   }
   waitingRoots.clear();
   waitEpisodeActive = false;
@@ -711,8 +713,10 @@ function showBlockedStatus(
   unblockedBy?: SharedRunState["unblockedBy"],
 ): void {
   const entry = projectState(root);
-  const over = coveredOutcome(entry.pendingState ?? entry.state);
-  showOutcome(root, entry, { running: false, text, tone: "warn", unblockedBy, over });
+  const current = entry.pendingState ?? entry.state;
+  const running = current.running;
+  const over = running ? (current.over ?? current) : coveredOutcome(current);
+  showOutcome(root, entry, { running, text, tone: "warn", unblockedBy, over });
 }
 
 function failStart(root: string, entry: ProjectRunState, token: number): void {
@@ -807,7 +811,7 @@ function isDeleteAcknowledgement(value: unknown): value is { readonly ok: true }
 
 function acknowledgeCancel(root: string, entry: ProjectRunState, runId: string): void {
   if (entry.activeRunId !== null && entry.activeRunId !== runId) return;
-  if (entry.startToken !== null && entry.cancelInFlightRunId !== runId) return;
+  if (entry.startToken !== null) return;
   if (entry.activeRunId === runId) {
     entry.activeRunId = null;
     projectIdByRunId.delete(runId);
@@ -825,6 +829,7 @@ function acknowledgeCancel(root: string, entry: ProjectRunState, runId: string):
 async function requestCancel(root: string, runId: string): Promise<void> {
   const entry = projectStates.get(root);
   if (entry === undefined || entry.cancelInFlightRunId === runId) return;
+  const sequence = entry.startSequence;
   entry.cancelInFlightRunId = runId;
   try {
     const response = await fetch(`${RUNS_URL}/${encodeURIComponent(runId)}`, {
@@ -834,7 +839,7 @@ async function requestCancel(root: string, runId: string): Promise<void> {
     if (!response.ok) throw new Error("verification cancel rejected");
     const payload: unknown = await response.json();
     if (!isDeleteAcknowledgement(payload)) throw new Error("malformed cancel response");
-    acknowledgeCancel(root, entry, runId);
+    if (entry.startSequence === sequence) acknowledgeCancel(root, entry, runId);
   } catch {
     if (entry.activeRunId === runId) {
       const text: StatusText = (t) => t("editorVerification.cancelFailed");

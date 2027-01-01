@@ -848,6 +848,32 @@ export interface JiraMutationFieldError {
   readonly fieldName?: string;
   readonly message: string;
 }
+export const JIRA_IDENTITY_CONFLICT_KEYS_MAX = 5;
+export interface JiraMutationIdentityConflict {
+  readonly issueKeys: readonly string[];
+  readonly moreCount: number;
+}
+
+/** Keeps the complete observed keys as facts, separate from model instructions. */
+export function parseJiraMutationIdentityConflict(
+  value: unknown,
+): JiraMutationIdentityConflict | undefined {
+  if (typeof value !== "object" || value === null) return undefined;
+  const keys: unknown = Reflect.get(value, "issueKeys");
+  const moreCount: unknown = Reflect.get(value, "moreCount");
+  if (!Array.isArray(keys) || keys.length > JIRA_IDENTITY_CONFLICT_KEYS_MAX) return undefined;
+  const safe = (key: unknown): key is string =>
+    typeof key === "string" && key.length <= 128 && /^[A-Z][A-Z0-9_]*-[1-9]\d*$/u.test(key);
+  if (
+    !keys.every(safe) ||
+    typeof moreCount !== "number" ||
+    !Number.isSafeInteger(moreCount) ||
+    moreCount < 0
+  )
+    return undefined;
+  return { issueKeys: [...new Set(keys)], moreCount };
+}
+
 /**
  * What the caller needs to correct a refused write: the refused field and Keiko's closed reason, or
  * Jira's own bounded field errors and messages. Returned to the model only, never logged (#4176).
@@ -861,6 +887,12 @@ export interface JiraMutationFailureDetail {
    * Never sent to the model.
    */
   readonly fromJira?: true;
+  /**
+   * Keiko cannot settle this refusal by itself: the person decides, and the model is told to ask
+   * instead of sending the change again (#4885). A closed fact, never sent to the model.
+   */
+  readonly needsPerson?: true;
+  readonly identityConflict?: JiraMutationIdentityConflict;
   readonly fieldId?: string;
   /** The name Jira shows for `fieldId` when Keiko's own check refused it: what a person reads (#4357). */
   readonly fieldName?: string;
@@ -975,6 +1007,16 @@ function detailMessages(value: unknown): readonly string[] {
     .filter((text): text is string => text !== undefined)
     .slice(0, JIRA_MUTATION_DETAIL_LIMITS.messages);
 }
+/** The closed yes-facts a detail may carry; anything but `true` is dropped. */
+function detailFacts(
+  value: object,
+): Pick<JiraMutationFailureDetail, "unchanged" | "fromJira" | "needsPerson"> {
+  return {
+    ...(Reflect.get(value, "unchanged") === true ? { unchanged: true } : {}),
+    ...(Reflect.get(value, "fromJira") === true ? { fromJira: true } : {}),
+    ...(Reflect.get(value, "needsPerson") === true ? { needsPerson: true } : {}),
+  };
+}
 const VALIDATION_FAILURES: ReadonlySet<unknown> = new Set(JIRA_FIELD_VALIDATION_FAILURES);
 /** One bounded, control-free projection, applied wherever a detail crosses a boundary. */
 export function sanitizeJiraMutationFailureDetail(
@@ -985,9 +1027,14 @@ export function sanitizeJiraMutationFailureDetail(
   const validation: unknown = Reflect.get(value, "validation");
   const fieldErrors = detailFieldErrors(Reflect.get(value, "fieldErrors"));
   const messages = detailMessages(Reflect.get(value, "messages"));
+  const facts = detailFacts(value);
+  const identityConflict =
+    facts.needsPerson === true
+      ? parseJiraMutationIdentityConflict(Reflect.get(value, "identityConflict"))
+      : undefined;
   const detail: JiraMutationFailureDetail = {
-    ...(Reflect.get(value, "unchanged") === true ? { unchanged: true } : {}),
-    ...(Reflect.get(value, "fromJira") === true ? { fromJira: true } : {}),
+    ...facts,
+    ...(identityConflict === undefined ? {} : { identityConflict }),
     ...(detailFieldId(fieldId) ? { fieldId } : {}),
     ...detailFieldName(Reflect.get(value, "fieldName")),
     ...(VALIDATION_FAILURES.has(validation)

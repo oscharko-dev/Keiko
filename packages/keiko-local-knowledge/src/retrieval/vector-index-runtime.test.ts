@@ -333,6 +333,47 @@ describe("USearch real-binary encrypted retrieval journey", () => {
     }
   }, 60_000);
 
+  it("does not share a late ANN build after a same-stamp refresh", async () => {
+    const usearchBinaryPath = runtimePath();
+    if (usearchBinaryPath === undefined) throw new Error("USearch runtime is not provisioned.");
+    const fixture = managedStore();
+    try {
+      const { store } = fixture;
+      const corpus = await seedLargeCorpus(store);
+      const first = corpus.chunkIds[0];
+      if (first === undefined) throw new Error("Expected a seeded vector.");
+      let newer: ReturnType<typeof search> | undefined;
+      const old = await search(store, corpus.capsuleId, {
+        usearchBinaryPath,
+        logSink: {
+          write(event): void {
+            if (
+              event.op !== "search.native-runtime-resolved" ||
+              event.extra?.workerState !== "ready"
+            )
+              return;
+            if (newer !== undefined) return;
+            store._internal.db
+              .prepare("UPDATE vectors SET embedding = ? WHERE chunk_id = ?")
+              .run(float32Bytes(new Float32Array([-1, 0, 0, 0])), first);
+            newer = search(store, corpus.capsuleId, { usearchBinaryPath });
+          },
+        },
+      });
+
+      expect(old).toMatchObject({
+        ok: false,
+        diagnostics: { reason: "vector-index-changed-during-search" },
+      });
+      const current = await newer;
+      expect(current).toMatchObject({ ok: true, diagnostics: { searchMode: "ann" } });
+      expect(current?.candidates.map(({ chunkId }) => chunkId)).not.toContain(first);
+      expect(stateFor(store, corpus.capsuleId)).toMatchObject({ status: "ready" });
+    } finally {
+      fixture.cleanup();
+    }
+  }, 60_000);
+
   it("fails closed for missing or tampered runtime bytes and an exceeded memory bound", async () => {
     const fixture = managedStore();
     try {

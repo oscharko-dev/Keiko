@@ -1,5 +1,6 @@
 import { CODING_WORKBENCH_BUILT_IN_SUBAGENTS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import { spawn, spawnSync, type ChildProcessByStdio } from "node:child_process";
+import { once } from "node:events";
 import {
   existsSync,
   mkdirSync,
@@ -39,6 +40,7 @@ import {
   OPENCODE_STOP_QUIESCE_TIMEOUT_MS,
 } from "./opencodeNativeSessionTree.js";
 import { OPENCODE_PERSISTENCE_SCHEMAS } from "./opencodePersistenceContract.js";
+import { createOpenCodeNativeMessageIdMinter } from "./opencodeNativeMessageId.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { projectOpenCodeV2ProtocolSurface } from "./opencodeProtocolSurface.js";
 import { openCodeContractVersion, openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
@@ -61,12 +63,42 @@ import {
   type RetainedSessionStore,
 } from "./opencodeSessionRetention.js";
 import { createOpenCodeV2HistoryProjection } from "./opencodeV2History.js";
+import { openCodeToolContentText } from "./codingSafeActivityToolDetail.js";
+import { raceAbort } from "../abort-race.js";
+import { ASK_HUMAN_WORKBENCH_SERVER_NAME } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import {
+  openCodeNativeMcpAdmission,
+  type OpenCodeNativeMcpAdmission,
+} from "./opencodeNativeMcp.js";
+import {
+  WORKBENCH_INFORMATION_STOP,
+  workbenchAskHumanGateway,
+} from "../ask-human/workbench-gateway.js";
+import {
+  createProductAskHuman,
+  type AskHumanTurn,
+  type ProductAskHuman,
+} from "../ask-human/product.js";
+import { createUiAskHumanStore } from "../ask-human/store.js";
+import {
+  createWorkbenchAskHumanRun,
+  workbenchWakePrompt,
+  WORKBENCH_ASK_HUMAN_ACTION,
+  type WorkbenchAskHumanRun,
+} from "../ask-human/workbench-run.js";
+import { openNodeUiDatabase } from "../store/db.js";
 import {
   createOpenCodeV2HttpClient,
   parseOpenCodeV2ChildEndpoint,
   type OpenCodeV2HttpClient,
 } from "./opencodeV2HttpClient.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
+import {
+  stopChild,
+  trackPendingResponse,
+  withRuntimeCleanup,
+  type ResumeWork,
+} from "../test-support/opencode-runtime-reap.js";
 import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
@@ -84,7 +116,7 @@ import {
  * candidate supplied through test-support/opencode-real-binary-identity.ts is judged by the pin's.
  * KEIKO_OPENCODE_REAL_TOOL_PROFILE selects the governed mapped profiles on Linux; their existing
  * namespace gateway wrapper is used, while the unqualified native Linux profile stays refused.
- * On Windows it selects the mapped profile too, and the runtime starts without a wrapper.
+ * On Windows the runtime runs the native profile like macOS, started without a wrapper.
  */
 const RUNTIME_VERSION =
   process.env.KEIKO_OPENCODE_REAL_VERSION ?? realBinaryOpenCodeIdentity().version;
@@ -133,7 +165,11 @@ interface Recorded {
 }
 
 interface Stub {
+  readonly pending: ResumeWork;
   replyText?: string | undefined;
+  step?: ((recorded: Recorded, response: ServerResponse) => boolean | Promise<boolean>) | undefined;
+  askHumanRun?: WorkbenchAskHumanRun | undefined;
+  askHuman?: ((request: IncomingMessage, response: ServerResponse) => Promise<void>) | undefined;
   /** The agent a delegating turn's `subagent` call names (#4546). */
   subagent?: string | undefined;
   /** Read calls still to issue in a row before the next plain answer (#4546 AC7). */
@@ -154,11 +190,16 @@ function frame(value: unknown): string {
 }
 
 async function startStub(
-  respond: (stub: Stub, recorded: Recorded, response: ServerResponse) => void,
+  respond: (stub: Stub, recorded: Recorded, response: ServerResponse) => void | Promise<void>,
 ): Promise<Stub> {
   const requests: Recorded[] = [];
-  const stub: { server?: Server; port: number; requests: Recorded[] } = { port: 0, requests };
+  const pending: ResumeWork = { gatewayPending: 0, facadePending: 0 };
   const server = createServer((request: IncomingMessage, response: ServerResponse) => {
+    trackPendingResponse(pending, request.url, response);
+    if (request.url === "/mcp/ask-human" && stub.askHuman !== undefined) {
+      void stub.askHuman(request, response).catch(() => response.writeHead(500).end());
+      return;
+    }
     void readRequestBody(request)
       .then((bytes) => {
         let body: unknown;
@@ -170,11 +211,11 @@ async function startStub(
         }
         const recorded = { url: request.url ?? "", body };
         requests.push(recorded);
-        respond(stub as Stub, recorded, response);
+        return respond(stub, recorded, response);
       })
       .catch(() => response.writeHead(500).end());
   });
-  stub.server = server;
+  const stub: Stub = { server, port: 0, requests, pending };
   await new Promise<void>((resolve, reject) => {
     server.once("error", reject);
     server.listen(0, "127.0.0.1", resolve);
@@ -182,7 +223,7 @@ async function startStub(
   const address = server.address();
   if (address === null || typeof address === "string") throw new Error("fixture-listener-invalid");
   stub.port = address.port;
-  return stub as Stub;
+  return stub;
 }
 
 async function readRequestBody(request: IncomingMessage): Promise<Buffer> {
@@ -225,6 +266,22 @@ function streamedText(response: ServerResponse, text: string): void {
   );
 }
 
+const ZERO_USAGE = { prompt_tokens: 0, completion_tokens: 0, total_tokens: 0 };
+
+function streamedZeroUsageStop(response: ServerResponse): void {
+  response.writeHead(200, { "Content-Type": "text/event-stream" });
+  response.end(
+    frame({
+      id: "native-checkpoint",
+      object: "chat.completion.chunk",
+      choices: [
+        { index: 0, delta: { content: WORKBENCH_INFORMATION_STOP }, finish_reason: "stop" },
+      ],
+      usage: ZERO_USAGE,
+    }) + "data: [DONE]\n\n",
+  );
+}
+
 function streamedReadCall(response: ServerResponse, id: string): void {
   streamedToolCall(response, id, "read", { path: "notes.txt" });
 }
@@ -234,6 +291,7 @@ function streamedToolCall(
   id: string,
   name: string,
   args: Readonly<Record<string, unknown>>,
+  local = false,
 ): void {
   response.writeHead(200, { "Content-Type": "text/event-stream" });
   const call = {
@@ -254,7 +312,7 @@ function streamedToolCall(
       id: "native-resume",
       object: "chat.completion.chunk",
       choices: [{ index: 0, delta: {}, finish_reason: "tool_calls" }],
-      usage: { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
+      usage: local ? ZERO_USAGE : { prompt_tokens: 100, completion_tokens: 20, total_tokens: 120 },
     }) + "data: [DONE]\n\n",
   );
 }
@@ -264,22 +322,13 @@ function streamedToolCall(
  * tool chain is pending, with the next read call.
  */
 async function startGateway(): Promise<Stub> {
-  return await startStub((self, recorded, response) => {
+  return await startStub(async (self, recorded, response) => {
     if (recorded.url.startsWith("/facade/")) {
       response.writeHead(200, { "Content-Type": "application/json" }).end('{"effect":"allow"}');
       return;
     }
-    const lastUser = userTexts(recorded).at(-1);
-    if (lastUser === "FIXTURE-FAILED-TERMINAL-TURN") {
-      response.writeHead(400, { "Content-Type": "application/json" });
-      response.end('{"error":{"type":"invalid_request_error","message":"fixture-rejection"}}');
-      return;
-    }
-    if (lastUser === "FIXTURE-CANCELLED-TERMINAL-TURN") {
-      response.writeHead(200, { "Content-Type": "text/event-stream" });
-      response.flushHeaders();
-      return;
-    }
+    if ((await self.step?.(recorded, response)) === true) return;
+    if (terminalTurnProbe(recorded, response)) return;
     if (subagentTurn(self, recorded, response)) return;
     if ((self.toolChain ?? 0) > 0) {
       self.toolChain = (self.toolChain ?? 0) - 1;
@@ -288,6 +337,21 @@ async function startGateway(): Promise<Stub> {
     }
     streamedText(response, self.replyText ?? `Answer number ${String(self.requests.length)}.`);
   });
+}
+
+function terminalTurnProbe(recorded: Recorded, response: ServerResponse): boolean {
+  const lastUser = userTexts(recorded).at(-1);
+  if (lastUser === "FIXTURE-FAILED-TERMINAL-TURN") {
+    response.writeHead(400, { "Content-Type": "application/json" });
+    response.end('{"error":{"type":"invalid_request_error","message":"fixture-rejection"}}');
+    return true;
+  }
+  if (lastUser === "FIXTURE-CANCELLED-TERMINAL-TURN") {
+    response.writeHead(200, { "Content-Type": "text/event-stream" });
+    response.flushHeaders();
+    return true;
+  }
+  return false;
 }
 
 const SUBAGENT_TURN = "FIXTURE-SUBAGENT-TURN";
@@ -358,6 +422,24 @@ interface Launched {
   readonly password: string;
 }
 
+function nativeAskHumanBinding(gateway: Stub): OpenCodeNativeMcpAdmission["config"] {
+  const owner = gateway.askHumanRun?.mcp.definition;
+  if (owner === undefined) throw new Error("Missing native Ask Human run.");
+  const relay = {
+    url: `http://127.0.0.1:${String(gateway.port)}/mcp/ask-human`,
+    capability: "native-fixture",
+  };
+  return openCodeNativeMcpAdmission({
+    home: ".",
+    mode: "supervised-coding",
+    managed: true,
+    servers: [owner],
+    relays: new Map([[owner.name, relay]]),
+    grantedServers: new Set([owner.name]),
+    askHumanServer: owner,
+  }).config;
+}
+
 function launch(
   fixture: Fixture,
   stateRoot: string,
@@ -369,6 +451,7 @@ function launch(
     executable: binary,
     stateRoot,
     toolProfile: TOOL_PROFILE,
+    ...(stubs.gateway.askHuman === undefined ? {} : { mcp: nativeAskHumanBinding(stubs.gateway) }),
     contextGeometry: {
       contextWindowTokens: 32_768,
       maxInputTokens: 24_000,
@@ -465,25 +548,6 @@ async function childEndpoint(
   });
 }
 
-/** Use the production stdin lifetime; a forced or failed exit cannot prove quiescent state. */
-async function stopChild(child: ChildProcessByStdio<Writable, Readable, Readable>): Promise<void> {
-  if (child.exitCode !== null || child.signalCode !== null) return;
-  await new Promise<void>((resolve, reject) => {
-    const force = setTimeout(() => {
-      child.kill("SIGKILL");
-    }, 5_000);
-    child.once("exit", (code, signal) => {
-      clearTimeout(force);
-      if (code !== 0 || signal !== null) reject(new Error("fixture-runtime-reap-failed"));
-      else resolve();
-    });
-    child.stdin.once("error", () => {
-      child.kill("SIGKILL");
-    });
-    child.stdin.end();
-  });
-}
-
 interface Runtime {
   /** Ends the runtime the way a crash does: no shutdown of its own, whatever it was doing. */
   readonly kill: () => Promise<void>;
@@ -515,7 +579,8 @@ async function withRuntime(
   mkdirSync(join(stateRoot, "state"), { recursive: true, mode: 0o700 });
   seed?.(database);
   const launched = launch(world.fixture, stateRoot, world.binary, world.runtimeRoot, world);
-  try {
+  let crashed = false;
+  const exercise = async (): Promise<void> => {
     const endpoint = await childEndpoint(launched.child);
     const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
     if (process.env.KEIKO_OPENCODE_REAL_VERSION === undefined) {
@@ -529,9 +594,12 @@ async function withRuntime(
       stateRoot,
       database,
       kill: async (): Promise<void> => {
-        const exited = new Promise((resolve) => launched.child.once("exit", resolve));
-        launched.child.kill("SIGKILL");
-        await exited;
+        if (launched.child.exitCode !== null || launched.child.signalCode !== null)
+          throw new Error("fixture-crash-target-already-exited");
+        if (!launched.child.kill("SIGKILL")) throw new Error("fixture-crash-signal-refused");
+        await once(launched.child, "exit");
+        expect(launched.child.signalCode).toBe("SIGKILL");
+        crashed = true;
       },
       compact: async (sessionId: string): Promise<number> => {
         const response = await fetch(
@@ -550,16 +618,18 @@ async function withRuntime(
         return response.status;
       },
     });
-  } finally {
-    await stopChild(launched.child);
-  }
+  };
+  await withRuntimeCleanup(exercise, async () => {
+    if (crashed) return;
+    await stopChild(launched.child, () => ({ ...world.gateway.pending }));
+  });
 }
 
 async function withWorld(body: (world: World) => Promise<void>): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
   expect(["darwin", "linux", "win32"]).toContain(process.platform);
-  if (process.platform !== "darwin") expect(TOOL_PROFILE).not.toBe("native");
+  if (process.platform === "linux") expect(TOOL_PROFILE).not.toBe("native");
   const fixture = createFixture();
   const [gateway, facade] = [await startGateway(), await startFacade()];
   try {
@@ -759,14 +829,69 @@ function checkoutInto(
   });
 }
 
+const PARK_PROBE = "PROBE-NATIVE-TOOL-CHECKPOINT";
+const WAKE_PROBE = "PROBE-NATIVE-CHECKPOINT-WAKE";
+const PARK_PROBE_CALL = "call_native_checkpoint";
+
+function nativeCheckpointStep(
+  recorded: Recorded,
+  response: ServerResponse,
+  stopped: () => void,
+): boolean {
+  if (!requestHasUserText(recorded, PARK_PROBE) || requestHasUserText(recorded, WAKE_PROBE))
+    return false;
+  const tool = modelMessages(recorded)
+    .filter((message) => message.role === "tool")
+    .at(-1);
+  if (tool === undefined) {
+    streamedReadCall(response, PARK_PROBE_CALL);
+    return true;
+  }
+  streamedZeroUsageStop(response);
+  stopped();
+  return true;
+}
+
+async function parkAfterNativeTool(world: World): Promise<string> {
+  let sessionId = "";
+  await withRuntime(world, "checkpoint-source", undefined, async (runtime) => {
+    const { client, gateway } = runtime;
+    sessionId = String((await client.createSession(world.fixture.workspace)).id);
+    const stopped = new Promise<void>((resolve) => {
+      gateway.step = (recorded, response): boolean =>
+        nativeCheckpointStep(recorded, response, resolve);
+    });
+    const signal = AbortSignal.timeout(30_000);
+    await Promise.all([client.prompt(sessionId, PARK_PROBE, signal), raceAbort(stopped, signal)]);
+    await idle(client, sessionId);
+    expect(
+      modelMessages(gateway.requests.filter((request) => request.url.startsWith("/v1")).at(-1)),
+    ).toContainEqual(expect.objectContaining({ role: "tool", tool_call_id: PARK_PROBE_CALL }));
+    await runtime.kill();
+    expect(
+      world.store.retain({
+        binding: binding(),
+        sessionId,
+        directory: world.fixture.workspace,
+        sourceDatabase: runtime.database,
+      }),
+    ).toMatchObject({ ok: true });
+  });
+  return sessionId;
+}
+
 function modelMessages(
   request: Recorded | undefined,
-): readonly { role: unknown; content: unknown }[] {
+): readonly { role: unknown; content: unknown; tool_call_id?: unknown }[] {
   const messages = object(request?.body)?.messages;
   return Array.isArray(messages)
     ? messages.map((message) => {
         const entry = object(message);
-        return { role: entry?.role, content: entry?.content };
+        return {
+          role: entry?.role,
+          content: entry?.content,
+          ...(entry?.tool_call_id === undefined ? {} : { tool_call_id: entry.tool_call_id }),
+        };
       })
     : [];
 }
@@ -800,8 +925,387 @@ interface ProjectedRun {
   readonly captured: string;
 }
 
+const ASK_HUMAN_PROBE = "ASK-HUMAN-NATIVE-PROBE";
+const ASK_HUMAN_QUESTION = {
+  kind: "needs_source",
+  question: "What version is in the private guide?",
+  why: "The compatibility review needs it.",
+};
+const ASK_HUMAN_INFORMATION = "The version in the private guide is 8.";
+const ASK_HUMAN_MODEL_RESULT = "The person supplied version 8.";
+
+function nativeGatewayMessages(recorded: Recorded): Parameters<typeof workbenchAskHumanGateway>[2] {
+  const raw = object(recorded.body)?.messages;
+  if (!Array.isArray(raw)) return [];
+  const source: readonly unknown[] = raw;
+  return source.flatMap((value) => {
+    const message = object(value);
+    if (typeof message?.role !== "string") return [];
+    const rawCalls: readonly unknown[] = Array.isArray(message.tool_calls)
+      ? message.tool_calls
+      : [];
+    const toolCalls = rawCalls.flatMap((candidate) => {
+      const call = object(candidate);
+      const name = object(call?.function)?.name;
+      return typeof call?.id === "string" && typeof name === "string"
+        ? [{ id: call.id, name }]
+        : [];
+    });
+    return [
+      {
+        role: message.role,
+        content: typeof message.content === "string" ? message.content : "",
+        toolCallId: typeof message.tool_call_id === "string" ? message.tool_call_id : undefined,
+        toolCalls,
+      },
+    ];
+  });
+}
+
+function nativeAskHumanMcp(
+  run: WorkbenchAskHumanRun,
+  runId: string,
+): NonNullable<Stub["askHuman"]> {
+  const connections = run.mcp.wrap(undefined);
+  return async (request, response): Promise<void> => {
+    const headers = new Headers();
+    for (const [name, value] of Object.entries(request.headers)) {
+      if (typeof value === "string") headers.set(name, value);
+    }
+    const method = request.method ?? "GET";
+    const body = method === "POST" ? (await readRequestBody(request)).toString("utf8") : undefined;
+    const result = await connections.serve(
+      ASK_HUMAN_WORKBENCH_SERVER_NAME,
+      new Request("https://relay.example.test/mcp", {
+        method,
+        headers,
+        ...(body === undefined ? {} : { body }),
+      }),
+      {
+        correlationId: runId,
+        invocationId: "real-native-fixture",
+        signal: new AbortController().signal,
+        beforeEffect: () => true,
+      },
+    );
+    response.writeHead(result.status, Object.fromEntries(result.headers));
+    response.end(await result.text());
+  };
+}
+
+function sendContinuedFixtureAnswer(
+  decision: Extract<
+    Awaited<ReturnType<typeof workbenchAskHumanGateway>>,
+    { kind: "accept-receipt" }
+  >,
+  messages: Parameters<typeof workbenchAskHumanGateway>[2],
+  response: ServerResponse,
+): void {
+  if (!decision.delivery.begin()) throw new Error("The native status receipt was not admitted.");
+  decision.delivery.settle(true);
+  streamedText(
+    response,
+    messages.some(({ content, role }) => role === "tool" && content.includes(ASK_HUMAN_INFORMATION))
+      ? ASK_HUMAN_MODEL_RESULT
+      : "Information did not arrive.",
+  );
+}
+
+function offerHumanAction(
+  recorded: Recorded,
+  messages: Parameters<typeof workbenchAskHumanGateway>[2],
+  response: ServerResponse,
+  stopped: () => void,
+): void {
+  if (!advertisedHumanTools(recorded).includes(WORKBENCH_ASK_HUMAN_ACTION)) {
+    streamedText(response, "The native Ask Human action was not advertised.");
+    stopped();
+    return;
+  }
+  if (messages.some(({ toolCallId }) => toolCallId === "call_previous_read"))
+    streamedToolCall(
+      response,
+      "call_ask_human_probe",
+      WORKBENCH_ASK_HUMAN_ACTION,
+      ASK_HUMAN_QUESTION,
+    );
+  else streamedReadCall(response, "call_previous_read");
+}
+
+function scriptAskHuman(
+  product: ProductAskHuman,
+  turn: AskHumanTurn,
+  stopped: () => void,
+): NonNullable<Stub["step"]> {
+  return async (recorded, response): Promise<boolean> => {
+    if (!requestHasUserText(recorded, ASK_HUMAN_PROBE)) return false;
+    const messages = nativeGatewayMessages(recorded);
+    const decision = await workbenchAskHumanGateway(product, turn.runId, messages);
+    switch (decision.kind) {
+      case "stop-step":
+        streamedZeroUsageStop(response);
+        stopped();
+        break;
+      case "retired-step":
+        streamedZeroUsageStop(response);
+        break;
+      case "hold":
+      case "refused":
+        throw new Error("Native Ask Human reached inference without a receipt.");
+      case "status-step": {
+        const { id, name, arguments: args } = decision.call;
+        if (!advertisedHumanTools(recorded).includes(name))
+          throw new Error("OpenCode did not offer the native Ask Human status action.");
+        streamedToolCall(response, id, name, args, true);
+        break;
+      }
+      case "accept-receipt":
+        sendContinuedFixtureAnswer(decision, messages, response);
+        break;
+      case "continue":
+        offerHumanAction(recorded, messages, response, stopped);
+        break;
+    }
+    return true;
+  };
+}
+
+function advertisedHumanTools(record: Recorded | undefined): readonly string[] {
+  const raw = object(record?.body)?.tools;
+  const tools: readonly unknown[] = Array.isArray(raw) ? raw : [];
+  return tools.flatMap((tool) => {
+    const name = object(object(tool)?.function)?.name;
+    return typeof name === "string" && /ask.?human/iu.test(name) ? [name] : [];
+  });
+}
+
+function nativeAskHumanProbeFacts(gateway: Stub): readonly unknown[] {
+  return gateway.requests
+    .filter((record) => record.url.startsWith("/v1"))
+    .map((record) => {
+      const askNames = advertisedHumanTools(record);
+      const messages = nativeGatewayMessages(record);
+      return {
+        askNames,
+        roles: messages.map(({ role }) => role),
+        askCalls: messages.flatMap(({ toolCalls }) =>
+          (toolCalls ?? []).map(({ id, name }) => ({
+            id,
+            expected: name === WORKBENCH_ASK_HUMAN_ACTION,
+          })),
+        ),
+        receipts: messages
+          .filter(({ role }) => role === "tool")
+          .map(({ toolCallId, content }) => ({
+            toolCallId,
+            ...receiptFacts(content),
+            denied: content.includes("failed") || content.includes("denied"),
+          })),
+      };
+    });
+}
+
+function receiptFacts(value: unknown): Readonly<Record<string, unknown>> {
+  if (typeof value !== "string") return { type: typeof value };
+  const lines = value.trim().split("\n");
+  return {
+    bytes: Buffer.byteLength(value),
+    lines: lines.length,
+    jsonStart: value.trimStart().startsWith("{"),
+    jsonEnd: value.trimEnd().endsWith("}"),
+    pendingLines: lines.filter((line) => line.includes('"status":"pending"')).length,
+    resultLines: lines.map((line) => ({
+      bytes: Buffer.byteLength(line),
+      statusAt: line.indexOf('{"status":'),
+      resumedAt: line.indexOf('{"resumed":'),
+      endsWithObject: line.endsWith("}"),
+    })),
+  };
+}
+
+function nativeAskHumanFacts(
+  messages: readonly Readonly<Record<string, unknown>>[],
+): readonly unknown[] {
+  return messages.flatMap((message) => {
+    const parts: readonly unknown[] = Array.isArray(message.content) ? message.content : [];
+    return parts.flatMap((part) => {
+      const row = object(part);
+      const state = object(row?.state);
+      if (row?.name !== WORKBENCH_ASK_HUMAN_ACTION) return [];
+      return [
+        {
+          nativeTextParts: Array.isArray(state?.content) ? state.content.length : 0,
+          messageId: message.id,
+          callId: row.id,
+          status: state?.status,
+          fields: Object.keys(state ?? {}),
+          output: receiptFacts(openCodeToolContentText(state ?? {})),
+        },
+      ];
+    });
+  });
+}
+
+function verifyNativeAskHumanStop(
+  world: World,
+  messages: readonly Readonly<Record<string, unknown>>[],
+): void {
+  const firstOffer = world.gateway.requests.find((entry) =>
+    requestHasUserText(entry, ASK_HUMAN_PROBE),
+  );
+  expect(advertisedHumanTools(firstOffer)).toContain(WORKBENCH_ASK_HUMAN_ACTION);
+  const last = messages.at(-1);
+  expect(last?.type).toBe("idle");
+  expect(last?.outcome).toBe("succeeded");
+  const offers = world.gateway.requests.filter((entry) =>
+    requestHasUserText(entry, ASK_HUMAN_PROBE),
+  );
+  expect(offers).toHaveLength(3);
+}
+
+async function nativeAskHumanTurn(
+  world: World,
+  product: ProductAskHuman,
+  run: WorkbenchAskHumanRun,
+  turn: AskHumanTurn,
+): Promise<void> {
+  world.gateway.askHumanRun = run;
+  world.gateway.askHuman = nativeAskHumanMcp(run, turn.runId);
+  const stopped = new Promise<void>((resolve) => {
+    world.gateway.step = scriptAskHuman(product, turn, resolve);
+  });
+  await withRuntime(world, "ask-human-live", undefined, async ({ client }) => {
+    const sessionId = String((await client.createSession(world.fixture.workspace)).id);
+    let native: readonly unknown[] = [];
+    run.bind({
+      sessionId,
+      client: {
+        active: client.active.bind(client),
+        recentMessages: async (...args) => {
+          const history = await client.recentMessages(...args);
+          native = nativeAskHumanFacts(history.messages);
+          return history;
+        },
+      },
+      current: () => true,
+    });
+    const signal = AbortSignal.timeout(30_000);
+    try {
+      await Promise.all([
+        client.prompt(sessionId, ASK_HUMAN_PROBE, signal),
+        raceAbort(stopped, signal),
+      ]);
+    } catch (error: unknown) {
+      throw new Error(
+        `The native Ask Human fixture did not park: ${JSON.stringify({ gateway: nativeAskHumanProbeFacts(world.gateway), native })}`,
+        { cause: error },
+      );
+    }
+    await idle(client, sessionId);
+    verifyNativeAskHumanStop(world, await client.messages(sessionId));
+    const checkpoint = await product.store.workbenchCheckpoint(turn.runId);
+    if (checkpoint === undefined)
+      throw new Error("The real tool did not store an Ask Human checkpoint.");
+    const waiting = run.wait(signal);
+    expect(
+      await product.respond(
+        { ...turn, requestId: checkpoint.requestId },
+        { action: "answer", text: ASK_HUMAN_INFORMATION },
+        () => true,
+      ),
+    ).toEqual({ accepted: true });
+    const wake = await waiting;
+    if (wake === "authority-ended")
+      throw new Error("The real tool lost permission before admission.");
+    if (wake === undefined) throw new Error("The real tool did not park.");
+    await client.prompt(sessionId, workbenchWakePrompt(wake), signal, undefined, {
+      id: wake.wakeMessageId,
+      origin: "ask-human-continuation",
+    });
+    await idle(client, sessionId);
+    const messages = await client.messages(sessionId);
+    expect(JSON.stringify(messages)).toContain(ASK_HUMAN_MODEL_RESULT);
+    expect(product.store.unfinishedWorkbenchCheckpoints()).toEqual([]);
+  });
+}
+
 describe("native session continuity on the pinned OpenCode runtime", () => {
   const skip = BINARY === undefined || RESOURCE_ROOT === undefined;
+
+  it.skipIf(skip)(
+    "waits for and consumes the person's information through the real native Ask Human relay",
+    async () => {
+      await withWorld(async (world) => {
+        const db = openNodeUiDatabase(join(world.fixture.root, "ui.sqlite"));
+        const product = createProductAskHuman({
+          store: createUiAskHumanStore(db),
+          log: { write: () => undefined },
+          secrets: () => [],
+        });
+        const turn: AskHumanTurn = {
+          surface: "workbench",
+          runId: "run-native-ask-human",
+          scopeId: "native-history-conversation",
+          correlationId: "run-native-ask-human",
+        };
+        const run = createWorkbenchAskHumanRun(product, turn, {
+          runId: turn.runId,
+          currentScopes: () => [],
+        });
+        try {
+          await nativeAskHumanTurn(world, product, run, turn);
+        } finally {
+          try {
+            await run.close();
+          } finally {
+            db.close();
+          }
+        }
+      });
+    },
+    120_000,
+  );
+
+  it.skipIf(skip)(
+    "retains the completed native tool after a zero-usage gateway stop and wakes once",
+    async () => {
+      await withWorld(async (world) => {
+        const sessionId = await parkAfterNativeTool(world);
+        const wakeId = createOpenCodeNativeMessageIdMinter()();
+        await withRuntime(
+          world,
+          "checkpoint-wake",
+          (database) => {
+            expect(checkoutInto(world, database)).toMatchObject({ ok: true });
+          },
+          async ({ client }) => {
+            expect(
+              await bindContinuedSession(
+                client,
+                continuation(sessionId, { kind: "resume", taskId: TASK_ID }),
+                world.fixture.workspace,
+                undefined,
+              ),
+            ).toMatchObject({ ok: true, sessionId });
+            await client.prompt(sessionId, WAKE_PROBE, undefined, undefined, { id: wakeId });
+            await idle(client, sessionId);
+            await client.prompt(sessionId, WAKE_PROBE, undefined, undefined, { id: wakeId });
+            await idle(client, sessionId);
+            const messages = await client.messages(sessionId);
+            expect(messages.filter(({ id }) => id === wakeId)).toHaveLength(1);
+            const wakes = world.gateway.requests.filter((recorded) =>
+              requestHasUserText(recorded, WAKE_PROBE),
+            );
+            expect(wakes).toHaveLength(1);
+            expect(modelMessages(wakes[0])).toContainEqual(
+              expect.objectContaining({ role: "tool", tool_call_id: PARK_PROBE_CALL }),
+            );
+          },
+        );
+      });
+    },
+    120_000,
+  );
 
   it.skipIf(skip).each(["succeeded", "failed", "cancelled"] as const)(
     "resumes a native compaction checkpoint after a %s terminal turn and process restart",
@@ -1378,8 +1882,12 @@ describe("native session continuity on the pinned OpenCode runtime", () => {
             await stopRuntimeDatabase(client);
             const compact = join(world.fixture.root, "fork-compact.db");
             const source = new DatabaseSync(database, { readOnly: true });
+            const wake = source
+              .prepare("SELECT doorbell, typeof(doorbell) AS storage FROM session_v2 WHERE id = ?")
+              .get(bound.sessionId);
             source.prepare("VACUUM INTO ?").run(compact);
             source.close();
+            expect(wake).toEqual({ doorbell: 0, storage: "integer" });
             const bytes = readFileSync(compact);
             expect(bytes.includes("FORK-QUESTION")).toBe(true);
             expect(bytes.includes("SECOND-QUESTION")).toBe(false);

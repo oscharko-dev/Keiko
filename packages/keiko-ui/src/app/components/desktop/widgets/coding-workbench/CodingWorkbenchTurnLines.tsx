@@ -275,7 +275,11 @@ function sharesLine(
 ): boolean {
   if (first === undefined || shown !== cause) return false;
   if (cause === undefined)
-    return first.verifierId === check.verifierId && first.failed > 0 === check.failed > 0;
+    return (
+      first.verifierId === check.verifierId &&
+      first.failed > 0 === check.failed > 0 &&
+      first.scriptChanged === check.scriptChanged
+    );
   // A check that ran in part has a title of its own.
   return first.passed === 0 && check.passed === 0;
 }
@@ -297,10 +301,20 @@ function CheckLineRow({
   const [check] = checks;
   if (check === undefined) return null;
   const verifier = verifierName(check.verifierId, t);
+  const why =
+    check.scriptChanged === true ? t("codingWorkbench.turnSummary.checkScriptChanged") : undefined;
   return check.failed > 0 ? (
-    <TurnLine tone="failure" title={t("codingWorkbench.turnSummary.checkFailed", { verifier })} />
+    <TurnLine
+      tone="failure"
+      title={t("codingWorkbench.turnSummary.checkFailed", { verifier })}
+      why={why}
+    />
   ) : (
-    <TurnLine tone="success" title={t("codingWorkbench.turnSummary.checkPassed", { verifier })} />
+    <TurnLine
+      tone="success"
+      title={t("codingWorkbench.turnSummary.checkPassed", { verifier })}
+      why={why}
+    />
   );
 }
 

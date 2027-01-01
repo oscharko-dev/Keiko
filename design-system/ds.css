@@ -3,9 +3,20 @@
    ds.css — Keiko Design System site chrome + Foundations primitives.
    Loads on top of keiko-tokens.css (tokens are the single source).
    ============================================================ */
-/* Let the browser render native pickers, steppers and scrollbars on the dark canvas. */
+/* Keep the selected appearance on the native text-editing surface. */
 html[data-theme="dark"] {
   color-scheme: dark;
+}
+/* Keep the platform's scrolling and size preferences while drawing reference colours. */
+html:has(body.ds) {
+  scrollbar-color: var(--ed-scrollbar-thumb, var(--control-edge))
+    var(--ed-scrollbar-track, var(--surface-inset));
+}
+
+@media (forced-colors: active) {
+  html:has(body.ds) {
+    scrollbar-color: auto;
+  }
 }
 /* Paint ink, control edges and surfaces together. Keep ordinary hover and
    progress transitions available outside a user-initiated palette switch. */
@@ -540,23 +551,22 @@ a {
 
 /* ── color swatches ─────────────────────────────────────────── */
 .ramp {
-  display: flex;
-  border-radius: var(--radius);
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 7rem), 1fr));
+  border-radius: var(--radius-surface);
   overflow: hidden;
-  border: 1px solid var(--line);
+  border: var(--stroke) solid var(--border-default);
 }
 .ramp > div {
-  flex: 1;
-  height: 92px;
+  min-block-size: var(--space-12);
   display: flex;
   align-items: flex-end;
-  padding: 10px;
+  padding: var(--space-4);
 }
 .ramp .rl {
-  font-family: var(--font-mono);
-  font-size: 10.5px;
-  color: #fff;
-  mix-blend-mode: difference;
+  color: var(--text-primary);
+  font: var(--text-caption) var(--font-mono);
+  white-space: nowrap;
 }
 
 .sw-grid {
@@ -924,6 +934,27 @@ a {
   outline-offset: var(--control-offset);
   scroll-margin-block: var(--space-6);
 }
+.ds .c-search input:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.ds .c-search:has(input:focus-visible) {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+  box-shadow: none;
+}
+
+@media (forced-colors: active) {
+  /* The pinned global focus rule is important. Draw that ring on the shell. */
+  .ds .c-search input:focus-visible {
+    outline: none !important;
+  }
+
+  .ds .c-search:has(input:focus-visible) {
+    outline-color: Highlight;
+  }
+}
 .ds .nav-item {
   flex: none;
   min-block-size: var(--control-height);
@@ -1198,19 +1229,16 @@ a {
 .ds .sp-stage .c-speed-face {
   scroll-margin-block-start: 14rem;
 }
-@container (max-width: 22rem) {
-  .ds .sp-stage .c-speed {
-    display: flex;
-    inline-size: 100%;
-    pointer-events: none;
-  }
-  .ds .sp-stage .c-speed-face,
-  .ds .sp-stage .c-speed-tip {
-    pointer-events: auto;
-  }
-  .ds .sp-stage .c-speed-tip {
-    max-inline-size: 100%;
-    overflow-wrap: anywhere;
+.ds .sp-stage .c-speed-tip {
+  max-inline-size: min(260px, 100cqi, calc(100vw - 16px));
+  overflow-wrap: anywhere;
+}
+.ds .sp-stage .c-speed:not([data-open]) .c-speed-tip {
+  display: none;
+}
+@starting-style {
+  .ds .sp-stage .c-speed[data-open] .c-speed-tip {
+    opacity: 0;
   }
 }
 .ds #schedule {
@@ -1321,4 +1349,24 @@ a {
 }
 .ds-block {
   display: block;
+}
+
+/* Lift close geometry on the platform search action. Keep its browser clear
+   event, including the sidebar's existing search and keyboard handlers. */
+.ds input[type="search"]::-webkit-search-cancel-button {
+  appearance: none;
+  -webkit-appearance: none;
+  inline-size: var(--target-floor);
+  block-size: var(--target-floor);
+  background: currentColor;
+  mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='1.6' stroke-linecap='round'%3E%3Cpath d='M6.2 6.2 L11 11 M17.8 6.2 L13 11 M6.2 17.8 L11 13 M17.8 17.8 L13 13'/%3E%3C/svg%3E")
+    center / var(--icon-inline) no-repeat;
+  cursor: pointer;
+  forced-color-adjust: none;
+}
+
+/* The Controls collection already exposes a named clear button. */
+.ds #filter::-webkit-search-cancel-button,
+.ds .wr-find input::-webkit-search-cancel-button {
+  display: none;
 }

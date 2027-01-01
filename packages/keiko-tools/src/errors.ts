@@ -8,6 +8,7 @@ export {
   ToolArgumentError,
   UnknownToolError,
   CommandDeniedError,
+  ExecutableNotFoundError,
   CommandTimeoutError,
   CommandCancelledError,
   OutputLimitError,

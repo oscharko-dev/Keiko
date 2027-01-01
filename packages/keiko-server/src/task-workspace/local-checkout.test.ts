@@ -20,6 +20,7 @@ import { join, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
+import { leaveAbandonedGitLock } from "@oscharko-dev/keiko-workspace/testing";
 import { runNativeWorkspaceWrite } from "../coding-runtime/nativeWriteGate.js";
 import { createInMemoryUiStore } from "../store/index.js";
 import { readProductionWorkspaceHead } from "../coding-runtime/productionWorkspaceHeadReader.js";
@@ -147,6 +148,20 @@ afterEach(() => {
 });
 
 describe("local checkout selection", () => {
+  it("refuses a registered checkout that became a data folder before switching branches", () => {
+    const service = fixture();
+    vi.stubEnv("KEIKO_STATE_DIR", root);
+    try {
+      expect(() => service.selectLocal({ root, branch: "feature", requestedBy: "test" })).toThrow(
+        expect.objectContaining({ code: "UNSAFE_PATH" }),
+      );
+      expect(service.getActive()).toBeUndefined();
+    } finally {
+      vi.unstubAllEnvs();
+    }
+    expect(git("branch", "--show-current")).toBe("main");
+  });
+
   it("binds Git's native top-level path spelling and preserves correlated lifecycle evidence", () => {
     const gitRoot = git("rev-parse", "--show-toplevel");
     const registeredIdentity = statSync(root);
@@ -175,6 +190,12 @@ describe("local checkout selection", () => {
     });
     expectActivityLogProof("task-workspace.lifecycle.line", formatActivityLogProofLine(line ?? {}));
     expect(JSON.stringify(line)).not.toContain(root);
+  });
+
+  it("switches the branch although a crashed Keiko left its lock on the index", () => {
+    leaveAbandonedGitLock(join(root, ".git", "index.lock"));
+    fixture().selectLocal({ root, branch: "feature", requestedBy: "test" });
+    expect(git("branch", "--show-current")).toBe("feature");
   });
 
   it("still rejects a registered subdirectory rather than binding its parent repository", () => {
@@ -1095,6 +1116,29 @@ describe("a governed task branch in a local checkout (#3907)", () => {
     git("config", "filter.keiko.clean", "cat");
     expect(service.admitTaskBranch(instance.workspaceId)).toBe("executable-filters");
   });
+
+  it.each(["switched", "old branch deleted", "detached"] as const)(
+    "keeps the checkout unchanged when History opens after an external %s",
+    async (change) => {
+      const service = fixture();
+      const { instance } = service.selectLocal({ root, branch: "main", requestedBy: "test" });
+      if (change === "detached") git("switch", "--detach", "feature");
+      else git("switch", "feature");
+      if (change === "old branch deleted") git("branch", "-d", "main");
+      const expected = git("branch", "--show-current");
+      expect(service.getActive()).toBeUndefined();
+      await expect(async () =>
+        service.setActive({
+          workspaceId: instance.workspaceId,
+          requestedBy: "test",
+          acquireLock: false,
+          preserveCheckout: true,
+        }),
+      ).rejects.toMatchObject({ code: "PLACE_CHOICE_REQUIRED" });
+      expect(git("branch", "--show-current")).toBe(expected);
+      expect(service.getBoundWorkspace?.(instance.workspaceId)).toBeUndefined();
+    },
+  );
 
   it("adopts the branch Keiko created: the task branch moves, the base branch stays", () => {
     const service = fixture();

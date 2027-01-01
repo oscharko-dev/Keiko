@@ -90,8 +90,10 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       );
       const card = await screen.findByTestId("acx-connector");
       expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Ready");
-      expect(card).toHaveTextContent("Lab Jirahttps://jira.example.invalidReady");
-      expect(card).not.toHaveTextContent(/consent|Connection verified|Added|Health/u);
+      await waitFor(() => {
+        expect(card).toHaveTextContent("Lab Jirahttps://jira.example.invalidReady");
+        expect(card).not.toHaveTextContent(/consent|Connection verified|Added|Health/u);
+      });
       expect(within(card).getByTestId("acx-verify-status")).toBeEmptyDOMElement();
       expect(within(card).getByRole("button", { name: "Add to workspace" })).toHaveAttribute(
         "data-variant",
@@ -165,8 +167,11 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       />,
     );
     const notice = await screen.findByTestId("acx-compatibility-missing");
-    expect(notice).toHaveTextContent(
-      "Verify the connection again to obtain them; no permission is added.",
+    expect(notice).toHaveAttribute("data-tone", "hint");
+    await waitFor(() =>
+      expect(notice).toHaveTextContent(
+        "Verify the connection again to obtain them; no permission is added.",
+      ),
     );
     unmount();
     render(
@@ -192,8 +197,10 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     );
     const card = await screen.findByTestId("acx-connector");
     expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Renew access");
-    expect(card).toHaveTextContent(
-      "The token was rejected. It may have expired or been revoked. Create a new token in Jira, replace it here, then verify again.",
+    await waitFor(() =>
+      expect(card).toHaveTextContent(
+        "The token was rejected. It may have expired or been revoked. Create a new token in Jira, replace it here, then verify again.",
+      ),
     );
     expect(within(card).getByTestId("acx-verify-status")).toBeEmptyDOMElement();
   });
@@ -215,7 +222,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       );
       const card = await screen.findByTestId("acx-connector");
       expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent(label);
-      expect(card).not.toHaveTextContent(connector.baseUrl);
+      await waitFor(() => expect(card).not.toHaveTextContent(connector.baseUrl));
       // The repair is the row's one next step; Use in chat waits until the Pod is connected.
       expect(within(card).getByRole("button", { name: `${repair}: Lab Jira` })).toBeVisible();
       expect(within(card).queryByRole("button", { name: /Use in chat/u })).toBeNull();
@@ -266,7 +273,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await user.type(screen.getByLabelText("Name", { exact: true }), "Lab Jira");
     await user.type(screen.getByLabelText("Address"), "https://jira.example.invalid");
     await user.type(screen.getByLabelText("Access token"), "synthetic-pat");
-    await user.click(screen.getByRole("button", { name: "Create Jira Pod" }));
+    await user.click(screen.getByRole("button", { name: "Connect" }));
     expect(await screen.findByTestId("acx-connector")).toBeVisible();
     await user.click(screen.getByRole("button", { name: "More actions: Lab Jira" }));
     expect(screen.getAllByRole("menuitem", { name: "Verify connection" })).toHaveLength(1);
@@ -304,7 +311,15 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     });
     const { container } = render(<AtlassianConnectorsPanel client={api} jiraLive />);
     await podAction("Replace token");
-    await userEvent.type(screen.getByLabelText("New access token"), "synthetic-replacement-pat");
+    expect(screen.getByLabelText("New access token")).toHaveAccessibleDescription(
+      /The Pod and its Chat connections stay/u,
+    );
+    const tokenField = screen.getByLabelText("New access token");
+    fireEvent.submit(screen.getByRole("form", { name: "Replace Jira token" }));
+    expect(tokenField).toHaveAccessibleDescription("Paste the access token.");
+    await userEvent.type(tokenField, "synthetic-replacement-pat");
+    expect(tokenField).toHaveAccessibleDescription(/The Pod and its Chat connections stay/u);
+    expect(tokenField).toHaveAttribute("aria-invalid", "false");
     const form = screen.getByRole("form", { name: "Replace Jira token" });
     fireEvent.submit(form);
     fireEvent.submit(form);
@@ -314,7 +329,9 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await act(async () => {
       finish?.(rotatedWith("ok"));
     });
-    expect(await screen.findByTestId("acx-verify-status")).toHaveTextContent("Connection verified");
+    await waitFor(() =>
+      expect(screen.getByTestId("acx-verify-status")).toHaveTextContent("Connection verified"),
+    );
     expect(api.verifyConnector).not.toHaveBeenCalled();
     expect(screen.queryByLabelText("New access token")).toBeNull();
     expect(api.updateConnector).toHaveBeenCalledWith(LIVE.authRef, {
@@ -341,14 +358,18 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await submitReplacement(api);
     // One request stores and verifies: the chip and the button say the same single state, and the
     // person is never shown "Not verified yet" or a second "Saving changes…" beside it.
-    expect(await screen.findByTestId("acx-pod-state")).toHaveTextContent("Verifying…");
+    await waitFor(() =>
+      expect(screen.getByTestId("acx-pod-state")).toHaveTextContent("Verifying…"),
+    );
     expect(screen.getByRole("button", { name: "Verifying…" })).toBeDisabled();
     expect(screen.queryByText("Saving changes…")).toBeNull();
     expect(screen.queryByText("Verify the connection before using this Pod.")).toBeNull();
     await act(async () => {
       finish?.(rotatedWith("ok"));
     });
-    expect(await screen.findByTestId("acx-verify-status")).toHaveTextContent("Connection verified");
+    await waitFor(() =>
+      expect(screen.getByTestId("acx-verify-status")).toHaveTextContent("Connection verified"),
+    );
     expect(screen.queryByText("Verify the connection before using this Pod.")).toBeNull();
     // The server's answer is the state: no second call follows the replacement.
     expect(api.updateConnector).toHaveBeenCalledOnce();
@@ -359,7 +380,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await submitReplacement(api);
     const card = await screen.findByTestId("acx-connector");
     expect(await within(card).findByText("Renew access")).toBeVisible();
-    expect(card).toHaveTextContent("The token was rejected.");
+    await waitFor(() => expect(card).toHaveTextContent("The token was rejected."));
     expect(within(card).getByRole("button", { name: "Replace token: Lab Jira" })).toBeVisible();
     expect(api.verifyConnector).not.toHaveBeenCalled();
   });
@@ -376,8 +397,10 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
       render(<AtlassianConnectorsPanel client={api} jiraLive />);
       await podAction("Verify connection");
       const status = await screen.findByTestId("acx-verify-status");
-      expect(status).toHaveAttribute("data-status", "auth-unverified");
-      expect(status).not.toHaveTextContent("Connection verified");
+      await waitFor(() => {
+        expect(status).toHaveAttribute("data-status", "auth-unverified");
+        expect(status).not.toHaveTextContent("Connection verified");
+      });
     },
   );
   it("keeps a ready Pod ready when Jira was busy, and says the check did not happen", async () => {
@@ -390,7 +413,9 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await waitFor(() => expect(status).toHaveAttribute("data-status", "busy"));
     const card = screen.getByTestId("acx-connector");
     expect(within(card).getByTestId("acx-pod-state")).toHaveTextContent("Connected");
-    expect(card.querySelector(".acx-hint")).toHaveTextContent(/the connection was not checked/iu);
+    expect(card.querySelector('[data-tone="warn"][aria-hidden="true"]')).toHaveTextContent(
+      /the connection was not checked/iu,
+    );
     expect(within(card).queryByRole("button", { name: "Verify connection: Lab Jira" })).toBeNull();
   });
   it("shows what a later refresh found instead of the older busy answer", async () => {
@@ -489,7 +514,7 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
         // The entry stays, with its repair action. The remedy already says to verify again, so the
         // way out adds only what the state means and the removal; it never suggests turning
         // verification off and never repeats the instruction.
-        expect(card).toHaveTextContent(sentence);
+        await waitFor(() => expect(card).toHaveTextContent(sentence));
         expect(sentence).not.toMatch(/turn|off|disable|abschalt|deaktivier/iu);
         expect(card.textContent?.match(/verifiziere erneut|verify again/giu) ?? []).toHaveLength(1);
         expect(within(card).getByTestId("acx-pod-state")).toBeVisible();
@@ -547,7 +572,9 @@ describe("Jira Pod lifecycle in the existing Hub", () => {
     await podAction("Replace token");
     await userEvent.type(screen.getByLabelText("New access token"), "synthetic-replacement-pat");
     await userEvent.click(screen.getByRole("button", { name: "Save token" }));
-    expect(await screen.findByRole("alert")).toHaveTextContent("could not be confirmed");
+    const failureNotice = await screen.findByRole("alert");
+    expect(failureNotice).toHaveTextContent("could not be confirmed");
+    expect(failureNotice.closest("[data-tone]")).toHaveAttribute("data-tone", "danger");
     expect(diagnostic).toHaveBeenCalledWith(
       "Connector operation failed.",
       expect.objectContaining({

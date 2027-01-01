@@ -250,12 +250,11 @@ non-wideneable defaults (ADR-0128 D5):
 | Max duration    | 120 minutes | wall-clock budget for one run       |
 | Max concurrency | 4           | concurrent paginated fetch requests |
 
-Re-running a sync repeats the same bounded fetch over the same approved scope and applies changes
-incrementally. Change detection uses a per-item content fingerprint (a SHA-256 over the normalized
-item), so a re-sync re-indexes only what actually changed upstream. The full fingerprint set for a
-source is replaced **atomically** at the end of a completed run: nothing is partially applied. A
-cancelled or failed-before-commit run applies nothing and leaves the prior pod fully intact and
-queryable (ADR-0128 D5).
+Each sync reads the same approved scope within the same limits. Keiko compares a fingerprint
+(SHA-256 of the normalized item) with the previous run to decide which items need an update.
+It replaces the full fingerprint set for a source **atomically** when the run completes.
+If the run is cancelled or fails before commit, the previous pod remains intact and queryable
+(ADR-0128 D5).
 
 ### Reading change summaries
 
@@ -265,9 +264,9 @@ bodies. The counts are:
 | Count     | Meaning                                                                                     |
 | --------- | ------------------------------------------------------------------------------------------- |
 | Added     | New items indexed this run.                                                                 |
-| Changed   | Items whose content fingerprint changed and were re-indexed.                                |
+| Changed   | Items Keiko read again and added to the index because their fingerprint changed.            |
 | Removed   | Items present in the prior run but no longer found in scope, pruned from the pod.           |
-| Unchanged | Items whose fingerprint was identical; skipped (not re-indexed).                            |
+| Unchanged | Items Keiko skipped because their fingerprint stayed the same.                              |
 | Failed    | Items that could not be fetched or normalized this run.                                     |
 | Denied    | Items visible in scope that the token identity could not read (per-item permission denial). |
 

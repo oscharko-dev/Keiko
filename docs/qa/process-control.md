@@ -194,9 +194,9 @@ A control that stops working must not look like a calm process:
   defect behind its red: from 18 to 22 December 2026 `e2e-extended.yml` was never green, and a push that
   could not work stood behind outdated test steps. It never stops proof reuse and ends with the next
   green run, not while runs are missing. The full control has its own alarm, after one red run.
-- **A watched signal is red.** The nightly Sonar analysis of `dev` gates nothing and nobody waits for
-  it, so its red run raises an alarm that closes with the next green night. A re-run of an older night
-  does not close it.
+- **A watched signal is red.** A single failed nightly Mac, customer-shape, folder
+  or full-control measurement raises an alarm, as does a red scheduled Sonar analysis.
+  The next successful night closes it. A retry of an older run cannot close it.
 - **The measurement fails.** Exit 0 means no stopping alarm, exit 3 a stopping alarm, anything else not
   measured. A program that crashes ends with 1, so that is never a verdict. A separate shell step posts
   the alarm and says on the board that everything below is older, because the program itself or the
@@ -253,16 +253,18 @@ together with the pull requests, and were cancelled to free runners. The fewest 
 start between 17:00 and 22:00 UTC. With the present delay the start times below land there, half an
 hour or so apart. If the delay changes for good, move them:
 
-| Workflow                    | Planned (UTC) | Overdue after |
-| --------------------------- | ------------- | ------------- |
-| `nightly-test-control.yml`  | 13:07         | 36 h          |
-| `macos-native-boundary.yml` | 13:37         | 36 h          |
-| `e2e-extended.yml`          | 14:07         | 36 h          |
-| `test-stability.yml`        | 14:47         | 36 h          |
-| `code-task-real-binary.yml` | 15:07         | 36 h          |
-| `mutation-security.yml`     | 15:37         | 36 h          |
+| Workflow                              | Planned (UTC) | Overdue after |
+| ------------------------------------- | ------------- | ------------- |
+| `nightly-test-control.yml`            | 13:07         | 36 h          |
+| `macos-native-boundary.yml`           | 13:37         | 36 h          |
+| `coding-workbench-customer-shape.yml` | 14:17         | 36 h          |
+| `npm-folder-qualify.yml`              | 14:47         | 36 h          |
+| `e2e-extended.yml`                    | 14:07         | 36 h          |
+| `test-stability.yml`                  | 14:47         | 36 h          |
+| `code-task-real-binary.yml`           | 15:07         | 36 h          |
+| `mutation-security.yml`               | 15:37         | 36 h          |
 
-The short scheduled checks keep their times, because they do not compete for runners. The six runs
+The short scheduled checks keep their times, because they do not compete for runners. The eight runs
 above must not be cancelled to free runners: `nightly-test-control.yml` is the only complete
 measurement of `dev` that does not reuse a pull request's proof. If one was cancelled, start it by
 hand.

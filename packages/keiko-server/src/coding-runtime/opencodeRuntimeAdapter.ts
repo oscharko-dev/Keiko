@@ -1,3 +1,4 @@
+import { searchesWithKeiko, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { facadeFetchSource } from "./opencodePluginFacadeFetch.js";
 import { opencodeRegistrationSet } from "@oscharko-dev/keiko-tool-catalog";
 import type { ToolDescriptor } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
@@ -27,6 +28,7 @@ import { GOVERNED_TOOL_MODEL_CONTENT_SOURCE } from "./governedToolModelContent.j
 import {
   createGeneratedOpenCodeNativeContextPlugin,
   openCodeNativeContextFacts,
+  nativeContextProfileFor,
   type OpenCodeNativeContextProfile,
 } from "./opencodeNativeContext.js";
 import {
@@ -70,6 +72,7 @@ import type { OpenCodeLiveControl } from "./opencodeProtocol.js";
 import {
   OPENCODE_GOVERNED_ACTION_PERMISSION,
   OPENCODE_NATIVE_DELIVERY_TOOL_SOURCE_DEFINITIONS,
+  OPENCODE_NATIVE_SEARCH_TOOL_SOURCE_DEFINITIONS,
   OPENCODE_TOOL_SOURCE_DEFINITIONS,
   openCodeVisibleToolNames,
   type OpenCodeToolProfile,
@@ -439,6 +442,8 @@ export interface OpenCodeRuntimeAdapterPorts {
     readonly sessionEcho: () => Promise<string>;
     readonly takeSafeActivity?:
       ((identityKey: string) => CodingSafeActivitySignal | undefined) | undefined;
+    /** Apply only after the reconciler commits, in producer order alongside tool settlements. */
+    readonly commitShell?: ((identityKey: string) => void) | undefined;
     readonly clearSafeActivity?: (() => void) | undefined;
   };
   readonly governedSink: {
@@ -1090,7 +1095,7 @@ function recordReadinessPhase(
                     maxOutputTokens: ports.contextGeometry.maxOutputTokens,
                     compactionAuto: true,
                     compactionPrune: true,
-                    ...(ports.readiness.nativeContextProfile === "native"
+                    ...(ports.readiness.nativeContextProfile?.startsWith("native") === true
                       ? { imageInputDeclared: ports.contextGeometry.imageInput === true }
                       : {}),
                   }),
@@ -1185,7 +1190,6 @@ async function applyHistoryPlan(
   planned: NonNullable<ReturnType<typeof planHistory>>,
   prepared: Extract<OpenCodeReconciliationPreparation, { readonly ok: true }>,
 ): Promise<void> {
-  const activity = takeSafeActivity(ports, planned.events);
   for (const event of prepared.projections) {
     const identity = eventIdentity(event);
     const receipt: unknown = await ports.governedSink.execute(identity, event); // NOSONAR typescript:S9382 -- receipts settle in projection order
@@ -1202,10 +1206,7 @@ async function applyHistoryPlan(
   replaceMap(state.terminalFailureCheckpoints, planned.terminalFailureCheckpoints);
   replaceMap(state.recent, planned.recent);
   replaceMap(state.observedIds, planned.observedIds);
-  for (const signal of activity) {
-    // The sink owns rejection accounting and records the projection-specific closed reason.
-    ports.safeActivitySink?.ingest(signal);
-  }
+  ingestHistoryActivity(ports, planned.events);
 }
 
 interface ReconnectPressure {
@@ -1434,16 +1435,16 @@ function registeredCompactionFinishReason(value: string): RegisteredCompactionFi
   }
 }
 
-function takeSafeActivity(
+function ingestHistoryActivity(
   ports: OpenCodeRuntimeAdapterPorts,
   events: readonly OpenCodeReconciliationEvent[],
-): readonly CodingSafeActivitySignal[] {
-  const signals: CodingSafeActivitySignal[] = [];
+): void {
   for (const event of events) {
-    const signal = ports.readiness.takeSafeActivity?.(eventIdentity(event));
-    if (signal !== undefined) signals.push(signal);
+    const key = eventIdentity(event);
+    ports.readiness.commitShell?.(key);
+    const signal = ports.readiness.takeSafeActivity?.(key);
+    if (signal !== undefined) ports.safeActivitySink?.ingest(signal);
   }
-  return signals;
 }
 
 interface HistoryPlanDraft {
@@ -1687,10 +1688,11 @@ export function createGeneratedOpenCodeV2Plugins(
   profile: OpenCodeToolProfile = "direct",
   mappedMcp = false,
   windowsShell = false,
+  toolIsolation?: OpenCodeToolIsolation,
 ): Readonly<Record<string, string>> {
   openCodeVisibleToolNames(profile);
-  if (profile === "direct" && (mappedMcp || windowsShell))
-    return mappedV2PluginSources(mappedMcp, windowsShell);
+  const variant = variantPluginSources(profile, mappedMcp, windowsShell, toolIsolation);
+  if (variant !== undefined) return variant;
   const cached = cachedV2PluginSources.get(profile);
   if (cached !== undefined) return cached;
   const plugins: Record<string, string> =
@@ -1715,8 +1717,39 @@ export function createGeneratedOpenCodeV2Plugins(
   return sources;
 }
 
+/** The sources of a run that differs from its profile's default ones; `undefined` otherwise. */
+function variantPluginSources(
+  profile: OpenCodeToolProfile,
+  mappedMcp: boolean,
+  windowsShell: boolean,
+  toolIsolation: OpenCodeToolIsolation | undefined,
+): Readonly<Record<string, string>> | undefined {
+  if (profile === "native" && searchesWithKeiko(toolIsolation))
+    return windowsNativePluginSources(toolIsolation);
+  return profile === "direct" && (mappedMcp || windowsShell)
+    ? mappedV2PluginSources(mappedMcp, windowsShell)
+    : undefined;
+}
+
+/**
+ * The native sources of a Windows run: Keiko's search tools beside the delivery tools, and the
+ * guidance that names them and says whether there is a shell.
+ */
+function windowsNativePluginSources(
+  isolation: OpenCodeToolIsolation | undefined,
+): Readonly<Record<string, string>> {
+  return Object.freeze({
+    ...createGeneratedOpenCodeV2Plugins("native"),
+    keiko_native_context: createGeneratedOpenCodeNativeContextPlugin(
+      nativeContextProfileFor(isolation),
+    ),
+    [OPENCODE_NATIVE_DELIVERY_PLUGIN_FILE]: sharedV2ToolPluginSource("native", true),
+  });
+}
+
 const mappedPlugins = new Map<string, Readonly<Record<string, string>>>();
 
+// LEGACY-WINDOWS-TOOLS: the direct profile's extra Windows MCP and shell plugins.
 function mappedV2PluginSources(
   mappedMcp: boolean,
   windowsShell: boolean,
@@ -1744,15 +1777,22 @@ type OpenCodeToolSourceDefinition = (typeof OPENCODE_TOOL_SOURCE_DEFINITIONS)[nu
  * Keiko's Git delivery subset alone for the native one (the native agent keeps OpenCode's own
  * tools for everything else).
  */
-function v2ToolDefinitions(profile: OpenCodeToolProfile): readonly OpenCodeToolSourceDefinition[] {
-  return profile === "native"
-    ? OPENCODE_NATIVE_DELIVERY_TOOL_SOURCE_DEFINITIONS
-    : OPENCODE_TOOL_SOURCE_DEFINITIONS;
+function v2ToolDefinitions(
+  profile: OpenCodeToolProfile,
+  keikoSearch: boolean,
+): readonly OpenCodeToolSourceDefinition[] {
+  if (profile !== "native") return OPENCODE_TOOL_SOURCE_DEFINITIONS;
+  return keikoSearch
+    ? [
+        ...OPENCODE_NATIVE_DELIVERY_TOOL_SOURCE_DEFINITIONS,
+        ...OPENCODE_NATIVE_SEARCH_TOOL_SOURCE_DEFINITIONS,
+      ]
+    : OPENCODE_NATIVE_DELIVERY_TOOL_SOURCE_DEFINITIONS;
 }
 
-function sharedV2ToolPluginSource(profile: OpenCodeToolProfile): string {
+function sharedV2ToolPluginSource(profile: OpenCodeToolProfile, keikoSearch = false): string {
   const native = profile === "native";
-  const definitions = v2ToolDefinitions(profile);
+  const definitions = v2ToolDefinitions(profile, keikoSearch);
   return [
     "export default {",
     `  id: ${JSON.stringify(native ? OPENCODE_NATIVE_DELIVERY_PLUGIN_ID : "keiko.governed-tools")},`,

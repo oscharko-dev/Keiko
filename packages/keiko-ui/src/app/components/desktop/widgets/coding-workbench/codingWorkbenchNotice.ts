@@ -23,6 +23,7 @@ export const issueIntakeNoticeTones: Readonly<
   unknown: "error",
   "read-transient-failure": "error",
   "unknown-repository": "hint",
+  "repository-not-connected": "hint",
   "multiple-issues": "warning",
 };
 

@@ -4,6 +4,7 @@ import {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -14,7 +15,7 @@ import {
 } from "react";
 import type {
   WorkspaceReplaceApplyConflict,
-  WorkspaceReplaceApplyFile,
+  WorkspaceReplaceApplyRequest,
   WorkspaceReplacePreviewFileEdit,
   WorkspaceReplacePreviewResponse,
   WorkspaceSearchMode,
@@ -26,6 +27,7 @@ import {
   WORKSPACE_REPLACE_MAX_FILES,
   WORKSPACE_SEARCH_MAX_RESULTS,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-search";
+import { iterateSequentialResults } from "@oscharko-dev/keiko-contracts/runtime/bounded-concurrency";
 import type { PatchPreviewModel, PatchPreviewSource } from "@oscharko-dev/keiko-editor";
 import {
   applyWorkspaceReplace,
@@ -38,6 +40,7 @@ import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
+import { startFilesNavigationEvidence } from "@/lib/files-navigation-evidence";
 import type { OpenEditorFileRequest, OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { Icons } from "../../Icons";
 import { useWorkspaceReplaceBuffers } from "../../WorkspaceReplaceBufferContext";
@@ -52,10 +55,13 @@ import {
   type RootAwareSearchResult,
   type SearchResultGroup,
 } from "./SearchResultList";
-import { WORKSPACE_SEARCH_FOCUS_EVENT } from "./searchPanelEvents";
+import { onWorkspaceSearchFocusRequest, takeWorkspaceSearchFocus } from "./searchPanelEvents";
+import { useLocale, type Locale } from "@/lib/i18n";
+import validation from "./search-validation-i18n.messages.json";
 import styles from "./SearchPanel.module.css";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import EditorDiffSurface, { buildWorkspaceReplacePatchModel } from "../cards/EditorDiffSurface";
+import { matchesReviewedInsertions } from "../cards/workspaceReplaceReview";
 
 const SEARCH_DEBOUNCE_MS = 250;
 const SearchIcon = Icons.search;
@@ -73,6 +79,7 @@ interface RootSearchError {
   readonly id: string;
   readonly label: string;
   readonly message: string;
+  readonly sourceChanged?: true;
 }
 
 interface SearchAggregate {
@@ -84,8 +91,12 @@ interface SearchAggregate {
   readonly successfulRootCount: number;
 }
 
+type ReplaceTerms = Omit<WorkspaceReplaceApplyRequest, "files">;
+
 interface RootReplacePreview {
   readonly target: WorkspaceRootTarget;
+  /** The terms this preview was computed from; apply sends these, not the form's current ones. */
+  readonly terms: ReplaceTerms;
   readonly response: WorkspaceReplacePreviewResponse;
   readonly model: PatchPreviewModel;
 }
@@ -296,10 +307,11 @@ function searchFailureMessage(
 async function sourcesForPreview(
   root: string,
   files: readonly WorkspaceReplacePreviewFileEdit[],
-): Promise<Readonly<Record<string, PatchPreviewSource>>> {
+): Promise<Readonly<Record<string, PatchPreviewSource>> | null> {
   const entries = await Promise.all(
     files.map(async (file) => {
       const content = await fetchFilesContent(root, file.path);
+      if (!matchesReviewedInsertions(file, content.content)) return null;
       return [
         file.path,
         {
@@ -313,7 +325,8 @@ async function sourcesForPreview(
       ] as const;
     }),
   );
-  return Object.fromEntries(entries);
+  if (entries.includes(null)) return null;
+  return Object.fromEntries(entries.filter((entry) => entry !== null));
 }
 
 type TargetReplacePreviewResult =
@@ -321,62 +334,93 @@ type TargetReplacePreviewResult =
   | { readonly status: "error"; readonly error: RootSearchError }
   | { readonly status: "stale" };
 
-async function previewReplaceTarget(args: {
+function replaceTargetError(
+  target: WorkspaceRootTarget,
+  message: string,
+  sourceChanged?: true,
+): TargetReplacePreviewResult {
+  return {
+    status: "error",
+    error: {
+      id: target.id,
+      label: target.label,
+      message,
+      ...(sourceChanged === true ? { sourceChanged } : {}),
+    },
+  };
+}
+
+interface TargetReplacePreviewRequest {
   readonly target: WorkspaceRootTarget;
   readonly query: string;
   readonly mode: WorkspaceSearchMode;
   readonly caseSensitive: boolean;
+  readonly wholeWord: boolean;
   readonly includeText: string;
   readonly excludeText: string;
   readonly replacement: string;
   readonly isCurrent: () => boolean;
   readonly t: OptionalWidgetTranslate;
-}): Promise<TargetReplacePreviewResult> {
+}
+
+async function previewReplaceTarget(
+  args: TargetReplacePreviewRequest,
+): Promise<TargetReplacePreviewResult> {
+  const terms: ReplaceTerms = {
+    root: args.target.root,
+    query: args.query,
+    mode: args.mode,
+    caseSensitive: args.caseSensitive,
+    wholeWord: args.wholeWord,
+    replacement: args.replacement,
+  };
   try {
     const response = await fetchWorkspaceReplacePreview({
-      root: args.target.root,
-      query: args.query,
-      mode: args.mode,
-      caseSensitive: args.caseSensitive,
+      ...terms,
       includeGlobs: globArray(args.includeText),
       excludeGlobs: globArray(args.excludeText),
-      replacement: args.replacement,
       maxFiles: WORKSPACE_REPLACE_MAX_FILES,
     });
     if (!args.isCurrent()) return { status: "stale" };
     const sources = await sourcesForPreview(args.target.root, response.files);
     if (!args.isCurrent()) return { status: "stale" };
+    if (sources === null)
+      return replaceTargetError(
+        args.target,
+        args.t("searchPanel.error.insertionPreviewChanged"),
+        true,
+      );
     return {
       status: "preview",
       preview: {
         target: args.target,
+        terms,
         response,
         model: buildWorkspaceReplacePatchModel(response, sources),
       },
     };
   } catch (error) {
     if (!args.isCurrent()) return { status: "stale" };
-    return {
-      status: "error",
-      error: {
-        id: args.target.id,
-        label: args.target.label,
-        message: replaceErrorMessage(error, args.t("searchPanel.error.previewFailed")),
-      },
-    };
+    return replaceTargetError(
+      args.target,
+      replaceErrorMessage(error, args.t("searchPanel.error.previewFailed")),
+    );
   }
+}
+
+interface ReplacePreviewResults {
+  readonly previews: readonly RootReplacePreview[];
+  readonly errors: readonly RootSearchError[];
 }
 
 async function collectReplacePreviews(
   targets: readonly WorkspaceRootTarget[],
-  request: Omit<Parameters<typeof previewReplaceTarget>[0], "target">,
-): Promise<{
-  readonly previews: readonly RootReplacePreview[];
-  readonly errors: readonly RootSearchError[];
-} | null> {
+  request: Omit<TargetReplacePreviewRequest, "target">,
+): Promise<ReplacePreviewResults | null> {
   const previews: RootReplacePreview[] = [];
   const errors: RootSearchError[] = [];
   for (const target of targets) {
+    if (!request.isCurrent()) return null;
     const result = await previewReplaceTarget({ ...request, target });
     if (result.status === "stale") return null;
     if (result.status === "preview") previews.push(result.preview);
@@ -413,6 +457,37 @@ function replaceSummary(
   });
 }
 
+// Routes join fixed contract reasons with "; ". Preserve paths and unexpected details verbatim.
+type Reason = keyof typeof validation;
+const invalidFields = new Set(
+  [
+    "request",
+    "mode",
+    "caseSensitive",
+    "wholeWord",
+    "file",
+    "file path",
+    "file baseContentHash",
+    "files",
+    "maxFiles",
+    "maxResults",
+  ].map((field) => `${field} invalid`),
+);
+
+function isReason(part: string): part is Reason {
+  return part !== "invalid" && Object.hasOwn(validation, part);
+}
+
+function searchValidationMessage(message: string, locale: Locale): string {
+  const translated = new Set<string>();
+  for (const part of message.split("; ")) {
+    if (invalidFields.has(part)) translated.add(validation.invalid[locale]);
+    else if (isReason(part)) translated.add(validation[part][locale]);
+    else return message;
+  }
+  return [...translated].join(" ");
+}
+
 function replaceErrorMessage(error: unknown, fallback: string): string {
   return error instanceof Error ? error.message : fallback;
 }
@@ -436,34 +511,40 @@ function conflictSummary(
 }
 
 async function applyReviewedReplace(args: {
-  readonly root: string;
-  readonly files: readonly WorkspaceReplaceApplyFile[];
+  readonly terms: ReplaceTerms;
+  readonly files: readonly WorkspaceReplacePreviewFileEdit[];
   readonly openBuffers: ReturnType<typeof useWorkspaceReplaceBuffers>;
 }): Promise<{
   readonly appliedCount: number;
   readonly conflictCount: number;
   readonly conflicts: readonly WorkspaceReplaceApplyConflict[];
+  readonly openBufferChanged: boolean;
 }> {
-  const closedFiles: WorkspaceReplaceApplyFile[] = [];
+  const closedFiles: WorkspaceReplaceApplyRequest["files"][number][] = [];
   const conflicts: WorkspaceReplaceApplyConflict[] = [];
   let openAppliedCount = 0;
-  for (const file of args.files) {
-    const openResult =
+  // Finish each editor write before the next, and only send closed files after those results.
+  const bufferResults = iterateSequentialResults(args.files, async (file) => ({
+    file,
+    openResult:
       args.openBuffers === null
         ? { status: "not-open" as const }
-        : await args.openBuffers.apply(args.root, file);
+        : await args.openBuffers.apply(args.terms.root, file),
+  }));
+  for await (const { file, openResult } of bufferResults) {
     if (openResult.status === "applied") openAppliedCount += 1;
     else if (openResult.status === "conflict") conflicts.push(openResult.conflict);
-    else closedFiles.push(file);
+    else closedFiles.push({ path: file.path, baseContentHash: file.baseContentHash });
   }
   const closedResult =
     closedFiles.length === 0
       ? { appliedCount: 0, conflictCount: 0, conflicts: [] }
-      : await applyWorkspaceReplace({ root: args.root, files: closedFiles });
+      : await applyWorkspaceReplace({ ...args.terms, files: closedFiles });
   return {
     appliedCount: openAppliedCount + closedResult.appliedCount,
     conflictCount: conflicts.length + closedResult.conflictCount,
     conflicts: [...conflicts, ...closedResult.conflicts],
+    openBufferChanged: conflicts.some((conflict) => conflict.reason === "write-conflict"),
   };
 }
 
@@ -478,9 +559,10 @@ function appliedReplaceMessage(
           conflicts: conflictSummary(result.conflicts, t),
         })
       : "";
+  const recovery = result.openBufferChanged ? t("searchPanel.replace.openBufferRecovery") : "";
   return t("searchPanel.replace.appliedSummary", {
     count: result.appliedCount,
-    suffix,
+    suffix: suffix + recovery,
   });
 }
 
@@ -504,6 +586,7 @@ function RootErrors({
   readonly operation: "searched" | "previewed";
   readonly t: OptionalWidgetTranslate;
 }): ReactNode {
+  const locale = useLocale();
   if (errors.length === 0) return null;
   const operationLabel =
     operation === "searched"
@@ -519,11 +602,46 @@ function RootErrors({
       <ul className={styles.errorList}>
         {errors.map((error) => (
           <li key={error.id}>
-            {error.label}: {error.message}
+            {error.label}: {searchValidationMessage(error.message, locale)}
           </li>
         ))}
       </ul>
     </div>
+  );
+}
+
+function ReplaceRootIssues({
+  issues,
+  t,
+}: {
+  readonly issues: readonly RootSearchError[];
+  readonly t: OptionalWidgetTranslate;
+}): ReactNode {
+  const changed = issues.filter((issue) => issue.sourceChanged === true);
+  return (
+    <>
+      <RootErrors
+        errors={issues.filter((issue) => issue.sourceChanged !== true)}
+        operation="previewed"
+        t={t}
+      />
+      {changed.length > 0 ? (
+        <div className={styles.status}>
+          <ul className={styles.errorList}>
+            {changed.map((issue) => (
+              <li key={issue.id}>
+                <output>
+                  {t("searchPanel.replace.rootPrefixedStatus", {
+                    rootLabel: issue.label,
+                    message: issue.message,
+                  })}
+                </output>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
+    </>
   );
 }
 
@@ -624,9 +742,15 @@ interface SearchResultsState {
   readonly setActiveIndex: Dispatch<SetStateAction<number>>;
 }
 
+interface ReplacePreviewBatch {
+  readonly previews: readonly RootReplacePreview[];
+  readonly form: SearchFormState;
+  readonly targetsScopeKey: string;
+}
+
 interface ReplaceResultsState {
   readonly previews: readonly RootReplacePreview[];
-  readonly setPreviews: Dispatch<SetStateAction<readonly RootReplacePreview[]>>;
+  readonly setBatch: Dispatch<SetStateAction<ReplacePreviewBatch | null>>;
   readonly status: string | null;
   readonly setStatus: Dispatch<SetStateAction<string | null>>;
   readonly errors: readonly RootSearchError[];
@@ -641,6 +765,9 @@ interface ReplaceResultsState {
 
 interface ReplaceOperationRefs {
   readonly currentTargetsScopeKey: RefObject<string>;
+  readonly currentForm: RefObject<SearchFormState>;
+  readonly previewRequest: RefObject<object | null>;
+  readonly reviewedBatch: RefObject<ReplacePreviewBatch | null>;
   readonly applyGeneration: RefObject<number>;
   readonly activeApply: RefObject<object | null>;
 }
@@ -727,9 +854,10 @@ function useSearchResultsState(targetsScopeKey: string): SearchResultsState {
 
 function useReplaceResultsState(
   targetsScopeKey: string,
+  form: SearchFormState,
   refs: ReplaceOperationRefs,
 ): ReplaceResultsState {
-  const [previews, setPreviews] = useState<readonly RootReplacePreview[]>([]);
+  const [batch, setBatch] = useState<ReplacePreviewBatch | null>(null);
   const [status, setStatus] = useState<string | null>(null);
   const [errors, setErrors] = useState<readonly RootSearchError[]>([]);
   const [applyingRootId, setApplyingRootId] = useState<string | null>(null);
@@ -738,16 +866,19 @@ function useReplaceResultsState(
   useEffect((): void => {
     refs.applyGeneration.current += 1;
     refs.activeApply.current = null;
-    setPreviews([]);
+    setApplyingRootId(null);
+  }, [refs, targetsScopeKey]);
+  useEffect((): void => {
+    setBatch(null);
     setStatus(null);
     setErrors([]);
-    setApplyingRootId(null);
     setAppliedRootIds(new Set());
     setMessages(new Map());
-  }, [refs, targetsScopeKey]);
+  }, [form, targetsScopeKey]);
   return {
-    previews,
-    setPreviews,
+    previews:
+      batch?.form === form && batch.targetsScopeKey === targetsScopeKey ? batch.previews : [],
+    setBatch,
     status,
     setStatus,
     errors,
@@ -761,23 +892,59 @@ function useReplaceResultsState(
   };
 }
 
-function useReplaceOperationRefs(targetsScopeKey: string): ReplaceOperationRefs {
+function useReplaceOperationRefs(
+  targetsScopeKey: string,
+  form: SearchFormState,
+): ReplaceOperationRefs {
   const currentTargetsScopeKey = useRef(targetsScopeKey);
+  const currentForm = useRef(form);
+  const previewRequest = useRef<object | null>(null);
+  const reviewedBatch = useRef<ReplacePreviewBatch | null>(null);
   const applyGeneration = useRef(0);
   const activeApply = useRef<object | null>(null);
-  currentTargetsScopeKey.current = targetsScopeKey;
+  useLayoutEffect(() => {
+    currentForm.current = form;
+    currentTargetsScopeKey.current = targetsScopeKey;
+    // Retire both the pending request and the reviewed batch on each committed transition.
+    // Returning to the same paths and hashes must still require a fresh review.
+    return (): void => {
+      previewRequest.current = null;
+      reviewedBatch.current = null;
+    };
+  }, [form, targetsScopeKey]);
+  useLayoutEffect(
+    () => (): void => {
+      activeApply.current = null;
+    },
+    [targetsScopeKey],
+  );
   return useMemo(
-    () => ({ currentTargetsScopeKey, applyGeneration, activeApply }),
-    [activeApply, applyGeneration, currentTargetsScopeKey],
+    () => ({
+      currentTargetsScopeKey,
+      currentForm,
+      previewRequest,
+      reviewedBatch,
+      applyGeneration,
+      activeApply,
+    }),
+    [
+      activeApply,
+      applyGeneration,
+      currentForm,
+      currentTargetsScopeKey,
+      previewRequest,
+      reviewedBatch,
+    ],
   );
 }
 
 function useSearchFocus(queryInputRef: RefObject<HTMLInputElement | null>): void {
-  useEffect(() => {
-    const focusSearch = (): void => queryInputRef.current?.focus();
-    window.addEventListener(WORKSPACE_SEARCH_FOCUS_EVENT, focusSearch);
-    return () => window.removeEventListener(WORKSPACE_SEARCH_FOCUS_EVENT, focusSearch);
-  }, [queryInputRef]);
+  useEffect(
+    () => onWorkspaceSearchFocusRequest(() => takeWorkspaceSearchFocus(queryInputRef.current)),
+    [queryInputRef],
+  );
+  // After every drawing: the field appears, or becomes usable, in one the request came before.
+  useEffect(() => takeWorkspaceSearchFocus(queryInputRef.current));
 }
 
 async function fetchSearchAggregate(
@@ -888,16 +1055,30 @@ interface ReplaceActionArgs {
   readonly openBuffers: ReturnType<typeof useWorkspaceReplaceBuffers>;
   readonly inlineError: string | null;
   readonly t: OptionalWidgetTranslate;
+  readonly locale: Locale;
+}
+
+function replaceFormIsCurrent(args: ReplaceActionArgs): boolean {
+  return (
+    args.refs.currentTargetsScopeKey.current === args.targetsScopeKey &&
+    args.refs.currentForm.current === args.form
+  );
 }
 
 async function runReplacePreview(args: ReplaceActionArgs): Promise<void> {
+  const query = args.form.query.trim();
   if (
     args.targets.length === 0 ||
-    args.form.query.trim().length === 0 ||
-    args.inlineError !== null
+    query === "" ||
+    args.inlineError !== null ||
+    !replaceFormIsCurrent(args)
   ) {
     return;
   }
+  const request = {};
+  args.refs.previewRequest.current = request;
+  args.refs.reviewedBatch.current = null;
+  args.replace.setBatch(null);
   args.replace.setStatus(
     args.multiRoot
       ? args.t("searchPanel.replace.computingMulti")
@@ -906,18 +1087,42 @@ async function runReplacePreview(args: ReplaceActionArgs): Promise<void> {
   args.replace.setErrors([]);
   args.replace.setAppliedRootIds(new Set());
   args.replace.setMessages(new Map());
+  const isCurrent = (): boolean =>
+    args.refs.previewRequest.current === request && replaceFormIsCurrent(args);
+  const settle = startFilesNavigationEvidence("editor replace preview");
   const result = await collectReplacePreviews(args.targets, {
-    query: args.form.query.trim(),
+    query,
     mode: args.form.mode,
     caseSensitive: args.form.caseSensitive,
+    wholeWord: args.form.wholeWord,
     includeText: args.form.includeText,
     excludeText: args.form.excludeText,
     replacement: args.form.replacement,
-    isCurrent: (): boolean => args.refs.currentTargetsScopeKey.current === args.targetsScopeKey,
+    isCurrent,
     t: args.t,
   });
-  if (result === null) return;
-  args.replace.setPreviews(result.previews);
+  if (result === null || !isCurrent()) {
+    settle(undefined, "stale");
+    return;
+  }
+  const outcome = publishReplacePreview(args, result);
+  settle(
+    undefined,
+    result.errors.some((issue) => issue.sourceChanged === true) ? "stale" : outcome,
+  );
+}
+
+function publishReplacePreview(
+  args: ReplaceActionArgs,
+  result: ReplacePreviewResults,
+): "applied" | "failed" {
+  const batch = {
+    previews: result.previews,
+    form: args.form,
+    targetsScopeKey: args.targetsScopeKey,
+  };
+  args.refs.reviewedBatch.current = batch;
+  args.replace.setBatch(batch);
   args.replace.setErrors(args.multiRoot ? result.errors : []);
   if (!args.multiRoot) {
     args.replace.setStatus(
@@ -925,7 +1130,7 @@ async function runReplacePreview(args: ReplaceActionArgs): Promise<void> {
         ? (result.errors[0]?.message ?? args.t("searchPanel.error.previewFailed"))
         : replaceSummary(result.previews[0].response, args.t),
     );
-    return;
+    return result.previews[0] === undefined ? "failed" : "applied";
   }
   const errorSuffix =
     result.errors.length === 0
@@ -937,6 +1142,7 @@ async function runReplacePreview(args: ReplaceActionArgs): Promise<void> {
       errors: errorSuffix,
     }),
   );
+  return result.previews.length === 0 && result.errors.length > 0 ? "failed" : "applied";
 }
 
 function replaceCompletion(
@@ -950,22 +1156,37 @@ function replaceCompletion(
   );
 }
 
+function currentReplaceReview(
+  args: ReplaceActionArgs,
+  preview: RootReplacePreview,
+): ReplacePreviewBatch | null {
+  const batch = args.refs.reviewedBatch.current;
+  if (!replaceFormIsCurrent(args)) return null;
+  return batch?.form === args.form &&
+    batch.targetsScopeKey === args.targetsScopeKey &&
+    batch.previews.includes(preview)
+    ? batch
+    : null;
+}
+
 async function runApplyReplacePreview(
   args: ReplaceActionArgs,
   preview: RootReplacePreview,
 ): Promise<void> {
-  if (args.refs.activeApply.current !== null) return;
+  const review = currentReplaceReview(args, preview);
+  if (review === null || args.refs.activeApply.current !== null) return;
   const requestedGeneration = args.refs.applyGeneration.current;
   const operation = {};
   args.refs.activeApply.current = operation;
   const operationIsCurrent = (): boolean =>
     args.refs.activeApply.current === operation &&
     args.refs.applyGeneration.current === requestedGeneration &&
-    args.refs.currentTargetsScopeKey.current === args.targetsScopeKey;
+    args.refs.reviewedBatch.current === review &&
+    replaceFormIsCurrent(args);
   args.replace.setApplyingRootId(preview.target.id);
   try {
     const result = await applyReviewedReplace({
-      root: preview.target.root,
+      terms: preview.terms,
       openBuffers: args.openBuffers,
       files: preview.response.files,
     });
@@ -977,10 +1198,13 @@ async function runApplyReplacePreview(
     replaceCompletion(
       args,
       preview,
-      replaceErrorMessage(error, args.t("searchPanel.error.applyFailed")),
+      searchValidationMessage(
+        replaceErrorMessage(error, args.t("searchPanel.error.applyFailed")),
+        args.locale,
+      ),
     );
   } finally {
-    if (operationIsCurrent()) {
+    if (args.refs.activeApply.current === operation) {
       args.refs.activeApply.current = null;
       args.replace.setApplyingRootId(null);
     }
@@ -1075,7 +1299,9 @@ function useSearchPanelActions(
     runSearch,
     search,
   });
+  const locale = useLocale();
   const replaceActions = createReplaceActions({
+    locale,
     targets: scope.targets,
     targetsScopeKey: scope.targetsScopeKey,
     multiRoot: scope.multiRoot,
@@ -1105,10 +1331,10 @@ function useSearchPanelController({
   const t = useOptionalWidgetTranslate();
   const openBuffers = useWorkspaceReplaceBuffers();
   const scope = useSearchPanelScope(root, roots, t);
-  const refs = useReplaceOperationRefs(scope.targetsScopeKey);
   const form = useSearchFormState();
+  const refs = useReplaceOperationRefs(scope.targetsScopeKey, form);
   const search = useSearchResultsState(scope.targetsScopeKey);
-  const replace = useReplaceResultsState(scope.targetsScopeKey, refs);
+  const replace = useReplaceResultsState(scope.targetsScopeKey, form, refs);
   const queryInputRef = useRef<HTMLInputElement | null>(null);
   const controlsId = useId();
   const presentation = useSearchPanelPresentation(scope, form, search, t);
@@ -1315,6 +1541,7 @@ function SearchPanelOutput({
 }: {
   readonly controller: SearchPanelController;
 }): ReactNode {
+  const locale = useLocale();
   const { controlsId, inlineError, search, replace, t } = controller;
   return (
     <>
@@ -1325,15 +1552,15 @@ function SearchPanelOutput({
         className={`${styles.status} ${(inlineError ?? search.routeError) ? styles.error : ""}`}
         style={NATIVE_BLOCK_STYLE}
       >
-        {controller.message}
+        {searchValidationMessage(controller.message, locale)}
       </output>
       <RootErrors errors={search.rootErrors} operation="searched" t={t} />
       {replace.status !== null ? (
         <output className={styles.status} style={NATIVE_BLOCK_STYLE}>
-          {replace.status}
+          {searchValidationMessage(replace.status, locale)}
         </output>
       ) : null}
-      <RootErrors errors={replace.errors} operation="previewed" t={t} />
+      <ReplaceRootIssues issues={replace.errors} t={t} />
     </>
   );
 }

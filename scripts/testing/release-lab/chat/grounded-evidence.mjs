@@ -957,6 +957,13 @@ async function openVoiceReadinessSettings(session, page) {
   return settings;
 }
 
+export function assertVoiceDeactivation(status, body, modelId) {
+  check(
+    status === 200 && body.modelId === modelId && body.outcome === "deactivated",
+    "voice-readiness-deactivation",
+  );
+}
+
 async function deactivateVoiceModel({ settings, session }) {
   const page = settings.page();
   const { modelId } = session;
@@ -967,11 +974,7 @@ async function deactivateVoiceModel({ settings, session }) {
     ),
     page.getByRole("menuitem", { name: /^Deactivate/u }).click(),
   ]);
-  const body = await response.json();
-  check(
-    response.status() === 200 && body.modelId === modelId && body.outcome === "deactivated",
-    "voice-readiness-deactivation",
-  );
+  assertVoiceDeactivation(response.status(), await response.json(), modelId);
   await expect(settings.getByTestId("model-status-" + modelId)).toHaveText(/^Not active/u);
 }
 

@@ -1,7 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   lineChangeBlocks,
-  lineChangeCounts,
+  countLineChanges,
   lineDiffSide,
   searchLineChanges,
   unifiedDiffHunks,
@@ -74,7 +74,7 @@ describe("lineChangeBlocks", () => {
   it("finds nothing between identical sides", () => {
     expect(lineChangeBlocks(side(numbered(5)), side(numbered(5)))).toEqual([]);
     expect(unifiedDiffHunks(side(numbered(5)), side(numbered(5)))).toEqual([]);
-    expect(lineChangeCounts(side([]), side([]))).toEqual({ added: 0, deleted: 0 });
+    expect(countLineChanges(side([]), side([]))).toEqual({ added: 0, deleted: 0 });
   });
 
   // CodeRabbit review, PR #3452: a one-line edit in unchanged context is one changed line, not the
@@ -87,7 +87,7 @@ describe("lineChangeBlocks", () => {
     expect(lineChangeBlocks(side(before), side(after))).toEqual([
       { oldStart: 20, oldEnd: 21, newStart: 20, newEnd: 21 },
     ]);
-    expect(lineChangeCounts(side(before), side(after))).toEqual({ added: 1, deleted: 1 });
+    expect(countLineChanges(side(before), side(after))).toEqual({ added: 1, deleted: 1 });
     expect(unifiedDiffHunks(side(before), side(after))).toEqual([
       "@@ -18,7 +18,7 @@",
       " line 17",
@@ -106,7 +106,7 @@ describe("lineChangeBlocks", () => {
     const after = ["C", "B", "A", "B", "A", "C"];
 
     expect(applyBlocks(before, after, lineChangeBlocks(side(before), side(after)))).toEqual(after);
-    expect(lineChangeCounts(side(before), side(after))).toEqual({ added: 2, deleted: 3 });
+    expect(countLineChanges(side(before), side(after))).toEqual({ added: 2, deleted: 3 });
   });
 
   it("is a correct and minimal edit script on generated inputs", () => {
@@ -118,7 +118,7 @@ describe("lineChangeBlocks", () => {
       expect(applyBlocks(before, after, lineChangeBlocks(side(before), side(after)))).toEqual(
         after,
       );
-      expect(lineChangeCounts(side(before), side(after))).toEqual({
+      expect(countLineChanges(side(before), side(after))).toEqual({
         added: after.length - common,
         deleted: before.length - common,
       });
@@ -133,6 +133,18 @@ describe("lineChangeBlocks", () => {
       { oldStart: 1, oldEnd: 5, newStart: 1, newEnd: 5 },
     ]);
     expect(lineChangeBlocks(side(before), side(after))).toHaveLength(3);
+  });
+
+  it("gives no count past the search bound, and never counts a line without a counterpart twice", () => {
+    const before = ["head", "a", "b", "c", "tail"];
+    expect(countLineChanges(side(before), side(["head", "c", "b", "a", "tail"]), 1)).toEqual({
+      bound: "distance",
+    });
+    // Lines found on one side only are certain edits: they cost the search nothing.
+    expect(countLineChanges(side(before), side(["head", "x", "b", "y", "tail"]), 0)).toEqual({
+      added: 2,
+      deleted: 2,
+    });
   });
 
   it("reports the region as one block once the search exhausts its work budget", () => {
@@ -204,7 +216,7 @@ describe("unifiedDiffHunks", () => {
       String.raw`\ No newline at end of file`,
       "+b",
     ]);
-    expect(lineChangeCounts(lineDiffSide("a\nb"), lineDiffSide("a\nb\n"))).toEqual({
+    expect(countLineChanges(lineDiffSide("a\nb"), lineDiffSide("a\nb\n"))).toEqual({
       added: 1,
       deleted: 1,
     });

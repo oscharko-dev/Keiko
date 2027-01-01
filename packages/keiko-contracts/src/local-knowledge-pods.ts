@@ -19,6 +19,7 @@ import type {
   CapsuleLifecycleState,
   CapsuleSetId,
   EmbeddingVectorMetric,
+  KnowledgeCapsule,
   KnowledgeCapsuleId,
   KnowledgeSourceId,
   KnowledgeSourceScopeKind,
@@ -217,12 +218,20 @@ export interface KnowledgePodSummary {
   readonly connectorSource?: AtlassianConnectorPodSource;
 }
 
-export interface LocalKnowledgeCapsuleListEntry {
-  readonly id: KnowledgeCapsuleId;
-  readonly displayName: string;
-  readonly lifecycleState: CapsuleLifecycleState;
+export interface LocalKnowledgeCapsuleListEntry extends Pick<
+  KnowledgeCapsule,
+  "id" | "displayName" | "lifecycleState" | "updatedAt"
+> {
   readonly sourceCount: number;
-  readonly updatedAt: number;
+  /**
+   * The opaque connection handle of a pod that only a sync from Jira or Confluence fills. Such a pod
+   * has no folder a processing run could read; its next step is the sync over this connection.
+   */
+  readonly connectorAuthRef?: string;
+  /** Opaque pending or running Sync job of this Pod's current connection. */
+  readonly activeSyncJobId?: string;
+  /** Documents currently marked failed in the pod. */
+  readonly failedDocuments?: number;
   /** Absent for a pod that was never processed. */
   readonly latestRun?: LocalKnowledgeCapsuleRunSummary;
 }
@@ -238,9 +247,9 @@ export interface LocalKnowledgeCapsulesResponse {
 // `confirmBroadFolder: true` adds it. Body-free: a closed reason and a count, never a path.
 export interface LocalKnowledgeSourceConfirmation {
   readonly reason: "location" | "file-count";
-  /** Files the folder holds, counted up to the bound. */
+  /** Observed lower bound. Zero with capped means no count is available. */
   readonly fileCount: number;
-  /** True when it holds more files than `fileCount`. */
+  /** True when the count is partial or the location made a count unnecessary. */
   readonly capped: boolean;
 }
 
@@ -781,6 +790,18 @@ function isSafePodText(value: unknown, allowEmpty: boolean): value is string {
  */
 export const DERIVED_SOURCE_DISPLAY_NAME_FALLBACK = "Knowledge Source";
 
+const DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS = 100;
+
+/**
+ * The shape the server stores a source name derived from a path in: NFKC, dots as spaces, single
+ * spaces, at most 100 code points. A reader compares two names on this shape to tell a derived name
+ * from one the person typed.
+ */
+export function derivedSourceNameShape(value: string): string {
+  const spaced = value.normalize("NFKC").replaceAll(".", " ").replace(/\s+/gu, " ").trim();
+  return Array.from(spaced).slice(0, DERIVED_SOURCE_DISPLAY_NAME_MAX_CHARS).join("").trim();
+}
+
 export function isKnowledgePodEvidenceSafeText(value: unknown): value is string {
   return isSafePodText(value, false);
 }
@@ -1243,6 +1264,8 @@ export interface LocalKnowledgeCapsuleRunSummary {
    * say about how long is left. Absent while no large document is under way.
    */
   readonly largeDocument?: LocalKnowledgeRunLargeDocument;
+  /** Elapsed time of the oldest pending embedding request once it has waited ten seconds. */
+  readonly searchModelWaitMs?: number;
 }
 
 export type LocalKnowledgeRunLargeDocument = Pick<

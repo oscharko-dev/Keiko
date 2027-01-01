@@ -10,10 +10,8 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
-        // localStorage can throw when storage is disabled or restricted (private browsing,
-        // blocked cookies); the hardcoded fallback below is the complete, correct handling —
-        // there is no logging sink on a static doc page to report to.
+      } catch {
+        // Restricted storage leaves the static reference usable in its default dark theme.
         document.documentElement.dataset.theme = "dark";
       }
     </script>
@@ -338,6 +336,7 @@
         min-inline-size: 0;
       }
     </style>
+    <link rel="stylesheet" href="reference-controls.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -416,7 +415,7 @@
         </div>
       </section>
       <details class="past-study">
-        <summary>Earlier design study and historical scorecard</summary>
+        <summary class="c-disclosure">Earlier design study and historical scorecard</summary>
         <p>
           The following observations belong to the earlier reference. They predate the current
           product inventory and describe the examples available at the time. The ratings are

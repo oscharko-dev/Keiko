@@ -1,6 +1,6 @@
 # Shared composer and attachments
 
-ComposerShell exists. Slot wrapping, code editing, file rejection, speed readings and failure recovery need one visual contract.
+ComposerShell exists. The one-row footer and its narrow order (components.html#composer-narrow), code editing, file rejection, speed readings and failure recovery need one visual contract.
 
 [Usage, cautions and accessibility](../guide.html#composer) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/composer.txt)
 
@@ -9,10 +9,24 @@ ComposerShell exists. Slot wrapping, code editing, file rejection, speed reading
 - Markdown source and formatting
 - Speed, start and stop
 
+## File intake
+
+A file or model that cannot be used gets a warning with the next choice. A failed transfer
+gets an error and a retry step. Keep the affected file name and the reason in one announcement.
+
 ## Migration package 2
 
 - [AttachmentStrip.tsx](../../packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx)
+- [ChatSentFiles.tsx](../../packages/keiko-ui/src/app/components/desktop/files/ChatSentFiles.tsx)
+- [FileCard.tsx](../../packages/keiko-ui/src/app/components/desktop/files/FileCard.tsx)
+- [fileCard.module.css](../../packages/keiko-ui/src/app/components/desktop/files/fileCard.module.css)
+- [fileTypeIcon.module.css](../../packages/keiko-ui/src/app/components/desktop/files/fileTypeIcon.module.css)
+- [fileTypeColours.module.css](../../packages/keiko-ui/src/app/components/desktop/files/fileTypeColours.module.css)
+- [CodingWorkbenchSentFiles.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSentFiles.tsx)
 - [ChatDraftStatus.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatDraftStatus.tsx)
+- [ComposerBar.module.css](../../packages/keiko-ui/src/app/components/desktop/composer/ComposerBar.module.css)
+- [ComposerBar.tsx](../../packages/keiko-ui/src/app/components/desktop/composer/ComposerBar.tsx)
+- [composerBarPlan.ts](../../packages/keiko-ui/src/app/components/desktop/composer/composerBarPlan.ts)
 - [ComposerShell.tsx](../../packages/keiko-ui/src/app/components/desktop/composer/ComposerShell.tsx)
 - [MarkdownComposer.module.css](../../packages/keiko-ui/src/app/components/desktop/composer/MarkdownComposer.module.css)
 - [MarkdownComposer.tsx](../../packages/keiko-ui/src/app/components/desktop/composer/MarkdownComposer.tsx)
@@ -23,7 +37,7 @@ ComposerShell exists. Slot wrapping, code editing, file rejection, speed reading
 - [MarkdownEditor.module.css](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditor.module.css)
 - [MarkdownEditor.tsx](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditor.tsx)
 - [MarkdownEditorToolbar.tsx](../../packages/keiko-ui/src/app/components/desktop/markdown-editor/MarkdownEditorToolbar.tsx)
-- [ModelSpeed.module.css](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeed.module.css)
+- [ModelWait.module.css](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelWait.module.css)
 - [ModelSpeedGauge.module.css](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedGauge.module.css)
 - [ModelSpeedGauge.tsx](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedGauge.tsx)
 - [ModelSpeedIndicator.tsx](../../packages/keiko-ui/src/app/components/desktop/model-speed/ModelSpeedIndicator.tsx)

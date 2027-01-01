@@ -1,7 +1,7 @@
 "use client";
 
 import { useAskAgainOnSessionReturn } from "../../hooks/useAskAgainOnSessionReturn";
-import { isBrowserSessionWait } from "@/lib/browser-session-wait";
+import { isBrowserSessionWait, wentUnanswered } from "@/lib/browser-session-wait";
 import {
   useOptionalWidgetTranslate as useTranslate,
   type OptionalWidgetTranslate as I18nTranslate,
@@ -65,10 +65,10 @@ import { FilesRootBar } from "./FilesRootBar";
 import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { SupportReportButton } from "../../SupportReportButton";
 import { correlationIdOf } from "@/lib/client-error-summary";
-import { isGitReadTimeout } from "@/lib/http";
+import { isFailedGitRead, isGitReadTimeout } from "@/lib/http";
 import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { reportFilesScopeDecision } from "@/lib/client-diagnostics";
-import { useFilesNavigation } from "./useFilesNavigation";
+import { restoredDirectory, useFilesNavigation } from "./useFilesNavigation";
 import {
   GIT_REPOSITORY_STATE_INVALIDATED_EVENT,
   gitRepositoryStateInvalidationRoots,
@@ -111,6 +111,8 @@ interface FilesWidgetBaseProps {
   readonly activeFilePath?: string | undefined;
   readonly initialDirectoryPath?: string | undefined;
   readonly watchActive?: boolean | undefined;
+  /** A multi-root host owns one notice until its last waiting tree releases it. */
+  readonly onSessionWait?: (() => () => void) | undefined;
   readonly onActiveFileChange?: (
     path: string | null,
     root: string | null,
@@ -264,8 +266,19 @@ function loadingDiff(current: GitDiffState | null, path: string, retry: boolean)
   return { path, loading: true, response: null, error: null };
 }
 
+function diffReadError(
+  response: GitRepositoryDiffResponse | null,
+  error: unknown,
+  t: I18nTranslate,
+  tGit: FilesWidgetTranslate,
+): string | null {
+  if (response === null) return isGitReadTimeout(error) ? null : errorMessage(error, t);
+  return !response.available && response.reason === "git-error" ? tGit("git.diff.failed") : null;
+}
+
 /** Only the pending read that still owns the viewer may publish its result. */
 function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerState {
+  const tGit = useFilesWidgetTranslate();
   const [diff, setDiff] = useState<GitDiffState | null>(null);
   const pending = useRef<AbortController | null>(null);
   const release = useCallback((): void => {
@@ -306,7 +319,7 @@ function useGitDiffViewer(root: string | null, t: I18nTranslate): GitDiffViewerS
         path,
         loading: false,
         response: failed ? null : response,
-        error: response === null && !isGitReadTimeout(error) ? errorMessage(error, t) : null,
+        error: diffReadError(response, error, t, tGit),
         retry: failed ? { gitPath, timedOut: isGitReadTimeout(response ?? error) } : undefined,
       });
     };
@@ -596,10 +609,14 @@ function DirectoryFailure({
 /** One calm notice above the tree, however many folders wait for a connected browser. */
 function FilesSessionWait({
   directories,
+  onSessionWait,
 }: {
   readonly directories: Readonly<Record<string, DirectoryState>>;
+  readonly onSessionWait: FilesWidgetBaseProps["onSessionWait"];
 }): ReactNode {
-  if (!Object.values(directories).some((state) => state.sessionWait === true)) return null;
+  const waiting = Object.values(directories).some((state) => state.sessionWait === true);
+  useEffect(() => (waiting ? onSessionWait?.() : undefined), [onSessionWait, waiting]);
+  if (!waiting || onSessionWait !== undefined) return null;
   return (
     <div className={presentationStyles.cmpSessionWait}>
       {/* A folder that is still refused keeps the notice; its next answer takes it away. */}
@@ -704,25 +721,23 @@ function handleMenuNavKey(container: HTMLElement, event: ReactKeyboardEvent): vo
 }
 
 function isFailedGitStatus(status: GitStatusState["status"]): boolean {
-  return status?.available === false && (status.reason === "git-error" || isGitReadTimeout(status));
+  return status?.available === false && isFailedGitRead(status.reason);
 }
 
 function hasFailedStatusRead(state: GitStatusState): boolean {
   return state.timedOut === true || state.error !== null || isFailedGitStatus(state.status);
 }
 
-// A refresh keeps the last answer on screen, but not a failed one, unless a person asked for the
-// refresh: then the failure and its button stay until the answer is there.
+// Keep the last answer during a refresh, including a failure. A focus read that fails
+// again with the same reason must not announce a loading transition in the live region.
 function startStatusRead(
   current: GitStatusState,
   sameRoot: boolean,
   manual: boolean,
 ): GitStatusState {
-  const retrying =
-    sameRoot && (manual || current.retrying === true) && hasFailedStatusRead(current);
-  if (retrying) return { ...current, loading: true, retrying };
-  const status = sameRoot && !isFailedGitStatus(current.status) ? current.status : null;
-  return { loading: true, status, error: null };
+  if (!sameRoot) return { loading: true, status: null, error: null };
+  const retrying = (manual || current.retrying === true) && hasFailedStatusRead(current);
+  return { ...current, loading: true, retrying };
 }
 
 // An older read that settles does not end a Retry whose own, later read is still running. The
@@ -735,24 +750,33 @@ function settledStatusRead(
   return { loading: retrying, retrying };
 }
 
+// Waiting for a connected browser is no failed read: it stays calm and is never announced as one.
+function gitStatusTone(state: GitStatusState): string {
+  if (state.timedOut === true || isBrowserSessionWait(state.error)) return "unavailable";
+  if (hasFailedStatusRead(state)) return "error";
+  return state.status?.state ?? "loading";
+}
+
 function gitStatusSummary(
   state: GitStatusState,
   t: I18nTranslate,
   tGit: FilesWidgetTranslate,
 ): string | null {
-  if (state.loading && !state.retrying && state.status === null)
+  if (state.loading && state.status === null && !hasFailedStatusRead(state))
     return t("filesWidget.gitStatus.loading");
   if (state.timedOut) return tGit("git.status.timedOut");
   if (state.error !== null) return t("filesWidget.gitStatus.unavailable");
+  if (isFailedGitStatus(state.status)) return tGit("git.status.failed");
   const status = state.status;
   if (status === null) return null;
-  if (!status.available) {
-    if (status.reason === "not-a-repository") return null;
-    return status.state === "unsafe"
-      ? t("filesWidget.gitStatus.unsafe")
-      : t("filesWidget.gitStatus.repoUnavailable");
-  }
-  return availableGitSummary(status, t);
+  return status.available ? availableGitSummary(status, t) : refusedGitSummary(status, t);
+}
+
+function refusedGitSummary(status: GitRepositoryStatusResponse, t: I18nTranslate): string | null {
+  if (status.reason === "not-a-repository") return null;
+  return status.state === "unsafe"
+    ? t("filesWidget.gitStatus.unsafe")
+    : t("filesWidget.gitStatus.repoUnavailable");
 }
 
 function availableGitSummary(status: GitRepositoryStatusResponse, t: I18nTranslate): string {
@@ -1023,6 +1047,58 @@ function diffLineRecords(diff: string): readonly { readonly key: string; readonl
   });
 }
 
+interface SavedFilesSelection {
+  /** The configured folder the selection was saved for; null for a fallback project. */
+  readonly requested: string | null;
+  /** The canonical folder it was saved under; null when the window never stored one. */
+  readonly root: string | null;
+  readonly directory: string | null;
+  readonly file: string | null;
+}
+
+// The saved paths stay private until the first tree response confirms the same canonical folder,
+// even when the requested path is an alias. A fallback project is chosen asynchronously, so it
+// restores only under a stored canonical folder.
+function savedFilesSelection(
+  configuredRoot: string | null,
+  resolvedRoot: string | undefined,
+  file: string | undefined,
+  directory: string | undefined,
+): SavedFilesSelection | null {
+  // A stored root spelled like the configured one says nothing about the canonical folder.
+  const root = resolvedRoot && resolvedRoot !== configuredRoot ? resolvedRoot : null;
+  if (file === undefined && directory === undefined) return null;
+  if (configuredRoot === null && !resolvedRoot) return null;
+  return {
+    requested: configuredRoot,
+    root,
+    directory: restoredDirectory(root ?? configuredRoot ?? "", directory),
+    file: file ?? null,
+  };
+}
+
+// The folder behind the same path was replaced: the saved paths belong to the earlier one.
+function savedForAnotherFolder(saved: SavedFilesSelection | null, resolved: string): boolean {
+  return saved !== null && saved.root !== null && saved.root !== resolved;
+}
+
+function awaitsSavedFolder(
+  saved: SavedFilesSelection | null,
+  resolvedRoot: string | null,
+  directory: string | null,
+): boolean {
+  return saved !== null && resolvedRoot === null && saved.directory === directory;
+}
+
+function restoredFile(
+  saved: SavedFilesSelection | null,
+  resolvedRoot: string | null,
+  directory: string | null,
+): string | null {
+  if (saved?.root !== resolvedRoot || saved.directory !== directory) return null;
+  return saved.file;
+}
+
 function configuredFilesRoot(root: string | undefined): string | null {
   const trimmed = root?.trim();
   return trimmed !== undefined && trimmed.length > 0 ? trimmed : null;
@@ -1142,6 +1218,7 @@ export function FilesWidget({
   initialDirectoryPath,
   openFilesDirectly,
   watchActive = true,
+  onSessionWait,
   onActiveFileChange,
   onRootChange,
   onOpenFile,
@@ -1152,6 +1229,9 @@ export function FilesWidget({
   const t = useTranslate();
   const tGit = useFilesWidgetTranslate();
   const configuredRoot = configuredFilesRoot(root);
+  const startingSelection = useRef(
+    savedFilesSelection(configuredRoot, hostResolvedRoot, activeFilePath, initialDirectoryPath),
+  );
   const [fallbackRoot, setFallbackRoot] = useState<string | null>(null);
   const apiRoot = fallbackString(configuredRoot, fallbackRoot);
   const apiRootRef = useRef(apiRoot);
@@ -1373,7 +1453,7 @@ export function FilesWidget({
     };
   }, [configuredRoot, noteStartingFolderRefusal, startingFolderAttempt]);
 
-  const refusedForSessionRef = useRef(new Set<string>());
+  const unansweredRef = useRef(new Set<string>());
   const resetVisibleFiles = useCallback((): void => {
     setSelectedPath(null);
     closeGitDiff();
@@ -1382,8 +1462,27 @@ export function FilesWidget({
     setDirectories({});
     setDirectoryRenderLimits({});
     directoryAccessOrderRef.current = [];
-    refusedForSessionRef.current.clear();
+    unansweredRef.current.clear();
   }, [closeGitDiff]);
+
+  const publishRootSelection = useCallback(
+    (resolved: string, selected: string | null, directory: string | null): void => {
+      const saved = startingSelection.current;
+      const replaced = savedForAnotherFolder(saved, resolved);
+      const kept = replaced ? null : saved;
+      if (kept !== null && kept.directory !== directory) {
+        visitDirectory(kept.directory);
+        return;
+      }
+      startingSelection.current = null;
+      const selection = kept === null ? selected : kept.file;
+      const shownDirectory = replaced ? null : directory;
+      if (replaced) visitDirectory(null);
+      selectedPathRef.current = selection;
+      activeFileChangeRef.current?.(selection, resolved, shownDirectory);
+    },
+    [visitDirectory],
+  );
 
   const observeRoot = useCallback(
     (requestRoot: string, resolved: string, correlationId: string): boolean => {
@@ -1392,8 +1491,9 @@ export function FilesWidget({
       const sameRoot = previousRoot === resolved;
       const changedRoot = observed !== null && !sameRoot;
       const selected = sameRoot ? selectedPathRef.current : null;
-      if (!sameRoot) {
-        reportRootResolution(correlationId, changedRoot);
+      const replacedSaved = savedForAnotherFolder(startingSelection.current, resolved);
+      if (!sameRoot || replacedSaved) {
+        reportRootResolution(correlationId, changedRoot || replacedSaved);
         setSelectedPath(null);
       }
       if (changedRoot) {
@@ -1404,14 +1504,10 @@ export function FilesWidget({
       }
       observedRootRef.current = { requested: requestRoot, resolved };
       setResolvedRootValue(resolved);
-      activeFileChangeRef.current?.(
-        selected,
-        resolved,
-        changedRoot ? null : currentDirectoryRef.current,
-      );
+      publishRootSelection(resolved, selected, changedRoot ? null : currentDirectoryRef.current);
       return changedRoot;
     },
-    [resetVisibleFiles, visitDirectory],
+    [publishRootSelection, resetVisibleFiles, visitDirectory],
   );
 
   const observeDirectoryRoot = useCallback(
@@ -1469,7 +1565,7 @@ export function FilesWidget({
     (path: string, error: unknown): void => {
       noteSessionRefusal(error);
       const sessionWait = isBrowserSessionWait(error);
-      if (sessionWait) refusedForSessionRef.current.add(path);
+      if (wentUnanswered(error)) unansweredRef.current.add(path);
       const refusal = directoryRefusalMessage(error, tGit);
       patchDirectory(path, {
         error: refusal ?? t("filesWidget.error.unableToReadFolder"),
@@ -1542,11 +1638,23 @@ export function FilesWidget({
 
   useEffect(() => {
     askDirectoriesAgainRef.current = (): void => {
-      const refused = [...refusedForSessionRef.current];
-      refusedForSessionRef.current.clear();
+      const refused = [...unansweredRef.current];
+      unansweredRef.current.clear();
       for (const path of refused) void loadDirectory(path);
     };
   }, [loadDirectory]);
+
+  const resetSelection = useCallback((): void => {
+    selectedPathRef.current = null;
+    const saved = startingSelection.current;
+    // The saved selection waits for the first answer about its own folder; another folder drops it.
+    if (configuredRoot !== null && saved?.requested !== configuredRoot) {
+      startingSelection.current = null;
+    }
+    if (startingSelection.current === null) {
+      activeFileChangeRef.current?.(null, null, currentDirectoryRef.current);
+    }
+  }, [configuredRoot]);
 
   useEffect(() => {
     const observed = observedRootRef.current;
@@ -1568,10 +1676,10 @@ export function FilesWidget({
     observedRootRef.current = null;
     setDirectoryRoot(apiRoot);
     resetVisibleFiles();
-    activeFileChangeRef.current?.(null, null, currentDirectoryRef.current);
+    resetSelection();
     setResolvedRootValue(null);
     void loadDirectory("");
-  }, [apiRoot, hostResolvedRoot, loadDirectory, resetVisibleFiles]);
+  }, [apiRoot, hostResolvedRoot, loadDirectory, resetSelection, resetVisibleFiles]);
 
   useEffect(() => {
     if (gitStatusTargetRoot === null) {
@@ -1686,7 +1794,15 @@ export function FilesWidget({
     if (directoryRoot !== apiRoot || previousDirectoryRef.current === currentDirectoryPath) return;
     previousDirectoryRef.current = currentDirectoryPath;
     setSelectedPath(null);
-    activeFileChangeRef.current?.(null, effectiveRoot, currentDirectoryPath);
+    // Until the first answer names the folder, the saved selection of this sub-folder stays.
+    const saved = startingSelection.current;
+    if (!awaitsSavedFolder(saved, resolvedRoot, currentDirectoryPath)) {
+      const restored = restoredFile(saved, resolvedRoot, currentDirectoryPath);
+      startingSelection.current = null;
+      // Keep the highlight on a later refresh without opening a preview.
+      selectedPathRef.current = restored;
+      activeFileChangeRef.current?.(restored, effectiveRoot, currentDirectoryPath);
+    }
     const path = currentDirectoryPath ?? "";
     void loadDirectory(path);
   }, [
@@ -1769,6 +1885,19 @@ export function FilesWidget({
     setOpError(null);
   }, []);
 
+  // A restored highlight has no open preview. A late mutation may only retarget the file
+  // still highlighted in the same folder and repository.
+  const retargetSelection = useCallback(
+    (path: string, replacement: string | null): void => {
+      if (observedRootRef.current?.resolved !== mutationRoot || selectedPathRef.current !== path)
+        return;
+      selectedPathRef.current = replacement;
+      setSelectedPath((preview) => (preview === path ? replacement : preview));
+      activeFileChangeRef.current?.(replacement, mutationRoot, currentDirectoryRef.current);
+    },
+    [mutationRoot],
+  );
+
   const commitPendingEntry = useCallback(async (): Promise<void> => {
     if (pendingEntry === null || mutationRoot.length === 0 || opBusy) return;
     const name = entryDraft.trim();
@@ -1793,7 +1922,7 @@ export function FilesWidget({
       });
       setPendingEntry(null);
       setEntryDraft("");
-      if (selectedPath === pending.path) setSelectedPath(result.path);
+      retargetSelection(pending.path, result.path);
       await loadDirectory(parent ?? "");
       invalidateGitStatus();
       onFilesMutatedRef.current?.({ op: "rename", mutation: result });
@@ -1841,7 +1970,7 @@ export function FilesWidget({
     onOpenFile,
     opBusy,
     pendingEntry,
-    selectedPath,
+    retargetSelection,
     t,
   ]);
 
@@ -1860,7 +1989,7 @@ export function FilesWidget({
         }
         const result = await deleteFilesEntry({ root: mutationRoot, path: entry.path });
         setConfirmDelete(null);
-        if (selectedPath === entry.path) setSelectedPath(null);
+        retargetSelection(entry.path, null);
         await loadDirectory(entryParent(entry.path) ?? "");
         invalidateGitStatus();
         onFilesMutatedRef.current?.({ op: "delete", mutation: result });
@@ -1870,7 +1999,15 @@ export function FilesWidget({
         setOpBusy(false);
       }
     },
-    [invalidateGitStatus, loadDirectory, mayMutateEntry, mutationRoot, opBusy, selectedPath, t],
+    [
+      invalidateGitStatus,
+      loadDirectory,
+      mayMutateEntry,
+      mutationRoot,
+      opBusy,
+      retargetSelection,
+      t,
+    ],
   );
 
   const duplicateEntry = useCallback(
@@ -1915,6 +2052,7 @@ export function FilesWidget({
         // A move is a rename, so it orphans an unsaved buffer exactly the same way: ask first.
         if (!(await mayMutateEntry(sourcePath))) return;
         const result = await renameFilesEntry({ root: mutationRoot, path: sourcePath, newPath });
+        retargetSelection(sourcePath, result.path);
         await loadDirectory(directoryPath(entryParent(sourcePath)));
         await loadDirectory(directoryPath(targetDir));
         invalidateGitStatus();
@@ -1925,7 +2063,15 @@ export function FilesWidget({
         setOpBusy(false);
       }
     },
-    [invalidateGitStatus, loadDirectory, mayMutateEntry, mutationRoot, opBusy, t],
+    [
+      invalidateGitStatus,
+      loadDirectory,
+      mayMutateEntry,
+      mutationRoot,
+      opBusy,
+      retargetSelection,
+      t,
+    ],
   );
 
   const openContextMenu = useCallback(
@@ -2178,7 +2324,9 @@ export function FilesWidget({
   const gitSummary = gitStatusSummary(gitStatusState, t, tGit);
   const gitDeliveryRoot = deliveryRoot(gitStatusState);
   const canOpenGitDelivery = deliveryAvailable(onOpenGitDelivery, gitStatusState, gitDeliveryRoot);
-  const activeTreePath = visibleFilePath(selectedPath, activeFilePath);
+  const ownedFile =
+    configuredRoot === null && hostResolvedRoot !== resolvedRoot ? null : activeFilePath;
+  const activeTreePath = visibleFilePath(selectedPath, ownedFile);
 
   // GEN-PERF-WIDGET-004 — a path->row-index lookup per loaded directory, memoized on
   // [directories], so renderLimitForDirectory does O(1) Map lookups instead of up to two
@@ -2721,7 +2869,7 @@ export function FilesWidget({
     return (
       <ViewerDialog
         title={pathTail(state.path)}
-        icon={<DiffIcon size={16} />}
+        icon={<FileTypeIcon name={state.path} size={16} />}
         meta={<span>{diffViewerMeta(state.path, t("filesWidget.diff.langLabel"))}</span>}
         closeLabel={t("filesWidget.diff.close")}
         returnFocusFallback={returnViewerFocus(state.path)}
@@ -2852,13 +3000,13 @@ export function FilesWidget({
   );
 
   const renderGitSummary = (): ReactNode => {
-    const state =
-      gitStatusState.status?.state ?? (gitStatusState.error === null ? "loading" : "error");
+    const state = gitStatusTone(gitStatusState);
     return (
       // A non-repository result removes the message, while retaining its line prevents an
       // asynchronous status response from moving the folder under an in-flight pointer press.
       <output
-        className="files-git-status"
+        className={`files-git-status ${presentationStyles.cmpGitStatus}`}
+        role={state === "error" ? "alert" : undefined}
         data-state={state}
         aria-hidden={gitSummary === null ? true : undefined}
         style={{
@@ -2871,9 +3019,8 @@ export function FilesWidget({
         <span
           style={{
             minWidth: 0,
-            overflow: "hidden",
-            textOverflow: "ellipsis",
-            whiteSpace: "nowrap",
+            overflowWrap: "anywhere",
+            whiteSpace: "normal",
           }}
           title={gitSummary ?? undefined}
         >
@@ -3087,7 +3234,7 @@ export function FilesWidget({
             </button>
             <button
               type="button"
-              className="ed-icon-action"
+              className="ed-reload"
               onClick={() => {
                 setConfirmDelete(null);
                 setOpError(null);
@@ -3133,7 +3280,7 @@ export function FilesWidget({
           {t("filesWidget.tree.unreadableLinkReason")}
         </span>
       ) : null}
-      <FilesSessionWait directories={directories} />
+      <FilesSessionWait directories={directories} onSessionWait={onSessionWait} />
       {renderRootTree()}
       {renderContextMenu()}
       {renderDeleteDialog()}

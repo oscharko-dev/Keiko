@@ -33,7 +33,11 @@ export type ManualRefreshOutcome = (typeof MANUAL_REFRESH_OUTCOMES)[number];
 // page limit cannot distinguish "removed upstream" from "beyond the page budget", so removal is
 // reported as not-evaluated rather than under-counted (mirrors the indexing prune guard at the
 // maxFiles ceiling).
-export const MANUAL_REFRESH_REMOVAL_DETECTIONS = ["evaluated", "not-evaluated-page-limit"] as const;
+export const MANUAL_REFRESH_REMOVAL_DETECTIONS = [
+  "evaluated",
+  "partial",
+  "not-evaluated-page-limit",
+] as const;
 export type ManualRefreshRemovalDetection = (typeof MANUAL_REFRESH_REMOVAL_DETECTIONS)[number];
 
 // Closed reason-code taxonomy explaining a non-trivial refresh state. Rendered via the guidance map

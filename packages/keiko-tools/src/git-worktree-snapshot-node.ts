@@ -22,6 +22,7 @@ import {
   type WorkspaceFs,
   type WorkspaceInfo,
 } from "@oscharko-dev/keiko-workspace";
+import { redact } from "@oscharko-dev/keiko-security/redaction";
 import type { CommandRule, CommandResult, SandboxPolicy } from "./types.js";
 import {
   DEFAULT_SANDBOX_POLICY,
@@ -29,6 +30,7 @@ import {
   GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
 } from "./types.js";
 import {
+  defaultOutputScrubSecrets,
   nodeSpawnFn,
   runCommand,
   type ExecutableResolver,
@@ -44,7 +46,13 @@ import { isSafeGitRefName } from "./git-worktree-adapter.js";
 import type { GitStageFile } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import type { GitHeadState } from "./git-head-state.js";
 import type { GitStagedConversionStats, GitStagedUndecidableReason } from "./git-stage-node.js";
-import { gitIndexTreeDigest, parseGitIndexEntries, type IndexEntry } from "./git-index-identity.js";
+import {
+  gitBlobObjectId,
+  gitIndexTreeDigest,
+  parseGitIndexEntries,
+  type IndexEntry,
+} from "./git-index-identity.js";
+import { parseGitStagedRows, type GitStagedRows } from "./git-staged-rows.js";
 
 // The dedicated READ-ONLY allowlist. Mirrors the mutation rules' defence-in-depth flag denials but
 // permits only inspection subcommands — no `branch <name>`, no `add`, no `commit`, no network verb.
@@ -176,7 +184,7 @@ export interface GitStagedConversionEvidence {
  */
 export interface GitReadSession {
   spawnCount: number;
-  promisorAtRisk?: Promise<boolean> | undefined;
+  promisorAtRisk?: Promise<PromisorVerdict> | undefined;
 }
 
 export function createGitReadSession(): GitReadSession {
@@ -276,8 +284,9 @@ export class GitWorktreeReadError extends Error {
   public constructor(
     message: string,
     public readonly reason?: GitReadFailureReason,
+    options?: ErrorOptions,
   ) {
-    super(message);
+    super(message, options);
     this.name = "GitWorktreeReadError";
   }
 }
@@ -302,13 +311,36 @@ export class GitStagedDraftScopeError extends GitWorktreeReadError {
 // read here is refused ONLY when BOTH hold: this repository has a promisor remote configured, AND
 // the installed git is too old to enforce the pinned env vars — reviewer 3941836280.
 export class GitLazyFetchGuardUnsupportedError extends GitWorktreeReadError {
-  public constructor(gitVersion: string | undefined) {
+  public constructor(gitVersion: string | undefined, message?: string, options?: ErrorOptions) {
     super(
-      gitVersion === undefined
-        ? "git lazy-fetch guard support could not be determined for a promisor repository; refusing read to fail closed"
-        : `git ${gitVersion} does not enforce GIT_NO_LAZY_FETCH on this promisor repository; refusing read to fail closed`,
+      message ??
+        `git ${gitVersion ?? "of unknown version"} does not enforce GIT_NO_LAZY_FETCH on this promisor repository; refusing read to fail closed`,
+      undefined,
+      options,
     );
     this.name = "GitLazyFetchGuardUnsupportedError";
+  }
+}
+
+/** One of the guard's own two Git calls gave no answer, and how it failed. Body-free. */
+export interface GitProbeFailure {
+  readonly probe: "config" | "version";
+  readonly kind: "not-started" | "exit-nonzero" | "unreadable";
+  /** The operating system's error code of a call that never started, such as `ENOENT`. */
+  readonly systemErrorCode?: string | undefined;
+  readonly exitCode?: number | undefined;
+  readonly cause?: unknown;
+}
+
+// Still a refusal of the guard (fail closed), but never the finding that Git is too old.
+export class GitProbeFailedError extends GitLazyFetchGuardUnsupportedError {
+  public constructor(public readonly failure: GitProbeFailure) {
+    super(
+      undefined,
+      `git ${failure.probe} probe gave no answer (${failure.kind}); refusing read to fail closed`,
+      failure.cause === undefined ? undefined : { cause: failure.cause },
+    );
+    this.name = "GitProbeFailedError";
   }
 }
 
@@ -342,6 +374,23 @@ export function gitLazyFetchGuardSupportedForVersion(output: string): boolean {
 interface GitLazyFetchGuardSupport {
   readonly supported: boolean;
   readonly gitVersion: string | undefined;
+  readonly failure?: GitProbeFailure | undefined;
+}
+
+// `true` or `false` is what the configuration says. A failure means it could not be asked, which
+// counts as at risk.
+type PromisorVerdict = boolean | GitProbeFailure;
+
+function spawnFailure(probe: GitProbeFailure["probe"], error: unknown): GitProbeFailure {
+  const code = error instanceof Error && "code" in error ? error.code : undefined;
+  return {
+    probe,
+    kind: "not-started",
+    ...(typeof code === "string" && /^[A-Z][A-Z0-9_]{1,40}$/u.test(code)
+      ? { systemErrorCode: code }
+      : {}),
+    cause: error,
+  };
 }
 
 // A dedicated, narrow rule set for the guard's own two probes (git's version banner and a read-only
@@ -411,7 +460,7 @@ function countProcess(ctx: ReadContext): void {
   if (ctx.session !== undefined) ctx.session.spawnCount += 1;
 }
 
-async function repositoryHasPromisorRemote(ctx: ReadContext): Promise<boolean> {
+async function repositoryHasPromisorRemote(ctx: ReadContext): Promise<PromisorVerdict> {
   const session = ctx.session;
   if (session === undefined) return probePromisorRemote(ctx);
   const held = session.promisorAtRisk;
@@ -421,7 +470,7 @@ async function repositoryHasPromisorRemote(ctx: ReadContext): Promise<boolean> {
     // effect. A negative verdict is only as durable as Git's own enforcement of the guard: on a Git
     // that ignores GIT_NO_LAZY_FETCH the repository configuration is the sole guard, and it can
     // change between two effects of one operation, so the next effect probes it again.
-    if (atRisk || (await cachedVersionGuardSupport(ctx)).supported) return atRisk;
+    if (atRisk !== false || (await cachedVersionGuardSupport(ctx)).supported) return atRisk;
   }
   // One verdict per logical operation while it stays trustworthy. A failed probe (a cancelled
   // caller) is evicted so the next read of the session probes again instead of replaying the
@@ -435,7 +484,7 @@ async function repositoryHasPromisorRemote(ctx: ReadContext): Promise<boolean> {
   return stored;
 }
 
-async function probePromisorRemote(ctx: ReadContext): Promise<boolean> {
+async function probePromisorRemote(ctx: ReadContext): Promise<PromisorVerdict> {
   let result: CommandResult;
   try {
     result = await runGuardProbe(ctx, [
@@ -452,10 +501,12 @@ async function probePromisorRemote(ctx: ReadContext): Promise<boolean> {
     // probe — refused the same way — into a `GitLazyFetchGuardUnsupportedError` that named a
     // guard which was never the problem (2026-09-10, a managed task worktree below `.keiko`).
     if (isCallerBoundaryFailure(error)) throw error;
-    return true;
+    return spawnFailure("config", error);
   }
   if (result.exitCode === 1 && result.stdout.trim().length === 0) return false;
-  if (result.exitCode !== 0 || result.truncated) return true;
+  if (result.exitCode !== 0)
+    return { probe: "config", kind: "exit-nonzero", exitCode: result.exitCode ?? undefined };
+  if (result.truncated) return { probe: "config", kind: "unreadable" };
   return gitConfigIndicatesPromisorRemote(result.stdout);
 }
 
@@ -528,17 +579,24 @@ function isCallerBoundaryFailure(error: unknown): boolean {
   );
 }
 
+function unanswered(failure: GitProbeFailure): GitLazyFetchGuardSupport {
+  return { supported: false, gitVersion: undefined, failure };
+}
+
 async function probeGitVersionGuardSupport(ctx: ReadContext): Promise<GitLazyFetchGuardSupport> {
   let result: CommandResult;
   try {
     result = await runVersionProbe(ctx);
   } catch (error) {
     if (isCallerBoundaryFailure(error)) throw error;
-    return { supported: false, gitVersion: undefined };
+    return unanswered(spawnFailure("version", error));
   }
-  if (result.exitCode !== 0) return { supported: false, gitVersion: undefined };
+  if (result.exitCode !== 0) {
+    const exitCode = result.exitCode ?? undefined;
+    return unanswered({ probe: "version", kind: "exit-nonzero", exitCode });
+  }
   const version = parseGitVersionOutput(result.stdout);
-  if (version === undefined) return { supported: false, gitVersion: undefined };
+  if (version === undefined) return unanswered({ probe: "version", kind: "unreadable" });
   return {
     supported: versionAtLeast(version, GIT_LAZY_FETCH_GUARD_MIN_VERSION),
     gitVersion: `${String(version.major)}.${String(version.minor)}`,
@@ -577,9 +635,18 @@ function cachedVersionGuardSupport(ctx: ReadContext): Promise<GitLazyFetchGuardS
 }
 
 async function detectGitLazyFetchGuardSupport(ctx: ReadContext): Promise<GitLazyFetchGuardSupport> {
-  const atRisk = await repositoryHasPromisorRemote(ctx);
-  if (!atRisk) return { supported: true, gitVersion: undefined };
-  return cachedVersionGuardSupport(ctx);
+  const verdict = await repositoryHasPromisorRemote(ctx);
+  if (verdict === false) return { supported: true, gitVersion: undefined };
+  const support = await cachedVersionGuardSupport(ctx);
+  // An old Git is no finding while nobody could read whether this repository needs a newer one.
+  if (support.supported || verdict === true) return support;
+  return { ...support, failure: support.failure ?? verdict };
+}
+
+function guardRefusal(guard: GitLazyFetchGuardSupport): GitLazyFetchGuardUnsupportedError {
+  return guard.failure === undefined
+    ? new GitLazyFetchGuardUnsupportedError(guard.gitVersion)
+    : new GitProbeFailedError(guard.failure);
 }
 
 // Reused by git-mutation-node.ts (a structurally separate command-rule lane) so the SAME
@@ -594,7 +661,7 @@ export async function ensureGitLazyFetchGuardSupported(
   // either way.
   if (deps.signal?.aborted === true) return;
   const guard = await detectGitLazyFetchGuardSupport(buildReadContext(deps));
-  if (!guard.supported) throw new GitLazyFetchGuardUnsupportedError(guard.gitVersion);
+  if (!guard.supported) throw guardRefusal(guard);
 }
 
 async function runRead(
@@ -613,10 +680,11 @@ async function runReadResult(
   argv: readonly string[],
   acceptedExitCodes: readonly number[] = [0],
   stdin?: Uint8Array,
+  onStdoutBytes?: (bytes: Uint8Array) => void,
 ): Promise<CommandResult> {
   if (!ctx.signal.aborted) {
     const guard = await detectGitLazyFetchGuardSupport(ctx);
-    if (!guard.supported) throw new GitLazyFetchGuardUnsupportedError(guard.gitVersion);
+    if (!guard.supported) throw guardRefusal(guard);
   }
   const runDeps: RunCommandDeps = { ...ctx.runDeps, onTerminated: ctx.runDeps.onTerminated };
   let result: CommandResult;
@@ -639,11 +707,15 @@ async function runReadResult(
         timeoutMs: ctx.timeoutMs,
         signal: ctx.signal,
         stdin,
+        onStdoutBytes,
       },
       runDeps,
     );
-  } catch {
-    throw new GitWorktreeReadError(`git ${argv[0] ?? "?"} failed to run`, "spawn-failed");
+  } catch (error) {
+    // The cause tells a cancelled caller from a refused or failed start; the log carries its class.
+    throw new GitWorktreeReadError(`git ${argv[0] ?? "?"} failed to run`, "spawn-failed", {
+      cause: error,
+    });
   }
   if (result.truncated)
     throw new GitWorktreeReadError("git inspection output was truncated", "truncated");
@@ -958,71 +1030,63 @@ function readBlobOfKnownSize(
 // The most blob bytes one `cat-file --batch` run carries; more travel in further runs.
 const BLOB_BATCH_MAX_BYTES = 16 * 1024 * 1024;
 const BLOB_BATCH_MAX_OBJECTS = 400;
-const BLOB_BATCH_HEADER = /^([a-f0-9]{40}|[a-f0-9]{64}) blob (\d+)$/u;
+const utf8Bytes = new TextEncoder();
 
 interface BlobSize {
   readonly sha: string;
   readonly size: number;
 }
 
-function utf8BytesOfCodePoint(codePoint: number): number {
-  if (codePoint < 0x80) return 1;
-  if (codePoint < 0x800) return 2;
-  return codePoint < 0x10000 ? 3 : 4;
-}
-
-// The text that starts at `from` and is exactly `size` UTF-8 bytes long, and where it ends; `undefined`
-// when the decoded answer does not add up to the announced size.
-function blobTextAt(
-  stdout: string,
-  from: number,
-  size: number,
-): { readonly text: string; readonly end: number } | undefined {
-  let end = from;
-  let bytes = 0;
-  while (bytes < size && end < stdout.length) {
-    const codePoint = stdout.codePointAt(end) ?? 0;
-    bytes += utf8BytesOfCodePoint(codePoint);
-    end += codePoint > 0xffff ? 2 : 1;
-  }
-  return bytes === size && stdout[end] === "\n"
-    ? { text: stdout.slice(from, end), end }
-    : undefined;
-}
-
-// The blob texts of one `cat-file --batch` answer, or `undefined` when the answer does not read back
-// exactly as the sizes announced (a byte sequence that is not UTF-8, or a scrubbed secret, changes the
-// decoded length): the caller then reads the blobs one by one.
+// The blobs of one `cat-file --batch` answer, cut at the announced sizes. Every blob must hash to the
+// id it was asked under, so a cut-short, reordered or altered answer is a failed read and can never be
+// compared as if it were the content.
 function parseBlobBatch(
-  stdout: string,
+  stdout: Uint8Array,
   batch: readonly BlobSize[],
-): ReadonlyMap<string, string> | undefined {
-  const texts = new Map<string, string>();
+): ReadonlyMap<string, Uint8Array> {
+  const bodies = new Map<string, Uint8Array>();
   let at = 0;
   for (const { sha, size } of batch) {
-    const lineEnd = stdout.indexOf("\n", at);
-    const header = lineEnd < 0 ? null : BLOB_BATCH_HEADER.exec(stdout.slice(at, lineEnd));
-    if (header?.[1] !== sha || Number(header[2]) !== size) return undefined;
-    const body = blobTextAt(stdout, lineEnd + 1, size);
-    if (body === undefined) return undefined;
-    texts.set(sha, body.text);
-    at = body.end + 1;
+    const header = utf8Bytes.encode(`${sha} blob ${String(size)}\n`);
+    const start = at + header.length;
+    const bytes = stdout.subarray(start, start + size);
+    if (
+      Buffer.compare(stdout.subarray(at, start), header) !== 0 ||
+      stdout[start + size] !== 0x0a ||
+      gitBlobObjectId(bytes, sha.length) !== sha
+    )
+      throw new GitWorktreeReadError("git blob content does not match its object id");
+    bodies.set(sha, bytes);
+    at = start + size + 1;
   }
-  return at === stdout.length ? texts : undefined;
+  if (at !== stdout.length) throw new GitWorktreeReadError("git blob answer is malformed");
+  return bodies;
 }
 
 async function readBlobBatch(
   deps: NodeGitWorktreeReaderDeps,
   batch: readonly BlobSize[],
-): Promise<ReadonlyMap<string, string> | undefined> {
+): Promise<ReadonlyMap<string, Uint8Array>> {
   const total = batch.reduce((sum, blob) => sum + blob.size + 160, 1024);
-  const result = await runReadResult(
-    buildReadContext({ ...deps, policy: { ...DEFAULT_SANDBOX_POLICY, maxOutputBytes: total } }),
+  let stdout = new Uint8Array(0);
+  await runReadResult(
+    // The scrubbed text of this run is not used, so the source projection need not be computed.
+    buildReadContext({
+      ...deps,
+      policy: {
+        ...DEFAULT_SANDBOX_POLICY,
+        maxOutputBytes: total,
+        outputScrub: "machine-metadata",
+      },
+    }),
     ["cat-file", "--batch"],
     [0],
-    new TextEncoder().encode(`${batch.map((blob) => blob.sha).join("\n")}\n`),
+    utf8Bytes.encode(`${batch.map((blob) => blob.sha).join("\n")}\n`),
+    (bytes) => {
+      stdout = Uint8Array.from(bytes);
+    },
   );
-  return parseBlobBatch(result.stdout, batch);
+  return parseBlobBatch(stdout, batch);
 }
 
 // The most object ids one `cat-file --batch-check` carries on stdin: 400 ids of at most 64 hex digits
@@ -1084,61 +1148,37 @@ function blobRuns(blobs: readonly BlobSize[]): readonly (readonly BlobSize[])[] 
   return runs;
 }
 
-// How many failed batch runs one call may spend isolating the blobs a decoder cannot carry through.
-interface BatchFailureBudget {
-  remaining: number;
-}
-
-// One run's texts. A run whose answer does not read back is halved until the blob that cannot be
-// carried through the decoder (a binary file) stands alone, so a few binary files among hundreds cost
-// a few more processes and not one per blob. The halving is paid from a budget of half the call's
-// blobs: when binary files are the rule, not the exception, the rest is read blob by blob at ONE
-// process each (the sizes are known), so a selection of nothing but binaries never costs more than
-// the two processes per blob the one-by-one read always took.
-async function readRunTexts(
-  deps: NodeGitWorktreeReaderDeps,
-  run: readonly BlobSize[],
-  budget: BatchFailureBudget,
-): Promise<ReadonlyMap<string, string | undefined>> {
-  if (run.length === 1 || budget.remaining <= 0) {
-    const texts = new Map<string, string | undefined>();
-    for (const blob of run)
-      texts.set(blob.sha, await readBlobOfKnownSize(deps, blob.sha, blob.size)); // NOSONAR typescript:S9382 -- one blob at a time
-    return texts;
-  }
-  const answered = await readBlobBatch(deps, run);
-  if (answered !== undefined) return answered;
-  budget.remaining -= 1;
-  const middle = Math.ceil(run.length / 2);
-  return new Map([
-    ...(await readRunTexts(deps, run.slice(0, middle), budget)),
-    ...(await readRunTexts(deps, run.slice(middle), budget)), // NOSONAR typescript:S9382 -- the halves are read one after the other
-  ]);
-}
-
 /**
- * The texts of many blobs for the price of a few processes: one `cat-file --batch-check` for every
- * size, then `cat-file --batch` runs bounded in bytes and objects, where `readGitBlobTextWithin` costs
- * two processes per blob. A blob above `maxBytes` answers `undefined`, as there; an answer that does
- * not read back exactly as announced is read blob by blob instead, so the texts are never guessed.
+ * The exact bytes of many blobs for the price of a few processes: one `cat-file --batch-check` for
+ * every size, then `cat-file --batch` runs bounded in bytes and objects. A blob above `maxBytes`
+ * answers `undefined`. The bytes are for comparing content (a redacted copy differs from the working
+ * file on every masked line, FU-1231-01.4); text that is shown goes through `scrubGitBlobText`.
  */
-export async function readGitBlobTextsWithin(
+export async function readGitBlobBytesWithin(
   deps: NodeGitWorktreeReaderDeps,
   shas: readonly string[],
   maxBytes: number,
-): Promise<ReadonlyMap<string, string | undefined>> {
+): Promise<ReadonlyMap<string, Uint8Array | undefined>> {
   const unique = [...new Set(shas)];
   for (const sha of unique)
     if (!/^(?:[a-f0-9]{40}|[a-f0-9]{64})$/u.test(sha)) throw new TypeError("git-blob-sha-invalid");
-  const texts = new Map<string, string | undefined>();
-  if (unique.length === 0) return texts;
+  const bodies = new Map<string, Uint8Array | undefined>();
+  if (unique.length === 0) return bodies;
   const sizes = await readBlobSizes(deps, unique);
-  for (const blob of sizes) if (blob.size > maxBytes) texts.set(blob.sha, undefined);
+  for (const blob of sizes) if (blob.size > maxBytes) bodies.set(blob.sha, undefined);
   const readable = sizes.filter((blob) => blob.size <= maxBytes);
-  const budget = { remaining: Math.ceil(readable.length / 2) };
   for (const run of blobRuns(readable))
-    for (const [sha, text] of await readRunTexts(deps, run, budget)) texts.set(sha, text); // NOSONAR typescript:S9382 -- runs are bounded, one after the other
-  return texts;
+    for (const [sha, bytes] of await readBlobBatch(deps, run)) bodies.set(sha, bytes); // NOSONAR typescript:S9382 -- runs are bounded, one after the other
+  return bodies;
+}
+
+/**
+ * A blob's text as it may be shown: the scrub every governed read applies to its output, with each
+ * masked span keeping its line breaks so that line numbers stay those of the content.
+ */
+export function scrubGitBlobText(text: string, processEnv = process.env): string {
+  const secrets = defaultOutputScrubSecrets(processEnv, DEFAULT_SANDBOX_POLICY);
+  return redact(text, secrets, { preserveSourceLineBreaks: true });
 }
 
 export async function readGitRemoteAliases(
@@ -1601,6 +1641,39 @@ export async function readStagedPaths(deps: NodeGitWorktreeReaderDeps): Promise<
   return parseNulPathList(output);
 }
 
+// Which staged changes Git lists as one rename depends on its settings. The Git window reads its list
+// without the person's global and system settings (`gitEnv`), so this read leaves them out as well;
+// with them, a global `status.renames=false` made one row here two (#3012).
+function windowStatusContext(deps: NodeGitWorktreeReaderDeps): ReadContext {
+  const policy = deps.policy ?? DEFAULT_SANDBOX_POLICY;
+  const { GIT_CONFIG_GLOBAL, GIT_CONFIG_NOSYSTEM, GIT_OPTIONAL_LOCKS } = gitEnv({});
+  const context = metadataReadContext({
+    ...deps,
+    policy: {
+      ...policy,
+      pinnedEnv: {
+        ...policy.pinnedEnv,
+        GIT_CONFIG_GLOBAL: GIT_CONFIG_GLOBAL ?? "",
+        GIT_CONFIG_NOSYSTEM: GIT_CONFIG_NOSYSTEM ?? "",
+        GIT_OPTIONAL_LOCKS: GIT_OPTIONAL_LOCKS ?? "",
+      },
+    },
+  });
+  // A withheld name drops its own row below instead of failing the read for every other file.
+  return { ...context, rejectRedactedMetadata: false };
+}
+
+/** The staged changes as the Git window lists them, one per row. */
+export async function readGitStagedRows(deps: NodeGitWorktreeReaderDeps): Promise<GitStagedRows> {
+  const context = windowStatusContext(deps);
+  const argv = ["status", "--porcelain=v2", "-z", "--untracked-files=no", "--"];
+  const output = await runRead(context, argv);
+  const prefix = await runRead(context, ["rev-parse", "--show-prefix"]);
+  const staged = parseGitStagedRows(output, prefix.replace(/\n$/u, ""));
+  if (staged === undefined) throw new GitWorktreeReadError("git status listing is malformed");
+  return staged;
+}
+
 /**
  * Resolves one configured remote URL for a trusted remote alias. The URL never crosses the tools
  * boundary into a response or evidence document; the server consumes it only to derive the bounded
@@ -1673,6 +1746,40 @@ export async function readGitFetchRemoteUrl(
   if (urls.length !== 1 || urls[0] === undefined)
     throw new GitWorktreeReadError("fetch destination metadata invalid");
   return urls[0];
+}
+
+/**
+ * Where Git would look for this checkout's pre-push hook and Git LFS data when the person pushes
+ * themselves: their account's and the host's `core.hooksPath` count, as a company sets it there.
+ */
+export async function readGitLocalPushStepPaths(
+  deps: NodeGitWorktreeReaderDeps,
+): Promise<readonly string[]> {
+  const policy = deps.policy ?? GOVERNED_GIT_REMOTE_SANDBOX_POLICY;
+  const ctx = buildReadContext({
+    ...deps,
+    policy: { ...policy, credentialEnvAllowlist: undefined, outputScrub: "credentials-only" },
+  });
+  const { policy: pinned } = ctx.runDeps;
+  // The one read that asks where hooks are, so the pin that hides them gives way to its neighbour's.
+  // `rev-parse` starts no hook.
+  const visible = {
+    ...pinned,
+    pinnedEnv: {
+      ...pinned.pinnedEnv,
+      GIT_CONFIG_KEY_1: "core.fsmonitor",
+      GIT_CONFIG_VALUE_1: "false",
+    },
+  };
+  return parseLines(
+    await runRead({ ...ctx, runDeps: { ...ctx.runDeps, policy: visible } }, [
+      "rev-parse",
+      "--git-path",
+      "hooks/pre-push",
+      "--git-path",
+      "lfs",
+    ]),
+  );
 }
 
 /** The config-scope switch the network fetch sets and the push lane deliberately does not. */

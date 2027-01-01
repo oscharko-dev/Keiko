@@ -5,6 +5,10 @@ import { join } from "node:path";
 import { performance } from "node:perf_hooks";
 import { URL } from "node:url";
 import { isDeepStrictEqual } from "node:util";
+import {
+  closeComposerConnectors,
+  openComposerConnectors,
+} from "../../../../tests/e2e/support/chat-composer.ts";
 import { expect } from "@playwright/test";
 import {
   campaignVerdict,
@@ -639,8 +643,7 @@ async function configureMcp(page, servers) {
 
 async function selectMcp(frame, servers) {
   const page = frame.page();
-  const button = frame.getByRole("button", { name: /^Connectors(?:$|: \d+ selected$)/u });
-  await button.click();
+  await openComposerConnectors(frame);
   const list = page.getByRole("region", { name: "MCP servers", exact: true });
   for (const { name } of servers) {
     const choice = list.getByRole("switch", { name: new RegExp("^" + name + "(?:$| )", "u") });
@@ -650,7 +653,7 @@ async function selectMcp(frame, servers) {
     await choice.click();
     await expect(choice).toHaveAttribute("aria-checked", "true");
   }
-  await button.click();
+  await closeComposerConnectors(page);
 }
 
 function matchingMcpWait(rows, runId) {

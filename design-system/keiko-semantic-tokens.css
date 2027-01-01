@@ -207,7 +207,8 @@
 
   /* Button · primary (the single green fill) */
   --button-primary-surface: var(--accent);
-  --button-primary-surface-hover: var(--accent-bright);
+  /* Keep the same label ink in both directions. The brighter glyph token darkens in light mode. */
+  --button-primary-surface-hover: color-mix(in oklch, var(--accent) 90%, var(--fg));
   --button-primary-text: var(--ink-inverse);
   --button-primary-disabled-surface: var(--card-2);
   --button-primary-disabled-text: var(--fg-faint);

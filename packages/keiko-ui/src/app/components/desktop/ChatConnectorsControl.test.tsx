@@ -11,12 +11,13 @@ import {
 import type { updateGroundingScopes } from "@/lib/chat-grounding-mutation";
 import { GITHUB_CONNECTORS_CHANGED_EVENT } from "@/lib/github-pods-api";
 import { ChatConnectorsControl } from "./ChatConnectorsControl";
-import type { McpServerChoice } from "./useMcpServerChoices";
+import type { McpServerCatalogStatus, McpServerChoice } from "./useMcpServerChoices";
 
 const mocks = vi.hoisted(() => ({
   servers: {
     servers: [] as readonly McpServerChoice[],
     loading: false,
+    catalogStatus: "confirmed" as McpServerCatalogStatus,
     failed: false,
     reload: vi.fn(),
   },
@@ -80,6 +81,7 @@ beforeEach(() => {
       { name: "build", state: "idle" },
     ],
     loading: false,
+    catalogStatus: "confirmed",
     failed: false,
     reload: vi.fn(),
   };
@@ -128,6 +130,26 @@ describe("ChatConnectorsControl", () => {
     expect(within(panel).getByRole("switch", { name: /wiki/ })).toBeChecked();
     expect(within(panel).getByRole("switch", { name: /build/ })).not.toBeChecked();
     expect(within(panel).getByRole("switch", { name: /Lab Jira/ })).toBeChecked();
+  });
+
+  it("holds a server selection while the connector catalog is being checked again", async () => {
+    mocks.servers.catalogStatus = "checking";
+    const user = userEvent.setup();
+    const persist = vi.fn();
+    render(
+      <ChatConnectorsControl
+        chat={{ ...CHAT, mcpServers: [] }}
+        onChatChanged={vi.fn()}
+        list={list}
+        persist={persist}
+      />,
+    );
+    const panel = await open(user);
+    const server = within(panel).getByRole("switch", { name: /wiki/ });
+    expect(server).not.toBeChecked();
+    expect(server).toHaveAttribute("aria-disabled", "true");
+    await user.click(server);
+    expect(persist).not.toHaveBeenCalled();
   });
 
   it("binds a GitHub Pod separately from the already connected Jira Pod", async () => {

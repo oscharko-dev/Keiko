@@ -11,7 +11,8 @@ import type { EditorThemeVariant } from "@oscharko-dev/keiko-editor";
  * import("./useTheme.js").useTheme} (the single source of truth the CSS cascade reacts to). Because
  * that hook holds per-instance state rather than a shared context, this hook reads the DOM attribute
  * directly and observes it, so the editor follows a theme toggle made anywhere in the app. The
- * high-contrast variant is opted into from `prefers-contrast`/`forced-colors`.
+ * high-contrast variant is opted into from `prefers-contrast`. Under `forced-colors` the person's
+ * contrast theme decides, light or dark, not the app theme.
  *
  * SSR-safe: the static export prerenders this client component, where there is no DOM, so it starts
  * from the same `"dark"` default `useTheme` uses (keeping the prerender and first client render in
@@ -25,26 +26,37 @@ export function useEditorThemeVariant(): EditorThemeVariant {
       setVariant(readEditorThemeVariant());
     };
     update();
-
-    const observer = new MutationObserver(update);
-    observer.observe(document.documentElement, {
-      attributes: true,
-      attributeFilter: ["data-theme"],
-    });
-
-    const contrast = window.matchMedia("(prefers-contrast: more)");
-    const forced = window.matchMedia("(forced-colors: active)");
-    contrast.addEventListener("change", update);
-    forced.addEventListener("change", update);
-
-    return () => {
-      observer.disconnect();
-      contrast.removeEventListener("change", update);
-      forced.removeEventListener("change", update);
-    };
+    return watchEditorThemeInputs(update);
   }, []);
 
   return variant;
+}
+
+const THEME_MEDIA = [
+  "(prefers-contrast: more)",
+  "(forced-colors: active)",
+  "(prefers-color-scheme: light)",
+];
+
+/**
+ * Calls back whenever an input of the editor theme changes: the app theme on `<html data-theme>` or
+ * the system's contrast settings. Returns the unsubscribe.
+ */
+export function watchEditorThemeInputs(onChange: () => void): () => void {
+  const observer = new MutationObserver(onChange);
+  observer.observe(document.documentElement, {
+    attributes: true,
+    attributeFilter: ["data-theme"],
+  });
+  const queries =
+    typeof window.matchMedia === "function"
+      ? THEME_MEDIA.map((query) => window.matchMedia(query))
+      : [];
+  for (const query of queries) query.addEventListener("change", onChange);
+  return () => {
+    observer.disconnect();
+    for (const query of queries) query.removeEventListener("change", onChange);
+  };
 }
 
 /** Resolve the current editor theme variant from the live DOM appearance state. */
@@ -52,14 +64,19 @@ export function readEditorThemeVariant(): EditorThemeVariant {
   if (typeof document === "undefined") return "dark";
   const appTheme: "light" | "dark" =
     document.documentElement.dataset.theme === "light" ? "light" : "dark";
-  const prefersHighContrast =
+  if (matches("(forced-colors: active)")) {
+    return matches("(prefers-color-scheme: light)") ? "high-contrast-light" : "high-contrast-dark";
+  }
+  // Outside forced colours the light variant stays correct: its high-contrast `--ed-*` step-ups
+  // apply through the live design tokens.
+  if (matches("(prefers-contrast: more)") && appTheme === "dark") return "high-contrast";
+  return appTheme;
+}
+
+function matches(query: string): boolean {
+  return (
     typeof window !== "undefined" &&
     typeof window.matchMedia === "function" &&
-    (window.matchMedia("(prefers-contrast: more)").matches ||
-      window.matchMedia("(forced-colors: active)").matches);
-  // The editor package ships a single dark high-contrast variant (hc-black base), so escalate to it
-  // only in dark mode. In light mode the high-contrast `--ed-*` token step-ups already apply through
-  // the live design tokens, so the light variant stays correct.
-  if (prefersHighContrast && appTheme === "dark") return "high-contrast";
-  return appTheme;
+    window.matchMedia(query).matches
+  );
 }

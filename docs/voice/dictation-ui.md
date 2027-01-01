@@ -46,13 +46,14 @@ browser, the affordance is simply absent — there is no broken or disabled-look
 
 Every failure resolves to a non-blocking message that leaves the composer fully usable (AC4):
 
-| Condition                               | UI outcome                                                          |
-| --------------------------------------- | ------------------------------------------------------------------- |
-| Microphone permission denied            | Alert: allow microphone access, then retry with the microphone.     |
-| No microphone device                    | Alert: connect a microphone and try again.                          |
-| Browser cannot capture                  | No microphone affordance is rendered at all.                        |
-| `VOICE_UNAVAILABLE` (503)               | Alert: dictation is not available right now.                        |
-| Provider error / timeout / rate-limited | Alert: dictation could not be completed; retry with the microphone. |
+| Condition                              | UI outcome                                                         |
+| -------------------------------------- | ------------------------------------------------------------------ |
+| Microphone permission denied           | Alert: allow microphone access, then retry with the microphone.    |
+| No microphone device                   | Alert: connect a microphone and try again.                         |
+| Browser cannot capture                 | No microphone affordance is rendered at all.                       |
+| `VOICE_UNAVAILABLE` (503)              | Alert: speech recognition is unavailable; type or try again later. |
+| Recording failed                       | Alert: recording failed; check microphone and browser access.      |
+| Provider error / timeout / lost server | Alert: transcription failed; dictate again or type.                |
 
 ## Privacy
 

@@ -246,6 +246,7 @@ async function assembleDiscoveryContext(
   allowEmbeddingProviders: boolean,
 ): Promise<{ readonly pack: CodingContextPack; readonly wire: CodingContextWirePack }> {
   const pack = await assembleCodingContext(buildDiscoveryRequest(ctx.request), {
+    editorOperation: "test-generation",
     deps: ctx.deps,
     realRoot: ctx.realRoot,
     fs: ctx.fs,

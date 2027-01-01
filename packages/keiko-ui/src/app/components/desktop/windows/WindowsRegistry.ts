@@ -139,6 +139,8 @@ export type WindowCfgByType = {
     readonly rootBinding?: "coding-repository";
     /** One-shot: `projectPath` was handed off by the Files window's Git button (#4103 F2). */
     readonly connectRepository?: boolean;
+    /** The person closed the shown repository: the window stays on its start page. */
+    readonly repositoryClosed?: boolean;
     readonly gitChangeBaseRef?: string;
     readonly gitChangeHeadRef?: string;
   };
@@ -206,7 +208,6 @@ export interface WindowRenderContext {
   readonly minimalChat?: boolean;
   readonly compact?: boolean;
   readonly controlsNarrow?: boolean;
-  readonly barCompact?: boolean;
   readonly workflowCompact?: boolean;
   readonly linkedRoot: string | null;
   readonly linkedFilePath: string | undefined;
@@ -517,8 +518,12 @@ const PARTIAL: Readonly<Record<WindowType, PartialDef>> = {
     titleKey: "window.type.inspector.title",
     icon: "layers",
     descKey: "window.type.inspector.desc",
-    w: 290,
-    h: 440,
+    w: 300,
+    h: 600,
+    min: { w: 215, h: 260 },
+    // Its rows wrap, so the content holds down to the minimum width; a stored or resized Inspector
+    // narrower than the default stays readable.
+    tiny: { w: 215 - WINDOW_FRAME_BORDER_PX, h: DEFAULT_TINY.h },
     tool: true,
     singleton: true,
   },
@@ -851,28 +856,3 @@ export function localizedWindowConfigFields(
 ): readonly LocalizedConfigField[] {
   return (WIN_TYPES[type].config ?? []).map((field) => localizedConfigField(t, field));
 }
-
-// Wave 5 palette ordering. Cards first, then tools.
-export const TYPE_ORDER: readonly WindowType[] = [
-  "chat",
-  "chatHistory",
-  "codingHistory",
-  "memoria",
-  "connector",
-  "localKnowledge",
-  "integ",
-  "problems",
-  "figma",
-  "figmaJson",
-  "files",
-  "editor",
-  "governedGit",
-  "governedPullRequest",
-  "quality",
-  "promptEnhancer",
-  "relationships",
-  "inspector",
-  "activity",
-  "settings",
-  "workspaceTrust",
-];

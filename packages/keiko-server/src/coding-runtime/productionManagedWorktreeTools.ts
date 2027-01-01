@@ -1,3 +1,4 @@
+import type { OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { runUnnamedWrite, turnsAtWorkIn, type TurnAtWork } from "./nativeWriteGate.js";
 import { approvalRequestSignal, bindApprovalRequest } from "./approvalRequest.js";
 import { projectedWorkspace } from "./runtimeIdentifiers.js";
@@ -17,6 +18,8 @@ import type {
   RuntimeGitService,
 } from "../gitDelivery/runtimeGitService.js";
 import type {
+  VerificationAttemptLease,
+  VerificationReserveRefusal,
   VerificationTicketOutcome,
   VerifiedCommitService,
 } from "../gitDelivery/verifiedCommitTypes.js";
@@ -49,6 +52,10 @@ import {
   NATIVE_SHELL_SKIP_PREFIX,
   type VerificationStepOutput,
 } from "@oscharko-dev/keiko-verification";
+import type {
+  PackageScriptChange,
+  PackageScriptRun,
+} from "@oscharko-dev/keiko-verification/internal/package-scripts";
 import { codingWorkbenchPolicyEffectFor } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 
@@ -151,7 +158,6 @@ import { openCodeNativeCreditedKinds } from "./opencodeNativePolicy.js";
 import {
   codingVerificationTargetDigest,
   ProjectCheckTargets,
-  type NativeCheckTarget,
   type GovernedCheckRequest,
 } from "./projectCheckTargets.js";
 import { checkOrderNowMs } from "../gitDelivery/checkOrder.js";
@@ -414,6 +420,9 @@ const CODING_RUNTIME_VERIFICATION_OPERATION = defineActivityLogOperation({
         "credit-unavailable",
         "native-proof",
         "shared-target",
+        "script-changed",
+        "script-unknown",
+        "script-probe-failed",
         "superseded",
       ],
     },
@@ -595,7 +604,10 @@ export interface ProductionManagedWorktreeToolInput {
   /** Server-captured catalog projection; legacy compositions retain direct tools. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
   /** The backend's server-owned shell capability, independent of the verification command backend. */
+  /** LEGACY-WINDOWS-TOOLS: the mapped Windows shell supplied by the backend. */
   readonly windowsMappedShell?: boolean | undefined;
+  /** The run's isolation on Windows (`opencodeToolIsolation.ts`). */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   readonly ciRepairBudget?: CiRepairExecutionBudget;
   readonly ciObservationService?: CiObservationService;
   readonly draftDeliveryService?: DraftDeliveryService;
@@ -840,6 +852,9 @@ export function createProductionManagedWorktreeToolFacade(
   const checkTargets = new ProjectCheckTargets(
     input.workspaceRoot,
     input.windowsMappedShell === true,
+    (error) => {
+      recordScriptProbeFailure(input, undefined, error);
+    },
   );
   const order = new CheckResultOrder();
   const facade = createRuntimeCodingToolFacade(
@@ -849,6 +864,7 @@ export function createProductionManagedWorktreeToolFacade(
     {
       toolProfile: input.toolProfile,
       windowsMappedShell: input.windowsMappedShell,
+      toolIsolation: input.toolIsolation,
       nativeTextRead: readEdit.nativeTextRead,
       nativeFileIO: readEdit.nativeFileIO,
       invocationRegistry: input.invocationRegistry,
@@ -1978,7 +1994,7 @@ async function runVerificationCall(
     holdRedResult(run.order, made, check, scope.arrivedAtMs);
     // The run is told of one the runner withheld: it ran red, whatever kept its report back.
     if (made.outcome === "threw" && made.report !== undefined)
-      tellRunOfCheck(input, run.sequence, made.report, check, executed);
+      tellRunOfCheck(input, run, request, made.report, check, executed);
     return made;
   };
   const attempt = await attemptWithDecisions(attemptCheck, (error) =>
@@ -2000,7 +2016,7 @@ async function runVerificationCall(
   const { report, admittedAtMs } = attempt;
   if (supersededReport(input, { order: run.order, admittedAtMs }, report, check))
     observeVerificationExecution(input, target, report, executed);
-  else tellRunOfCheck(input, run.sequence, report, check, executed);
+  else tellRunOfCheck(input, run, request, report, check, executed);
   return verificationOutcome(input, attempt, guard, signal);
 }
 
@@ -2011,14 +2027,21 @@ type ShownCheck = Parameters<CheckResultOrder["counts"]>[0] & {
 /** A check that ran counts in the run's ledger and is shown. */
 function tellRunOfCheck(
   input: ProductionManagedWorktreeToolInput,
-  sequence: { value: number },
+  {
+    sequence,
+    checkTargets,
+  }: { readonly sequence: { value: number }; readonly checkTargets: ProjectCheckTargets },
+  request: GovernedCheckRequest,
   report: VerificationReport,
   check: ShownCheck,
   executed: CodingVerificationExecutedObserver | undefined,
 ): void {
   observeVerificationExecution(input, check.target, report, executed);
   sequence.value += 1;
-  publishVerification(input, sequence.value, report, check);
+  const scriptChange = checkTargets.governedScriptChange(request, scriptsRun(report), (error) => {
+    recordScriptProbeFailure(input, check.verifierId, error);
+  });
+  publishVerification(input, sequence.value, report, { ...check, scriptChange });
 }
 
 /**
@@ -2176,6 +2199,26 @@ function verificationRanAStep(report: VerificationReport): boolean {
   );
 }
 
+/** The package scripts of the steps that ran; a step whose script file Windows refused ran none. */
+function scriptsRun(report: VerificationReport): readonly Omit<PackageScriptRun, "folder">[] {
+  const ran = new Set<string>(["passed", ...EXECUTED_RED_STATUSES]);
+  return report.results.flatMap<Omit<PackageScriptRun, "folder">>(
+    ({ status, scriptName, detail, completedScriptNames }) => {
+      if (scriptName === undefined || !ran.has(status) || windowsScriptRefusal(detail)) return [];
+      if (completedScriptNames !== undefined)
+        return completedScriptNames.map((script) => ({ script, mainOnly: true }));
+      // A failure in a pre-script can leave the named main script untouched.
+      return [
+        {
+          script: scriptName,
+          mainOnly: true,
+          ...(status === "passed" ? {} : { conditional: true }),
+        },
+      ];
+    },
+  );
+}
+
 type RefusedAttempt = Extract<VerificationAttempt, { readonly outcome: "refused" }>;
 
 type VerificationAttempt =
@@ -2293,6 +2336,22 @@ type VerificationAttemptScope = VerificationCheckScope & {
   readonly checkTargets: ProjectCheckTargets;
 };
 
+function reserveCheck(
+  input: ProductionManagedWorktreeToolInput,
+): VerificationAttemptLease | VerificationReserveRefusal | undefined {
+  return input.verifiedCommitService?.reserveVerification?.(input.workspaceRoot);
+}
+
+function revokedAttempt(
+  input: ProductionManagedWorktreeToolInput,
+  condition: VerificationLivenessRefusal,
+): RefusedAttempt {
+  return {
+    outcome: "refused",
+    result: verificationPortRefusal(input, "verification-authority-revoked", condition),
+  };
+}
+
 /**
  * One whole attempt at the verification effect, extracted so it can be made a second time after an
  * operator's package-script trust decision. Extracting it rather than retrying `runToReport` alone
@@ -2315,12 +2374,13 @@ async function runVerificationAttempt(
   // Built on demand, never in advance: `verificationPortRefusal` EMITS the refusal diagnostic as a
   // side effect, so materialising it up front would report a revoked authority on every attempt
   // that then succeeded.
-  const revoked = (condition: VerificationLivenessRefusal): RefusedAttempt => ({
-    outcome: "refused",
-    result: verificationPortRefusal(input, "verification-authority-revoked", condition),
-  });
+  const revoked = (condition: VerificationLivenessRefusal): RefusedAttempt =>
+    revokedAttempt(input, condition);
+  const lease = reserveCheck(input);
+  if (typeof lease === "string") return verificationBusy(input);
   try {
-    const begun = await beginCandidateVerification(input);
+    const begun = await beginCandidateVerification(input, lease);
+    if (begun?.kind === "busy") return verificationBusy(input);
     const beforeRun = verificationLivenessRefusal(input, guard, signal);
     if (beforeRun !== undefined) return revoked(beforeRun);
     const runInput = verificationRunInput(
@@ -2348,6 +2408,8 @@ async function runVerificationAttempt(
   } catch (error) {
     const refusal = verificationLivenessRefusal(input, guard, signal);
     return refusal === undefined ? failedVerificationAttempt(input, error) : revoked(refusal);
+  } finally {
+    lease?.release();
   }
 }
 
@@ -2536,6 +2598,43 @@ async function settleWorkspaceScriptTrust(
   requestOperatorDecision("workspace-script-trust", OPERATOR_DECISION_WAIT_OUTCOMES[outcome]);
   recordOperatorDecisionWait(input, "workspace-script-trust", outcome, ceilingMs);
   return outcome === "granted";
+}
+
+/** The person's script trust for the run's project, for a shell line that runs its checks. */
+export interface ProjectScriptTrustPort {
+  readonly trusted: () => boolean;
+  /** Asks once and waits; a question nobody answered is not asked again in the same run. */
+  readonly ask: (signal?: AbortSignal) => Promise<boolean>;
+}
+
+/**
+ * The same trust, question and wait Keiko's own check uses before it runs a project's scripts on the
+ * host, for the runtime's own shell where nothing confines it (Windows).
+ */
+export function createProjectScriptTrustPort(
+  input: ProductionManagedWorktreeToolInput,
+): ProjectScriptTrustPort {
+  const trusted = (): boolean =>
+    input.verificationRunner.scriptTrustFor?.(input.workspaceRoot, effectiveModeOf(input), "host")
+      ?.trusted === true;
+  let unanswered = false;
+  let open: Promise<boolean> | undefined;
+  const settle = async (signal: AbortSignal | undefined): Promise<boolean> => {
+    const granted = await settleWorkspaceScriptTrust(input, signal, Date.now(), "host");
+    unanswered = !granted && signal?.aborted !== true;
+    return granted;
+  };
+  return {
+    trusted,
+    ask: (signal): Promise<boolean> => {
+      if (trusted()) return Promise.resolve(true);
+      if (unanswered) return Promise.resolve(false);
+      open ??= settle(signal).finally(() => {
+        open = undefined;
+      });
+      return open;
+    },
+  };
 }
 
 function recordOperatorDecisionWait(
@@ -2799,7 +2898,10 @@ function isolationUnavailable(
   return status === "denied" && report.results.some(isIsolationUnavailableDenial);
 }
 
-type RunShell = Pick<ProductionManagedWorktreeToolInput, "toolProfile" | "windowsMappedShell">;
+type RunShell = Pick<
+  ProductionManagedWorktreeToolInput,
+  "toolProfile" | "windowsMappedShell" | "toolIsolation"
+>;
 
 // The host cannot isolate the governed verifier. A run whose model has no shell has no way left to
 // verify, so the run itself is blocked and the model is told to stop looking for one. A run with a
@@ -2950,10 +3052,17 @@ type CandidateVerificationStart =
   | VerificationTicketOutcome
   | { readonly kind: "proof-unavailable"; readonly cause: CommitProofUnavailableCause };
 
+function verificationBusy(input: ProductionManagedWorktreeToolInput): RefusedAttempt {
+  emitVerificationDiagnostic(input, "checkout-busy", "verification-refused");
+  return { outcome: "refused", result: { status: "failed", reasonCode: "checkout-busy" } };
+}
+
 async function beginCandidateVerification(
   input: ProductionManagedWorktreeToolInput,
+  lease?: VerificationAttemptLease,
 ): Promise<CandidateVerificationStart | undefined> {
   try {
+    if (lease !== undefined) return await lease.begin();
     return await input.verifiedCommitService?.beginVerification();
   } catch (error) {
     return { kind: "proof-unavailable", cause: recordCommitProofFailure(input, "begin", error) };
@@ -3307,9 +3416,9 @@ function publishVerification(
   input: ProductionManagedWorktreeToolInput,
   sequence: number,
   report: VerificationReport,
-  check: ShownCheck,
+  check: ShownCheck & { readonly scriptChange: PackageScriptChange },
 ): void {
-  const { editRevision } = check;
+  const { editRevision, scriptChange } = check;
   const failure = modelVerificationFailure(report);
   const event: CodingWorkbenchRuntimeEvent = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
@@ -3329,6 +3438,7 @@ function publishVerification(
       ...(notRunCount(report) === 0 ? {} : { notRunCount: notRunCount(report) }),
       skippedCount: report.counts.skipped,
       durationMs: report.durationMs,
+      ...scriptChangeFact(scriptChange),
     },
     passedCount: report.counts.passed,
     failedCount: failedCount(report),
@@ -3341,6 +3451,51 @@ function publishVerification(
     throw new Error("runtime-verification-event-invalid");
   }
   input.onRuntimeEvent(event);
+  recordScriptChange(input, check.verifierId, scriptChange);
+}
+
+/** What the result of a check says about its script: only a proven change is said. */
+function scriptChangeFact(change: PackageScriptChange): { readonly scriptChanged?: true } {
+  return change === "changed" ? { scriptChanged: true } : {};
+}
+
+/** The scripts of a shown check changed during the run, or Keiko cannot tell; else no line. */
+function recordScriptChange(
+  input: ProductionManagedWorktreeToolInput,
+  verifierId: VerificationKind,
+  change: PackageScriptChange,
+): void {
+  if (change === "unchanged") return;
+  (input.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      CODING_RUNTIME_VERIFICATION_OPERATION,
+      { correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID },
+      { state: change === "changed" ? "script-changed" : "script-unknown", verifierId },
+    ),
+  );
+}
+
+function recordScriptProbeFailure(
+  input: ProductionManagedWorktreeToolInput,
+  verifierId: VerificationKind | undefined,
+  error: unknown,
+): void {
+  (input.activityLog ?? processServerLogSink()).write(
+    activityLogEvent(
+      CODING_RUNTIME_VERIFICATION_OPERATION,
+      {
+        correlationId: toolRunCorrelationId(input) ?? UNKNOWN_CORRELATION_ID,
+        level: "warn",
+        errorKind: "unavailable",
+      },
+      {
+        state: "script-probe-failed",
+        ...(verifierId === undefined ? {} : { verifierId }),
+        frames: keikoStackFrames(error),
+        causeChain: causeChain(error),
+      },
+    ),
+  );
 }
 
 /**
@@ -3361,7 +3516,7 @@ function nativeVerificationHooks(
     blocked: input.verificationBlocked,
     publish: (result): void => {
       sequence += 1;
-      publishNativeVerification(input, sequence, result, checkTargets.native(result), order);
+      publishNativeVerification(input, sequence, result, checkTargets, order);
     },
     credited: (resources, readScripts): readonly VerificationKind[] =>
       openCodeNativeCreditedKinds(
@@ -3371,7 +3526,7 @@ function nativeVerificationHooks(
           : undefined,
         input.windowsMappedShell,
       ),
-    commitProof: (): CodingToolNativeCommitProof | undefined =>
+    commitProof: (): CodingToolNativeCommitProof | VerificationReserveRefusal | undefined =>
       nativeCommitProof(input, checkTargets),
   };
 }
@@ -3387,13 +3542,18 @@ function nativeVerificationHooks(
 function nativeCommitProof(
   input: ProductionManagedWorktreeToolInput,
   checkTargets: ProjectCheckTargets,
-): CodingToolNativeCommitProof | undefined {
+): CodingToolNativeCommitProof | VerificationReserveRefusal | undefined {
   if (input.verifiedCommitService === undefined) return undefined;
   const editRevision = input.verificationRevision?.();
   // Taken before the ticket's Git read: the shell line does not wait for it.
   const admittedAtMs = checkOrderNowMs();
-  const opened = openNativeCommitProof(input);
+  const lease = input.verifiedCommitService.reserveVerification?.(input.workspaceRoot, "native");
+  if (typeof lease === "string") return lease;
+  const opened = openNativeCommitProof(input, lease);
   return {
+    discard: (): void => {
+      lease?.release();
+    },
     settle: (outcome): void => {
       const { checkScopeDigest } = outcome;
       void settleNativeCommitProof(input, opened, outcome, {
@@ -3401,15 +3561,20 @@ function nativeCommitProof(
         editRevision,
         admittedAtMs,
         arrivedAtMs: () => outcome.arrivedAtMs,
-      });
+      })
+        .catch((error: unknown) => {
+          recordCommitProofFailure(input, "complete", error);
+        })
+        .finally(() => lease?.release());
     },
   };
 }
 
 async function openNativeCommitProof(
   input: ProductionManagedWorktreeToolInput,
+  lease: VerificationAttemptLease | undefined,
 ): Promise<{ readonly begun: CandidateVerificationStart | undefined; readonly atMs: number }> {
-  const begun = await beginCandidateVerification(input);
+  const begun = await beginCandidateVerification(input, lease);
   return { begun, atMs: Date.now() };
 }
 
@@ -3671,14 +3836,18 @@ function publishNativeVerification(
   input: ProductionManagedWorktreeToolInput,
   sequence: number,
   result: CodingToolNativeVerificationResult,
-  target: NativeCheckTarget,
+  checkTargets: ProjectCheckTargets,
   order: CheckResultOrder,
 ): void {
+  const target = checkTargets.native(result);
   result.executed?.(target.digest);
   if (supersededNative(input, order, result, target.digest)) return;
   const status = result.passed ? "passed" : "failed";
   const passedCount = result.passed ? 1 : 0;
   const failedCount = result.passed ? 0 : 1;
+  const scriptChange = checkTargets.nativeScriptChange(result.line, result.passed, (error) => {
+    recordScriptProbeFailure(input, result.kind, error);
+  });
   const event: CodingWorkbenchRuntimeEvent = {
     schemaVersion: CODING_WORKBENCH_RUNTIME_CONTRACT_VERSION,
     eventId: `event-runtime-verification-${String(sequence)}`,
@@ -3695,6 +3864,7 @@ function publishNativeVerification(
       failedCount,
       skippedCount: 0,
       durationMs: result.durationMs,
+      ...scriptChangeFact(scriptChange),
     },
     passedCount,
     failedCount,
@@ -3709,6 +3879,7 @@ function publishNativeVerification(
   input.onRuntimeEvent(event);
   if (result.creditedBy !== undefined)
     recordVerificationCredited(input, result.kind, result.creditedBy);
+  recordScriptChange(input, result.kind, scriptChange);
   if (target.sameAsGoverned) recordSharedVerificationTarget(input, result.kind);
 }
 

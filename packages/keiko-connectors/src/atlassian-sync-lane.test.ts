@@ -321,6 +321,50 @@ describe("runAtlassianSyncFetch", () => {
     expect(outcome.progress).toMatchObject({ fetchedItems: 1, skippedItems: 1 });
   });
 
+  it.each([
+    ["timeout", "missing", "missing", 0, 2, 1],
+    ["missing", "timeout", "missing", 0, 2, 1],
+    ["timeout", "item", "item", 1, 1, 1],
+    ["item", "timeout", "item", 1, 1, 1],
+    ["denied", "item", "denied", 1, 1, 1],
+    ["item", "denied", "denied", 1, 1, 1],
+    ["item", "item", "item", 2, 0, 0],
+  ] as const)(
+    "publishes one disposition for duplicate refs settled %s then %s",
+    async (first, second, disposition, fetchedItems, skippedItems, failedItems) => {
+      const key = "duplicate";
+      const page = item(key);
+      const replies = {
+        item: { kind: "item", item: page },
+        missing: { kind: "missing" },
+        timeout: { kind: "skipped", reason: "timeout" },
+        denied: { kind: "skipped", reason: "permission-denied" },
+      } satisfies Readonly<Record<string, AtlassianSyncItemFetchOutcome>>;
+      const attempts = [replies[first], replies[second]];
+      const source: AtlassianSyncSource = {
+        ...scriptedSource([key, key], {}).source,
+        fetchItem: () => {
+          const next = attempts.shift();
+          if (next === undefined) throw new Error("Unexpected duplicate fetch");
+          return Promise.resolve(next);
+        },
+      };
+      const outcome = await runAtlassianSyncFetch({
+        source,
+        http: idleHttp,
+        bounds: bounds({ maxConcurrency: 1 }),
+      });
+
+      expect(outcome).toMatchObject({
+        status: "completed",
+        enumeratedItemKeys: disposition === "missing" ? [] : [key],
+        items: disposition === "item" ? [page] : [],
+        failures: disposition === "denied" ? [{ itemKey: key, reason: "permission-denied" }] : [],
+        progress: { enumeratedItems: 2, fetchedItems, skippedItems, failedItems },
+      });
+    },
+  );
+
   it("waits for every dispatched fetch to settle before returning, so no fetch or onProgress callback fires after the run's promise has settled (budget exhaustion mid-run)", async () => {
     // Regression for KEIKO-0758: `Promise.all` used to settle on the FIRST worker rejection and
     // abandon its still-running siblings. Two refs race at maxConcurrency 2: "fast" exhausts the

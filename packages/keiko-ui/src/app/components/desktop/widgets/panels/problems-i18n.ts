@@ -89,3 +89,12 @@ export function useProblemsTranslate(): ProblemsTranslate {
     [locale],
   );
 }
+
+const LOCKFILE_MISMATCH_MESSAGES = {
+  en: "The npm lockfile and package.json declarations differ. Restore the matching declarations or update and review the lockfile, then run verification again.",
+  de: "Das npm-Lockfile und die Angaben in package.json stimmen nicht überein. Stelle die passenden Angaben wieder her oder aktualisiere und prüfe das Lockfile. Starte dann die Verifikation erneut.",
+} satisfies Readonly<Record<Locale, string>>;
+
+export function useVerificationLockfileMismatchMessage(): string {
+  return LOCKFILE_MISMATCH_MESSAGES[useLocale()];
+}

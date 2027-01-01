@@ -78,6 +78,36 @@ describe("useCodingWorkbenchRevert", () => {
     expect(getRevertStateMock).not.toHaveBeenCalled();
   });
 
+  it("keeps a damaged Undo notice on an ended run until it is dismissed", async () => {
+    const ended = { ...LIVE, live: false, settled: true };
+    getRevertStateMock.mockResolvedValue(
+      active({ ...STATE, fileCount: 0, unavailable: "undo-record-damaged" }),
+    );
+    const { result } = renderHook(() => useCodingWorkbenchRevert(ended));
+    await elapse();
+    expect(result.current.revert?.unavailable).toBe("undo-record-damaged");
+  });
+
+  it("tells what a crash left of an undo however the run ended, but offers no new one", async () => {
+    const interrupted = {
+      action: "undo",
+      written: { count: 1, paths: ["a.txt"] },
+      outstanding: { count: 1, paths: ["b.txt"] },
+      byHand: { count: 0, paths: [] },
+      unclear: { count: 0, paths: [] },
+    } as const;
+    const ended = { ...LIVE, live: false, settled: true };
+    getRevertStateMock.mockResolvedValue(active({ ...STATE, interrupted }));
+    const { result } = renderHook(() => useCodingWorkbenchRevert(ended));
+    await elapse();
+    expect(result.current.revert?.interrupted).toEqual(interrupted);
+
+    getRevertStateMock.mockResolvedValue(active());
+    const other = renderHook(() => useCodingWorkbenchRevert(ended));
+    await elapse();
+    expect(other.result.current.revert).toBeNull();
+  });
+
   // Where the system has no Undo (#74), the card needs the reason also after the run settled.
   it.each([true, false])("passes on why there is no Undo (live: %s)", async (live) => {
     getRevertStateMock.mockResolvedValue({ session: "active", unavailable: "windows" });

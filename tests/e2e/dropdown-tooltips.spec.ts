@@ -1,4 +1,5 @@
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
+import { watchPageErrors } from "./support/page-errors.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -9,8 +10,7 @@ const OVERFLOW_MODEL_ID =
   "e2e-long-model-identifier-for-overflow-tooltip-coverage-with-an-explicit-readable-suffix-2026-10-19";
 
 function collectPageErrors(page: Page): () => void {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = watchPageErrors(page);
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });

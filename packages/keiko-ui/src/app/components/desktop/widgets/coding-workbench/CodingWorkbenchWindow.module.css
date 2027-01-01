@@ -62,6 +62,8 @@
 .resourceState[data-tone="warning"],
 .activityBadge[data-state="waiting-for-trust"],
 .activityBadge[data-state="isolation-unavailable"],
+.activityBadge[data-state="runner-unavailable"],
+.activityBadge[data-state="runner-refused"],
 .activityBadge[data-state="scripts-refused"],
 .activityBadge[data-state="dependencies-unavailable"],
 .activityBadge[data-state="waiting-for-approval"],
@@ -456,6 +458,12 @@
   background: transparent;
 }
 
+/* The line with project, location and branch adds its height to the dock's half. The input grows by
+   that half, so a long draft of a new task would otherwise push the line out of view. */
+.session:has([data-place-open="true"]) {
+  --workbench-dock-share: calc(50% + var(--control-height) + var(--space-3));
+}
+
 /* The run stands still until the person decides, so the decision card may take more of the window. */
 .session:has(.cmpDockNotices[data-decision="true"]) {
   --workbench-dock-share: 75%;
@@ -745,6 +753,10 @@ output.helpText {
   color: var(--feedback-warning);
 }
 
+.cmpEarlierSummaryDraft {
+  margin: var(--space-3) var(--space-6);
+}
+
 .cmpTaskSeedOverflow {
   display: grid;
   align-items: start;
@@ -880,34 +892,47 @@ output.helpText {
   min-width: 0;
 }
 
-/* In the composer every chip shares one row: each starts short and grows to its whole name while
-   the row has room, the branch first, and only a tight row shortens a name or wraps. */
-.cmpComposerConfiguration {
-  /* No basis of its own: long names never push the send button onto a row of its own. */
-  flex: 1 1 0;
-  min-width: min(100%, 20rem);
-}
-
-.cmpComposerConfiguration > .cmpRepositorySelector {
+/* The three choices of the place. They are laid out by the selector itself, save above the composer,
+   where they keep one line of their own. */
+.cmpRepositorySelectorPlace {
   display: contents;
 }
 
-.cmpComposerConfiguration .cmpRepositorySelectorChip {
-  flex: 1 1 7.5rem;
-  max-width: max-content;
-}
-
-.cmpComposerConfiguration .cmpRepositorySelectorChip[data-chip="branch"] {
-  flex-grow: 3;
-}
-
-.cmpComposerConfiguration .cmpRepositorySelectorChip > [role="combobox"] {
+/* Above the composer's card the place of a new task takes one line: a long name is shortened inside
+   its chip, the branch before the project. A message about the place takes the line below. */
+[data-place-open] > .cmpRepositorySelector {
+  --border-subtle: var(--border-strong);
   width: auto;
+  gap: 6px;
+}
+
+[data-place-open] .cmpRepositorySelectorPlace {
+  display: flex;
+  min-width: 0;
+  flex: 1 0 100%;
+  gap: 6px;
+  margin-block: var(--space-1) var(--space-2);
+}
+
+[data-place-open] .cmpRepositorySelectorChip {
+  flex: 0 1 auto;
   max-width: 22rem;
 }
 
-.cmpComposerConfiguration .cmpRepositorySelectorNotice {
-  order: 1;
+[data-place-open] .cmpRepositorySelectorChip > [role="combobox"] {
+  width: 100%;
+  min-width: 0;
+  gap: var(--space-4);
+  color: var(--text-primary);
+}
+
+[data-place-open] .cmpRepositorySelectorNotice:not(:empty) {
+  flex: 1 0 100%;
+}
+
+/* A begun conversation has its place: the plus brings the line back. A message stays in view. */
+[data-place-open="false"] .cmpRepositorySelectorPlace {
+  display: none;
 }
 
 .cmpSetupSelector {
@@ -1021,32 +1046,9 @@ output.helpText {
   font-size: var(--text-caption);
 }
 
-/* The reasoning chip, like the model chip (composer/composerParts.module.css), shows its whole
-   label instead of the select's default ellipsis bound. */
-.reasoningControl :global(.cmp-model-select) {
-  max-width: none;
-}
-
 .sourceControl {
   flex: 0 1 7.5rem;
   max-width: 7.5rem;
-}
-
-.reasoningControl {
-  flex: 0 1 8.5rem;
-  max-width: 8.5rem;
-}
-
-/* The run authority is never cut to "Full a…": it is the one chip that states what Keiko may do.
-   The shared chip trigger is `width: 100%; max-width: 100%`, a cyclic percentage that sized this
-   content-sized chip below its own label; the trigger takes its content width here instead. */
-.authorityControl {
-  flex: 0 0 auto;
-}
-
-.authorityControl > .cmpAuthorityTrigger {
-  width: auto;
-  max-width: none;
 }
 
 .inlineActions,
@@ -1773,9 +1775,14 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
 }
 
 .toolCard .activityBadge {
+  display: block;
+  min-inline-size: 0;
   border: 0;
   background: transparent;
   padding: 0;
+  overflow-wrap: anywhere;
+  text-align: end;
+  white-space: normal;
 }
 
 .toolIcon {
@@ -1825,14 +1832,33 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   flex: 1 1 auto;
 }
 
+.toolMeta:has(> .cmpEditGuidance) {
+  flex-wrap: wrap;
+  row-gap: var(--space-1);
+}
+
+.cmpEditGuidance {
+  flex-basis: 100%;
+  min-width: 0;
+  overflow-wrap: anywhere;
+  white-space: normal;
+  color: var(--text-secondary);
+}
+
 .toolMeta .timelineTitle {
   flex: 0 0 auto;
+  max-inline-size: 100%;
   overflow: hidden;
   color: var(--text-primary);
   font-size: var(--text-body-sm);
   font-weight: var(--weight-medium);
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+
+/* A case with a text outcome can grow to keep both labels readable in a narrow window. */
+.cmpActivitySummary:has(> .activityBadge) .toolMeta .timelineTitle {
+  white-space: normal;
 }
 
 .toolName {
@@ -1846,6 +1872,15 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   text-overflow: ellipsis;
   vertical-align: top;
   white-space: nowrap;
+}
+
+.cmpFullPath,
+.cmpActivitySummary:focus-visible .cmpPathTail {
+  display: none;
+}
+
+.cmpActivitySummary:focus-visible .cmpFullPath {
+  display: inline;
 }
 
 .cmpActivitySummary:focus-visible .toolName {
@@ -1876,6 +1911,20 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
   font-variant-numeric: tabular-nums;
 }
 
+/* Reserve the first line for the operation, subject and controls when the transcript narrows. */
+@container (max-width: 520px) {
+  .cmpActivitySummary:has(> .cmpChangeStat) {
+    flex-wrap: wrap;
+    row-gap: var(--space-1);
+  }
+
+  .cmpActivitySummary > .cmpChangeStat {
+    order: 1;
+    flex-basis: 100%;
+    text-align: end;
+  }
+}
+
 .cmpChangeAdded {
   color: var(--accent-text);
 }
@@ -1888,8 +1937,9 @@ summary:has(> .cmpDisclosureChevron)::-webkit-details-marker {
    Keiko refused states a boundary and is information; one that waits for the person to move a
    leftover file is a warning, because they can act now. */
 .toolCard[data-tool-state="failed"] .toolIcon,
-.toolCard[data-tool-state="exited"] .toolIcon,
-.toolCard[data-failure-origin] .toolIcon {
+.toolCard[data-failure-origin="invalid-arguments"] .toolIcon,
+.toolCard[data-failure-origin="timed-out"] .toolIcon,
+.toolCard[data-failure-origin="tool-error"] .toolIcon {
   color: var(--feedback-danger);
 }
 
@@ -2525,6 +2575,14 @@ fieldset.questionOptions {
   padding: 0;
 }
 
+/* An answer still missing is a usage state: the warning edge of an invalid field, here around the
+   whole question. An outline moves nothing and stays visible in forced colors. */
+.questionFieldset[aria-invalid="true"] {
+  border-radius: var(--radius-sm);
+  outline: 1px solid color-mix(in oklch, var(--feedback-warning) 70%, var(--input-border));
+  outline-offset: var(--space-1);
+}
+
 .questionPrompt {
   margin: 0;
   overflow-wrap: anywhere;
@@ -2897,18 +2955,6 @@ fieldset.questionOptions {
         )
       );
   }
-
-  .cmpComposerConfiguration {
-    /* Contains the hidden labels of its chips: otherwise they add height to the dock, which then
-       follows an end nobody sees and scrolls the draft away. */
-    position: relative;
-    /* Leave room for an additional line of translated composer guidance. */
-    max-block-size: max(
-      var(--control-height),
-      calc(var(--workbench-wrapped-room, var(--control-height)) - var(--space-7))
-    );
-    overflow-y: auto;
-  }
 }
 
 @container (max-width: 720px) {
@@ -2984,6 +3030,33 @@ fieldset.questionOptions {
   .changesFileList,
   .changesDiffPane .changesDiff {
     max-height: 32rem;
+  }
+}
+
+/* Narrow: the location says itself with its icon, and the names get the room of the carets. Both
+   keep their whole text in the tooltip and the accessible name. */
+@container (max-width: 520px) {
+  [data-place-open] .cmpRepositorySelectorChip .cmpPlaceChipCaret,
+  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] .cmpPlaceChipCopy {
+    display: none;
+  }
+
+  [data-place-open] .cmpRepositorySelectorChip > [role="combobox"] {
+    padding-inline: var(--space-3);
+  }
+
+  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] {
+    flex: none;
+  }
+
+  /* The project keeps its whole name up to nearly half the line; the branch takes the rest. */
+  [data-place-open] .cmpRepositorySelectorChip:not([data-chip]) {
+    max-width: 45%;
+    flex: none;
+  }
+
+  [data-place-open] .cmpRepositorySelectorChip[data-chip="branch"] {
+    flex-shrink: 1;
   }
 }
 
@@ -3222,6 +3295,13 @@ fieldset.questionOptions {
 
 .cmpChangeCard:empty {
   display: none;
+}
+
+/* A notice that stands alone is its own card; a second frame around it says nothing. */
+.cmpChangeCard:has(> [data-own-card]:only-child) {
+  border: 0;
+  padding: 0;
+  background: transparent;
 }
 
 .cmpChangeCard > .cmpChangesDisclosure {

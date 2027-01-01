@@ -120,6 +120,7 @@ import {
   connectGitChangeToChat,
   refreshGitChangeScope,
   fetchGitDeliveryCommitDraft,
+  fetchGitDeliveryCommitPreview,
   fetchGitDeliveryCommitApprove,
   fetchGitDeliveryLocalBranchCreate,
   fetchGitDeliveryPushApprove,
@@ -144,6 +145,7 @@ import {
   managedLspTestConfigurationDefaults,
 } from "@/test-utils/managed-lsp-settings-fixture";
 import { CORRELATION_HEADER } from "./bff-correlation";
+import { UnansweredSendError } from "./unanswered-send";
 import { journeyFixture } from "@/app/components/desktop/widgets/coding-workbench/_journeyOutcomeTestSupport";
 import {
   isGitObjectId,
@@ -1621,19 +1623,11 @@ describe("files API helpers", () => {
     });
     await applyWorkspaceReplace({
       root: "/repo",
-      files: [
-        {
-          path: "src/app.ts",
-          baseContentHash: "a".repeat(64),
-          edits: [
-            {
-              range: { startLine: 1, startColumn: 1, endLine: 1, endColumn: 7 },
-              originalText: "needle",
-              newText: "thread",
-            },
-          ],
-        },
-      ],
+      query: "needle",
+      mode: "literal",
+      caseSensitive: false,
+      replacement: "thread",
+      files: [{ path: "src/app.ts", baseContentHash: "a".repeat(64) }],
     });
 
     expect(fetchMock).toHaveBeenNthCalledWith(
@@ -1822,6 +1816,16 @@ describe("files API helpers", () => {
       code: "CONTRACT_VALIDATION_FAILED",
       status: 502,
     });
+  });
+
+  it("limits the Keiko filter to explicit status requests (#5050)", async () => {
+    const fetchMock = vi.fn().mockRejectedValue(new Error("request recorded"));
+    vi.stubGlobal("fetch", fetchMock);
+    await expect(fetchGitStatus("/repo", { hideKeikoFiles: true })).rejects.toThrow();
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/git/status?root=%2Frepo&hideKeikoFiles=true",
+      expect.any(Object),
+    );
   });
 
   it("encodes structured diff, blame, and optional ignored-status reads", async () => {
@@ -3668,6 +3672,24 @@ describe("sendDesktopChatStream — SSE residual lineBuffer flush", () => {
     expect(handlers.onError).not.toHaveBeenCalled();
   });
 
+  it("rejects a reply that reaches EOF without a terminal event after a token", async () => {
+    const stream = makeSseStream(['event: token\ndata: {"text":"Visible prefix"}\n\n']);
+    const handlers = makeStreamHandlers();
+    stubFetchWithoutChatPage(vi.fn().mockResolvedValue(makeSseResponse(stream)));
+    const correlationId = "ui_stream-unexpected-eof";
+
+    await expect(
+      sendDesktopChatStream(
+        { chatId: "c2", projectPath: "/repo", content: "hello" },
+        new AbortController().signal,
+        handlers,
+        correlationId,
+      ),
+    ).rejects.toMatchObject({ code: "GATEWAY_TRANSPORT", correlationId });
+    expect(handlers.onToken).toHaveBeenCalledExactlyOnceWith("Visible prefix");
+    expect(handlers.onDone).not.toHaveBeenCalled();
+  });
+
   it("rejects malformed contract-owned SSE payloads with a user-facing ApiError", async () => {
     const stream = makeSseStream([
       `event: done\ndata: ${JSON.stringify({ chat: { id: "c3" }, messages: "bad" })}\n\n`,
@@ -3810,7 +3832,7 @@ describe("sendDesktopChatStream — correlation id threading", () => {
     "reports established SSE ownership with %s without changing the supplied request identity",
     async (responseId) => {
       const fetchMock = vi.fn().mockResolvedValue(
-        new Response("", {
+        new Response('event: done\ndata: {"chat":{"id":"c6"},"messages":[]}\n\n', {
           headers: { "Content-Type": "text/event-stream", [CORRELATION_HEADER]: responseId },
         }),
       );
@@ -5122,6 +5144,20 @@ describe("Governed commit draft API", () => {
     vi.unstubAllGlobals();
   });
 
+  it("sends a repeated commit preview under the identity its report names", async () => {
+    const fetchMock = vi.fn().mockResolvedValue(jsonResponse({ schemaVersion: "1" }));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await fetchGitDeliveryCommitPreview({ projectId: "/repo" }, undefined, "corr-preview-retry");
+
+    expect(fetchMock).toHaveBeenCalledWith(
+      "/api/git-delivery/commit/preview",
+      expect.objectContaining({
+        headers: expect.objectContaining({ "X-Keiko-Correlation-Id": "corr-preview-retry" }),
+      }),
+    );
+  });
+
   it("posts an explicit Keiko draft request with the optional operator instruction", async () => {
     const fetchMock = vi.fn().mockResolvedValue(
       jsonResponse({
@@ -5385,6 +5421,28 @@ describe("Governed commit/push mint-then-execute (#3386/#3387, F3 epic #3384 fin
     expect(executeBody.approval).toEqual(approvalFixture("gda_push_1").approval);
   });
 
+  it("proposePush names the person's own way and stops at a refusal without sending", async () => {
+    const refused = { schemaVersion: "1", status: "refused", refusal: "changed" };
+    const fetchMock = vi.fn().mockResolvedValueOnce(jsonOk(refused));
+    vi.stubGlobal("fetch", fetchMock);
+
+    await expect(
+      proposePush({
+        projectId: "/repo",
+        remoteAlias: "origin",
+        remoteBranchName: "feature/x",
+        sourceBranchName: "feature/x",
+        reviewDigest: "d".repeat(64),
+      }),
+    ).resolves.toEqual(refused);
+    expect(fetchMock).toHaveBeenCalledTimes(1);
+    const [, init] = fetchMock.mock.calls[0] as [string, RequestInit];
+    expect(JSON.parse(init.body as string)).toMatchObject({
+      userInitiated: true,
+      reviewDigest: "d".repeat(64),
+    });
+  });
+
   it("proposePush surfaces a denied mint instead of relabelling it approval-required", async () => {
     const fetchMock = vi.fn().mockResolvedValueOnce(jsonDenied());
     vi.stubGlobal("fetch", fetchMock);
@@ -5400,6 +5458,25 @@ describe("Governed commit/push mint-then-execute (#3386/#3387, F3 epic #3384 fin
     expect(fetchMock).toHaveBeenCalledTimes(1);
     const [approveUrl] = fetchMock.mock.calls[0] as [string, RequestInit];
     expect(approveUrl).toBe("/api/git-delivery/push/approve");
+  });
+
+  it.each([
+    ["the connection breaks", (): Promise<Response> => Promise.reject(new TypeError("lost"))],
+    ["the server fails", (): Promise<Response> => Promise.resolve(jsonServerError())],
+  ])("proposePush leaves open whether the commits arrived when %s", async (_case, answer) => {
+    const fetchMock = vi
+      .fn()
+      .mockResolvedValueOnce(jsonOk(approvalFixture("gda_push_2")))
+      .mockImplementationOnce(answer);
+    vi.stubGlobal("fetch", fetchMock);
+    const input = {
+      projectId: "/repo",
+      remoteAlias: "origin",
+      remoteBranchName: "feature/x",
+      sourceBranchName: "feature/x",
+    };
+    await expect(proposePush(input)).rejects.toBeInstanceOf(UnansweredSendError);
+    expect(fetchMock).toHaveBeenCalledTimes(2);
   });
 
   it("proposeCommit still rejects when execute itself fails after a successful mint", async () => {

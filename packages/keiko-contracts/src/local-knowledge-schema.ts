@@ -8,7 +8,7 @@
 // --------------------
 //   * `LOCAL_KNOWLEDGE_SCHEMA_VERSION` (string `"1"`, from `local-knowledge.ts`) pins the
 //     *in-memory* type-contract surface. A breaking type change adds a new literal member.
-//   * `LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION` (integer `35`, here) pins the *on-disk* DDL and is
+//   * `LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION` (integer `37`, here) pins the *on-disk* DDL and is
 //     stored via `PRAGMA user_version`. The two evolve independently — a new column with a
 //     non-breaking JS-side mapping bumps only the DB version; a contract-breaking type
 //     addition bumps only the string version.
@@ -46,7 +46,7 @@
 //   migration below v33) keeps running exactly as before: batched with its neighbors in the
 //   shared migration transaction, foreign keys enforced throughout.
 
-export const LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION = 36 as const;
+export const LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION = 37 as const;
 
 // ─── DDL statements (applied in declared order) ──────────────────────────────────
 // node:sqlite from Node 22 ships SQLite ≥ 3.45 which supports `STRICT`. Each statement is
@@ -1033,6 +1033,10 @@ const ADD_EXTRACTION_CHECKPOINTS_TOTAL_PAGES =
 const CREATE_VECTORS_CAPSULE_CHUNK_INDEX =
   "CREATE INDEX idx_vectors_capsule_chunk ON vectors(capsule_id, chunk_id);";
 
+// Foreign-key checks of parsed units look up their chunks by (capsule_id, parsed_unit_id).
+const CREATE_CHUNKS_CAPSULE_PARSED_UNIT_INDEX =
+  "CREATE INDEX idx_chunks_capsule_parsed_unit ON chunks(capsule_id, parsed_unit_id);";
+
 const CREATE_EXTRACTION_CHECKPOINTS_JOB_INDEX =
   "CREATE INDEX idx_extraction_checkpoints_job ON extraction_checkpoints(capsule_id, job_id);";
 
@@ -1194,6 +1198,7 @@ export const KNOWLEDGE_CAPSULE_INDEXES: readonly string[] = [
   "CREATE INDEX idx_documents_content_hash ON documents(capsule_id, content_hash);",
   "CREATE INDEX idx_documents_capsule_last_extracted ON documents(capsule_id, last_extracted_at);",
   "CREATE INDEX idx_chunks_capsule_document_order ON chunks(capsule_id, document_id, order_index);",
+  CREATE_CHUNKS_CAPSULE_PARSED_UNIT_INDEX,
   CREATE_CHUNK_LEXICAL_CAPSULE_SOURCE_INDEX,
   CREATE_CHUNK_LEXICAL_CAPSULE_DOCUMENT_INDEX,
   "CREATE INDEX idx_vectors_capsule ON vectors(capsule_id);",
@@ -1781,6 +1786,11 @@ export const KNOWLEDGE_CAPSULE_MIGRATIONS: readonly KnowledgeCapsuleMigration[] 
       "work instead of reading every vector of the pod per passage.",
     up: [ADD_EXTRACTION_CHECKPOINTS_TOTAL_PAGES, CREATE_VECTORS_CAPSULE_CHUNK_INDEX],
   },
+  {
+    version: 37,
+    reason: "Look up a parsed unit's chunks directly when replacing or removing a document.",
+    up: [CREATE_CHUNKS_CAPSULE_PARSED_UNIT_INDEX],
+  },
 ] as const;
 
 // Expected table/index names; consumers can iterate to assert presence without re-parsing
@@ -1844,6 +1854,7 @@ export const KNOWLEDGE_CAPSULE_INDEX_NAMES: readonly string[] = [
   "idx_documents_content_hash",
   "idx_documents_capsule_last_extracted",
   "idx_chunks_capsule_document_order",
+  "idx_chunks_capsule_parsed_unit",
   "idx_chunk_lexical_capsule_source",
   "idx_chunk_lexical_capsule_document",
   "idx_vectors_capsule",

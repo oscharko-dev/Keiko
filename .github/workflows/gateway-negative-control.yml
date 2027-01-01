@@ -1,0 +1,42 @@
+name: Gateway update negative control
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: "31 5 * * 2"
+
+permissions:
+  contents: read
+
+jobs:
+  gateway-negative-control:
+    name: Gateway update negative control
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          cache: "npm"
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install workspaces
+        run: npm ci --ignore-scripts
+      - name: Build current code
+        run: npm run build:packages
+      - name: Check out the parent of the gateway repair
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: 8e8ffb32d1ae760f10d6be5fa8b3f21197d2fe97
+          path: before
+          persist-credentials: false
+      - name: Build the earlier code in its own workspace
+        working-directory: before
+        run: |
+          npm ci --ignore-scripts
+          npm run build:packages
+      - name: Require 0 for current and the specific exit 1 for the earlier checkout
+        run: node scripts/testing/gateway-lab/negative-control.mjs before

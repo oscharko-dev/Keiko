@@ -2423,10 +2423,10 @@ describe("saturated per-turn tool capacity", () => {
 describe("OpenCode permission rejection evidence (#4271)", () => {
   function denial(
     callId: string,
-    state: "running" | "denied" | "failed",
+    state: "running" | "denied" | "failed" | "cancelled",
     withMessage = true,
     tool = "shell",
-  ): CodingSafeActivitySignal {
+  ): Extract<CodingSafeActivitySignal, { readonly kind: "tool" }> {
     return {
       kind: "tool",
       ...(withMessage ? { messageId: "msg_assistant" } : {}),
@@ -2473,18 +2473,40 @@ describe("OpenCode permission rejection evidence (#4271)", () => {
     expect(lines).toHaveLength(2);
     expect(lines[0]).toMatchObject({
       correlationId: RUN_ID,
-      extra: { tool: "shell", occurrenceCount: 1 },
+      extra: { tool: "shell", reason: "permission-rejected", occurrenceCount: 1 },
     });
-    expect(lines[1]).toMatchObject({ extra: { tool: "other", occurrenceCount: 2 } });
+    expect(lines[1]).toMatchObject({
+      extra: { tool: "other", reason: "permission-rejected", occurrenceCount: 2 },
+    });
     const first = lines[0];
     if (first === undefined) throw new Error("expected a native-tool.denied line");
     const line = formatActivityLogProofLine(first);
     expect(
       expectActivityLogProof("coding-runtime.native-tool.denied.emitted-line", line),
-    ).toMatchObject({ correlationId: RUN_ID, tool: "shell", occurrenceCount: 1 });
+    ).toMatchObject({
+      correlationId: RUN_ID,
+      tool: "shell",
+      reason: "permission-rejected",
+      occurrenceCount: 1,
+    });
     expect(line).not.toContain("call_a");
     expect(line).not.toContain("mcp_private_tool");
   });
+
+  it.each(["approval-declined", "approval-expired"] as const)(
+    "reports a prior %s without using the runtime's message",
+    (refusalCause) => {
+      const { projection, log } = projectionWithLog();
+      const state = refusalCause === "approval-declined" ? "denied" : "cancelled";
+      projection.ingest(RUN_ID, denial("call_k", "running"));
+      projection.ingest(RUN_ID, {
+        ...denial("call_k", state, false),
+        presentation: { failureOrigin: "keiko-refused", refusalCause },
+      });
+      projection.ingest(RUN_ID, denial("call_k", "denied"));
+      expect(deniedLines(log)).toMatchObject([{ extra: { reason: refusalCause } }]);
+    },
+  );
 
   it("records exactly one line when OpenCode reports a rejection Keiko's policy or a person already settled", () => {
     const { projection, log } = projectionWithLog();

@@ -48,17 +48,24 @@ export const DEFAULT_INDEXING_CONCURRENCY = 4;
 // Closed enumeration of failure reasons surfaced via `IndexingJobError.code`. Downstream
 // surfaces branch on this code rather than free-form messages. The strings line up with the
 // scope's BLOCKER taxonomy (`INCOMPATIBLE_EMBEDDING_IDENTITY` is the identity-drift gate).
-export type IndexingErrorCode =
-  | "INCOMPATIBLE_EMBEDDING_IDENTITY"
-  | "EMBEDDING_ADAPTER_FAILED"
-  | "DISCOVERY_FAILED"
-  | "CHUNKING_FAILED"
-  | "CONTEXTUAL_RETRIEVAL_FAILED"
-  | "POLICY_DENIED"
-  | "CANCELLED"
-  | "CAPSULE_NOT_FOUND"
-  | "INVALID_OPTIONS"
-  | "PERSISTENCE_FAILED";
+const INDEXING_ERROR_CODES = [
+  "INCOMPATIBLE_EMBEDDING_IDENTITY",
+  "EMBEDDING_ADAPTER_FAILED",
+  "DISCOVERY_FAILED",
+  "CHUNKING_FAILED",
+  "CONTEXTUAL_RETRIEVAL_FAILED",
+  "POLICY_DENIED",
+  "CANCELLED",
+  "CAPSULE_NOT_FOUND",
+  "INVALID_OPTIONS",
+  "PERSISTENCE_FAILED",
+] as const;
+export type IndexingErrorCode = (typeof INDEXING_ERROR_CODES)[number];
+
+export function isIndexingErrorCode(value: unknown): value is IndexingErrorCode {
+  const codes: readonly unknown[] = INDEXING_ERROR_CODES;
+  return codes.includes(value);
+}
 
 // Distinct from KnowledgeStoreError so a test asserting "indexing failed" cannot
 // accidentally accept any other store error. Extends KnowledgeStoreError so callers that
@@ -70,6 +77,12 @@ export class IndexingError extends KnowledgeStoreError {
     super(message, options);
     this.code = code;
   }
+}
+
+/** One run-local group and the retries it needed, including isolated groups. */
+export interface EmbeddingFlushMetrics {
+  readonly flushId: number;
+  retryCount: number;
 }
 
 // ─── Activity-log correlation ────────────────────────────────────────────────
@@ -89,6 +102,7 @@ export class IndexingError extends KnowledgeStoreError {
 // embeds the document's path, i.e. a customer file name. A truncated sha-256 correlates lines
 // exactly as well as the raw value and names nothing.
 export interface IndexingLogContext {
+  readonly flush?: EmbeddingFlushMetrics | undefined;
   readonly jobId: string;
   readonly capsuleIdDigest: string;
   readonly documentIdDigest?: string | undefined;
@@ -131,9 +145,11 @@ export interface IndexingOptions {
   // cannot see: which embedding transport was chosen, every retry and backoff, an absorbed
   // partial batch, and a fail-closed identity rejection. Absent → nothing is written.
   readonly logSink?: KnowledgeLogSink;
-  // When true: re-extract, re-chunk, and re-embed every document — does NOT honour the
-  // chunking-layer incremental skip. Existing chunk and vector rows for in-scope documents
-  // are deleted at the start of each document's work.
+  // A forced run re-extracts, re-chunks and re-embeds the in-scope documents. A complete compatible
+  // version stays in service until its replacement commits. With `replacementIdentity.reembedOnly`
+  // an unchanged file can keep its stored extraction.
+  // A run that moves the pod onto `replacementIdentity` embeds the stored texts first; a passage that
+  // comes out with the same text afterwards keeps that vector instead of being embedded a second time.
   readonly force?: boolean;
   // The search model this run moves the pod onto. The run publishes the new identity together with a
   // complete replacement index, so an interrupted or failed run leaves the pod as it was.
@@ -174,6 +190,8 @@ export interface IndexingOptions {
   // enumeration diff, so the orchestrator's discovery-based prune must stand down. Default false —
   // every existing caller keeps the prune.
   readonly retainUndiscoveredDocuments?: boolean;
+  /** Entries the walker listed but could not confirm absent, for callers reconciling a source. */
+  readonly onVanishedPaths?: (sourceId: KnowledgeSourceId, paths: ReadonlySet<string>) => void;
   // The run reads no source: it only moves the pod onto `replacementIdentity`, for a pod whose
   // sources have nothing new to read.
   readonly readsNoSource?: boolean;
@@ -329,6 +347,12 @@ export interface EmbedBatchOptions {
   // Most inputs one embedding request carries; the batcher's own item cap still applies.
   // Absent → the batcher's cap alone.
   readonly maxItemsPerRequest?: number;
+  // Final array request outcomes in submission order, after transport retries and before flattening.
+  readonly onRequestSettled?: (
+    chunks: number,
+    vectors: number,
+    errors: readonly IndexingJobError[],
+  ) => void;
   readonly signal?: AbortSignal;
   readonly now: () => number;
   readonly idSource: () => string;

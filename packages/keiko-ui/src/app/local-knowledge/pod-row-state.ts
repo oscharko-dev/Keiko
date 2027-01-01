@@ -5,13 +5,22 @@
 
 import type { LocalKnowledgeCapsuleRunSummary } from "@oscharko-dev/keiko-contracts";
 import type { CapsuleListEntry, CapsuleSetListEntry } from "./connector-graph-types";
-import { onEarlierSearchModel, stoppedByChangedModel } from "./failure-cause";
+import { onEarlierSearchModel, runWasInterrupted, stoppedByChangedModel } from "./failure-cause";
+
+export { runWasInterrupted };
 import type { LocalKnowledgeMessageKey } from "./local-knowledge-i18n";
 
 export type PodRowTone = "ok" | "run" | "warn" | "danger" | "hint";
 export type PodRowGlyph = "success" | "clock" | "alert" | "error" | "folder" | "key" | "pause";
 export type PodNextStep =
-  "add-documents" | "pause" | "process-now" | "retry" | "use-in-chat" | "continue" | "show";
+  | "add-documents"
+  | "pause"
+  | "process-now"
+  | "retry"
+  | "use-in-chat"
+  | "continue"
+  | "show"
+  | "sync";
 
 export type PodRowStateKind =
   | "empty"
@@ -102,6 +111,25 @@ const STATES: Readonly<Record<PodRowStateKind, PodRowState>> = {
   },
 };
 
+/** The steps that start a run over the pod's own folder or files. */
+const DOCUMENT_RUN_STEPS: ReadonlySet<PodNextStep | undefined> = new Set<PodNextStep>([
+  "process-now",
+  "retry",
+  "continue",
+]);
+
+/**
+ * A pod that only a sync fills has no folder to read: such a run ends in an error whatever state it
+ * starts from. The state keeps its word and level; its step is the sync, which reads the items again.
+ */
+function stateFor(kind: PodRowStateKind, connectorAuthRef: string | undefined): PodRowState {
+  const state = STATES[kind];
+  return connectorAuthRef !== undefined &&
+    (state.next === "add-documents" || DOCUMENT_RUN_STEPS.has(state.next))
+    ? { ...state, next: "sync" }
+    : state;
+}
+
 /** A changed search model means the pod refuses questions until it is processed again. */
 function searchModelChanged(capsule: CapsuleListEntry): boolean {
   const code = capsule.knowledgePod?.guidance?.code;
@@ -114,24 +142,23 @@ function searchModelChanged(capsule: CapsuleListEntry): boolean {
 export interface PodStateInput {
   readonly lifecycleState: CapsuleListEntry["lifecycleState"];
   readonly sourceCount: number;
+  readonly documentCount?: number | undefined;
   /** The central search model is no longer the one the pod was processed with. */
   readonly searchModelChanged: boolean;
+  /** The current failed documents; old list responses only report the run count. */
+  readonly failedDocuments?: number | undefined;
   /** The pod's newest run, as the server projects it; absent before the first run. */
   readonly latestRun?: LocalKnowledgeCapsuleRunSummary | undefined;
-}
-
-/**
- * A run marked running that the server can continue is one Keiko stopped by being closed: the
- * abandoned-job recovery keeps it with a resume id. A live run never carries one.
- */
-export function runWasInterrupted(run: LocalKnowledgeCapsuleRunSummary | undefined): boolean {
-  return run?.status === "running" && run.resumeJobId !== undefined;
+  /** The connection of a pod that only a sync fills. */
+  readonly connectorAuthRef?: string | undefined;
 }
 
 function readyKind(input: PodStateInput): PodRowStateKind {
   if (input.searchModelChanged) return "needs-processing";
   const run = input.latestRun;
-  return run?.status === "succeeded" && run.failedDocuments > 0 ? "partly-read" : "ready";
+  const failedDocuments =
+    input.failedDocuments ?? (run?.status === "succeeded" ? run.failedDocuments : 0);
+  return failedDocuments > 0 ? "partly-read" : "ready";
 }
 
 /** The states only the newest run can tell apart from a failure; undefined when it names neither. */
@@ -149,33 +176,34 @@ function podStateKind(input: PodStateInput): PodRowStateKind {
     return runWasInterrupted(input.latestRun) ? "interrupted" : "processing";
   }
   if (lifecycleState === "deleting") return "deleting";
+  if (input.sourceCount > 0 && runWasInterrupted(input.latestRun)) return "interrupted";
   const runKind = pausedOrErrorKind(input);
   if (runKind !== undefined) return runKind;
   if (input.sourceCount === 0) return "empty";
-  if (lifecycleState === "ready") return readyKind(input);
+  if (lifecycleState === "ready" && input.documentCount !== 0) return readyKind(input);
   return "needs-processing";
 }
 
 export function podState(input: PodStateInput): PodRowState {
-  return STATES[podStateKind(input)];
+  return stateFor(podStateKind(input), input.connectorAuthRef);
 }
 
 function capsuleRowStateKind(capsule: CapsuleListEntry): PodRowStateKind {
   return podStateKind({
     lifecycleState: capsule.lifecycleState,
     sourceCount: capsule.sourceCount,
+    documentCount: capsule.knowledgePod?.counts?.documentCount,
     searchModelChanged: searchModelChanged(capsule),
+    failedDocuments: capsule.failedDocuments,
     latestRun: capsule.latestRun,
   });
 }
 
-/**
- * The row's state. While this window's own delete request runs, the row says "Being deleted" at
- * once instead of standing unchanged until the server's list comes back: removing a large pod's
- * index takes seconds, and a row that shows nothing reads as a delete that did nothing.
- */
-export function capsuleRowState(capsule: CapsuleListEntry, deletingNow = false): PodRowState {
-  return deletingNow ? STATES.deleting : STATES[capsuleRowStateKind(capsule)];
+/** State shown immediately by a window that has requested deletion. */
+export const deletingPodRowState: PodRowState = STATES.deleting;
+
+export function capsuleRowState(capsule: CapsuleListEntry): PodRowState {
+  return stateFor(capsuleRowStateKind(capsule), capsule.connectorAuthRef);
 }
 
 /** Whether the row's meta line names the changed search model. */

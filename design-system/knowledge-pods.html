@@ -391,12 +391,14 @@
       }
       .kp-act {
         display: flex;
+        flex-wrap: wrap;
+        min-width: 0;
         justify-content: flex-end;
         align-items: center;
         gap: 6px;
       }
       .kp-act .c-btn--sm {
-        min-width: 172px;
+        min-width: min(172px, 100%);
         justify-content: center;
         white-space: nowrap;
       }
@@ -614,18 +616,18 @@
         font: 13px/1.5 var(--font-ui);
         color: var(--fg);
       }
-      .kp-dlg h4 {
+      .kp-dlg h3 {
         margin: 0;
         display: flex;
         gap: 10px;
         align-items: center;
         font-size: 15px;
       }
-      .kp-dlg h4 .kp-ico {
+      .kp-dlg h3 .kp-ico {
         width: 30px;
         height: 30px;
       }
-      .kp-dlg h4 .kp-ico--del {
+      .kp-dlg h3 .kp-ico--del {
         color: var(--feedback-danger);
         background: var(--message-danger-icon-surface);
       }
@@ -870,6 +872,20 @@
         color: var(--fg-muted);
       }
       @media (max-width: 860px) {
+        .kp-podhead {
+          grid-template-columns: 40px minmax(0, 1fr);
+        }
+        .kp-podhead > .kp-act {
+          grid-column: 1 / -1;
+          justify-content: flex-start;
+        }
+        .kp-podhead .kp-st,
+        .kp-podhead .kp-name-l,
+        .kp-act .c-btn {
+          white-space: normal;
+          overflow-wrap: anywhere;
+          max-width: 100%;
+        }
         .kp-row,
         .kp-row--src {
           grid-template-columns: 32px minmax(0, 1fr);
@@ -1095,12 +1111,37 @@
           <p>
             One window, one primary button, one list grouped by kind. A group appears only when it
             has a pod. The Jira and GitHub groups also appear when their list could not be read: the
-            group says so and offers Retry. While the list is read again, Retry stays in place,
+            group says so and offers Retry. Mount an empty status beside the failure so it can
+            announce loading when Retry starts. While the list is read again, Retry stays in place,
             inert, and keeps the focus; afterwards the group stays, takes that focus and shows its
-            pods or that there are none yet. Each row shows its state in words and offers one next
-            step, delete, and a menu for everything else. The pod's name opens its page, by click or
-            by Enter; dragging the row places it on the canvas. Header and list share one width, so
-            Create pod sits at the list's right edge.
+            pods or that there are none yet. The same holds for a document pod's row in the list,
+            for its Process now, Try again, Continue and Pause; on the pod's page for Pause, Add
+            documents and its path entry; and in a search model change for Start processing, Stop
+            processing, Discard and Check again: at work they stay in place, inert, and keep the
+            focus. One that leaves hands it to what takes its place, such as Pause after Process
+            now, or to the notice or heading that stays. On a pod’s page, Continue keeps focus while
+            the request runs, including for large documents. If the control leaves, the next step
+            takes focus, or the pod title when there is no next step. In the list, Continue of an
+            interrupted run stays inert until the list shows that run or the request fails. Retry on
+            the notice that the pods could not be loaded does the same as in a group; once the list
+            is read the notice leaves, and the page's heading takes the focus, as it does when the
+            notice of a failed action in the list is dismissed. A confirmed Delete or Remove
+            documents hands the focus to that heading too, because its row is inactive at once. The
+            hint that there are no Knowledge Pods yet speaks for every kind: it appears only once
+            every list was read and none has a pod. When the hint leaves while its button holds the
+            focus, the window's heading takes that focus. The window says that the pods are loading
+            while the person's own list is read for the first time or by Retry, and while the Jira
+            or GitHub list is read for the first time and no pod is shown yet. That second case
+            needs the person's own list to have been read: after it failed, only its own message
+            speaks. A list that could not be read says so itself: Jira and GitHub in their group,
+            the person's own list in a message above the list. The summary for screen readers counts
+            the pods of every kind. It waits to say there are zero pods until every list finishes
+            reading, including during a refresh that keeps the last empty view in place. Each row
+            shows its state in words and offers one next step, delete, and a menu for everything
+            else. The pod's name opens its page, by click or by Enter; dragging the row places it on
+            the canvas. Header and list share one width, so Create pod sits at the list's right
+            edge. After a reload the window comes back in the view it was left in, the list or the
+            same pod's page; a pod deleted meanwhile says so and offers All pods.
           </p>
         </div>
         <figure class="kp-win mock" id="mock-overview" lang="en" aria-label="Knowledge Pods window">
@@ -1399,11 +1440,11 @@
           <div>
             <div class="kp-dlg-wrap mock" lang="en">
               <dialog class="kp-dlg" open aria-label="New Knowledge Pod">
-                <h4>
+                <h3>
                   <span class="kp-ico kp-ico--doc"
                     ><svg aria-hidden="true"><use href="#mark-pod" /></svg></span
                   ><span data-copy="dlg.new.t">New Knowledge Pod</span>
-                </h4>
+                </h3>
                 <div class="kp-field">
                   <span class="kp-label" data-copy="dlg.new.l">Name</span>
                   <div class="kp-input kp-input--focus" data-copy="pod.credit">
@@ -1491,20 +1532,27 @@
               two-line menu, Folder… and Files…, on macOS and Windows alike: the combined macOS open
               panel was withdrawn on 2026-12-19, because opened from Keiko's server it never took
               the keyboard focus, files could not be picked and Open returned the shown folder. A
-              whole top-level folder (home, Desktop, Documents, a drive) or a folder with more than
+              whole top-level folder (home, its direct folders, a drive) or a folder with more than
               500 files asks once before it is added: a neutral hint “„Desktop“ ist ein ganzer
-              Hauptordner · Er enthält 40 Dateien. Sollen alle in diesen Pod?” with Cancel (focused)
-              and Add all; never red, nothing failed. Change folder asks the same. Drag and drop is
-              not offered: a browser hands over file contents without their location, and a pod
-              reads documents where they are. Path entry appears only where no system dialog exists,
-              inside the same card: one field "Folder or file" with Add as the single step, while
-              only some documents, display name and code repository wait closed behind "More
-              options". No raw path or code example as a placeholder. On a pod that already has
-              documents it stays closed behind the one Add documents button and opens on demand. The
-              field takes a folder or one file: a typed file becomes the same single-file source the
-              Files… dialog makes, and a credential file (such as .env) is refused for both. A
-              single file is listed by its own name, with its folder and count as the second line; a
-              name the person gave it stays. While the field, the broad-folder question, a note or a
+              Hauptordner · Den ganzen Ordner mit allen Unterordnern hinzufügen?“ with Cancel
+              (focused) and Add all; never red, nothing failed. It scrolls into sight whole where it
+              would open below the window's edge. A partial count keeps the same hint. For a folder
+              called Records the title is “Keiko could only check part of ‘Records’” /
+              <span lang="de">„Keiko konnte ‚Records‘ nur teilweise prüfen“</span>. The count says
+              “at least 1 file” / <span lang="de">„mindestens 1 Datei“</span> when only one file was
+              found. For a known top-level location the question appears before any count. For a
+              folder selected by size it shows the observed count. Change folder asks the same. Drag
+              and drop is not offered: a browser hands over file contents without their location,
+              and a pod reads documents where they are. Path entry appears only where no system
+              dialog exists, inside the same card: one field "Folder or file" with Add as the single
+              step, while only some documents, display name and code repository wait closed behind
+              "More options". No raw path or code example as a placeholder. On a pod that already
+              has documents it stays closed behind the one Add documents button and opens on demand.
+              The field takes a folder or one file: a typed file becomes the same single-file source
+              the Files… dialog makes, and a credential file (such as .env) is refused for both: the
+              message says that a selected file is not allowed, not that its folder is. A single
+              file is listed by its own name, with its folder and count as the second line; a name
+              the person gave it stays. While the field, the broad-folder question, a note or a
               problem is open, the add area takes the full width under the Documents heading, so the
               description beside the button never shrinks to a narrow column.
             </p>
@@ -1562,6 +1610,41 @@
               documents, never an invented duration. Without an active search model nothing starts:
               the page shows the calm hint “Activate a search model to process documents” with one
               action to Settings › Models.
+            </p>
+            <div
+              class="kp-win kp-win--narrow mock"
+              lang="en"
+              id="mock-broad"
+              style="margin-top: 22px"
+            >
+              <div class="kp-body">
+                <section class="c-msg c-msg--hint c-msg--compact" aria-labelledby="broad-title">
+                  <span class="c-msg-ico" aria-hidden="true"
+                    ><span class="ico" data-licon="folder" data-size="16"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <p class="c-msg-tt" id="broad-title" data-copy="broad.t">
+                      “Documents” holds a great many files
+                    </p>
+                    <p class="c-msg-tx" data-copy="broad.tx">
+                      With all its subfolders that is 12,480 files. Should the whole folder go into
+                      this pod? For a few documents, choose a smaller folder or single files
+                      instead.
+                    </p>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm c-btn--ghost" data-copy="act.cancel">
+                        Cancel</button
+                      ><button class="c-btn c-btn--sm c-btn--ghost" data-copy="broad.add">
+                        Add this folder
+                      </button>
+                    </div>
+                  </div>
+                </section>
+              </div>
+            </div>
+            <p class="kp-cap">
+              <b>The broad-folder question</b> · a neutral hint in the add area, never red. Cancel
+              takes the focus, so Return never adds a whole folder by accident.
             </p>
           </div>
         </div>
@@ -1632,26 +1715,37 @@
                 <ul class="kp-doclist">
                   <li>
                     <span class="ico is-ok" data-licon="check" data-size="13"></span
-                    ><span data-copy="lr.d1">Annual report 2023.pdf</span
+                    ><span
+                      ><span data-file="Annual report 2023.pdf" data-size="14"></span>
+                      <span data-copy="lr.d1">Annual report 2023.pdf</span></span
                     ><span class="kp-help" data-copy="lr.done">Done</span>
                   </li>
                   <li>
                     <span class="ico is-ok" data-licon="check" data-size="13"></span
-                    ><span data-copy="lr.d2">Annual report 2024.pdf</span
+                    ><span
+                      ><span data-file="Annual report 2024.pdf" data-size="14"></span>
+                      <span data-copy="lr.d2">Annual report 2024.pdf</span></span
                     ><span class="kp-help" data-copy="lr.done">Done</span>
                   </li>
                   <li class="is-now">
                     <span class="ico" data-licon="clock" data-size="13"></span
-                    ><span data-copy="lr.doc">Annual report 2025.pdf</span
+                    ><span
+                      ><span data-file="Annual report 2025.pdf" data-size="14"></span>
+                      <span data-copy="lr.doc">Annual report 2025.pdf</span></span
                     ><span class="kp-help" data-copy="lr.now">Now</span>
                   </li>
                   <li>
                     <span class="kp-dot"></span
-                    ><span data-copy="lr.d4">Sustainability report 2025.pdf</span
+                    ><span
+                      ><span data-file="Sustainability report 2025.pdf" data-size="14"></span>
+                      <span data-copy="lr.d4">Sustainability report 2025.pdf</span></span
                     ><span class="kp-help" data-copy="lr.next">Next</span>
                   </li>
                   <li>
-                    <span class="kp-dot"></span><span data-copy="lr.d5">Risk report Q4.pdf</span
+                    <span class="kp-dot"></span
+                    ><span
+                      ><span data-file="Risk report Q4.pdf" data-size="14"></span>
+                      <span data-copy="lr.d5">Risk report Q4.pdf</span></span
                     ><span class="kp-help" data-copy="lr.next">Next</span>
                   </li>
                 </ul>
@@ -1696,8 +1790,9 @@
               </li>
               <li>
                 <b>Leaving is fine.</b> The window may close; the rail ring shows the run. After a
-                restart the pod says Interrupted, amber because the person has a step, and offers
-                Continue.
+                restart the pod says Interrupted in amber and offers Continue. If the previous index
+                is complete, the page also offers Use in chat. Continue uses any saved work that
+                still fits and starts the rest again.
               </li>
               <li>
                 <b>Slow is not broken.</b> A slow or busy search model is a calm wait with the speed
@@ -1739,7 +1834,7 @@
                   <div>
                     <div class="kp-name" data-copy="lr.pod">Annual reports</div>
                     <div class="kp-meta" data-copy="lr.row.wait">
-                      Search model answers slowly · Keiko keeps waiting
+                      Search model answers slowly · Keiko keeps waiting (12 s)
                     </div>
                   </div>
                   <span class="kp-st kp-st--hint"
@@ -1800,8 +1895,24 @@
                   ></span>
                   <div>
                     <div class="kp-name" data-copy="lr.pod">Annual reports</div>
+                    <div class="kp-meta" data-copy="lr.row.partsm">
+                      4 of 5 processed · 1 not processed by the search model
+                    </div>
+                  </div>
+                  <span class="kp-st kp-st--warn"
+                    ><span class="ico" data-licon="alert" data-size="14"></span
+                    ><span data-copy="st.partial">Partly read</span></span
+                  >
+                  <button class="c-btn c-btn--sm" data-copy="act.show">Show</button>
+                </div>
+                <div class="kp-row kp-row--lr">
+                  <span class="kp-ico kp-ico--doc"
+                    ><svg aria-hidden="true"><use href="#mark-pod" /></svg
+                  ></span>
+                  <div>
+                    <div class="kp-name" data-copy="lr.pod">Annual reports</div>
                     <div class="kp-meta" data-copy="lr.row.fail">
-                      Stopped: the search model is not reachable
+                      Stopped: the search model could not process this pod
                     </div>
                   </div>
                   <span class="kp-st kp-st--danger"
@@ -1843,10 +1954,10 @@
             </div>
           </div>
           <p class="kp-cap">
-            <b>The run over time</b> · the same row in its seven moments. Waiting on a slow search
-            model is a calm wait, never a failure, while the connection lives. Paused and
-            Interrupted keep their place and offer Continue. Red appears only when the run has
-            stopped and cannot go on by itself.
+            <b>The run over time</b> · the same row in its moments. Waiting on a slow search model
+            is a calm wait, never a failure, while the connection lives. Paused and Interrupted keep
+            their place and offer Continue. Red appears only when the run has stopped and cannot go
+            on by itself.
           </p>
         </div>
       </section>
@@ -1889,6 +2000,10 @@
               <div>
                 <div class="kp-name-l">
                   <span data-copy="pod.credit">Credit guidelines</span>
+                  <button class="c-iconbtn" aria-labelledby="pod-rename-label">
+                    <span class="ico" data-licon="edit" data-size="14" aria-hidden="true"></span>
+                    <span hidden id="pod-rename-label" data-copy="act.rename">Rename</span>
+                  </button>
                 </div>
                 <span class="kp-st kp-st--ok"
                   ><span class="ico" data-licon="success" data-size="14"></span
@@ -1900,9 +2015,6 @@
               <div class="kp-act">
                 <button class="c-btn c-btn--primary c-btn--sm" data-copy="act.use">
                   Use in chat</button
-                ><button class="c-btn c-btn--sm" style="min-width: 0">
-                  <span class="ico" data-licon="edit" data-size="14"></span
-                  ><span data-copy="act.rename">Rename</span></button
                 ><button class="c-btn c-btn--sm c-btn--quiet-destructive" style="min-width: 0">
                   <span class="ico" data-licon="trash" data-size="14"></span
                   ><span data-copy="act.delete">Delete</span></button
@@ -1999,20 +2111,52 @@
         </figure>
         <p class="kp-cap">
           <b>Pod page, ready</b> · one partial problem shown as an amber hint with its reason in
-          words. Red appears only if processing failed as a whole. The header is one row of
-          same-sized buttons: Use in chat, Rename (its form opens on a line of its own below),
-          Delete, ⋯. Use in chat is the primary button only while the pod is Ready; while it is
-          processed, paused, failed or waits for a new search model it stays in place, quiet and
-          inactive, and its tooltip says why (“Available once processing is done. Until then this
-          pod answers no questions.”). A pod that is processed again keeps answering from its
-          complete index: Use in chat then stands beside Pause as a quiet, active button, the note
-          under the progress says “While it processes, this pod keeps answering.” (with a large
-          document also that a closed Keiko continues from this point), and its row ends with “keeps
-          answering”. The page, the row and the chat picker read the same server flag. Each source
-          names its kind in words (Folder, Files, Code repository) and the folder as parent › name;
-          the full path is only its tooltip. Its counts are plain text: processed always, skipped
-          and not readable only when there are any, not readable in amber with its icon, never red.
-          A moved folder is fixed with Choose folder again.
+          words. Red appears only if processing failed as a whole. The pencil beside the name opens
+          the rename form below it. The action row starts with the next step, followed by Delete and
+          ⋯. Use in chat is the primary button when the pod is ready. While a first run processes or
+          is paused, or the pod cannot answer because a run failed or the search model changed, the
+          button stays quiet and inactive. A line under the buttons says why (“Available once
+          processing is done. Until then this pod answers no questions.”). The line is also the
+          button’s description for a screen reader, never only a tooltip. A pod whose run a restart
+          interrupted is not being processed: the line says “Available once you continue processing
+          and it is complete” (German: “Verfügbar, sobald du das Einlesen fortsetzt und es fertig
+          ist”), and everywhere the pod is named with its state, chat included, it says interrupted.
+          A first run a person paused likewise says paused there, neutral, never failed. A pod with
+          a complete index keeps answering while it processes or is paused. Use in chat stands
+          beside Pause or Continue as a quiet, active button. While it processes, the note under the
+          progress says “While it processes, this pod keeps answering.” (with a large document also
+          that a closed Keiko continues from this point), and its row ends with “keeps answering”.
+          The page, the row and the chat picker read the same server flag. Each source names its
+          kind in words (Folder, Files, Code repository) and the folder as parent › name; the full
+          path is only its tooltip. Its counts are plain text: processed always, skipped and not
+          readable only when there are any, not readable in amber with its icon, never red. A moved
+          folder is fixed with Choose folder again.
+        </p>
+
+        <div class="kp-win mock" lang="en" id="mock-partly-search" style="margin-top: 22px">
+          <div class="kp-body">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt" data-copy="hint.sm.tt">
+                  The search model did not process 1 document
+                </div>
+                <div class="c-msg-tx" data-copy="hint.sm.tx">
+                  The files themselves are fine and the other documents answer normally. Try again
+                  once the search model answers.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm" data-copy="act.retry">Try again</button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p class="kp-cap">
+          <b>Partly read, search model</b> · the files are fine, so the hint names the search model
+          instead of an unreadable file. It is amber and offers Try again.
         </p>
 
         <div
@@ -2073,8 +2217,9 @@
           </div>
         </div>
         <p class="kp-cap">
-          <b>Technical details, open</b> · every expert function of today's page lives here, closed
-          by default; the page remembers the choice per person.
+          <b>Technical details, open</b> · every expert function of today's page lives here,
+          remembering the last choice in this workspace and browser profile, initially closed by
+          default; the page remembers the choice per person.
         </p>
       </section>
 
@@ -2082,7 +2227,7 @@
       <section class="sec" id="states">
         <div class="sec-head">
           <div class="num">06 — STATES</div>
-          <h2>Eight states, one action each</h2>
+          <h2>One state per pod, at most one row action</h2>
           <p>
             A closed set. Each maps to one level of the severity map, one glyph and one row action.
             The product computes the state once, from the pod's lifecycle and health, and every
@@ -2090,7 +2235,7 @@
           </p>
         </div>
         <div class="card" style="padding: 6px 18px">
-          <section class="kp-scroll" tabindex="0" aria-label="Eight states, one action each table">
+          <section class="kp-scroll" tabindex="0" aria-label="Pod states table">
             <table class="kp-rules" style="width: 100%">
               <thead>
                 <tr>
@@ -2112,11 +2257,10 @@
                   <td>accent · <code>clock</code> + progress</td>
                   <td>Pause</td>
                   <td>
-                    A read-in is running; meta counts documents. A pod that is read in again keeps
-                    answering while every document has a complete index, and can still be chosen in
-                    Chat. It waits on its first read-in, while a large document that changed is
-                    rebuilt, after its index had to be dropped, and while an interrupted run is
-                    continued.
+                    A read-in is running and the row counts documents. A pod with a usable index can
+                    still be chosen in Chat during processing and after an interruption. It waits
+                    for its first index, for a replacement after its index was dropped, or for a
+                    source check that could not be verified.
                   </td>
                 </tr>
                 <tr>
@@ -2128,31 +2272,75 @@
                 <tr>
                   <td>Partly read / Teilweise eingelesen</td>
                   <td>warn · <code>alert</code></td>
-                  <td>Use in chat (hint on the page)</td>
-                  <td>Some files could not be read; the rest answers.</td>
+                  <td>Show</td>
+                  <td>
+                    Some files could not be read, or the search model did not process them; the rest
+                    answers. The pod page says which, offers Try again and keeps Use in chat.
+                  </td>
                 </tr>
                 <tr>
-                  <td>Process again / Neu einlesen</td>
+                  <td>Paused / Angehalten</td>
+                  <td>hint · <code>pause</code></td>
+                  <td>Continue</td>
+                  <td>A person paused the run; the saved place is kept.</td>
+                </tr>
+                <tr>
+                  <td>Interrupted / Unterbrochen</td>
+                  <td>warn · <code>alert</code></td>
+                  <td>Continue</td>
+                  <td>Keiko was closed while the pod was being read in.</td>
+                </tr>
+                <tr>
+                  <td>Connected / Verbunden</td>
+                  <td>ok · <code>success</code></td>
+                  <td>Use in chat</td>
+                  <td>A Jira or GitHub pod whose connection works; it is read live.</td>
+                </tr>
+                <tr>
+                  <td>Deleting / Wird gelöscht</td>
+                  <td>hint · <code>clock</code></td>
+                  <td>None</td>
+                  <td>A confirmed delete is running; the row's controls are inactive.</td>
+                </tr>
+                <tr>
+                  <td>Needs processing / Neu einlesen nötig</td>
                   <td>warn · <code>alert</code></td>
                   <td>Process now</td>
                   <td>
                     The central search model changed (Settings › Models), also when it changed while
                     the pod was being read in: one amber notice, never Failed. While the change was
                     still under way the notice reads “The search model was being changed” and asks
-                    to process the pod once the change has ended. A pod that answers with the
-                    current model already shows the notice as a calm hint, or, when an earlier run
-                    left files it could not read, those files with Try again. Chat does not offer a
-                    pod that is still on the earlier model, and names each pod whose documents need
-                    processing again, including when another pod can answer. Open Knowledge Pods
-                    returns to the hub. While a model change is under way, the per-pod choice stays
-                    in the search model panel of the hub (below).
+                    to process the pod once the change has ended; a step refused because the change
+                    is still open has the same amber title, is never a failure, and says how the
+                    change ends: finish, repeat or discard it in the hub, then process the pod
+                    again. A pod that answers with the current model already shows the notice as a
+                    calm hint, or, when an earlier run left files it could not read, those files
+                    with Try again. Chat does not offer a pod that is still on the earlier model,
+                    and names each pod whose documents need processing again, including when another
+                    pod can answer. Open Knowledge Pods returns to the hub. While a model change is
+                    under way, the per-pod choice stays in the search model panel of the hub
+                    (below). A pod that only a Jira or Confluence sync fills has no folder to
+                    process: it offers Start sync / Sync starten in place of Process now, Try again
+                    and Continue. An approved connection offers Start sync before it has brought any
+                    documents into the pod. With no active search model, it shows the existing
+                    “Activate a search model to process documents” /
+                    <span lang="de">„Aktiviere ein Suchmodell, um Dokumente einzulesen“</span>
+                    hint and opens Models. The button reads Syncing… until Keiko knows the sync job.
+                    It then offers Pause. A paused sync leaves a calm notice and can be started
+                    again. A sync that waits for the search model change uses the same amber notice
+                    as processing. A sync that failed or stayed incomplete leaves a notice with its
+                    reasons. If the sync status becomes unavailable, a neutral notice explains that
+                    the status could not be read. The pod shows the available documents.
                   </td>
                 </tr>
                 <tr>
                   <td>Renew access / Zugriff erneuern</td>
                   <td>warn · <code>key</code></td>
                   <td>Replace token</td>
-                  <td>Jira or GitHub token expired or lost a permission.</td>
+                  <td>
+                    Jira or GitHub token expired, was refused at the last check, or lost a
+                    permission. The row never stays Connected beside such a refusal.
+                  </td>
                 </tr>
                 <tr>
                   <td>Needs your approval / Freigabe nötig</td>
@@ -2209,13 +2397,38 @@
                   <td>Leave or delete</td>
                 </tr>
                 <tr>
+                  <td>The search model settings changed while the dialog was open</td>
+                  <td data-copy="migration.targetChanged">
+                    The search model settings changed. Check the change again.
+                  </td>
+                  <td>The dialog starts over; earlier choices are not kept</td>
+                </tr>
+                <tr>
                   <td>Choosing: the list of pods changed while the dialog was open</td>
                   <td>“The list of Knowledge Pods changed. Check your choices.”</td>
                   <td>Check, then start</td>
                 </tr>
                 <tr>
+                  <td>Choosing: a selected pod was deleted</td>
+                  <td data-copy="migration.refused.missingPod">
+                    A chosen Knowledge Pod no longer exists. Check your choices and start again.
+                  </td>
+                  <td>Check, then start</td>
+                </tr>
+                <tr>
+                  <td>Choosing: a selected pod no longer needs repair</td>
+                  <td data-copy="migration.refused.upToDatePod">
+                    A chosen Knowledge Pod no longer needs this repair. Check your choices and start
+                    again.
+                  </td>
+                  <td>Check, then start</td>
+                </tr>
+                <tr>
                   <td>Choosing: pods to delete</td>
-                  <td>Their names and how many documents they hold in total.</td>
+                  <td>
+                    Each pod offers “Delete pod” in bold danger text. The warning lists the selected
+                    pods and their total document count.
+                  </td>
                   <td>Confirm the deletion</td>
                 </tr>
                 <tr>
@@ -2230,7 +2443,11 @@
                 <tr>
                   <td>Running, one row per pod</td>
                   <td>
-                    Progress in passages with a thin bar under the pod that is being processed,
+                    For a single pod changing its own model, the run card shows the same passage
+                    count and bar in place of document progress, starting at zero. Continuing a
+                    paused change counts passages retained for the same model. Once the new index is
+                    live, the document counter returns for any further work. For a central change,
+                    progress in passages with a thin bar under the pod that is being processed,
                     “Waiting” while the pod’s documents are being processed, “Already on {model}:
                     keeps answering” for a pod on the active model, without the second half while
                     that model is not configured, and “Already on {model}: answers once the change
@@ -2464,23 +2681,26 @@
             Deleting a pod is part of the work, not an emergency exit. The trash button sits on
             every row and in every pod header. It is neutral at rest and turns red on hover and
             focus. One dialog asks once and lists what is removed and what stays; no typing of the
-            name. Focus starts on Cancel, so Enter alone never deletes. The trash mark in the title
-            and the confirm button are the only red: deleting cannot be undone, which is the
-            data-loss level of the severity map. The consequence lines stay neutral. Each delete
-            button's accessible name includes the pod's name (“Delete Credit guidelines”); its
-            tooltip only repeats it. Deleting a pod that an open chat uses turns that chat's source
-            chip into the calm hint “Choose a source” on its next question; nothing breaks silently.
+            name. Focus starts on Cancel with a visible ring, so Enter alone never deletes. After
+            deleting from a pod page, focus goes to the Knowledge Pods heading. After confirming
+            removal of a source on a pod page, focus stays in Documents as the list updates. The
+            trash mark in the title and the confirm button are the only red: deleting cannot be
+            undone, which is the data-loss level of the severity map. The consequence lines stay
+            neutral. Each delete button's accessible name includes the pod's name (“Delete Credit
+            guidelines”); its tooltip only repeats it. Deleting a pod that an open chat uses turns
+            that chat's source chip into the calm hint “Choose a source” on its next question;
+            nothing breaks silently.
           </p>
         </div>
         <div class="kp-pair">
           <div>
             <div class="kp-dlg-wrap mock" lang="en">
               <div class="kp-dlg" role="alertdialog" aria-label="Delete Credit guidelines?">
-                <h4>
+                <h3>
                   <span class="kp-ico kp-ico--del"
                     ><span class="ico" data-licon="trash" data-size="15"></span></span
                   ><span data-copy="del.t">Delete “Credit guidelines”?</span>
-                </h4>
+                </h3>
                 <ul class="kp-cons">
                   <li class="kp-gone">
                     <span class="ico" data-licon="close" data-size="14"></span
@@ -2514,11 +2734,11 @@
           <div>
             <div class="kp-dlg-wrap mock" lang="en">
               <div class="kp-dlg" role="alertdialog" aria-label="Delete Service desk?">
-                <h4>
+                <h3>
                   <span class="kp-ico kp-ico--del"
                     ><span class="ico" data-licon="trash" data-size="15"></span></span
                   ><span data-copy="del.jira.t">Delete “Service desk”?</span>
-                </h4>
+                </h3>
                 <ul class="kp-cons">
                   <li class="kp-gone">
                     <span class="ico" data-licon="close" data-size="14"></span
@@ -2752,14 +2972,14 @@
         <div class="kp-pair">
           <div class="kp-dlg-wrap mock" lang="en">
             <dialog class="kp-dlg" open aria-label="Connect Jira">
-              <h4>
+              <h3>
                 <span class="kp-ico"
                   ><img
                     src="../packages/keiko-ui/public/assets/brands/jira.svg"
                     alt=""
                     style="width: 16px; height: 16px" /></span
                 ><span data-copy="jira.t">Connect Jira</span>
-              </h4>
+              </h3>
               <div class="kp-field">
                 <span class="kp-label" data-copy="f.name">Name</span>
                 <div class="kp-input" data-copy="pod.jira">Service desk</div>
@@ -2786,11 +3006,11 @@
           </div>
           <div class="kp-dlg-wrap mock" lang="en">
             <dialog class="kp-dlg" open aria-label="Connect GitHub">
-              <h4>
+              <h3>
                 <span class="kp-ico kp-ico--gh"
                   ><svg aria-hidden="true"><use href="#mark-github" /></svg></span
                 ><span data-copy="gh.t">Connect GitHub</span>
-              </h4>
+              </h3>
               <div class="kp-field">
                 <span class="kp-label" data-copy="f.name">Name</span>
                 <div class="kp-input" data-copy="pod.gh">Platform docs</div>
@@ -2818,6 +3038,12 @@
             </dialog>
           </div>
         </div>
+        <p>
+          When the GitHub check fails, the token field is empty again and Verify connection stays
+          disabled. Where the failure does not already ask for something else, the message ends with
+          "To check again, enter the access token again." ("Gib zum erneuten Prüfen das
+          Zugriffstoken noch einmal ein.").
+        </p>
       </section>
 
       <!-- 10 MARKS -->
@@ -2954,16 +3180,13 @@
                 <tr>
                   <td class="old">Row menu: Details, Disconnect</td>
                   <td>
-                    Click the row = open; ⋯ Open, Rename, Add documents, Process changes, Add to
-                    collection
+                    Click the row = open; ⋯ Open, Place on canvas, Remove documents from pod.
+                    Rename, Add documents and Process changes are on the pod page.
                   </td>
                 </tr>
                 <tr>
                   <td class="old">Pod page: Rename (+ description)</td>
-                  <td>
-                    Rename in the header's action row, beside Use in chat and Delete; description in
-                    the same inline editor
-                  </td>
+                  <td>Rename beside the pod name. The same form also edits the description.</td>
                 </tr>
                 <tr>
                   <td class="old">
@@ -2997,7 +3220,9 @@
                   <td class="old">Source: disconnect, rebind, HTML manual refresh</td>
                   <td>
                     Source row ⋯: Remove from pod, Choose new location, Check for a new manual
-                    version
+                    version. Each row has its own removal. The confirmation names the source and its
+                    indexed documents. The other sources stay connected and the original files stay
+                    in place.
                   </td>
                 </tr>
                 <tr>
@@ -3020,7 +3245,11 @@
                     Contextual retrieval settings (on/off, context model, fail when context cannot
                     be made, limits) and their save
                   </td>
-                  <td>Technical details › Context while processing, same editable controls</td>
+                  <td>
+                    Technical details › Context while processing. For a Pod filled only by Sync,
+                    show Unavailable and a shared hint explaining that Sync cannot generate search
+                    context. Folder Pods keep the editable controls.
+                  </td>
                 </tr>
                 <tr>
                   <td class="old">
@@ -3118,21 +3347,28 @@
             "lr.now": "Jetzt",
             "lr.next": "Danach",
             "lr.note":
-              "Du kannst das Fenster schließen und weiterarbeiten. Wird Keiko beendet, machst du beim nächsten Mal an dieser Stelle weiter. Solange eingelesen wird, beantwortet dieser Pod noch keine Fragen.",
+              "Du kannst das Fenster schließen und weiterarbeiten. Beendest du Keiko, geht es beim nächsten Start an dieser Stelle weiter. Solange eingelesen wird, beantwortet dieser Pod noch keine Fragen.",
             "lr.row.run": "Dokument 3 von 5 · noch etwa 25 Min.",
             "lr.row.wait": "Suchmodell antwortet langsam · Keiko wartet weiter",
             "lr.st.wait": "Wartet",
-            "lr.row.paused": "2 von 5 fertig · Stelle in „Geschäftsbericht 2025“ gemerkt",
+            "lr.row.paused": "2 von 5 fertig · Fortschritt gespeichert",
             "lr.st.paused": "Angehalten",
-            "lr.row.int": "Keiko wurde beendet · Stelle gemerkt",
+            "lr.row.int": "Keiko wurde beendet · Fortschritt gespeichert",
             "lr.st.int": "Unterbrochen",
             "lr.row.part": "4 von 5 eingelesen · 1 Dokument nicht lesbar",
-            "lr.row.fail": "Gestoppt: Das Suchmodell ist nicht erreichbar",
+            "lr.row.partsm": "4 von 5 eingelesen · 1 vom Suchmodell nicht verarbeitet",
+            "lr.row.fail": "Gestoppt: Das Suchmodell konnte diesen Pod nicht verarbeiten",
             "lr.row.ready": "5 Dokumente · eingelesen in 47 Min.",
             "lr.rail":
               "Fenster geschlossen: Ein kleiner Ring an „Knowledge Pods“ in der linken Leiste zeigt, dass noch eingelesen wird. Er verschwindet, wenn alle Pods bereit sind.",
-            "act.continue": "Weiterlesen",
+            "act.continue": "Einlesen fortsetzen",
             "act.show": "Ansehen",
+            "migration.targetChanged":
+              "Die Einstellungen zum Suchmodell haben sich geändert. Prüfe den Wechsel erneut.",
+            "migration.refused.missingPod":
+              "Einen ausgewählten Knowledge Pod gibt es nicht mehr. Prüfe deine Auswahl und starte erneut.",
+            "migration.refused.upToDatePod":
+              "Ein ausgewählter Knowledge Pod braucht diese Reparatur nicht mehr. Prüfe deine Auswahl und starte erneut.",
             "win.pods": "Knowledge Pods",
             "win.chat": "Chat",
             "ov.sub":
@@ -3204,6 +3440,13 @@
             "hint.unread.tt": "2 Dokumente konnten nicht gelesen werden",
             "hint.unread.tx":
               "Scan_2019.pdf ist ein Bild ohne Text. Konditionen_alt.xls ist passwortgeschützt. Die übrigen Dokumente antworten normal.",
+            "hint.sm.tt": "Das Suchmodell hat 1 Dokument nicht verarbeitet",
+            "hint.sm.tx":
+              "Die Dateien selbst sind in Ordnung, die übrigen Dokumente antworten normal. Versuche es erneut, sobald das Suchmodell antwortet.",
+            "broad.t": "„Dokumente“ enthält sehr viele Dateien",
+            "broad.tx":
+              "Mit allen Unterordnern sind das 12.480 Dateien. Soll der ganze Ordner in diesen Pod? Für einzelne Dokumente wähle lieber einen kleineren Ordner oder einzelne Dateien.",
+            "broad.add": "Ordner hinzufügen",
             "sec.docs": "Dokumente",
             "sec.docs.d":
               "Keiko antwortet aus diesen Ordnern und Dateien. Dateien geändert? Wähle ⋯ › Änderungen einlesen.",

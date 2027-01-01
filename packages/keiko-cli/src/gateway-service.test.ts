@@ -51,6 +51,18 @@ function deps(exitCode: number | undefined, calls: string[][] = []): GatewayServ
 }
 
 describe("keiko gateway-service", () => {
+  it("uses the default log folder when KEIKO_STATE_DIR is empty", async () => {
+    const cwd = join(tmpdir(), "keiko-gateway-state");
+    const securityLogSinkFactory = vi.fn(() => ({ write: vi.fn() }));
+    await runGatewayServiceCli(
+      ["status"],
+      makeIo().io,
+      { KEIKO_STATE_DIR: "" },
+      { ...deps(0), cwd, securityLogSinkFactory },
+    );
+    expect(securityLogSinkFactory).toHaveBeenCalledWith(join(cwd, ".keiko"));
+  });
+
   it.each([
     ["status", ["--gateway-service-status", PIN]],
     ["install", ["--gateway-service-install", PIN]],
@@ -83,6 +95,23 @@ describe("keiko gateway-service", () => {
     const { io } = makeIo();
     expect(await runGatewayServiceCli(["uninstall"], io, {}, deps(10, calls))).toBe(0);
     expect(calls).toEqual([["--gateway-service-uninstall"]]);
+  });
+
+  it("explains the bounded Windows approval wait before calling the removal helper", async () => {
+    const captured = makeIo();
+    const runHelper = vi.fn(() => {
+      expect(captured.out()).toContain("Waiting for Windows for up to 15 minutes");
+      expect(captured.out()).toContain("Ctrl+C stops waiting");
+      expect(captured.out()).toContain(
+        "If Windows asks for approval, choose No to keep the service installed",
+      );
+      return Promise.resolve(20);
+    });
+    expect(
+      await runGatewayServiceCli(["uninstall"], captured.io, {}, { ...deps(0), runHelper }),
+    ).toBe(1);
+    expect(runHelper).toHaveBeenCalledOnce();
+    expect(captured.err()).toContain("declined");
   });
 
   it.each([

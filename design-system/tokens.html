@@ -26,6 +26,8 @@
     <link rel="stylesheet" href="audit-palette.generated.css" />
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="reference.css" />
+    <link rel="stylesheet" href="select.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
   </head>
   <body class="ds book">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -51,15 +53,13 @@
             type="search"
             placeholder="Try composer or --ed-diff"
           />
-          <label for="availability">Availability</label
-          ><span class="c-select"
-            ><select id="availability">
-              <option value="all">All names</option>
-              <option value="product">Product binding</option>
-              <option value="component">Product component</option>
-              <option value="reference">Reference only</option></select
-            ><span class="ico chev" data-licon="chevron" data-size="16" aria-hidden="true"></span
-          ></span>
+          <label for="availability-trigger">Availability</label
+          ><keiko-select id="availability" aria-label="Availability">
+            <span data-option="all">All names</span>
+            <span data-option="product">Product binding</span>
+            <span data-option="component">Product component</span>
+            <span data-option="reference">Reference only</span>
+          </keiko-select>
         </div>
         <output id="found"></output>
         <p>
@@ -73,7 +73,7 @@
           <a href="AUDIT.md">binding differences</a> before adoption.
         </p>
         <details>
-          <summary>Contrast checks across four modes</summary>
+          <summary class="c-disclosure">Contrast checks across four modes</summary>
           <p id="measurement"></p>
           <a href="a11y-audit.html">Inspect the base palette</a>
         </details>
@@ -159,7 +159,8 @@
           <code data-reference-only>--measure-dialog</code
           ><code data-reference-only>--measure-form</code
           ><code data-reference-only>--measure-reading</code
-          ><code data-component-only>--workbench-column</code>
+          ><code data-component-only>--workbench-column</code
+          ><code data-component-only>--pill-tone</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -399,6 +400,11 @@
           Bind success to confirmed OK, warning to an outstanding task, danger to actual failure,
           info to activity and hint to setup. Surface variants are limited to small status marks.
           Never colour a setup block. Pair icons with words and announce a new failure once.
+        </p>
+        <p>
+          On an achromatic background, use the warning surface token listed below for a warning
+          mark. It mixes amber with transparency so the surface shows through. Mixing amber directly
+          with a neutral that specifies hue 0 in OKLCH can shift the tint towards pink.
         </p>
         <div class="token-list">
           <code>--feedback-danger</code><code>--feedback-danger-surface</code
@@ -863,7 +869,10 @@
           ><code>--ed-line-active</code><code>--ed-scrollbar-thumb</code
           ><code>--ed-scrollbar-thumb-hover</code><code>--ed-scrollbar-track</code
           ><code>--ed-selection</code><code>--ed-selection-blur</code><code>--ed-suggest-bg</code
-          ><code>--ed-suggest-match</code><code>--ed-suggest-sel</code><code>--ed-whitespace</code>
+          ><code>--ed-suggest-match</code><code>--ed-suggest-sel</code><code>--ed-whitespace</code
+          ><code>--ed-selection-fg</code><code>--ed-suggest-sel-fg</code
+          ><code>--ed-suggest-sel-match</code><code>--ed-line-active-border</code
+          ><code>--ed-find-match-border</code><code>--ed-bracket-match-bg</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -883,7 +892,7 @@
         </div>
       </section>
       <section class="stack" data-group>
-        <h2>Workbench transcript and notices</h2>
+        <h2>Workbench layout, transcript and notices</h2>
         <div class="token-list">
           <code data-component-only>--workbench-answer-prose-width</code>
           <code data-component-only>--workbench-stream-min</code>
@@ -893,7 +902,11 @@
           <code data-component-only>--notice-text</code>
           <code data-component-only>--notice-mark</code>
           <code data-component-only>--notice-rule</code>
-          <code data-component-only>--check-rule</code>
+          <code data-component-only>--workbench-dock-share</code>
+          <code data-component-only>--workbench-stream-floor</code>
+          <code data-component-only>--decision-surface</code>
+          <code data-component-only>--decision-message</code>
+          <code data-reference-only>--win</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -901,12 +914,13 @@
         <p>
           Use added and removed line fills with an explicit sign. The red of a removed line is a
           named exception and no failure; the code keeps its own colours. Announce file, operation
-          and line.
+          and line. Pair each Git file badge with the named change status.
         </p>
         <div class="token-list">
           <code data-reference-only>--change-added-line</code
           ><code data-reference-only>--change-removed</code
-          ><code data-reference-only>--change-removed-line</code>
+          ><code data-reference-only>--change-removed-line</code
+          ><code data-component-only>--cmp-git-status</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -957,6 +971,7 @@
         <div class="token-list">
           <code data-reference-only>--progress-ink</code
           ><code data-reference-only>--progress-track</code>
+          <code data-reference-only>--reference-slider-fill</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -983,7 +998,36 @@
           ><code data-reference-only>--message-danger-icon-surface</code
           ><code data-reference-only>--message-danger-surface</code
           ><code data-reference-only>--message-icon-surface</code
-          ><code data-reference-only>--message-surface</code>
+          ><code data-reference-only>--message-surface</code
+          ><code data-component-only>--cmp-banner-accent</code>
+        </div>
+      </section>
+      <section class="stack" data-group>
+        <h2>File glyph palette</h2>
+        <p>
+          Pair each file family with its glyph, extension and visible name. These fills identify
+          formats and carry no message severity.
+        </p>
+        <div class="token-list">
+          <code data-reference-only>--ft-red</code><code data-reference-only>--ft-red-fill</code>
+          <code data-reference-only>--ft-word</code><code data-reference-only>--ft-word-fill</code>
+          <code data-reference-only>--ft-green</code
+          ><code data-reference-only>--ft-green-fill</code>
+          <code data-reference-only>--ft-orange</code
+          ><code data-reference-only>--ft-orange-fill</code>
+          <code data-reference-only>--ft-yellow</code
+          ><code data-reference-only>--ft-yellow-fill</code>
+          <code data-reference-only>--ft-blue</code><code data-reference-only>--ft-blue-fill</code>
+          <code data-reference-only>--ft-cyan</code><code data-reference-only>--ft-cyan-fill</code>
+          <code data-reference-only>--ft-violet</code
+          ><code data-reference-only>--ft-violet-fill</code>
+          <code data-reference-only>--ft-pink</code><code data-reference-only>--ft-pink-fill</code>
+          <code data-reference-only>--ft-amber</code
+          ><code data-reference-only>--ft-amber-fill</code>
+          <code data-reference-only>--ft-brown</code
+          ><code data-reference-only>--ft-brown-fill</code>
+          <code data-reference-only>--ft-slate</code
+          ><code data-reference-only>--ft-slate-fill</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -1107,7 +1151,8 @@
           ><code data-component-only>--ed-tab-insert-ring</code
           ><code data-component-only>--ed-action-outline-mask</code
           ><code data-component-only>--ed-hover-max-width</code
-          ><code data-component-only>--files-root-action-reserve</code>
+          ><code data-component-only>--files-root-action-reserve</code
+          ><code data-component-only>--files-target-size</code>
         </div>
       </section>
       <section class="stack" data-group>
@@ -1134,6 +1179,7 @@
     </main>
     <script src="theme-control.js"></script>
     <script src="a11y-measure.js"></script>
+    <script src="select.js"></script>
     <script src="reference.js"></script>
     <script src="tokens.js"></script>
   </body>

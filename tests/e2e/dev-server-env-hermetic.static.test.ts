@@ -12,8 +12,8 @@ import {
   devServerEnv,
   HERMETIC_DEAD_PROXY,
   HERMETIC_OUTBOUND_ENV,
-  PUBLIC_NPM_INSTALL_ENV,
 } from "./support/dev-server-env.js";
+import { verificationInstallEnv } from "./support/verification-install-env.js";
 import { modelMockWebServer } from "./support/model-mock-web-server.js";
 
 // Smoke journeys failed on an unrelated click whenever a Keiko release newer than the checkout
@@ -190,12 +190,13 @@ describe("every Playwright web server's outbound traffic", () => {
     });
   });
 
-  it("lets a dependency install reach only the public npm registry, never the update check", () => {
-    const installEnv = { ...env, ...PUBLIC_NPM_INSTALL_ENV };
+  it("keeps the editor install on loopback and blocks the update scope", () => {
+    const installEnv = { ...env, ...verificationInstallEnv(32187) };
+    expect(installEnv.npm_config_registry).toBe("http://127.0.0.1:32187/");
     expect(resolveOutboundHttpEgressConfig(undefined, installEnv)).toMatchObject({
       httpProxy: `${HERMETIC_DEAD_PROXY}/`,
       httpsProxy: `${HERMETIC_DEAD_PROXY}/`,
-      noProxy: ["127.0.0.1", "localhost", "::1", "registry.npmjs.org"],
+      noProxy: ["127.0.0.1", "localhost", "::1"],
     });
     // The update check reads Keiko's own scope, which names the closed loopback port.
     expect(installEnv["npm_config_@oscharko-dev:registry"]).toBe(`${HERMETIC_DEAD_PROXY}/`);

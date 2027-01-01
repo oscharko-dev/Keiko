@@ -22,6 +22,7 @@ import type {
 // ─── Mock the local-knowledge-api module ──────────────────────────────────────
 
 vi.mock("@/lib/local-knowledge-api", () => ({
+  KNOWLEDGE_SOURCE_REMOVED_EVENT: "keiko:knowledge-source-removed",
   capsulesForKnowledgePodUi: vi.fn((response: CapsulesResponse) => response.capsules),
   capsuleSetsForKnowledgePodUi: vi.fn((response: CapsuleSetsResponse) => response.capsuleSets),
   fetchCapsules: vi.fn(),
@@ -327,6 +328,19 @@ describe("ConnectorPickerWidget", () => {
     expect(await screen.findByRole("combobox")).toBeInTheDocument();
     await user.click(screen.getByRole("combobox"));
     expect(screen.queryByRole("option", { name: /All Sources/i })).toBeNull();
+  });
+
+  it.each([true, false])("names a withheld pod beside ready choices: %s", async (hasReady) => {
+    mockFetchCapsules.mockResolvedValue({
+      capsules: hasReady ? [READY_CAPSULE, INDEXING_CAPSULE] : [INDEXING_CAPSULE],
+    });
+    mockFetchCapsuleSets.mockResolvedValue({ capsuleSets: [] });
+    render(<ConnectorPickerWidget onSelect={vi.fn()} />);
+    expect(await screen.findByText("Not ready yet: Handbook (Processing)")).toBeVisible();
+    if (hasReady) {
+      await userEvent.click(screen.getByRole("combobox"));
+      expect(screen.queryByRole("option", { name: /Handbook/u })).toBeNull();
+    }
   });
 
   it("says how many Knowledge Pod Sets it withheld instead of letting them vanish", async () => {
@@ -725,7 +739,7 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
     await waitFor(() => {
       expect(mockFetchCapsules).toHaveBeenCalledTimes(1);
     });
-    expect(screen.getByText("Old name")).toBeInTheDocument();
+    expect(await screen.findByText("Old name")).toBeInTheDocument();
     expect(screen.queryByText("Ready")).not.toBeInTheDocument();
     expect(screen.queryByText("Unavailable")).toBeNull();
   });
@@ -745,5 +759,69 @@ describe("ConnectorPickerWidget — connector node follows the shared catalog", 
     });
     expect(mockFetchCapsules).toHaveBeenCalledTimes(1);
     expect(mockFetchCapsuleSets).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("ConnectorPickerWidget — a pod whose run a restart cut off", () => {
+  it("offers it as interrupted, not as being processed", async () => {
+    defaultMocks();
+    mockFetchCapsules.mockResolvedValue({
+      capsules: [
+        {
+          ...READY_CAPSULE,
+          lifecycleState: "indexing",
+          latestRun: {
+            status: "running",
+            startedAt: 1,
+            totalDocuments: 1,
+            processedDocuments: 0,
+            failedDocuments: 0,
+            skippedDocuments: 0,
+            resumeJobId: "job-2",
+            resumableDocuments: 1,
+          },
+          knowledgePod: { answersWhileIndexing: true },
+        },
+      ] as unknown as Awaited<ReturnType<typeof fetchCapsules>>["capsules"],
+    });
+    const user = userEvent.setup();
+    render(<ConnectorPickerWidget onSelect={vi.fn()} />);
+    await user.click(await screen.findByRole("combobox"));
+    expect(await screen.findByRole("option", { name: /My Docs/u })).toHaveTextContent(
+      "My Docs (Interrupted)",
+    );
+  });
+
+  it("names the node of such a pod interrupted", async () => {
+    defaultMocks();
+    mockFetchCapsules.mockResolvedValue({
+      capsules: [
+        {
+          ...READY_CAPSULE,
+          lifecycleState: "indexing",
+          latestRun: {
+            status: "running",
+            startedAt: 1,
+            totalDocuments: 1,
+            processedDocuments: 0,
+            failedDocuments: 0,
+            skippedDocuments: 0,
+            resumeJobId: "job-2",
+            resumableDocuments: 1,
+          },
+          knowledgePod: { answersWhileIndexing: true },
+        },
+      ] as unknown as Awaited<ReturnType<typeof fetchCapsules>>["capsules"],
+    });
+    render(
+      <ConnectorPickerWidget
+        presentation="node"
+        selectedKind="capsule"
+        selectedId={READY_CAPSULE.id}
+        selectedLabel="My Docs"
+        onSelect={vi.fn()}
+      />,
+    );
+    expect(await screen.findByText("Interrupted")).toBeVisible();
   });
 });

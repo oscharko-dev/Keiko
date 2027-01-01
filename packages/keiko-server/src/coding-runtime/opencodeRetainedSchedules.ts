@@ -325,6 +325,24 @@ export function retainedScheduleCount(
   );
 }
 
+/** Moving a task does not move its active schedules' consent to another branch. */
+export function hasActiveRetainedSchedule(
+  store: Pick<RetainedSessionStore, "readEntry">,
+  taskId: string,
+): boolean {
+  return (
+    store.readEntry(
+      taskId,
+      (database, manifest) =>
+        hasScheduleTable(database) &&
+        database
+          .prepare("SELECT 1 FROM automation WHERE session_id = ? AND status = 'active' LIMIT 1")
+          .get(manifest.sessionId) !== undefined,
+      true,
+    ) === true
+  );
+}
+
 export type RetainedScheduleControlResult =
   | { readonly ok: true; readonly status: RetainedScheduleRowStatus | "deleted" }
   | {

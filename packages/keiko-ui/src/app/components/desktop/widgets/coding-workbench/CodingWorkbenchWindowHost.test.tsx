@@ -8,9 +8,9 @@
 // they surfaced server-side as warn-level client failures for an ordinary pick.
 
 import { describe, expect, it, vi } from "vitest";
-import { act, render } from "@testing-library/react";
-import { createRef, type ReactElement } from "react";
-import type { WorkspaceBinding } from "@oscharko-dev/keiko-contracts";
+import { act, render, waitFor } from "@testing-library/react";
+import { createRef, useContext, type ContextType, type ReactElement } from "react";
+import type { WorkspaceBinding, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import {
   WIN_TYPES,
   registerWindowRender,
@@ -19,12 +19,17 @@ import {
 } from "../../windows/WindowsRegistry";
 import { WindowFrame } from "../../windows/WindowFrame";
 import type { AppWindow } from "../../windows/types";
-import { workspaceApiFixture } from "@/test-utils/workspace-api-fixture";
+import { selectableRepositories } from "./codingWorkbenchRepositories";
+import {
+  folderSelectionViewFixture,
+  workspaceApiFixture,
+} from "@/test-utils/workspace-api-fixture";
 import {
   ActiveWorkspaceProvider,
   type ActiveWorkspaceApi,
 } from "../../context/ActiveWorkspaceContext";
 import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
+import { WorkbenchRepositoryCatalog } from "./CodingWorkbenchRepositorySelector";
 import type { CodingWorkbenchGitTarget } from "./CodingWorkbenchWindow";
 import type { WorkPlaceRecord } from "./workbenchWorkPlace";
 
@@ -32,10 +37,12 @@ interface WindowProps {
   readonly windowFrontmost?: boolean | undefined;
   readonly selectedRoot?: string | undefined;
   readonly selectedBranch?: string | undefined;
+  readonly registrationStatus?: "pending" | "unavailable" | undefined;
+  readonly registeredRepository?: string | undefined;
   readonly selectedLocation?: "local" | "worktree" | undefined;
   readonly workPlaces?: WorkPlaceRecord | undefined;
   readonly onRecordWorkPlace?: (record: WorkPlaceRecord) => void;
-  readonly onOwnFolderRefused?: (root: string) => void;
+  readonly onPlaceRefused?: (root: string, place: "local" | "worktree") => void;
   readonly historySelection?: string | undefined;
   readonly onHistorySelectionHandled?: () => void;
   readonly onOpenHistory?: () => void;
@@ -43,6 +50,7 @@ interface WindowProps {
   readonly onSelectRepository?: (root: string) => void;
   readonly savedNewPlace?: string | undefined;
   readonly onSaveNewPlace?: (saved: string | undefined) => void;
+  readonly onKeepPreviousPlace?: (instance: WorkspaceInstance) => void;
   readonly onSelectBranch?: (branch: string, repositoryRoot: string | null) => void;
   readonly onSelectLocation?: (location: "local" | "worktree") => void;
   readonly onPinRepository?: (root: string) => void;
@@ -53,12 +61,21 @@ interface WindowProps {
   readonly onTaskSeedHandled?: () => void;
 }
 
+vi.mock("./codingWorkbenchRepositories", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./codingWorkbenchRepositories")>()),
+  selectableRepositories: vi.fn().mockResolvedValue([]),
+}));
+
 const windowRendered = vi.hoisted(() => vi.fn<(props: WindowProps) => void>());
+const catalogRendered = vi.hoisted(() =>
+  vi.fn<(catalog: ContextType<typeof WorkbenchRepositoryCatalog>) => void>(),
+);
 const diagnostics = vi.hoisted(() => ({ writes: [] as string[] }));
 
 vi.mock("./CodingWorkbenchWindow", () => ({
   CodingWorkbenchWindow: (props: WindowProps): null => {
     windowRendered(props);
+    catalogRendered(useContext(WorkbenchRepositoryCatalog));
     return null;
   },
 }));
@@ -137,6 +154,172 @@ function renderHost(
 }
 
 describe("CodingWorkbenchWindowHost", () => {
+  it("uses a verified execution root for a restored link and holds its choices if the registration changes", async () => {
+    const alias = "/repos/linked";
+    const physical = "/repos/checkout";
+    const updateCfg = vi.fn();
+    const project = {
+      path: alias,
+      name: "Linked project",
+      favorite: false,
+      available: true,
+      workspaceAvailable: true,
+      workspaceRoot: physical,
+      createdAt: 1,
+      lastOpenedAt: 1,
+    };
+    vi.mocked(selectableRepositories).mockResolvedValueOnce([project]);
+    const cfg = {
+      repositoryPath: alias,
+      targetBranch: "release",
+      targetBranchRoot: alias,
+      executionLocation: "worktree",
+      executionLocationRoot: alias,
+      followedWorktreeRoots: [alias],
+    };
+    const context = contextFixture({ updateCfg });
+    const rendered = render(<CodingWorkbenchWindowHost cfg={cfg} context={context} />);
+    await waitFor(() =>
+      expect(windowRendered.mock.lastCall?.[0]).toMatchObject({
+        selectedRoot: physical,
+        registeredRepository: alias,
+        selectedBranch: "release",
+        selectedLocation: "worktree",
+        workPlaces: { worktreeRoots: [physical] },
+      }),
+    );
+    expect(updateCfg).toHaveBeenCalledWith({ repositoryAliasBinding: [alias, physical] });
+    rendered.rerender(
+      <CodingWorkbenchWindowHost
+        cfg={{ ...cfg, repositoryAliasBinding: [alias, physical] }}
+        context={context}
+      />,
+    );
+    updateCfg.mockClear();
+    act(() => windowRendered.mock.lastCall?.[0].onSelectRepository?.(physical));
+    expect(updateCfg).not.toHaveBeenCalled();
+    let failRead: (error: Error) => void = () => undefined;
+    vi.mocked(selectableRepositories).mockReturnValueOnce(
+      new Promise((_, reject) => {
+        failRead = reject;
+      }),
+    );
+    act(() => window.dispatchEvent(new Event("focus")));
+    expect(windowRendered.mock.lastCall?.[0]).toMatchObject({ registrationStatus: "pending" });
+    await act(async () => failRead(new Error("Offline")));
+    expect(windowRendered.mock.lastCall?.[0]).toMatchObject({ registrationStatus: "unavailable" });
+    vi.mocked(selectableRepositories).mockResolvedValueOnce([
+      { ...project, workspaceRoot: "/repos/replacement" },
+    ]);
+    act(() => window.dispatchEvent(new Event("focus")));
+    await waitFor(() =>
+      expect(windowRendered.mock.lastCall?.[0]).toMatchObject({
+        selectedRoot: physical,
+        registeredRepository: alias,
+        registrationStatus: "unavailable",
+      }),
+    );
+  });
+
+  it.each(["/repos/link", "/repos/checkout"])(
+    "keeps the equivalence of a saved registration and checkout for %s without a catalog read",
+    async (repositoryPath) => {
+      const alias = "/repos/link";
+      const physical = "/repos/checkout";
+      let refuse: (error: Error) => void = () => undefined;
+      vi.mocked(selectableRepositories).mockReturnValueOnce(
+        new Promise((_, reject) => {
+          refuse = reject;
+        }),
+      );
+      const cfg = {
+        repositoryPath,
+        repositoryAliasBinding: [alias, physical],
+        executionLocation: "worktree",
+        executionLocationRoot: repositoryPath,
+      };
+      renderHost(cfg);
+      const selection = {
+        selectedRoot: physical,
+        registeredRepository: alias,
+        selectedLocation: "worktree",
+      };
+      expect(windowRendered.mock.lastCall?.[0]).toMatchObject({
+        ...selection,
+        registrationStatus: "pending",
+      });
+      await act(async () => refuse(new Error("Offline")));
+      expect(windowRendered.mock.lastCall?.[0]).toMatchObject({
+        ...selection,
+        registrationStatus: "unavailable",
+      });
+    },
+  );
+
+  it("accepts a changed root only for the currently selected registration", async () => {
+    const alias = "/repos/link";
+    const previous = "/repos/previous";
+    const replacement = "/repos/replacement";
+    const cfg = {
+      repositoryPath: alias,
+      repositoryAliasBinding: [alias, previous],
+      targetBranch: "release",
+      targetBranchRoot: alias,
+      executionLocation: "local",
+      executionLocationRoot: alias,
+      localWorkRoots: [alias],
+    };
+    const context = contextFixture();
+    const view = render(<CodingWorkbenchWindowHost cfg={cfg} context={context} />);
+    await waitFor(() => expect(catalogRendered.mock.lastCall?.[0]?.selection?.root).toBe(previous));
+    const reconnect = catalogRendered.mock.lastCall?.[0]?.acceptReconnect;
+    if (reconnect === undefined) throw new Error("Missing reconnect handler.");
+    expect(reconnect(alias, previous, previous)).toBe(false);
+    expect(reconnect(alias, previous, replacement)).toBe(true);
+    expect(context.updateCfg).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        repositoryPath: alias,
+        repositoryAliasBinding: [alias, replacement],
+        targetBranch: undefined,
+        executionLocation: undefined,
+        localWorkRoots: [previous],
+      }),
+    );
+
+    view.rerender(
+      <CodingWorkbenchWindowHost cfg={{ repositoryPath: "/repos/other" }} context={context} />,
+    );
+    vi.mocked(context.updateCfg).mockClear();
+    expect(reconnect(alias, previous, replacement)).toBe(false);
+    expect(context.updateCfg).not.toHaveBeenCalled();
+  });
+
+  it("shows a verified registered link when History identifies its physical root", async () => {
+    const alias = "/repos/linked";
+    const physical = "/repos/checkout";
+    vi.mocked(selectableRepositories).mockResolvedValueOnce([
+      {
+        path: alias,
+        name: "Linked project",
+        favorite: false,
+        available: true,
+        workspaceAvailable: true,
+        workspaceRoot: physical,
+        createdAt: 1,
+        lastOpenedAt: 1,
+      },
+    ]);
+    renderHost({ repositoryPath: physical });
+
+    await waitFor(() =>
+      expect(windowRendered.mock.lastCall?.[0].registrationStatus).toBeUndefined(),
+    );
+    expect(windowRendered.mock.lastCall?.[0]).toMatchObject({
+      selectedRoot: physical,
+      registeredRepository: alias,
+    });
+  });
+
   it("forwards the frame's frontmost transitions to its Coding Workbench", () => {
     const original = WIN_TYPES.coding.render;
     registerWindowRender("coding", (cfg, context) => (
@@ -661,6 +844,43 @@ describe("CodingWorkbenchWindowHost", () => {
     expect(context.updateCfg).toHaveBeenCalledWith({ pendingTaskPlace: "held-8" });
   });
 
+  it("keeps the previous local binding and its registration when answering the New task hold", () => {
+    const alias = "/repos/link";
+    const root = "/repos/checkout";
+    const { instance } = folderSelectionViewFixture(root, "ws-local", "studio-operator");
+    const context = renderHost({
+      repositoryPath: alias,
+      repositoryAliasBinding: [alias, root],
+      executionLocation: "worktree",
+      executionLocationRoot: alias,
+      targetBranch: "release",
+      targetBranchRoot: alias,
+      workPlacesRecorded: true,
+      followedWorktreeRoots: [alias],
+      openWorkRoots: [],
+    });
+    act(() =>
+      windowRendered.mock.lastCall?.[0].onKeepPreviousPlace?.({
+        ...instance,
+        workspaceKind: "git",
+        baseBranch: "main",
+        taskBranch: "task-local",
+      }),
+    );
+    expect(context.updateCfg).toHaveBeenLastCalledWith(
+      expect.objectContaining({
+        repositoryPath: alias,
+        repositoryAliasBinding: [alias, root],
+        executionLocation: "local",
+        executionLocationRoot: root,
+        targetBranch: "task-local",
+        targetBranchRoot: root,
+        localWorkRoots: [root],
+        followedWorktreeRoots: [],
+      }),
+    );
+  });
+
   it("keeps where the window worked, by repository", () => {
     windowRendered.mockClear();
     const context = renderHost({
@@ -705,7 +925,7 @@ describe("CodingWorkbenchWindowHost", () => {
       executionLocation: "local",
       executionLocationRoot: "/repos/a",
     });
-    windowRendered.mock.calls.at(-1)?.[0].onOwnFolderRefused?.(root);
+    windowRendered.mock.calls.at(-1)?.[0].onPlaceRefused?.(root, "local");
     // Strict: a key that clears the saved choice differs from one that is not sent.
     expect(vi.mocked(context.updateCfg).mock.lastCall?.[0]).toStrictEqual({
       workPlacesRecorded: true,
@@ -713,6 +933,25 @@ describe("CodingWorkbenchWindowHost", () => {
       localWorkRoots: ["/repos/a", "/repos/b"].filter((entry) => entry !== root),
       openWorkRoots: [root],
       ...choice,
+    });
+  });
+
+  it("remembers that the worktree is gone and keeps the person's choice of a worktree", () => {
+    const context = renderHost({
+      repositoryPath: "/repos/a",
+      workPlacesRecorded: true,
+      openWorkRoots: [],
+      followedWorktreeRoots: ["/repos/a"],
+      localWorkRoots: [],
+      executionLocation: "worktree",
+      executionLocationRoot: "/repos/a",
+    });
+    windowRendered.mock.calls.at(-1)?.[0].onPlaceRefused?.("/repos/a", "worktree");
+    expect(vi.mocked(context.updateCfg).mock.lastCall?.[0]).toStrictEqual({
+      workPlacesRecorded: true,
+      followedWorktreeRoots: ["/repos/a"],
+      localWorkRoots: [],
+      openWorkRoots: ["/repos/a"],
     });
   });
 
@@ -779,6 +1018,21 @@ describe("CodingWorkbenchWindowHost", () => {
       const view = mounted({ followedWorktreeRoots: ["/repos/a"] });
       view.show(instance("/repos/b", "worktree"));
       expect(view.cfg().followedWorktreeRoots).toEqual(["/repos/b", "/repos/a"]);
+    });
+
+    // The pin alone would lead back to the branch's own worktree instead of this one.
+    it("remembers which worktree it was, and forgets it once the server says it is gone", () => {
+      const view = mounted({});
+      const remembered = (): unknown => view.props()?.workPlaces?.worktreeTasks;
+      const worktree = { root: "/repos/a", taskId: "PROJ-7 fix", baseBranch: "main" };
+      view.show({ ...instance("/repos/a", "worktree"), taskId: "PROJ-7 fix", baseBranch: "main" });
+      expect(remembered()).toEqual([worktree]);
+      view.props()?.onSelectLocation?.("local");
+      view.show(null);
+      expect(remembered()).toEqual([worktree]);
+      view.props()?.onPlaceRefused?.("/repos/a", "worktree");
+      view.show(null);
+      expect(remembered()).toEqual([]);
     });
 
     // The absence of a record says nothing, also after the person picked other repositories.

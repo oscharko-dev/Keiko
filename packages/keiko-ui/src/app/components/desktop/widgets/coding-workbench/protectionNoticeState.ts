@@ -1,5 +1,9 @@
-import { useCallback, useEffect, useSyncExternalStore } from "react";
-import { closeProtectionNotice, fetchProtectionNotice } from "@/lib/protection-notice-api";
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore } from "react";
+import {
+  claimWindowsCommandsNotice,
+  closeProtectionNotice,
+  fetchProtectionNotice,
+} from "@/lib/protection-notice-api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 
@@ -27,7 +31,17 @@ function publish(next: NoticeState): void {
   for (const listener of listeners) listener();
 }
 
+// Dispatch a fresh dismissal before the page can unload. Only retry after checking the start.
+function isFreshDismissal(): boolean {
+  return unsaved && !lost && programStart !== undefined;
+}
+
 async function settle(): Promise<void> {
+  if (isFreshDismissal()) {
+    await closeProtectionNotice();
+    unsaved = false;
+    return;
+  }
   const seen = await fetchProtectionNotice();
   // A close made just now counts for the Keiko that answers. A lost one counts only for the start it
   // was made in: once Keiko was started again, or nobody can tell, the notice may show once more.
@@ -76,8 +90,12 @@ function close(): void {
   unsaved = true;
   lost = false;
   publish("closed");
+  if (looking === null) {
+    refresh();
+    return;
+  }
   // A look on its way settles this close itself, or leaves it to the next one.
-  void (looking ?? Promise.resolve()).then(() => {
+  void looking.then(() => {
     if (unsaved) refresh();
   });
 }
@@ -131,4 +149,40 @@ export function resetProtectionNoticeForTests(): void {
   lost = false;
   affected = 0;
   listeners.clear();
+}
+
+/** An installation fact needs no answer. Only the Workbench that won the store write shows it. */
+export function useWindowsCommandsNotice(
+  active: boolean,
+  source: "coding" | "mcp" = "coding",
+): {
+  readonly open: boolean;
+  readonly close: () => void;
+} {
+  const pending = useRef<Promise<boolean> | null>(null);
+  const [open, setOpen] = useState(false);
+  useEffect(() => {
+    if (!active) return;
+    // Keep the same request if React attaches the effect again before its answer.
+    pending.current ??= (
+      source === "mcp" ? claimWindowsCommandsNotice(true) : claimWindowsCommandsNotice()
+    ).catch((error: unknown) => {
+      reportClientDiagnostic("[keiko] coding workbench command notice unavailable", {
+        kind: "other",
+        errorKind: "unavailable",
+        errorEvidence: clientErrorEvidence(error),
+      });
+      return false;
+    });
+    let present = true;
+    void pending.current.then((show) => {
+      if (!present || !show) return;
+      pending.current = Promise.resolve(false);
+      setOpen(true);
+    });
+    return (): void => {
+      present = false;
+    };
+  }, [active, source]);
+  return { open: active && open, close: () => setOpen(false) };
 }

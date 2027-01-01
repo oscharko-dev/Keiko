@@ -47,6 +47,7 @@ import type {
   CommandTerminationEvidence,
   WindowsStepSupervisor,
 } from "@oscharko-dev/keiko-contracts";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import {
@@ -64,17 +65,12 @@ import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/m
 
 import type { WindowsLaunchRefusal } from "../coding-runtime/windowsProgramProbe.js";
 import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
-import {
-  noteUnguardedCheckBegun,
-  unguardedCheckAnswer,
-  type UnguardedOutcome,
-} from "../coding-runtime/unguardedRunChoice.js";
+import type { UnguardedOutcome } from "../coding-runtime/unguardedRunChoice.js";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
 import { windowsScriptProbeRecorder } from "./windowsScriptProbe.js";
 import {
   StepNodePinMismatchError,
   StepNodeStartUnavailableError,
-  UnguardedCheckChoiceError,
 } from "./verificationRunnerErrors.js";
 import {
   nodeStepNodeCopyPorts,
@@ -287,49 +283,32 @@ export function planIsolationProbe(
   dockerServed: () => boolean,
   sharedHost?: VerificationDeps["sharedHostPlatform"],
 ): NetworkIsolationProbe {
+  const candidates = verificationCandidates(availability, platform, sharedHost);
+  const dockerUnavailable = selectedEngine(candidates, platform) === "docker" && !dockerServed();
   const decision = planIsolatedRun(
     { command: "node", args: [], cwd, network: "none", filesystem: "execution-root" },
-    verificationCandidates(availability, platform, sharedHost),
+    dockerUnavailable ? { ...candidates, docker: false } : candidates,
     platform,
   );
-  const enforced =
+  const available =
     decision.kind === "wrapped" &&
     decision.attestation.networkEnforced &&
     decision.attestation.filesystemEnforced;
-  const backend = decision.attestation.backend;
-  if (backend !== "container-docker") return { available: enforced, backend };
-  if (enforced && dockerServed()) return { available: true, backend };
-  return withoutUnservedDocker(cwd, availability, platform) ?? { available: false, backend };
-}
-
-// The run's backend once an installed Docker proved not served, or undefined when the host has no
-// other enforcing backend: then the run stays refused for the Docker it named, exactly as before.
-function withoutUnservedDocker(
-  cwd: string,
-  availability: BackendAvailability,
-  platform: NodeJS.Platform,
-): NetworkIsolationProbe | undefined {
-  const fallback = planIsolationProbe(
-    cwd,
-    { ...availability, docker: false },
-    platform,
-    () => false,
-  );
-  return fallback.available ? fallback : undefined;
+  // Keep the original refusal label when the fallback cannot enforce both boundaries.
+  if (dockerUnavailable && !available) return { available: false, backend: "container-docker" };
+  return { available, backend: decision.attestation.backend };
 }
 
 export function probeNetworkIsolation(
   cwd: string,
   diagnostics?: ServerDiagnosticSink,
   correlationId?: string,
+  activityLog: ServerLogSink = processServerLogSink(),
 ): NetworkIsolationProbe {
   const platform = currentPlatform();
   return planIsolationProbe(
     cwd,
-    isolationAvailability(
-      platform,
-      resolveWindowsStepSync(platform, processServerLogSink(), correlationId),
-    ),
+    isolationAvailability(platform, resolveWindowsStepSync(platform, activityLog, correlationId)),
     platform,
     () => localDockerHost(cwd, diagnostics, correlationId) !== undefined,
   );
@@ -339,12 +318,18 @@ export function probeNetworkIsolation(
 function engineQuestions(
   diagnostics: ServerDiagnosticSink | undefined,
   correlationId: string | undefined,
+  scan?: HostScan,
 ): ContainerEngineQuestions {
   return {
     ...CONTAINER_ENGINE_QUESTIONS,
     docker: ({ cwd }): Promise<ContainerEngineAnswer> => {
       const host = localDockerHost(cwd, diagnostics, correlationId);
-      return host === undefined ? Promise.resolve("refused") : localDockerEngineAnswer(host);
+      if (host === undefined) return Promise.resolve("refused");
+      if (scan?.dockerHost === host) return Promise.resolve("answered");
+      return localDockerEngineAnswer(host).then((answer) => {
+        if (scan !== undefined && answer === "answered") scan.dockerHost = host;
+        return answer;
+      });
     },
   };
 }
@@ -363,30 +348,47 @@ export async function probeNetworkIsolationServed(
   windowsStep?: ResolvedWindowsStep,
   installed?: BackendAvailability,
   sharedHost?: VerificationDeps["sharedHostPlatform"],
+  activityLog: ServerLogSink = processServerLogSink(),
 ): Promise<NetworkIsolationProbe> {
-  const served = await servedNetworkIsolation(
+  const served = await servedNetworkIsolation({
     cwd,
     diagnostics,
     correlationId,
     windowsStep,
     installed,
     sharedHost,
-  );
+    activityLog,
+  });
   return served.probe;
 }
 
-async function servedNetworkIsolation(
-  cwd: string,
-  diagnostics: ServerDiagnosticSink | undefined,
-  correlationId: string | undefined,
-  windowsStep: ResolvedWindowsStep | undefined,
-  installed: BackendAvailability | undefined,
-  sharedHost: VerificationDeps["sharedHostPlatform"],
-): Promise<Pick<TimedNetworkIsolationProbe, "probe" | "passedOverEngines">> {
+interface ServedIsolationRequest {
+  readonly cwd: string;
+  readonly diagnostics: ServerDiagnosticSink | undefined;
+  readonly correlationId: string | undefined;
+  readonly windowsStep: ResolvedWindowsStep | undefined;
+  readonly installed: BackendAvailability | undefined;
+  readonly sharedHost: VerificationDeps["sharedHostPlatform"];
+  readonly scan?: HostScan | undefined;
+  readonly activityLog: ServerLogSink;
+}
+
+async function servedNetworkIsolation({
+  cwd,
+  diagnostics,
+  correlationId,
+  windowsStep,
+  installed,
+  sharedHost,
+  scan,
+  activityLog,
+}: ServedIsolationRequest): Promise<
+  Pick<TimedNetworkIsolationProbe, "probe" | "passedOverEngines">
+> {
   const platform = currentPlatform();
   const availability = isolationAvailability(
     platform,
-    windowsStep ?? (await resolveWindowsStep(platform, processServerLogSink(), correlationId)),
+    windowsStep ?? (await resolveWindowsStep(platform, activityLog, correlationId)),
     installed,
   );
   const candidates = verificationCandidates(availability, platform, sharedHost);
@@ -394,7 +396,7 @@ async function servedNetworkIsolation(
     candidates,
     { cwd, processEnv: process.env, platform },
     correlationId,
-    engineQuestions(diagnostics, correlationId),
+    engineQuestions(diagnostics, correlationId, scan),
   );
   const probe = planIsolationProbe(cwd, served.availability, platform, () => true);
   const passedOver = probe.available ? undefined : selectedEngine(candidates, platform);
@@ -490,27 +492,56 @@ function passedOverOf({
   return passedOverEngines === undefined ? {} : { passedOverEngines };
 }
 
+// Keep just the last root for a burst of commands. Each run still plans its own isolation,
+// resolves the local endpoint and records the engine answer. Never reuse a Windows attestation.
+interface HostScan {
+  readonly cwd: string;
+  readonly platform: NodeJS.Platform;
+  readonly path: string | undefined;
+  readonly expires: number;
+  readonly installed: BackendAvailability;
+  dockerHost?: string;
+}
+
+let lastScan: HostScan | undefined;
+
+function recentHostScan(cwd: string, platform: NodeJS.Platform): HostScan | undefined {
+  if (platform === "win32") return undefined;
+  const now = performance.now();
+  const path = process.env.PATH;
+  if (
+    lastScan?.cwd !== cwd ||
+    lastScan.platform !== platform ||
+    lastScan.path !== path ||
+    now >= lastScan.expires
+  ) {
+    lastScan = { cwd, platform, path, expires: now + 1_000, installed: probeBackends() };
+  }
+  return lastScan;
+}
+
 export async function timedNetworkIsolationProbe(
   cwd: string,
   diagnostics?: ServerDiagnosticSink,
   correlationId?: string,
   sharedHost?: VerificationDeps["sharedHostPlatform"],
+  activityLog: ServerLogSink = processServerLogSink(),
 ): Promise<TimedNetworkIsolationProbe> {
   const startedAtMs = Date.now();
-  const windowsStep = await resolveWindowsStep(
-    currentPlatform(),
-    processServerLogSink(),
-    correlationId,
-  );
-  const installed = probeBackends();
-  const served = await servedNetworkIsolation(
+  const platform = currentPlatform();
+  const windowsStep = await resolveWindowsStep(platform, activityLog, correlationId);
+  const scan = recentHostScan(cwd, platform);
+  const installed = scan === undefined ? probeBackends() : { ...scan.installed };
+  const served = await servedNetworkIsolation({
     cwd,
     diagnostics,
     correlationId,
     windowsStep,
     installed,
     sharedHost,
-  );
+    scan,
+    activityLog,
+  });
   const durationMs = Math.max(0, Date.now() - startedAtMs);
   return { ...served, durationMs, windowsStep, installed };
 }
@@ -568,12 +599,8 @@ export interface ExecuteVerificationArgs {
   readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   // Told once, as the plan starts: after the queue and the probe, before the dependencies and the
-  // steps. A run that is refused or cancelled earlier wrote nothing and never tells it; the question
-  // about the missing sandbox ends a run before this, too. A run that loses its sandbox only at a
-  // step has told it: by then its dependencies may be installed, and the steps before it have run.
+  // steps. A run that is refused or cancelled earlier wrote nothing and never tells it.
   readonly onPlanStart?: (() => void) | undefined;
-  // The coding run these checks belong to: a no to unguarded checks holds for that run alone.
-  readonly codingRunId?: string | undefined;
   // Hermetic test seam: the file and pin ports of the private step Node.js copy.
   readonly stepNodeCopy?: StepNodeCopyPorts | undefined;
 }
@@ -587,9 +614,6 @@ export const VERIFICATION_NETWORK_ENFORCEMENT =
 
 export interface ExecuteVerificationResult {
   readonly report: VerificationReport;
-  // A step lost its Windows sandbox after the check began and the person has not allowed going on
-  // without it (ADR-0043 D21). The report is real; the caller settles it, then asks.
-  readonly heldUnguarded?: UnguardedOutcome | undefined;
   readonly probe: NetworkIsolationProbe;
   // Wall time of the isolation probe, in whole milliseconds. It runs before the report's own clock
   // starts, so no duration on the report accounts for it. Optional so a caller-supplied execution
@@ -763,7 +787,13 @@ export async function withGovernedWindowsStep<T>(
 ): Promise<T> {
   const probe = async (): Promise<TimedNetworkIsolationProbe> =>
     args.isolation ??
-    timedNetworkIsolationProbe(args.workspace.root, args.diagnostics, args.correlationId);
+    timedNetworkIsolationProbe(
+      args.workspace.root,
+      args.diagnostics,
+      args.correlationId,
+      undefined,
+      args.activityLog,
+    );
   if ((args.platform ?? currentPlatform()) !== "win32" || args.keepsFileChanges === true)
     return run(undefined, hostStepBackends(await probe()));
   // Asked once the command holds the workspace, so the answer is not older than the wait for it.
@@ -856,6 +886,8 @@ function hostStepBackends(timed: TimedNetworkIsolationProbe): HostStepBackends {
 
 /** What a workflow verify stage's run receives from {@link workflowVerificationStepScope}. */
 export interface WorkflowVerificationStepScopeDeps {
+  readonly stepFs?: WorkspaceFs | undefined;
+  readonly onDescendantsSwept: NonNullable<VerificationDeps["onDescendantsSwept"]>;
   readonly windowsStepSupervisor?: WindowsStepSupervisor | undefined;
   readonly sandboxAvailability?: BackendAvailability | undefined;
   readonly stepWorkspace?: (() => WorkspaceInfo) | undefined;
@@ -875,26 +907,29 @@ export interface WorkflowVerificationStepScopeDeps {
 export function workflowVerificationStepScope(
   correlationId: string | undefined,
   signal?: AbortSignal,
+  activityLog: ServerLogSink = processServerLogSink(),
 ): <T>(
   workspace: WorkspaceInfo,
   run: (scope: WorkflowVerificationStepScopeDeps | undefined) => Promise<T>,
 ) => Promise<T> {
   return (workspace, run) =>
     withGovernedWindowsStep(
-      { workspace, correlationId, ...(signal === undefined ? {} : { signal }) },
+      { workspace, correlationId, activityLog, ...(signal === undefined ? {} : { signal }) },
       (step, host) =>
-        run(
-          step === undefined
+        run({
+          onDescendantsSwept: verificationSweepHandler(activityLog, correlationId),
+          ...(step === undefined
             ? host
             : {
                 ...step.runDeps,
+                stepFs: nodeWorkspaceFs,
                 enforcedNetworkAvailable: true,
                 stepWorkspace: step.workspace,
                 prepareStepWorkspace: step.prepare,
                 ...(step.containerEngineStopped ? { containerEngineStopped: true as const } : {}),
                 ...passedOverOf(step),
-              },
-        ),
+              }),
+        }),
     );
 }
 
@@ -1001,26 +1036,23 @@ function canProbeWorkbench(args: ExecuteVerificationArgs, probe: NetworkIsolatio
 // backend and distinguish verified absence from a missing or invalid attestation.
 type WorkbenchBackend = "none" | "isolated" | "probed" | "host";
 
-function unguardedCheckAllowed(args: ExecuteVerificationArgs): boolean {
-  return unguardedCheckAnswer(args.codingRunId) === "allow";
-}
-
-// A plan whose every step is already skipped starts nothing, so there is nothing to ask about.
+// A plan whose every step is already skipped starts nothing, so no host is chosen or logged.
 function startsNothing({ steps }: VerificationPlan): boolean {
   return steps.length > 0 && steps.every((step) => step.skipReason !== undefined);
 }
 
-/** The one way to the Windows host: every path to it needs the person's yes first (ADR-0043 D21). */
+/**
+ * The one way to the Windows host. A Workbench task works there without the sandbox anyway, so its
+ * checks follow it and nobody is asked; the person was informed once (ADR-0043 1.28).
+ */
 function recordWorkbenchHost(
   args: ExecuteVerificationArgs,
   log: ServerLogSink,
-  reason: Parameters<typeof recordProcessGuardUnavailable>[2],
+  reason: UnguardedOutcome,
 ): void {
   if (startsNothing(args.plan)) return;
-  if (!unguardedCheckAllowed(args)) throw new UnguardedCheckChoiceError(reason);
   recordProcessGuardUnavailable(log, args.correlationId ?? UNKNOWN_CORRELATION_ID, reason);
   workspaceAdmission(args, "windows-workbench-host");
-  noteUnguardedCheckBegun(args.codingRunId);
   args.onWindowsWorkbenchHost?.();
 }
 
@@ -1111,6 +1143,7 @@ async function executeExclusiveVerification(
       args.diagnostics,
       args.correlationId,
       args.sharedHostPlatform,
+      args.activityLog,
     ));
   const timed = await servedWorkbenchStep(args, selected);
   const activityLog = args.activityLog ?? processServerLogSink();
@@ -1160,8 +1193,6 @@ async function disposeStepNode(
 
 interface StepNodeRun {
   targetRefusal?: string | undefined;
-  /** A step could only have gone on without its sandbox, which the person has not allowed. */
-  heldUnguarded?: UnguardedOutcome;
   workbench: WorkbenchBackend;
   readonly args: ExecuteVerificationArgs;
   readonly timed: TimedNetworkIsolationProbe;
@@ -1206,7 +1237,6 @@ async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificatio
   const { report, cleanup } = await runInStepCopy(args.plan, deps, stepCopy);
   return {
     report: withTargetRefusal(run, report),
-    ...(run.heldUnguarded === undefined ? {} : { heldUnguarded: run.heldUnguarded }),
     probe: run.workbench === "host" ? hostProbe : probe,
     probeDurationMs,
     ...windowsExecutionFields((windowsStep ?? resolvedStep)?.attestation, cleanup),
@@ -1259,8 +1289,8 @@ async function settleStepNodeStart(
   await disposeStepNode(args, node);
   const reason = node.startReason;
   // Application control may put a program in place of the step Node.js that stays open and never
-  // identifies itself. Like a refused start, that leaves this check without its boundary, and the
-  // person is asked. The probe keeps watching: a slow but genuine start serves the next check.
+  // identifies itself. Like a refused start, that leaves this check without its boundary, and it
+  // goes on without the sandbox. The probe keeps watching: a slow but genuine start serves the next check.
   const fallback = canUseWorkbenchHost && reason !== "probe-failed";
   const failure = reportStepNodeStart(args, reason, fallback);
   if (fallback) return { supervisor: undefined, node: undefined, startRefusal: reason };
@@ -1352,12 +1382,7 @@ function lateWorkbenchPolicy(run: StepNodeRun): Partial<VerificationDeps> {
     platform: currentPlatform(),
     windowsWorkbenchNarrow: narrow,
     windowsWorkbenchFallback: {
-      admit: (reason): boolean => {
-        if (!admit()) return false;
-        if (unguardedCheckAllowed(run.args)) return true;
-        run.heldUnguarded ??= reason ?? "stopped-before-start";
-        return false;
-      },
+      admit,
       select: (reason): void => {
         run.workbench = "host";
         recordWorkbenchHost(run.args, run.activityLog, reason);
@@ -1432,7 +1457,11 @@ function verificationDeps(
     ...executionPolicy(run, probe),
     ...(stepCopy === undefined
       ? {}
-      : { stepWorkspace: stepCopy.workspace, prepareStepWorkspace: stepCopy.prepare }),
+      : {
+          stepWorkspace: stepCopy.workspace,
+          prepareStepWorkspace: stepCopy.prepare,
+          stepFs: nodeWorkspaceFs,
+        }),
     ...(args.fs === undefined ? {} : { fs: args.fs }),
     signal: args.signal,
     // Deps-level termination-evidence port (PR #3354 review, 3887021650): a verification step's

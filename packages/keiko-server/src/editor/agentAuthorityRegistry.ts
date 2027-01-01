@@ -39,7 +39,7 @@ export const EDITOR_AGENT_AUTHORITY_MAX_RECORDS = 64;
 /**
  * A settled Chat turn holds no live capacity and is kept until it expires, with its cumulative usage,
  * so a retry of the same accepted message resumes its budget instead of starting a fresh one. This
- * bound only guards memory against a runaway loop: past it the oldest settled turn is forgotten
+ * bound only guards memory against a runaway loop: past it the oldest settled turn is retired
  * first (#4931). A revoked authority can grant nothing and holds no record at all: only the fact of
  * its revocation is kept, until it expires, so it never takes a place from a new one.
  */
@@ -933,12 +933,11 @@ export class EditorAgentAuthorityRegistry {
   private evictInactive(nowIso: string): void {
     this.dropExpired(nowIso);
     let inactive = this.records.size - this.liveCount();
-    // Map order is registration order: the oldest settled turn is forgotten first.
-    // A turn's source set is forgotten whole, so its retry never meets a partial set.
+    // Retire each source set as a unit in registration order.
     for (const record of this.records.values()) {
       if (inactive < EDITOR_AGENT_AUTHORITY_MAX_INACTIVE_RECORDS) break;
       if (!record.settled) continue;
-      inactive -= this.forgetSettledRun(record.envelope.runId);
+      inactive -= this.retireSettledRun(record.envelope.runId);
     }
   }
 
@@ -962,10 +961,10 @@ export class EditorAgentAuthorityRegistry {
     }
   }
 
-  private forgetSettledRun(runId: string): number {
+  private retireSettledRun(runId: string): number {
     const run = Array.from(this.records).filter(([, record]) => record.envelope.runId === runId);
     if (run.some(([, record]) => !record.settled)) return 0;
-    for (const [key] of run) this.records.delete(key);
+    for (const [key, record] of run) this.retire(key, record);
     this.activeClock.forget(runId);
     return run.length;
   }

@@ -1,8 +1,9 @@
-import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { chromium, webkit } from "@playwright/test";
+import { chromiumTest as test, webkitTest } from "./test-engines.js";
+import { chooseReferenceOption } from "./select-test-support.js";
 
 /** @param {import("@playwright/test").Page} page */
 async function checkEvidence(page) {
@@ -61,13 +62,13 @@ async function checkPrivacy(page) {
     }),
   );
   assert.deepEqual(geometry[0], geometry[1]);
-  await page.selectOption("#memory-scenario", "learning");
+  await chooseReferenceOption(page.locator("#memory-scenario"), "learning");
   await chips.first().click();
   assert.equal(await chips.first().getAttribute("aria-pressed"), "true");
   assert.equal(await chips.last().getAttribute("aria-pressed"), "false");
   assert.ok(await page.locator("#memory-complete").isHidden());
   await chips.first().click();
-  await page.selectOption("#memory-scenario", "retry");
+  await chooseReferenceOption(page.locator("#memory-scenario"), "retry");
   await page.locator("#memory-learning-retry").click();
   await page.locator("#memory-complete").click();
   assert.match(await page.locator("#memory-count").innerText(), /6 memories/u);
@@ -87,7 +88,7 @@ async function checkPrivacy(page) {
 
 /** @param {import("@playwright/test").Page} page */
 async function checkScope(page) {
-  await page.selectOption("#memory-scope", "planning");
+  await chooseReferenceOption(page.locator("#memory-scope"), "planning");
   assert.equal(await page.locator(".mem-entry").count(), 2);
   assert.ok(await page.locator("#memory-used").isHidden());
   const download = page.waitForEvent("download");
@@ -113,7 +114,7 @@ async function checkScope(page) {
     /7 memories across all spaces/u,
   );
   await page.locator("#memory-confirm-action").click();
-  await page.selectOption("#memory-scope", "personal");
+  await chooseReferenceOption(page.locator("#memory-scope"), "personal");
   assert.equal(await page.locator(".mem-entry").count(), 0);
   assert.ok(await page.locator("#memory-export").isDisabled());
   assert.ok(await page.locator("#memory-undo").isHidden());
@@ -133,7 +134,7 @@ async function checkStates(page) {
     "retry",
     "ready",
   ]) {
-    await page.selectOption("#memory-scenario", state);
+    await chooseReferenceOption(page.locator("#memory-scenario"), state);
     assert.equal(await page.evaluate(() => document.documentElement.scrollWidth), 320);
     const failures = await page.evaluate(async () => {
       const result = await window.axe.run({
@@ -154,7 +155,7 @@ async function checkStates(page) {
 
 /** @param {import("@playwright/test").Page} page */
 async function checkRevocation(page) {
-  await page.selectOption("#memory-scenario", "retry");
+  await chooseReferenceOption(page.locator("#memory-scenario"), "retry");
   await page.locator("#entry-city").getByRole("button", { name: "Edit" }).click();
   await page.locator("#memory-edit-value").fill("You prefer a short agenda.");
   await page.getByText("Save memory").click();
@@ -171,7 +172,7 @@ async function checkRevocation(page) {
     await page.locator(".mem-statement").getByText("You prefer a short agenda.").count(),
     1,
   );
-  await page.selectOption("#memory-scenario", "retry");
+  await chooseReferenceOption(page.locator("#memory-scenario"), "retry");
   await page.locator("#memory-clear").click();
   await page.locator("#memory-confirm-action").click();
   assert.ok(await page.locator("#memory-learning-retry").isHidden());
@@ -185,7 +186,7 @@ async function checkDistinctExample(page) {
   const question = "You prefer a short agenda?";
   await page.locator("#memory-edit-value").fill(question);
   await page.getByText("Save memory").click();
-  await page.selectOption("#memory-scenario", "learning");
+  await chooseReferenceOption(page.locator("#memory-scenario"), "learning");
   await page.locator("#memory-complete").click();
   assert.equal(await page.locator("#entry-brief").count(), 1);
   assert.equal(
@@ -201,11 +202,11 @@ async function checkLearningBounds(page) {
   const box = await page.locator(".mem-row-check").first().boundingBox();
   assert.ok(box && box.width >= 24 && box.height >= 24);
   await page.locator("#memory-off").click();
-  await page.selectOption("#memory-scenario", "retry");
+  await chooseReferenceOption(page.locator("#memory-scenario"), "retry");
   assert.ok(await page.locator("#memory-learning-retry").isHidden());
   assert.equal(await page.locator("#memory-toggle").innerText(), "Allow memory");
   await page.locator("#memory-toggle").click();
-  await page.selectOption("#memory-scenario", "learning");
+  await chooseReferenceOption(page.locator("#memory-scenario"), "learning");
   await page.locator("#memory-keep-undo").check();
   await page.locator("#entry-city").getByText("Mark as wrong").click();
   const hint = page.locator("#memory-undo-text");
@@ -215,9 +216,9 @@ async function checkLearningBounds(page) {
   await page.locator("#memory-keep-undo").check();
   assert.ok(!(await hint.innerText()).includes("10 seconds"));
   await page.locator("#memory-complete").click();
-  await page.selectOption("#memory-scope", "planning");
+  await chooseReferenceOption(page.locator("#memory-scope"), "planning");
   assert.ok(await page.locator("#memory-undo-action").isHidden());
-  await page.selectOption("#memory-scope", "personal");
+  await chooseReferenceOption(page.locator("#memory-scope"), "personal");
   await page.locator("#memory-undo-action").click();
   assert.ok(await page.locator("#entry-city").isVisible());
   assert.match(await page.locator("#memory-count").innerText(), /6 memories/u);
@@ -398,36 +399,39 @@ test("Dictate keeps each IME composition in one Undo step", async (t) => {
   }
 });
 
-test("WebKit keeps both edited drafts and privacy choices during the dictation example", async (t) => {
-  const browser = await webkit.launch();
-  t.after(() => browser.close());
-  for (const theme of ["light", "dark"]) {
-    const page = await browser.newPage({ reducedMotion: "reduce" });
-    page.setDefaultTimeout(4000);
-    await page.addInitScript((value) => localStorage.setItem("keiko-ds-theme", value), theme);
-    await page.goto(new globalThis.URL("memory.html", import.meta.url).href);
-    const forms = page.locator("[data-memory-composer] form");
-    assert.equal(await forms.count(), 2);
-    for (const form of await forms.all()) {
-      const privacy = form.locator(".mem-privacy");
-      await privacy.click();
-      const input = form.locator("textarea");
-      const draft = "Review the tests";
-      await input.pressSequentially(draft);
-      await input.press("ControlOrMeta+a");
-      await form.getByRole("button", { name: "Dictate" }).click();
-      assert.equal(await input.inputValue(), draft);
-      assert.equal(await privacy.getAttribute("aria-pressed"), "true");
-      assert.ok(await input.evaluate((node) => node.matches(":focus")));
-      assert.match(await form.getByRole("status").innerText(), /Dictation unavailable/u);
-      const link = form.getByRole("link", { name: /new tab/u });
-      assert.equal(await link.getAttribute("href"), "workspace.html#compose");
-      assert.equal(await link.getAttribute("target"), "_blank");
-      await input.press("ControlOrMeta+z");
-      assert.equal(await input.inputValue(), "");
-      await input.press("ControlOrMeta+Shift+z");
-      assert.equal(await input.inputValue(), draft);
+webkitTest(
+  "WebKit keeps both edited drafts and privacy choices during the dictation example",
+  async (t) => {
+    const browser = await webkit.launch();
+    t.after(() => browser.close());
+    for (const theme of ["light", "dark"]) {
+      const page = await browser.newPage({ reducedMotion: "reduce" });
+      page.setDefaultTimeout(4000);
+      await page.addInitScript((value) => localStorage.setItem("keiko-ds-theme", value), theme);
+      await page.goto(new globalThis.URL("memory.html", import.meta.url).href);
+      const forms = page.locator("[data-memory-composer] form");
+      assert.equal(await forms.count(), 2);
+      for (const form of await forms.all()) {
+        const privacy = form.locator(".mem-privacy");
+        await privacy.click();
+        const input = form.locator("textarea");
+        const draft = "Review the tests";
+        await input.pressSequentially(draft);
+        await input.press("ControlOrMeta+a");
+        await form.getByRole("button", { name: "Dictate" }).click();
+        assert.equal(await input.inputValue(), draft);
+        assert.equal(await privacy.getAttribute("aria-pressed"), "true");
+        assert.ok(await input.evaluate((node) => node.matches(":focus")));
+        assert.match(await form.getByRole("status").innerText(), /Dictation unavailable/u);
+        const link = form.getByRole("link", { name: /new tab/u });
+        assert.equal(await link.getAttribute("href"), "workspace.html#compose");
+        assert.equal(await link.getAttribute("target"), "_blank");
+        await input.press("ControlOrMeta+z");
+        assert.equal(await input.inputValue(), "");
+        await input.press("ControlOrMeta+Shift+z");
+        assert.equal(await input.inputValue(), draft);
+      }
+      await page.close();
     }
-    await page.close();
-  }
-});
+  },
+);

@@ -24,7 +24,8 @@ import {
   otherSteps,
   otherStepReasons,
   gitIn as checkGit,
-  main,
+  main as beforePush,
+  scanGroup,
   plan,
   PREPARATION,
   runsAlone,
@@ -35,7 +36,16 @@ import {
 import { gitIn } from "../lib/ci-local/candidate.mjs";
 import { rebuildsPackages } from "../lib/package-rebuilds.mjs";
 import { judgeReview } from "../lib/review-record/check.mjs";
+import {
+  dataFlowUnchecked,
+  lintHeadroomGate,
+  shellRuleGate,
+  designReferenceGate,
+  sonarGate,
+} from "../lib/push-gates.mjs";
+import { coverageGate, dropCoverageReports } from "../lib/push-coverage.mjs";
 import { secretScan } from "../lib/secret-scan.mjs";
+import { workflowScan } from "../lib/workflow-scan.mjs";
 import { checkProperty } from "../../tests/support/property-testing.ts";
 
 // Every script the quick check starts, and when it ended.
@@ -69,6 +79,30 @@ vi.mock("../lib/host-npm-invocation.mjs", async (load) => {
 
 // The scan downloads its scanner; secret-scan.test.mjs covers it. Without a job there is none.
 vi.mock("../lib/secret-scan.mjs", () => ({ secretScan: vi.fn(() => undefined) }));
+// The same for the workflow scan, which workflow-scan.test.mjs covers.
+vi.mock("../lib/workflow-scan.mjs", () => ({ workflowScan: vi.fn(() => undefined) }));
+
+// push-gates.test.mjs covers what they judge. Nothing to judge by default.
+vi.mock("../lib/push-coverage.mjs", () => ({
+  COVERAGE_GATE: "coverage on new code (npm run check:coverage:new-code)",
+  coverageGate: vi.fn(() => undefined),
+  coverageNotMeasured: vi.fn(() => undefined),
+  dropCoverageReports: vi.fn(),
+  scriptCoverageRuns: vi.fn(() => []),
+}));
+vi.mock("../lib/push-gates.mjs", () => ({
+  LINT_BUDGET_PERCENT: 95,
+  sonarGate: vi.fn(() => undefined),
+  lintHeadroomGate: vi.fn(() => undefined),
+  shellRuleGate: vi.fn(() => undefined),
+  designReferenceGate: vi.fn(() => undefined),
+  dataFlowUnchecked: vi.fn(() => undefined),
+}));
+
+// These synthetic workflows have no hygiene or CodeQL jobs. push-analysis.test.mjs exercises both.
+function main(args, cwd, options) {
+  return beforePush(args, cwd, { analyze: () => ({}), ...options });
+}
 
 const WORKFLOWS = resolve(import.meta.dirname, "..", "..", ".github", "workflows");
 const REPOSITORY = resolve(WORKFLOWS, "..", "..");
@@ -193,6 +227,7 @@ describe("the commands read from the workflows", () => {
     expect(plan(commands, "x64", [], "linux")).toEqual({
       run: [],
       leftOut: [{ command, reason: "it needs Windows" }],
+      based: [],
     });
     expect(plan(commands, "x64", [], "win32").run).toEqual([command]);
   });
@@ -284,8 +319,8 @@ describe("the commands read from the workflows", () => {
     for (const command of ["npm ci --ignore-scripts", "npm run lint", "npm run smoke:install"]) {
       expect(commands).toContain(command);
     }
-    const { run, leftOut } = plan(commands, "x64");
-    const named = [...run, ...leftOut.map(({ command }) => command), ...PREPARATION];
+    const { run, leftOut, based } = plan(commands, "x64");
+    const named = [...run, ...based, ...leftOut.map(({ command }) => command), ...PREPARATION];
     expect(commands.filter((command) => !named.includes(command))).toEqual([]);
     const used = new Set(leftOut.map(({ reason }) => reason));
     expect(LEFT_OUT.filter(({ reason }) => !used.has(reason))).toEqual([]);
@@ -314,6 +349,9 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     git("config", "commit.gpgsign", "false");
     git("config", "tag.gpgsign", "false");
     git("config", "tag.forceSignAnnotated", "false");
+    // The identity of this fixture's commits; the committer check compares with it.
+    git("config", "user.name", "Test");
+    git("config", "user.email", "test@example.invalid");
     git("add", ".");
     git("commit", "--quiet", "-m", "base");
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
@@ -339,8 +377,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("✔ npm run check:a");
     expect(printed).toContain("NOT RUN here:");
     expect(printed).toContain("1 other commands of the Linux jobs");
-    // It is no workflow command, so no list of those would name it.
-    expect(printed).toContain("SonarSource's analyzer (npm run gates:sonar, needs Docker)");
+    // Neither is a workflow command, so no list of those would name it.
+    expect(printed).toContain("the browser journeys, keiko-ui's lint and the lint parts");
   }, 30_000);
 
   it("lists each other step once, with its reason or as unlisted, and says so under NOT RUN", async () => {
@@ -419,7 +457,12 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     const note = `require('node:fs').writeFileSync('${seen}', process.env.KEIKO_EVIDENCE_DIR)`;
     checkout({ build: `node -e "${note}; setTimeout(() => {}, 20000)"` });
     const script = join(REPOSITORY, "scripts", "check-before-push.mjs");
-    const child = spawn(process.execPath, [script], { cwd: root, detached: true });
+    const command = `import { main } from ${JSON.stringify(script)};
+      process.exitCode = await main([], process.cwd(), { analyze: () => ({}) });`;
+    const child = spawn(process.execPath, ["--input-type=module", "-e", command], {
+      cwd: root,
+      detached: true,
+    });
     const ended = once(child, "exit");
     await vi.waitUntil(() => existsSync(seen) && readFileSync(seen, "utf8") !== "", {
       timeout: 15_000,
@@ -524,13 +567,14 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   });
 
   /** A commit as Git stores it, on the current one; Git itself never judges the signature here. */
-  function commitWith(signature, tree = git("rev-parse", "HEAD^{tree}")) {
+  function commitWith(signature, tree = git("rev-parse", "HEAD^{tree}"), committer = "test") {
     const who = "Test <test@example.invalid> 1700000000 +0000";
+    const mail = committer === "test" ? "test@example.invalid" : committer;
     const header = [`tree ${tree}`, `parent ${git("rev-parse", "HEAD")}`];
     const raw = [
       ...header,
       `author ${who}`,
-      `committer ${who}`,
+      `committer Test <${mail}> 1700000000 +0000`,
       ...signature,
       "",
       "gpgsig in the text",
@@ -550,6 +594,16 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitWith(SIGNATURE, git("write-tree"));
   }
 
+  it("hands the design-system gate the files the branch deletes, too", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    git("rm", "--quiet", "generated.txt");
+    commitSigned();
+    await main([], root);
+    const { paths } = designReferenceGate.mock.calls.at(-1)[0];
+    expect(paths).toContain("generated.txt");
+  }, 60_000);
+
   it("refuses a branch that holds an unsigned commit, also below signed ones", async () => {
     checkout();
     const unsigned = commitWith([]);
@@ -565,6 +619,41 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitWith([]);
     git("update-ref", "refs/remotes/origin/dev", "HEAD");
     commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
+
+  // #5058: GitHub checks a signature against the committer's address, so a commit signed here
+  // under another address arrives unverified and dev refuses it.
+  it("refuses a signed commit whose committer is not this checkout's identity", async () => {
+    checkout();
+    const other = commitWith(SIGNATURE, undefined, "someone@example.invalid");
+    commitWith(SIGNATURE);
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("1 of the commits this branch adds to dev");
+    expect(printed).toContain(`${other.slice(0, 12)} someone@example.invalid`);
+    expect(printed).toContain("committed as test@example.invalid and signed");
+    expect(printed).toContain("test@example.invalid");
+  });
+
+  it("compares the addresses without regard to their case", async () => {
+    checkout();
+    commitWith(SIGNATURE, undefined, "Test@Example.invalid");
+    expect(await main([], root)).toBe(0);
+  }, 30_000);
+
+  it("refuses when the checkout names no address to compare with", async () => {
+    checkout();
+    commitWith(SIGNATURE);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", join(root, "none"));
+    vi.stubEnv("GIT_CONFIG_SYSTEM", join(root, "none"));
+    git("config", "--unset", "user.email");
+    expect(await main([], root)).toBe(2);
+    expect(printed).toContain("git config user.email is not set");
+  });
+
+  it("accepts a commit that GitHub itself made and signed", async () => {
+    checkout();
+    commitWith(SIGNATURE, undefined, "noreply@github.com");
     expect(await main([], root)).toBe(0);
   }, 30_000);
 
@@ -789,8 +878,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     vi.stubEnv("KEIKO_EVIDENCE_DIR", "");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
-      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/",
-      "run --config packages/keiko-ui/vitest.coverage.config.ts",
+      "run --config vitest.coverage.packages.config.ts packages/keiko-server/src/ tests/ --coverage --coverage.reporter=lcovonly",
+      "run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     ]);
     // Their jobs set neither the base nor the folder for evidence.
     expect(readFileSync(join(root, "environment"), "utf8")).toBe("[][]");
@@ -816,7 +905,20 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitSigned();
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()[0]).toContain("packages/keiko-contracts/src/");
-    expect(runs()).toContain("run --config packages/keiko-ui/vitest.coverage.config.ts");
+    expect(runs()).toContain(
+      `run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly`,
+    );
+  }, 60_000);
+
+  // PR 5057 was red on SonarCloud for coverage that no local step had measured.
+  it("is red when the measured new code is under the bar, and judges it after the suites", async () => {
+    packages()("packages/keiko-ui/src/app/page.ts");
+    const output = "new-code-coverage: 71.9% covered";
+    vi.mocked(coverageGate).mockReturnValueOnce({ code: 1, output, ms: 1 });
+    expect(await main([], root, CAPABLE)).toBe(1);
+    expect(dropCoverageReports).toHaveBeenCalledWith(root);
+    expect(printed).toContain(output);
+    expect(printed.slice(printed.indexOf("RED:"))).toContain("coverage on new code");
   }, 60_000);
 
   it("stops where Git cannot say what changed, instead of running no tests", async () => {
@@ -855,7 +957,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     packages()("scripts/lib/sizes.mjs");
     expect(await main([], root, CAPABLE)).toBe(0);
     expect(runs()).toEqual([
-      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/",
+      "run --config vitest.coverage.packages.config.ts packages/keiko-cli/src/ tests/ --coverage --coverage.reporter=lcovonly",
     ]);
   }, 60_000);
 
@@ -866,8 +968,8 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
       (n) => `packages/keiko-${n}/src/`,
     );
     expect(runs()).toEqual([
-      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")}`,
-      "run --config packages/keiko-ui/vitest.coverage.config.ts",
+      `run --config vitest.coverage.packages.config.ts ${folders.join(" ")} tests/ --coverage --coverage.reporter=lcovonly`,
+      "run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --coverage.reporter=lcovonly",
     ]);
   }, 60_000);
 
@@ -1007,6 +1109,49 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain("RED:\n  the pull request's secret scan");
   }, 60_000);
 
+  it("is red when the workflow scan is red, and not green when it cannot run", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    workflowScan.mockReturnValueOnce({ code: 1, output: "error[dangerous-triggers]", ms: 0 });
+    expect(await main([], root)).toBe(1);
+    expect(printed).toContain("error[dangerous-triggers]");
+    expect(printed).toContain("RED:\n  the pull request's workflow scan (zizmor)");
+    printed = "";
+    workflowScan.mockReturnValueOnce({ unavailable: "install uv" });
+    expect(await main([], root)).toBe(3);
+    expect(printed).toContain("the pull request's workflow scan (zizmor): install uv");
+  }, 60_000);
+
+  it.each([
+    ["SonarSource's analyzer on every changed file", sonarGate, "css:S4666 on an old line"],
+    ["the repository lint below 95 % of its memory budget", lintHeadroomGate, "above 95 %"],
+    ["shell rules SonarCloud applies", shellRuleGate, "shelldre:S7688 a.sh:2"],
+    ["the design-system reference tests", designReferenceGate, "--chip-cover is missing"],
+  ])(
+    "is red when %s is, and not green when it cannot run",
+    async (name, gate, output) => {
+      checkout();
+      vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+      gate.mockReturnValueOnce({ code: 1, output, ms: 0 });
+      expect(await main([], root)).toBe(1);
+      expect(printed).toContain(output);
+      expect(printed).toMatch(new RegExp(`RED:\\n {2}${name}`, "u"));
+      printed = "";
+      gate.mockReturnValueOnce({ unavailable: "no Docker daemon answers" });
+      expect(await main([], root)).toBe(3);
+      expect(printed).toContain("no Docker daemon answers");
+    },
+    60_000,
+  );
+
+  it("names a changed script's unmeasured taint rules without turning red", async () => {
+    checkout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("linux");
+    dataFlowUnchecked.mockReturnValueOnce("data-flow rules: unchecked for scripts/a.mjs");
+    expect(await main([], root)).toBe(0);
+    expect(printed).toContain("⚠ data-flow rules: unchecked for scripts/a.mjs");
+  }, 60_000);
+
   it("says on a red run too that no reading test was found", async () => {
     checkout({ "check:a": 'node -e "process.exit(1)"' });
     vi.spyOn(process, "platform", "get").mockReturnValue("linux");
@@ -1144,6 +1289,39 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     expect(printed).toContain(`✘ ${release}`);
   }, 30_000);
 
+  it.each(["check:perf-evidence", "check:perf-evidence:coding-runtime"])(
+    "runs %s against the base, which dev would otherwise be the first to judge",
+    async (name) => {
+      checkout({
+        [name]:
+          'node -e "process.exit(process.env.KEIKO_PERF_EVIDENCE_BASE_REF?.length === 40 ? 1 : 0)"',
+      });
+      const file = join(root, ".github", "workflows", "ci.yml");
+      writeFileSync(file, workflow(`npm run ${name}`));
+      git("add", ".");
+      commitSigned();
+      expect(await main([], root)).toBe(1);
+      expect(printed).toContain(`✘ npm run ${name}`);
+    },
+    30_000,
+  );
+
+  it("gives the evaluation its own state, so folders left in the checkout cannot stop it", async () => {
+    checkout();
+    const evaluate = "node dist/cli/index.js evaluate --suite all";
+    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(evaluate));
+    mkdirSync(join(root, "dist", "cli"), { recursive: true });
+    writeFileSync(
+      join(root, "dist", "cli", "index.js"),
+      "const { KEIKO_STATE_DIR: a, KEIKO_EVIDENCE_DIR: b } = process.env;\n" +
+        "process.exit(a && b && !a.startsWith(process.cwd()) ? 0 : 1);\n",
+    );
+    git("add", "-f", ".");
+    commitSigned();
+    await main([], root, CAPABLE);
+    expect(printed).toContain(`✔ ${evaluate}`);
+  }, 30_000);
+
   it("shows the warning of a check that passed", async () => {
     checkout({
       "check:a": "node -e \"console.log('quiet'); console.log('::warning::stale soon')\"",
@@ -1196,5 +1374,15 @@ describe("the workflow steps with no npm or node command", () => {
       otherSteps([readFileSync(join(folder, name), "utf8")]),
     );
     expect(found.filter((step, index) => found.indexOf(step) !== index)).toEqual([]);
+  });
+});
+
+describe("standalone preflight groups", () => {
+  it("refuses an unknown group, a dirty index and an unresolved base before scanning", () => {
+    const git = vi.fn(() => "untracked");
+    expect(() => scanGroup(["--group", "other"], ".", git)).toThrow(/Expected/u);
+    expect(() => scanGroup(["--group", "analysis"], ".", git)).toThrow(/Commit/u);
+    git.mockReturnValueOnce("").mockReturnValueOnce(undefined);
+    expect(() => scanGroup(["--group", "workflows"], ".", git)).toThrow(/range/u);
   });
 });

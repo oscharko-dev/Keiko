@@ -1,3 +1,17 @@
+export function continueSetup(page: {
+  waitForEvent(event: "load"): Promise<unknown>;
+  getByRole(
+    role: "dialog",
+    options: { name: string; exact: true },
+  ): {
+    getByRole(
+      role: "button",
+      options: { name: string; exact: true },
+    ): {
+      click(): Promise<void>;
+    };
+  };
+}): Promise<void>;
 interface NamedProbeObservation {
   readonly kind: string;
   readonly model?: string;

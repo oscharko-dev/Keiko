@@ -19,7 +19,14 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["chat", "coding-workbench"],
+      values: ["chat", "coding-workbench", "git-commit"],
+    },
+    // Present only for a draft a saved task owns; the window's own composer has no entry.
+    workbenchDraft: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["request", "review"],
     },
     saveOperation: {
       type: "string",
@@ -32,6 +39,12 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
       dataClass: "closed-enum",
       required: false,
       values: ["acknowledged", "stale-revision", "pending-review", "rejected", "failed"],
+    },
+    submission: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["accepted-turn"],
     },
     phase: {
       type: "string",
@@ -51,7 +64,12 @@ const CHAT_DRAFT_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-export type PrivateDraftSurface = "chat" | "coding-workbench";
+export type PrivateDraftSurface = "chat" | "coding-workbench" | "git-commit";
+/** The draft owner a line names: its surface, and which draft of a saved task it is. */
+export interface PrivateDraftOwner {
+  readonly surface: PrivateDraftSurface;
+  readonly taskDraft?: "request" | "review" | undefined;
+}
 export type WorkbenchCloseDecision =
   (typeof CHAT_DRAFT_OPERATION.fields.closeDecision.values)[number];
 
@@ -60,8 +78,9 @@ export function logChatDraftOperation(
   action: "read" | "save",
   phase: "started" | "completed" | "rejected" | "failed",
   httpStatus: number,
-  surface: PrivateDraftSurface,
+  owner: PrivateDraftOwner,
   closeDecision?: WorkbenchCloseDecision,
+  submissionSettled = false,
 ): void {
   processServerLogSink().write(
     activityLogEvent(
@@ -69,9 +88,11 @@ export function logChatDraftOperation(
       { correlationId: correlationIdOrUnknown(correlationId) },
       {
         action,
-        surface,
+        surface: owner.surface,
+        ...(owner.taskDraft === undefined ? {} : { workbenchDraft: owner.taskDraft }),
         phase,
         httpStatus,
+        ...(submissionSettled ? { submission: "accepted-turn" } : {}),
         completeness: "complete",
         loss: "none",
         ...(closeDecision === undefined ? {} : { saveOperation: "close", closeDecision }),

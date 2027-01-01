@@ -15,8 +15,9 @@ import {
   useOptionalWidgetTranslate,
   type OptionalWidgetTranslate,
 } from "@/lib/optional-widget-i18n";
-import { useCallback, useId, useState } from "react";
+import { useCallback, useId, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { isGitDeliveryMergeStrategyHint } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import {
   fetchGitDeliveryMergeApprove,
@@ -28,16 +29,19 @@ import {
   type GitDeliveryMergeStrategy,
 } from "@/lib/api";
 import { Icons } from "../../Icons";
+import { Button } from "../shared/Button";
 import {
   GovernedEmpty,
-  GovernedDeliveryOutcome,
   GovernedField,
   GovernedFieldRow,
-  GovernedPolicyFacts,
-  governedDeliveryLiveText,
-  governedDeliveryOutcomeDetails,
   useGovernedDeliveryPreview,
 } from "./governed-delivery-shared";
+import {
+  MergeAuthorityFeedback,
+  MergeOutcomeFeedback,
+  MergeReadinessFeedback,
+} from "./GovernedMergeFeedback";
+import { useMergeMessages } from "./governed-merge-i18n";
 import styles from "./GovernedMergeCard.module.css";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -66,7 +70,7 @@ const DEFAULT_CLIENT: GovernedMergeClient = {
 };
 
 // The human-readable label for a merge strategy. The set is closed (validated server-side), so an
-// unrecognized value falls back to the raw token rather than throwing.
+// future value gets a localized label without exposing its server token.
 const STRATEGY_LABELS = {
   squash: "governedDelivery.ui.strategySquash",
   rebase: "governedDelivery.ui.strategyRebase",
@@ -74,9 +78,8 @@ const STRATEGY_LABELS = {
   "provider-default": "governedDelivery.ui.strategyProviderDefault",
 } as const satisfies Readonly<Record<GitDeliveryMergeStrategy, string>>;
 
-function strategyLabel(strategy: string, t: OptionalWidgetTranslate): string {
-  const label = STRATEGY_LABELS[strategy as GitDeliveryMergeStrategy];
-  return label === undefined ? strategy : t(label);
+function strategyLabel(strategy: string, t: OptionalWidgetTranslate, unknown: string): string {
+  return isGitDeliveryMergeStrategyHint(strategy) ? t(STRATEGY_LABELS[strategy]) : unknown;
 }
 
 // ─── Form state ───────────────────────────────────────────────────────────────────────────────────
@@ -87,7 +90,7 @@ interface MergeForm {
   readonly baseBranchName: string;
   readonly headBranchName: string;
   // Empty until a preview seeds the eligible-strategy selector with the preview's default (AC2).
-  readonly mergeStrategy: string;
+  readonly mergeStrategy: GitDeliveryMergeStrategy | "";
   readonly deleteBranchAfterMerge: boolean;
   // Empty until a preview reports the provider's current head SHA. Forwarded to execute as the
   // GitHub merge `sha` guard so the merge is PINNED to the exact head the readiness/approval decision
@@ -116,6 +119,14 @@ function initialForm({
     deleteBranchAfterMerge: false,
     expectedHeadRefHash: "",
   };
+}
+
+const TARGET_FIELDS = ["ownerAndRepo", "prExternalId", "baseBranchName", "headBranchName"] as const;
+
+function rememberTargetDefaults(draft: Partial<MergeForm>, form: MergeForm): Partial<MergeForm> {
+  const available = TARGET_FIELDS.filter((key) => draft[key] === undefined && form[key] !== "");
+  if (available.length === 0) return draft;
+  return { ...draft, ...Object.fromEntries(available.map((key) => [key, form[key]])) };
 }
 
 // A stable key over the merge-TARGET fields (not the strategy or delete flag). A loaded preview is only
@@ -147,7 +158,7 @@ function formToInput(form: MergeForm, projectId: string): GitDeliveryMergeInput 
     headBranchName: form.headBranchName,
     // The selector is only enabled once a preview has loaded an eligible value, so this is always a
     // member of the closed strategy set by the time execute is reachable.
-    mergeStrategy: (form.mergeStrategy || "provider-default") as GitDeliveryMergeStrategy,
+    mergeStrategy: form.mergeStrategy || "provider-default",
     deleteBranchAfterMerge: form.deleteBranchAfterMerge,
     ...(form.expectedHeadRefHash === "" ? {} : { expectedHeadRefHash: form.expectedHeadRefHash }),
   };
@@ -199,7 +210,7 @@ function useGovernedMergeActions(client: GovernedMergeClient): MergeAsync {
   const runExecute = useCallback(
     (input: GitDeliveryMergeInput, requiresApproval: boolean): void => {
       const token = begin();
-      setState((s) => ({ ...s, busy: true, error: null, outcome: null }));
+      setState((s) => ({ ...s, busy: true, error: null, outcome: null, preview: null }));
       // When the loaded preview requires final approval, mint the claim FIRST and attach it to the
       // identical input before calling execute — the mint route binds to that exact typed command, so
       // the claim it returns is redeemable only for this same target/strategy/delete-flag combination.
@@ -224,6 +235,15 @@ function useGovernedMergeActions(client: GovernedMergeClient): MergeAsync {
   return { ...state, runPreview, runExecute };
 }
 
+function outcomeAfterPreview(outcome: MergeAsyncState["outcome"]): MergeAsyncState["outcome"] {
+  // A new preview replaces the previous strategy advice. The separate per-PR map still
+  // guards an unresolved execution until we have authoritative confirmation.
+  if (outcome === null || outcome.mergeConfirmation !== undefined) return null;
+  if (outcome.mergeRejectionReason === "strategy-unavailable") return null;
+  if (outcome.readinessBlockers?.some(({ code }) => code === "strategy-unavailable")) return null;
+  return outcome;
+}
+
 function withMergePreview(
   state: MergeAsyncState,
   input: GitDeliveryMergeInput,
@@ -236,7 +256,7 @@ function withMergePreview(
     busy: false,
     preview,
     pendingConfirmation,
-    outcome: state.outcome?.mergeConfirmation === undefined ? state.outcome : null,
+    outcome: outcomeAfterPreview(state.outcome),
   };
 }
 
@@ -251,7 +271,6 @@ function withMergeOutcome(
   pendingConfirmation.set(pullKeyOf(input), outcome.mergeConfirmation);
   return {
     ...settled,
-    preview: null,
     pendingConfirmation,
   };
 }
@@ -361,39 +380,59 @@ function MergeCheckbox({
 
 // ─── Strategy selector (populated from preview.eligibleStrategies — no hard-coded default; AC2) ──────
 
+function offeredStrategies(
+  preview: GitDeliveryMergePreviewResponse | null,
+): readonly GitDeliveryMergeStrategy[] {
+  return typeof preview?.requestedStrategyEligible === "boolean"
+    ? preview.eligibleStrategies.filter(isGitDeliveryMergeStrategyHint)
+    : [];
+}
+
+function previewStrategy(preview: GitDeliveryMergePreviewResponse): GitDeliveryMergeStrategy | "" {
+  const eligible = offeredStrategies(preview);
+  const preferred = preview.selectedDefaultStrategy;
+  if (preferred !== undefined && eligible.includes(preferred)) return preferred;
+  return eligible[0] ?? "";
+}
+
+interface StrategyFieldProps {
+  readonly value: MergeForm["mergeStrategy"];
+  readonly eligible: readonly GitDeliveryMergeStrategy[];
+  readonly busy: boolean;
+  readonly hintId: string | undefined;
+  readonly onChange: (value: GitDeliveryMergeStrategy) => void;
+}
+
 function MergeStrategyField({
   value,
   eligible,
   busy,
+  hintId,
   onChange,
-}: {
-  readonly value: string;
-  readonly eligible: readonly GitDeliveryMergeStrategy[];
-  readonly busy: boolean;
-  readonly onChange: (value: string) => void;
-}): ReactNode {
+}: StrategyFieldProps): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const messages = useMergeMessages();
   return (
     <label className={styles.cmpLabel}>
       {t("governedDelivery.ui.mergeStrategy")}{" "}
       <span className={styles.cmpSelect}>
         <select
           className="dlg-input"
-          value={value}
+          value={eligible.length > 0 ? value : ""}
           disabled={busy || eligible.length === 0}
-          onChange={(e) => onChange(e.target.value)}
+          onChange={({ target }): void => {
+            if (isGitDeliveryMergeStrategyHint(target.value)) onChange(target.value);
+          }}
           aria-label={t("governedDelivery.ui.mergeStrategy")}
+          aria-describedby={hintId}
           data-testid="gm-strategy"
         >
-          {eligible.length === 0 ? (
-            <option value="">{t("governedDelivery.ui.runPreview")}</option>
-          ) : (
-            eligible.map((strategy) => (
-              <option key={strategy} value={strategy}>
-                {strategyLabel(strategy, t)}
-              </option>
-            ))
-          )}
+          {eligible.length === 0 ? <option value="">{messages.chooseStrategy}</option> : null}
+          {eligible.map((strategy) => (
+            <option key={strategy} value={strategy}>
+              {t(STRATEGY_LABELS[strategy])}
+            </option>
+          ))}
         </select>
         <span className={styles.cmpChevron} aria-hidden="true">
           <ChevronIcon size={14} />
@@ -403,20 +442,40 @@ function MergeStrategyField({
   );
 }
 
+function useStrategyHint(
+  preview: GitDeliveryMergePreviewResponse | null,
+  failed: boolean,
+  hasOptions: boolean,
+): string | undefined {
+  const t = useOptionalWidgetTranslate();
+  const messages = useMergeMessages();
+  if (preview === null) return failed ? messages.strategyUnreadable : messages.strategyUnchecked;
+  if (typeof preview.requestedStrategyEligible !== "boolean") return messages.strategyUnreadable;
+  if (!hasOptions) return messages.noStrategy;
+  if (preview.requestedStrategyEligible) return undefined;
+  return t("governedDelivery.ui.strategyIneligible", {
+    strategy: strategyLabel(preview.requestedStrategy, t, messages.unknownStrategy),
+  });
+}
+
 function StrategySelector({
   form,
   preview,
+  failed,
   busy,
   onChange,
 }: {
   readonly form: MergeForm;
   readonly preview: GitDeliveryMergePreviewResponse | null;
+  readonly failed: boolean;
   readonly busy: boolean;
-  readonly onChange: <K extends keyof MergeForm>(key: K, value: MergeForm[K]) => void;
+  readonly onChange: FieldsProps["onChange"];
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
-  const eligible = preview?.eligibleStrategies ?? [];
-  const requestedIneligible = preview !== null && !preview.requestedStrategyEligible;
+  const hintId = useId();
+  const eligible = offeredStrategies(preview);
+  const settledHint = useStrategyHint(preview, failed, eligible.length > 0);
+  const hint = busy ? undefined : settledHint;
   return (
     <section className={styles.cmpSection} aria-label={t("governedDelivery.ui.mergeStrategy")}>
       <h3 className={styles.cmpHeading}>
@@ -426,20 +485,14 @@ function StrategySelector({
         value={form.mergeStrategy}
         eligible={eligible}
         busy={busy}
+        hintId={hint === undefined ? undefined : hintId}
         onChange={(value) => onChange("mergeStrategy", value)}
       />
-      {requestedIneligible ? (
-        <p className={styles.cmpFact} role="note" data-field="strategy-ineligible">
-          {t("governedDelivery.ui.strategyIneligible", {
-            strategy: strategyLabel(preview.requestedStrategy, t),
-          })}{" "}
-          {preview.selectedDefaultStrategy !== undefined
-            ? t("governedDelivery.ui.strategyDefault", {
-                strategy: strategyLabel(preview.selectedDefaultStrategy, t),
-              })
-            : ""}
+      {hint === undefined ? null : (
+        <p id={hintId} className={styles.cmpFact} role="note">
+          {hint}
         </p>
-      ) : null}
+      )}
       <MergeCheckbox
         label={t("governedDelivery.ui.deleteBranch")}
         checked={form.deleteBranchAfterMerge}
@@ -454,8 +507,12 @@ function StrategySelector({
 
 function MergeReadinessPanel({
   preview,
+  pending,
+  repository,
 }: {
   readonly preview: GitDeliveryMergePreviewResponse;
+  readonly pending: boolean;
+  readonly repository: string;
 }): ReactNode {
   const tUi = useOptionalWidgetTranslate();
   return (
@@ -468,44 +525,8 @@ function MergeReadinessPanel({
       <h3 className={styles.cmpHeading}>
         <InfoIcon size={12} /> {tUi("governedDelivery.ui.readiness")}
       </h3>
-      <p className={styles.cmpFact} data-field="mergeable">
-        {tUi("governedDelivery.ui.mergeable", {
-          value: tUi(
-            preview.readiness.mergeable ? "governedDelivery.ui.yes" : "governedDelivery.ui.no",
-          ),
-        })}
-      </p>
-      <GovernedPolicyFacts
-        recommendation={preview.recommendation}
-        policyOutcome={preview.policyOutcome}
-        policyBlockReason={preview.policyBlockReason}
-      />
-      <p className={styles.cmpFact} data-field="risk">
-        {tUi("governedDelivery.ui.riskSeverity", {
-          riskClass: preview.riskClass,
-          severity: preview.riskSeverity,
-        })}
-      </p>
-      <p className={styles.cmpFact} data-field="approval">
-        {tUi("governedDelivery.ui.approvalRequired", {
-          value: tUi(
-            preview.requiresApproval ? "governedDelivery.ui.yes" : "governedDelivery.ui.no",
-          ),
-        })}
-      </p>
-      {preview.readiness.blockers.length > 0 ? (
-        <ul style={{ margin: 0, paddingLeft: "var(--space-4)", fontSize: "var(--text-caption)" }}>
-          {preview.readiness.blockers.map((blocker) => (
-            <li key={blocker.code} style={{ color: "var(--fg-muted)" }} data-blocker={blocker.code}>
-              {tUi("governedDelivery.ui.blocker", {
-                code: blocker.code,
-                remediation: blocker.remediation,
-              })}
-              {blocker.actionHint !== undefined ? ` → ${blocker.actionHint}` : ""}
-            </li>
-          ))}
-        </ul>
-      ) : null}
+      <MergeAuthorityFeedback preview={preview} repository={repository} />
+      <MergeReadinessFeedback preview={preview} pending={pending} />
     </section>
   );
 }
@@ -516,12 +537,15 @@ function MergeApprovalGate({
   confirmed,
   busy,
   onChange,
+  server,
 }: {
   readonly confirmed: boolean;
+  readonly server: string | undefined;
   readonly busy: boolean;
   readonly onChange: (next: boolean) => void;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
+  const { approveBaseChange } = useMergeMessages();
   return (
     <section
       className={styles.cmpSection}
@@ -531,7 +555,10 @@ function MergeApprovalGate({
       <h3 className={styles.cmpHeading}>
         <InfoIcon size={12} /> {t("governedDelivery.ui.highRisk")}
       </h3>
-      <p className={styles.cmpFact}>{t("governedDelivery.ui.highRiskHint")}</p>
+      <p className={styles.cmpFact}>{approveBaseChange}</p>
+      {server === undefined ? null : (
+        <p className={styles.cmpFact}>{t("governedDelivery.ui.mergeServer", { server })}</p>
+      )}
       <MergeCheckbox
         label={t("governedDelivery.ui.confirmHighRisk")}
         checked={confirmed}
@@ -543,51 +570,6 @@ function MergeApprovalGate({
 }
 
 // ─── Outcome banner (text + icon; never colour alone) ──────────────────────────────────────────────
-
-function outcomeCodes(outcome: GitDeliveryMergeExecuteResponse): readonly string[] {
-  return [
-    ...(outcome.merged !== undefined ? [`merged: ${outcome.merged ? "yes" : "no"}`] : []),
-    ...(outcome.branchDeleted !== undefined
-      ? [`branch deleted: ${outcome.branchDeleted ? "yes" : "no"}`]
-      : []),
-    ...(outcome.blockReason !== undefined ? [`reason: ${outcome.blockReason}`] : []),
-    ...(outcome.mergeable !== undefined ? [`mergeable: ${outcome.mergeable ? "yes" : "no"}`] : []),
-    ...(outcome.readinessBlockers ?? []).map((b) => {
-      const actionHintSuffix = b.actionHint !== undefined ? ` → ${b.actionHint}` : "";
-      return `blocker: ${b.code}${actionHintSuffix}`;
-    }),
-    ...governedDeliveryOutcomeDetails(outcome, outcome.mergeRejectionReason),
-  ];
-}
-
-function MergeOutcome({
-  outcome,
-  error,
-  pendingMessage,
-}: {
-  readonly outcome: GitDeliveryMergeExecuteResponse | null;
-  readonly error: string | null;
-  readonly pendingMessage: string;
-}): ReactNode {
-  if (pendingMessage !== "" && error === null) {
-    return (
-      <p
-        data-testid="gm-outcome"
-        style={{ fontSize: "var(--text-body-sm)", color: "var(--text-body)", margin: 0 }}
-      >
-        <InfoIcon size={12} /> {pendingMessage}
-      </p>
-    );
-  }
-  return (
-    <GovernedDeliveryOutcome
-      testId="gm-outcome"
-      result={outcome}
-      error={error}
-      details={outcome === null ? [] : outcomeCodes(outcome)}
-    />
-  );
-}
 
 function mergeConfirmationMessage(
   confirmation: GitMergeConfirmation | undefined,
@@ -602,6 +584,15 @@ function mergeConfirmationMessage(
 }
 
 // ─── Card body ─────────────────────────────────────────────────────────────────────────────────────
+
+function previewPermitsMerge(preview: GitDeliveryMergePreviewResponse | null): boolean {
+  return (
+    preview?.mergeAuthority === "available" &&
+    (preview.policyOutcome === "allowed" || preview.policyOutcome === "approval-gated") &&
+    preview.requestedStrategyEligible === true &&
+    preview.readiness.mergeable
+  );
+}
 
 function GovernedMergeBody({
   client,
@@ -624,31 +615,42 @@ function GovernedMergeBody({
 }): ReactNode {
   const tUi = useOptionalWidgetTranslate();
   const t = useOptionalWidgetTranslate();
-  const [form, setForm] = useState<MergeForm>(() =>
-    initialForm({ headBranchName, ownerAndRepo, baseBranchName, prExternalId }),
+  // Status and remotes arrive independently. Keep the first known value per field, including
+  // an explicit edit to the empty string. A background refresh must never retarget a preview.
+  const [draft, setDraft] = useState<Partial<MergeForm>>({});
+  const form = useMemo(
+    () => ({
+      ...initialForm({ headBranchName, ownerAndRepo, baseBranchName, prExternalId }),
+      ...draft,
+    }),
+    [baseBranchName, draft, headBranchName, ownerAndRepo, prExternalId],
   );
+  const seeded = rememberTargetDefaults(draft, form);
+  if (seeded !== draft) setDraft(seeded);
   const [confirmed, setConfirmed] = useState(false);
   // The merge-target key the loaded preview is valid for. Empty until a preview loads.
   const [previewedKey, setPreviewedKey] = useState("");
-  // The merge-target key of the last STARTED action: an outcome or error is rendered only while
-  // the form still names the exact target it was produced for (same rule as the preview gate).
+  // Preview and Execute can both fail, but only Execute produces a merge result.
+  // Refreshing another target must never relabel the previous execution.
   const [actionKey, setActionKey] = useState("");
+  const [executionKey, setExecutionKey] = useState("");
   const async = useGovernedMergeActions(client);
   const onChange = useCallback(<K extends keyof MergeForm>(key: K, value: MergeForm[K]): void => {
-    setForm((f) => ({ ...f, [key]: value }));
+    setDraft((f) => ({ ...f, [key]: value }));
   }, []);
 
   const onPreview = useCallback((): void => {
     const previewedTarget = targetKeyOf(form);
     setActionKey(previewedTarget);
+    setPreviewedKey("");
     void async.runPreview(formToInput(form, projectId)).then((preview) => {
       if (preview === null) return;
       // Default the selection to the preview's chosen default strategy (AC2 — never a hard-coded UI
       // default). When the preview offers no default, fall back to the first eligible value.
-      const next = preview.selectedDefaultStrategy ?? preview.eligibleStrategies[0] ?? "";
+      const next = previewStrategy(preview);
       // Pin the merge to the exact head the readiness decision was made against (fixes the previously
       // unpinned merge — see execute request construction in formToInput above).
-      setForm((f) => ({
+      setDraft((f) => ({
         ...f,
         mergeStrategy: next,
         expectedHeadRefHash: preview.headRefHash ?? "",
@@ -669,9 +671,15 @@ function GovernedMergeBody({
   const requiresApproval = preview?.requiresApproval ?? false;
 
   const onExecute = useCallback((): void => {
-    setActionKey(targetKeyOf(form));
-    async.runExecute(formToInput(form, projectId), requiresApproval);
-  }, [async, form, projectId, requiresApproval]);
+    setActionKey(targetKey);
+    setExecutionKey(targetKey);
+    const digest = preview?.repositoryDigest;
+    const input = formToInput(form, projectId);
+    async.runExecute(
+      digest === undefined ? input : { ...input, expectedRepositoryDigest: digest },
+      requiresApproval,
+    );
+  }, [async, form, preview?.repositoryDigest, projectId, requiresApproval, targetKey]);
 
   // Preview needs the full target; execute additionally requires a loaded preview, a chosen strategy, a
   // mergeable PR, and — when the policy gates approval — the explicit high-risk confirmation.
@@ -680,17 +688,17 @@ function GovernedMergeBody({
     isValidPrNumber(form.prExternalId) &&
     form.baseBranchName !== "" &&
     form.headBranchName !== "";
-  const mergeable = preview?.readiness.mergeable ?? false;
-  const previewMatchesTarget = preview !== null;
-  const visibleOutcome = actionKey === targetKey ? async.outcome : null;
+  const visibleOutcome = executionKey === targetKey ? async.outcome : null;
   const visibleError = actionKey === targetKey ? async.error : null;
-  const canExecute =
+  const readyToMerge =
     canPreview &&
-    previewMatchesTarget &&
+    previewPermitsMerge(preview) &&
     form.mergeStrategy !== "" &&
-    mergeable &&
     confirmation === undefined &&
-    (!requiresApproval || confirmed);
+    visibleError === null;
+  const canExecute = readyToMerge && (!requiresApproval || confirmed);
+  const previewReady = preview !== null && visibleOutcome === null && visibleError === null;
+  const previewAnnouncement = previewReady ? tUi("governedDelivery.ui.mergePreviewReady") : "";
   return (
     <div
       className={styles.cmpForm}
@@ -720,38 +728,51 @@ function GovernedMergeBody({
           clip: "rect(0 0 0 0)",
         }}
       >
-        {governedDeliveryLiveText(
-          { busy: async.busy, error: visibleError, outcome: visibleOutcome, preview },
-          tUi("governedDelivery.ui.merge"),
-          pendingMessage,
-        )}
+        {async.busy ? tUi("governedDelivery.ui.mergeRunning") : previewAnnouncement}
       </p>
       <MergeTargetFields form={form} busy={async.busy} onChange={onChange} />
-      <StrategySelector form={form} preview={preview} busy={async.busy} onChange={onChange} />
-      {preview !== null ? <MergeReadinessPanel preview={preview} /> : null}
-      {requiresApproval ? (
-        <MergeApprovalGate confirmed={confirmed} busy={async.busy} onChange={setConfirmed} />
+      <StrategySelector
+        form={form}
+        preview={preview}
+        failed={visibleError !== null}
+        busy={async.busy}
+        onChange={onChange}
+      />
+      {preview !== null ? (
+        <MergeReadinessPanel
+          preview={preview}
+          pending={confirmation !== undefined}
+          repository={form.ownerAndRepo}
+        />
+      ) : null}
+      {requiresApproval && readyToMerge ? (
+        <MergeApprovalGate
+          confirmed={confirmed}
+          busy={async.busy}
+          server={preview?.server}
+          onChange={setConfirmed}
+        />
       ) : null}
       <div className={styles.cmpActionRow}>
-        <button
-          type="button"
-          className="dlg-btn"
-          disabled={async.busy || !canPreview}
-          onClick={onPreview}
-        >
+        <Button disabled={async.busy || !canPreview} onClick={onPreview}>
           {tUi("governedDelivery.ui.preview")}
-        </button>
-        <button
-          type="button"
-          className="dlg-btn dlg-primary"
+        </Button>
+        <Button
+          variant="primary"
           disabled={async.busy || !canExecute}
           onClick={onExecute}
           data-testid="gm-submit"
         >
           {t("governedDelivery.ui.mergePr")}
-        </button>
+        </Button>
       </div>
-      <MergeOutcome outcome={visibleOutcome} error={visibleError} pendingMessage={pendingMessage} />
+      <div aria-live="polite">
+        <MergeOutcomeFeedback
+          outcome={visibleOutcome}
+          error={visibleError}
+          pendingMessage={pendingMessage}
+        />
+      </div>
     </div>
   );
 }
@@ -787,6 +808,7 @@ export function GovernedMergeCard({
   }
   return (
     <GovernedMergeBody
+      key={projectId}
       client={client}
       projectId={projectId}
       headBranchName={headBranchName}

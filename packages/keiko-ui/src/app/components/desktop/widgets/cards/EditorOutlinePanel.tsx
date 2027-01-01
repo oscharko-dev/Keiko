@@ -89,10 +89,6 @@ function treeNavigation(
   return {};
 }
 
-function kindLabel(kind: EditorDocumentSymbol["kind"]): string {
-  return kind.replace(/[A-Z]/gu, (letter) => ` ${letter.toLowerCase()}`);
-}
-
 function outlineEmptyText(
   snapshot: EditorOutlineSnapshot | undefined,
   t: OptionalWidgetTranslate,
@@ -208,7 +204,7 @@ export function EditorOutlinePanel(props: EditorOutlinePanelProps): ReactNode {
             <div className={styles.outlineTree} role="tree" aria-label={t("editor.ui.fileSymbols")}>
               {visibleNodes.map((node) => {
                 const expandable = node.children.length > 0;
-                const rowKind = kindLabel(node.symbol.kind);
+                const rowKind = t(`editor.outline.kind.${node.symbol.kind}`);
                 return (
                   <button
                     key={node.id}

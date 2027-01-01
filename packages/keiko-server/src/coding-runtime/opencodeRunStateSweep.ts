@@ -8,13 +8,43 @@ import {
   type ServerDiagnosticSink,
 } from "../diagnostics-log.js";
 
-// A run id as the composition mints it (`run-<decimal>`) and as every fixture spells it; nothing
-// else under the owned directory is ever treated as a run's state.
-const RUN_STATE_DIRECTORY_NAME = /^[A-Za-z0-9_-]{1,128}$/u;
+// A run id as the composition mints it (`run-<decimal>`) and as every fixture spells it, or its short
+// spelling; nothing else under the owned directory is ever treated as a run's state.
+const RUN_STATE_DIRECTORY_NAME = /^(?:[A-Za-z0-9_-]{1,128}|r\.[0-9a-z]{1,64})$/u;
+
+// Git for Windows cannot create the runtime's Undo record below a deep data directory, so a Windows
+// run with the native tools names its state directory shortly: the same number in base 36, which the
+// sweep reads back.
+const DECIMAL_RUN_ID = /^run-([1-9]\d*)$/u;
+const SHORT_RUN_STATE_NAME = /^r\.([0-9a-z]+)$/u;
+
+/** The name of a run's state directory below its base root. */
+export function openCodeRunStateName(runId: string, isolated: boolean): string {
+  const decimal = isolated ? DECIMAL_RUN_ID.exec(runId)?.[1] : undefined;
+  return decimal === undefined ? runId : `r.${BigInt(decimal).toString(36)}`;
+}
+
+/** A run's state directory: the one place every reader of it takes. */
+export function openCodeRunRoot(stateBaseRoot: string, runId: string, isolated: boolean): string {
+  return join(stateBaseRoot, openCodeRunStateName(runId, isolated));
+}
+
+/** The run a state directory belongs to, read back from its name. */
+function runIdOfStateName(name: string): string {
+  const short = SHORT_RUN_STATE_NAME.exec(name)?.[1];
+  if (short === undefined) return name;
+  const value = Array.from(short).reduce(
+    (sum, digit) => sum * 36n + BigInt(Number.parseInt(digit, 36)),
+    0n,
+  );
+  return `run-${value.toString()}`;
+}
 
 export interface OrphanedRunStateSweepInput {
-  /** The owned directory that holds one subdirectory per run: `<state>/coding-runtime/opencode`. */
+  /** The owned directory that holds one subdirectory per run, such as `<state>/coding-runtime/opencode`. */
   readonly stateBaseRoot: string;
+  /** A private Windows installation contains only the reversible spelling of decimal run ids. */
+  readonly shortNamesOnly?: boolean;
   /** Whether a run is live or can still be recovered; its directory is then left alone. */
   readonly isRetained: (runId: string) => boolean;
   readonly diagnostics?: ServerDiagnosticSink | undefined;
@@ -82,10 +112,11 @@ function sweepEntries(
   let retained = 0;
   let skipped = 0;
   let failed = 0;
+  const pattern = input.shortNamesOnly === true ? SHORT_RUN_STATE_NAME : RUN_STATE_DIRECTORY_NAME;
   for (const name of names) {
-    if (!RUN_STATE_DIRECTORY_NAME.test(name)) {
+    if (!pattern.test(name)) {
       skipped += 1;
-    } else if (input.isRetained(name)) {
+    } else if (input.isRetained(runIdOfStateName(name))) {
       retained += 1;
     } else {
       try {
@@ -111,20 +142,54 @@ function removeRunDirectory(path: string, remove: ((path: string) => void) | und
   removal(path);
 }
 
+/** What was refused, in closed words; the error itself gives only its class and frames. */
+export interface RunStateBaseFailure {
+  readonly stage: "startup" | "launch" | "offline";
+  readonly reason: string;
+  readonly correlationId?: string | undefined;
+}
+
+/** A refused base is never scanned. The line names the step and the reason, never the folder. */
+export function recordRunStateBaseFailure(
+  diagnostics: ServerDiagnosticSink | undefined,
+  error: unknown,
+  failure: RunStateBaseFailure,
+): void {
+  recordRunState(
+    diagnostics,
+    `stage=${failure.stage}:reason=run-state-base-${failure.reason}`,
+    error,
+    failure.correlationId,
+  );
+}
+
 function recordSweep(
   diagnostics: ServerDiagnosticSink | undefined,
   counts: OrphanedRunStateSweepResult,
   error: unknown,
 ): void {
+  recordRunState(
+    diagnostics,
+    `stage=startup:reason=orphaned-run-state:scanned=${String(counts.scanned)}:removed=${String(counts.removed)}:retained=${String(counts.retained)}:skipped=${String(counts.skipped)}:failed=${String(counts.failed)}`,
+    error,
+  );
+}
+
+function recordRunState(
+  diagnostics: ServerDiagnosticSink | undefined,
+  code: string,
+  error: unknown,
+  correlationId: string = UNKNOWN_CORRELATION_ID,
+): void {
   const detail = error === undefined ? undefined : describeError(error);
   emitServerDiagnostic(diagnostics, {
-    correlationId: UNKNOWN_CORRELATION_ID,
+    correlationId,
     timestamp: new Date().toISOString(),
     operation: "coding-runtime.run-state",
     source: "opencode.run-state.sweep",
     errorClass: detail?.errorClass ?? "OpenCodeOrphanedRunState",
     message: "runtime-lifecycle-failed",
-    code: `stage=startup:reason=orphaned-run-state:scanned=${String(counts.scanned)}:removed=${String(counts.removed)}:retained=${String(counts.retained)}:skipped=${String(counts.skipped)}:failed=${String(counts.failed)}`,
+    code,
     ...(detail?.frames === undefined ? {} : { frames: detail.frames }),
     ...(detail?.causeChain === undefined ? {} : { causeChain: detail.causeChain }),
   });

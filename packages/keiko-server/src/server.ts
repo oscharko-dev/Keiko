@@ -1,14 +1,16 @@
 import { randomUUID } from "node:crypto";
+import { errorMonitor } from "node:events";
 // The local UI BFF binds 127.0.0.1 only, applies security headers and CSP to every response,
 // rejects non-loopback Host/Origin headers, dispatches API routes through injected handlers,
 // and serves the static export from a contained root.
 
+import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import { releaseWindowsProgramProbes } from "./coding-runtime/windowsProgramProbe.js";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { OperatorCapability } from "./operator-capability.js";
 import { extname, join, resolve, sep } from "node:path";
-import { type Duplex, Readable } from "node:stream";
-import { createGzip } from "node:zlib";
+import type { Duplex } from "node:stream";
+import { writeJson } from "./json-route-response.js";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -18,6 +20,7 @@ import { disposeMemoryLearningRuntime, memoryLearningRuntime } from "./memory-le
 import { applySecurityHeaders } from "./headers.js";
 import { isAllowedHost } from "./host-check.js";
 import { requestAlreadyClosed } from "./request-cancellation.js";
+import { unhandledFailure } from "./route-error.js";
 import { resolveContainedPath, serveFile } from "./static.js";
 import {
   errorBody,
@@ -68,7 +71,6 @@ import { UI_HOST } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 export { UI_HOST };
 export { DEFAULT_UI_PORT } from "@oscharko-dev/keiko-contracts/runtime/bff-wire";
 const CSP_CACHE_TTL_MS = 1000;
-const JSON_GZIP_MIN_BYTES = 1024;
 // The http-request line's query-param-NAME field admits only a bounded identifier shape — the
 // same bar `log-redaction.ts`'s own field-name guard holds a field NAME to, applied here to a
 // query PARAM name before it ever reaches `extra`. Restated rather than imported: importing
@@ -139,44 +141,9 @@ interface ListenerSurface {
 // req/res-close shapes for the same reason).
 export interface RequestLogContext {
   routeTemplate?: string;
+  chatTurnCarried?: true;
   queryParamNames?: readonly string[];
   queryParamDroppedCount?: number;
-}
-
-function acceptsGzip(acceptEncoding: string | readonly string[] | undefined): boolean {
-  const value =
-    typeof acceptEncoding === "string" ? acceptEncoding : (acceptEncoding ?? []).join(",");
-  return value
-    .split(",")
-    .map((item) => item.trim().toLowerCase())
-    .some((item) => item === "gzip" || item.startsWith("gzip;"));
-}
-
-function writeJson(
-  req: IncomingMessage,
-  res: ServerResponse,
-  status: number,
-  body: unknown,
-  headers: Readonly<Record<string, string | readonly string[]>> = {},
-): void {
-  res.statusCode = status;
-  for (const [key, value] of Object.entries(headers)) {
-    res.setHeader(key, typeof value === "string" ? value : [...value]);
-  }
-  if (status === 204 || status === 304) {
-    res.end();
-    return;
-  }
-  const payload = Buffer.from(JSON.stringify(body), "utf8");
-  res.setHeader("Content-Type", "application/json; charset=utf-8");
-  if (payload.byteLength >= JSON_GZIP_MIN_BYTES && acceptsGzip(req.headers["accept-encoding"])) {
-    res.setHeader("Content-Encoding", "gzip");
-    res.setHeader("Vary", "Accept-Encoding");
-    Readable.from(payload).pipe(createGzip()).pipe(res);
-    return;
-  }
-  res.setHeader("Content-Length", payload.byteLength);
-  res.end(payload);
 }
 
 function isJsonRequest(req: IncomingMessage): boolean {
@@ -340,13 +307,19 @@ async function dispatchApi(
     );
     return;
   }
-  await runRoute(handlerDeps, { req, res, params: match.params, url, correlationId }, match);
+  await runRoute(
+    handlerDeps,
+    { req, res, params: match.params, url, correlationId },
+    match,
+    context,
+  );
 }
 
 async function runRoute(
   handlerDeps: UiHandlerDeps,
   ctx: RouteContext,
   match: Exclude<ReturnType<typeof matchListenerRoute>, undefined | "method-not-allowed">,
+  context: RequestLogContext,
 ): Promise<void> {
   const { req, res } = ctx;
   const selection =
@@ -375,6 +348,7 @@ async function runRoute(
     return;
   }
   try {
+    context.chatTurnCarried = true;
     await answerRoute(handler, turn.ctx, selection.deps);
   } catch (error) {
     // The short request was already answered, so the failure reaches the reader on its page.
@@ -673,6 +647,7 @@ const HTTP_REQUEST_OPERATION = defineActivityLogOperation({
       maxItems: 16,
     },
     queryParamDroppedCount: { type: "integer", dataClass: "count", required: false },
+    chatTurnCarried: { type: "boolean", dataClass: "closed-enum", required: false },
     responseBytes: { type: "integer", dataClass: "count", required: true },
     aborted: { type: "boolean", dataClass: "closed-enum", required: true },
   },
@@ -703,6 +678,7 @@ function buildHttpRequestExtra(
     ...(context.queryParamDroppedCount === undefined
       ? {}
       : { queryParamDroppedCount: context.queryParamDroppedCount }),
+    ...(context.chatTurnCarried === true ? { chatTurnCarried: true } : {}),
     responseBytes: outcome.responseBytes,
     aborted: outcome.aborted,
   };
@@ -789,7 +765,8 @@ function reportTopLevelFailure(
     }),
   );
   if (!res.headersSent) {
-    writeJson(req, res, 500, errorBody("INTERNAL", "An unexpected error occurred.", correlationId));
+    const { status, code, message } = unhandledFailure(error);
+    writeJson(req, res, status, errorBody(code, message, correlationId));
   } else {
     res.end();
   }
@@ -832,6 +809,22 @@ function raiseOnOwner(server: Server): (error: Error) => void {
 
 function uiSurface(deps: UiServerDeps): ListenerSurface {
   return { port: () => deps.port, runtimeOnly: false };
+}
+
+// Closing ends the process shortly after. Aborting the indexing runs here, before anything else is
+// closed, lets each one take back the start it noted: a quit is not a crash.
+function abortIndexingOnClose(server: Server): Server {
+  const close = server.close.bind(server);
+  let fatal = false;
+  server.on(errorMonitor, () => {
+    // The CLI also closes the listener after a fatal post-listen error.
+    fatal ||= server.listening;
+  });
+  server.close = (callback?: (error?: Error) => void): Server => {
+    if (!fatal) localKnowledgeIndexingRegistry.reset();
+    return close(callback);
+  };
+  return server;
 }
 
 // The Windows start checks take their time once per Keiko start: begin them before anyone asks.
@@ -894,5 +887,5 @@ export function createUiServer(deps: UiServerDeps): Server {
       );
     }
   });
-  return warmWindowsStartChecks(server, handlerDeps);
+  return abortIndexingOnClose(warmWindowsStartChecks(server, handlerDeps));
 }

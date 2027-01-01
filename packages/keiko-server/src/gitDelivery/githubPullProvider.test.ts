@@ -1,5 +1,6 @@
 import { spawn as spawnProcess } from "node:child_process";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { githubConnectionEndpoints } from "@oscharko-dev/keiko-connectors";
 import {
   createGitHubRepositoryScope,
   type GitHubHttpReadResult,
@@ -140,7 +141,7 @@ const PROVIDER_CALL_CASES = Object.entries(PROVIDER_CALLS).flatMap(
 
 type Connections = NonNullable<Parameters<typeof createGitHubPullProvider>[0]["githubConnections"]>;
 
-function fixture(): {
+function fixture(webUrl = "https://github.com"): {
   readonly adapter: ReturnType<typeof createGitPullRequestAdapter>;
   readonly provider: ReturnType<typeof createGitHubPullProvider>;
   readonly request: ReturnType<typeof vi.fn<Connections["request"]>>;
@@ -160,6 +161,8 @@ function fixture(): {
     body: created,
   });
   const spawn = vi.mocked(spawnProcess);
+  const endpoints = githubConnectionEndpoints(webUrl);
+  if (endpoints === undefined) throw new Error("Invalid fixture installation");
   const provider = createGitHubPullProvider(
     {
       serverPrincipal: () => "local-principal",
@@ -170,19 +173,14 @@ function fixture(): {
         resolve: () => ({
           pod,
           binding: {
-            endpoints: {
-              deployment: "github-com",
-              webUrl: "https://github.com",
-              restUrl: "https://api.github.com",
-              graphqlUrl: "https://api.github.com/graphql",
-            },
+            endpoints,
             scope: createGitHubRepositoryScope([repo], repo.id, pod.generation),
             accountId: 99,
           },
         }),
       },
     },
-    { workspace },
+    { repositoryDigest: undefined, workspace },
   );
   const adapter = createGitPullRequestAdapter({ provider });
   return { adapter, provider, request, write, spawn };
@@ -355,6 +353,44 @@ describe("workspace GitHub pull request adapter", () => {
   // #4614: the retired `gh` lane redacted provider output at the process boundary; the connector
   // provider now does it itself, so a credential in a response is pinned here.
   const credential = "ghp_" + "PULLPROVIDERCANARY0123456789ABCDEFGH";
+
+  it.each([
+    ["the bound server", "https://git.example.test/github", "succeeded"],
+    ["github.com", "https://github.com", "failed"],
+    ["another path of the server", "https://git.example.test", "failed"],
+    ["a server that looks alike", "https://git.example.test/github.attacker.test", "failed"],
+  ])("adopts a pull request a connected server names on %s", async (_case, named, outcome) => {
+    const server = "https://git.example.test/github";
+    vi.mocked(readGitRemoteUrl).mockResolvedValue(`${server}/example/project.git`);
+    const { adapter, write } = fixture(server);
+    const html_url = `${named}/example/project/pull/23`;
+    write.mockResolvedValue({
+      kind: "response",
+      status: 201,
+      headers: new Headers(),
+      body: { ...created, html_url },
+    });
+    const result = await adapter.createPullRequest(createRequest);
+    expect(result).toMatchObject({ outcome });
+    expect(JSON.stringify(result).includes(html_url)).toBe(outcome === "succeeded");
+  });
+
+  it.each(["https://github.com.attacker.test", "https://git.example.test"])(
+    "does not adopt a github.com pull request named on %s",
+    async (named) => {
+      const { adapter, write } = fixture();
+      const html_url = `${named}/example/project/pull/23`;
+      write.mockResolvedValue({
+        kind: "response",
+        status: 201,
+        headers: new Headers(),
+        body: { ...created, html_url },
+      });
+      const result = await adapter.createPullRequest(createRequest);
+      expect(result.outcome).toBe("failed");
+      expect(JSON.stringify(result)).not.toContain(named);
+    },
+  );
 
   it("names a create response that carried a credential as output-redacted and admits nothing", async () => {
     const { adapter, write } = fixture();

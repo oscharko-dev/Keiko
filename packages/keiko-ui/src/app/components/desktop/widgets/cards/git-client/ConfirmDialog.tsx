@@ -3,6 +3,7 @@
 import {
   useEffect,
   useId,
+  useLayoutEffect,
   useRef,
   type CSSProperties,
   type MouseEvent,
@@ -12,7 +13,7 @@ import {
 import { createPortal } from "react-dom";
 import { useDialogTabTrap } from "../../../hooks/useDialogTabTrap";
 import { useModalInteractionLock } from "../../../hooks/useModalInteractionLock";
-import { disabledStyle, PRIMARY_BTN, SECONDARY_BTN } from "./git-client-styles";
+import { Button } from "../../shared/Button";
 
 // The modal layer of the design system: above the dropdown layer, below toasts and tooltips.
 const OVERLAY_STYLE: CSSProperties = {
@@ -37,16 +38,6 @@ const PANEL_STYLE: CSSProperties = {
   borderRadius: "var(--radius-lg)",
   background: "var(--surface-primary)",
   boxShadow: "var(--shadow-pop)",
-};
-
-// The action that destroys something looks like what it is, not like the main call to action: the
-// design system's danger outline. A solid danger fill under the inverse ink read 2.85:1 in the light
-// theme, below WCAG AA (#4667); danger-colored text on the card surface passes in both themes.
-const DANGER_BTN: CSSProperties = {
-  ...PRIMARY_BTN,
-  border: "1px solid color-mix(in oklch, var(--feedback-danger) 45%, transparent)",
-  background: "var(--card)",
-  color: "var(--feedback-danger)",
 };
 
 const ACTIONS_STYLE: CSSProperties = {
@@ -96,14 +87,28 @@ function useEscapeToCancel(onCancel: () => void): void {
   }, [onCancel]);
 }
 
-/** Moves focus to Cancel when the question starts and each time it changes. */
-function useFocusCancel(
+/** Save the trigger before moving focus. The lock's passive effect would otherwise capture Cancel. */
+function useDialogFocus(
+  dialog: RefObject<HTMLDivElement | null>,
   cancel: RefObject<HTMLButtonElement | null>,
   key: string | undefined,
 ): void {
-  useEffect(() => {
+  const trigger = useRef<HTMLElement | null>(null);
+  useLayoutEffect(() => {
+    const active = document.activeElement;
+    // Strict Mode can replay the mount with focus already inside the same question.
+    if (active instanceof HTMLElement && !dialog.current?.contains(active))
+      trigger.current = active;
+  }, [dialog]);
+  useModalInteractionLock({
+    initialFocusRef: dialog,
+    modalFocusScopeRef: dialog,
+    returnFocusOverride: () => trigger.current,
+  });
+  useLayoutEffect(() => {
     if (key !== undefined) cancel.current?.focus();
-  }, [cancel, key]);
+    else if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus();
+  }, [cancel, dialog, key]);
 }
 
 type ConfirmActionsProps = Pick<
@@ -121,20 +126,18 @@ function ConfirmActions({
   onConfirm,
 }: ConfirmActionsProps): ReactNode {
   const cancelButton = (
-    <button ref={cancelRef} type="button" style={SECONDARY_BTN} onClick={onCancel}>
+    <Button ref={cancelRef} onClick={onCancel}>
       {cancelLabel}
-    </button>
+    </Button>
   );
   return (
     <div style={ACTIONS_STYLE}>
       {cancelButton}
       {confirmLabel === undefined ? null : (
-        <button
-          type="button"
-          style={{
-            ...(tone === "danger" ? DANGER_BTN : PRIMARY_BTN),
-            ...disabledStyle(confirmBlocked),
-          }}
+        <Button
+          // The action that destroys something looks like what it is: the danger outline. A solid
+          // danger fill read 2.85:1 in the light theme, below WCAG AA (#4667).
+          variant={tone}
           aria-disabled={confirmBlocked}
           data-tone={tone}
           onClick={(event): void => {
@@ -145,7 +148,7 @@ function ConfirmActions({
           }}
         >
           {confirmLabel}
-        </button>
+        </Button>
       )}
     </div>
   );
@@ -169,8 +172,7 @@ export function ConfirmDialog({
   const dialogRef = useRef<HTMLDivElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useDialogTabTrap(dialogRef);
-  useModalInteractionLock({ initialFocusRef: dialogRef });
-  useFocusCancel(cancelRef, cancelFocusKey);
+  useDialogFocus(dialogRef, cancelRef, cancelFocusKey);
   useEscapeToCancel(actions.onCancel);
   const descriptionId = useId();
   const detailsId = useId();

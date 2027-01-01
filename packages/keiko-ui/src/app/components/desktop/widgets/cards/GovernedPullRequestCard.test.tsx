@@ -3,7 +3,8 @@
 // mocked api client: empty state, synthesized-draft seeding, mutation payloads, the readable outcome
 // banner (created PR / blocked / normalized rejection), and readable API errors.
 
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
+import type { ReactNode } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   I18N_STORAGE_KEY,
@@ -11,6 +12,9 @@ import {
   loadLocaleMessages,
   resetLoadedMessageCatalogs,
 } from "@/lib/i18n";
+import type { GitPersonPullRequestReview } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
+import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
+import type { PersonSendSteps } from "./git-client/person-send-notice";
 import { GovernedPullRequestCard, type GovernedPullRequestClient } from "./GovernedPullRequestCard";
 import {
   ApiError,
@@ -48,8 +52,37 @@ function makePreview(
     suggestedIssueRefs: ["#477"],
     titleByteLength: 10,
     bodyByteLength: 20,
+    review: makeReview(),
     ...overrides,
   };
+}
+
+const REVIEW_DIGEST = "d".repeat(64);
+
+function makeReview(
+  overrides: Partial<GitPersonPullRequestReview> = {},
+): GitPersonPullRequestReview {
+  return {
+    digest: REVIEW_DIGEST,
+    repository: "acme/app",
+    server: "git.example.com",
+    title: "feat: x",
+    headBranch: "claude/issue-477-x",
+    baseBranch: "dev",
+    ...overrides,
+  };
+}
+
+/** A code stands under the technical details, never among the words. */
+function expectOnlyInDetails(notice: HTMLElement, code: string): void {
+  expect(within(notice).getByText(code).closest("details")).not.toHaveAttribute("open");
+}
+
+/** The person's way to a new pull request: submit, read the question, confirm. */
+async function submitAndConfirm(): Promise<void> {
+  fireEvent.click(screen.getByTestId("gpr-submit"));
+  const question = await screen.findByRole("alertdialog", { name: "Create this pull request?" });
+  fireEvent.click(within(question).getByRole("button", { name: "Create pull request" }));
 }
 
 function makeExecute(
@@ -180,7 +213,7 @@ function fillForm(): void {
   fireEvent.change(screen.getByLabelText("Repository (owner/repo)"), {
     target: { value: "oscharko-dev/Keiko" },
   });
-  fireEvent.change(screen.getByLabelText("Base branch"), { target: { value: "dev" } });
+  fireEvent.change(screen.getByLabelText("Into"), { target: { value: "dev" } });
   fireEvent.change(screen.getByLabelText("Pull Request title"), {
     target: { value: "feat: x" },
   });
@@ -206,8 +239,41 @@ describe("GovernedPullRequestCard", () => {
     const panel = screen.getByTestId("gpr-readiness");
     expect(panel).toHaveTextContent("Remote PR object: not created yet");
     expect(panel).toHaveTextContent("Ready for review: no");
-    expect(panel).toHaveTextContent("Recommendation: create-as-ready");
+    expect(panel).toHaveTextContent("Recommendation: create a pull request ready for review");
+    expect(panel).toHaveTextContent("Policy: allowed");
     expect(panel).toHaveTextContent("Linked issues: #477");
+  });
+
+  it.each([
+    ["approval-gated", "Approval required"],
+    ["future-provider-decision", "unavailable"],
+  ])("renders the policy decision %s as %s", async (policyOutcome, label) => {
+    renderCreate({ prPreview: vi.fn(async () => makePreview({ policyOutcome })) });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const panel = await screen.findByTestId("gpr-readiness");
+    expect(within(panel).getByText(`Policy: ${label}`)).toBeInTheDocument();
+  });
+
+  it("describes readiness in words and keeps raw codes in Details", async () => {
+    renderCreate({
+      prPreview: vi.fn(async () =>
+        makePreview({
+          policyOutcome: "blocked",
+          policyBlockReason: "policy-pack-blocked",
+          readiness: {
+            objectExists: false,
+            reviewReady: false,
+            blockerCodes: ["required-checks-failing"],
+          },
+        }),
+      ),
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const panel = await screen.findByTestId("gpr-readiness");
+    expect(panel).toHaveTextContent("A required check failed.");
+    expect(panel).toHaveTextContent("Policy: blocked");
+    expectOnlyInDetails(panel, "Blocker: required-checks-failing");
+    expectOnlyInDetails(panel, "Policy reason: policy-pack-blocked");
   });
 
   it("seeds the editable title/body from the synthesized draft when empty", async () => {
@@ -218,7 +284,7 @@ describe("GovernedPullRequestCard", () => {
     fireEvent.change(screen.getByLabelText("Repository (owner/repo)"), {
       target: { value: "oscharko-dev/Keiko" },
     });
-    fireEvent.change(screen.getByLabelText("Head branch"), {
+    fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "claude/issue-477-x" },
     });
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
@@ -235,16 +301,11 @@ describe("GovernedPullRequestCard", () => {
     );
     render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prExecute })} />);
     fillForm();
-    fireEvent.change(screen.getByLabelText("Head branch"), {
+    fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "claude/issue-477-x" },
     });
-    fireEvent.click(screen.getByTestId("gpr-submit"));
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
-    // #3394 review: this test never clicks "Preview" first (the submit button does not require
-    // one — `canExecute` does not depend on `previewedKey`), so there is no captured head commit to
-    // thread through; execute must still proceed with no `verifiedCommitSha` on the WIRE call rather
-    // than inventing one (the server fails closed on absence — see the dedicated capture-and-resubmit
-    // test below for the case where a preview DID run).
+    await submitAndConfirm();
+    expect(await screen.findByTestId("gpr-created")).toBeInTheDocument();
     expect(prExecute).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: PROJECT,
@@ -253,8 +314,14 @@ describe("GovernedPullRequestCard", () => {
         baseBranchName: "dev",
       }),
     );
-    expect(prExecute.mock.calls[0]?.[0]).not.toHaveProperty("verifiedCommitSha");
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("pr: #1499");
+    // The commit, the digest and the person's own standing come from the review they confirmed.
+    expect(prExecute.mock.calls[0]?.[0]).toMatchObject({
+      verifiedCommitSha: "a".repeat(40),
+      reviewDigest: REVIEW_DIGEST,
+      userInitiated: true,
+    });
+    expect(screen.getByTestId("gpr-created")).toHaveTextContent("Pull request #1499 created");
+    expect(document.body).not.toHaveTextContent("pr-create");
   });
 
   it("dispatches a governed update with the selected PR number and draft transition", async () => {
@@ -262,7 +329,7 @@ describe("GovernedPullRequestCard", () => {
     render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prExecute })} />);
     fillForm();
     fireEvent.click(screen.getByLabelText("Update"));
-    fireEvent.change(screen.getByLabelText("Head branch"), {
+    fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "claude/issue-477-x" },
     });
     fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "1499" } });
@@ -270,7 +337,9 @@ describe("GovernedPullRequestCard", () => {
 
     fireEvent.click(screen.getByTestId("gpr-submit"));
 
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
+    expect(await screen.findByTestId("gpr-updated")).toHaveTextContent(
+      "Pull request #1499 updated",
+    );
     expect(prExecute).toHaveBeenCalledWith(
       expect.objectContaining({
         projectId: PROJECT,
@@ -280,44 +349,526 @@ describe("GovernedPullRequestCard", () => {
         convertToDraft: true,
       }),
     );
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("pr-update: succeeded");
+    expect(document.body).not.toHaveTextContent("pr-update");
   });
 
-  // #3394 review: proves the capture-and-resubmit contract end to end — the value threaded into
-  // execute is the SPECIFIC commit the preview reported, not a placeholder, and no execute can attach
-  // a commit from a preview that was never run for the current target.
-  it("threads the previewed head commit into execute, never a stale one from a different target (#3394 review)", async () => {
+  // #3394 review: the value threaded into execute is the SPECIFIC commit the confirmed review
+  // reported, and each confirmation reads its own: none is carried over from an earlier one.
+  it("pins each confirmed pull request to the commit its own review named (#3394 review)", async () => {
+    const heads = ["c".repeat(40), "e".repeat(40)];
     const prPreview = vi.fn<GovernedPullRequestClient["prPreview"]>(async () =>
-      makePreview({ headCommitSha: "c".repeat(40) }),
+      makePreview({ headCommitSha: heads.shift() ?? "" }),
     );
-    const prExecute = vi.fn<GovernedPullRequestClient["prExecute"]>(async () =>
-      makeExecute({ createdPrExternalId: "1499" }),
-    );
+    const prExecute = vi.fn<GovernedPullRequestClient["prExecute"]>(async () => makeExecute());
     render(
       <GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prPreview, prExecute })} />,
     );
     fillForm();
-    fireEvent.change(screen.getByLabelText("Head branch"), {
+    for (const [index, head] of ["claude/issue-477-x", "claude/issue-477-y"].entries()) {
+      fireEvent.change(screen.getByLabelText("From"), { target: { value: head } });
+      await submitAndConfirm();
+      await waitFor(() => expect(prExecute).toHaveBeenCalledTimes(index + 1));
+    }
+    expect(prExecute.mock.calls.map(([input]) => input.verifiedCommitSha)).toEqual([
+      "c".repeat(40),
+      "e".repeat(40),
+    ]);
+  });
+
+  function renderCreate(
+    overrides: Partial<GovernedPullRequestClient>,
+    steps?: PersonSendSteps,
+  ): GovernedPullRequestClient {
+    const client = makeClient(overrides);
+    render(<GovernedPullRequestCard projectId={PROJECT} client={client} steps={steps} />);
+    fillForm();
+    fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "claude/issue-477-x" },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
-    await waitFor(() => expect(prPreview).toHaveBeenCalledTimes(1));
+    return client;
+  }
 
+  it("asks with the server's own facts, and Cancel sends nothing", async () => {
+    const client = renderCreate({});
     fireEvent.click(screen.getByTestId("gpr-submit"));
-    await waitFor(() => expect(prExecute).toHaveBeenCalledTimes(1));
-    expect(prExecute).toHaveBeenCalledWith(
-      expect.objectContaining({ verifiedCommitSha: "c".repeat(40) }),
+    const question = await screen.findByRole("alertdialog", { name: "Create this pull request?" });
+    for (const fact of ["acme/app", "git.example.com", "feat: x", "claude/issue-477-x", "dev"])
+      expect(within(question).getByText(fact)).toBeInTheDocument();
+    // The dialog takes focus in an effect, so it can be on screen a moment before Cancel has it.
+    await waitFor(() =>
+      expect(within(question).getByRole("button", { name: "Cancel" })).toHaveFocus(),
     );
+    fireEvent.click(within(question).getByRole("button", { name: "Cancel" }));
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    expect(client.prApprove).not.toHaveBeenCalled();
+    expect(client.prExecute).not.toHaveBeenCalled();
+  });
 
-    // Changing the target after the preview invalidates it (mirrors the existing stale-preview
-    // gate this file already tests elsewhere) — a second execute for a DIFFERENT target must not
-    // carry the first target's previewed commit forward.
-    fireEvent.change(screen.getByLabelText("Head branch"), {
-      target: { value: "claude/issue-477-y" },
+  it("offers the push when the branch is not on the server, and asks nothing", async () => {
+    const push = vi.fn();
+    const refusal = "branch-not-sent" as const;
+    const client = renderCreate(
+      { prPreview: vi.fn(async () => makePreview({ review: makeReview({ refusal }) })) },
+      { push },
+    );
+    fireEvent.click(screen.getByTestId("gpr-submit"));
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("claude/issue-477-x isn't fully on the server yet");
+    expect(screen.queryByRole("alertdialog")).not.toBeInTheDocument();
+    fireEvent.click(within(notice).getByRole("button", { name: "Push" }));
+    expect(push).toHaveBeenCalledTimes(1);
+    expect(client.prApprove).not.toHaveBeenCalled();
+  });
+
+  it.each(["prApprove", "prExecute"] as const)(
+    "says why when %s refuses, and Check again asks anew",
+    async (step) => {
+      const refused = { schemaVersion: "1", status: "refused", refusal: "changed" } as const;
+      const client = renderCreate({ [step]: vi.fn(async () => refused) });
+      await submitAndConfirm();
+      const notice = await screen.findByTestId("git-send-notice");
+      expect(notice).toHaveTextContent("This has changed since you looked");
+      if (step === "prApprove") expect(client.prExecute).not.toHaveBeenCalled();
+      expect(screen.queryByTestId("gpr-created")).not.toBeInTheDocument();
+      fireEvent.click(within(notice).getByRole("button", { name: "Check again" }));
+      expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
+      expect(client.prPreview).toHaveBeenCalledTimes(2);
+    },
+  );
+
+  it("never sends again by itself when the answer is missing", async () => {
+    const client = renderCreate({
+      prExecute: vi.fn(() => Promise.reject(new TypeError("Failed to fetch"))),
     });
+    await submitAndConfirm();
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("The pull request may already exist.");
+    expect(within(notice).queryByRole("button")).not.toBeInTheDocument();
+    expect(client.prExecute).toHaveBeenCalledTimes(1);
+  });
+
+  it("keeps the number when the new pull request could not be verified", async () => {
+    renderCreate({
+      prExecute: vi.fn(async () =>
+        makeExecute({
+          status: "failed",
+          createdPrExternalId: "7",
+          executionErrorCode: "precondition-failed",
+        }),
+      ),
+    });
+    await submitAndConfirm();
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("Pull request #7 couldn't be verified");
+    expectOnlyInDetails(notice, "error: precondition-failed");
+    expect(screen.queryByTestId("gpr-created")).not.toBeInTheDocument();
+  });
+
+  it("confirms a verified creation with its number", async () => {
+    renderCreate({ prExecute: vi.fn(async () => makeExecute({ createdPrExternalId: "7" })) });
+    await submitAndConfirm();
+    expect(await screen.findByTestId("gpr-created")).toHaveTextContent("Pull request #7 created");
+  });
+
+  it.each([
+    [
+      "precondition-failed",
+      "on the server doesn't match your branch hereNo pull request was created. Fetch the latest state",
+    ],
+    ["timeout", "The pull request may already exist."],
+    ["internal-error", "The pull request may already exist."],
+    ["conflict", "The pull request was not created"],
+    ["provider-rejected", "The server refused this pull request"],
+  ])("has words for the bare error %s", async (executionErrorCode, words) => {
+    // As the server answers it: a failure without a reason from GitHub is reported as "unknown".
+    const bare = { status: "recovery-required", prRejectionReason: "unknown" } as const;
+    renderCreate({ prExecute: vi.fn(async () => makeExecute({ ...bare, executionErrorCode })) });
+    await submitAndConfirm();
+    expect(await screen.findByTestId("git-send-notice")).toHaveTextContent(words);
+  });
+
+  it.each([
+    [{ status: "recovery-required", prRejectionReason: "not-found" }, "was not updated"],
+    [{ status: "recovery-required", executionErrorCode: "timeout" }, "may already have changed"],
+    [{ status: "failed" }, "may already have changed"],
+    [
+      {
+        status: "recovery-required",
+        prRejectionReason: "unknown",
+        executionErrorCode: "precondition-failed",
+      },
+      "doesn't match your branch hereThe pull request was not changed. Fetch the latest state",
+    ],
+    [
+      {
+        status: "recovery-required",
+        prRejectionReason: "unknown",
+        executionErrorCode: "precondition-failed",
+        createdPrExternalId: "7",
+      },
+      "The change couldn't be confirmed",
+    ],
+    [{ status: "failed", prRejectionReason: "rate-limited" }, "was not changed. Wait a few"],
+    [
+      {
+        status: "recovery-required",
+        prRejectionReason: "provider-unavailable",
+        executionErrorCode: "precondition-failed",
+      },
+      "The server could not be reached",
+    ],
+    [{ status: "approval-required" }, "was not updated"],
+    [{ status: "blocked", blockReason: "policy-pack-blocked" }, "was not updated"],
+  ] as const)("says what became of an update: %o", async (outcome, words) => {
+    renderCreate({ prExecute: vi.fn(async () => makeExecute(outcome)) });
+    fireEvent.click(screen.getByRole("radio", { name: "Update" }));
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "7" } });
+    fireEvent.click(screen.getByTestId("gpr-submit"));
+    expect(await screen.findByTestId("git-send-notice")).toHaveTextContent(words);
+  });
+
+  it("takes the step's notice away and leaves the focus on the submit button", async () => {
+    const refusal = "branch-not-sent" as const;
+    renderCreate(
+      { prPreview: vi.fn(async () => makePreview({ review: makeReview({ refusal }) })) },
+      { push: vi.fn() },
+    );
+    fireEvent.click(screen.getByTestId("gpr-submit"));
+    fireEvent.click(await screen.findByRole("button", { name: "Push" }));
+    expect(screen.queryByTestId("git-send-notice")).not.toBeInTheDocument();
+    expect(screen.getByTestId("gpr-submit")).toHaveFocus();
+  });
+
+  it("offers no second try while the form can't be sent", async () => {
+    renderCreate({
+      prExecute: vi.fn(async () =>
+        makeExecute({ status: "failed", executionErrorCode: "conflict" }),
+      ),
+    });
+    await submitAndConfirm();
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(within(notice).getByRole("button", { name: "Try again" })).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Pull Request title"), { target: { value: "" } });
+    expect(within(notice).queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+  });
+
+  it("says that the server could not be reached before anything was sent", async () => {
+    renderCreate({
+      prExecute: vi.fn(async () =>
+        makeExecute({
+          status: "recovery-required",
+          prRejectionReason: "provider-unavailable",
+          executionErrorCode: "precondition-failed",
+        }),
+      ),
+    });
+    await submitAndConfirm();
+    expect(await screen.findByTestId("git-send-notice")).toHaveTextContent(
+      "The server could not be reached",
+    );
+  });
+
+  it("previews again after a failed preview, and never sends instead", async () => {
+    const prPreview = vi
+      .fn<GovernedPullRequestClient["prPreview"]>()
+      .mockResolvedValueOnce(makePreview())
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValue(makePreview());
+    const client = renderCreate({ prPreview });
+    fireEvent.click(screen.getByRole("radio", { name: "Update" }));
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await screen.findByTestId("gpr-readiness");
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveAttribute("data-reason", "no-preview");
+    fireEvent.click(within(notice).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(prPreview).toHaveBeenCalledTimes(3));
+    expect(client.prApprove).not.toHaveBeenCalled();
+    expect(client.prExecute).not.toHaveBeenCalled();
+  });
+
+  it("offers a second preview although the first one never filled in a title", async () => {
+    const prPreview = vi.fn<GovernedPullRequestClient["prPreview"]>(() =>
+      Promise.reject(new Error("offline")),
+    );
+    renderCreate({ prPreview });
+    fireEvent.change(screen.getByLabelText("Pull Request title"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(prPreview).toHaveBeenCalledTimes(2));
+    expect(screen.getByRole("button", { name: "Preview" })).toHaveFocus();
+  });
+
+  it("says when what it asked about could not be read", async () => {
+    const client = renderCreate({ prPreview: vi.fn(() => Promise.reject(new Error("offline"))) });
+    fireEvent.click(screen.getByTestId("gpr-submit"));
+    expect(await screen.findByTestId("git-send-notice")).toHaveAttribute(
+      "data-reason",
+      "not-created",
+    );
+    expect(client.prApprove).not.toHaveBeenCalled();
+  });
+
+  it.each(["Preview", "Create pull request"])(
+    "says that the browser connection is gone after %s",
+    async (button) => {
+      const lost = new ApiError("BROWSER_SESSION_REQUIRED", "refused", 401);
+      renderCreate({ prPreview: vi.fn(() => Promise.reject(lost)) });
+      fireEvent.click(screen.getByRole("button", { name: button }));
+      expect(
+        await screen.findByText(OPTIONAL_WIDGET_EN_MESSAGES["browserApproval.connectToContinue"]),
+      ).toBeInTheDocument();
+      expect(document.body).not.toHaveTextContent("BROWSER_SESSION_REQUIRED");
+    },
+  );
+
+  it("sends once however often the button is pressed, and gives it the focus back", async () => {
+    let settle: (outcome: GitDeliveryPrExecuteResponse) => void = () => undefined;
+    const prExecute = vi.fn(
+      () => new Promise<GitDeliveryPrExecuteResponse>((resolve) => (settle = resolve)),
+    );
+    const client = renderCreate({ prExecute });
+    screen.getByTestId("gpr-submit").focus();
+    await submitAndConfirm();
+    await waitFor(() => expect(prExecute).toHaveBeenCalledTimes(1));
+    const submit = screen.getByTestId("gpr-submit");
+    await waitFor(() => expect(submit).toHaveFocus());
+    fireEvent.click(submit);
+    fireEvent.click(submit);
+    await act(async () => settle(makeExecute({ createdPrExternalId: "7" })));
+    expect(await screen.findByTestId("gpr-created")).toBeInTheDocument();
+    expect(client.prPreview).toHaveBeenCalledTimes(1);
+    expect(prExecute).toHaveBeenCalledTimes(1);
+  });
+
+  it("starts over for another repository", async () => {
+    const client = makeClient();
+    const at = (projectId: string): ReactNode => (
+      <GovernedPullRequestCard projectId={projectId} headBranchName="topic" client={client} />
+    );
+    const { rerender } = render(at(PROJECT));
+    fillForm();
+    await submitAndConfirm();
+    await screen.findByTestId("gpr-created");
+    rerender(at("/home/me/other"));
+    expect(screen.queryByTestId("gpr-created")).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Pull Request title")).toHaveValue("");
+  });
+
+  it("keeps the answer, the text and the steps with the branch they belong to", async () => {
+    const client = makeClient({
+      prExecute: vi.fn(async () =>
+        makeExecute({ status: "failed", executionErrorCode: "conflict" }),
+      ),
+    });
+    const at = (headBranchName: string): ReactNode => (
+      <GovernedPullRequestCard
+        projectId={PROJECT}
+        headBranchName={headBranchName}
+        ownerAndRepo="acme/app"
+        baseBranchName="dev"
+        client={client}
+      />
+    );
+    const { rerender } = render(at("first"));
+    fireEvent.change(screen.getByLabelText("Pull Request title"), { target: { value: "Mine" } });
+    await submitAndConfirm();
+    expect(await screen.findByRole("button", { name: "Try again" })).toBeInTheDocument();
+    rerender(at("second"));
+    expect(screen.getByTestId("gpr-facts")).toHaveTextContent("Fromsecond");
+    // What became of the first branch is still told; trying again would act on the second.
+    expect(screen.getByTestId("git-send-notice")).toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Try again" })).not.toBeInTheDocument();
+    expect(screen.getByLabelText("Pull Request title")).toHaveValue("");
+    fireEvent.change(screen.getByLabelText("Pull Request title"), { target: { value: "Other" } });
+    fireEvent.click(screen.getByTestId("gpr-submit"));
+    await screen.findByRole("alertdialog");
+    expect(client.prPreview).toHaveBeenLastCalledWith(
+      expect.objectContaining({ headBranchName: "second", title: "Other" }),
+    );
+    rerender(at("first"));
+    expect(screen.getByLabelText("Pull Request title")).toHaveValue("Mine");
+  });
+
+  // #3394 review: an update has no question of its own, so its commit is the one the preview the
+  // person looked at reported, and only while that preview is still for this very target.
+  it("pins an update to the commit its preview named, never to one of another target", async () => {
+    const prExecute = vi.fn<GovernedPullRequestClient["prExecute"]>(async () => makeExecute());
+    render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prExecute })} />);
+    fillForm();
+    fireEvent.click(screen.getByRole("radio", { name: "Update" }));
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "topic" } });
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await screen.findByTestId("gpr-readiness");
+    fireEvent.click(screen.getByTestId("gpr-submit"));
+    await screen.findByTestId("gpr-updated");
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "8" } });
     fireEvent.click(screen.getByTestId("gpr-submit"));
     await waitFor(() => expect(prExecute).toHaveBeenCalledTimes(2));
-    expect(prExecute.mock.calls[1]?.[0]?.verifiedCommitSha).toBeUndefined();
+    expect(prExecute.mock.calls.map(([input]) => input.verifiedCommitSha)).toEqual([
+      "a".repeat(40),
+      undefined,
+    ]);
+  });
+
+  it("keeps the text of an update when another branch is checked out", () => {
+    const at = (headBranchName: string): ReactNode => (
+      <GovernedPullRequestCard
+        projectId={PROJECT}
+        headBranchName={headBranchName}
+        client={makeClient()}
+      />
+    );
+    const { rerender } = render(at("first"));
+    fireEvent.change(screen.getByLabelText("Pull Request title"), { target: { value: "Mine" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Update" }));
+    rerender(at("second"));
+    expect(screen.getByLabelText("Pull Request title")).toHaveValue("Mine");
+  });
+
+  it("goes on showing an update what is typed after its preview", async () => {
+    const client = renderCreate({});
+    const title = (): HTMLElement => screen.getByLabelText("Pull Request title");
+    const choose = (name: string): void => {
+      fireEvent.click(screen.getByRole("radio", { name }));
+    };
+    choose("Update");
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "7" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(client.prPreview).toHaveBeenCalled());
+    await waitFor(() => expect(screen.getByRole("radio", { name: "Create" })).toBeEnabled());
+    choose("Create");
+    fireEvent.change(title(), { target: { value: "New" } });
+    choose("Update");
+    expect(title()).toHaveValue("New");
+  });
+
+  it("fills the empty field of an edited update and leaves the branch's own text alone", async () => {
+    renderCreate({});
+    fireEvent.change(screen.getByLabelText("Pull Request body"), { target: { value: "" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Update" }));
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("Pull Request title"), { target: { value: "Own" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(screen.getByLabelText("Pull Request body")).not.toHaveValue(""));
+    expect(screen.getByLabelText("Pull Request title")).toHaveValue("Own");
+    fireEvent.click(screen.getByRole("radio", { name: "Create" }));
+    expect(screen.getByLabelText("Pull Request body")).toHaveValue("");
+  });
+
+  it("keeps what a preview of another branch composed out of the first branch's text", async () => {
+    const client = makeClient();
+    const at = (headBranchName: string): ReactNode => (
+      <GovernedPullRequestCard
+        projectId={PROJECT}
+        headBranchName={headBranchName}
+        ownerAndRepo="oscharko-dev/Keiko"
+        baseBranchName="dev"
+        client={client}
+      />
+    );
+    const { rerender } = render(at("first"));
+    fireEvent.click(screen.getByRole("radio", { name: "Update" }));
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "7" } });
+    rerender(at("second"));
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(screen.getByLabelText("Pull Request title")).not.toHaveValue(""));
+    rerender(at("first"));
+    fireEvent.click(screen.getByRole("radio", { name: "Create" }));
+    expect(screen.getByLabelText("Pull Request title")).toHaveValue("");
+  });
+
+  it("keeps an update's preview of a typed branch out of the text of the branch in use", async () => {
+    render(
+      <GovernedPullRequestCard
+        projectId={PROJECT}
+        headBranchName="first"
+        ownerAndRepo="oscharko-dev/Keiko"
+        baseBranchName="dev"
+        client={makeClient()}
+      />,
+    );
+    const title = (): HTMLElement => screen.getByLabelText("Pull Request title");
+    fireEvent.change(title(), { target: { value: "For first" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Update" }));
+    fireEvent.change(screen.getByLabelText("Pull Request number"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "topic" } });
+    fireEvent.click(screen.getByRole("button", { name: "Preview" }));
+    await waitFor(() => expect(screen.getByLabelText("Pull Request body")).not.toHaveValue(""));
+    expect(title()).toHaveValue("For first");
+    fireEvent.click(screen.getByRole("radio", { name: "Create" }));
+    expect(title()).toHaveValue("For first");
+    expect(screen.getByLabelText("Pull Request body")).toHaveValue("");
+  });
+
+  it("offers a fetch where the branch on the server differs, and none where no answer came", async () => {
+    const fetchState = vi.fn();
+    const prExecute = vi
+      .fn<GovernedPullRequestClient["prExecute"]>()
+      .mockResolvedValueOnce(
+        makeExecute({ status: "recovery-required", executionErrorCode: "precondition-failed" }),
+      )
+      .mockResolvedValue(
+        makeExecute({ status: "recovery-required", executionErrorCode: "timeout" }),
+      );
+    renderCreate({ prExecute }, { fetch: fetchState });
+    await submitAndConfirm();
+    const differs = await screen.findByTestId("git-send-notice");
+    fireEvent.click(within(differs).getByRole("button", { name: "Fetch" }));
+    expect(fetchState).toHaveBeenCalledTimes(1);
+    expect(screen.queryByTestId("git-send-notice")).not.toBeInTheDocument();
+    await submitAndConfirm();
+    const unanswered = await screen.findByTestId("git-send-notice");
+    expect(within(unanswered).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("starts an update with the text of the branch it is chosen on", () => {
+    const at = (headBranchName: string): ReactNode => (
+      <GovernedPullRequestCard
+        projectId={PROJECT}
+        headBranchName={headBranchName}
+        client={makeClient()}
+      />
+    );
+    const { rerender } = render(at("first"));
+    const title = (): HTMLElement => screen.getByLabelText("Pull Request title");
+    fireEvent.change(title(), { target: { value: "For first" } });
+    rerender(at("second"));
+    fireEvent.change(title(), { target: { value: "For second" } });
+    fireEvent.click(screen.getByRole("radio", { name: "Update" }));
+    expect(title()).toHaveValue("For second");
+  });
+
+  it("shows an update what was last typed until its own text is edited", () => {
+    renderCreate({});
+    const title = (): HTMLElement => screen.getByLabelText("Pull Request title");
+    const choose = (name: string): void => {
+      fireEvent.click(screen.getByRole("radio", { name }));
+    };
+    choose("Update");
+    choose("Create");
+    fireEvent.change(title(), { target: { value: "New" } });
+    choose("Update");
+    expect(title()).toHaveValue("New");
+    fireEvent.change(title(), { target: { value: "For the update" } });
+    choose("Create");
+    expect(title()).toHaveValue("New");
+    choose("Update");
+    expect(title()).toHaveValue("For the update");
+  });
+
+  it("names the target branch when it is not allowed", async () => {
+    renderCreate({
+      prPreview: vi.fn(async () =>
+        makePreview({ review: makeReview({ refusal: "base-not-allowed" }) }),
+      ),
+    });
+    fireEvent.click(screen.getByTestId("gpr-submit"));
+    expect(await screen.findByTestId("git-send-notice")).toHaveTextContent(
+      "The pull request can't go into dev",
+    );
   });
 
   // #3389 (epic #3384 correction 1): the approval-less draft->ready transition through this generic
@@ -342,33 +893,57 @@ describe("GovernedPullRequestCard", () => {
     );
     render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prExecute })} />);
     fillForm();
-    fireEvent.change(screen.getByLabelText("Head branch"), {
+    fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "claude/issue-477-x" },
     });
-    fireEvent.click(screen.getByTestId("gpr-submit"));
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("pr-create: blocked");
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("reason: policy-pack-blocked");
+    await submitAndConfirm();
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("The rules here don't allow this pull request");
+    expectOnlyInDetails(notice, "reason: policy-pack-blocked");
   });
 
-  it("normalizes a provider rejection into a typed reason + recovery disposition", async () => {
+  it.each([
+    ["already-exists", "claude/issue-477-x already has a pull request"],
+    ["base-missing", "The pull request can't go into dev"],
+    ["head-unpublished", "claude/issue-477-x isn't fully on the server yet"],
+    ["validation-error", "The server refused this pull request"],
+    ["permission-denied", "The server refused this pull request"],
+    ["rate-limited", "The server takes no more requests right now"],
+    ["provider-unavailable", "The server's answer didn't arrive"],
+  ])("says a server's %s in words", async (prRejectionReason, title) => {
     const prExecute = vi.fn(async () =>
       makeExecute({
-        status: "failed",
+        // What the server really says beside a rejection it knows a way out of.
+        status: "recovery-required",
         executionErrorCode: "provider-rejected",
-        prRejectionReason: "validation-error",
+        prRejectionReason,
         recoveryDisposition: "user-fixable",
       }),
     );
     render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prExecute })} />);
     fillForm();
-    fireEvent.change(screen.getByLabelText("Head branch"), {
+    fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "claude/issue-477-x" },
     });
-    fireEvent.click(screen.getByTestId("gpr-submit"));
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("rejected: validation-error");
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("recover: user-fixable");
+    await submitAndConfirm();
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent(title);
+    expectOnlyInDetails(notice, `rejected: ${prRejectionReason}`);
+  });
+
+  it("scrolls the card so that the answer is in sight", async () => {
+    vi.spyOn(HTMLElement.prototype, "offsetTop", "get").mockReturnValue(700);
+    vi.spyOn(HTMLElement.prototype, "offsetHeight", "get").mockReturnValue(80);
+    vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(500);
+    const prExecute = vi.fn(async () => makeExecute({ createdPrExternalId: "7" }));
+    render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prExecute })} />);
+    fillForm();
+    fireEvent.change(screen.getByLabelText("From"), { target: { value: "topic" } });
+    await submitAndConfirm();
+    const answer = (await screen.findByTestId("gpr-created")).parentElement;
+    // The card scrolls in an effect, so the answer is on screen a moment before it is in sight.
+    await waitFor(() => expect(answer?.parentElement?.scrollTop).toBe(280));
+    vi.restoreAllMocks();
   });
 
   it("surfaces provider-auth failures without raw provider details", async () => {
@@ -383,14 +958,15 @@ describe("GovernedPullRequestCard", () => {
     );
     render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prExecute })} />);
     fillForm();
-    fireEvent.change(screen.getByLabelText("Head branch"), {
+    fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "claude/issue-477-x" },
     });
-    fireEvent.click(screen.getByTestId("gpr-submit"));
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("rejected: provider-auth");
-    expect(screen.getByTestId("gpr-outcome")).toHaveTextContent("hint: Reconnect provider access.");
-    expect(screen.getByTestId("gpr-outcome")).not.toHaveTextContent(/token|secret|authorization/i);
+    await submitAndConfirm();
+    const notice = await screen.findByTestId("git-send-notice");
+    expect(notice).toHaveTextContent("The pull request was not created");
+    expectOnlyInDetails(notice, "rejected: provider-auth");
+    expectOnlyInDetails(notice, "hint: Reconnect provider access.");
+    expect(notice).not.toHaveTextContent(/token|secret|authorization/i);
   });
 
   it("renders API failures as a readable alert", async () => {
@@ -401,14 +977,14 @@ describe("GovernedPullRequestCard", () => {
     );
     render(<GovernedPullRequestCard projectId={PROJECT} client={makeClient({ prExecute })} />);
     fillForm();
-    fireEvent.change(screen.getByLabelText("Head branch"), {
+    fireEvent.change(screen.getByLabelText("From"), {
       target: { value: "claude/issue-477-x" },
     });
-    fireEvent.click(screen.getByTestId("gpr-submit"));
-    await waitFor(() =>
-      expect(screen.getByRole("alert")).toHaveTextContent(
-        "worktree unavailable (GIT_DELIVERY_PR_WORKTREE_UNAVAILABLE)",
-      ),
+    await submitAndConfirm();
+    expect(await screen.findByRole("alert")).toHaveTextContent("The pull request was not created");
+    expectOnlyInDetails(
+      screen.getByTestId("git-send-notice"),
+      "worktree unavailable (GIT_DELIVERY_PR_WORKTREE_UNAVAILABLE)",
     );
   });
 
@@ -421,16 +997,16 @@ describe("GovernedPullRequestCard", () => {
       />,
     );
     fillForm();
-    fireEvent.click(screen.getByTestId("gpr-submit"));
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
+    await submitAndConfirm();
+    expect(await screen.findByTestId("gpr-created")).toBeInTheDocument();
     // Switching Create → Update retargets the form: the old "created" banner must disappear —
     // it describes a different action than the one the form now names.
     fireEvent.click(screen.getByRole("radio", { name: "Update" }));
-    expect(screen.queryByTestId("gpr-outcome")).not.toBeInTheDocument();
+    expect(screen.queryByTestId("gpr-created")).not.toBeInTheDocument();
     expect(screen.getByTestId("gpr-live")).toHaveTextContent("");
     // Returning to the executed target restores the still-valid outcome.
     fireEvent.click(screen.getByRole("radio", { name: "Create" }));
-    expect(screen.getByTestId("gpr-outcome")).toBeInTheDocument();
+    expect(screen.getByTestId("gpr-created")).toBeInTheDocument();
   });
 
   it("hides a stale readiness panel when a target field changes after a preview", async () => {
@@ -444,7 +1020,7 @@ describe("GovernedPullRequestCard", () => {
     fillForm();
     fireEvent.click(screen.getByRole("button", { name: "Preview" }));
     expect(await screen.findByTestId("gpr-readiness")).toBeInTheDocument();
-    fireEvent.change(screen.getByLabelText("Base branch"), { target: { value: "main" } });
+    fireEvent.change(screen.getByLabelText("Into"), { target: { value: "main" } });
     expect(screen.queryByTestId("gpr-readiness")).not.toBeInTheDocument();
   });
 
@@ -488,8 +1064,8 @@ describe("GovernedPullRequestCard", () => {
       />,
     );
     fillForm();
-    fireEvent.click(screen.getByTestId("gpr-submit"));
-    expect(await screen.findByTestId("gpr-outcome")).toBeInTheDocument();
+    await submitAndConfirm();
+    expect(await screen.findByTestId("gpr-created")).toBeInTheDocument();
     expect(prApprove).toHaveBeenCalledTimes(1);
     expect(prExecute).toHaveBeenCalledWith(
       expect.objectContaining({ approval: makeApprove().approval }),
@@ -507,11 +1083,10 @@ describe("GovernedPullRequestCard", () => {
       />,
     );
     fillForm();
-    fireEvent.click(screen.getByTestId("gpr-submit"));
-    await waitFor(() =>
-      expect(screen.getByTestId("gpr-live")).toHaveTextContent(
-        "Pull request action failed: pr-approval-client-unavailable",
-      ),
+    await submitAndConfirm();
+    expectOnlyInDetails(
+      await screen.findByTestId("git-send-notice"),
+      "pr-approval-client-unavailable",
     );
     expect(prExecute).not.toHaveBeenCalled();
   });
@@ -555,12 +1130,14 @@ describe("GovernedPullRequestCard — PR description application (#3399)", () =>
         proposalId: "prop-1",
       }),
     );
-    expect(await screen.findByTestId("gpr-description-apply-button")).not.toBeDisabled();
+    // The button is there all along; the approval enables it.
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-apply-button")).not.toBeDisabled(),
+    );
 
     fireEvent.click(screen.getByTestId("gpr-description-apply-button"));
-    expect(await screen.findByTestId("gpr-description-state")).toHaveAttribute(
-      "data-state",
-      "current",
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveAttribute("data-state", "current"),
     );
     expect(screen.getByTestId("gpr-description-state")).toHaveTextContent("Applied and confirmed");
   });
@@ -675,7 +1252,10 @@ describe("GovernedPullRequestCard — PR description application (#3399)", () =>
     );
     fireEvent.click(screen.getByTestId("gpr-description-apply-button"));
 
-    expect(await screen.findByTestId("gpr-description-state")).toHaveAttribute("data-state", state);
+    // The status line exists since the preview: wait for its state, not for the line.
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveAttribute("data-state", state),
+    );
     expect(screen.getByTestId("gpr-description-state")).toHaveTextContent(label);
   });
 
@@ -793,9 +1373,8 @@ describe("GovernedPullRequestCard — PR description application (#3399)", () =>
       ownerAndRepo: "oscharko-dev/Keiko",
       prNumber: 1499,
     });
-    expect(await screen.findByTestId("gpr-description-state")).toHaveAttribute(
-      "data-state",
-      "current",
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveAttribute("data-state", "current"),
     );
     // Observing is not generating: a status read never reaches the Model Gateway and never applies.
     expect(client.prDescriptionPreview).not.toHaveBeenCalled();
@@ -912,8 +1491,10 @@ describe("GovernedPullRequestCard — Description panel localization (DE)", () =
     );
     fireEvent.click(screen.getByTestId("gpr-description-apply-button"));
 
-    expect(await screen.findByTestId("gpr-description-state")).toHaveTextContent(
-      "Übernommen und bestätigt",
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveTextContent(
+        "Übernommen und bestätigt",
+      ),
     );
   });
 
@@ -957,6 +1538,9 @@ describe("GovernedPullRequestCard — Description panel localization (DE)", () =
     );
     fireEvent.click(screen.getByTestId("gpr-description-apply-button"));
 
-    expect(await screen.findByTestId("gpr-description-state")).toHaveTextContent(label);
+    // The status line exists since the preview: wait for its label, not for the line.
+    await waitFor(() =>
+      expect(screen.getByTestId("gpr-description-state")).toHaveTextContent(label),
+    );
   });
 });

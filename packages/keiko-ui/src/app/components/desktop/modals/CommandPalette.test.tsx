@@ -247,6 +247,8 @@ it("dismisses Escape when the dialog itself owns focus", () => {
   const onClose = vi.fn();
   render(<CommandPalette commands={[]} onClose={onClose} />);
   const dialog = screen.getByRole("dialog");
+  // The browser positions an open dialog absolutely, which takes it out of the centred overlay.
+  expect(dialog).toHaveStyle({ position: "relative" });
   dialog.focus();
   fireEvent.keyDown(dialog, { key: "Escape" });
   expect(onClose).toHaveBeenCalledOnce();

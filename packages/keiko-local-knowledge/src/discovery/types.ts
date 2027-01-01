@@ -74,6 +74,7 @@ export type DiscoveryErrorCode =
   | "MALFORMED_INPUT"
   | "PARSER_TIMEOUT"
   | "PARSER_FAILED"
+  | "PERSISTENCE_FAILED"
   // The file is protected: a password, a certificate, a method no reader knows. Apart from
   // PARSER_FAILED because its owner closed it on purpose. An Office file from before OOXML that was
   // saved under a new extension looks the same from outside and is reported here, too.
@@ -92,16 +93,45 @@ export interface DiscoveryError {
   readonly relativePath?: string;
 }
 
+const EXTRACTION_WITHDRAWALS = [
+  "PATH_ESCAPE",
+  "POLICY_DENIED",
+  "ENCRYPTED_DOCUMENT",
+  "UNSUPPORTED_FORMAT",
+  "NO_TEXT",
+] as const;
+
+export type ExtractionWithdrawal = (typeof EXTRACTION_WITHDRAWALS)[number];
+
+export function isExtractionWithdrawal(value: unknown): value is ExtractionWithdrawal {
+  return (EXTRACTION_WITHDRAWALS as readonly unknown[]).includes(value);
+}
+
+export class ExtractionWithdrawalWriteError extends Error {
+  public constructor(cause: unknown) {
+    super("A document withdrawal could not be stored", { cause });
+  }
+}
+
 // ─── Extraction result (per file) ────────────────────────────────────────────
 export type ExtractionOutcome =
   // Document parsed and persisted; pages/sections/parsed_units rows were written. The
   // returned `document.status` is either "extracted" or "unsupported" depending on the
   // parser result. `skipped` is reserved for the incremental fast-path.
   | { readonly kind: "persisted"; readonly document: DocumentRecord }
-  // Content hash matched an existing extracted document — no re-parse.
-  | { readonly kind: "skipped"; readonly document: DocumentRecord; readonly reason: "unchanged" }
-  // Hard failure — the document row carries status "failed" and a diagnostic was logged.
-  | { readonly kind: "failed"; readonly document: DocumentRecord; readonly error: DiscoveryError };
+  // The stored reading is still current, or re-reading identical bytes yielded less coverage.
+  | {
+      readonly kind: "skipped";
+      readonly document: DocumentRecord;
+      readonly reason: "unchanged" | "recognition-retained";
+    }
+  // A refused replacement can report failure while the previous reading remains in place.
+  | {
+      readonly kind: "failed";
+      readonly document: DocumentRecord;
+      readonly error: DiscoveryError;
+      readonly retainedPrevious?: true;
+    };
 
 export interface ExtractionResult {
   readonly capsuleId: KnowledgeCapsuleId;
@@ -147,6 +177,8 @@ export type ExtractionEvent =
       // Benign walk churn (#4435): listed entries that vanished, and directories re-read once.
       readonly totalVanished?: number;
       readonly totalDirectoryRetries?: number;
+      /** Internal source-relative paths available only to the owner's pruning decision. */
+      readonly vanishedPaths?: readonly string[];
     };
 
 // Internal type kept here (not exported from the barrel) so walk.ts and extract.ts share

@@ -28,7 +28,9 @@ See [Knowledge Pods](local-knowledge/knowledge-pods.md) for the compatibility co
 Connecting or rebinding a broad folder, for example a drive or the home folder, saves nothing until
 the person confirms. The route answers HTTP 200 with `confirmationRequired` (`reason`, `fileCount`,
 `capped`), so a client must check for that field and not treat 200 as done. Sending the request again
-with `confirmBroadFolder: true` connects the folder.
+with `confirmBroadFolder: true` connects the folder. A request that stores nothing, the identical
+folder again or a duplicate, is answered without the question. A folder that was connected before the
+confirmation existed (before 1.7.0) stays connected and is not asked about again.
 
 ```bash
 npm install                # install all workspaces from the single root lockfile
@@ -138,8 +140,16 @@ counts; it never records source, credentials or parser diagnostics containing so
 Chat draft recovery reuses the private UiStore and authenticated chat-bound revision checks.
 The `chat.draft.operation` Activity Log records lifecycle and status without draft text;
 concurrent stale writes must preserve the local draft and require explicit conflict resolution.
+Text typed before the first successful draft read joins the saved draft when both fit the limit.
+An oversized combination keeps the saved draft and the new edit available for explicit resolution.
+A send that takes the typed text holds the two apart (`holdJoin`) from the press until it has ended,
+the issue lookup before a Workbench start included, so its success removes only that text.
 The Coding Workbench composer reuses the same store and revision checks per Workbench window
 (`surface: "coding-workbench"`); never add a second draft store for another composer.
+A request a turn summary offered has its own draft there, bound to its saved task and checkout
+(`workbenchDraft: "request"` in the log). It survives a reload until it is sent or cleared and
+is removed with its task. After a reload it waits until the window's own text is known to be blank
+and the person is outside the composer, so it never replaces typed or restored text before Enter.
 
 An unchanged privacy-elided Files connection may reuse its conversation-bound canonical
 acknowledgement only when the persisted fingerprint and visible scope both match. Restore the
@@ -199,11 +209,19 @@ reason never stored or sent as a failure code. Stop is never queued behind anoth
 wait of the one in flight (no alert, no failure) and drops those still waiting, and stays enabled
 while another mutation is pending. Closed values and one duration only.
 
+When a stored model connection has no API key at server startup, Keiko keeps the usable
+providers and withholds the affected model and its credential aliases. Settings > Models names
+them in one setup hint and explains how to restore the key and restart. Discovery cannot claim
+their IDs. A partial gateway is read-only on disk, and a missing central embedding model suspends
+search with that model until recovery. The file still has to pass structural validation. Setup and
+provisioning require all credentials. The Activity Log records the partial load under
+`gateway.config.load` with the `source-skipped` outcome and no model names.
+
 Keiko lists every model a gateway offers through metadata requests, which cost nothing, and sends
 an inference request only to a model a person activated (#4351, owner decision 2026-11-13; manual
 activation, product decision 2026-11-16): a check loads the model, which on a shared gateway evicts
 a model somebody else is using. Startup checks no chat model and starts no tool-calling proof; every
-chat model is inactive until the person activates it in Settings > Models (per model or "Activate all"),
+chat model is inactive until the person activates it in Settings > Models (one model at a time),
 and that activation is its readiness check; it is then remembered across restarts and updates until a
 new installation, a changed connection, Deactivate or a proven failure discards it (owner decisions
 2026-11-28 and 2026-12-18). Saving the configuration again deactivates only the models whose connection or credential

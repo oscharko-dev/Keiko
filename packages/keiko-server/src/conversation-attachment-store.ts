@@ -344,24 +344,23 @@ function currentLiveUsage(runtime: AttachmentStoreRuntime, now: number): LiveAtt
 
 // An image kept only so its question can be asked again never blocks a new one: the oldest of them
 // make room. Without enough of them the quota refuses the upload and nothing is given up.
-function makeRoom(
+function planEvictions(
   runtime: AttachmentStoreRuntime,
   usage: LiveAttachmentUsage,
   sizeBytes: number,
-): boolean {
+): readonly string[] {
   let entries = usage.entries;
   let contentBytes = usage.contentBytes;
   const evicted: string[] = [];
   const oldestFirst = [...usage.delivered].sort((a, b) => a.deliveredAt - b.deliveredAt);
   while (entries >= MAX_LIVE_ENTRIES || contentBytes + sizeBytes > runtime.totalContentBytes) {
     const next = oldestFirst.shift();
-    if (next === undefined) return false;
+    if (next === undefined) throw new ConversationAttachmentStoreError();
     evicted.push(next.ref);
     entries -= 1;
     contentBytes -= next.sizeBytes;
   }
-  giveUp(runtime, "made-room", evicted);
-  return true;
+  return evicted;
 }
 
 interface AttachmentStoreRuntime {
@@ -385,9 +384,7 @@ function putAttachment(
     throw new ConversationAttachmentStoreError();
   }
   const usage = currentLiveUsage(runtime, createdAt);
-  if (!makeRoom(runtime, usage, input.sizeBytes)) {
-    throw new ConversationAttachmentStoreError();
-  }
+  const evicted = planEvictions(runtime, usage, input.sizeBytes);
   const ref = runtime.mintRef();
   if (!REF_PATTERN.test(ref) || vault.has(ref)) throw new ConversationAttachmentStoreError();
   const stored: StoredAttachment = {
@@ -403,7 +400,14 @@ function putAttachment(
     expiresAt,
     contentBase64: input.bytes.toString("base64"),
   };
+  // Publish before retiring an older image. A failed write must leave the previous turn usable.
   vault.set(ref, JSON.stringify(stored));
+  try {
+    giveUp(runtime, "made-room", evicted);
+  } catch (error) {
+    vault.delete(ref);
+    throw error;
+  }
   return { ref, expiresAt: stored.expiresAt };
 }
 

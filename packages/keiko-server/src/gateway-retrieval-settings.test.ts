@@ -62,7 +62,9 @@ import {
   activeCentralEmbeddingProvider,
   centralEmbeddingModel,
   configuredEmbeddingModelIds,
+  newPodEmbeddingProvider,
 } from "./local-knowledge-handlers.js";
+import { centralEmbeddingModelOption } from "./local-knowledge-grounded-qa.js";
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { matchRoute, type RouteResult } from "./routes.js";
@@ -230,7 +232,11 @@ async function previewEmbedding(
   return preview.body as GatewayEmbeddingChangePreview;
 }
 
-function seedExistingPod(deps: UiHandlerDeps, rootPath: string): KnowledgeCapsuleId {
+function seedExistingPod(
+  deps: UiHandlerDeps,
+  rootPath: string,
+  origin: "managed" | "legacy" = "managed",
+): KnowledgeCapsuleId {
   const opened = openKnowledgeStoreForDeps(deps);
   const config = currentGatewayConfig(deps);
   const model = centralEmbeddingModel(config);
@@ -238,6 +244,13 @@ function seedExistingPod(deps: UiHandlerDeps, rootPath: string): KnowledgeCapsul
   const capsuleId = "existing-knowledge-pod" as KnowledgeCapsuleId;
   const sourceId = "existing-source" as KnowledgeSourceId;
   try {
+    // Current Pod creation pins the model before writing the first source. Old stores predate it.
+    if (origin === "managed") {
+      expect(newPodEmbeddingProvider(config, opened.store, undefined)).toMatchObject({
+        ok: true,
+        provider: { modelId: BEFORE },
+      });
+    }
     createCapsule(opened.store, {
       id: capsuleId,
       displayName: "Existing Pod",
@@ -268,6 +281,37 @@ function seedExistingPod(deps: UiHandlerDeps, rootPath: string): KnowledgeCapsul
 }
 
 describe("Gateway Setup central embedding confirmation", () => {
+  it("keeps a credential-filtered gateway read-only without silently switching the search model", async () => {
+    const saved = fixtureGatewayConfig(undefined, BEFORE);
+    const providers = saved.providers.map(({ modelId, capability }) => ({
+      modelId,
+      baseUrl: BASE_URL,
+      ...(capability === undefined ? {} : { capability }),
+    }));
+    const { deps, configPath } = retrievalSettingsFixture(
+      {
+        KEIKO_MODEL_WORK_CHAT_API_KEY: "synthetic-only",
+        KEIKO_MODEL_VECTORS_SECONDARY_API_KEY: "synthetic-only",
+      },
+      undefined,
+      { ...saved, providers },
+    );
+    try {
+      const current = currentGatewayConfig(deps);
+      expect(current?.modelsMissingCredentials).toEqual([BEFORE]);
+      expect(current?.providers.map((row) => row.modelId)).toEqual(["work-chat", AFTER]);
+      expect(centralEmbeddingModel(current)).toBeUndefined();
+      expect(configuredEmbeddingModelIds(current)).toEqual([]);
+      const before = readFileSync(configPath, "utf8");
+      const result = await postGateway(deps, SETUP_PATH, replacementSetup(AFTER));
+      expect(result.status).toBe(409);
+      expect(readFileSync(configPath, "utf8")).toBe(before);
+      expect(currentGatewayConfig(deps)).toBe(current);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   it("uses a private Gateway revision and detects edits after saving a role", async () => {
     const { deps, configPath } = retrievalSettingsFixture();
     try {
@@ -500,6 +544,33 @@ describe("central retrieval settings", () => {
         revision: preview.revision,
       });
       expect(stale.status).toBe(409);
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  it("selects the old Pod model for a question while another connection holds the writer", async () => {
+    const { deps, configPath } = retrievalSettingsFixture();
+    try {
+      seedExistingPod(deps, dirname(configPath), "legacy");
+      const env = openKnowledgeStoreForDeps(deps);
+      const writer = openKnowledgeStoreForDeps(deps);
+      try {
+        expect(readActiveCentralEmbedding(env.store)).toBeUndefined();
+        env.store._internal.db.exec("PRAGMA busy_timeout = 0");
+        writer.store._internal.db.exec("BEGIN IMMEDIATE");
+        try {
+          expect(centralEmbeddingModelOption(deps, env.store).centralEmbeddingModel?.modelId).toBe(
+            BEFORE,
+          );
+          expect(readActiveCentralEmbedding(env.store)).toBeUndefined();
+        } finally {
+          writer.store._internal.db.exec("ROLLBACK");
+        }
+      } finally {
+        writer.close();
+        env.close();
+      }
     } finally {
       await deps.dispose?.();
     }

@@ -233,6 +233,9 @@ interface SimulatedHostMemory {
 function roomyHostMemory(): SimulatedHostMemory {
   const available = vi.spyOn(process, "availableMemory");
   const pressure = vi.spyOn(hostMemoryPressure, "darwinMemoryPressure");
+  const warning = vi
+    .spyOn(hostMemoryPressure, "windowsMemoryPressure")
+    .mockResolvedValue(undefined);
   const simulate = (bytes: number, level: "normal" | "pressured"): void => {
     available.mockReturnValue(bytes);
     pressure.mockReturnValue(level);
@@ -248,6 +251,7 @@ function roomyHostMemory(): SimulatedHostMemory {
     },
     mockRestore: (): void => {
       available.mockRestore();
+      warning.mockRestore();
       pressure.mockRestore();
     },
   };
@@ -989,7 +993,7 @@ interface ParallelNativeRuns {
   readonly base: string;
   readonly snapshots: UiHandlerDeps["codingRuntimeSnapshotStore"];
   readonly log: BufferedServerLogSink;
-  readonly observedReads: ReadonlyMap<number, readonly string[]>;
+  readonly observedReads: Map<number, readonly string[]>;
 }
 
 function parallelTestRoot(): string {
@@ -1081,7 +1085,8 @@ async function queuedParallelMemoryAdmission(log: BufferedServerLogSink): Promis
         ({ op, extra }) =>
           op === "coding-runtime.host-memory-admission" &&
           extra?.state === "queued" &&
-          extra.reason === "memory-pressure",
+          extra.reason ===
+            (process.platform === "darwin" ? "os-memory-pressure" : "memory-pressure"),
       );
       if (queued?.correlationId === undefined) throw new Error("Missing queued native start");
       return queued.correlationId;
@@ -1230,8 +1235,16 @@ async function proveParallelNativeRuns(
   if (first === undefined) throw new Error("native-parallel-run-missing");
   await answerParallelQuestion(base, first);
   await waitForParallelSuccess(base, [first]);
-  await Promise.all(peers.map((runId) => answerParallelQuestion(base, runId)));
-  await waitForParallelSuccess(base, peers);
+  const checkout = checkouts[0];
+  if (checkout === undefined) throw new Error("native-parallel-checkout-missing");
+  observedReads.delete(checkout.slot);
+  const successor = await startParallelRun(base, checkout);
+  expect(runIds).not.toContain(successor);
+  await vi.waitFor(() => parallelQuestion(base, successor), { timeout: 60_000 });
+  expect(observedReads.get(checkout.slot)).toEqual([checkout.marker]);
+  const active = [...peers, successor];
+  await Promise.all(active.map((runId) => answerParallelQuestion(base, runId)));
+  await waitForParallelSuccess(base, active);
 }
 
 interface WindowsSignedCandidate {
@@ -1408,7 +1421,8 @@ async function bootWindowsCandidate(
     pinned: OPENCODE_PINNED_VERSION,
     origin: "npm-runtime-package",
   });
-  expect(deps.openCodeGatewayReadinessRegistry?.toolProfile).toBe("direct");
+  // Windows ships the native tool set; a journey on any other one qualifies nothing.
+  expect(deps.openCodeGatewayReadinessRegistry?.toolProfile).toBe("native");
   return { base: mount(deps, fixture.root), deps };
 }
 
@@ -2191,7 +2205,7 @@ async function runRejectedQuestionScenario(
   const question = await waitForQuestion(control, run.runId, "reject-question");
   const rejected = await rejectQuestion(control, run.runId, question.id);
   expect(rejected).toBe(true);
-  await waitForChildTurns(scripted, 2);
+  await waitForScriptedTaskToFinish(scripted);
   expect(readFile(fixture.target)).toBe(NEW);
   await stopRun(pipeline.baseUrl, run.runId);
 }
@@ -2291,7 +2305,7 @@ async function runOutOfScopeScenario(
   );
   expect(started.status).toBe(200);
   const run = (await started.json()) as { runId: string };
-  await waitForChildTurns(scripted, 2);
+  await waitForScriptedTaskToFinish(scripted);
   expect(readFile(fixture.outside)).toBe(OUTSIDE);
   expect(
     pipeline.verification.events.filter((event) => event.kind === "run-completed"),
@@ -2557,12 +2571,14 @@ async function rejectQuestion(
   return result.ok;
 }
 
-async function waitForChildTurns(scripted: ScriptedOpenCodeHarness, turns: number): Promise<void> {
+async function waitForScriptedTaskToFinish(scripted: ScriptedOpenCodeHarness): Promise<void> {
   await vi.waitFor(
     () => {
       const child = scripted.children.at(-1);
       expect(child).toBeDefined();
-      expect(child?.completedTurns()).toBeGreaterThanOrEqual(turns);
+      // The gateway probe is a separate prompt without a working-session turn.
+      expect(promptRequestCount(child)).toBe(2);
+      expect(child?.completedTurns()).toBe(1);
     },
     { timeout: 30_000, interval: 50 },
   );

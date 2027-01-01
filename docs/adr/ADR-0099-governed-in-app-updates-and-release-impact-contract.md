@@ -62,7 +62,11 @@ Keiko will expose a governed update flow with four rules:
 1. Update checks change nothing that is installed. They send no local inventory and no identifier of
    the person or the installation. A configured registry receives only the credential the person's npm
    configuration names for it. A check a person asks for may also download the target package to read
-   what it changes (npm updates below); the check at startup reads version metadata only.
+   what it changes (npm updates below); automatic checks read version metadata only.
+   The first interface read starts the check. Open windows read the same report hourly and on
+   return. The server checks again on the first read at least 24 hours after success, including
+   after sleep. Concurrent readers share the check. A failed read keeps the last good report
+   and defers the next automatic attempt by one hour.
 2. Supported update execution requires an explicit user confirmation inside Keiko.
 3. Supported public releases follow a safe forward-migration path by default.
 4. Emergency breaking exceptions require a separate human-approved path and are excluded from the
@@ -200,7 +204,7 @@ An npm update therefore has three steps, each of which can be interrupted at any
    it against the registry's integrity value. Keiko reads two files out of the archive, the manifest
    and the reviewed catalog, and executes nothing of it. A package with another name, version or
    `keiko` command, without a complete reviewed catalog, or with a failed checksum is refused. The
-   passive check at startup never downloads a package. Before the download Keiko checks that the
+   passive check never downloads a package. Before the download Keiko checks that the
    account may write to the installation and that 1.5 GB are free, and names npm being absent or
    forbidden, so none of these is found half-way.
 2. **Install beside.** npm installs the target into a prefix of its own,

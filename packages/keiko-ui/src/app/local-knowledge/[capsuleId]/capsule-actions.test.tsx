@@ -10,10 +10,12 @@ import {
 } from "@/lib/client-diagnostics";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
+import { ApiError } from "@/lib/api";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { CapsuleActions } from "./capsule-actions";
 import type { CapsuleActionsParts, CapsuleActionsProps } from "./capsule-actions";
 import { LOCAL_KNOWLEDGE_FILE_FILTERS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
+import { INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-records";
 import type { CapsuleSetId, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type {
   CapsuleActionResponse,
@@ -235,7 +237,9 @@ describe("CapsuleActions — modal open and close", () => {
     render(<CapsuleActions {...defaultProps()} />);
 
     await openMaintenance(user);
-    await user.click(screen.getByRole("button", { name: /full rebuild Knowledge Pod/i }));
+    await user.click(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    );
 
     const dialog = screen.getByRole("dialog");
     expect(dialog).toBeInTheDocument();
@@ -415,7 +419,7 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process now: this Knowledge Pod/i }));
 
     // The 202 resolved long ago, yet the run is visibly active from the polled job row: the pod
     // page's run card counts the documents of the running job (knowledge-pods.html#mock-long).
@@ -463,7 +467,7 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process now: this Knowledge Pod/i }));
 
     // Several polls deliver only the stale row; the watch must stay busy and error-free.
     await waitFor(() => {
@@ -505,7 +509,7 @@ describe("CapsuleActions — refresh action", () => {
       />,
     );
 
-    await user.click(screen.getByRole("button", { name: /process this Knowledge Pod now/i }));
+    await user.click(screen.getByRole("button", { name: /process now: this Knowledge Pod/i }));
     await waitFor(() => {
       expect(fetchCapsuleDetailImpl.mock.calls.length).toBeGreaterThan(2);
     });
@@ -631,12 +635,71 @@ describe("CapsuleActions — refresh action", () => {
     await user.click(await screen.findByRole("button", { name: /^pause$/i }));
     expect(cancelIndexingImpl).toHaveBeenCalledWith(DEFAULT_ID);
 
-    failRefresh?.(new Error("Indexing job was cancelled."));
+    failRefresh?.(new ApiError("indexing-cancelled", "Indexing job was cancelled.", 409));
     await waitFor(() => {
       expect(screen.queryByTestId("pod-run")).not.toBeInTheDocument();
     });
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
+
+  // The page says it once, in its one amber notice (knowledge-pods.html, Process again).
+  it.each(INDEXING_SEARCH_MODEL_CHANGED_ERROR_CODES)(
+    "shows no failure for a maintenance run that ended with %s",
+    async (code) => {
+      const user = userEvent.setup();
+      const refreshCapsuleImpl = vi
+        .fn()
+        .mockRejectedValue(new ApiError(code, "The search model changed during the run.", 409));
+      const onActionComplete = vi.fn();
+      render(<CapsuleActions {...defaultProps({ refreshCapsuleImpl, onActionComplete })} />);
+
+      await openRefresh(user);
+      await user.click(
+        within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
+      );
+
+      await waitFor(() => {
+        expect(onActionComplete).toHaveBeenCalledOnce();
+      });
+      expect(screen.queryByTestId("pod-run")).not.toBeInTheDocument();
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByText(/The search model changed during the run/u)).toBeNull();
+    },
+  );
+
+  // Nothing ran and nothing failed: the person waits for the end of the change.
+  it.each(["Process now", "Refresh"])(
+    "asks to wait, in amber, when an open search model change refuses %s",
+    async (step) => {
+      const user = userEvent.setup();
+      const refused = vi
+        .fn()
+        .mockRejectedValue(new ApiError("search-model-change-open", "Being changed.", 409));
+      const impls = { refreshCapsuleImpl: refused, startIndexingImpl: refused };
+      const lifecycleState = step === "Refresh" ? "ready" : "stale";
+      render(<CapsuleActions {...defaultProps({ ...impls, lifecycleState })} />);
+
+      if (step === "Refresh") {
+        await openRefresh(user);
+        await user.click(
+          within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
+        );
+      } else {
+        await user.click(screen.getByRole("button", { name: "Process now: this Knowledge Pod" }));
+      }
+
+      const title = "The search model was being changed";
+      const notice = await screen.findByRole("region", { name: title });
+      expect(notice).toHaveAttribute("data-tone", "warn");
+      expect(within(notice).getByRole("status")).toHaveTextContent(
+        "Process this pod again once the change has ended.",
+      );
+      expect(within(notice).getByRole("status")).toHaveTextContent(
+        "Finish or repeat it in the Knowledge Pods hub, or discard it there.",
+      );
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    },
+  );
 
   // A refused pause paused nothing: the run's own failure is still a failure.
   it("shows how the run ended after a refused pause", async () => {
@@ -671,7 +734,64 @@ describe("CapsuleActions — refresh action", () => {
     expect(screen.queryByRole("alert", { name: "Could not pause processing" })).toBeNull();
   });
 
-  it("keeps a late pause answer away from the next run", async () => {
+  // Pressing Pause is a request. Only the server's cancelled answer says that the run was paused;
+  // a run that failed by itself says so, whatever the pause request has answered by then.
+  it.each([
+    ["is still unanswered", undefined],
+    ["is refused afterwards", "refuse"],
+    ["was accepted", "accept"],
+  ] as const)("shows and records a failed run while its pause %s", async (_name, pauseAnswer) => {
+    const user = userEvent.setup();
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    let failRefresh: ((error: Error) => void) | undefined;
+    const refreshCapsuleImpl = vi.fn(
+      () =>
+        new Promise<CapsuleActionResponse>((_resolve, reject) => {
+          failRefresh = reject;
+        }),
+    );
+    let failPause: ((error: Error) => void) | undefined;
+    const cancelIndexingImpl = vi.fn(() =>
+      pauseAnswer === "accept"
+        ? okAction(DEFAULT_ID)
+        : new Promise<CapsuleActionResponse>((_resolve, reject) => {
+            failPause = reject;
+          }),
+    );
+    const fetchCapsuleDetailImpl = vi.fn().mockResolvedValue(progressDetail());
+
+    render(
+      <CapsuleActions
+        {...defaultProps({ fetchCapsuleDetailImpl, refreshCapsuleImpl, cancelIndexingImpl })}
+      />,
+    );
+
+    await openRefresh(user);
+    await user.click(
+      within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
+    );
+    await user.click(await screen.findByRole("button", { name: /^pause$/i }));
+    await act(async () =>
+      failRefresh?.(new ApiError("LOCAL_KNOWLEDGE_CONFLICT", "Capsule refresh failed.", 409)),
+    );
+    if (pauseAnswer === "refuse") {
+      await act(async () => failPause?.(new Error("not accepted")));
+    }
+
+    expect(screen.getByRole("alert", { name: "Processing failed" })).toHaveTextContent(
+      "Capsule refresh failed.",
+    );
+    expect(screen.queryByRole("alert", { name: "Could not pause processing" })).toBeNull();
+    expect(screen.queryByTestId("pod-run")).not.toBeInTheDocument();
+    expect(diagnostic).toHaveBeenCalledWith(
+      "Knowledge Pod maintenance run failed.",
+      expect.objectContaining({ correlationId: expect.any(String) }),
+    );
+    resetClientDiagnosticWriter();
+  });
+
+  it("keeps the failure and a late pause answer of one run away from the next run", async () => {
     const user = userEvent.setup();
     let failRefresh: ((error: Error) => void) | undefined;
     const refreshCapsuleImpl = vi.fn(
@@ -696,15 +816,21 @@ describe("CapsuleActions — refresh action", () => {
       within(screen.getByRole("dialog")).getByRole("button", { name: /^refresh$/i }),
     );
     await user.click(await screen.findByRole("button", { name: /^pause$/i }));
+    const previousPause = failPause;
     failRefresh?.(new Error("Capsule refresh failed."));
     await waitFor(() => {
       expect(screen.queryByTestId("pod-run")).not.toBeInTheDocument();
     });
-    await act(async () => failPause?.(new Error("not accepted")));
+    expect(screen.getByRole("alert", { name: "Processing failed" })).toBeVisible();
 
     rerender(<CapsuleActions {...props} lifecycleState="indexing" />);
     expect(await screen.findByTestId("pod-run")).toBeVisible();
-    expect(screen.queryByRole("alert", { name: "Could not pause processing" })).toBeNull();
+    await user.click(screen.getByRole("button", { name: /^pause$/i }));
+    expect(cancelIndexingImpl).toHaveBeenCalledTimes(2);
+    await act(async () => previousPause?.(new Error("not accepted")));
+
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.getByRole("button", { name: /pausing/i })).toHaveAttribute("aria-busy", "true");
   });
 
   it("shows a failed maintenance run as an error on the page and records it", async () => {
@@ -775,13 +901,13 @@ describe("CapsuleActions — full re-embed action", () => {
     const user = userEvent.setup();
     const { rerender } = render(<CapsuleActions {...defaultProps()} />);
     await openMaintenance(user);
-    expect(screen.getByRole("button", { name: /current embedding model/i })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /full re-embed current model/i })).toHaveAttribute(
       "data-recommended",
       "false",
     );
 
     rerender(<CapsuleActions {...defaultProps({ vectorCompatible: false })} />);
-    expect(screen.getByRole("button", { name: /current embedding model/i })).toHaveAttribute(
+    expect(screen.getByRole("button", { name: /full re-embed current model/i })).toHaveAttribute(
       "data-recommended",
       "true",
     );
@@ -798,7 +924,7 @@ describe("CapsuleActions — full re-embed action", () => {
     );
 
     await openMaintenance(user);
-    await user.click(screen.getByRole("button", { name: /current embedding model/i }));
+    await user.click(screen.getByRole("button", { name: /full re-embed current model/i }));
 
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /re-embed/i }));
@@ -821,7 +947,7 @@ describe("CapsuleActions — ready Pod reindex access", () => {
     const user = userEvent.setup();
     const refreshCapsuleImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
     render(<CapsuleActions {...defaultProps({ lifecycleState: "ready", refreshCapsuleImpl })} />);
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
     await openRefresh(user);
     await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /refresh/i }));
     await waitFor(() => expect(refreshCapsuleImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
@@ -831,17 +957,43 @@ describe("CapsuleActions — ready Pod reindex access", () => {
     const user = userEvent.setup();
     const startIndexingImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
     render(<CapsuleActions {...defaultProps({ lifecycleState: "stale", startIndexingImpl })} />);
-    await user.click(screen.getByRole("button", { name: "Process this Knowledge Pod now" }));
+    await user.click(screen.getByRole("button", { name: "Process now: this Knowledge Pod" }));
     await waitFor(() => expect(startIndexingImpl).toHaveBeenCalledExactlyOnceWith(DEFAULT_ID));
   });
 
   it("does not offer indexing without an attached source", () => {
     render(<CapsuleActions {...defaultProps({ lifecycleState: "ready", sourceCount: 0 })} />);
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
   });
 });
 
 describe("CapsuleActions — full rebuild action", () => {
+  it("shows a calm Sync hint when a stale rebuild view is refused", async () => {
+    const user = userEvent.setup();
+    const diagnostic = vi.fn<ClientDiagnosticWriter>();
+    setClientDiagnosticWriter(diagnostic);
+    const message = "Use Sync to update this Knowledge Pod from its connection.";
+    const rebuildCapsuleImpl = vi
+      .fn()
+      .mockRejectedValue(new ApiError("connector-sync-required", message, 409));
+    render(<CapsuleActions {...defaultProps({ rebuildCapsuleImpl })} />);
+
+    await openMaintenance(user);
+    await user.click(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    );
+    await user.click(within(screen.getByRole("dialog")).getByRole("button", { name: /rebuild/i }));
+
+    const notice = await screen.findByText(message);
+    expect(notice.closest("section")).toHaveAttribute("data-tone", "info");
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(diagnostic).not.toHaveBeenCalledWith(
+      "Knowledge Pod maintenance run failed.",
+      expect.anything(),
+    );
+    resetClientDiagnosticWriter();
+  });
+
   it("calls rebuildCapsuleImpl when confirmed", async () => {
     const user = userEvent.setup();
     const rebuildCapsuleImpl = vi.fn().mockImplementation(() => okAction(DEFAULT_ID));
@@ -849,7 +1001,9 @@ describe("CapsuleActions — full rebuild action", () => {
     render(<CapsuleActions {...defaultProps({ rebuildCapsuleImpl, onActionComplete })} />);
 
     await openMaintenance(user);
-    await user.click(screen.getByRole("button", { name: /full rebuild Knowledge Pod/i }));
+    await user.click(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    );
 
     const dialog = screen.getByRole("dialog");
     await user.click(within(dialog).getByRole("button", { name: /rebuild/i }));
@@ -1022,7 +1176,7 @@ describe("CapsuleActions — adding documents", () => {
     // A setup state is a calm hint, never an alert or a coloured error block.
     expect(hint.closest("[role='alert']")).toBeNull();
     expect(startIndexingImpl).not.toHaveBeenCalled();
-    expect(screen.queryByRole("button", { name: "Process this Knowledge Pod now" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Process now: this Knowledge Pod" })).toBeNull();
     await user.click(screen.getByRole("button", { name: "Open Settings › Models" }));
     expect(onOpenModelSettings).toHaveBeenCalledOnce();
   });
@@ -1097,6 +1251,7 @@ describe("CapsuleActions — header actions", () => {
       "headerActions",
       "liveDetail",
       "maintenance",
+      "nextStepRef",
       "requestAction",
       "run",
     ]);

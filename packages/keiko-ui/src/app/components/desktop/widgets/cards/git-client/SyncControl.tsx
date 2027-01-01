@@ -9,8 +9,9 @@ import {
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { GitRepositorySummary, GitRepositorySummaryRemote } from "@/lib/types";
 import { Icons } from "../../../Icons";
+import { Button } from "../../shared/Button";
+import styles from "./GitClient.module.css";
 import { GitReadRetry } from "./git-client-ui";
-import { PRIMARY_BTN, SUBTLE_TEXT_STYLE, disabledStyle } from "./git-client-styles";
 import type { SyncOutcomeView } from "./sync-outcome";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
@@ -23,10 +24,12 @@ export interface GitSyncView {
   readonly label: string;
   readonly description: string;
   readonly disabled: boolean;
+  readonly readFailed?: boolean;
   readonly diverged?: boolean | undefined;
   readonly remoteAlias?: string | undefined;
   readonly remoteBranchName?: string | undefined;
   readonly sourceBranchName?: string | undefined;
+  readonly deletedUpstreamRef?: string | undefined;
   readonly setUpstreamTracking?: boolean | undefined;
 }
 
@@ -41,6 +44,23 @@ function englishSyncTranslate(
   const catalog: Readonly<Record<string, string>> = OPTIONAL_WIDGET_EN_MESSAGES;
   const template = catalog[key] ?? key;
   return template.replace(/\{(\w+)\}/gu, (_m, name: string) => String(values?.[name] ?? ""));
+}
+
+function unavailableSummary(
+  reason: GitRepositorySummary["reason"],
+  t: OptionalWidgetTranslate,
+): GitSyncView {
+  if (reason === "git-error")
+    return {
+      action: "blocked",
+      label: t("gitClientWindow.sync.result.gitError"),
+      description: t("gitClientWindow.sync.summaryUnavailable"),
+      disabled: true,
+      readFailed: true,
+    };
+  if (reason === "timeout")
+    return blockedView(t("gitClientWindow.sync.sync"), t("chat.git.reason.timedOut"));
+  return blockedView(t("gitClientWindow.sync.unavailable"), t("gitClientWindow.sync.openRepo"));
 }
 
 function blockedView(label: string, description: string): GitSyncView {
@@ -79,16 +99,17 @@ export function deriveSyncView(
   t: OptionalWidgetTranslate = englishSyncTranslate,
   hasActiveConflicts = false,
 ): GitSyncView {
-  if (hasActiveConflicts) return conflictedSyncView(t);
+  if (hasActiveConflicts) {
+    // Conflicts own the action, but the independent summary still owns its failure.
+    return { ...conflictedSyncView(t), readFailed: summary?.reason === "git-error" };
+  }
   if (loading && summary === null) {
     return blockedView(t("gitClientWindow.sync.sync"), t("gitClientWindow.sync.checking"));
   }
   if (summary === null) {
     return blockedView(t("gitClientWindow.sync.sync"), t("gitClientWindow.sync.selectRepo"));
   }
-  if (!summary.available) {
-    return blockedView(t("gitClientWindow.sync.unavailable"), t("gitClientWindow.sync.openRepo"));
-  }
+  if (!summary.available) return unavailableSummary(summary.reason, t);
   if (summary.operationInProgress !== undefined)
     return operationSyncView(summary.operationInProgress, t);
   if (summary.detached) return detachedView(summary, t);
@@ -142,6 +163,26 @@ function divergedView(
   };
 }
 
+function missingTrackingView(
+  ref: string,
+  branch: string,
+  remoteAlias: string,
+  remoteBranchName: string,
+  t: OptionalWidgetTranslate,
+): GitSyncView {
+  return {
+    action: "push",
+    label: t("gitClientWindow.sync.push"),
+    description: t("gitClientWindow.sync.upstreamGone", { ref }),
+    deletedUpstreamRef: ref,
+    disabled: false,
+    remoteAlias,
+    remoteBranchName,
+    sourceBranchName: branch,
+    setUpstreamTracking: false,
+  };
+}
+
 function trackedSyncView(
   summary: GitRepositorySummary,
   upstream: NonNullable<GitRepositorySummary["upstream"]>,
@@ -151,6 +192,8 @@ function trackedSyncView(
 ): GitSyncView {
   const remoteAlias = upstream.remote ?? remote.name;
   const remoteBranchName = upstream.branch ?? branch;
+  if (upstream.gone === true)
+    return missingTrackingView(upstream.ref, branch, remoteAlias, remoteBranchName, t);
   if (summary.ahead > 0 && summary.behind > 0) return divergedView(summary, remoteAlias, t);
   if (summary.behind > 0) {
     return {
@@ -168,10 +211,7 @@ function trackedSyncView(
     return {
       action: "push",
       label: t("gitClientWindow.sync.push"),
-      description: t("gitClientWindow.sync.aheadDesc", {
-        ahead: summary.ahead.toString(),
-        ref: upstream.ref,
-      }),
+      description: t("gitClientWindow.sync.aheadDesc", { ref: upstream.ref }),
       disabled: false,
       remoteAlias,
       remoteBranchName,
@@ -186,6 +226,43 @@ function trackedSyncView(
     disabled: false,
     remoteAlias,
   };
+}
+
+function syncMessage(
+  view: GitSyncView,
+  outcome: SyncOutcomeView | null,
+  error: string | null,
+): string {
+  if (error !== null) return error;
+  if (outcome === null) return view.description;
+  const { deletedUpstream, message } = outcome;
+  if (
+    deletedUpstream !== undefined &&
+    deletedUpstream.ref === view.deletedUpstreamRef &&
+    deletedUpstream.sourceBranch === view.sourceBranchName
+  ) {
+    return `${message}. ${view.description}`;
+  }
+  return message;
+}
+
+// A refresh can fail just after an operation settled. Each keeps its own message and urgency.
+function SummaryReadNotice({
+  view,
+  error,
+  message,
+}: {
+  readonly view: GitSyncView;
+  readonly error: string | null;
+  readonly message: string;
+}): ReactNode {
+  if (error === null || error === message) return null;
+  if (view.readFailed !== true) return <output>{error}</output>;
+  return (
+    <span className={styles.cmpSyncStatus} role="alert">
+      {error}
+    </span>
+  );
 }
 
 export function SyncControl({
@@ -218,44 +295,29 @@ export function SyncControl({
   const syncLabelId = useId();
   // A settled-but-failed outcome is a failure, not a status: it must not be announced with role=status
   // and must not be painted in the neutral colour just because the request itself did not throw.
-  const failed = error !== null || outcome?.failed === true;
-  const message = error ?? outcome?.message ?? view.description;
+  const message = syncMessage(view, outcome, error);
+  const failed =
+    error !== null || (outcome?.failed ?? (view.readFailed && message === summaryError));
   return (
-    <div
-      style={{
-        display: "flex",
-        flexWrap: "wrap",
-        alignItems: "center",
-        gap: "6px 9px",
-        minWidth: 0,
-        maxWidth: "100%",
-      }}
-    >
-      <button
-        type="button"
+    <div className={styles.cmpSync}>
+      <Button
         disabled={disabled}
-        style={{
-          ...PRIMARY_BTN,
-          minWidth: 88,
-          height: 34,
-          padding: "0 12px",
-          ...disabledStyle(disabled),
-        }}
+        variant="primary"
         aria-label={t("gitClientWindow.sync.run", {
           state: busy ? t("gitClientWindow.sync.syncing") : view.label,
         })}
         aria-describedby={descriptionId}
         onClick={onRun}
       >
-        <ResetIcon size={12} /> {busy ? "Syncing" : view.label}
-      </button>
+        <ResetIcon size={12} /> {busy ? t("gitClientWindow.sync.syncingButton") : view.label}
+      </Button>
       {/* GEN-UI-A11Y-017: role=status derives no accessible name from its own text, and a
           static aria-label duplicating the announced content is the fragile pattern the finding
           flags. Instead the accessible name is composed from REAL rendered content — an sr-only
-          "Sync:" context label plus this region's own live text — so name and announcement can
+          sync context label plus this region's own live text — so name and announcement can
           never diverge. */}
       <span id={syncLabelId} className="rv-sr-only">
-        Sync:
+        {`${t("gitClientWindow.toolbar.sync")}:`}
       </span>
       <span
         id={descriptionId}
@@ -263,25 +325,18 @@ export function SyncControl({
         aria-live="polite"
         aria-atomic="true"
         aria-labelledby={`${syncLabelId} ${descriptionId}`}
-        style={{
-          display: "block",
-          minWidth: 0,
-          // The reason a sync is not offered is read whole, on as many lines as it needs.
-          maxWidth: "min(172px, 100%)",
-          overflowWrap: "anywhere",
-          font: "500 11.5px var(--font-ui)",
-          color: failed ? "var(--danger)" : "var(--fg-muted)",
-        }}
+        // The reason a sync is not offered is read whole, on as many lines as it needs.
+        className={styles.cmpSyncStatus}
         title={message}
       >
         {message}
       </span>
-      {summaryError !== null && summaryError !== message ? <output>{summaryError}</output> : null}
+      <SummaryReadNotice view={view} error={summaryError} message={message} />
       {summaryError !== null ? (
         <GitReadRetry read="gitSummary" busy={summaryBusy} onRetry={onRetrySummary} />
       ) : null}
       {view.diverged === true ? (
-        <span style={{ ...SUBTLE_TEXT_STYLE, maxWidth: 320 }}>
+        <span className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
           {t("gitClientWindow.sync.mergeHint")}
         </span>
       ) : null}

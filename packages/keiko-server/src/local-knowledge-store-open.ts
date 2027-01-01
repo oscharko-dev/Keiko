@@ -1,34 +1,32 @@
 import { dirname } from "node:path";
 import type { CapsuleHealth, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
-import type {
-  KnowledgeStore,
-  VectorIndexOptions,
-  VectorIndexUnexpectedFailureDiagnostic,
-} from "@oscharko-dev/keiko-local-knowledge";
 import {
+  type KnowledgeStore,
+  type VectorIndexOptions,
+  type VectorIndexUnexpectedFailureDiagnostic,
   createLocalKnowledgeStoreVectorIndexPort,
   findResumableJob,
+  interruptedIndexingJobs,
+  type InterruptedIndexingJob,
   isPodBeingIndexed,
   KnowledgeStoreError,
   openKnowledgeStore,
   resolveVectorIndexOptions,
   resolveKnowledgeStorePath,
-  updateCapsuleState,
+  settleInterruptedPod,
   vectorIndexPortAsKnowledgeAdapter,
 } from "@oscharko-dev/keiko-local-knowledge";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import { localKnowledgeProtectionOptions } from "./localKnowledgeKeyProvider.js";
 import type { UiHandlerDeps } from "./deps.js";
-import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
+import {
+  emitServerDiagnostic,
+  serverDiagnosticFromError,
+  type ServerDiagnosticSink,
+} from "./diagnostics-log.js";
 import { processServerLogSink } from "./process-log-sink.js";
 
 type ResumableIndexingJobRecord = NonNullable<ReturnType<typeof findResumableJob>>;
-
-interface RecoverableRunningJobRow {
-  readonly id: string;
-  readonly capsule_id: string;
-  readonly cancellation_requested: number;
-}
 
 export interface IndexingRecoveryCandidate {
   readonly state: NonNullable<CapsuleHealth["indexingRecovery"]>["state"];
@@ -55,8 +53,23 @@ function isValidResumeSourceIds(sourceIds: readonly string[]): boolean {
   );
 }
 
-function isValidResumableJob(job: ResumableIndexingJobRecord): boolean {
+type RecoveryFacts = Pick<ResumableIndexingJobRecord, "id" | "sourceIds" | "resumeToken">;
+
+function isValidResumableJob(job: RecoveryFacts): boolean {
   return isValidResumeToken(job.resumeToken) && isValidResumeSourceIds(job.sourceIds);
+}
+
+export function indexingRecoveryState(
+  capsuleId: KnowledgeCapsuleId,
+  job: RecoveryFacts,
+): IndexingRecoveryCandidate["state"] | undefined {
+  if (
+    localKnowledgeIndexingRegistry.isActiveCapsule(String(capsuleId)) ||
+    localKnowledgeIndexingRegistry.isActiveJob(job.id)
+  ) {
+    return "active";
+  }
+  return isValidResumableJob(job) ? "resumable" : undefined;
 }
 
 export function findIndexingRecoveryCandidate(
@@ -65,105 +78,44 @@ export function findIndexingRecoveryCandidate(
 ): IndexingRecoveryCandidate | undefined {
   const job = findResumableJob(store, capsuleId);
   if (job === undefined) return undefined;
-  if (
-    localKnowledgeIndexingRegistry.isActiveCapsule(String(capsuleId)) ||
-    localKnowledgeIndexingRegistry.isActiveJob(job.id)
-  ) {
-    return { state: "active", job };
-  }
-  return isValidResumableJob(job) ? { state: "resumable", job } : undefined;
+  const state = indexingRecoveryState(capsuleId, job);
+  return state === undefined ? undefined : { state, job };
 }
 
-function finalizeAbandonedJob(
-  store: KnowledgeStore,
-  row: RecoverableRunningJobRow,
-  finishedAt: number,
-): void {
-  const cancelled = row.cancellation_requested === 1;
-  store._internal.db
-    .prepare(
-      [
-        "UPDATE indexing_jobs SET",
-        "  status = :status,",
-        "  finished_at = :finished_at,",
-        "  last_error_code = :error_code,",
-        "  last_error_message = :error_message",
-        "WHERE id = :id AND status = 'running'",
-      ].join(" "),
-    )
-    .run({
-      status: cancelled ? "cancelled" : "failed",
-      finished_at: finishedAt,
-      error_code: cancelled ? "CANCELLED" : "INDEXING_INTERRUPTED",
-      error_message: cancelled
-        ? "Indexing was cancelled before the run could be finalized."
-        : "Indexing stopped unexpectedly and cannot be resumed safely.",
-      id: row.id,
-    });
-}
-
-function isActiveRunningRow(row: RecoverableRunningJobRow): boolean {
-  return (
-    // A connector sync or a manual refresh holds its pod without an entry in the registry.
-    isPodBeingIndexed(row.capsule_id as KnowledgeCapsuleId) ||
-    localKnowledgeIndexingRegistry.isActiveCapsule(row.capsule_id) ||
-    localKnowledgeIndexingRegistry.isActiveJob(row.id)
-  );
-}
-
-function candidateForRow(
-  store: KnowledgeStore,
-  row: RecoverableRunningJobRow,
-  resumableByCapsule: Map<string, ResumableIndexingJobRecord | undefined>,
-): ResumableIndexingJobRecord | undefined {
-  if (!resumableByCapsule.has(row.capsule_id)) {
-    resumableByCapsule.set(
-      row.capsule_id,
-      findResumableJob(store, row.capsule_id as KnowledgeCapsuleId),
-    );
-  }
-  return resumableByCapsule.get(row.capsule_id);
-}
-
-function shouldPreserveRunningRow(
-  row: RecoverableRunningJobRow,
-  candidate: ResumableIndexingJobRecord | undefined,
-): boolean {
-  return (
-    row.cancellation_requested !== 1 && candidate?.id === row.id && isValidResumableJob(candidate)
-  );
+function shouldPreserveRunningRow(row: InterruptedIndexingJob): boolean {
+  const { capsuleId, latest, cancellationRequested } = row;
+  // A connector sync or manual refresh holds its Pod without an entry in the registry.
+  if (isPodBeingIndexed(capsuleId)) return true;
+  const state = indexingRecoveryState(capsuleId, row);
+  return state === "active" || (latest && !cancellationRequested && state === "resumable");
 }
 
 /**
  * Preserve the latest valid resumable job per capsule; finalize active-looking rows that cannot
  * safely resume. In-process jobs are never touched. Repeated recovery is idempotent because a
- * preserved row remains the same `findResumableJob` candidate and terminal rows leave the query.
+ * preserved row remains the same `findResumableJob` candidate and terminal rows leave the query. A pod
+ * whose index the interrupted run left complete is ready again; any other one is an error.
  */
-export function recoverAbandonedIndexingJobs(store: KnowledgeStore): void {
-  const rows = store._internal.db
-    .prepare(
-      [
-        "SELECT id, capsule_id, cancellation_requested",
-        "FROM indexing_jobs",
-        "WHERE status = 'running'",
-        "ORDER BY started_at ASC, id ASC",
-      ].join(" "),
-    )
-    .all() as unknown as readonly RecoverableRunningJobRow[];
-  if (rows.length === 0) {
-    return;
-  }
-  const finishedAt = store._internal.now();
-  const resumableByCapsule = new Map<string, ResumableIndexingJobRecord | undefined>();
-  for (const row of rows) {
-    if (isActiveRunningRow(row)) continue;
-    const candidate = candidateForRow(store, row, resumableByCapsule);
-    if (shouldPreserveRunningRow(row, candidate)) continue;
-    finalizeAbandonedJob(store, row, finishedAt);
+export function recoverAbandonedIndexingJobs(
+  store: KnowledgeStore,
+  diagnostics?: ServerDiagnosticSink,
+): void {
+  for (const row of interruptedIndexingJobs(store)) {
+    if (shouldPreserveRunningRow(row)) continue;
     try {
-      updateCapsuleState(store, row.capsule_id as KnowledgeCapsuleId, "error");
-    } catch {
-      // informational only — the recovered job row is the durable source of truth
+      settleInterruptedPod(store, row.capsuleId, row.id);
+    } catch (error) {
+      emitServerDiagnostic(
+        diagnostics,
+        serverDiagnosticFromError({
+          correlationId: row.id,
+          operation: "local-knowledge.indexing-recovery",
+          source: "local-knowledge-store-open",
+          error,
+          redact: (message) => message,
+        }),
+      );
+      throw error;
     }
   }
 }
@@ -216,7 +168,12 @@ export function openKnowledgeStoreForDeps(
       : { dbPath, protection, vectorIndex: openOptions, logSink },
   );
   if (options.recover === true) {
-    recoverAbandonedIndexingJobs(store);
+    try {
+      recoverAbandonedIndexingJobs(store, deps.diagnostics);
+    } catch (error) {
+      store.close();
+      throw error;
+    }
   }
   // ADR-0152 D3: knowledge retrieval is served through the pillar-neutral `VectorIndexPort`.
   // The port implementation is bound to THIS store; the adapter shim wires it into the

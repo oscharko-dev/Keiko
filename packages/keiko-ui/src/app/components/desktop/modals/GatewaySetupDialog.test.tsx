@@ -1,7 +1,7 @@
-import { fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { ApiError, checkGatewayCertificate, setupGateway } from "@/lib/api";
+import { ApiError, checkGatewayCertificate, fetchModels, setupGateway } from "@/lib/api";
 import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import type { ModelCapability } from "@/lib/types";
 import { GatewaySetupDialog } from "./GatewaySetupDialog";
@@ -10,11 +10,11 @@ import { GATEWAY_CONFIG_UPDATED_EVENT } from "../widgets/shared/gatewaySetupBus"
 // Figma Snapshot is hidden from the interface (#4846), so its token field is too. Most tests below
 // still exercise the field as if offered; the hidden case is proven explicitly.
 const interfaceOffer = vi.hoisted(() => ({ figma: true }));
-vi.mock("../windows/interfaceOffer", () => ({
-  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
-  isWindowTypeOffered: (): boolean => true,
-  isFigmaSetupOffered: (): boolean => interfaceOffer.figma,
-}));
+vi.mock("../windows/interfaceOffer", async (original) =>
+  (await import("../windows/__tests__/everythingOffered")).everythingOffered(original, {
+    isFigmaSetupOffered: () => interfaceOffer.figma,
+  }),
+);
 
 vi.mock("@/lib/api", () => ({
   ApiError: class ApiError extends Error {
@@ -26,6 +26,7 @@ vi.mock("@/lib/api", () => ({
     }
   },
   setupGateway: vi.fn(),
+  fetchModels: vi.fn().mockResolvedValue({ models: [] }),
   checkGatewayCertificate: vi.fn(),
   fetchGatewayCertificate: vi.fn().mockResolvedValue({ added: false }),
 }));
@@ -70,6 +71,28 @@ describe("GatewaySetupDialog", () => {
     expect(vi.mocked(setupGateway).mock.calls.at(-1)?.[0]).toMatchObject({
       gatewayCertificate: "b".repeat(64),
     });
+  });
+
+  it("shows how long a slow credential test has been running (#5012)", () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(setupGateway).mockImplementation(() => new Promise(() => undefined));
+      render(<GatewaySetupDialog onCancel={vi.fn()} />);
+      fireEvent.change(screen.getByLabelText(/base url/iu), {
+        target: { value: "https://llm.example.com/v1" },
+      });
+      fireEvent.change(screen.getByLabelText(/api token/iu), {
+        target: { value: "example-token" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: /test & save/iu }));
+      act(() => {
+        vi.advanceTimersByTime(57_000);
+      });
+
+      expect(document.querySelector(".gw-pending")?.textContent).toMatch(/57/u);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("keeps protocol pointer and keyboard selection inside the active native modal", async () => {
@@ -338,18 +361,30 @@ describe("GatewaySetupDialog", () => {
   it("submit button has aria-busy=true while the gateway test is in flight (FE-05)", async () => {
     // Never resolves — keeps the dialog in the busy state for the assertion.
     vi.mocked(setupGateway).mockImplementation(() => new Promise(() => undefined));
-    render(<GatewaySetupDialog />);
+    const { unmount } = render(<GatewaySetupDialog />);
 
     await userEvent.type(screen.getByLabelText(/base url/i), "https://llm-gateway.example.com/v1");
     await userEvent.type(screen.getByLabelText(/api token/i), "example-token");
-    await userEvent.click(screen.getByRole("button", { name: /test & save/i }));
-
-    // After clicking, the submit is in flight — aria-busy must flip to true.
-    expect(screen.getByRole("button", { name: /testing credentials/i })).toHaveAttribute(
-      "aria-busy",
-      "true",
-    );
-    expect(screen.getByRole("status")).toHaveTextContent(/testing credentials/i);
+    const submit = screen.getByRole("button", { name: /test & save/i });
+    vi.useFakeTimers();
+    try {
+      fireEvent.click(submit);
+      const status = screen.getByRole("status");
+      expect(status).toHaveTextContent(/testing credentials/i);
+      expect(status).not.toHaveTextContent(/waiting/i);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(57_000);
+      });
+      expect(status).toHaveTextContent(/waiting 57 s/i);
+      expect(screen.getByRole("button", { name: /testing credentials/i })).toHaveAttribute(
+        "aria-busy",
+        "true",
+      );
+    } finally {
+      unmount();
+      await vi.runOnlyPendingTimersAsync();
+      vi.useRealTimers();
+    }
   });
 
   it("prevents native cancellation while a gateway request is in flight", async () => {
@@ -472,8 +507,7 @@ describe("GatewaySetupDialog", () => {
   // F-02 (review of #2847): the panels that remember observations about the gateway cannot see a
   // credential replacement — the safe config projection they read is credential-free, so nothing
   // about it changes when a key is rotated. The write is therefore announced, and it must be
-  // announced BEFORE the page reload the dialog schedules, because for that second the Settings
-  // panel is still mounted and still holding readiness verdicts about the replaced gateway.
+  // announced while the Settings panel still holds verdicts about the replaced gateway.
   it("announces the configuration update as soon as the write succeeded", async () => {
     vi.mocked(setupGateway).mockResolvedValueOnce({
       ok: true,
@@ -630,6 +664,7 @@ describe("GatewaySetupDialog", () => {
 
     expect(screen.getByRole("button", { name: /^continue$/i })).toBeInTheDocument();
     expect(held).toHaveBeenCalledOnce();
+    expect(screen.getByRole("status")).toHaveTextContent(/Search model: Needs setup/u);
   });
 
   const savedWith = (findings: object): Awaited<ReturnType<typeof setupGateway>> => ({
@@ -651,33 +686,73 @@ describe("GatewaySetupDialog", () => {
     await userEvent.click(screen.getByRole("button", { name: /test & save/i }));
   }
 
-  it("reloads once on Continue, and not before, when setup has findings", async () => {
+  async function saveAcrossReloadDeadline(): Promise<void> {
+    fireEvent.change(screen.getByLabelText(/base url/i), {
+      target: { value: "https://llm-gateway.example.com/v1" },
+    });
+    fireEvent.change(screen.getByLabelText(/api token/i), { target: { value: "example-token" } });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        fireEvent.click(screen.getByRole("button", { name: /test & save/i }));
+        await vi.advanceTimersByTimeAsync(1_000);
+      });
+    } finally {
+      vi.useRealTimers();
+    }
+  }
+
+  it.each([true, false])("waits for Continue with findings (editing %s)", async (editing) => {
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
     vi.mocked(setupGateway).mockResolvedValueOnce(
       savedWith({ unverifiedChatModelIds: ["silent-chat"] }),
     );
-    render(<GatewaySetupDialog />);
-    await saveGateway();
-    const continueButton = await screen.findByRole("button", { name: /^continue$/i });
-
-    // Longer than the reload a clean result waits for.
-    await new Promise((resolve) => window.setTimeout(resolve, 1_000));
+    render(<GatewaySetupDialog preserveExisting={editing} />);
+    await saveAcrossReloadDeadline();
+    const continueButton = screen.getByRole("button", { name: /^continue$/i });
     expect(reload).not.toHaveBeenCalled();
     await userEvent.click(continueButton);
     expect(reload).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
 
-  it("reloads by itself when setup has no findings", async () => {
+  it("still reloads after a clean edit", async () => {
     const reload = vi.fn();
     vi.stubGlobal("location", { ...window.location, reload });
     vi.mocked(setupGateway).mockResolvedValueOnce(savedWith({}));
-    render(<GatewaySetupDialog />);
-    await saveGateway();
+    render(<GatewaySetupDialog preserveExisting />);
+    await saveAcrossReloadDeadline();
+    expect(reload).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  });
 
-    await waitFor(() => expect(reload).toHaveBeenCalledOnce(), { timeout: 3_000 });
-    expect(screen.queryByRole("button", { name: /^continue$/i })).not.toBeInTheDocument();
+  it("keeps a clean first setup open with the verified roles until Continue", async () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    const held = vi.fn();
+    vi.mocked(setupGateway).mockResolvedValueOnce(
+      savedWith({ models: [modelCapability("chat"), modelCapability("indexer", "embedding")] }),
+    );
+    vi.mocked(fetchModels).mockResolvedValueOnce({
+      models: [],
+      newChatModelId: "picked",
+      embeddingModelId: "active-index",
+    });
+    render(<GatewaySetupDialog onAwaitingContinue={held} />);
+    await saveAcrossReloadDeadline();
+
+    const result = screen.getByRole("status");
+    expect(result).toHaveTextContent(/Verified 1 workflow chat model: chat/u);
+    expect(result).toHaveTextContent(/New chats: picked/u);
+    expect(result).toHaveTextContent(/Search model: active-index/u);
+    expect(result).toHaveTextContent(/Reranker: Off/u);
+    expect(held).toHaveBeenCalledOnce();
+    const next = screen.getByRole("button", { name: /^continue$/i });
+    expect(next).toHaveFocus();
+    expect(reload).not.toHaveBeenCalled();
+    await userEvent.click(next);
+    expect(reload).toHaveBeenCalledOnce();
     vi.unstubAllGlobals();
   });
 

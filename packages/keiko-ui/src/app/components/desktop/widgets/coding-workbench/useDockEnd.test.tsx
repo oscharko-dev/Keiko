@@ -15,6 +15,11 @@ class RecordedResizeObserver {
 
 const layout = { scrollHeight: 100, clientHeight: 100 };
 
+/** The dock got another height, and the browser has not told the observers of sizes yet. */
+function resizeDock(clientHeight: number): void {
+  layout.clientHeight = clientHeight;
+}
+
 function Dock({ decision }: { readonly decision?: string }): ReactNode {
   const dock = useDockEnd(decision);
   return (
@@ -109,6 +114,44 @@ describe("useDockEnd", () => {
     scrollTo(80);
     grow(200);
     expect(dock.scrollTop).toBe(200);
+  });
+
+  // WebKit, 2027-01-01: a wider window cut the dock's position to the new size and reported that
+  // scroll ahead of the resize. The dock took it for the person's and left the controls below the edge.
+  it("goes back to its end when the browser cut its position to a new size", () => {
+    render(<Dock />);
+    grow(140);
+    resizeDock(120);
+    scrollTo(0);
+    expect(screen.getByTestId("dock").scrollTop).toBe(140);
+  });
+
+  it("stays where the person scrolled it while the window changes its size", () => {
+    render(<Dock />);
+    grow(140);
+    fireEvent.wheel(screen.getByTestId("dock"), { deltaY: -40 });
+    resizeDock(120);
+    scrollTo(0);
+    grow(180);
+    expect(screen.getByTestId("dock").scrollTop).toBe(0);
+  });
+
+  it("leaves a later move alone once the new size was told", () => {
+    render(<Dock />);
+    resizeDock(120);
+    grow(180);
+    scrollTo(0);
+    expect(screen.getByTestId("dock").scrollTop).toBe(0);
+  });
+
+  it("leaves the next move alone when a scroll came with the new size", () => {
+    render(<Dock />);
+    grow(180);
+    resizeDock(120);
+    scrollTo(40);
+    expect(screen.getByTestId("dock").scrollTop).toBe(180);
+    scrollTo(20);
+    expect(screen.getByTestId("dock").scrollTop).toBe(20);
   });
 
   // Firefox and Chromium, 2026-12-22: opening the repository list removed a line and put it back in

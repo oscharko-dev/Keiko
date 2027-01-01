@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, type ReactNode, type RefObject } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 
+import { fetchConfig } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { clientErrorEvidence } from "@/lib/client-error-evidence";
+import { correlationIdOf } from "@/lib/client-error-summary";
+import { bffRequestErrorKind } from "@/lib/http";
 import { modelSetupStep, type SetupCondition, type SetupStep } from "@/lib/setup-condition";
 import type { ModelActivation } from "@/lib/useModelActivation";
 import { SetupHint, type SetupHintAction } from "../../SetupHint";
@@ -44,16 +48,17 @@ function stepAction(
   if (step === "choose-repository") {
     if (input.onChooseRepository === undefined) return null;
     const label = t("codingWorkbench.setupHint.action.choose-repository");
-    return { label, onSelect: input.onChooseRepository, primary };
+    return { step, label, onSelect: input.onChooseRepository, primary };
   }
   if (step === "choose-another-model") {
     if (input.onChooseModel === undefined) return null;
     const label = t("codingWorkbench.setupHint.action.choose-another-model");
-    return { label, onSelect: input.onChooseModel, primary };
+    return { step, label, onSelect: input.onChooseModel, primary };
   }
   const model = inPlaceModel(input, step);
   if (model !== null) {
     return {
+      step,
       label: t("codingWorkbench.modelActivation.action", { model }),
       onSelect: (): void => input.activation.activate(model),
       primary,
@@ -62,7 +67,7 @@ function stepAction(
   }
   const open = input.onOpenSettings;
   if (open === undefined) return null;
-  return { label: t(`codingWorkbench.setupHint.action.${step}`), onSelect: open, primary };
+  return { step, label: t(`codingWorkbench.setupHint.action.${step}`), onSelect: open, primary };
 }
 
 function hintActions(
@@ -75,37 +80,79 @@ function hintActions(
     .filter((action): action is SetupHintAction => action !== null);
 }
 
-/** Focuses and opens one of the window's own pickers, found by its accessible name. */
-export function openWorkbenchPicker(scope: RefObject<HTMLElement | null>, name: string): void {
-  const label = JSON.stringify(name);
-  const picker = scope.current?.querySelector<HTMLElement>(`[aria-label=${label}]`);
-  picker?.focus();
-  picker?.click();
+// A window can remount while the same setup step remains visible. Only retain
+// its closed step names for this page session. No window key goes into evidence.
+const lastHints = new Map<string, string>();
+
+function recordHint(windowKey: string | undefined, steps: string): void {
+  if (windowKey !== undefined) {
+    if (steps === "") {
+      lastHints.delete(windowKey);
+      return;
+    }
+    if (lastHints.get(windowKey) === steps) return;
+    lastHints.set(windowKey, steps);
+  }
+  if (steps !== "") reportClientDiagnostic(`[keiko] coding workbench setup hint: ${steps}`);
+}
+
+// A stored model record the server refused for its permissions explains why the model is no longer
+// activated. It explains nothing else: a removed model or a too small context keeps its own words.
+function useModelMemoryRefused(step: SetupStep | null): boolean {
+  const [refused, setRefused] = useState(false);
+  useEffect(() => {
+    let current = true;
+    if (step === null) return undefined;
+    fetchConfig().then(
+      (answer) => {
+        if (current) setRefused(answer.config?.modelMemoryRefused === true);
+      },
+      (error: unknown) => {
+        reportClientDiagnostic("[keiko] coding workbench setup hint: model record state unread", {
+          correlationId: correlationIdOf(error),
+          errorKind: bffRequestErrorKind(error),
+          errorEvidence: clientErrorEvidence(error),
+        });
+      },
+    );
+    return (): void => {
+      current = false;
+    };
+  }, [step]);
+  return step === "activate-model" && refused;
 }
 
 export function CodingWorkbenchSetupHint({
+  windowKey,
   setup,
   ...input
-}: HintInput & { readonly setup: SetupCondition }): ReactNode {
+}: HintInput & {
+  readonly setup: SetupCondition;
+  readonly windowKey: string | undefined;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const step = modelSetupStep(setup);
   const running = input.activation.state.status === "running";
+  const refused = useModelMemoryRefused(step);
   const steps = setup.kind === "setup-needed" ? setup.steps : [];
   const shownSteps = step === null || running ? "" : steps.join("+");
   useEffect(() => {
-    // Body-free: the closed step names only, never a model or repository.
-    if (shownSteps !== "")
-      reportClientDiagnostic(`[keiko] coding workbench setup hint: ${shownSteps}`);
-  }, [shownSteps]);
+    recordHint(windowKey, shownSteps);
+  }, [windowKey, shownSteps]);
   if (step === null || running) return null;
   const model = inPlaceModel(input, step);
+  const actions = hintActions(steps, input, t);
   return (
     <SetupHint
       mark="model"
       testId="coding-workbench-setup-hint"
-      title={t(`codingWorkbench.setupHint.${step}.title`)}
-      body={modelSetupBody(step, model, input.modelContextTooSmall, t)}
-      actions={hintActions(steps, input, t)}
+      title={t(`codingWorkbench.setupHint.${refused ? "memory-refused" : step}.title`)}
+      body={
+        refused
+          ? t("codingWorkbench.setupHint.memory-refused.body")
+          : modelSetupBody(step, model, input.modelContextTooSmall, actions, t)
+      }
+      actions={actions}
     />
   );
 }
@@ -114,6 +161,7 @@ function modelSetupBody(
   step: NonNullable<ReturnType<typeof modelSetupStep>>,
   model: string | null,
   contextTooSmall: boolean,
+  actions: readonly SetupHintAction[],
   t: CodingWorkbenchTranslate,
 ): string {
   if (model !== null) {
@@ -121,6 +169,11 @@ function modelSetupBody(
   }
   if (step === "choose-model" && contextTooSmall) {
     return t("codingWorkbench.source.unavailableReason.model-context-window-insufficient");
+  }
+  // Beside its action the sentence names only what is missing; without one it names the path.
+  const hasAction = actions.some((action) => action.step === step);
+  if (!hasAction && (step === "choose-model" || step === "activate-model")) {
+    return t(`codingWorkbench.setupHint.${step}.bodyWithPath`);
   }
   return t(`codingWorkbench.setupHint.${step}.body`);
 }

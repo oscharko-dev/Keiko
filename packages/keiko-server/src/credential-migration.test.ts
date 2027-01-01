@@ -190,11 +190,11 @@ describe("local credential migration (#1320)", () => {
     }
   });
 
-  it("is idempotent: a second bootstrap over the migrated config makes no further change", () => {
+  it("is idempotent: a second bootstrap over the migrated config makes no further change", async () => {
     const l = layout();
     writeConfig(l.configPath, legacyConfig({ figma: { accessToken: "figd_legacy-token" } }));
     const first = buildUiHandlerDeps(l.options({ ...VAULT_ENV }));
-    first.store.close();
+    await first.dispose?.();
     const afterFirst = readFileSync(l.configPath, "utf8");
 
     const second = buildUiHandlerDeps(l.options({ ...VAULT_ENV }));
@@ -203,7 +203,7 @@ describe("local credential migration (#1320)", () => {
       expect(readFileSync(l.configPath, "utf8")).not.toContain("legacy-secret-key");
       expect(currentGatewayConfig(second)?.providers[0]?.apiKey).toBe("legacy-secret-key");
     } finally {
-      second.store.close();
+      await second.dispose?.();
     }
   });
 
@@ -339,11 +339,11 @@ describe("local credential migration (#1320)", () => {
     }
   });
 
-  it("degrades gracefully when the credential vault is deleted after migration", () => {
+  it("degrades gracefully when the credential vault is deleted after migration", async () => {
     const l = layout();
     writeConfig(l.configPath, legacyConfig());
     const first = buildUiHandlerDeps(l.options({ ...VAULT_ENV }));
-    first.store.close();
+    await first.dispose?.();
     // Simulate vault corruption/loss: the reference survives in config, the sealed store is gone.
     rmSync(l.credentialStorePath, { force: true });
 
@@ -357,7 +357,7 @@ describe("local credential migration (#1320)", () => {
       // The credential cannot be resolved, so no provider is activated (honest, not a silent default).
       expect(currentGatewayConfig(second)?.providers[0]?.apiKey).toBeUndefined();
     } finally {
-      second.store.close();
+      await second.dispose?.();
     }
   });
 

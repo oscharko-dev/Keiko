@@ -153,6 +153,28 @@ describe("parsePathValue on Windows", () => {
     ]);
   });
 
+  it("checks absolute percent names literally and keeps missing variables uncertain", () => {
+    const literal = "C:\\100%literal%tools";
+    const checked: string[] = [];
+    const parsed = parsePathValue(
+      `"${literal}";C:\\%UNKNOWN%\\bin;%USERPROFILE%\\bin;D:\\tools`,
+      "win32",
+      (entry: string) => {
+        checked.push(entry);
+        return entry === literal;
+      },
+    );
+    expect(checked).toEqual([literal, "C:\\%UNKNOWN%\\bin"]);
+    expect(parsed.folders.map(({ folder, precededBySkip }) => [folder, precededBySkip])).toEqual([
+      [literal, undefined],
+      ["D:\\tools", true],
+    ]);
+    expect(parsed.skipped.map(({ reason }) => reason)).toEqual([
+      "path-entry-unexpanded",
+      "path-entry-unexpanded",
+    ]);
+  });
+
   it("trims padded entries and ignores blank ones", () => {
     const { folders, skipped } = parsePathValue("  C:\\Tools  ;   ;\tC:\\Other\t", "win32");
     expect(folders.map(({ folder }) => folder)).toEqual(["C:\\Tools", "C:\\Other"]);
@@ -397,7 +419,7 @@ describe("packageForShimFolder", () => {
       mkdirSync(join(own, "dist", "cli"), { recursive: true });
       writeFileSync(join(own, "dist", "cli", "index.js"), "");
       symlinkSync("../@oscharko-dev/keiko/dist/cli/index.js", join(bin, "keiko"));
-      expect(packageForShimFolder(bin, process.platform, noFailures)?.root).toBe(own);
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toMatchObject({ root: own });
 
       // A linked checkout is the project's own package under another spelling.
       const checkout = realpathSync(makeRoot());
@@ -406,14 +428,33 @@ describe("packageForShimFolder", () => {
       writeFileSync(join(checkout, "package.json"), '{"name":"@oscharko-dev/keiko"}');
       rmSync(own, { recursive: true });
       symlinkSync(checkout, own);
-      expect(packageForShimFolder(bin, process.platform, noFailures)?.root).toBe(own);
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toMatchObject({ root: own });
 
       const prefix = realpathSync(makeRoot());
       writeGlobalInstall(prefix, "1.0.0");
       const other = join(prefix, "lib", "node_modules", "@oscharko-dev", "keiko");
       rmSync(join(bin, "keiko"));
       symlinkSync(join(other, "dist", "cli", "index.js"), join(bin, "keiko"));
-      expect(packageForShimFolder(bin, process.platform, noFailures)?.root).toBe(other);
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toMatchObject({
+        root: other,
+      });
+    },
+  );
+
+  it.skipIf(process.platform === "win32")(
+    "keeps the original project package behind a dangling npm command for guided repair",
+    () => {
+      const project = makeRoot();
+      const bin = mkdirAll(join(project, "node_modules", ".bin"));
+      const own = join(project, "node_modules", "@oscharko-dev", "keiko");
+      writeFileSync(join(project, "package.json"), "{}");
+      mkdirSync(own, { recursive: true });
+      symlinkSync("../@oscharko-dev/keiko/dist/cli/index.js", join(bin, "keiko"));
+
+      expect(packageForShimFolder(bin, process.platform, noFailures)).toEqual({
+        root: own,
+        installType: "project",
+      });
     },
   );
 
@@ -571,6 +612,45 @@ describe("resolvePathFolder", () => {
 });
 
 describe("collectPathCandidates", () => {
+  it.skipIf(process.platform === "win32").each(["directly", "through an aliased parent segment"])(
+    "does not attribute a foreign project command link %s to the project's Keiko package",
+    (route) => {
+      const root = makeRoot();
+      const prefix = join(root, "fixture");
+      writeGlobalInstall(prefix, "1.7.2");
+      const project = join(root, "project");
+      const modules = join(project, "node_modules");
+      const bin = join(modules, ".bin");
+      mkdirSync(bin, { recursive: true });
+      writeFileSync(join(project, "package.json"), "{}");
+      renameSync(
+        join(prefix, "lib", "node_modules", "@oscharko-dev"),
+        join(modules, "@oscharko-dev"),
+      );
+      const foreignRoot = join(root, "external");
+      const foreign = join(foreignRoot, "keiko", "dist", "cli", "index.js");
+      mkdirSync(dirname(foreign), { recursive: true });
+      writeFileSync(foreign, "#!/bin/sh\n", { mode: 0o755 });
+      const direct = join(root, "other-program");
+      writeFileSync(direct, "#!/bin/sh\n", { mode: 0o755 });
+      // The filesystem resolves the alias before processing the parent segment.
+      mkdirSync(join(foreignRoot, "nested"));
+      const alias = join(modules, "@oscharko-dev", "alias");
+      symlinkSync(join(foreignRoot, "nested"), alias, "dir");
+      const target = route === "directly" ? direct : `${alias}/../keiko/dist/cli/index.js`;
+      symlinkSync(target, join(bin, "keiko"));
+
+      expect(collectPathCandidates(contextWithPath(project, bin)).candidates).toEqual([
+        expect.objectContaining({
+          version: undefined,
+          finding: "layout-unrecognized",
+          location: bin,
+          pathRole: "winner",
+        }),
+      ]);
+    },
+  );
+
   it("recognizes the Windows portable layout when doctor is running on ARM64", () => {
     const root = makeRoot();
     const layout = writePortableRoot(join(root, "Keiko"), "1.7.2");
@@ -945,6 +1025,15 @@ describe("collectPathCandidates", () => {
     const shim = createInstallReadFailureLog();
     expect(packageForShimFolder(loop, "linux", shim)).toBeUndefined();
     expect(shim.failures()).toEqual([{ step: "real-path", errorKind: "unavailable" }]);
+  });
+
+  it.skipIf(process.platform !== "win32")("finds a shim in a literal percent folder", () => {
+    const root = makeRoot();
+    const folder = join(root, "100%literal%tools");
+    writeShims(folder, ["keiko.cmd"]);
+    const result = collectPathCandidates(contextWithPath(root, folder));
+    expect(result.skipped).toEqual([]);
+    expect(result.candidates.map((candidate) => candidate.pathRole)).toEqual(["winner"]);
   });
 
   it("looks PATH up under its Windows spelling `Path` for a Windows host", () => {

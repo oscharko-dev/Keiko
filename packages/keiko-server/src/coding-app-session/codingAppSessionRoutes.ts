@@ -48,6 +48,7 @@ import {
 import {
   CODING_SAFE_ACTIVITY_TEXT_PARTS,
   isCodingSafeActivityAttachmentIndex,
+  codingSafeActivityToolDetailChars,
   isCodingSafeActivityIdentifier,
   type CodingSafeActivityTextPart,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
@@ -172,6 +173,7 @@ const CODING_APP_SESSION_TOOL_DETAIL_OPERATION = defineActivityLogOperation({
     },
     hasCommand: { type: "boolean", dataClass: "closed-enum", required: false },
     hasOutput: { type: "boolean", dataClass: "closed-enum", required: false },
+    hasFullDiff: { type: "boolean", dataClass: "closed-enum", required: false },
     hasErrorText: { type: "boolean", dataClass: "closed-enum", required: false },
     hasTaskPrompt: { type: "boolean", dataClass: "closed-enum", required: false },
     hasInput: { type: "boolean", dataClass: "closed-enum", required: false },
@@ -332,6 +334,7 @@ const PAIRING_DENIED_OPERATION = defineActivityLogOperation({
     capacityCount: DENIAL_REASON_COUNT,
     claimMismatchCount: DENIAL_REASON_COUNT,
     authorityUnavailableCount: DENIAL_REASON_COUNT,
+    unconfinedRunCount: DENIAL_REASON_COUNT,
   },
   causal: "correlation",
   lifecycle: "failure",
@@ -477,6 +480,7 @@ function writePairingDenial(
         capacityCount: histogram.capacity,
         claimMismatchCount: histogram["claim-mismatch"],
         authorityUnavailableCount: histogram["authority-unavailable"],
+        unconfinedRunCount: histogram["unconfined-run"],
       },
     ),
   );
@@ -973,7 +977,7 @@ function toolDetailRequest(url: URL): CodingAppSessionToolDetailRequest | undefi
 }
 
 /**
- * GET /channel/tool-detail — the texts of one call whose row the feed shed, for a paired session.
+ * GET /channel/tool-detail — the held texts of one call, for a paired session.
  * Fail closed: an unpaired caller, a malformed query and a call there is no detail of read the same
  * detail-free response, so the reply never reveals whether a session or a call exists.
  */
@@ -994,20 +998,6 @@ export function handleCodingAppSessionToolDetail(
 
 const unavailableToolDetailReads = new WeakMap<UiHandlerDeps, { count: number }>();
 
-// The served texts' size in UTF-16 code units, the unit the projection's retention bound counts.
-function servedDetailChars(
-  detail: NonNullable<CodingAppSessionToolDetailResponse["detail"]>,
-): number {
-  const { command, input, output, errorText, taskPrompt } = detail;
-  return (
-    (command?.text.length ?? 0) +
-    (input?.text.length ?? 0) +
-    (output === undefined ? 0 : output.head.length + output.tail.length) +
-    (errorText?.text.length ?? 0) +
-    (taskPrompt?.text.length ?? 0)
-  );
-}
-
 function writeToolDetailLine(
   deps: UiHandlerDeps,
   detail: CodingAppSessionToolDetailResponse["detail"],
@@ -1027,7 +1017,7 @@ function writeToolDetailLine(
     );
     return;
   }
-  const { command, input, output, errorText, taskPrompt } = detail;
+  const { command, input, output, errorText, taskPrompt, fullDiff } = detail;
   appSessionActivity(deps).write(
     activityLogEvent(
       CODING_APP_SESSION_TOOL_DETAIL_OPERATION,
@@ -1035,11 +1025,12 @@ function writeToolDetailLine(
       {
         outcome: "served",
         hasCommand: command !== undefined,
-        hasOutput: output !== undefined,
+        hasOutput: output !== undefined || fullDiff !== undefined,
+        hasFullDiff: fullDiff !== undefined,
         hasErrorText: errorText !== undefined,
         hasTaskPrompt: taskPrompt !== undefined,
         hasInput: input !== undefined,
-        detailChars: servedDetailChars(detail),
+        detailChars: codingSafeActivityToolDetailChars(detail),
         callIdSha256: createHash("sha256").update(detail.callId).digest("hex"),
       },
     ),

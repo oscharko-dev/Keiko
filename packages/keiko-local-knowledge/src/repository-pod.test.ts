@@ -39,6 +39,7 @@ import { DEFAULT_EMBEDDING, freshStore } from "./_support.js";
 import { capsuleCanAnswer } from "./capsule-answerability.js";
 import { getCapsule, updateCapsuleEmbeddingModelIdentity } from "./capsule-lifecycle.js";
 import { documentIdFor } from "./discovery/types.js";
+import { waitUntilPodIsIdle } from "./indexing/active-runs.js";
 import {
   listRepositoryChunkLineRanges,
   resolveRepositoryChunkLineRange,
@@ -315,6 +316,42 @@ describe("repository pod prune", () => {
     );
   });
 
+  // The next writer sees the deleted document and the new baseline together, once the refresh
+  // releases the pod.
+  it("has removed documents and moved the baseline before the next writer gets the pod", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await refreshRepositoryPod(deps, { runId: "hold-initial" });
+    expect(documentRows().some((row) => row.document_path === "src/app.ts")).toBe(true);
+    expect(readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).has("src/app.ts")).toBe(
+      true,
+    );
+    const path = join(repositoryRoot, "src", "app.ts");
+    unlinkSync(path);
+    let seen: Promise<readonly boolean[]> | undefined;
+    let beforeRelease: readonly boolean[] | undefined;
+    const stored = (): readonly boolean[] => [
+      documentRows().some((row) => row.document_path === "src/app.ts"),
+      readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).has("src/app.ts"),
+    ];
+
+    await refreshRepositoryPod(
+      {
+        ...deps,
+        onIndexEvent: (event): void => {
+          if (event.kind === "job-started") {
+            beforeRelease = stored();
+            seen = waitUntilPodIsIdle(CAPSULE_ID, undefined).then(stored);
+          }
+        },
+      },
+      { runId: "hold-removal" },
+    );
+
+    expect(beforeRelease).toEqual([true, true]);
+    expect(await seen).toStrictEqual([false, false]);
+  });
+
   it("asks which model questions are asked with while it re-indexes", async () => {
     createShell();
     const adapter = countingAdapter();
@@ -343,6 +380,117 @@ describe("repository pod prune", () => {
     unlinkSync(join(repositoryRoot, "src", "worker.go"));
     await refreshRepositoryPod(indexingDeps(adapter), { runId: "remove-refresh" });
 
+    expect(documentRows().map((row) => row.document_path)).not.toContain("src/worker.go");
+  });
+
+  it("keeps a file that returns for indexing and prunes it on a later confirmed removal", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await refreshRepositoryPod(deps, { runId: "before-return" });
+    const relativePath = "src/app.ts";
+    const file = join(repositoryRoot, relativePath);
+    unlinkSync(file);
+    unlinkSync(join(repositoryRoot, "src", "worker.go"));
+    const events: KnowledgeLogEvent[] = [];
+    const refreshed = await refreshRepositoryPod(
+      {
+        ...deps,
+        onIndexEvent: (event): void => {
+          if (event.kind === "job-started") writeFileSync(file, "export const returned = true;");
+        },
+        logSink: {
+          write: (event): void => {
+            events.push(event);
+          },
+        },
+      },
+      { runId: "with-return" },
+    );
+
+    expect(refreshed.run.applied).toBe(true);
+    expect(vectorIds(relativePath)).not.toHaveLength(0);
+    expect(vectorIds("src/worker.go")).toHaveLength(0);
+    expect(refreshed.run.counts.removedFiles).toBe(1);
+    expect(
+      events.find((event) => event.op === "repository.fingerprint-diff.completed"),
+    ).toMatchObject({ correlationId: "with-return", extra: { removed: 1 } });
+    expect(readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).has(relativePath)).toBe(
+      false,
+    );
+
+    unlinkSync(file);
+    const removed = await refreshRepositoryPod(deps, { runId: "after-return" });
+    expect(removed.run.counts.removedFiles).toBe(1);
+    expect(vectorIds(relativePath)).toHaveLength(0);
+  });
+
+  it("retains a reading outside the fingerprint baseline if the indexing walk sees it vanish", async () => {
+    createShell();
+    const deps = indexingDeps(countingAdapter());
+    await refreshRepositoryPod(deps, { runId: "before-churn" });
+    const relativePath = "src/app.ts";
+    const file = join(repositoryRoot, relativePath);
+    const returnForIndexing: NonNullable<RepositoryPodIndexingDeps["onIndexEvent"]> = (event) => {
+      if (event.kind === "job-started") writeFileSync(file, "export const returned = true;");
+    };
+    unlinkSync(file);
+    await refreshRepositoryPod({ ...deps, onIndexEvent: returnForIndexing }, { runId: "return" });
+    expect(readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).has(relativePath)).toBe(
+      false,
+    );
+    const before = vectorIds(relativePath);
+    expect(before).not.toHaveLength(0);
+
+    unlinkSync(file);
+    const workspaceFs: typeof nodeWorkspaceFs = {
+      ...nodeWorkspaceFs,
+      realPath: (path): string => {
+        if (path === file && existsSync(file)) unlinkSync(file);
+        return nodeWorkspaceFs.realPath(path);
+      },
+    };
+    const churn = await refreshRepositoryPod(
+      { ...deps, workspaceFs, onIndexEvent: returnForIndexing },
+      { runId: "listed-and-vanished" },
+    );
+    expect(churn.run.applied).toBe(true);
+    expect(vectorIds(relativePath)).toEqual(before);
+    expect(churn.run.counts.removedFiles).toBe(0);
+  });
+
+  it("withholds a file denied after discovery and applies unrelated removals", async () => {
+    createShell();
+    const adapter = countingAdapter();
+    await refreshRepositoryPod(indexingDeps(adapter), { runId: "before-denial" });
+    unlinkSync(join(repositoryRoot, "src", "worker.go"));
+    const changed = join(repositoryRoot, "src", "app.ts");
+    writeFileSync(changed, "export const changed = true;\n");
+    let retargeted = false;
+    const workspaceFs: typeof nodeWorkspaceFs = {
+      ...nodeWorkspaceFs,
+      realPath: (path) =>
+        retargeted && path === changed
+          ? join(repositoryRoot, ".env")
+          : nodeWorkspaceFs.realPath(path),
+    };
+    const failures: string[] = [];
+    const result = await refreshRepositoryPod(
+      indexingDeps(adapter, {
+        workspaceFs,
+        onIndexEvent: (event) => {
+          if (event.kind === "document-discovered" && event.relativePath === "src/app.ts")
+            retargeted = true;
+          if (event.kind === "document-failed") failures.push(event.error.code);
+        },
+      }),
+      { runId: "denied-after-discovery" },
+    );
+    expect(failures).toContain("DISCOVERY_FAILED:POLICY_DENIED");
+    expect(result.run).toMatchObject({ applied: true, counts: { removedFiles: 1 } });
+    const fingerprints = readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID);
+    expect(fingerprints.has("src/app.ts")).toBe(false);
+    expect(vectorIds("src/app.ts")).toEqual([]);
+    expect(fingerprints.has("src/worker.go")).toBe(false);
     expect(documentRows().map((row) => row.document_path)).not.toContain("src/worker.go");
   });
 
@@ -564,6 +712,7 @@ describe("repository pod executable journey", () => {
       { runId: "repository-cancelled" },
     );
     expect(cancelled.run).toMatchObject({ outcome: "cancelled", applied: false });
+    expect(cancelled.run.counts).toMatchObject({ addedFiles: 0, changedFiles: 0, removedFiles: 0 });
     expect([...readRepositoryFileFingerprints(store, CAPSULE_ID, SOURCE_ID).entries()]).toEqual(
       baselineBeforeCancel,
     );

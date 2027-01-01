@@ -24,6 +24,7 @@
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="file-types.css" />
     <link rel="stylesheet" href="keiko-inputs.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -103,8 +104,8 @@
               >Require 2 approvals (locked)</label
             >
           </div>
-          <div class="demo-stack">
-            <div class="sub-head">Radio</div>
+          <fieldset class="demo-stack c-reference-radio-group">
+            <legend class="sub-head">Visibility</legend>
             <label class="c-radio"
               ><input type="radio" name="vis" checked /><span class="rb"></span>Private</label
             >
@@ -114,7 +115,7 @@
             <label class="c-radio"
               ><input type="radio" name="vis" /><span class="rb"></span>Public</label
             >
-          </div>
+          </fieldset>
         </div>
       </section>
 
@@ -139,8 +140,9 @@
                 <input
                   type="range"
                   min="0"
-                  max="100"
-                  value="35"
+                  max="1"
+                  step="0.01"
+                  value="0.35"
                   id="sl1"
                   aria-labelledby="temperature-label"
                 /><span class="val" id="sv1">0.35</span>
@@ -181,8 +183,12 @@
               <input
                 id="step"
                 value="4"
-                inputmode="numeric"
+                type="number"
+                min="1"
+                max="32"
+                required
                 aria-labelledby="parallel-runs-label"
+                aria-describedby="step-note"
               />
               <button aria-label="Increase" data-step="1">
                 <svg
@@ -199,6 +205,7 @@
                 </svg>
               </button>
             </div>
+            <output class="c-field-hint" id="step-note" for="step">1–32 simultaneous runs.</output>
           </div>
         </div>
       </section>
@@ -335,7 +342,7 @@
           </div>
           <div class="demo-stack">
             <div class="c-label" id="schedule-title">Schedule</div>
-            <div class="c-datefield" id="schedule" role="group" aria-labelledby="schedule-title">
+            <fieldset class="c-datefield" id="schedule" aria-labelledby="schedule-title">
               <input
                 type="number"
                 class="seg"
@@ -378,21 +385,53 @@
                 aria-valuenow="2026"
                 aria-describedby="schedule-hint schedule-note"
               />
-            </div>
+            </fieldset>
             <div class="c-field-hint" id="schedule-hint">
               Day / month / year · 2026–2030. Runs at 09:00 in the workspace timezone.
             </div>
             <output class="c-field-hint" id="schedule-note"></output>
             <label class="c-label" for="calendar">Or choose the same date from the calendar</label>
-            <input
-              id="calendar"
-              class="c-datefield"
-              type="date"
-              min="2026-01-01"
-              max="2030-12-31"
-              value="2026-06-21"
-              aria-describedby="schedule-note"
-            />
+            <div class="c-reference-date">
+              <input
+                id="calendar"
+                class="c-datefield"
+                type="date"
+                min="2026-01-01"
+                max="2030-12-31"
+                value="2026-06-21"
+                aria-describedby="schedule-note"
+              />
+              <button type="button" class="c-btn" id="open-calendar" aria-haspopup="dialog">
+                Show calendar
+              </button>
+            </div>
+            <dialog
+              class="c-calendar"
+              id="schedule-calendar"
+              aria-labelledby="schedule-calendar-title"
+            >
+              <h3 id="schedule-calendar-title">Choose a schedule date</h3>
+              <div class="c-calendar-navigation">
+                <button type="button" class="c-btn" data-month="previous">Previous month</button>
+                <p id="calendar-month" aria-live="polite"></p>
+                <button type="button" class="c-btn" data-month="next">Next month</button>
+              </div>
+              <table class="c-calendar-grid" role="grid" aria-labelledby="calendar-month">
+                <thead>
+                  <tr>
+                    <th scope="col" abbr="Monday">Mon</th>
+                    <th scope="col" abbr="Tuesday">Tue</th>
+                    <th scope="col" abbr="Wednesday">Wed</th>
+                    <th scope="col" abbr="Thursday">Thu</th>
+                    <th scope="col" abbr="Friday">Fri</th>
+                    <th scope="col" abbr="Saturday">Sat</th>
+                    <th scope="col" abbr="Sunday">Sun</th>
+                  </tr>
+                </thead>
+                <tbody class="c-calendar-days"></tbody>
+              </table>
+              <form method="dialog"><button class="c-btn">Cancel</button></form>
+            </dialog>
           </div>
         </div>
       </section>
@@ -434,30 +473,47 @@
         year.value = date ? String(date.getUTCFullYear()) : "";
         checkSchedule(calendar);
       });
-      // slider readouts
-      var sl1 = document.getElementById("sl1"),
-        sv1 = document.getElementById("sv1");
-      sl1.addEventListener("input", function () {
-        sv1.textContent = (sl1.value / 100).toFixed(2);
+      function wireSlider(input, output, label) {
+        function draw() {
+          const min = Number(input.min);
+          const fraction = (input.valueAsNumber - min) / (Number(input.max) - min);
+          input.style.setProperty("--reference-slider-fill", fraction * 100 + "%");
+          const visibleValue = label(input.valueAsNumber);
+          output.textContent = visibleValue;
+          input.setAttribute("aria-valuetext", visibleValue);
+        }
+        input.addEventListener("input", draw);
+        draw();
+      }
+      wireSlider(document.getElementById("sl1"), document.getElementById("sv1"), (value) =>
+        value.toFixed(2),
+      );
+      wireSlider(document.getElementById("sl2"), document.getElementById("sv2"), String);
+      const stepField = document.getElementById("step");
+      const stepNote = document.getElementById("step-note");
+      function showRunLimit() {
+        const invalid = !stepField.validity.valid;
+        stepField.setAttribute("aria-invalid", String(invalid));
+        stepNote.textContent = invalid
+          ? "Enter a whole number from 1 to 32."
+          : "1–32 simultaneous runs.";
+      }
+      function nudgeRunCount(direction) {
+        const current = stepField.valueAsNumber;
+        const minimum = Number(stepField.min);
+        const maximum = Number(stepField.max);
+        const nextCount = Number.isFinite(current) ? Math.trunc(current) + direction : minimum;
+        stepField.valueAsNumber = Math.max(minimum, Math.min(maximum, nextCount));
+        showRunLimit();
+      }
+      stepField.addEventListener("input", showRunLimit);
+      stepField.addEventListener("keydown", (event) => {
+        if (event.key !== "ArrowUp" && event.key !== "ArrowDown") return;
+        event.preventDefault();
+        nudgeRunCount(event.key === "ArrowUp" ? 1 : -1);
       });
-      var sl2 = document.getElementById("sl2"),
-        sv2 = document.getElementById("sv2");
-      sl2.addEventListener("input", function () {
-        sv2.textContent = sl2.value;
-      });
-      // stepper
-      var stepEl = document.getElementById("step");
-      document.querySelectorAll("[data-step]").forEach(function (b) {
-        b.addEventListener("click", function () {
-          var v = Math.max(
-            1,
-            Math.min(
-              32,
-              (Number.parseInt(stepEl.value, 10) || 0) + Number.parseInt(b.dataset.step, 10),
-            ),
-          );
-          stepEl.value = v;
-        });
+      document.querySelectorAll("[data-step]").forEach((button) => {
+        button.addEventListener("click", () => nudgeRunCount(Number(button.dataset.step)));
       });
       // indeterminate
       document.getElementById("indet").indeterminate = true;
@@ -514,10 +570,8 @@
               .join("")
           : '<div class="c-combo-empty">No models match.</div>';
         cl.querySelectorAll(".c-combo-opt").forEach(function (o) {
-          o.addEventListener("mousedown", function (e) {
-            e.preventDefault();
-            choose(o.dataset.v);
-          });
+          o.addEventListener("mousedown", (event) => event.preventDefault());
+          o.addEventListener("click", () => choose(o.dataset.v));
         });
         ci.setAttribute(
           "aria-activedescendant",
@@ -616,7 +670,8 @@
           var v = ti.value.trim().replace(/^@?/, "@");
           var remove = document.createElement("button");
           remove.setAttribute("aria-label", "Remove " + v);
-          remove.textContent = "✕";
+          remove.type = "button";
+          remove.innerHTML = window.LiftGlyph.svg("close", 12);
           t.append(document.createTextNode(v), remove);
           ti.before(t);
           ti.value = "";
@@ -657,6 +712,7 @@
         });
       });
     </script>
+    <script src="reference-calendar.js"></script>
     <script src="theme-control.js"></script>
   </body>
 </html>

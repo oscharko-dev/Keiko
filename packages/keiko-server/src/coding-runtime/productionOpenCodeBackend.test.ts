@@ -1,4 +1,6 @@
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import * as diagnosticsLog from "../diagnostics-log.js";
+import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import * as unguardedRuntime from "./windowsUnguardedRuntime.js";
 import {
   requireUnguardedRunChoice,
@@ -18,12 +20,15 @@ import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import { openCodeCatalogAliasFor } from "../tool-catalog/catalogToolFacadeBridge.js";
 import { createCodingToolFacade } from "./codingToolFacade.js";
 import * as agents from "./opencodeAgents.js";
+import { openCodeDataDirectory } from "./opencodeLaunchProfile.js";
+import { openCodeRuntimeVersionPin } from "./opencodeRuntimeVersions.js";
 import { productionOpenCodeToolProfile } from "../deps.js";
 import * as composition from "./opencodeRuntimeComposition.js";
 import type {
   SecureWorkspaceNativeFileIO,
   SecureWorkspaceTextReadPort,
 } from "./secureWorkspaceTextRead.js";
+import { execFileSync } from "node:child_process";
 import {
   symlinkSync,
   unlinkSync,
@@ -31,14 +36,15 @@ import {
   existsSync,
   mkdirSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
   linkSync,
   writeFileSync,
 } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { delimiter, dirname, join } from "node:path";
+import { homedir, tmpdir, userInfo } from "node:os";
+import { delimiter, dirname, join, relative, win32 } from "node:path";
 import {
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
@@ -62,6 +68,8 @@ import {
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import * as gatewayBackend from "./devLaneRuntimeProcessBackend.js";
 import * as nativeBackend from "./nativeRuntimeProcessBackend.js";
+import * as windowsState from "./opencodeWindowsRunState.js";
+import { openCodeRunRoot } from "./opencodeRunStateSweep.js";
 import {
   createRuntimeGatewayConfinement,
   GATEWAY_UNSUPPORTED_ON_HOST_REASON,
@@ -103,6 +111,7 @@ import {
   onAnotherWindowsVolume,
   recordContextTelemetry,
   windowsFilesystemGrants,
+  windowsRunIsolation,
   windowsWorkspaceCapability,
 } from "./productionOpenCodeBackend.js";
 import {
@@ -120,7 +129,10 @@ import {
   type CodingKnowledgePods,
 } from "./codingKnowledgePodMcp.js";
 import type { OpenCodeRipgrepResolution } from "./opencodeRipgrepLaunch.js";
-import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
+import {
+  createOrdinaryWorkspaceRootAccess,
+  type WorkspaceRootAccess,
+} from "../task-workspace/workspace-root-access.js";
 import type {
   ProductionOpenCodeBackendInput,
   ResolvedPortableOpenCodeRuntime,
@@ -154,11 +166,14 @@ function hostDeveloperRoots(): readonly string[] {
   return nativeDeveloperDirectoryReadRoots(homedir()).roots;
 }
 
-function verifiedRipgrep(directory: string): OpenCodeRipgrepResolution {
+function verifiedRipgrep(
+  directory: string,
+  layout: "provisioned" | "override" = "provisioned",
+): OpenCodeRipgrepResolution {
   return {
     outcome: "verified",
     targetKey: "win32-x64",
-    layout: "provisioned",
+    layout,
     version: "15.1.0",
     digestSource: "pinned",
     directory,
@@ -263,11 +278,12 @@ describe("production OpenCode backend composition", () => {
   it("sweeps the per-run state directories no live or recoverable run owns, under the owned base", () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-orphaned-run-state-")));
     try {
-      const base = join(root, "coding-runtime", "opencode");
-      for (const runId of ["run-orphan", "run-recoverable"]) {
-        mkdirSync(join(base, runId, "state"), { recursive: true });
-        writeFileSync(join(base, runId, "state", "opencode.db"), "x");
-      }
+      const bases = [join(root, "coding-runtime", "opencode"), join(root, "oc")];
+      for (const base of bases)
+        for (const runId of ["run-orphan", "run-recoverable"]) {
+          mkdirSync(join(base, runId, "state"), { recursive: true });
+          writeFileSync(join(base, runId, "state", "opencode.db"), "x");
+        }
       const unrelated = join(root, "coding-runtime", "retained-sessions", "run-orphan");
       mkdirSync(unrelated, { recursive: true });
       const backend = createProductionOpenCodeBackend(
@@ -276,10 +292,47 @@ describe("production OpenCode backend composition", () => {
 
       backend.sweepOrphanedRunState?.((runId) => runId === "run-recoverable");
 
-      expect(existsSync(join(base, "run-orphan"))).toBe(false);
-      expect(existsSync(join(base, "run-recoverable"))).toBe(true);
+      for (const base of bases) {
+        expect(existsSync(join(base, "run-orphan"))).toBe(false);
+        expect(existsSync(join(base, "run-recoverable"))).toBe(true);
+      }
       expect(existsSync(unrelated)).toBe(true);
     } finally {
+      rmSync(root, { recursive: true, force: true });
+    }
+  });
+
+  it("sweeps the private Windows folder beside the start and records a refusal", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-private-run-state-")));
+    const sweep = vi
+      .spyOn(windowsState, "sweepWindowsRunState")
+      .mockRejectedValue(new Error("PRIVATE_LOCATION"));
+    const records: ServerDiagnosticRecord[] = [];
+    try {
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, scriptedFunctionalPortable(root)),
+        diagnostics: { record: (record) => void records.push(record) },
+      });
+      const retained = (): boolean => false;
+      vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+      backend.sweepOrphanedRunState?.(retained);
+      expect(records).toEqual([]);
+      await vi.waitFor(() => {
+        expect(records).toEqual([
+          expect.objectContaining({
+            operation: "coding-runtime.run-state",
+            code: "stage=startup:reason=run-state-base-access-unproven",
+          }),
+        ]);
+      });
+      expect(sweep).toHaveBeenCalledExactlyOnceWith(
+        join(root, "oc"),
+        retained,
+        expect.objectContaining({ signal: expect.any(AbortSignal) as unknown }),
+      );
+      expect(JSON.stringify(records)).not.toContain("PRIVATE_LOCATION");
+    } finally {
+      vi.restoreAllMocks();
       rmSync(root, { recursive: true, force: true });
     }
   });
@@ -602,6 +655,31 @@ describe("production OpenCode backend composition", () => {
       );
 
       expect(resolveGatewayRunMetadata).toHaveBeenCalledExactlyOnceWith("profile-windows");
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  itWithPosixNativeRoots("refuses a macOS gateway tree without an exit witness", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mac-gateway-")));
+    try {
+      const activityLog = createBufferedServerLogSink();
+      const request = runInput(root);
+      const backend = createProductionOpenCodeBackend({
+        ...backendInput(root, npmLaneMacRuntime(root)),
+        activityLog,
+      });
+      expect(() => backend.createRun(request)).toThrow("runtime-unqualified");
+      expect(activityLog.events).toContainEqual(
+        expect.objectContaining({
+          op: "runtime.confinement.unavailable",
+          correlationId: request.minted.authorityRef.runId,
+          extra: expect.objectContaining({
+            platform: "darwin",
+            backend: "macos-app-sandbox",
+          }) as unknown,
+        }),
+      );
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -1151,6 +1229,172 @@ describe("production OpenCode backend composition", () => {
     },
   );
 
+  // A Windows native run searches with Keiko: no ripgrep is looked for or offered.
+  function expectKeikoSearch(
+    events: readonly ServerLogEvent[],
+    composed: readonly (readonly [{ readonly ripgrepVerified?: boolean | undefined }])[],
+    isolation: string | undefined,
+  ): void {
+    const ripgrep = events.find((event) => event.op === "coding-runtime.ripgrep.resolved");
+    expect([
+      ripgrep?.extra?.outcome === "skipped",
+      composed.at(-1)?.[0].ripgrepVerified === false,
+    ]).toEqual([
+      isolation !== undefined,
+      // No pinned binary lies in this fixture, so the mapped run is unverified as well.
+      true,
+    ]);
+  }
+
+  function expectNoSupervisor(backend: ReturnType<typeof createProductionOpenCodeBackend>): void {
+    expect(backend.warmWindowsSupervisor).toBeUndefined();
+    expect(backend.confirmRunProtection).toBeUndefined();
+  }
+
+  function pinnedRuntime(
+    fixture: ResolvedPortableOpenCodeRuntime,
+  ): ResolvedPortableOpenCodeRuntime {
+    const protocol = openCodeRuntimeVersionPin(fixture.sidecar.summary.upstreamVersion);
+    if (protocol === undefined) throw new Error("expected the pinned runtime protocol");
+    return {
+      ...fixture,
+      sidecar: { ...fixture.sidecar, protocolSchemaRawSha256: protocol.rawSchemaSha256 },
+    };
+  }
+
+  function preparedRuns(base: string | undefined): readonly string[] {
+    return base === undefined ? [] : readdirSync(base).map((name) => join(base, name));
+  }
+
+  // An upgrade may still have the old choice on disk. Neither launch nor tool admission reads it.
+  it.each([
+    ["native", "standalone", "standalone", "chosen-standalone"],
+    ["native", "sandbox", "standalone", "chosen-standalone"],
+    ["native", undefined, "standalone", "chosen-standalone"],
+    ["direct", "standalone", undefined, undefined],
+  ] as const)(
+    "starts a pinned Windows run in the %s profile with the stored choice %s",
+    async (profile, choice, isolation, absence) => {
+      const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-choice-")));
+      try {
+        // Keep the account profile out of the fixture. The mapped profile still uses its grant.
+        const selected = join(root, "private");
+        const select = vi.spyOn(windowsState, "windowsRunStateBase").mockResolvedValue(selected);
+        const fixture = brokerRuntime(root, "npm-runtime-package");
+        const portable = pinnedRuntime(fixture);
+        const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+        const resolveWindowsIsolation = vi.fn(() => choice);
+        const composed = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+        const events: ServerLogEvent[] = [];
+        const runtimeStateRoot = join(root, "keiko-state");
+        mkdirSync(runtimeStateRoot);
+        const backend = createProductionOpenCodeBackend({
+          ...backendInput(root, portable),
+          runtimeStateRoot,
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry(profile),
+          activityLog: { write: (event: ServerLogEvent): number => events.push(event) },
+          ...{ resolveWindowsIsolation },
+        });
+        if (profile === "native") expectNoSupervisor(backend);
+        const workspace = join(root, "project");
+        mkdirSync(workspace);
+        const input = decimalRunInput(workspace);
+        const { runId, projectId, workspaceRoot } = input.context;
+        const toolIsolation = backend.runIsolation?.({ runId, projectId, workspaceRoot });
+        expect(toolIsolation).toBe(isolation);
+        const prepared: string[] = [];
+        const run = backend.createRun({
+          ...input,
+          toolIsolation,
+          resolveWorkspaceRootAccess: () => createOrdinaryWorkspaceRootAccess(workspaceRoot),
+          canSpawnRuntime: () => {
+            const ordinary = composed.mock.lastCall?.[0].stateBaseRoot;
+            prepared.push(...preparedRuns(select.mock.calls.length > 0 ? selected : ordinary));
+            return false;
+          },
+        });
+        const options = factory.mock.calls.at(-1)?.[0];
+        if (options === undefined) throw new Error("expected a Windows process backend");
+        expect(composed.mock.calls.at(-1)?.[0].toolIsolation).toBe(toolIsolation);
+        try {
+          expect(
+            await run.manager.start({
+              ...run.launch,
+              runId: input.minted.authorityRef.runId,
+              treeBindingId: input.minted.treeBindingId,
+              authorityEnvelopeDigest: input.minted.authorityRef.envelopeDigest,
+              taskRef: input.context.taskId,
+              workspaceRoot,
+              requestedMode: input.request.requestedMode,
+              effectiveMode: input.minted.effectiveMode,
+            }),
+          ).toMatchObject({ ok: false, failureCode: "authority-resolution-failed" });
+          if (process.platform === "win32" && toolIsolation === "standalone") {
+            expect(select).toHaveBeenCalledExactlyOnceWith(
+              join(runtimeStateRoot, "oc"),
+              runId,
+              expect.objectContaining({ signal: expect.any(AbortSignal) as unknown }),
+            );
+            expect(prepared).toEqual([
+              openCodeRunRoot(selected, input.minted.authorityRef.runId, true),
+            ]);
+            expect(options.windowsFilesystemGrants).toBeUndefined();
+          } else {
+            expect(select).not.toHaveBeenCalled();
+            expectRunPlace(
+              runtimeStateRoot,
+              prepared,
+              options.windowsFilesystemGrants,
+              toolIsolation,
+            );
+          }
+        } finally {
+          await run.dispose?.();
+        }
+        expectKeikoSearch(events, composed.mock.calls, isolation);
+        expect(resolveWindowsIsolation).not.toHaveBeenCalled();
+        expect(options.windowsSupervisorUnavailable).toBe(absence);
+        expect(options.helperPath).toBe(
+          absence === undefined ? portable.nativeHelperPath : undefined,
+        );
+        expect(options.expectedHelperSha256 === undefined).toBe(absence !== undefined);
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it("keeps the original Windows path separate from the native launch", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-windows-path-source-"));
+    try {
+      const base = backendInput(root, brokerRuntime(root, "npm-runtime-package"));
+      const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      const inheritedPath = String.raw`"C:\Program Files\nodejs\";C:\Windows\System32`;
+      const backend = createProductionOpenCodeBackend({
+        ...base,
+        processEnv: { ...base.processEnv, Path: inheritedPath },
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+      });
+      // A stale admission can never send the Windows Workbench back through the helper.
+      backend.createRun({ ...runInput(root), toolIsolation: "sandbox" });
+      expect(factory.mock.calls.at(-1)?.[0].windowsSandboxPath).toBeUndefined();
+      expect(factory.mock.calls.at(-1)?.[0].helperPath).toBeUndefined();
+      const mapped = createProductionOpenCodeBackend({
+        ...base,
+        gatewayReadiness: createOpenCodeGatewayReadinessRegistry("direct"),
+        processEnv: { ...base.processEnv, Path: inheritedPath },
+      });
+      mapped.createRun({ ...runInput(root), toolIsolation: "sandbox" });
+      expect(factory.mock.calls.at(-1)?.[0].windowsSandboxPath).toBe(inheritedPath);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it.each(["macos-arm64", "linux-x64"] as const)("asks for no choice on %s", (target) => {
+    expect(windowsRunIsolation(target, "native")).toBeUndefined();
+  });
+
   // #4068 (ADR-0043 D21): every pinned Windows lane runs through its verified supervisor, which
   // confines the tree itself as the signed-in user; readiness asks no installed service.
   it.each(["dev-checkout", "npm-runtime-package", "portable-evaluation"] as const)(
@@ -1269,7 +1513,7 @@ describe("production OpenCode backend composition", () => {
           ({ kind: "managed-task" }) as unknown as WorkspaceRootAccess,
       };
       const input = { ...backendInput(root, portable), ripgrep: UNVERIFIED_RIPGREP };
-      const grants = windowsFilesystemGrants(portable, input, managed);
+      const grants = windowsFilesystemGrants(portable, input, managed, "direct");
       const capability = windowsWorkspaceCapability(run.context.workspaceRoot);
 
       expect(capability).toMatch(/^keiko\.workspace\.[a-f0-9]{32}$/u);
@@ -1282,7 +1526,7 @@ describe("production OpenCode backend composition", () => {
       });
       expect(grants.filter((grant) => grant.access === "modify")).toHaveLength(1);
       // The runtime and private state; no workspace when its access is unresolved.
-      expect(windowsFilesystemGrants(portable, input, run)).toHaveLength(2);
+      expect(windowsFilesystemGrants(portable, input, run, "direct")).toHaveLength(2);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -1307,7 +1551,7 @@ describe("production OpenCode backend composition", () => {
         runtimeStateRoot: stateRoot,
         processEnv: { USERPROFILE: join(stateRoot, "profile") },
       };
-      expect(windowsFilesystemGrants(portable, outsideProfile, ordinary).at(-1)).toEqual({
+      expect(windowsFilesystemGrants(portable, outsideProfile, ordinary, "direct").at(-1)).toEqual({
         path: run.context.workspaceRoot,
         access: "read",
         principal: "capability",
@@ -1315,12 +1559,12 @@ describe("production OpenCode backend composition", () => {
       });
       const profile = { ...outsideProfile, processEnv: { USERPROFILE: run.context.workspaceRoot } };
       expect(
-        windowsFilesystemGrants(portable, profile, ordinary).some(
+        windowsFilesystemGrants(portable, profile, ordinary, "direct").some(
           (grant) => grant.principal === "capability",
         ),
       ).toBe(true);
       expect(
-        windowsFilesystemGrants(portable, profile, ordinary).some(
+        windowsFilesystemGrants(portable, profile, ordinary, "direct").some(
           (grant) => grant.path === run.context.workspaceRoot,
         ),
       ).toBe(false);
@@ -1378,6 +1622,7 @@ describe("production OpenCode backend composition", () => {
         "C:\\Users",
         "C:\\Users\\ada",
         "c:\\users\\ADA",
+        "C:\\Users\\ada\\.keiko\\private",
         "C:\\Users\\ada\\.keiko-standalone",
         "C:\\Users\\ada\\.keiko-standalone\\ui\\files",
         "repos\\keiko",
@@ -1473,6 +1718,7 @@ describe("production OpenCode backend composition", () => {
         portable,
         { ...backendInput(root, portable), ripgrep: verifiedRipgrep(outside) },
         run,
+        "direct",
       );
 
       expect(grants).toContainEqual({
@@ -1488,6 +1734,7 @@ describe("production OpenCode backend composition", () => {
           portable,
           { ...backendInput(root, portable), ripgrep: verifiedRipgrep(join(runtimeRoot, "rg")) },
           run,
+          "direct",
         ),
       ).toHaveLength(2);
     } finally {
@@ -1501,14 +1748,12 @@ describe("production OpenCode backend composition", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-windows-ripgrep-override-"));
     try {
       const portable = windowsDevLaneRuntime(root);
-      const ripgrep: OpenCodeRipgrepResolution = {
-        ...verifiedRipgrep(join(root, "users-bin")),
-        layout: "override",
-      };
+      const ripgrep = verifiedRipgrep(join(root, "users-bin"), "override");
       const grants = windowsFilesystemGrants(
         portable,
         { ...backendInput(root, portable), ripgrep },
         runInput(root),
+        "direct",
       );
       expect(grants.map((grant) => grant.path)).not.toContain(join(root, "users-bin"));
       expect(grants).toHaveLength(2);
@@ -1526,7 +1771,7 @@ describe("production OpenCode backend composition", () => {
       const run = runInput(root);
       const supervisorDirectory = dirname(portable.nativeHelperPath ?? "");
       const input = { ...backendInput(root, portable), ripgrep: UNVERIFIED_RIPGREP };
-      const grants = windowsFilesystemGrants(portable, input, run);
+      const grants = windowsFilesystemGrants(portable, input, run, "direct");
       expect(grants.map(({ path }) => path)).not.toContain(supervisorDirectory);
 
       // The same directory as the verified ripgrep is granted once.
@@ -1534,6 +1779,7 @@ describe("production OpenCode backend composition", () => {
         portable,
         { ...backendInput(root, portable), ripgrep: verifiedRipgrep(supervisorDirectory) },
         run,
+        "direct",
       );
       expect(shared.filter((grant) => grant.path === supervisorDirectory)).toHaveLength(1);
 
@@ -1543,7 +1789,114 @@ describe("production OpenCode backend composition", () => {
         ...portable,
         nativeHelperPath: join(runtimeRoot, "keiko-runtime-supervisor.exe"),
       };
-      expect(windowsFilesystemGrants(inside, input, run)).toHaveLength(2);
+      expect(windowsFilesystemGrants(inside, input, run, "direct")).toHaveLength(2);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  // #3897: OpenCode's own file tools write the workspace, so its tree writes there, and a linked
+  // worktree's Git directory stays readable only.
+  it("grants a native run write access to its workspace and read access to its Git directory", () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-windows-native-grants-")));
+    try {
+      const portable = windowsDevLaneRuntime(root);
+      const git = (cwd: string, ...args: readonly string[]): void => {
+        execFileSync("git", ["-c", "user.name=t", "-c", "user.email=t@t", ...args], { cwd });
+      };
+      const repositoryRoot = join(root, "repository");
+      const workspaceRoot = join(root, "worktree");
+      mkdirSync(repositoryRoot);
+      git(repositoryRoot, "init", "-q");
+      git(repositoryRoot, "-c", "commit.gpgsign=false", "commit", "-q", "--allow-empty", "-m", "a");
+      git(repositoryRoot, "worktree", "add", "-q", workspaceRoot);
+      const base = runInput(root);
+      const run = {
+        ...base,
+        context: { ...base.context, workspaceRoot },
+        resolveWorkspaceRootAccess: (): WorkspaceRootAccess =>
+          ({ kind: "managed-task", repositoryRoot }) as unknown as WorkspaceRootAccess,
+      };
+      const events: ServerLogEvent[] = [];
+      const input = {
+        ...backendInput(root, portable),
+        ripgrep: UNVERIFIED_RIPGREP,
+        activityLog: { write: (event: ServerLogEvent): number => events.push(event) },
+      };
+      const common = join(repositoryRoot, ".git");
+
+      expect(windowsFilesystemGrants(portable, input, run, "native").slice(2)).toEqual([
+        { path: workspaceRoot, access: "modify", principal: "tree" },
+        {
+          path: common,
+          access: "read",
+          principal: "capability",
+          capability: windowsWorkspaceCapability(common),
+        },
+      ]);
+      expect(events).toEqual([
+        expect.objectContaining({
+          op: "coding-runtime.git-metadata.resolved",
+          correlationId: "run-windows",
+          extra: expect.objectContaining({
+            layout: "linked-worktree",
+            readRootCount: 1,
+          }) as unknown,
+        }),
+      ]);
+      // The mapped tools act through Keiko: their tree still only reads the workspace.
+      expect(windowsFilesystemGrants(portable, input, run, "direct").slice(2)).toEqual([
+        {
+          path: workspaceRoot,
+          access: "read",
+          principal: "capability",
+          capability: windowsWorkspaceCapability(workspaceRoot),
+        },
+      ]);
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
+  it.each(["governed-assist", "supervised-coding", "autonomous-delivery"] as const)(
+    "promises a native Windows run in %s no more egress than its relay enforces",
+    (effectiveMode) => {
+      const root = mkdtempSync(join(tmpdir(), "keiko-windows-native-egress-"));
+      const factory = vi.spyOn(nativeBackend, "createNativeRuntimeProcessBackend");
+      try {
+        const portable = windowsDevLaneRuntime(root);
+        const base = runInput(root);
+        createProductionOpenCodeBackend({
+          ...backendInput(root, portable),
+          gatewayReadiness: createOpenCodeGatewayReadinessRegistry("native"),
+          activityLog: { write: (): void => undefined },
+        }).createRun({ ...base, minted: { ...base.minted, effectiveMode } });
+        expect(factory.mock.calls.at(-1)?.[0].gatewayConfinement).toMatchObject({
+          profile: "keiko-native",
+          egress: "loopback-only",
+        });
+      } finally {
+        factory.mockRestore();
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it("grants a native run nothing in a protected folder", () => {
+    const root = mkdtempSync(join(tmpdir(), "keiko-windows-native-protected-"));
+    try {
+      const portable = windowsDevLaneRuntime(root);
+      const run = {
+        ...runInput(root),
+        resolveWorkspaceRootAccess: (): WorkspaceRootAccess =>
+          ({ kind: "ordinary" }) as unknown as WorkspaceRootAccess,
+      };
+      const input = {
+        ...backendInput(root, portable),
+        ripgrep: UNVERIFIED_RIPGREP,
+        processEnv: { USERPROFILE: run.context.workspaceRoot },
+      };
+      expect(windowsFilesystemGrants(portable, input, run, "native")).toHaveLength(2);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -2006,6 +2359,49 @@ describe("production OpenCode backend composition", () => {
     },
   );
 
+  // The native set on Windows keeps the person's per-task choice: no enabled server is used unasked.
+  it("keeps the per-task MCP server choice for a native Windows run", async () => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-native-")));
+    const input = runInput(root);
+    const registry = vi.fn(() =>
+      ["docs", "unselected"].map((name): McpServerDefinition => ({
+        name,
+        description: undefined,
+        enabled: true,
+        transport: { kind: "remote", url: `https://${name}.example.test/mcp` },
+        tools: { probe: "read" },
+      })),
+    );
+    const compose = vi.spyOn(composition, "createOpenCodeRuntimeComposition");
+    const { bindMappedMcpTools: _bindMappedMcpTools, ...gatewayReadiness } =
+      createOpenCodeGatewayReadinessRegistry("native");
+    const backend = createProductionOpenCodeBackend({
+      ...backendInput(root, brokerRuntime(root, "portable-evaluation")),
+      gatewayReadiness,
+      mcpServers: registry,
+      mcpRelay: createMcpCredentialRelay(),
+      mcpConnections: unconnectedMcpFixture(),
+    });
+    try {
+      expect(backend).toHaveProperty("configuredMcpSelection", "explicit");
+      expect(backend.admitMcpServers?.(input.request)).toBe(input.request);
+      expect(registry).not.toHaveBeenCalled();
+      const request = backend.admitMcpServers?.({ ...input.request, mcpServers: ["docs"] });
+      if (request === undefined) throw new Error("Missing admitted request");
+      const run = backend.createRun({ ...input, request });
+      try {
+        const composed = compose.mock.calls.at(-1)?.[0];
+        expect(composed).toMatchObject({ toolProfile: "native" });
+        expect(composed?.mappedMcp).not.toBe(true);
+        expect(composed?.mcpServers?.(request.runId).map(({ name }) => name)).toEqual(["docs"]);
+      } finally {
+        await run.dispose?.();
+      }
+    } finally {
+      rmSync(root, { force: true, recursive: true });
+    }
+  });
+
   it("binds only the explicitly selected Windows MCP server to the managed mapped run", async () => {
     const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-mcp-windows-selected-")));
     const input = runInput(root);
@@ -2377,8 +2773,7 @@ describe("production OpenCode backend composition", () => {
       },
     );
 
-    // The profile of Windows and Linux: nothing of the repository can join the run, but the person
-    // is told which of the project's agents do not run.
+    // Linux's direct profile names project items without admitting them into the run.
     it("hands the mapped profile no admission, only the names of the project's items", async () => {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-repository-items-backend-")));
       try {
@@ -2386,7 +2781,7 @@ describe("production OpenCode backend composition", () => {
         createProductionOpenCodeBackend({
           ...backendInput(root, releaseQualifiedLinuxRuntime(root)),
           gatewayReadiness: createOpenCodeGatewayReadinessRegistry(
-            productionOpenCodeToolProfile("win32"),
+            productionOpenCodeToolProfile("linux"),
           ),
           secureWorkspaceTextRead: agentSource().source,
         }).createRun(runInput(root));
@@ -2525,6 +2920,55 @@ function expectNativeFilesystemHardening(
   ]);
 }
 
+/**
+ * Today's Windows runs keep their place; a run with OpenCode's own tools has the short one. The
+ * tree's own grant names the directory the composition writes.
+ */
+function expectRunPlace(
+  root: string,
+  prepared: readonly string[],
+  grants: nativeBackend.NativeRuntimeProcessBackendOptions["windowsFilesystemGrants"],
+  isolation: ProductionRuntimeBackendInput["toolIsolation"],
+): void {
+  expect(prepared).toHaveLength(1);
+  const [state] = prepared;
+  if (state === undefined) throw new Error("expected the prepared state directory");
+  expect(dirname(state)).toBe(
+    join(root, isolation === undefined ? join("coding-runtime", "opencode") : "oc"),
+  );
+  if (isolation === "standalone") expect(grants).toBeUndefined();
+  else expect(grants).toContainEqual({ path: state, access: "modify", principal: "tree" });
+  if (isolation !== undefined) expectUndoRecordFits(root, state, isolation);
+}
+
+/**
+ * Git for Windows creates no directory of 248 characters or more and no file of 260, and the pinned
+ * runtime makes its Undo record with `git init` in
+ * `snapshot/<project: 40>/<worktree: 40>.init-<process id>-<up to 12 characters>`. The longest
+ * directory and the longest file of a new Git directory must fit below the longest place Keiko
+ * itself chooses, for the 20 characters a Windows account name can have.
+ */
+function expectUndoRecordFits(
+  root: string,
+  state: string,
+  isolation: "sandbox" | "standalone",
+): void {
+  const keiko = `C:\\Users\\${"u".repeat(20)}\\.keiko-standalone\\ui`;
+  const below = relative(root, openCodeDataDirectory(state, isolation));
+  const record = join(
+    below,
+    "snapshot",
+    "p".repeat(40),
+    `${"w".repeat(40)}.init-1234567-${"r".repeat(12)}`,
+  );
+  expect(`${keiko}\\${join(record, "objects", "info")}`.length).toBeLessThan(248);
+  expect(`${keiko}\\${join(record, "hooks", "fsmonitor-watchman.sample")}`.length).toBeLessThan(
+    260,
+  );
+}
+// A run id is `run-` and a number of 128 bits.
+const LONGEST_RUN_ID = `run-${String(2n ** 128n - 1n)}`;
+
 function releaseQualifiedNativeRuntime(root: string): QualifiedPortableOpenCodeRuntime {
   const installRoot = join(root, "install");
   const payloadRootPath = "runtime/sidecars/opencode-compatible";
@@ -2634,6 +3078,22 @@ function backendInput(
     toolFacadeUrl: "http://127.0.0.1:1983/api/coding-sidecar/tool",
     runtimeEvidence: { observe: (): void => undefined },
     gatewayReadiness: createOpenCodeGatewayReadinessRegistry(),
+  };
+}
+
+/** A run id as the composition mints it, so that its directory is the short one. */
+function decimalRunInput(root: string): ProductionRuntimeBackendInput {
+  const input = runInput(root);
+  return {
+    ...input,
+    request: { ...input.request, runId: LONGEST_RUN_ID },
+    context: { ...input.context, runId: LONGEST_RUN_ID },
+    minted: {
+      ...input.minted,
+      modelGatewayCapability: "synthetic-model-capability".padEnd(32, "m"),
+      toolFacadeCapability: "synthetic-tool-capability".padEnd(32, "t"),
+      authorityRef: { ...input.minted.authorityRef, runId: LONGEST_RUN_ID },
+    },
   };
 }
 
@@ -2893,8 +3353,8 @@ it.each(["failed", "denied"] as const)(
   async (state) => {
     const root = mkdtempSync(join(tmpdir(), "keiko-native-verdict-stopped-"));
     try {
-      const ops: string[] = [];
-      const f = retryActivityFixture(root, { write: (event) => void ops.push(event.op) });
+      const log = createBufferedServerLogSink();
+      const f = retryActivityFixture(root, log);
       f.activity.arm();
       const occurredAt = "2026-10-07T12:00:01.000Z";
       f.activity.ingest({ kind: "message", messageId: "msg_you", role: "user", occurredAt });
@@ -2905,7 +3365,8 @@ it.each(["failed", "denied"] as const)(
         role: "assistant",
         occurredAt,
       });
-      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt });
+      const presentation = { failureOrigin: "invalid-arguments" as const };
+      f.activity.settleTool({ actionId: "session:call_edit", state, occurredAt, presentation });
       f.projection.interrupt("run-1", "stop");
       f.activity.ingest({
         kind: "tool",
@@ -2920,7 +3381,14 @@ it.each(["failed", "denied"] as const)(
       const feed = f.projection.currentContent()?.feed;
       if (feed?.availability !== "available") throw new Error("Missing tool history");
       expect(feed.turns.flatMap((turn) => turn.tools).map((tool) => tool.state)).toEqual([state]);
-      expect(ops).not.toContain("coding-runtime.native-tool.denied");
+      expect(log.events.map(({ op }) => op)).not.toContain("coding-runtime.native-tool.denied");
+      const failures = log.events.filter(({ op }) => op === "coding-runtime.tool.failed");
+      expect(failures).toMatchObject([
+        {
+          correlationId: UNKNOWN_CORRELATION_ID,
+          extra: { failureOrigin: presentation.failureOrigin },
+        },
+      ]);
       await f.dispose();
     } finally {
       rmSync(root, { recursive: true, force: true });
@@ -3716,6 +4184,7 @@ describe("ripgrep on the OpenCode launch", () => {
 
         expect(result.processEnv?.PATH).toBe(`${directory}${delimiter}${HOST_PATH}`);
         expect(result.allowlist).toContain("PATH");
+        expect(result.allowlist).not.toContain("PSExecutionPolicyPreference");
         // What the manager really hands the child: the allowlisted names of this very environment.
         const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
         expect(child.PATH?.split(delimiter)[0]).toBe(directory);
@@ -3957,6 +4426,82 @@ describe("ripgrep on the OpenCode launch", () => {
     },
   );
 
+  it.each(["pinned", "missing"] as const)(
+    "gives a native Windows run the system names its shell needs with a %s supervisor",
+    (helper) => {
+      const root = tmpRoot();
+      try {
+        const runtime = windowsDevLaneRuntime(root);
+        const portable =
+          helper === "pinned"
+            ? runtime
+            : {
+                ...runtime,
+                nativeHelperPath: undefined,
+                nativeHelperSha256: undefined,
+                windowsSupervisorUnavailable: "missing" as const,
+              };
+        const tools = join(root, "host-tools");
+        const system = resolveWindowsSystemDirectory();
+        const result = launch(root, portable, {
+          native: true,
+          key: "win32-x64",
+          processEnv: {
+            ...CONTENT_ENV,
+            Path: tools,
+            PATH: tools,
+            SystemRoot: system,
+            COMSPEC: "untrusted",
+            PATHEXT: ".JS",
+            JAVA_HOME: join(root, "jdk"),
+          },
+        });
+        const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
+        expect(child).toMatchObject({
+          SystemRoot: system,
+          WINDIR: system,
+          ComSpec: resolveWindowsSystemBinary("cmd.exe"),
+          PATHEXT: ".COM;.EXE;.BAT;.CMD",
+          JAVA_HOME: join(root, "jdk"),
+        });
+        expect(child.PSExecutionPolicyPreference).toBe("RemoteSigned");
+        expect(child.PATH?.split(delimiter)).toContain(tools);
+        expect(Object.values(child)).not.toContain("untrusted");
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
+  it.each([undefined, "Restricted", "Bypass"] as const)(
+    "sets RemoteSigned only in the native Windows child, ignoring an inherited %s",
+    (ambient) => {
+      const root = tmpRoot();
+      try {
+        const processEnv = {
+          ...CONTENT_ENV,
+          ...(ambient === undefined
+            ? {}
+            : { PSExecutionPolicyPreference: ambient, psexecutionpolicypreference: ambient }),
+        };
+        const before = { ...processEnv };
+        const host = process.env.PSExecutionPolicyPreference;
+        const runtime = windowsDevLaneRuntime(root);
+        const result = launch(root, runtime, { native: true, processEnv, key: "win32-x64" });
+        const child = buildSandboxEnv(result.processEnv ?? {}, result.allowlist);
+        expect(child.PSExecutionPolicyPreference).toBe("RemoteSigned");
+        expect(
+          Object.keys(child).filter((key) => /^PSExecutionPolicyPreference$/iu.test(key)),
+        ).toEqual(["PSExecutionPolicyPreference"]);
+        expect(processEnv).toEqual(before);
+        expect(process.env.PSExecutionPolicyPreference).toBe(host);
+        expect(JSON.stringify(result.events)).not.toContain("PSExecutionPolicyPreference");
+      } finally {
+        rmSync(root, { force: true, recursive: true });
+      }
+    },
+  );
+
   it("keeps the Windows shell toolchain without an unverified ripgrep provider", () => {
     vi.spyOn(agents, "windowsWorkbenchShellEnabled").mockReturnValue(true);
     const root = tmpRoot();
@@ -4012,7 +4557,7 @@ describe("ripgrep on the OpenCode launch", () => {
     }
   });
 
-  it("finds the provisioned executable of a development checkout and honours a verified override", () => {
+  it("verifies the mapped runtime’s search provider and keeps native Windows search independent", () => {
     const root = tmpRoot();
     try {
       const portable = windowsDevLaneRuntime(root);
@@ -4022,7 +4567,7 @@ describe("ripgrep on the OpenCode launch", () => {
         join(checkout ?? root, ".ripgrep", "0.0.0-test", "win32-x64", "rg.exe"),
       );
       const result = launch(root, portable, {
-        native: true,
+        native: false,
         processEnv: CONTENT_ENV,
         key: "win32-x64",
       });
@@ -4033,11 +4578,19 @@ describe("ripgrep on the OpenCode launch", () => {
 
       const named = stage(join(root, "chosen", "rg.exe"));
       const overridden = launch(root, portable, {
-        native: true,
+        native: false,
         processEnv: { ...CONTENT_ENV, [RIPGREP_OVERRIDE_ENV]: join(named, "rg.exe") },
         key: "win32-x64",
       });
       expect(overridden.processEnv?.PATH?.split(delimiter)[0]).toBe(named);
+      const native = launch(root, portable, {
+        native: true,
+        processEnv: { ...CONTENT_ENV, [RIPGREP_OVERRIDE_ENV]: join(named, "rg.exe") },
+        key: "win32-x64",
+      });
+      expect(native.events[0]).toMatchObject({ extra: { outcome: "skipped" } });
+      expect(native.processEnv?.PATH?.split(delimiter)).not.toContain(named);
+      expect(native.processEnv?.PATH?.split(delimiter)).not.toContain(provisioned);
     } finally {
       rmSync(root, { force: true, recursive: true });
     }
@@ -4263,6 +4816,16 @@ describe("grantableWindowsCheckout", () => {
     processEnv: { USERPROFILE: String.raw`C:\Users\dev` },
     runtimeStateRoot: String.raw`C:\Users\dev\keiko-state`,
   };
+
+  it("keeps the Local Undo tree and its ancestors out of inherited checkout grants", () => {
+    expect(grantableWindowsCheckout("D:\\repos\\app", input)).toBe(true);
+    const account =
+      process.platform === "win32" ? userInfo().homedir : input.processEnv.USERPROFILE;
+    for (const folder of ["AppData", "AppData\\Local", "AppData\\Local\\Koc\\private"]) {
+      const path = win32.join(account, folder);
+      expect(grantableWindowsCheckout(path, input)).toBe(false);
+    }
+  });
 
   it("grants an ordinary checkout inside the profile", () => {
     expect(grantableWindowsCheckout(String.raw`C:\Users\dev\src\app`, input)).toBe(true);

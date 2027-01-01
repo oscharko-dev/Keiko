@@ -69,12 +69,19 @@ export const SEARCH_QUALITY_SOURCES = Object.freeze({
     `${SERVER}/src/files-deny.ts`,
     `${SERVER}/src/json-code-fence.ts`,
     `${SERVER}/src/windowsHostPath.ts`,
+    `${SERVER}/src/atlassian/connectorPodSource.ts`,
     `${SERVER}/src/editor/localKnowledgeRetrieval.ts`,
     `${SERVER}/src/local-knowledge-index-lifecycle.ts`,
     `${SERVER}/src/local-knowledge-grounded-qa.ts`,
     `${SERVER}/src/grounded-orchestrator.ts`,
+    // The attribution rule changes the grounded prompt when a selected source could not be read.
+    `${SERVER}/src/github/chatSourceNotice.ts`,
+    // The request for a missing fact is appended to the grounded prompt.
+    `${SERVER}/src/ask-human/model-guidance.ts`,
     `${SERVER}/src/grounded-repo-semantic-search.ts`,
     `${SERVER}/src/content-redactor.ts`,
+    // Sends the question and the indexed passages to the embedding model, one by one or as a batch.
+    `${SERVER}/src/pod-embedding-adapter.ts`,
     `${SERVER}/src/embedding-provider-identity.ts`,
     `${SERVER}/src/gateway-setup-embedding-selection.ts`,
     `${SERVER}/src/silent-reranker.ts`,

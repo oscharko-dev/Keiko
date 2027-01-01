@@ -25,6 +25,8 @@
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="reference.css" />
+    <link rel="stylesheet" href="select.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
   </head>
   <body class="ds book">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -81,8 +83,8 @@
       </nav>
       <section class="stack" id="group-1">
         <h2>Shared controls and workspace</h2>
-        <details id="foundation">
-          <summary>Shared controls and notices</summary>
+        <details id="foundation" open>
+          <summary class="c-disclosure">Shared controls and notices</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -117,8 +119,9 @@
               <h3>Button, icon and toggle</h3>
               <p>
                 Use a verb, one primary action and a pressed or checked mark. Use Lift at text size
-                inside the larger hit area. Never colour Close, Delete or Stop red. Avoid a
-                clickable wrapper around another control.
+                inside the larger hit area. Keep Close, Stop and quiet Delete neutral at rest.
+                Highlight quiet Delete in red on hover or keyboard focus. Use the danger button to
+                confirm a permanent deletion. Avoid a clickable wrapper around another control.
               </p>
               <p>
                 <strong>Access</strong> · Space and Enter activate buttons. A toggle keeps the same
@@ -126,7 +129,7 @@
               </p>
             </div>
             <div class="compact-stack">
-              <h3>KeikoSelect and stepper</h3>
+              <h3><a href="components.html#select">KeikoSelect</a> and stepper</h3>
               <p>
                 Show the selected value and units. Clamp increments at the declared bounds and allow
                 direct numeric entry. Do not commit an option on hover or change a number on
@@ -169,7 +172,7 @@
           </div>
         </details>
         <details id="dialogs">
-          <summary>Dialogs, sheets and the viewer</summary>
+          <summary class="c-disclosure">Dialogs, sheets and the viewer</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -257,7 +260,7 @@
           </div>
         </details>
         <details id="start">
-          <summary>Launch, pairing and recovery</summary>
+          <summary class="c-disclosure">Launch, pairing and recovery</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -343,7 +346,7 @@
           </div>
         </details>
         <details id="shell">
-          <summary>Desktop, rails and workspace</summary>
+          <summary class="c-disclosure">Desktop, rails and workspace</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -378,22 +381,84 @@
               <p>
                 Use the content area after zoom. Chat below 430 CSS pixels wide uses its mini view.
                 Under 360 wide or 320 high use minimal Chat, keeping the draft when the layout
-                changes. Other windows use the registered minimum width and height. Below either,
-                show the window icon, name and a quiet instruction to enlarge or zoom out.
+                changes. Other windows use the registered content width and height. Below either
+                size, show the window icon and title with a button that fits the content inside the
+                window's existing zoom range. Keep this panel at its ordinary size. At minimum zoom
+                offer Unlock layout if needed, then Full screen. A full-screen window can offer Zoom
+                workspace out while the workspace zoom can still decrease.
               </p>
               <p>
                 <strong>Access</strong> · Keep keyboard access to resize and zoom. Move focus to the
-                frame when content becomes unavailable. Announce the fallback once and restore the
-                previous control when the pane fits.
+                frame when the recovery button disappears. Keep the fallback scrollable so its
+                action is visible on keyboard focus.
               </p>
+              <div id="small-window-recovery" class="row">
+                <div class="card compact-stack" lang="en">
+                  <strong>Too small to show Git</strong>
+                  <span>Enlarge the window or zoom its content out</span>
+                  <div><button class="c-btn">Fit content</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <strong>Zu klein für Git</strong>
+                  <span>Vergrößere das Fenster oder zoome den Inhalt heraus</span>
+                  <div><button class="c-btn">Inhalt einpassen</button></div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="card compact-stack" lang="en">
+                  <span>Unlock the layout to enlarge this window.</span>
+                  <div><button class="c-btn">Unlock layout</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <span>Entsperre die Anordnung, um dieses Fenster zu vergrößern.</span>
+                  <div><button class="c-btn">Anordnung entsperren</button></div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="card compact-stack" lang="en">
+                  <span>Use the full workspace to make room for this window.</span>
+                  <div><button class="c-btn">Full screen</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <span
+                    >Nutze die ganze Arbeitsfläche, um Platz für dieses Fenster zu schaffen.</span
+                  >
+                  <div><button class="c-btn">Vollbild</button></div>
+                </div>
+              </div>
+              <div class="row">
+                <div class="card compact-stack" lang="en">
+                  <span>Zoom the workspace out to make room for this window.</span>
+                  <div><button class="c-btn">Zoom workspace out</button></div>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <span
+                    >Verkleinere die Arbeitsfläche, um Platz für dieses Fenster zu schaffen.</span
+                  >
+                  <div><button class="c-btn">Arbeitsfläche verkleinern</button></div>
+                </div>
+              </div>
+              <p>At the lowest zoom levels for both the content and the workspace:</p>
+              <div class="row">
+                <div class="card compact-stack" lang="en">
+                  <span>Zoom the browser out to make room for this window.</span>
+                </div>
+                <div class="card compact-stack" lang="de">
+                  <span
+                    >Verkleinere den Browser-Zoom, um Platz für dieses Fenster zu schaffen.</span
+                  >
+                </div>
+              </div>
             </div>
             <div class="compact-stack">
-              <h3>New chat and Files</h3>
+              <h3>New chat, Files and Editor</h3>
               <p>
                 The rail opens a task-specific dialog for each action. In New chat, select the
-                initial title so typing replaces it. In Files, show the selected folder and Browse
-                together. Cancelling native Browse keeps the previous value. A denied folder leaves
-                the dialog open with a usable next action. Never recreate the retired launcher.
+                initial title so typing replaces it. In Files and Editor, show the folder and Browse
+                together. Suggest an available folder once while the field is untouched. Keep the
+                field empty after the person clears it. Cancelling native Browse keeps the previous
+                value. A denied folder leaves the dialog open with a usable next action. Never
+                recreate the retired launcher.
               </p>
               <p>
                 <strong>Access</strong> · Focus the first editable field or the dialog itself.
@@ -463,7 +528,7 @@
       <section class="stack" id="group-2">
         <h2>Conversations and input</h2>
         <details id="composer">
-          <summary>Shared composer and attachments</summary>
+          <summary class="c-disclosure">Shared composer and attachments</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -496,12 +561,12 @@
               <h3>ComposerShell and MarkdownComposer</h3>
               <p>
                 Use the same surface, inset, two-line input, 220 CSS pixel growth limit, notice,
-                wrapping model group and final action group everywhere. Keep toolbar, source chips
-                and attachment strip in shared slots. Never add Chat-only or Workbench-only radius,
-                typography or hover rules. The
-                <a href="DECISIONS.md">proposed shared layout</a> keeps a visible model label in
-                both windows. Wrap the actions first, then shorten a long label while retaining its
-                full name in the picker. Do not shrink targets to keep a row intact.
+                model group and final action group everywhere, in one row. Keep toolbar, source
+                chips and attachment strip in shared slots. Never add Chat-only or Workbench-only
+                radius, typography or hover rules. In a narrow window controls give way in
+                <a href="components.html#composer-narrow">one fixed order</a>, behind ＋ or down to
+                their icon, with the full name in the tooltip and the picker. Never shrink a target
+                or start a second row.
               </p>
               <p>
                 <strong>Access</strong> · The window heading identifies the draft. Give the input an
@@ -538,11 +603,11 @@
             <div class="compact-stack">
               <h3>Speed, start and stop</h3>
               <p>
-                Show measured rate, units and optional first output time. The gauge is the one
-                colour exception (owner decision): green fast, amber moderate, red slow, with the
-                needle and text as the redundant cue. Leave unavailable values unmeasured. Never
-                announce every tick. Disable repeated starts while pending and confirm cancellation
-                before returning to idle.
+                Show measured rate, units and the measured step's first output time when known. The
+                gauge is the one colour exception (owner decision): green fast, amber moderate, red
+                slow, with the needle and text as the redundant cue. Leave unavailable values
+                unmeasured. Never announce every tick. Disable repeated starts while pending and
+                confirm cancellation before returning to idle.
               </p>
               <p>
                 <strong>Access</strong> · Show detail on focus or hover and dismiss with Escape.
@@ -557,7 +622,7 @@
           </div>
         </details>
         <details id="voice">
-          <summary>Voice, playback and presence</summary>
+          <summary class="c-disclosure">Voice, playback and presence</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -591,8 +656,9 @@
               <p>
                 Place Start dictation beside the draft. Show Listening, Processing and Stopped as
                 text. Insert a confirmed transcript at the caret and preserve the original on
-                failure. Do not turn denied microphone access into an alarm or let an animated wave
-                imply recording.
+                failure. Name the cause beside the draft and give a next step, such as connecting a
+                microphone or typing the message. Do not turn denied microphone access into an alarm
+                or let an animated wave imply recording.
               </p>
               <p>
                 <strong>Access</strong> · Keyboard users can stop and review text. Provide a
@@ -631,7 +697,7 @@
           </div>
         </details>
         <details id="chat">
-          <summary>Chat, streaming and history</summary>
+          <summary class="c-disclosure">Chat, streaming and history</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -708,7 +774,7 @@
           </div>
         </details>
         <details id="evidence">
-          <summary>Sources, context and citations</summary>
+          <summary class="c-disclosure">Sources, context and citations</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -811,7 +877,7 @@
           </div>
         </details>
         <details id="skills">
-          <summary>Skills and template authoring</summary>
+          <summary class="c-disclosure">Skills and template authoring</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -884,7 +950,7 @@
           </div>
         </details>
         <details id="jira">
-          <summary>Jira tasks, review and reports</summary>
+          <summary class="c-disclosure">Jira tasks, review and reports</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -963,7 +1029,7 @@
       <section class="stack" id="group-3">
         <h2>Coding and execution</h2>
         <details id="intake">
-          <summary>Tasks, history and decisions</summary>
+          <summary class="c-disclosure">Tasks, history and decisions</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1050,7 +1116,7 @@
           </div>
         </details>
         <details id="workbench">
-          <summary>Coding Workbench and agent runs</summary>
+          <summary class="c-disclosure">Coding Workbench and agent runs</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1162,7 +1228,7 @@
           </div>
         </details>
         <details id="changes">
-          <summary>Changes, review and verification</summary>
+          <summary class="c-disclosure">Changes, review and verification</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1248,7 +1314,7 @@
           </div>
         </details>
         <details id="runtime">
-          <summary>Terminal, commands and runtime</summary>
+          <summary class="c-disclosure">Terminal, commands and runtime</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1339,7 +1405,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
       <section class="stack" id="group-4">
         <h2>Files, editing and delivery</h2>
         <details id="files">
-          <summary>Files, projects and search</summary>
+          <summary class="c-disclosure">Files, projects and search</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1428,7 +1494,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
           </div>
         </details>
         <details id="editor">
-          <summary>Human editor and Monaco</summary>
+          <summary class="c-disclosure">Human editor and Monaco</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1490,7 +1556,11 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
               <p>
                 Keep the full symbol path accessible. Match each history entry to a revision and
                 disclose the associated hunk. Show loading, no symbols and failed lookup separately.
-                Do not replace source on preview or silently move the caret as results arrive.
+                Do not replace source on preview or silently move the caret as results arrive. In
+                Search, changing the query or replacement dismisses the replace review. Preview the
+                current terms to review and apply the edits. An insertion at an empty match needs
+                the same file text that was shown during review. If the file or open buffer changes,
+                show a calm conflict and offer a fresh preview.
               </p>
               <p>
                 <strong>Access</strong> · Use arrow navigation in outlines and a labelled return
@@ -1518,7 +1588,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
           </div>
         </details>
         <details id="debug">
-          <summary>Debug, problems and calls</summary>
+          <summary class="c-disclosure">Debug, problems and calls</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1603,7 +1673,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
           </div>
         </details>
         <details id="delivery">
-          <summary>Git and GitHub delivery</summary>
+          <summary class="c-disclosure">Git and GitHub delivery</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1693,7 +1763,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
           </div>
         </details>
         <details id="settings">
-          <summary>Settings, model roles and MCP</summary>
+          <summary class="c-disclosure">Settings, model roles and MCP</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -1817,7 +1887,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
       <section class="stack" id="group-5">
         <h2>Knowledge, operations and retained UI</h2>
         <details id="pods">
-          <summary>Knowledge Pods and local sources</summary>
+          <summary class="c-disclosure">Knowledge Pods and local sources</summary>
           <div class="stack">
             <aside class="box compact-stack" aria-label="Embedding model change">
               <strong>Review the new embedding model</strong>
@@ -1936,7 +2006,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
           </div>
         </details>
         <details id="connections">
-          <summary>Jira and GitHub Pod connections</summary>
+          <summary class="c-disclosure">Jira and GitHub Pod connections</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -2010,7 +2080,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
           </div>
         </details>
         <details id="relationships">
-          <summary>Relationships and impact</summary>
+          <summary class="c-disclosure">Relationships and impact</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -2085,7 +2155,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
           </div>
         </details>
         <details id="operations">
-          <summary>Trust, updates and diagnostics</summary>
+          <summary class="c-disclosure">Trust, updates and diagnostics</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -2182,7 +2252,7 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
           </div>
         </details>
         <details id="hidden">
-          <summary>Hidden and retired surfaces</summary>
+          <summary class="c-disclosure">Hidden and retired surfaces</summary>
           <div class="stack">
             <figure
               class="box compact-stack"
@@ -2270,27 +2340,22 @@ FAIL  duration.test.ts&#10;Expected 1.5 s, received 2 s&#10;1 failed · exit 1</
       </section>
     </main>
     <template id="preview">
-      <label class="row key"
-        >Preview
-        <span class="c-select"
-          ><select>
-            <option value="empty">Empty</option>
-            <option value="loading">Loading</option>
-            <option value="ready" selected>Ready</option>
-            <option value="failed">Failed</option>
-            <option value="unavailable">Unavailable</option></select
-          ><span
-            class="ico chev"
-            data-licon="chevron"
-            data-size="16"
-            aria-hidden="true"
-          ></span></span
-      ></label>
+      <div class="row key">
+        <label for="example-preview-trigger">Preview</label>
+        <keiko-select id="example-preview" aria-label="Preview">
+          <span data-option="empty">Empty</span>
+          <span data-option="loading">Loading</span>
+          <span data-option="ready" data-selected>Ready</span>
+          <span data-option="failed">Failed</span>
+          <span data-option="unavailable">Unavailable</span>
+        </keiko-select>
+      </div>
       <output class="hint"><span class="mark" aria-hidden="true"></span><span></span></output>
       <div role="alert" class="hint failed">
         <span class="mark" aria-hidden="true"></span><span></span>
       </div>
     </template>
+    <script src="select.js"></script>
     <script src="reference.js"></script>
     <script src="surface-examples.js"></script>
     <script src="theme-control.js"></script>

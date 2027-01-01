@@ -16,8 +16,24 @@ interface HeldRequest {
   readonly correlationId: string;
 }
 let heldUseInChat: readonly HeldRequest[] = [];
+let expiryTimer: number | undefined;
 /** A person who waited longer has moved on: a chat that opens by itself then only surprises. */
 export const USE_IN_CHAT_HOLD_MS = 30_000;
+
+// A failed import may leave no future click or mount to inspect the queue.
+function scheduleExpiry(): void {
+  const oldest = heldUseInChat[0];
+  if (oldest === undefined || expiryTimer !== undefined) return;
+  const remaining = oldest.at + USE_IN_CHAT_HOLD_MS - performance.now();
+  expiryTimer = window.setTimeout(
+    () => {
+      expiryTimer = undefined;
+      liveRequests();
+      scheduleExpiry();
+    },
+    Math.max(0, Math.ceil(remaining)),
+  );
+}
 
 /** Drops what waited too long, and says so: a click that did nothing must be explainable. */
 function liveRequests(): readonly HeldRequest[] {
@@ -41,6 +57,7 @@ function holdUseInChat(payload: LocalKnowledgeConnectorDragPayload): void {
     return;
   const correlationId = newClientCorrelationId();
   heldUseInChat = [...held, { payload, at: performance.now(), correlationId }];
+  scheduleExpiry();
   reportClientDiagnostic("Knowledge Pod use in chat waits for the workspace bridge to load.", {
     correlationId,
   });
@@ -49,6 +66,8 @@ function holdUseInChat(payload: LocalKnowledgeConnectorDragPayload): void {
 /** The held requests, once: the bridge calls this as soon as it can answer. */
 export function takeHeldUseInChat(): readonly LocalKnowledgeConnectorDragPayload[] {
   const held = liveRequests();
+  window.clearTimeout(expiryTimer);
+  expiryTimer = undefined;
   heldUseInChat = [];
   return held.map(({ payload }) => payload);
 }

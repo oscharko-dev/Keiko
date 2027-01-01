@@ -1,6 +1,10 @@
 "use client";
 
-import type { OptionalWidgetTranslate as I18nTranslate } from "@/lib/optional-widget-i18n";
+import { FileTypeIcon } from "../../../files/FileTypeIcon";
+import {
+  useOptionalWidgetTranslate,
+  type OptionalWidgetTranslate as I18nTranslate,
+} from "@/lib/optional-widget-i18n";
 
 // Shared parsed-diff view (generalized from ReviewWidget, Epic #1571 / Issue #1574). Renders the
 // unified-diff line/hunk/file structure produced by parseUnifiedDiff. Both the agent run-report
@@ -156,12 +160,18 @@ function adoptDiffLineFocus(focus: DiffLineFocus, target: EventTarget | null): v
 }
 
 /** One sequential entry to the visible page's line controls, with native button activation. */
-export function DiffLineKeyboardScope({ children }: { readonly children: ReactNode }): ReactNode {
+export function DiffLineKeyboardScope({
+  children,
+  enabled = true,
+}: {
+  readonly children: ReactNode;
+  readonly enabled?: boolean;
+}): ReactNode {
   const root = useRef<HTMLDivElement>(null);
   const focus = useRef<DiffLineFocus>({ controls: [], tabStop: null, focusedLine: null });
   useLayoutEffect(() => {
     const element = root.current;
-    if (element === null) return;
+    if (!enabled || element === null) return;
     const lineFocus = focus.current;
     const synchronize = (): void => syncDiffLineFocus(element, lineFocus);
     const onFocus = (event: FocusEvent): void => adoptDiffLineFocus(lineFocus, event.target);
@@ -180,11 +190,14 @@ export function DiffLineKeyboardScope({ children }: { readonly children: ReactNo
     observer.observe(element, { childList: true, subtree: true });
     return (): void => {
       observer.disconnect();
+      lineFocus.controls = [];
+      lineFocus.tabStop = null;
+      lineFocus.focusedLine = null;
       element.removeEventListener("focusin", onFocus, true);
       element.removeEventListener("focusout", onBlur, true);
       element.removeEventListener("keydown", onKey);
     };
-  }, []);
+  }, [enabled]);
 
   return <div ref={root}>{children}</div>;
 }
@@ -389,6 +402,7 @@ function DiffFilePath({
   if (openFile === undefined || file.status === "deleted") {
     return (
       <span className="rv-path" data-diff-part="path">
+        <FileTypeIcon name={file.path} size={14} inline />
         {file.path}
       </span>
     );
@@ -402,6 +416,7 @@ function DiffFilePath({
       title={openFile.label(file.path)}
       onClick={() => openFile.open(file.path, firstChangedLine(file))}
     >
+      <FileTypeIcon name={file.path} size={14} inline />
       {file.path}
     </button>
   );
@@ -417,10 +432,6 @@ function presentationLanguage(
   if (presentation?.plainUnknownLanguage !== true) return ext;
   const name = path.split("/").pop() ?? path;
   return langOf(name) === "code" ? undefined : name;
-}
-
-function useTranslate(translate: I18nTranslate | undefined): string {
-  return translate?.("chat.repository.role.file") ?? "file";
 }
 
 export function DiffFileSection({
@@ -445,7 +456,8 @@ export function DiffFileSection({
         : { path: file.path, oldPath: file.oldPath ?? file.path, target: commentLine },
     [commentLine, file.path, file.oldPath],
   );
-  const fileLabel = useTranslate(translate);
+  const fallback = useOptionalWidgetTranslate();
+  const t = translate ?? fallback;
   const cf = changedFiles.find((c) => c.path === file.path);
   const ext = file.path.includes(".") ? (file.path.split(".").pop() ?? "code") : "code";
   const lang = presentationLanguage(file.path, ext, presentation);
@@ -465,9 +477,7 @@ export function DiffFileSection({
           </span>
         )}
         {labels?.fileState === undefined && (
-          <span className="rv-sr-only">
-            {file.status} {fileLabel}
-          </span>
+          <span className="rv-sr-only">{t(`chat.repository.fileStatus.${file.status}`)}</span>
         )}
         {fileState !== undefined && <span className="rv-oldpath">{fileState}</span>}
         <span className="spacer" />

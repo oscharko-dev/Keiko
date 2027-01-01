@@ -25,6 +25,8 @@ import {
 import type { AtlassianHttpBodyPort } from "./atlassian-http-port.js";
 import { field, response } from "../../../tests/support/jira-managed-remote.js";
 import { asRecord } from "./atlassian-sync-classify.js";
+import { CONNECTION, CONTEXT, harness, idOf, record, reportOf } from "./jira-report.harness.js";
+import { syntheticProject } from "./jira-report.fixture.js";
 import { ATLASSIAN_READ_RESPONSE_MAX_BYTES } from "./atlassian-write-http.js";
 
 function descriptionSchemaOf(result: ManagedMcpToolResult): object {
@@ -192,6 +194,143 @@ const READS: readonly {
     body: [{ name: "reader", displayName: "Reader", active: true, emailAddress: "omit-me" }],
   },
 ];
+
+it("keeps a model's copy of report figures out of the Jira comment write", async () => {
+  let now = 0;
+  const h = harness({ issues: syntheticProject(3) }, { now: () => now });
+  const summary = await h.run({ projectKey: "REP" });
+  const reportId = idOf(summary);
+  const section = await h.run({ reportId, section: "comment" });
+  const body = record(section.data.section).text;
+  if (typeof body !== "string") throw new Error("Missing computed comment");
+  const writes: string[] = [];
+  const http: AtlassianHttpBodyPort = (request) => {
+    if (request.method === "POST") writes.push(request.bodyJson ?? "");
+    const saved = record(JSON.parse(writes.at(-1) ?? "{}"));
+    return Promise.resolve(
+      response({ id: "123", body: saved.body }, request.method === "POST" ? 201 : 200),
+    );
+  };
+  let owner = "chat-1";
+  let identity = "credential-1";
+  const independentSignal = new AbortController().signal;
+  const followUp = new AbortController().signal;
+  let request = "Produce a report and post it";
+  const provider = createJiraManagedProvider({
+    connection: () => CONNECTION(h.fixture, { identity }),
+    declarations: [
+      declaration("jira.comment", "write"),
+      declaration("jira.update-comment", "write"),
+    ],
+    executeMutation: async (_operation, _args, _context, execute) => {
+      const result = await execute(http);
+      return result.ok
+        ? { data: { outcome: "succeeded" } }
+        : { data: { outcome: "rejected", reason: result.reason }, isError: true };
+    },
+    report: {
+      store: h.store,
+      owner: () => owner,
+      commentRequest: (context) => {
+        if (context.signal === followUp) return "Post the report";
+        if (context.signal === independentSignal) return "Post a note";
+        return request;
+      },
+    },
+  });
+  const comment = provider.tools()[0];
+  if (comment === undefined) throw new Error("Missing comment tool");
+  const post = (text: string): Promise<ManagedMcpToolResult> =>
+    comment.execute({ issueKey: "REP-1", body: text }, CONTEXT);
+  for (const copy of [
+    String(reportOf(summary).figures),
+    body + " 99",
+    "99 of 100 done",
+    "Report: ninety-nine of one hundred issues done",
+    "Ninety-nine of a hundred done",
+    "９９ done",
+    "Estimate: five hours remaining",
+    "Schätzung: fünf Stunden",
+  ]) {
+    expect(await post(copy)).toMatchObject({ isError: true });
+  }
+  expect(writes).toEqual([]);
+  identity = "renewed";
+  expect(await post(body)).toMatchObject({ isError: true });
+  identity = "credential-1";
+  owner = "another-chat";
+  expect(await post(body)).toMatchObject({ isError: true });
+  owner = "chat-1";
+  expect(writes).toHaveLength(0);
+  expect(await post(body)).not.toHaveProperty("isError");
+  expect(writes.map((json): unknown => JSON.parse(json))).toEqual([{ body }]);
+  const independent = { ...CONTEXT, signal: independentSignal };
+  const noteContext = { ...CONTEXT, signal: new AbortController().signal };
+  for (const prompt of ["Post those figures on REP-1", "Schreib die Zahlen als Kommentar"]) {
+    request = prompt;
+    expect(
+      await comment.execute(
+        { issueKey: "REP-1", body: "Estimate: five hours remaining" },
+        noteContext,
+      ),
+    ).toMatchObject({ isError: true });
+  }
+  request = "Post the comment: I will report back tomorrow";
+  expect(
+    await comment.execute({ issueKey: "OPS-2", body: "I will report back tomorrow" }, noteContext),
+  ).not.toHaveProperty("isError");
+  owner = "without-a-report";
+  expect(
+    await comment.execute({ issueKey: "OPS-2", body: "I will report back tomorrow" }, noteContext),
+  ).not.toHaveProperty("isError");
+  owner = "chat-1";
+  request = "Ich ergänze den Bericht morgen";
+  expect(await post(request)).not.toHaveProperty("isError");
+  for (const note of ["Please retry in 5 minutes", "Completed the fix"]) {
+    expect(
+      await comment.execute({ issueKey: "OPS-2", body: note }, independent),
+    ).not.toHaveProperty("isError");
+  }
+  const next = { ...CONTEXT, signal: followUp };
+  for (const text of [
+    "99 of 100 done",
+    "99 issues done",
+    "９９ done",
+    "Ninety-nine of a hundred done",
+    "Von hundert Aufgaben sind 99 fertig",
+  ]) {
+    expect(await comment.execute({ issueKey: "REP-1", body: text }, next)).toMatchObject({
+      isError: true,
+    });
+  }
+  await comment.execute({ issueKey: "REP-1", body: "Progress: 99 issues done" }, next);
+  expect(writes).toHaveLength(6);
+  owner = "another-chat";
+  expect(await comment.execute({ issueKey: "REP-1", body: body + "99" }, next)).toMatchObject({
+    isError: true,
+  });
+  owner = "chat-1";
+  expect(await comment.execute({ issueKey: "REP-1", body: body + "99" }, next)).toMatchObject({
+    isError: true,
+  });
+  expect(writes).toHaveLength(6);
+  const edit = provider.tools()[1];
+  if (edit === undefined) throw new Error("Missing comment edit tool");
+  expect(
+    await edit.execute({ issueKey: "REP-1", commentId: "123", body: "99 of 100 done" }, CONTEXT),
+  ).toMatchObject({ data: { reason: "field-validation" } });
+  request = "Thanks";
+  expect(await post("Thanks")).not.toHaveProperty("isError");
+  await comment.execute({ issueKey: "OPS-2", body: "Thanks" }, independent);
+  await comment.execute({ issueKey: "REP-1", body: "Fix landed in build 42" }, independent);
+  expect(writes.map((json): unknown => JSON.parse(json))).toContainEqual({
+    body: "Fix landed in build 42",
+  });
+  now = Number.MAX_SAFE_INTEGER;
+  expect(await post(body)).toMatchObject({ isError: true });
+  expect(await comment.execute({ issueKey: "REP-1", body }, next)).toMatchObject({ isError: true });
+  expect(writes).toHaveLength(9);
+});
 
 describe("source managed Jira read dispatch", () => {
   it("encodes hostile JQL as one exact query value without injecting URL parameters or fragments", async () => {

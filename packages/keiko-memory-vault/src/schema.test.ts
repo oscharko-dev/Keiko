@@ -1,3 +1,4 @@
+import { setStoredDataObserver } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { describe, expect, it } from "vitest";
 import { DatabaseSync } from "node:sqlite";
 import {
@@ -63,6 +64,31 @@ describe("runMigrations", () => {
     runMigrations(db, TEST_CIPHER);
     expect(userVersion(db)).toBe(MEMORY_VAULT_SCHEMA_VERSION);
     db.close();
+  });
+
+  it("tells a waiting launcher only about the upgrade of an existing vault", () => {
+    const seen: string[] = [];
+    setStoredDataObserver(() => {
+      seen.push("begins");
+      return (): void => void seen.push("ended");
+    });
+    try {
+      const db = openMemDb();
+      runMigrations(db, TEST_CIPHER);
+      runMigrations(db, TEST_CIPHER);
+      expect(seen).toEqual([]);
+      const old = openMemDb();
+      const [first] = MIGRATIONS;
+      if (first === undefined) throw new Error("no first migration");
+      old.exec(first.sql);
+      old.exec("PRAGMA user_version = 1");
+      runMigrations(old, TEST_CIPHER);
+      expect(seen).toEqual(["begins", "ended"]);
+      db.close();
+      old.close();
+    } finally {
+      setStoredDataObserver(undefined);
+    }
   });
 
   it("migrates an empty user_version=0 DB forward to the current version", () => {

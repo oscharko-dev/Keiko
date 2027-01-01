@@ -1,3 +1,4 @@
+import { openOnlyWorkbench } from "./open-only-workbench.js";
 import { selectWorkbenchAction } from "./workbench-frame-actions.js";
 import { expect, type Page } from "@playwright/test";
 import type {
@@ -22,6 +23,8 @@ export interface LiveRuntimeFixtureOptions {
   readonly deploymentCeiling?: CodingWorkbenchMode;
   readonly requestedMode?: CodingWorkbenchMode;
   readonly eventCount?: number;
+  /** A Workbench waiting for model setup, before any task starts. */
+  readonly modelBlocker?: "missing-config" | "conversation-not-ready";
   readonly authStatus?: FixtureAuthStatus;
   readonly runtimeAvailable?: boolean;
   readonly disconnectStreamOnce?: boolean;
@@ -64,13 +67,8 @@ export async function installLiveCodingWorkbenchRuntime(
       await page.goto("/");
       const launcher = page.getByRole("button", { name: "Coding Workbench", exact: true });
       const heading = page.getByRole("heading", { name: "Coding Workbench", exact: true });
-      // Exact names avoid the window controls; retry only while a pre-hydration click is ignored.
-      // The launcher opens one more Workbench per click, so it is clicked only while none is open.
-      await expect(launcher).toBeVisible();
-      await expect(async () => {
-        if ((await heading.count()) === 0) await launcher.click();
-        await expect(heading).toBeVisible({ timeout: 2_000 });
-      }).toPass({ timeout: 15_000 });
+      // Exact names avoid the window controls.
+      await openOnlyWorkbench(page, launcher);
       await expect(heading).toBeVisible({ timeout: 15_000 });
     },
     // The session context (task id · branch · health) and the server-confirmed effective mode

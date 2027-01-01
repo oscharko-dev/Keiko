@@ -65,6 +65,7 @@ export interface ConfiguredCapabilityProvider {
 }
 
 export interface ConfiguredCapabilitySource {
+  readonly modelsMissingCredentials?: readonly string[];
   readonly providers: readonly ConfiguredCapabilityProvider[];
   readonly capabilities?: readonly ModelCapability[] | undefined;
   readonly retrieval?: RetrievalModelsConfig | undefined;
@@ -204,10 +205,16 @@ function outranksForSelection(
   return COST_RANK[candidate.costClass] < COST_RANK[best.costClass];
 }
 
+function centralEmbeddingUnavailable(config: ConfiguredCapabilitySource): boolean {
+  const selected = config.retrieval?.embeddingModelId;
+  return selected !== undefined && config.modelsMissingCredentials?.includes(selected) === true;
+}
+
 export function selectConfiguredModel(
   config: ConfiguredCapabilitySource,
   query: ModelSelectionQuery,
 ): string | undefined {
+  if (query.kind === "embedding" && centralEmbeddingUnavailable(config)) return undefined;
   const central = centralEmbeddingCapability(config, query);
   if (central !== undefined) return central.id;
   let best: ModelCapability | undefined;

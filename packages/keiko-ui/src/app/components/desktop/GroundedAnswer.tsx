@@ -7,6 +7,8 @@
 // UI's lib/types re-export. Citations are static evidence references until a future change wires
 // them to the Files-window preview at the cited line range.
 
+import { FileTypeIcon } from "./files/FileTypeIcon";
+import { fileTypeOf } from "./files/file-types";
 import { useCallback, useId, useMemo, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -511,6 +513,29 @@ function useCitationReference(
   );
 }
 
+// What stands before a citation's text: the document's format, and the file's icon where the
+// reference is not a link that draws its own.
+function CitationLead({
+  documentFormat,
+  plainPath,
+}: {
+  readonly documentFormat: string | undefined;
+  readonly plainPath: string | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  return (
+    <>
+      {documentFormat === undefined ? null : (
+        <>
+          <span className="grounded-citation-doc-badge">{documentFormat}</span>
+          <span className="sr-only">{t("grounded.citation.extractedText")}</span>
+        </>
+      )}
+      {plainPath === undefined ? null : <FileTypeIcon name={plainPath} size={14} inline />}
+    </>
+  );
+}
+
 function CitationReference({
   citation,
   repositoryRoots,
@@ -533,12 +558,10 @@ function CitationReference({
     repositoryRoots.length > 0;
   return (
     <span className="grounded-citation" title={citationTitle(citation, t)}>
-      {documentFormat === undefined ? null : (
-        <>
-          <span className="grounded-citation-doc-badge">{documentFormat}</span>
-          <span className="sr-only">{t("grounded.citation.extractedText")}</span>
-        </>
-      )}
+      <CitationLead
+        documentFormat={documentFormat}
+        plainPath={canOpenRepositoryCitation ? undefined : citation.scopePath}
+      />
       <span className="grounded-citation-range">
         {canOpenRepositoryCitation ? (
           <RepositoryReferenceInline
@@ -790,6 +813,7 @@ const ACTIVITY_REASON_LABELS: Record<KnowledgePodRetrievalActivityReasonCode, Me
   "answer-grounding-rejected": "grounded.activity.reason.answer-grounding-rejected",
   "no-evidence-stated": "grounded.activity.reason.no-evidence-stated",
   "no-evidence": "grounded.activity.reason.no-evidence",
+  "passages-shortened": "grounded.activity.reason.passages-shortened",
   "empty-query": "grounded.activity.reason.empty-query",
   "empty-answer": "grounded.activity.reason.empty-answer",
   "embedding-failed": "grounded.activity.reason.embedding-failed",
@@ -814,6 +838,24 @@ function reindexPodNames(answer: GroundedAnswer): readonly string[] {
   return answer.retrievalActivity?.pods.filter(podNeedsReindex).map((pod) => pod.displayName) ?? [];
 }
 
+function FollowUpSearchNotice({ answer }: { readonly answer: GroundedAnswer }): ReactNode {
+  const t = useTranslate();
+  if (answer.groundingKind !== "local-knowledge") return null;
+  if (answer.followUpSearchFailed === true) {
+    return (
+      <div className="grounded-meta" role="note">
+        {t(answer.noEvidence ? "grounded.detail.searchFailed" : "grounded.detail.earlierResults")}
+      </div>
+    );
+  }
+  if (answer.followUpSearchAddedPassages !== true) return null;
+  return (
+    <div className="grounded-meta" role="note">
+      {t("grounded.detail.morePassages")}
+    </div>
+  );
+}
+
 function KnowledgePodReindexNotice({ answer }: { readonly answer: GroundedAnswer }): ReactNode {
   const locale = useLocale();
   const windows = useConnectorWindows();
@@ -822,7 +864,7 @@ function KnowledgePodReindexNotice({ answer }: { readonly answer: GroundedAnswer
   const omittedCount = answer.retrievalActivity?.summary.omittedReindexRequiredCount ?? 0;
   const notice = groundedReindexNotice(locale, names);
   return (
-    <div role="note" className={`grounded-meta ${activityBadgeStyles.cmpReindexNotice}`}>
+    <div role="note" className={activityBadgeStyles.cmpReindexNotice}>
       <p>
         {omittedCount > 0 ? `${notice} ${groundedReindexOverflow(locale, omittedCount)}` : notice}
       </p>
@@ -1023,6 +1065,18 @@ function UnverifiedSupportBadge(): ReactNode {
       {t("grounded.citation.unverified")}
     </span>
   );
+}
+
+// A Pod citation reads "report.pdf · page 3": the document's name comes first. A page of a manual
+// or a Jira issue carries no file type, and gets no file's icon.
+function KnowledgeDocumentIcon({
+  citation,
+}: {
+  readonly citation: LocalKnowledgeEvidenceCitation;
+}): ReactNode {
+  const [documentName = ""] = citation.label.split(" · ");
+  if (citation.htmlManual !== undefined || fileTypeOf(documentName).key === "other") return null;
+  return <FileTypeIcon name={documentName} size={14} inline />;
 }
 
 function knowledgeCitationLabel(
@@ -1253,6 +1307,7 @@ function KnowledgeEditorCitationChip({
           void controller.openCitation(citation);
         }}
       >
+        <KnowledgeDocumentIcon citation={citation} />
         <span className="grounded-citation-range">{label}</span>
         {unverified ? <UnverifiedSupportBadge /> : null}
         <span className="grounded-citation-action-label">{actionLabel}</span>
@@ -1289,6 +1344,7 @@ function KnowledgeCitationWithoutPdf({
   }
   return (
     <span className="grounded-citation" title={knowledgeCitationTitle(citation, t)}>
+      <KnowledgeDocumentIcon citation={citation} />
       <span className="grounded-citation-range">{label}</span>
       {unverified ? <UnverifiedSupportBadge /> : null}
     </span>
@@ -1352,6 +1408,7 @@ function KnowledgeCitationChip({
         void citationPreview.openCitation(citation, "citation-chip");
       }}
     >
+      <KnowledgeDocumentIcon citation={citation} />
       <span className="grounded-citation-range">{label}</span>
       {unverified ? <UnverifiedSupportBadge /> : null}
       <span className="grounded-citation-action-label">{actionLabel}</span>
@@ -1361,6 +1418,7 @@ function KnowledgeCitationChip({
 
 const UNCERTAINTY_KIND_LABEL_KEYS: ReadonlyMap<string, MessageKey> = new Map([
   ["no-evidence", "grounded.uncertainty.kind.noEvidence"],
+  ["passages-shortened", "grounded.uncertainty.kind.passagesShortened"],
   ["stale-evidence", "grounded.uncertainty.kind.staleEvidence"],
   ["scope-incomplete", "grounded.uncertainty.kind.scopeIncomplete"],
   ["budget-clipped", "grounded.uncertainty.kind.budgetClipped"],
@@ -1376,6 +1434,7 @@ const UNCERTAINTY_KIND_LABEL_KEYS: ReadonlyMap<string, MessageKey> = new Map([
 
 const RETRIEVAL_UNCERTAINTY_DETAIL_KEYS: ReadonlyMap<string, MessageKey> = new Map([
   ["no-evidence", "grounded.detail.noEvidence"],
+  ["passages-shortened", "grounded.detail.passagesShortened"],
   ["stale-evidence", "grounded.detail.staleEvidence"],
   ["scope-incomplete", "grounded.detail.scopeIncomplete"],
   ["budget-clipped", "grounded.detail.budgetClipped"],
@@ -1848,8 +1907,14 @@ function needsGenericNoEvidenceWarning(
     reindexPodNames(answer).length > 0;
   return (
     !hasNamedRefusal &&
+    !readShortenedPassagesOnly(answer) &&
     (markerHasNoEvidence || (answer.groundingKind === "local-knowledge" && answer.noEvidence))
   );
+}
+
+// No evidence in cut passages is not "no evidence in the documents": it has its own line.
+function readShortenedPassagesOnly(answer: GroundedAnswer): boolean {
+  return answer.uncertainty.some((marker) => marker.kind === "passages-shortened");
 }
 
 function groundedSummaryWarnings(answer: GroundedAnswer, t: I18nTranslate): readonly string[] {
@@ -1953,20 +2018,26 @@ function GroundedAnswerWarnings({ answer }: { readonly answer: GroundedAnswer })
     );
   }
   const warnings = groundedSummaryWarnings(answer, t);
-  if (warnings.length === 0) {
-    return null;
-  }
   return (
-    <div className="grounded-uncertainty" role="alert">
-      <div>
-        <span className="grounded-evidence-summary-badge">{t("grounded.reviewBadge")}</span>
-      </div>
-      <ul className="grounded-uncertainty-list">
-        {warnings.map((warning, index) => (
-          <li key={`grounded-warning-${String(index)}`}>{warning}</li>
-        ))}
-      </ul>
-    </div>
+    <>
+      {readShortenedPassagesOnly(answer) ? (
+        <p className="grounded-meta" role="status" aria-live="polite">
+          {t("grounded.detail.passagesShortened")}
+        </p>
+      ) : null}
+      {warnings.length === 0 ? null : (
+        <div className="grounded-uncertainty" role="alert">
+          <div>
+            <span className="grounded-evidence-summary-badge">{t("grounded.reviewBadge")}</span>
+          </div>
+          <ul className="grounded-uncertainty-list">
+            {warnings.map((warning, index) => (
+              <li key={`grounded-warning-${String(index)}`}>{warning}</li>
+            ))}
+          </ul>
+        </div>
+      )}
+    </>
   );
 }
 
@@ -2074,6 +2145,7 @@ export function GroundedAnswer({
         <GroundedAnswerWarnings answer={answer} />
         <KnowledgePodReindexNotice answer={answer} />
         <PodKeywordOnlyNotice activity={answer.retrievalActivity} />
+        <FollowUpSearchNotice answer={answer} />
         <GroundedEvidenceDisclosure
           title={t("grounded.title.knowledge")}
           summary={knowledgeEvidenceSummary(citations, contextPack, t)}

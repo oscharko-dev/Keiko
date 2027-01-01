@@ -17,6 +17,8 @@ jobs:
     # verdict cannot replace CI's protected PR or release evidence on the same SHA.
     name: Nightly full control
     uses: ./.github/workflows/ci.yml
+    with:
+      run-intel-secure-read: true
     permissions:
       actions: read
       contents: read

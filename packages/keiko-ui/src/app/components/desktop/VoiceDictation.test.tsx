@@ -6,6 +6,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { axe } from "jest-axe";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import {
   VoiceDictationButton,
   VoiceDictationPreview,
@@ -310,7 +311,7 @@ describe("VoiceDictationPreview", () => {
     ).toBeInTheDocument();
   });
 
-  it("renders an alert with retry/dismiss on error and focuses retry", () => {
+  it("renders a setup hint with retry/dismiss on error and focuses retry", () => {
     const onRetry = vi.fn();
     const onDiscard = vi.fn();
     render(
@@ -324,8 +325,8 @@ describe("VoiceDictationPreview", () => {
         onRetry={onRetry}
       />,
     );
-    const alert = screen.getByRole("alert");
-    expect(alert).toHaveTextContent(/Microphone access was denied/u);
+    const hint = screen.getByRole("status");
+    expect(hint).toHaveTextContent(/Microphone access was denied/u);
     const retry = screen.getByRole("button", { name: "Try again" });
     expect(retry).toHaveFocus();
     fireEvent.click(retry);
@@ -338,11 +339,11 @@ describe("VoiceDictationPreview", () => {
     ["permission-denied", /Microphone access was denied/u],
     ["no-microphone", /No microphone was found/u],
     ["unsupported", /does not support microphone dictation/u],
-    ["unavailable", /not available right now/u],
+    ["unavailable", /Speech recognition is unavailable.*Type your message/u],
     ["negotiation-failed", /could not connect/u],
     ["connection-failed", /connection was interrupted/u],
-    ["transcribe-failed", /could not be completed/u],
-    ["capture-failed", /could not be completed/u],
+    ["transcribe-failed", /Transcription failed.*type it/u],
+    ["capture-failed", /Check your microphone.*access/u],
   ] as const)("renders a scoped headline for the %s error reason", (reason, pattern) => {
     render(
       <VoiceDictationPreview
@@ -355,7 +356,8 @@ describe("VoiceDictationPreview", () => {
         onRetry={vi.fn()}
       />,
     );
-    expect(screen.getByRole("alert")).toHaveTextContent(pattern);
+    const setup = ["permission-denied", "no-microphone", "unsupported"].includes(reason);
+    expect(screen.getByRole(setup ? "status" : "alert")).toHaveTextContent(pattern);
   });
 
   it("shows the content-free support id for a correlated live failure", () => {
@@ -493,6 +495,45 @@ describe("VoiceDictationPreviewFromController", () => {
   ] as const)("announces %s without a fake waveform", (phase, label) => {
     render(<VoiceDictationWaveform controller={makeController({ phase, busy: true })} />);
     expect(screen.getByRole("status")).toHaveTextContent(label);
+  });
+
+  it.each([
+    ["no-microphone", /Connect a microphone/u],
+    ["permission-denied", /Allow microphone access/u],
+  ] as const)("shows %s as a composer setup hint", (reason, action) => {
+    render(<VoiceDictationComposerStatus error={{ reason, message: "private" }} />);
+    expect(screen.getByRole("status")).toHaveAttribute("data-tone", "hint");
+    expect(screen.getByRole("status")).toHaveTextContent(action);
+    expect(screen.queryByRole("alert")).toBeNull();
+  });
+
+  it("gives a recovery step for an unclassified recording failure", () => {
+    render(
+      <VoiceDictationComposerStatus error={{ reason: "capture-failed", message: "private" }} />,
+    );
+    expect(screen.getByRole("alert")).toHaveTextContent(/Check your microphone.*access/u);
+    expect(screen.getByRole("alert")).not.toHaveTextContent("private");
+  });
+
+  it.each([
+    ["capture-failed", "Recording failed. Check", "Aufnahme ist fehlgeschlagen. Prüfe"],
+    ["unavailable", "Speech recognition is unavailable.", "Spracherkennung ist nicht verfügbar."],
+    ["transcribe-failed", "Transcription failed.", "Transkription ist fehlgeschlagen."],
+  ] as const)("names %s in both composer languages", async (reason, en, de) => {
+    const status = <VoiceDictationComposerStatus error={{ reason, message: "private detail" }} />;
+    const view = render(status);
+    expect(screen.getByRole("alert")).toHaveTextContent(en);
+    await loadLocaleMessages("de");
+    const previous = localStorage.getItem(I18N_STORAGE_KEY);
+    localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      view.rerender(<I18nProvider>{status}</I18nProvider>);
+      expect(screen.getByRole("alert")).toHaveTextContent(de);
+      expect(screen.getByRole("alert")).not.toHaveTextContent("private detail");
+    } finally {
+      if (previous === null) localStorage.removeItem(I18N_STORAGE_KEY);
+      else localStorage.setItem(I18N_STORAGE_KEY, previous);
+    }
   });
 
   it("keeps failure recovery on the microphone without additional actions", async () => {

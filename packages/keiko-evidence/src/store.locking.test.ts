@@ -656,6 +656,53 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
     expect(readdirSync(dir)).toEqual(["run-1.json"]);
   });
 
+  it.each(["owned", "replaced", "redirected"])(
+    "rechecks a staged generation after idle retries expire (%s)",
+    async (generation) => {
+      const dir = freshDir();
+      const fs = await vi.importActual<typeof import("node:fs")>("node:fs");
+      let busy = true;
+      let redirected = "";
+      vi.resetModules();
+      vi.doMock("node:fs", () => ({
+        ...fs,
+        default: fs,
+        lstatSync: (
+          path: string,
+          opts: Parameters<typeof fs.lstatSync>[1],
+        ): ReturnType<typeof fs.lstatSync> => fs.lstatSync(path === redirected ? dir : path, opts),
+        rmSync(path: Parameters<typeof rmSync>[0], options?: Parameters<typeof rmSync>[1]): void {
+          if (busy && String(path).endsWith(".pidtmp")) {
+            throw Object.assign(new Error("busy"), { code: "EBUSY" });
+          }
+          fs.rmSync(path, options);
+        },
+      }));
+      const { createNodeEvidenceStore: open } = await import("./store.js");
+      const warn = vi.spyOn(process, "emitWarning").mockImplementation(() => undefined);
+      vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+      try {
+        open(dir).update?.("run-1", () => "[1]");
+        await vi.advanceTimersByTimeAsync(10_000);
+        expect(vi.getTimerCount()).toBe(0);
+        const staged = join(dir, readdirSync(dir).find((name) => name.endsWith(".pidtmp")) ?? "");
+        expect(readFileSync(staged, "utf8")).toContain(String(process.pid));
+        if (generation === "replaced") writeFileSync(staged, "replacement");
+        if (generation === "redirected") redirected = fs.realpathSync(staged);
+        busy = false;
+        open(dir).update?.("run-2", () => "[2]");
+        expect(open(dir).get("run-1")).toBe("[1]");
+        expect(open(dir).get("run-2")).toBe("[2]");
+        if (generation === "replaced") expect(readFileSync(staged, "utf8")).toBe("replacement");
+        else expect(existsSync(staged)).toBe(generation === "redirected");
+        expect(warn).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+        warn.mockRestore();
+      }
+    },
+  );
+
   it.each(["new lock", "dead owner"])(
     "keeps the published lock after a staged cleanup fault (%s)",
     async (priorLock) => {
@@ -745,5 +792,117 @@ describe("acquireManifestLock — mutual exclusion across processes", () => {
 
     expect(existsSync(lockPath)).toBe(true);
     expect(readFileSync(lockPath, "utf8").trim()).toBe("2147483646");
+  });
+});
+
+// A writer that releases the lock and comes straight back must not overtake one that has been
+// polling for it: the poller is asleep in that instant and would lose every time.
+describe("acquireManifestLock — a waiting writer gets its turn", () => {
+  const waitMarks = (dir: string): string[] =>
+    readdirSync(dir).filter((name) => /^wait-[0-9a-f]+\.lock$/u.test(name));
+
+  // Holds run-1 for a live foreign writer, lets the update under test poll until `free` says so.
+  function updateAgainstHolder(dir: string, onPoll: (poll: number) => boolean): void {
+    const store = createNodeEvidenceStore(dir);
+    store.put("run-1", "[1]");
+    const lockPath = join(dir, "run-1.lock");
+    writeFileSync(lockPath, `${String(process.pid + 1)}\nholder\n`);
+    const kill = vi.spyOn(process, "kill").mockImplementation(() => true);
+    let poll = 0;
+    const wait = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+      poll += 1;
+      if (onPoll(poll)) rmSync(lockPath);
+      return "timed-out";
+    });
+    try {
+      store.update?.("run-1", () => "[2]");
+    } finally {
+      wait.mockRestore();
+      kill.mockRestore();
+    }
+  }
+
+  // The pauses one update of a free lock makes, each with whether the lock was still free.
+  function pausesOfNewWriter(dir: string): { ms: number | undefined; lockFree: boolean }[] {
+    const pauses: { ms: number | undefined; lockFree: boolean }[] = [];
+    const wait = vi.spyOn(Atomics, "wait").mockImplementation((_view, _index, _value, ms) => {
+      pauses.push({ ms, lockFree: !existsSync(join(dir, "run-1.lock")) });
+      return "timed-out";
+    });
+    try {
+      createNodeEvidenceStore(dir).update?.("run-1", () => "[3]");
+    } finally {
+      wait.mockRestore();
+    }
+    return pauses;
+  }
+
+  it("marks that it waits and removes the mark once it holds the lock", () => {
+    const dir = freshDir();
+    const seen: number[] = [];
+    updateAgainstHolder(dir, (poll) => {
+      seen.push(waitMarks(dir).length);
+      return poll === 2;
+    });
+    expect(seen).toEqual([1, 1]);
+    expect(waitMarks(dir)).toEqual([]);
+  });
+
+  it("makes a new writer leave a free lock to the waiting one first", () => {
+    const dir = freshDir();
+    // The waiter's mark as it stands between two of its polls.
+    let mark = "";
+    updateAgainstHolder(dir, () => {
+      mark = waitMarks(dir)[0] ?? "";
+      return true;
+    });
+    writeFileSync(join(dir, mark), "");
+
+    const pauses = pausesOfNewWriter(dir);
+    // It stays away for two polls of the waiter before it takes the free lock.
+    expect(pauses.reduce((sum, pause) => sum + (pause.ms ?? 0), 0)).toBe(50);
+    expect(pauses.every((pause) => pause.lockFree)).toBe(true);
+  });
+
+  it("stops pausing once the waiting writer holds the lock", () => {
+    const dir = freshDir();
+    let mark = "";
+    updateAgainstHolder(dir, () => {
+      mark = waitMarks(dir)[0] ?? "";
+      return true;
+    });
+    writeFileSync(join(dir, mark), "");
+    const lockPath = join(dir, "run-1.lock");
+    const held: boolean[] = [];
+    // The waiter takes the lock during the first pause and releases it two sleeps later.
+    const wait = vi.spyOn(Atomics, "wait").mockImplementation(() => {
+      held.push(existsSync(lockPath));
+      if (held.length === 1) writeFileSync(lockPath, `${String(process.pid)}\nwaiter\n`);
+      else rmSync(lockPath, { force: true });
+      return "timed-out";
+    });
+    try {
+      createNodeEvidenceStore(dir).update?.("run-1", () => "[3]");
+    } finally {
+      wait.mockRestore();
+    }
+
+    // One pause, then one poll against the waiter's lock: not the twenty-five steps of a full pause.
+    expect(held).toEqual([false, true]);
+  });
+
+  it("does not wait for a writer that died while waiting, and clears its mark", () => {
+    const dir = freshDir();
+    let mark = "";
+    updateAgainstHolder(dir, () => {
+      mark = waitMarks(dir)[0] ?? "";
+      return true;
+    });
+    writeFileSync(join(dir, mark), "");
+    const old = new Date(Date.now() - 60_000);
+    utimesSync(join(dir, mark), old, old);
+
+    expect(pausesOfNewWriter(dir)).toEqual([]);
+    expect(waitMarks(dir)).toEqual([]);
   });
 });

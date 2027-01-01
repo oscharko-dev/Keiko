@@ -28,9 +28,15 @@ import { createHash } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import type { Chat, ChatMessage, GroundedAnswer } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  isMemoriaVivaOffered,
+  type Chat,
+  type ChatMessage,
+  type GroundedAnswer,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
+import { pressComposerEntry } from "./support/chat-composer.js";
 import { evidenceScreenshotPath } from "./support/evidence.js";
-import { openChatComposer } from "./support/chat-composer.js";
+import { openReadyChatComposer } from "./support/ready-chat-composer.js";
 import { fakeDictationMediaInit } from "./support/dictation-media.js";
 import { repetitionTag } from "./support/repetition.js";
 import { allowMemory, skipUnlessMemoriaVivaOffered } from "./support/memory-enablement.js";
@@ -944,7 +950,7 @@ async function releaseCanonicalTts(page: Page): Promise<void> {
 
 async function noVoiceFlow(page: Page): Promise<void> {
   await stubCapability(page, NO_VOICE_CAPABILITY);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const composer = page.getByRole("textbox", { name: "Chat message" }).first();
   await composer.fill("plain typed message");
   await expect(composer).toHaveText("plain typed message");
@@ -973,7 +979,7 @@ async function dialogueTurnFlow(page: Page, request: APIRequestContext): Promise
   await stubCapability(page, FULL_REALTIME_WEBRTC_CAPABILITY);
   const chatSends = captureVoiceChatSends(page);
   const synthesizedTexts = await captureSynthesizedTexts(page);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
 
   await expect(page.getByRole("button", { name: "Start realtime voice" })).toHaveCount(0);
   const dialogSwitch = page.getByRole("switch", { name: "Voice dialogue mode" });
@@ -1013,6 +1019,13 @@ async function dialogueTurnFlow(page: Page, request: APIRequestContext): Promise
   await expect.poll(() => canonicalTtsPlays(page)).toBe(1);
   await expect(composer).toHaveText("");
   await expect(dialogSwitch).toHaveAttribute("aria-checked", "true");
+
+  if (!isMemoriaVivaOffered()) {
+    await expect(page.getByLabel("MemoriaViva voice memory")).toHaveCount(0);
+    const voice = page.locator('[data-composer-layer="voice"]');
+    await expect(voice).toBeVisible();
+    await expect(voice).not.toContainText(/MemoriaViva|recalled memor(?:y|ies) active/iu);
+  }
 
   // Leaving is the same Keiko-logo switch: no separate Stop / Leave panel exists.
   await dialogSwitch.click();
@@ -1054,7 +1067,7 @@ async function voiceMemoryCaptureFlow(
       body: JSON.stringify({ audio: "AA==", mimeType: "audio/mpeg" }),
     }),
   );
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const chatWindow = page.locator('section.window[data-top="true"]');
   const memoryControl = chatWindow.locator(".chat-memory-activation-toggle");
   await expect(memoryControl).toHaveAccessibleName("Enable MemoriaViva for this chat");
@@ -1293,7 +1306,7 @@ test("voice dialogue @smoke — an oversized attachment list stays staged and th
   await page.goto("/");
 
   const picker = page.waitForEvent("filechooser");
-  await page.getByRole("button", { name: "Attach file", exact: true }).click();
+  await pressComposerEntry(page.locator("body"), "attach");
   await (
     await picker
   ).setFiles(
@@ -1347,7 +1360,7 @@ test("voice dialogue @smoke — Whisper-style STT and TTS complete a browser dia
   );
   const sends = captureVoiceChatSends(page);
   const speeches = await captureSynthesizedTexts(page);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const dialogSwitch = page.getByRole("switch", { name: "Voice dialogue mode" });
   await expect(dialogSwitch).toBeVisible();
   await dialogSwitch.click();
@@ -1393,7 +1406,7 @@ test("voice dialogue @smoke — batch interrupt stops playback and retains the n
   );
   const sends = captureVoiceChatSends(page);
   const speeches = await captureSynthesizedTexts(page);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const mode = page.getByRole("switch", { name: "Voice dialogue mode" });
   const finish = page.getByRole("button", { name: "Finish speaking" });
   const interrupt = page.getByRole("button", { name: "Interrupt the assistant" });
@@ -1457,7 +1470,7 @@ test("voice dialogue @smoke — long silent playback keeps interruption capture 
     });
   });
   await captureSynthesizedTexts(page);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const mode = page.getByRole("switch", { name: "Voice dialogue mode" });
   await mode.click();
   await page.getByRole("button", { name: "Finish speaking" }).click();
@@ -1499,7 +1512,7 @@ async function startFailedBatchTurn(page: Page): Promise<void> {
   await page.route("**/api/desktop/chat", (route) =>
     route.request().method() === "POST" ? route.fulfill(failedChat) : route.continue(),
   );
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   await page.getByRole("switch", { name: "Voice dialogue mode" }).click();
   await page.getByRole("button", { name: "Finish speaking" }).click();
   await expect(
@@ -1547,7 +1560,7 @@ test("voice dialogue @smoke — Ogg from an Azure-style stream falls back to bro
     });
   });
   const speeches = await captureSynthesizedTexts(page);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   await page.getByRole("switch", { name: "Voice dialogue mode" }).click();
   await page.getByRole("button", { name: "Finish speaking" }).click();
   await expect.poll(() => speeches.length).toBe(1);
@@ -1576,7 +1589,7 @@ test("voice dialogue @smoke — turn-based identity memory stays in the private 
   );
   const sends = captureVoiceChatSends(page);
   await captureSynthesizedTexts(page);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const chatWindow = page.locator('section.window[data-top="true"]');
   await chatWindow.getByRole("button", { name: "Enable MemoriaViva for this chat" }).click();
   await expect(
@@ -1610,7 +1623,7 @@ test("voice dialogue @smoke — Composer and Voice preserve persisted grounding 
 async function micLifecycleFlow(page: Page): Promise<void> {
   await page.addInitScript(fakeRealtimeInit({ instrumentMic: true }));
   await stubCapability(page, FULL_REALTIME_WEBRTC_CAPABILITY);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
 
   const dialogSwitch = page.getByRole("switch", { name: "Voice dialogue mode" });
   await expect(dialogSwitch).toBeVisible();
@@ -1647,7 +1660,7 @@ test("voice dialogue @smoke — switch starts WebRTC microphone and leave releas
 // browser smoke now covers every configured capability profile (AC1).
 async function unavailableProfileFlow(page: Page, capability: unknown): Promise<void> {
   await stubCapability(page, capability);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const composer = page.getByRole("textbox", { name: "Chat message" }).first();
   await composer.fill("plain typed message");
   await expect(composer).toHaveText("plain typed message");
@@ -1685,7 +1698,7 @@ async function expectConnectedIdleInterrupt(page: Page): Promise<void> {
 async function activeComposerControlsFlow(page: Page): Promise<void> {
   await page.addInitScript(fakeRealtimeInit({ instrumentMic: true }));
   await stubCapability(page, FULL_REALTIME_WEBRTC_CAPABILITY);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
 
   const dialogSwitch = page.getByRole("switch", { name: "Voice dialogue mode" });
   await expect(page.getByRole("button", { name: "Interrupt the assistant" })).toHaveCount(0);
@@ -1698,7 +1711,7 @@ async function activeComposerControlsFlow(page: Page): Promise<void> {
   await expect(page.getByRole("button", { name: "Leave voice dialogue" })).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: /^Voice profile/u })).toHaveCount(0);
   await expect(page.getByRole("textbox", { name: "Chat message" })).toHaveCount(0);
-  await expect(page.getByRole("button", { name: "Attach file" })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: /^Add and more/u })).toHaveCount(0);
   await expect(page.getByRole("combobox", { name: /^(Models$|Chat model: )/u })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Dictate a message" })).toHaveCount(0);
   await expect(page.getByRole("button", { name: "Mute assistant voice" })).toHaveCount(0);
@@ -1735,7 +1748,7 @@ test("voice dialogue @smoke — full-realtime without WebRTC uses turn-based cap
 }) => {
   await page.addInitScript(BATCH_AUDIO_INIT);
   await stubCapability(page, FULL_REALTIME_NO_WEBRTC_CAPABILITY);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   const dialogSwitch = page.getByRole("switch", { name: "Voice dialogue mode" });
   await expect(dialogSwitch).toBeVisible();
   await dialogSwitch.click();
@@ -1765,7 +1778,7 @@ async function reducedMotionComposerFlow(page: Page): Promise<void> {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.addInitScript(fakeRealtimeInit());
   await stubCapability(page, FULL_REALTIME_WEBRTC_CAPABILITY);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
 
   const composer = page.locator(".cmp-box");
   const normalLayer = composer.locator('[data-composer-layer="normal"]');
@@ -1812,7 +1825,7 @@ async function enterDialogue(page: Page): Promise<void> {
 async function personaStorageFlow(page: Page): Promise<void> {
   await page.addInitScript(fakeRealtimeInit());
   await stubCapability(page, FULL_REALTIME_WEBRTC_CAPABILITY);
-  await openChatComposer(page);
+  await openReadyChatComposer(page);
   await page.evaluate(() => {
     window.localStorage.setItem("keiko.voice.dialog.persona", "male");
   });

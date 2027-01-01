@@ -71,7 +71,7 @@ function overlapping(root, first, second) {
   );
   const [a, b] = triggers;
   requireProof(
-    a.id !== b.id && a.name !== b.name && triggers.some((run) => run.name === "Portable assets"),
+    a.id !== b.id && a.name !== b.name && triggers.some((run) => run.name === "npm qualification"),
     "completion triggers",
   );
   requireProof(

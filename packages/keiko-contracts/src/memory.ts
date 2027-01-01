@@ -158,4 +158,10 @@ export {
   validateMemoryRecord,
 } from "./memory-record-validation.js";
 
-export { normalizeMemoryText, sameMemoryWord, tokenizeMemoryText } from "./memory-text.js";
+export {
+  memoryWordSegments,
+  normalizeMemoryText,
+  sameMemoryWord,
+  tokenizeMemoryText,
+  wholeMemoryWords,
+} from "./memory-text.js";

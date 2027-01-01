@@ -1,7 +1,10 @@
 import { memo, type ReactNode } from "react";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it, vi } from "vitest";
 
+import { I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
+import { ChatModelProgressNotice } from "../model-speed/ModelSpeedIndicator";
 import type { ChatSessionApi } from "../hooks/useChatSession";
 import {
   ChatSessionProvider,
@@ -504,4 +507,33 @@ describe("the model service retry flag", () => {
     expect(seen.at(0)).toBeUndefined();
     expect(seen.at(-1)).toBe(true);
   });
+});
+
+function PendingSearchRow({ retrying }: { readonly retrying: boolean }): ReactNode {
+  const { searchingAgain } = useChatSessionContext();
+  return (
+    <ChatModelProgressNotice view={undefined} retrying={retrying} searchingAgain={searchingAgain} />
+  );
+}
+
+it("gives a service retry priority over the Pod search notice", async () => {
+  await loadLocaleMessages("en");
+  await loadOptionalWidgetMessages("en");
+  const waiting = (searchingAgain: boolean, retrying = false): ReactNode => (
+    <I18nProvider>
+      <ChatSessionProvider value={session({ searchingAgain })}>
+        <PendingSearchRow retrying={retrying} />
+      </ChatSessionProvider>
+    </I18nProvider>
+  );
+
+  const label = "Keiko is searching the documents again.";
+  const { rerender } = render(waiting(false));
+  expect(screen.queryByText(label)).toBeNull();
+  rerender(waiting(true));
+  expect(screen.getByText(label)).toBeVisible();
+  rerender(waiting(true, true));
+  expect(screen.queryByText(label)).toBeNull();
+  rerender(waiting(false));
+  expect(screen.queryByText(label)).toBeNull();
 });

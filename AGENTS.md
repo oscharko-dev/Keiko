@@ -88,6 +88,8 @@ change the area.
   `KEIKO_PARALLEL_SESSION_LIMIT` (default 5) Chats and Workbenches (ADR-0187).
 - **Keiko never works in its own folders**, any folder inside or around them, or a project's
   `.keiko`; one predicate decides it for every path, and a first start shows setup hints, not errors (#4847, #4848).
+- **Git window:** a person pushes and opens a pull request there without a run, after one
+  confirmation; `KEIKO_GIT_PUSH=off` forbids it there, in Chat and in runs (ADR-0085 D7).
 - **Knowledge Pods:** local, no sharing; connections only in the Knowledge Pods hub (ADR-0128 D2).
 - **Memory:** off without a stored **Allow memory** decision (`memory-enablement.ts`); a clear
   "Merke dir"/"Vergiss das" acts at once after the hard denials; memory logic
@@ -247,7 +249,7 @@ style; their configs are the reference. Beyond them:
 - **No silent failures:** no empty `catch`; server errors carry a correlation id
   (`check:error-observability`).
 - **Fail closed on trust boundaries:** workspace input, model output and connector data are hostile;
-  model-produced code runs behind the sandbox egress boundary, never around it.
+  model-produced code runs behind the sandbox egress boundary, never around it. One exception: Workbench tasks on Windows run without the sandbox and the person is informed once (owner decision 2026-12-28, [`docs/owner-decisions.md`](docs/owner-decisions.md)).
 - **Tests are hermetic:** no network, shared state, sleeps, wall-clock races or fixed ports; no test
   reaches the real keychain (`realKeychainWithheld`, `KEIKO_OS_KEYCHAIN=off`).
 - **A regression pin may move or tighten, never relax** (#2627).

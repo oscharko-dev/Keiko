@@ -38,6 +38,18 @@
         border-radius: var(--radius);
         font-size: 14px;
       }
+      .wb-guidance {
+        min-width: 0;
+        overflow-wrap: anywhere;
+        color: var(--fg-muted);
+      }
+      .wb-guidance p {
+        margin: 0;
+      }
+      .wb-guidance + .wb-guidance {
+        border-top: 1px solid var(--line);
+        padding-top: var(--space-5);
+      }
       .wb-you {
         justify-self: end;
         max-width: 80%;
@@ -289,47 +301,48 @@
           </p>
         </div>
         <p>
-          When a successful run has check results, the live status line names the latest result of
-          each check in that run. <b>Run finished. Tests: Not run</b> tells the person that the task
-          ended while a test request was blocked. A check interrupted before a verdict reads
-          <b>Incomplete</b>. Without current results from the server, the status reads
-          <b>Run finished</b>. Starting the next run clears the previous results.
+          The expanded result for missing dependencies explains why a check on macOS outside Docker
+          or Podman may skip a project. Keiko keeps user-installed node_modules even from another
+          platform. Without them it skips Yarn or pnpm projects and projects that need install
+          scripts or binding.gyp. When a successful run has check results, the live status line
+          names the latest result of each check in that run.
+          <b>Run finished. Tests: Not run</b> tells the person that the task ended while a test
+          request was blocked. A check interrupted before a verdict reads <b>Incomplete</b>. Without
+          current results from the server, the status reads <b>Run finished</b>. Starting the next
+          run clears the previous results.
         </p>
         <p>
-          On Windows, a run that would have to work without the sandbox does not start by itself.
-          Until the person has said yes since Keiko started, a
-          <a href="messages.html#in-product">warning with two buttons</a> asks:
-          <b>Run without sandbox</b> or <b>Don’t start</b>. It says whether Keiko’s helper doesn’t
-          start or its check got no answer. Without an answer nothing runs, and
-          <b>Don’t start</b> keeps the prompt in the composer. Leaving the task gives the waiting
-          start up. If only the project checks of a protected run would lose their sandbox, the same
-          warning asks for them while the run waits: <b>Run without sandbox</b> or <b>Don’t run</b>.
-          A yes holds for every window until Keiko is started again, and a yes to the check question
-          also covers the checks of later runs, not the start of a run. While the warning is open,
-          the status line reads <b>Your answer is needed</b> and the left rail marks the Workbench
-          icon, also while the window is minimized. The warning says how far a yes reaches.
-          <b>Don’t run</b> holds for the rest of that run, also after a yes in another window. If an
-          answer does not reach Keiko, the warning stays, says so and can be answered again. The
-          question sits where the notice below sits.
+          When Windows refuses to start the runtime, show the reason in the failed run.
+          <b
+            >Keiko couldn’t start the coding task on this Windows computer. Ask your IT team to
+            check whether application control allows Keiko to start OpenCode, then try again.</b
+          >
+          <span lang="de"
+            >Keiko konnte die Aufgabe auf diesem Windows-Computer nicht starten. Bitte dein IT-Team
+            zu prüfen, ob die Anwendungssteuerung Keiko erlaubt, OpenCode zu starten. Versuche es
+            danach erneut.</span
+          >
         </p>
         <p>
-          A run without its process guard shows a <a href="messages.html#notices">notice</a> that a
-          person can close: <b>This run works without the Windows sandbox</b> on Windows,
-          <b>The macOS sandbox confines this run</b> on macOS. It appears in the run status, belongs
-          to the displayed run and waits while a new Start is pending. Closing it closes it in every
-          window, task and tab until Keiko is started again. The notice stays at two short
-          sentences. <b>Readiness details</b> give the full explanation with the same link. When the
-          notice closes, they take the focus, or the status line of the run while they sit in the
-          closed information panel. The run retains its own progress and Stop control.
+          <b>Commands run without a sandbox on Windows</b>. The model runs commands with your
+          Windows account’s permissions. The mode you choose still decides when Keiko asks for
+          approval.
+          <span lang="de"
+            >Unter Windows laufen Befehle ohne Sandbox. Das Modell führt Befehle mit den Rechten
+            deines Windows-Kontos aus. Der gewählte Modus bestimmt weiterhin, wann Keiko um Freigabe
+            fragt.</span
+          >
+          Show one <a href="messages.html#notices">Info notice</a> per installation. Keep the same
+          explanation in <a href="coding-workbench-frame.html#windows-protection">Information</a>.
+          Project checks outside the Workbench retain their own question. On macOS, the notice about
+          process tracking still lasts for one program start.
         </p>
         <p>
           When the runtime offers Build alone, the information panel names the agent and explains
-          the available tools above Details. The agent can edit files when the selected mode allows
-          it. Checks require a protected runner. The composer only shows an agent switch when there
-          is a choice. On Windows, Plan lets the agent inspect the project. Build permits file
-          changes and project checks within the selected mode. The panel explains that checks may
-          run with the signed-in account’s file and network access. On macOS the Plan description
-          explains the task and the selected permissions. Switching agents keeps those permissions.
+          the available tools above Details. Build permits file changes and project checks within
+          the selected mode. Checks require a protected runner. The composer only shows an agent
+          switch when there is a choice. Plan and Build keep the same permissions on Windows and
+          macOS. Switching agents keeps the selected mode.
         </p>
         <figure class="wb-run" aria-label="Specimen of a coding run transcript">
           <div class="wb-you"><small>You</small>Durations under 10 s should show one decimal.</div>
@@ -429,9 +442,11 @@
             (the file, pattern, address or agent and task the model passed), then a right-hand
             column with counts, duration or state, and the disclosure chevron. The subject yields to
             an ellipsis before the name does. Keyboard focus wraps the displayed subject in the row,
-            and the same value is its tooltip. Workspace-relative paths keep every segment. An
-            unknown tool (an MCP server's, a newer runtime's) reads "Tool" and keeps its raw id in
-            the tooltip.
+            and the same value is its tooltip. Workspace-relative paths keep every segment. A
+            connected MCP server's tool reads "MCP action" with the tool's name as its subject,
+            whether the run called it directly or from a Code Mode program. Any other unknown tool
+            (a newer runtime's) reads "Tool" and keeps its raw id in the tooltip. The approval card
+            of an MCP tool carries the same title and names the tool, never a shell command.
           </p>
         </div>
         <div class="wb-run">
@@ -517,6 +532,45 @@
           the files before continuing. Distinguish this from a change that never started or a write
           that Keiko restored. Only ask for a decision on an actual pending review.
         </p>
+        <h3 id="edit-refusals">When an edit cannot go ahead</h3>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          Open the step with the reason and the next action. Keep that sentence under the file name
+          when the person folds the details. Use the same secondary text in light and dark themes. A
+          blocked step alone says nothing about write access. Use only the reported reason and keep
+          the more specific preparation or read result when present.
+        </p>
+        <div class="wb-run" id="edit-examples">
+          <div class="wb-guidance">
+            <p lang="en">The file changed since the last read. Ask the agent to read it again.</p>
+            <p lang="de">
+              Die Datei hat sich seit dem Lesen geändert. Bitte den Agenten, sie erneut zu lesen.
+            </p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">
+              No Workbench is connected for this run. Reopen this task and keep it open.
+            </p>
+            <p lang="de">
+              Für diesen Lauf ist keine Workbench verbunden. Öffne diese Aufgabe erneut und lass sie
+              geöffnet.
+            </p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">The Workbench disconnected. Reopen this task and keep it open.</p>
+            <p lang="de">
+              Die Verbindung zur Workbench wurde getrennt. Öffne diese Aufgabe erneut und lass sie
+              geöffnet.
+            </p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">The review queue is full. Finish the pending reviews first.</p>
+            <p lang="de">Die Warteschlange ist voll. Schließe zuerst die offenen Prüfungen ab.</p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">Write permission was missing. Check this task's permissions.</p>
+            <p lang="de">Die Schreibfreigabe fehlte. Prüfe die Berechtigungen der Aufgabe.</p>
+          </div>
+        </div>
         <p style="color: var(--fg-muted); max-width: 66ch">
           An earlier edit can leave a temporary file that Keiko may not remove yet. The read or edit
           it holds up keeps the amber “Blocked by Keiko” label, because the person can act now. The
@@ -563,6 +617,11 @@
             löschst. Auch andere Dateien mit dem Namen ‚.keiko-remove…‘ können Originale sein.“
           </li>
         </ul>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          An approval that stages or commits shows the files and the line counts Git records. Where
+          an exact count is not available, the card shows no numbers and says so in one line; it
+          never shows zero or a part in their place.
+        </p>
         <p style="color: var(--fg-muted); max-width: 66ch">
           When a run ends, each window that still showed its approval, file change or build-file
           trust request replaces the controls with a calm message saying that the request expired. A
@@ -779,15 +838,18 @@
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           When a connected Workbench cannot read its model source or catalog, Refresh models appears
           beside the error. It rereads availability and keeps the draft for the person to start.
-          Reconnecting the browser checks each open Workbench's run status again. A failed
-          run-status read offers Retry status check in the affected window. It reads the current run
-          again without sending the task or repeating a Stop request. A recovery Retry needs a
-          current run status. Check tool calling shows progress for an explicit check and keeps the
-          draft. If Keiko cannot fully undo an edit, the first failure stops the run and asks the
-          person to review the workspace before continuing. The message explains that Keiko could
-          not safely apply an edit. A check that could not start keeps its own status. Say that
-          edits are preserved and offer a manual check if permitted. Name an operating system only
-          when the run identifies it.
+          While a run is active, Refresh status on its status line reads this window's run and
+          checks for questions even when the revision has not changed. The draft stays editable and
+          Stop stays available. A pending read holds only the refresh button. Reconnecting the
+          browser checks each open Workbench's run status again. A failed run-status read offers
+          Retry status check in the affected window. It reads the current run again without sending
+          the task or repeating a Stop request. A recovery Retry needs a current run status. Check
+          tool calling shows progress for an explicit check and keeps the draft. If Keiko cannot
+          fully undo an edit, the first failure stops the run and asks the person to review the
+          workspace before continuing. The message explains that Keiko could not safely apply an
+          edit. A check that could not start keeps its own status. Say that edits are preserved and
+          offer a manual check if permitted. Name an operating system only when the run identifies
+          it.
         </p>
         <figure class="wb-run" aria-label="Browser session check and keyboard focus">
           <figcaption>
@@ -863,6 +925,12 @@ Review the parser tests.</textarea>
           its attachments stay in the composer.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          When an earlier summary request still needs to be saved, keep it available in the
+          Workbench and in a task preview. The draft review uses the same edit field and draft
+          notices as a handoff. Its controls act on the earlier request's own checkout. The current
+          task keeps its own composer. Closing still waits for the earlier save or draft decision.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A Chat handoff that would exceed the task limit leaves the full handoff pending and keeps
           the person's draft. The quiet status offers Review Chat handoff with an editable copy and
           the available space. The person can shorten either text, add the chosen text to their
@@ -887,14 +955,32 @@ Review the parser tests.</textarea>
           standing status outside the scrollable activity log announces the explanation.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          A local task follows a branch chosen in Keiko's Git window for its own checkout. After an
+          external switch, its transcript stays open with a calm hint naming the task's branch and
+          the checkout's current branch. Continue on the current branch only after the person
+          confirms it. If the checkout has no current local branch, they can choose one in the
+          branch control. If the task has active schedules, the branch choice asks the person to
+          pause them before continuing.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           A read that fails says so where its result would appear, with the control that asks again.
           When the changes list or a file diff reaches its deadline, the message says that reading
           took too long, not only that it failed. In the Changes view this is the inline message of
           messages.html, with what happened as its title and the retry as its action. A step whose
           details were left out of the feed and cannot be read shows one quiet line with "Load
           again", as a command row does; details that are no longer held say so without a control.
-          Where the composer is too narrow for the model's name, the model button's accessible name
-          and tooltip carry it, in Chat and in the Workbench alike.
+          In a short Workbench, the configuration row scrolls independently. A thin shadow marks
+          each edge with more controls beyond it, even when the system hides its scrollbars. Where
+          the composer is too narrow for the model's name, the model button's accessible name and
+          tooltip carry it, in Chat and in the Workbench alike. With an empty list of models, the
+          model picker shows that it is unavailable and keeps keyboard focus if it was focused. The
+          first activation opens the picker once choices arrive.
+        </p>
+        <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
+          Loading repository and model choices can move a menu button in the composer. If a mouse
+          press started on an available button, a release in its original area still opens the same
+          menu after the button moves. Dragging away cancels the press. Keyboard activation goes to
+          the focused button.
         </p>
         <p style="color: var(--fg-muted); max-width: 66ch; margin-top: 16px">
           If Keiko cannot load a saved session to continue or fork a task, the run failure gives the
@@ -928,10 +1014,11 @@ Review the parser tests.</textarea>
             href="patterns.html#setup-hints"
             >Patterns · Setup hints</a
           >): "Activate a model to get started" with the in-place activation or Settings &gt;
-          Models, and "Choose a repository" when none is bound. The status line then reads "No
-          active coding run." with no "unavailable", the model chip reads "Choose a model" or
-          "Activate a model", and a disabled Start names the same step. A check that ran and failed
-          keeps the red alert.
+          Models, and "Choose a repository" when none is bound. Only screen readers hear "No active
+          coding run." The model chip reads "Choose a model" or "Activate a model", and a disabled
+          Start names the same step. A check that ran and failed keeps the red alert. When a stored
+          model record is refused for its permissions, the hint of the activation step says so
+          ("Saved model settings not used") and keeps its actions.
         </p>
       </section>
 
@@ -969,19 +1056,24 @@ Review the parser tests.</textarea>
         <div class="sec-head">
           <h2>Coding Workbench connector selection</h2>
           <p>
-            The Connectors menu enables server switches once the runtime reports its selection
-            policy. When the runtime requires explicit selection, every switch starts off. Switching
-            all servers on keeps those exact names for Start. A server added later stays off until
-            the person selects it. A runtime without configured MCP support offers no server
-            switches. The menu says “This runtime cannot use configured MCP servers.” Each server
-            switch follows its Settings eligibility for this runtime. Ineligible servers show the
-            Settings change needed. A server already picked stays visible and can be removed. New
-            picks wait for the current Settings read. A failed read offers Load again.
+            Connector names, availability messages and their recovery actions follow the reading
+            size and wrap inside the menu. The Connectors menu enables server switches once the
+            runtime reports its selection policy. Until then every server reads “Checking…”, because
+            no switch position is a selection yet. If the runtime turns out to be unavailable or its
+            state cannot be read, the menu shows the readiness line for it in place of the switches.
+            Below the switches the menu says “The task uses only the servers switched on here.” When
+            the runtime requires explicit selection, every switch starts off. Switching all servers
+            on keeps those exact names for Start. A server added later stays off until the person
+            selects it. A runtime without configured MCP support offers no server switches. The menu
+            says “This runtime cannot use configured MCP servers.” Each server switch follows its
+            Settings eligibility for this runtime. Ineligible servers show the Settings change
+            needed. A server already picked stays visible and can be removed. New picks wait for the
+            current Settings read. A failed read offers Load again.
           </p>
           <p>
-            When the Windows Workbench offers Knowledge Pods alone, the menu keeps the Knowledge
-            switches and hides the Jira and GitHub pickers. The run can read only the selected
-            Knowledge Pods. Selecting a Pod leaves every configured MCP server switch as it was.
+            The native Workbench on macOS and Windows shows the Knowledge Pod, Jira and GitHub
+            pickers when admitted for the run. Selecting a Pod leaves every configured MCP server
+            switch as it was.
           </p>
           <p>
             Chat and Coding Workbench keep the last Jira rows visible while the list reloads. A

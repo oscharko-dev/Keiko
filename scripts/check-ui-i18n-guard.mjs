@@ -150,6 +150,76 @@ const LABEL_FIELD_NAME_RE =
 const RETURN_QUOTE_OPEN_PATTERN = /\breturn\s+(["'`])/gu;
 const WHITESPACE_LETTER_PIVOT_PATTERN = /\s[A-Za-z]/u;
 
+// A single word handed on as a value is copy as much as a returned sentence: `return "Saved";`,
+// `label ?? "Untitled"`, `ok ? "Saved" : "No"`, the same inside a JSX expression, and the branches of
+// a condition wrapped onto lines of their own. Only a literal in such a position is read, found by
+// walking the line quote by quote, so that nothing inside another string (a whole inline boot script,
+// say) counts. The capital first letter separates copy from the enum values, keys, class names and CSS
+// values that stand in the same places; `AbortError` and other CamelCase names are not words.
+const CAMEL_CASE_NAME_PATTERN = /^\S*\p{Ll}\p{Lu}\S*$/u;
+// `KeyboardEvent.key` values, HTTP header names and font stacks are capitalised but never translated.
+// `Delete`, `Home` and `End` are left out on purpose: they are button labels as often as key names.
+const KEY_NAME_PATTERN =
+  /^(?:Enter|Escape|Tab|Shift|Control|Alt|Meta|Backspace|CapsLock|Arrow(?:Up|Down|Left|Right)|F\d{1,2})$/u;
+const HEADER_NAME_PATTERN = /^(?:Authorization|[A-Z][A-Za-z0-9]*(?:-[A-Z][A-Za-z0-9]*)+)$/u;
+const FONT_STACK_PATTERN = /,\s*(?:sans-serif|serif|monospace|system-ui|cursive)\s*$/u;
+const MACHINE_VALUE_PATTERNS = [
+  CAMEL_CASE_NAME_PATTERN,
+  KEY_NAME_PATTERN,
+  HEADER_NAME_PATTERN,
+  FONT_STACK_PATTERN,
+];
+const CODE_OR_QUOTE_PATTERN = /["'`]|\/\//gu;
+
+function closingQuoteIndex(line, open) {
+  for (let index = open + 1; index < line.length; index += 1) {
+    if (line[index] === "\\") index += 1;
+    else if (line[index] === line[open]) return index;
+  }
+  return -1;
+}
+
+// Every string literal of the line with the code in front of it, the earlier literals left out.
+function literalsWithContext(line) {
+  const literals = [];
+  let code = "";
+  let cursor = 0;
+  while (cursor < line.length) {
+    CODE_OR_QUOTE_PATTERN.lastIndex = cursor;
+    const match = CODE_OR_QUOTE_PATTERN.exec(line);
+    if (match === null || match[0] === "//") break;
+    const end = closingQuoteIndex(line, match.index);
+    if (end === -1) break;
+    code += line.slice(cursor, match.index);
+    literals.push({ before: code.trim(), value: line.slice(match.index + 1, end) });
+    code += '""';
+    cursor = end + 1;
+  }
+  return literals;
+}
+
+// A `:` ends a value position only as the second half of a condition, so that object fields, type
+// annotations and `case` labels stay out.
+function isValuePosition(before) {
+  if (/(?:\breturn|\?\?|\|\||(?<![?])\?)$/u.test(before)) return true;
+  if (!before.endsWith(":")) return false;
+  return before === ":" || /(?<![?])\?(?![?.:])/u.test(before);
+}
+
+function isCopyWord(value) {
+  return (
+    /^\p{Lu}/u.test(value) &&
+    !MACHINE_VALUE_PATTERNS.some((pattern) => pattern.test(value)) &&
+    isTranslatableCopy(value)
+  );
+}
+
+function hasCapitalisedCopyValue(line) {
+  return literalsWithContext(line).some(
+    (literal) => isValuePosition(literal.before) && isCopyWord(literal.value),
+  );
+}
+
 function hasUserFacingStringReturn(line) {
   RETURN_QUOTE_OPEN_PATTERN.lastIndex = 0;
   let match;
@@ -674,7 +744,10 @@ function hasUserFacingJsxText(line) {
 export function hasUserFacingTextLine(line) {
   if (isCommentLine(line)) return false;
   return (
-    hasUserFacingJsxText(line) || hasUserFacingAttribute(line) || hasUserFacingStringReturn(line)
+    hasUserFacingJsxText(line) ||
+    hasUserFacingAttribute(line) ||
+    hasUserFacingStringReturn(line) ||
+    hasCapitalisedCopyValue(line)
   );
 }
 

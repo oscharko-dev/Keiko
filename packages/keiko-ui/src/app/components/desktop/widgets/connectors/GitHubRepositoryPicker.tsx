@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage, FieldMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import {
@@ -98,8 +99,11 @@ function GitHubRepositoryFailure({
   const locale = useLocale();
   const ui = useOptionalWidgetTranslate();
   if (problem === undefined) return null;
-  if (problem === "request") return <p role="alert">{ui("githubPods.repositoriesFailed")}</p>;
-  return <p role="alert">{githubFailureMessage(t, problem, locale)}</p>;
+  if (problem === "request")
+    return <ConnectorMessage tone="danger">{ui("githubPods.repositoriesFailed")}</ConnectorMessage>;
+  return (
+    <ConnectorMessage tone="danger">{githubFailureMessage(t, problem, locale)}</ConnectorMessage>
+  );
 }
 
 function RepositoryList({
@@ -147,6 +151,7 @@ type LookupProblem = GitHubRepositoryPageFailure | "request" | "invalid";
 interface RepositoryLookup {
   readonly busy: boolean;
   readonly problem: LookupProblem | undefined;
+  readonly clearProblem: () => void;
   readonly find: (name: string) => Promise<GitHubRepositoryIdentity | undefined>;
 }
 
@@ -183,7 +188,7 @@ function useRepositoryLookup(connection: GitHubConnectionIdentity): RepositoryLo
       if (!controller.signal.aborted) setBusy(false);
     }
   };
-  return { busy, problem, find };
+  return { busy, problem, find, clearProblem: () => setProblem(undefined) };
 }
 
 function LookupFailure({ problem }: { readonly problem: LookupProblem | undefined }): ReactNode {
@@ -191,9 +196,14 @@ function LookupFailure({ problem }: { readonly problem: LookupProblem | undefine
   const locale = useLocale();
   const ui = useOptionalWidgetTranslate();
   if (problem === undefined) return null;
-  if (problem === "invalid") return <p role="alert">{ui("githubPods.repositoryByNameInvalid")}</p>;
-  if (problem === "request") return <p role="alert">{ui("githubPods.repositoryByNameFailed")}</p>;
-  return <p role="alert">{githubFailureMessage(t, problem, locale)}</p>;
+  if (problem === "invalid") return null;
+  if (problem === "request")
+    return (
+      <ConnectorMessage tone="danger">{ui("githubPods.repositoryByNameFailed")}</ConnectorMessage>
+    );
+  return (
+    <ConnectorMessage tone="danger">{githubFailureMessage(t, problem, locale)}</ConnectorMessage>
+  );
 }
 
 function NameField({
@@ -201,11 +211,13 @@ function NameField({
   name,
   blocked,
   onName,
+  invalid,
   onAdd,
 }: {
   readonly id: string;
   readonly name: string;
   readonly blocked: boolean;
+  readonly invalid: boolean;
   readonly onName: (name: string) => void;
   readonly onAdd: () => void;
 }): ReactNode {
@@ -219,6 +231,7 @@ function NameField({
         disabled={blocked}
         autoComplete="off"
         spellCheck={false}
+        aria-invalid={invalid}
         aria-describedby={`${id}-hint`}
         onChange={(event) => onName(event.currentTarget.value)}
         onKeyDown={(event) => {
@@ -241,17 +254,15 @@ function NameField({
 
 // A repository the person knows is added by its name: no paging through the account, and one
 // beyond the catalog's last page can be selected all the same.
-function RepositoryByName({
-  connection,
-  selected,
-  onAdd,
-  disabled,
-}: {
+interface RepositoryByNameProps {
   readonly connection: GitHubConnectionIdentity;
   readonly selected: readonly GitHubRepositoryIdentity[];
   readonly onAdd: (repo: GitHubRepositoryIdentity) => void;
   readonly disabled: boolean;
-}): ReactNode {
+}
+
+function RepositoryByName(props: RepositoryByNameProps): ReactNode {
+  const { connection, selected, onAdd, disabled } = props;
   const t = useOptionalWidgetTranslate();
   const id = useId();
   const [name, setName] = useState("");
@@ -260,6 +271,10 @@ function RepositoryByName({
   useEffect(() => {
     current.current = selected;
   }, [selected]);
+  function editName(value: string): void {
+    lookup.clearProblem();
+    setName(value);
+  }
   const blocked = disabled || lookup.busy || selected.length >= MAX_GITHUB_POD_REPOSITORIES;
   const add = async (): Promise<void> => {
     const found = await lookup.find(name.trim());
@@ -276,10 +291,19 @@ function RepositoryByName({
       <label className="acx-label" htmlFor={id}>
         {t("githubPods.repositoryByName")}
       </label>
-      <NameField id={id} name={name} blocked={blocked} onName={setName} onAdd={() => void add()} />
-      <p id={`${id}-hint`} className="acx-hint">
-        {t("githubPods.repositoryByNameHint")}
-      </p>
+      <NameField
+        id={id}
+        name={name}
+        blocked={blocked}
+        invalid={lookup.problem === "invalid"}
+        onName={editName}
+        onAdd={() => void add()}
+      />
+      <FieldMessage
+        id={`${id}-hint`}
+        hint={t("githubPods.repositoryByNameHint")}
+        error={lookup.problem === "invalid" ? t("githubPods.repositoryByNameInvalid") : undefined}
+      />
       {lookup.busy ? <output>{t("githubPods.repositoryByNameChecking")}</output> : null}
       <LookupFailure problem={lookup.problem} />
     </div>
@@ -343,9 +367,9 @@ export function GitHubRepositoryPicker({
       {catalog.loading ? <output>{t("githubPods.loading")}</output> : null}
       <EmptyRepositories catalog={catalog} selectedCount={selected.length} />
       {selected.length >= MAX_GITHUB_POD_REPOSITORIES ? (
-        <output className="acx-hint">
+        <ConnectorMessage tone="warn" announce>
           {t("githubPods.repositoryLimit", { limit: MAX_GITHUB_POD_REPOSITORIES })}
-        </output>
+        </ConnectorMessage>
       ) : null}
       <div className={styles.cmpRepositoryRows}>
         <RepositoryList

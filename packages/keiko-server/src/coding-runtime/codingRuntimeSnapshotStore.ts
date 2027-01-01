@@ -1,3 +1,14 @@
+import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
+import {
+  recoverCheckOwners,
+  verificationRoots,
+  type WindowsRunRoot,
+  type RecoveryReason,
+} from "./nativeCheckRecovery.js";
+import { startedNotBefore } from "./nativeCheckOwner.js";
+import { nativeCheckBootDigest } from "./nativeCheckBoot.js";
+import { randomUUID } from "node:crypto";
+import { sha256Hex } from "@oscharko-dev/keiko-security";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import type { PrivateWorkspaceId } from "./runtimeAuthorityProjection.js";
 import { decimalFileTime } from "./windowsProcessTable.js";
@@ -131,6 +142,7 @@ export interface CodingRuntimeSnapshot {
   readonly rollbackIncomplete?: true | undefined;
   readonly processGuardUnavailable?: true | undefined;
   readonly windowsProcessTracking?: true | undefined;
+  readonly windowsSandboxDeclined?: true | undefined;
   readonly processGuardUnanswered?: true | undefined;
   readonly processEnd?: ProcessEnd | undefined;
   /** The person closed the note this ended run left. */
@@ -294,7 +306,19 @@ export interface ClosedInterruptedRun {
   readonly origin: "interrupted" | "carried-over" | "unchecked";
 }
 
+export interface NativeVerificationStore {
+  readonly track?: (runId: string, pid: number) => () => void;
+  readonly blockReason?: (checkout: string) => RecoveryReason | "checkout-busy" | undefined;
+  /** `check-unconfirmed`: the host could not name the run's own process; no other run holds it. */
+  readonly acquire: (checkout: string, runId: string) => (() => void) | "check-unconfirmed";
+  /** Only a supervisor or trusted restart reconciliation with complete end evidence. */
+  readonly reaped: (runId: string) => void;
+  readonly busy: (checkout: string) => boolean;
+}
+
 export interface CodingRuntimeSnapshotStore {
+  /** A producer can outlive the server that admitted its shell. Shared by every slot. */
+  readonly nativeVerification?: NativeVerificationStore | undefined;
   /** Shared across windows. A retry may not fork a recovery chain with a live successor. */
   readonly hasActiveSuccessor?: (runId: string) => boolean;
   /** Optional only for explicitly injected legacy/test stores; absent means CI work is unavailable. */
@@ -348,9 +372,17 @@ export interface CodingRuntimeSnapshotStore {
   readonly workbenchSlotOf?: (runId: string) => number | undefined;
   /** True only for the first incomplete rollback on this run. */
   readonly recordRollbackIncomplete?: (runId: string) => boolean;
-  readonly recordProcessGuardUnavailable?: (runId: string, windowsProcessTracking?: true) => void;
+  readonly recordProcessGuardUnavailable?: (
+    runId: string,
+    windowsProcessTracking?: true,
+    windowsSandboxDeclined?: true,
+  ) => void;
   /** Internal bootstrap identity. Only the cleanup status belongs in a snapshot. */
-  readonly recordWindowsRoot?: (runId: string, root: InterruptedWindowsRoot) => void;
+  readonly recordWindowsRoot?: (
+    runId: string,
+    root: InterruptedWindowsRoot,
+    windowsSandboxDeclined?: true,
+  ) => void;
   readonly readWindowsRoot?: (runId: string) => InterruptedWindowsRoot | undefined;
   /** Whether the programs of an ended run are proven gone. It never changes the run's result. */
   readonly recordProcessEnd?: (runId: string, result: ProcessEnd) => void;
@@ -441,6 +473,7 @@ interface Row {
   readonly rollback_incomplete: number;
   readonly process_guard_unavailable: number;
   readonly windows_process_tracking: number;
+  readonly windows_sandbox_declined: number;
   readonly windows_cleanup: ProcessEnd | null;
   readonly recovery_acknowledged_at: string | null;
   readonly stop_cause: CodingWorkbenchStopCause | null;
@@ -500,16 +533,19 @@ export function codingRunExecutes(run: RunEnd | undefined): boolean {
 const openQuestions = new Map<string, Set<string>>();
 const MAX_RUNS_WITH_OPEN_QUESTIONS = 256;
 
-export function noteRunQuestion(runId: string, callId: string, open: boolean): void {
+/** Returns whether this opened or closed the question, so a repeated report is told apart. */
+export function noteRunQuestion(runId: string, callId: string, open: boolean): boolean {
   const calls = openQuestions.get(runId) ?? new Set<string>();
+  const changed = calls.has(callId) !== open;
   if (open) calls.add(callId);
   else calls.delete(callId);
   openQuestions.delete(runId);
-  if (calls.size === 0) return;
+  if (calls.size === 0) return changed;
   openQuestions.set(runId, calls);
   const oldest = openQuestions.keys().next();
   if (openQuestions.size > MAX_RUNS_WITH_OPEN_QUESTIONS && oldest.done !== true)
     openQuestions.delete(oldest.value);
+  return changed;
 }
 
 const CHILD_QUESTION_PREFIX = "child:";
@@ -591,7 +627,8 @@ function windowsRootStore(
   slot: number | null,
 ): Pick<WindowsRecoveryStore, "recordWindowsRoot" | "readWindowsRoot"> {
   const marker = db.prepare(`
-    UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = 1
+    UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = 1,
+      windows_sandbox_declined = MAX(windows_sandbox_declined, ?)
     WHERE run_id = ? AND (? IS NULL OR workbench_slot = ?) AND terminal_at IS NULL
       AND state IN ('starting', 'ready', 'running', 'paused', 'awaiting-approval', 'stopping')
       AND (process_guard_unavailable = 0 OR windows_process_tracking = 1)
@@ -609,7 +646,7 @@ function windowsRootStore(
     WHERE r.run_id = ? AND r.pid IS NOT NULL AND (? IS NULL OR s.workbench_slot = ?)
   `);
   return {
-    recordWindowsRoot(runId, root): void {
+    recordWindowsRoot(runId, root, windowsSandboxDeclined): void {
       assertId(runId, "runId");
       const { pid, createdAt, bootTime } = checkedWindowsRoot(
         root.pid,
@@ -617,7 +654,8 @@ function windowsRootStore(
         root.bootTime,
       );
       withImmediateTransaction(db, () => {
-        if (marker.run(runId, slot, slot).changes !== 1)
+        const declined = windowsSandboxDeclined === true ? 1 : 0;
+        if (marker.run(declined, runId, slot, slot).changes !== 1)
           throw new Error("active Windows runtime was not found");
         if (write.run(runId, pid, createdAt ?? null, bootTime ?? null).changes !== 1)
           throw new Error("Windows runtime identity already recorded");
@@ -661,14 +699,106 @@ function windowsRecoveryStore(db: DatabaseSync, slot: number | null): WindowsRec
   };
 }
 
+// Synchronously committed before dispatch. Neither a lost server nor a timestamp proves exit.
+// libuv uses a host monotonic counter on Darwin and Windows. A strictly lower reading at
+// startup than at dispatch rules out continuity of that kernel. A higher reading alone proves
+// nothing. Do not compare wall clocks or consider a lease expired because it is old.
+function recoverNativeChecks(db: DatabaseSync, context?: RuntimeCleanupContext): void {
+  if (db.prepare("SELECT 1 FROM coding_native_checks LIMIT 1").get() === undefined) return;
+  const boot = nativeCheckBootDigest(context);
+  // Refresh surviving rows at restart. A reboot after an early admission can then still be
+  // recognized after the next startup. Read under the writer lock so a concurrent insert is safe.
+  withImmediateTransaction(db, () => {
+    const current = process.hrtime.bigint();
+    db.prepare("DELETE FROM coding_native_checks WHERE host_uptime > ? OR boot_digest <> ?").run(
+      current,
+      boot,
+    );
+    db.prepare(
+      "UPDATE coding_native_checks SET host_uptime = ?, boot_digest = coalesce(boot_digest, ?)",
+    ).run(current, boot);
+  });
+}
+
+// The run's own process tracking stores the exact creation time as soon as PowerShell has given a list.
+// Until then, and where that never happens, the time the run was admitted is the earliest possible one.
+// A ledger without that run still has a bound: no child is older than this server.
+function windowsRootOwner(db: DatabaseSync): WindowsRunRoot {
+  const admitted = db.prepare("SELECT created_at FROM coding_runtime_snapshots WHERE run_id = ?");
+  const root = db.prepare(
+    `SELECT pid, created_at FROM coding_windows_runtime_recovery
+     WHERE run_id = ? AND pid IS NOT NULL AND created_at IS NOT NULL AND cleanup IS NULL`,
+  );
+  return (runId, pid) => {
+    const row = root.get(runId);
+    const recorded = row && checkedWindowsRoot(row.pid, row.created_at, undefined);
+    if (recorded?.pid === pid && recorded.createdAt !== undefined)
+      return { pid, started: recorded.createdAt, unique: null };
+    const since = Date.parse(String(admitted.get(runId)?.created_at));
+    return startedNotBefore(pid, Number.isNaN(since) ? performance.timeOrigin : since);
+  };
+}
+
+function nativeVerificationStore(
+  db: DatabaseSync,
+  context?: RuntimeCleanupContext,
+): NativeVerificationStore {
+  const owners = verificationRoots(windowsRootOwner(db), context);
+  const marker = db.prepare(
+    `INSERT INTO coding_native_checks (checkout_digest, reservation, run_id, host_uptime, boot_digest,
+      owner_pid, owner_started, owner_unique) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+  );
+  const remove = db.prepare(
+    "DELETE FROM coding_native_checks WHERE checkout_digest = ? AND reservation = ?",
+  );
+  const held = db.prepare("SELECT 1 FROM coding_native_checks WHERE checkout_digest = ? LIMIT 1");
+  const clear = db.prepare("DELETE FROM coding_native_checks WHERE run_id = ?");
+  recoverNativeChecks(db, context);
+  const reconcile = recoverCheckOwners(db, owners.ended, context);
+  function blockReason(checkout: string): RecoveryReason | "checkout-busy" | undefined {
+    const digest = sha256Hex(checkout);
+    const reason = reconcile(digest);
+    return held.get(digest) === undefined ? undefined : (reason ?? "checkout-busy");
+  }
+  return {
+    track: owners.track,
+    blockReason,
+    reaped: (runId): void => {
+      clear.run(runId);
+    },
+    acquire: (checkout, runId): (() => void) | "check-unconfirmed" => {
+      const digest = sha256Hex(checkout);
+      const token = randomUUID();
+      const owner = owners.lookup(runId);
+      if (owner === "check-unconfirmed") return owner;
+      marker.run(
+        digest,
+        token,
+        runId,
+        process.hrtime.bigint(),
+        nativeCheckBootDigest(context),
+        owner?.pid ?? null,
+        owner?.started ?? null,
+        owner?.unique ?? null,
+      );
+      return (): void => {
+        remove.run(digest, token);
+      };
+    },
+    busy: (checkout): boolean => blockReason(checkout) !== undefined,
+  };
+}
+
 // Prepared statements must remain co-located with the closed store operations they support.
 // eslint-disable-next-line max-lines-per-function
 export function createCodingRuntimeRunStore(
   db: DatabaseSync,
   codingHistory?: Pick<CodingHistoryStore, "bindRun">,
+  cleanup?: RuntimeCleanupContext,
 ): CodingRuntimeRunStore {
   const readColumns = `${COLUMNS}, ci_readiness_record, workspace_id, start_selection, allowed_mode,
     admitted_identities, rollback_incomplete, process_guard_unavailable, windows_process_tracking,
+    windows_sandbox_declined,
     (SELECT cleanup FROM coding_windows_runtime_recovery
       WHERE run_id = coding_runtime_snapshots.run_id) AS windows_cleanup`;
   const get = db.prepare(`SELECT ${readColumns} FROM coding_runtime_snapshots WHERE run_id = ?`);
@@ -724,7 +854,7 @@ export function createCodingRuntimeRunStore(
   const recordRollback = (runId: string, slot: number | null): boolean =>
     markIncomplete.run(runId, slot, slot).changes === 1;
   const recordProcessGuardUnavailable = db.prepare(
-    "UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = MAX(windows_process_tracking, ?) WHERE run_id = ?",
+    "UPDATE coding_runtime_snapshots SET process_guard_unavailable = 1, windows_process_tracking = MAX(windows_process_tracking, ?), windows_sandbox_declined = MAX(windows_sandbox_declined, ?) WHERE run_id = ?",
   );
   const freshReasonOf = db.prepare(
     "SELECT fresh_session_reason FROM coding_runtime_snapshots WHERE run_id = ?",
@@ -803,6 +933,7 @@ export function createCodingRuntimeRunStore(
   };
   const store: CodingRuntimeRunStore = {
     ...windowsRecoveryStore(db, null),
+    nativeVerification: nativeVerificationStore(db, cleanup),
     recordRollbackIncomplete: (runId): boolean => recordRollback(runId, null),
     hasActiveSuccessor,
     ciReadiness: createCodingRuntimeCiReadinessStore(db, { get: one }),
@@ -884,12 +1015,13 @@ export function createCodingRuntimeRunStore(
     get: one,
     workbenchSlotOf: (runId): number | undefined =>
       (slotOf.get(runId) as { workbench_slot: number } | undefined)?.workbench_slot,
-    recordProcessGuardUnavailable(runId, windowsProcessTracking): void {
-      if (
-        recordProcessGuardUnavailable.run(windowsProcessTracking === true ? 1 : 0, runId)
-          .changes !== 1
-      )
-        throw new Error("runtime snapshot was not found");
+    recordProcessGuardUnavailable(runId, windowsProcessTracking, windowsSandboxDeclined): void {
+      const { changes } = recordProcessGuardUnavailable.run(
+        windowsProcessTracking === true ? 1 : 0,
+        windowsSandboxDeclined === true ? 1 : 0,
+        runId,
+      );
+      if (changes !== 1) throw new Error("runtime snapshot was not found");
     },
     recordFreshSessionReason(runId, reason): void {
       assertId(runId, "runId");
@@ -1102,6 +1234,7 @@ function guardStatus(
   CodingRuntimeSnapshot,
   | "processGuardUnavailable"
   | "windowsProcessTracking"
+  | "windowsSandboxDeclined"
   | "processGuardUnanswered"
   | "processEnd"
   | "noteClosed"
@@ -1109,6 +1242,7 @@ function guardStatus(
   return {
     ...(row.process_guard_unavailable === 1 ? { processGuardUnavailable: true } : {}),
     ...(row.windows_process_tracking === 1 ? { windowsProcessTracking: true } : {}),
+    ...(row.windows_sandbox_declined === 1 ? { windowsSandboxDeclined: true } : {}),
     ...(row.process_guard_unavailable === 1 && windowsStartCheckUnanswered(row.run_id)
       ? { processGuardUnanswered: true }
       : {}),

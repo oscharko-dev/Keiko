@@ -136,6 +136,7 @@ import {
 import { lookupGroundedTurn } from "./grounded-turn-registry.js";
 import { runLocalKnowledgeProvider } from "./editor/codingContextProviders.js";
 import { handleEditorLocalKnowledgeRetrieve } from "./editor/contextRoutes.js";
+import { assembleCodingContext } from "./editor/codingContext.js";
 import { retrieveEditorLocalKnowledge } from "./editor/localKnowledgeRetrieval.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
@@ -4354,6 +4355,7 @@ const REPLACEMENT_WITNESS = "Replacement witness";
 async function seedCutoverPods(
   knowledgeStore: KnowledgeStore,
   count: number,
+  identity: EmbeddingModelIdentity = CUTOVER_OLD,
 ): Promise<readonly KnowledgeCapsuleId[]> {
   const ids: KnowledgeCapsuleId[] = [];
   for (let index = 0; index < count; index += 1) {
@@ -4363,7 +4365,7 @@ async function seedCutoverPods(
       displayName: label,
       ...seedIds(label),
       documentId: `doc-handover-${String(index)}`,
-      identity: CUTOVER_OLD,
+      identity,
       text: `The handover policy is documented. ${witness} ${String(index + 1)}.`,
       chunkingOptions: { maxTokens: 128, minTokens: 0, overlapTokens: 0 },
     });
@@ -4550,6 +4552,168 @@ function fixtureGroundedResponse(modelId: string, content: string): NormalizedRe
     },
   };
 }
+
+it.each([false, true])(
+  "ranks the editor retrieval route over more than eight passages (withdrawn: %s)",
+  async (withdrawn) => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      const active: EmbeddingModelIdentity = { ...CUTOVER_OLD, normalization: "l2" };
+      adoptActiveCentralEmbedding(knowledgeStore, active);
+      const pods = await seedCutoverPods(knowledgeStore, 10, active);
+      const set = createCapsuleSet(knowledgeStore, {
+        id: "editor-ranking-set" as CapsuleSetId,
+        displayName: "Editor Set",
+        tags: [],
+        capsuleIds: pods,
+      });
+      const rank = vi.fn<NonNullable<UiHandlerDeps["rerankRequest"]>>((request) => {
+        const first = pods[0];
+        if (withdrawn && first !== undefined) updateCapsuleState(knowledgeStore, first, "stale");
+        return Promise.resolve(
+          successfulRerank(request.documents.map((_, index) => index).reverse()),
+        );
+      });
+      const result = await retrieveEditorLocalKnowledge(
+        {
+          ...cutoverDeps(rank),
+          redactor: (value: unknown): unknown =>
+            typeof value === "string" ? value.replaceAll("PRIVATE_EDITOR_TERM", "") : value,
+        },
+        knowledgeStore,
+        { kind: "capsule-set", capsuleSetId: set.id, connectedAtMs: NOW },
+        `${CUTOVER_QUESTION} PRIVATE_EDITOR_TERM`,
+        new AbortController().signal,
+        "editor-ranking",
+      );
+      expect(result.kind).toBe(withdrawn ? "not-ready" : "ok");
+      expect(rank).toHaveBeenCalledOnce();
+      expect(rank.mock.calls[0]?.[0].documents.length).toBeGreaterThan(8);
+      expect(rank.mock.calls[0]?.[0].query.trim()).toBe(CUTOVER_QUESTION);
+      if (result.kind === "ok") expect(result.references[0]?.capsuleId).toBe(pods.at(-1));
+    } finally {
+      knowledgeStore.close();
+    }
+  },
+);
+
+it.each(["local-knowledge/retrieve", "context"] as const)(
+  "withholds editor evidence when retrieval spans a cutover for %s",
+  async (operation) => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const resume = deferred<undefined>();
+    try {
+      adoptActiveCentralEmbedding(knowledgeStore, CUTOVER_OLD);
+      const pods = await seedCutoverPods(knowledgeStore, 1);
+      const [capsuleId] = pods;
+      if (capsuleId === undefined) throw new TypeError("Expected a fixture Pod");
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const diagnostics: ServerDiagnosticRecord[] = [];
+      const read = deferred<boolean>();
+      connectorReadGate.afterRead = async (result, modelId): Promise<void> => {
+        read.resolve(result.references.length > 0 && modelId === CUTOVER_OLD.modelId);
+        await resume.promise;
+      };
+      const pending = retrieveEditorLocalKnowledge(
+        {
+          ...cutoverDeps(),
+          config: canonicalCutoverConfig(),
+          diagnostics: { record: (record) => diagnostics.push(record) },
+        },
+        knowledgeStore,
+        { kind: "capsule", capsuleId, connectedAtMs: NOW },
+        CUTOVER_QUESTION,
+        new AbortController().signal,
+        "editor-cutover",
+        operation,
+      );
+      try {
+        expect(await Promise.race([read.promise, pending.then(() => false)])).toBe(true);
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+      } finally {
+        resume.resolve(undefined);
+      }
+      expect(await pending).toMatchObject({ kind: "not-ready", reason: "GROUNDING_SCOPE_CHANGED" });
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+          operation: `POST /api/editor/${operation}`,
+          source: "editor.knowledge.embedding-epoch-changed",
+          correlationId: "editor-cutover",
+          diagnosticOutcome: operation === "context" ? "routine" : "request-refused",
+        }),
+      );
+      expect(diagnostics.at(-1)?.httpStatus).toBe(operation === "context" ? undefined : 409);
+      expect(JSON.stringify(diagnostics)).not.toContain(CUTOVER_QUESTION);
+    } finally {
+      knowledgeStore.close();
+    }
+  },
+);
+
+it.each(["context", "completion", "test-generation"] as const)(
+  "checks editor evidence after reranking for %s",
+  async (operation) => {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      adoptActiveCentralEmbedding(knowledgeStore, CUTOVER_OLD);
+      const pods = await seedCutoverPods(knowledgeStore, 1);
+      const [capsuleId] = pods;
+      if (capsuleId === undefined) throw new TypeError("Expected a fixture Pod");
+      await prepareCutover(knowledgeStore, pods, CUTOVER_NEW);
+      const documentPath = "handover.ts";
+      writeFileSync(join(tmp, documentPath), "export const handover = true;");
+      const diagnostics: ServerDiagnosticRecord[] = [];
+      const rank = vi.fn<NonNullable<UiHandlerDeps["rerankRequest"]>>((request) => {
+        expect(cutOverEmbeddingMigration(knowledgeStore)).toMatchObject({ ok: true });
+        return Promise.resolve(successfulRerank(request.documents.map((_, index) => index)));
+      });
+      const pending = assembleCodingContext(
+        {
+          schemaVersion: "1",
+          purpose: "completion",
+          documentPath,
+          queryText: CUTOVER_QUESTION,
+          capsuleId,
+          symbol: undefined,
+          changedFiles: undefined,
+          capsuleSetId: undefined,
+        },
+        {
+          deps: {
+            ...cutoverDeps(rank),
+            diagnostics: { record: (record) => diagnostics.push(record) },
+          },
+          realRoot: tmp,
+          fs: nodeWorkspaceFs,
+          signal: new AbortController().signal,
+          nowMs: NOW,
+          correlationId: "editor-pack-cutover",
+          editorOperation: operation,
+        },
+      );
+      await expect(pending).rejects.toMatchObject({ code: "GROUNDING_SCOPE_CHANGED" });
+      expect(rank).toHaveBeenCalledOnce();
+      expect(diagnostics).toContainEqual(
+        expect.objectContaining({
+          operation: `POST /api/editor/${operation}`,
+          source: "editor.knowledge.embedding-epoch-changed",
+          correlationId: "editor-pack-cutover",
+          diagnosticOutcome: operation === "completion" ? "routine" : "request-refused",
+        }),
+      );
+      expect(diagnostics.at(-1)?.httpStatus).toBe(operation === "completion" ? undefined : 409);
+      expect(JSON.stringify(diagnostics)).not.toContain(CUTOVER_QUESTION);
+    } finally {
+      knowledgeStore.close();
+    }
+  },
+);
 
 it.each([true, false])(
   "editor refuses a reachable foreign Pod with an embedding provider available: %s",
@@ -6804,5 +6968,283 @@ describe("createHybridAnswerer correlation threading", () => {
     expect(result.content).toBe("hybrid answer");
     expect(seenRequests).toHaveLength(1);
     expect(seenRequests[0]?.logContext?.correlationId).toBe("cid-hybrid-answerer-000001");
+  });
+});
+
+// A Pod passage joins a hybrid prompt whole; a window too small for it says so.
+describe("hybrid grounded ask — a long Pod passage", () => {
+  const VALUE = "QX-7731-HALDE";
+  const PASSAGE = `Betriebsanweisung. ${"Die Anlage wird von der Schicht geprueft und notiert. ".repeat(30)}Der Code lautet ${VALUE}.`;
+  const REFUSAL = "No evidence found in the selected knowledge scope.";
+
+  interface LongPassageReply {
+    readonly system: string;
+    readonly user: string;
+    readonly answer: string;
+    readonly kinds: readonly string[];
+    readonly claims: string;
+    readonly instructionTokens: number;
+    readonly activityReasons: readonly string[];
+    readonly declarations: HybridGroundedAnswer["insufficiencyDeclarations"];
+  }
+
+  function declarationFolder(declaredPath: string | undefined): {
+    readonly scopes: readonly ChatConnectedScope[];
+    readonly retrieval: Pick<HybridSeam, "folderRetriever">;
+  } {
+    if (declaredPath === undefined) return { scopes: [], retrieval: {} };
+    const root = tempRoot("declaration");
+    mkdirSync(join(root, "src"), { recursive: true });
+    return {
+      scopes: [{ kind: "directory", root, relativePaths: ["src"], connectedAtMs: NOW }],
+      retrieval: {
+        folderRetriever: (): Promise<RetrievalOnlyOutput> =>
+          Promise.resolve({
+            pack: folderPack("src/read.ts", 0.6, "declaration"),
+            elapsedMs: 1,
+            plan: { state: "ready" } as never,
+            declarationScopeIndexFor: (
+              paths: readonly string[],
+            ): ReadonlyMap<string, "unread-in-scope"> =>
+              new Map(paths.includes(declaredPath) ? [[declaredPath, "unread-in-scope"]] : []),
+          }),
+      },
+    };
+  }
+
+  function passageReply(
+    result: Awaited<ReturnType<typeof handleGroundedAsk>>,
+    sent: Pick<LongPassageReply, "system" | "user">,
+  ): LongPassageReply {
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    const wire = result.body as GroundedAnswer;
+    const answer = asHybrid(wire);
+    return {
+      ...sent,
+      answer: answer.content,
+      kinds: answer.uncertainty.map((marker) => marker.kind),
+      claims: answer.uncertainty.map((marker) => marker.claim).join("\n"),
+      instructionTokens: wire.promptContext?.instructionTokens ?? 0,
+      activityReasons: answer.retrievalActivity?.pods.flatMap((pod) => pod.reasonCodes) ?? [],
+      declarations: answer.insufficiencyDeclarations,
+    };
+  }
+
+  async function ask(
+    contextWindow: number,
+    {
+      passage = PASSAGE,
+      chatToolTurn,
+      reply = REFUSAL,
+      question = "What is the code?",
+      maxExcerptChars,
+      declaredPath,
+    }: {
+      passage?: string;
+      chatToolTurn?: object;
+      reply?: string;
+      question?: string;
+      maxExcerptChars?: number;
+      declaredPath?: string;
+    } = {},
+  ): Promise<LongPassageReply> {
+    const knowledgeStore = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const name = `Long Passage ${String(contextWindow)} ${String(passage.length)}`;
+    const seeded = await seedCapsuleWithVectors(knowledgeStore, {
+      displayName: name,
+      ...seedIds(name),
+      documentId: `doc-long-${String(contextWindow)}-${String(passage.length)}`,
+      text: passage,
+      chunkingOptions: { maxTokens: 512, minTokens: 0, overlapTokens: 0 },
+    });
+    updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
+    knowledgeStore.close();
+    const reference = connectorReference(seeded.capsuleId, 1, "anweisung.md");
+    // Two Pods make the hybrid path; only the long one returns a passage.
+    const other = await seedReadyCapsule(`${name} other`);
+    const folder = declarationFolder(declaredPath);
+    const chatId = makeHybridChat(folder.scopes, [
+      { kind: "capsule", capsuleId: seeded.capsuleId, connectedAtMs: NOW },
+      { kind: "capsule", capsuleId: other.capsuleId, connectedAtMs: NOW },
+    ]);
+    const sent = { system: "", user: "" };
+    const result = await handleGroundedAsk(
+      routeCtx(JSON.stringify({ chatId, content: question })),
+      hybridDeps({
+        config: parseGatewayConfig({
+          ...(maxExcerptChars === undefined ? {} : { grounding: { maxExcerptChars } }),
+          providers: [
+            {
+              modelId: CHAT_MODEL,
+              baseUrl: "https://provider.example/v1",
+              apiKey: "test-key",
+              capability: {
+                kind: "chat",
+                contextWindow,
+                maxOutputTokens: 256,
+                toolCalling: false,
+                structuredOutput: true,
+                streaming: true,
+              },
+            },
+          ],
+        }),
+        configPresent: true,
+        ...(chatToolTurn === undefined ? {} : { chatToolTurn: chatToolTurn as never }),
+      }),
+      undefined,
+      undefined,
+      {
+        ...folder.retrieval,
+        connectorRetrieve: (_store, scope) =>
+          Promise.resolve({
+            references:
+              scope.kind === "capsule" && scope.capsuleId !== seeded.capsuleId
+                ? []
+                : [
+                    {
+                      ...reference,
+                      chunkId: seeded.chunkIds[0] ?? reference.chunkId,
+                      citation: {
+                        ...reference.citation,
+                        documentId: seeded.documentId,
+                        sourceId: seeded.sourceId,
+                        characterStart: 0,
+                        characterEnd: passage.length,
+                      },
+                    },
+                  ],
+            noEvidence: false,
+          }),
+        answer: (system, user) => {
+          sent.system = system;
+          sent.user = user;
+          return Promise.resolve(reply);
+        },
+      },
+    );
+    return passageReply(result, sent);
+  }
+
+  it("sends the whole passage and keeps the plain refusal", async () => {
+    const sent = await ask(64_000);
+    expect(sent.user).toContain(VALUE);
+    expect(sent.system).not.toContain("cut short");
+    expect(sent.answer).toBe(REFUSAL);
+  });
+
+  it("marks a passage cut for a small window and says so instead of the refusal", async () => {
+    const sent = await ask(1_850);
+    expect(sent.user).not.toContain(VALUE);
+    expect(sent.system).toContain("cut short");
+    expect(sent.answer).toContain("shortened passages");
+    expect(sent.kinds).toContain("passages-shortened");
+    expect(sent.kinds).not.toContain("no-evidence");
+    // The context meter counts the prompt that was sent, the shortening rule included.
+    const whole = await ask(64_000);
+    expect(sent.instructionTokens).toBeGreaterThan(whole.instructionTokens);
+  });
+
+  it("keeps a German refusal in the question's language", async () => {
+    const sent = await ask(64_000, {
+      question: "Was steht im Vertrag zur Kündigung?",
+      reply: "Keine Belege in den gelieferten Dokumenten gefunden.",
+      maxExcerptChars: 900,
+    });
+    expect(sent.answer).toContain("gekürzten Textstellen");
+    expect(sent.kinds).toContain("passages-shortened");
+  });
+
+  it("records a qualified refusal even when the configured cut fits the window without a refit", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const sent = await ask(64_000, { maxExcerptChars: 900 });
+    expect(sink.events.some((event) => event.op === "search.prompt.window-fitted")).toBe(false);
+    expect(sent.activityReasons).toContain("passages-shortened");
+    const reconciliation = sink.events.find((event) => event.op === "search.citations.reconciled");
+    const record = expectActivityLogProof(
+      "search.citations.reconciled.line",
+      formatActivityLogProofLine(reconciliation ?? {}),
+    );
+    expect(record).toHaveProperty("correlationId", expect.any(String));
+    expect(record).toMatchObject({ passagesShortened: true, shortenedRefusal: true });
+    expect(JSON.stringify(record)).not.toContain(REFUSAL);
+  });
+
+  it("retains an in-scope evidence declaration in the shortened answer", async () => {
+    const declaredPath = "src/a.ts";
+    const reply = `No evidence found in the excerpts.\nMissing evidence: [${declaredPath}]`;
+    const sent = await ask(64_000, { reply, maxExcerptChars: 900, declaredPath });
+    expect(sent.answer).toBe(reply);
+    expect(sent.declarations).toEqual([{ scopePath: declaredPath, state: "unread-in-scope" }]);
+    expect(sent.kinds).toContain("passages-shortened");
+  });
+
+  it.each([
+    "No evidence found for the payment date. However, the contract runs through December.",
+    "No evidence found for the payment date. The contract runs through December.",
+  ])("retains the partial answer %s", async (reply) => {
+    const sent = await ask(64_000, { reply, maxExcerptChars: 900 });
+    expect(sent.answer).toBe(reply);
+    expect(sent.kinds).toContain("passages-shortened");
+  });
+
+  it("keeps the model's own assessment beside the qualified refusal", async () => {
+    const reply = `${REFUSAL}\n\n<assessment>\nLikely 1234.\n</assessment>`;
+    const sent = await ask(1_850, { reply });
+    expect(sent.answer).toContain("shortened passages");
+    expect(sent.answer).toContain("Likely 1234.");
+  });
+
+  it("keeps the plain refusal for an ellipsis the document wrote itself", async () => {
+    const sent = await ask(64_000, { passage: `${PASSAGE} Weiteres folgt…` });
+    expect(sent.system).not.toContain("cut short");
+    expect(sent.answer).toBe(REFUSAL);
+  });
+
+  it("qualifies the refusal when a follow-up search of the turn was shortened", async () => {
+    const chatToolTurn = {
+      knowledgeCitations: {
+        open: (): void => undefined,
+        base: (): undefined => undefined,
+        passages: (): readonly [] => [],
+        shortened: (): boolean => true,
+      },
+      bindEvidenceSources: (): void => undefined,
+      call: (model: ModelPort, request: unknown, signal: AbortSignal): unknown =>
+        model.call(request as never, signal),
+      endedEarly: false,
+      reportsToolAction: false,
+      hasUsableObservation: (): boolean => false,
+    };
+    const sent = await ask(64_000, { chatToolTurn });
+    expect(sent.answer).toContain("shortened passages");
+  });
+
+  it("never copies the model's assessment, and with it a secret, into the marker", async () => {
+    const secret = `ghp_${"a1B2".repeat(9)}`;
+    const reply = `${REFUSAL}\n\n<assessment>\nUse Authorization: Bearer ${secret} now.\n</assessment>`;
+    const sent = await ask(1_850, { reply });
+    expect(sent.kinds).toContain("passages-shortened");
+    expect(sent.claims).not.toContain(secret);
+  });
+
+  it("leaves the short report of a tool action as it is", async () => {
+    const reply = "Report created. No evidence found for requirement 3.";
+    const chatToolTurn = {
+      knowledgeCitations: {
+        open: (): void => undefined,
+        base: (): undefined => undefined,
+        passages: (): readonly [] => [],
+        shortened: (): boolean => true,
+      },
+      endedEarly: false,
+      reportsToolAction: true,
+      hasUsableObservation: (): boolean => false,
+    };
+    const sent = await ask(64_000, { chatToolTurn, reply });
+    expect(sent.answer).toBe(reply);
   });
 });

@@ -33,7 +33,12 @@ import {
 } from "@/app/components/desktop/widgets/cards/git-client/git-client-operation-diagnostics";
 import { reportClientDiagnostic } from "./client-diagnostics";
 import { correlationIdOf } from "./client-error-summary";
-import { bffRequestErrorKind, isBrowserSessionRequired, isGitReadTimeout } from "./http";
+import {
+  bffRequestErrorKind,
+  isBrowserSessionRequired,
+  isFailedGitRead,
+  isGitReadTimeout,
+} from "./http";
 
 const CHANGE_SIGNAL_DEBOUNCE_MS = 400;
 
@@ -56,8 +61,9 @@ const DEFAULT_CLIENT: CodingWorkbenchChangesClient = {
   getDiff: (root, path, options) => fetchGitDiff({ root, path, scope: "all" }, options),
 };
 
+/** "no-repository" is a folder without Git: the list comes from Git, so there is none to show. */
 export type CodingWorkbenchChangesStatus =
-  "idle" | "loading" | "ready" | "binding-lost" | "unavailable" | "error";
+  "idle" | "loading" | "ready" | "binding-lost" | "no-repository" | "unavailable" | "error";
 
 export type CodingWorkbenchDiffStatus = "idle" | "loading" | "ready" | "empty" | "error";
 
@@ -80,6 +86,8 @@ export interface CodingWorkbenchChangesState {
   readonly timedOut?: boolean;
   /** The same for the failed read of the selected file's diff. */
   readonly diffTimedOut?: boolean;
+  /** A closed process failure keeps the selected file and explains which Git read failed. */
+  readonly diffGitError?: boolean;
   /** The person asked for the failed read again and it has not answered yet. */
   readonly retrying?: boolean;
   /** The same for the diff. */
@@ -121,6 +129,13 @@ const EMPTY_STATE: CodingWorkbenchChangesState = {
 
 function unavailable(status: CodingWorkbenchChangesStatus): CodingWorkbenchChangesState {
   return { ...EMPTY_STATE, status };
+}
+
+function unreadableStatus(
+  reason: GitRepositoryStatusResponse["reason"],
+): CodingWorkbenchChangesStatus {
+  if (isFailedGitRead(reason)) return "error";
+  return reason === "not-a-repository" ? "no-repository" : "unavailable";
 }
 
 // A spent deadline is its own explanation, not the general refusal or transport failure.
@@ -171,6 +186,7 @@ function readyState(
     diffTruncated: sameSelection ? current.diffTruncated : false,
     diffRefreshing: sameSelection && current.diffRefreshing === true,
     diffTimedOut: sameSelection && current.diffTimedOut === true,
+    diffGitError: sameSelection && current.diffGitError === true,
     diffRetrying: sameSelection && current.diffRetrying === true,
   };
 }
@@ -252,7 +268,7 @@ function readSnapshot(input: {
         return;
       }
       settleGitReadRetry(retried, status);
-      if (!status.available) setState(failedSnapshot(status, "unavailable"));
+      if (!status.available) setState(failedSnapshot(status, unreadableStatus(status.reason)));
       else setState((current) => readyState(current, status, history));
     },
     (error: unknown) => {
@@ -352,22 +368,29 @@ function useChangesSnapshot(input: {
 
 type DiffReadState = Pick<
   CodingWorkbenchChangesState,
-  "diff" | "diffStatus" | "diffTruncated" | "diffRefreshing" | "diffTimedOut" | "diffRetrying"
+  | "diff"
+  | "diffStatus"
+  | "diffTruncated"
+  | "diffRefreshing"
+  | "diffTimedOut"
+  | "diffGitError"
+  | "diffRetrying"
 >;
 
-function failedDiff(cause: unknown): DiffReadState {
+function failedDiff(cause: unknown, gitError = false): DiffReadState {
   return {
     diff: null,
     diffStatus: "error",
     diffTruncated: false,
     diffRefreshing: false,
     diffTimedOut: isGitReadTimeout(cause),
+    diffGitError: gitError,
     diffRetrying: false,
   };
 }
 
 function diffState(response: GitRepositoryDiffResponse): DiffReadState {
-  if (!response.available) return failedDiff(response);
+  if (!response.available) return failedDiff(response, response.reason === "git-error");
   const parsed = parseUnifiedDiff(response.diff);
   return {
     diff: parsed,
@@ -375,6 +398,7 @@ function diffState(response: GitRepositoryDiffResponse): DiffReadState {
     diffTruncated: response.truncated || parsed.truncated,
     diffRefreshing: false,
     diffTimedOut: false,
+    diffGitError: false,
     diffRetrying: false,
   };
 }
@@ -428,7 +452,7 @@ function useSelectedDiff(input: {
           return;
         }
         settleGitReadRetry(retried, response);
-        if (!response.available && response.reason !== "timeout")
+        if (!response.available && !isFailedGitRead(response.reason))
           setState(unavailable("unavailable"));
         else setState((current) => ({ ...current, ...diffState(response) }));
       },
@@ -558,6 +582,7 @@ export function useCodingWorkbenchChanges(
         diffStatus: "loading",
         diff: null,
         diffTimedOut: false,
+        diffGitError: false,
         diffRetrying: false,
       };
     });

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
 import {
+  backgroundWordsOf,
   hasInformativeWord,
   poolWordsOf,
   lexicalRelevance,
@@ -49,6 +50,27 @@ describe("tokenize", () => {
 });
 
 describe("lexicalRelevance", () => {
+  it.each([
+    ["我喜欢喝茶", "喝茶"],
+    ["東京に住む", "東京"],
+    ["ฉันชอบชา", "ชา"],
+  ])("matches a word within %s and respects its document frequency", (body, term) => {
+    const record = buildRecord({ body, tags: [] });
+    expect(lexicalRelevance(term, record)).toBeGreaterThan(0);
+    const pool = poolWordsOf([body, body, body]);
+    expect(pool.statedBy(term)).toBe(3);
+    expect(lexicalRelevance(term, record, pool.isCommon)).toBe(0);
+  });
+
+  it("looks up each segment in its own written form", () => {
+    const background = backgroundWordsOf("東京に住む", {
+      documentCount: 50,
+      documentsStating: (word) => (word === "東京" ? 50 : 0),
+    });
+    expect(background.kind === "read" && background.isCommon("東京")).toBe(true);
+    expect(background.kind === "read" && background.isCommon("東京に住む")).toBe(false);
+  });
+
   it("returns 0 when query is empty", () => {
     const record = buildRecord({ body: "anything" });
     expect(lexicalRelevance("", record)).toBe(0);

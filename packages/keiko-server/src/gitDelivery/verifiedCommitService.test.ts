@@ -1,4 +1,4 @@
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
+import { bindVerificationFixture } from "../test-support/nativeVerificationRuntime.js";
 import type { GitDeliveryBranchProtection } from "@oscharko-dev/keiko-contracts";
 import { MAX_RUNTIME_MAX_DURATION_MINUTES } from "../coding-runtime/productionRuntimeWorkspaceAuthority.js";
 import { GOVERNED_TOOL_HUMAN_DECISION_WAIT_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
@@ -18,7 +18,8 @@ import {
   readGitRawChangesAtHead,
   readGitRawWorktreeSnapshotAtHead,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
-import { readVerifiedCommitFacts } from "./verifiedCommitFacts.js";
+import * as writeGate from "../coding-runtime/nativeWriteGate.js";
+import { readVerifiedCommitFacts, verificationCheckout } from "./verifiedCommitFacts.js";
 import { LINE_DIFF_MAX_EDIT_DISTANCE } from "./lineDiff.js";
 import { redactLogFields } from "@oscharko-dev/keiko-activity-log";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
@@ -26,7 +27,7 @@ import { GIT_STAGE_FILE_MAX_BYTES } from "@oscharko-dev/keiko-workspace/internal
 import { RuntimeGitService } from "./runtimeGitService.js";
 import { commitFacadeFixture } from "./verifiedCommitFacadeTestSupport.js";
 import type { VerificationTicketOutcome } from "./verifiedCommitTypes.js";
-import { execFileSync } from "node:child_process";
+import { execFileSync, spawn } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -44,6 +45,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { PassThrough } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -78,6 +80,7 @@ import type {
   VerifiedCommitServiceOptions,
 } from "./verifiedCommitTypes.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -115,11 +118,41 @@ vi.mock("./execution.js", async (importOriginal) => {
 // Counted, never replaced: every test reads real Git through the originals, and the single-read pin
 // below can assert how many raw reads a refusal took. Both public entry points are counted, because
 // the snapshot reader performs its raw read inside keiko-tools where no mock can see it.
+const refDispatch = vi.hoisted(() => ({
+  enter: undefined as (() => Promise<unknown>) | undefined,
+}));
 vi.mock("@oscharko-dev/keiko-tools/internal/git-mutation", async (importOriginal) => {
   const actual =
     await importOriginal<typeof import("@oscharko-dev/keiko-tools/internal/git-mutation")>();
   return {
     ...actual,
+    createNodeGitMutationAdapter: (
+      deps: Parameters<typeof actual.createNodeGitMutationAdapter>[0],
+    ): ReturnType<typeof actual.createNodeGitMutationAdapter> => {
+      // The Git version probe is memoized per spawn function: a wrapper made for every adapter
+      // would start it again and break the process budgets below.
+      if (refDispatch.enter === undefined) return actual.createNodeGitMutationAdapter(deps);
+      return actual.createNodeGitMutationAdapter({
+        ...deps,
+        spawn: (command, args, settings) => {
+          const child = (deps.spawn ?? spawn)(command, [...args], settings);
+          const enter = refDispatch.enter;
+          if (!args.includes("update-ref") || !args.includes("--stdin") || enter === undefined)
+            return child;
+          // Hold the real child's transaction input until the competing check has settled.
+          const stdin = child.stdin;
+          if (stdin === null) throw new Error("ref transaction input missing");
+          const pending = new PassThrough();
+          Object.assign(child, { stdin: pending });
+          void enter().then(
+            () => pending.pipe(stdin),
+            (error: unknown) =>
+              pending.destroy(error instanceof Error ? error : new Error(String(error))),
+          );
+          return child;
+        },
+      });
+    },
     readGitRawChangesAtHead: vi.fn(actual.readGitRawChangesAtHead),
     readGitRawWorktreeSnapshotAtHead: vi.fn(actual.readGitRawWorktreeSnapshotAtHead),
     createGitStagedObjectIdPort: vi.fn(
@@ -341,6 +374,7 @@ beforeEach(() => {
     context,
     snapshots,
     mutationDeps: {
+      env: {},
       redactor: (value): unknown => value,
       evidenceStore: {
         put: (id, body): string => {
@@ -437,6 +471,12 @@ function sharedHeadReservation(): {
         ? undefined
         : admission.reserveBranchChange({ runId: owner.runId, workspaceRoot: root }),
   };
+}
+
+async function proposedId(service: {
+  readonly propose: (message: string) => Promise<{ readonly proposalId?: string } | undefined>;
+}): Promise<string> {
+  return (await service.propose("feat: x"))?.proposalId ?? "";
 }
 
 describe("verified commit ownership of a shared HEAD", () => {
@@ -1258,8 +1298,185 @@ describe("verified Code-task commit service", () => {
       expect(await verify(lint(), { editRevision: 1 })).toBe(false);
     });
 
+    it("keeps check evidence separate where the write gate folds two directory names", () => {
+      const folded = vi.spyOn(writeGate, "gateKey").mockReturnValue("same-write-key");
+      try {
+        expect(verificationCheckout(root)).not.toBe(verificationCheckout(signingRoot));
+      } finally {
+        folded.mockRestore();
+      }
+    });
+
+    it("holds the writer until the Git transaction settles, including a peer service", async () => {
+      const openFailures = new OpenFailedChecks();
+      const alias = join(signingRoot, "peer-alias");
+      symlinkSync(root, alias, process.platform === "win32" ? "junction" : "dir");
+      const run = context();
+      service = createVerifiedCommitService({
+        ...options,
+        openFailures,
+        context: () => ({ ...run, workspace: { ...run.workspace, root: alias } }),
+      });
+      const peer = createVerifiedCommitService({ ...options, openFailures });
+      const id = await verifiedProposal(alias);
+      const approval = await claim(id);
+      let attempted: ReturnType<typeof peer.beginVerification> | undefined;
+      refDispatch.enter = (): ReturnType<NonNullable<typeof refDispatch.enter>> => {
+        attempted = peer.beginVerification();
+        return attempted;
+      };
+      try {
+        expect((await service.execute(id, approval))?.status).toBe("succeeded");
+        expect(await attempted).toEqual({ kind: "busy" });
+        const next = ticketOf(await peer.beginVerification());
+        if (next === undefined) throw new Error("checkout stayed busy");
+        await peer.completeVerification(next, report());
+      } finally {
+        refDispatch.enter = undefined;
+      }
+    });
+
+    it("isolates checkouts and keeps overlapping readers until their own release", () => {
+      const ledger = new OpenFailedChecks();
+      const first = ledger.admitCheck("first");
+      const other = ledger.admitCheck("first");
+      expect(ledger.admitCommit("first")).toBeUndefined();
+      const release = ledger.admitCommit("second");
+      expect(ledger.admitCommit("second")).toBeUndefined();
+      expect(ledger.admitCheck("second")).toBeUndefined();
+      release?.();
+      first?.();
+      first?.();
+      expect(ledger.admitCommit("first")).toBeUndefined();
+      other?.();
+      expect(ledger.busy("first")).toBe(false);
+      expect(ledger.busy("second")).toBe(false);
+      const next = ledger.admitCommit("second");
+      release?.();
+      expect(ledger.busy("second")).toBe(true);
+      next?.();
+    });
+
+    it("refuses a live native check after server restart before redeeming approval", async () => {
+      const reader = service;
+      const restored = createVerifiedCommitService({
+        ...options,
+        snapshots: createCodingRuntimeSnapshotStore(db),
+        openFailures: new OpenFailedChecks(),
+      });
+      service = restored;
+      const id = await verifiedProposal();
+      const approval = await claim(id);
+      bindVerificationFixture(options.snapshots.nativeVerification, "run-1");
+      const hold = reader.reserveVerification?.(root, "native");
+      if (hold === undefined || typeof hold === "string")
+        throw new Error("Missing check reservation");
+      try {
+        expect(restored.consumeApproval(id, approval)).toBeUndefined();
+        expect(await restored.execute(id, approval)).toMatchObject({ reason: "checkout-busy" });
+        expect(restored.matchesApproval(id, approval)).toBe(true);
+      } finally {
+        hold.release();
+      }
+      expect((await restored.execute(id, approval))?.status).toBe("succeeded");
+    });
+
+    it("blocks early redemption during proof reads and brackets proofless runs", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      const id = await verifiedProposal();
+      const approval = await claim(id);
+      const peer = createVerifiedCommitService({ ...options, openFailures });
+      const pending = peer.beginVerification();
+      expect(service.consumeApproval(id, approval)).toBeUndefined();
+      const ticket = ticketOf(await pending);
+      if (ticket === undefined) throw new Error("missing peer check");
+      peer.recordRefusedRun?.(ticket, report());
+      const check = peer.reserveVerification?.(root);
+      if (check === undefined || typeof check === "string")
+        throw new Error("reservation unavailable");
+      try {
+        expect(await service.execute(id, approval)).toMatchObject({ reason: "checkout-busy" });
+      } finally {
+        check.release();
+      }
+      expect((await service.execute(id, approval))?.status).toBe("succeeded");
+    });
+
+    it("readmits a peer check when the Git effect throws", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      const peer = createVerifiedCommitService({ ...options, openFailures });
+      const id = await verifiedProposal();
+      const approval = await claim(id);
+      vi.mocked(executeGovernedMutation).mockRejectedValueOnce(new Error("effect failed"));
+      expect((await service.execute(id, approval))?.status).toBe("recovery-required");
+      const ticket = ticketOf(await peer.beginVerification());
+      if (ticket === undefined) throw new Error("writer leaked after exception");
+      await peer.completeVerification(ticket, report());
+    });
+
+    it("retains an execution lease while peer verification is unfinished", async () => {
+      const openFailures = new OpenFailedChecks();
+      service = createVerifiedCommitService({ ...options, openFailures });
+      const peer = createVerifiedCommitService({ ...options, openFailures });
+      const id = await verifiedProposal();
+      const lease = service.consumeApproval(id, await claim(id));
+      if (lease === undefined) throw new Error("lease missing");
+      const ticket = ticketOf(await peer.beginVerification());
+      if (ticket === undefined) throw new Error("peer ticket missing");
+      expect(await service.executeApproved(id, lease)).toMatchObject({ reason: "checkout-busy" });
+      peer.invalidate();
+      expect(await service.executeApproved(id, lease)).toMatchObject({ reason: "checkout-busy" });
+      await peer.completeVerification(ticket, report());
+      expect((await service.executeApproved(id, lease))?.status).toBe("succeeded");
+    });
+
     it.each(["Ask", "Full access"])(
-      "stops the ref update when a check turns red while the commit is written (%s)",
+      "keeps a peer check out of the ref transaction after final authorization (%s)",
+      async (mode) => {
+        const openFailures = new OpenFailedChecks();
+        options = { ...options, openFailures };
+        service = mode === "Ask" ? createVerifiedCommitService(options) : fullAccess();
+        const peer = createVerifiedCommitService({
+          ...options,
+          context: () => ({ ...context(), runId: "run-2" }),
+        });
+        const tests = ticketOf(await peer.beginVerification());
+        if (tests === undefined) throw new Error("peer ticket missing");
+        await verify(lint());
+        const id = await proposedId(service);
+        const approval = mode === "Ask" ? await claim(id) : undefined;
+        const head = git(["rev-parse", "HEAD"]);
+        // Publish at the actual update-ref spawn seam. The ref still has its expected old value.
+        let failed: Promise<boolean> | undefined;
+        refDispatch.enter = (): ReturnType<NonNullable<typeof refDispatch.enter>> => {
+          failed = peer.completeVerification(tests, redReport({ kind: "test" }));
+          return failed;
+        };
+        try {
+          const result = await service.execute(id, approval);
+          await failed;
+          expect(git(["rev-parse", "HEAD"])).toBe(head);
+          expect(result).toMatchObject({ status: "blocked", reason: "checkout-busy" });
+          expect(failed).toBeUndefined();
+          if (approval !== undefined) expect(service.matchesApproval(id, approval)).toBe(true);
+          await peer.completeVerification(tests, redReport({ kind: "test" }));
+          expect(await service.execute(id, approval)).toMatchObject({
+            reason: "earlier-check-failed",
+          });
+        } finally {
+          refDispatch.enter = undefined;
+        }
+        expect(await verify(passingTests())).toBe(true);
+        const retry = (await service.propose("feat: retested"))?.proposalId ?? "";
+        const grant = mode === "Ask" ? await claim(retry) : undefined;
+        expect((await service.execute(retry, grant))?.status).toBe("succeeded");
+      },
+    );
+
+    it.each(["Ask", "Full access"])(
+      "preserves approval before write-ahead and refuses the subsequent red result (%s)",
       async (mode) => {
         if (mode === "Full access") service = fullAccess();
         const tests = await open();
@@ -1267,13 +1484,13 @@ describe("verified Code-task commit service", () => {
         const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
         const approval = mode === "Ask" ? await claim(proposalId) : undefined;
         const head = git(["rev-parse", "HEAD"]);
-        const push = events.push.bind(events);
-        vi.spyOn(events, "push").mockImplementation((event) => {
-          if (event.extra?.phase === "write-ahead")
-            void service.completeVerification(tests, redReport({ kind: "test" }));
-          return push(event);
+        expect(await service.execute(proposalId, approval)).toMatchObject({
+          reason: "checkout-busy",
         });
-
+        expect(events.some((e) => e.extra?.phase === "write-ahead")).toBe(false);
+        if (approval !== undefined)
+          expect(service.matchesApproval(proposalId, approval)).toBe(true);
+        await service.completeVerification(tests, redReport({ kind: "test" }));
         const executed = await service.execute(proposalId, approval, { check: () => true });
 
         expect(executed).toMatchObject({
@@ -1473,6 +1690,81 @@ describe("verified Code-task commit service", () => {
       });
     });
 
+    it("keeps the covered checks on the receipt of the commit that was made", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const approval = await claim(proposalId);
+
+      await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
+    it("keeps the covered checks when an interrupted commit is reconciled", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const written = vi.spyOn(options.snapshots, "recordVerifiedCommit");
+      await service.execute(proposalId, await claim(proposalId));
+      const [writeAhead] = written.mock.calls[0] ?? [];
+      if (writeAhead === undefined) throw new Error("write-ahead unavailable");
+      expect(writeAhead.status).toBe("recovery-required");
+
+      options.snapshots.recordVerifiedCommit(writeAhead);
+      service = createVerifiedCommitService(options);
+
+      await expect(service.reconcile()).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
+    it("keeps the covered checks when recording the made commit broke off", async () => {
+      await verify(lint(), { packageDir: "packages/web" });
+      const proposalId = (await service.propose("feat: x"))?.proposalId ?? "";
+      const approval = await claim(proposalId);
+      const internals = service as unknown as { recordKernelResult: () => never };
+      const broken = vi.spyOn(internals, "recordKernelResult").mockImplementation(() => {
+        throw new Error("record broke off");
+      });
+
+      await expect(service.execute(proposalId, approval)).resolves.toMatchObject({
+        status: "recovery-required",
+      });
+      broken.mockRestore();
+
+      await expect(service.reconcile()).resolves.toMatchObject({
+        status: "succeeded",
+        coveredChecks: [{ kind: "lint", packageDir: "packages/web" }],
+      });
+    });
+
+    it("still records the commit when the list of checks is too long to store", async () => {
+      const green = report();
+      const kinds = ["test", "targeted-test", "typecheck", "lint", "build"] as const;
+      const everyKind: VerificationReport = {
+        ...green,
+        results: green.results.flatMap((r) => kinds.map((kind) => ({ ...r, kind }))),
+        counts: { ...green.counts, passed: kinds.length },
+      };
+      for (let index = 0; index < 7; index += 1)
+        await verify(everyKind, { packageDir: `packages/${"p".repeat(108)}${String(index)}` });
+      const proposal = await service.propose("feat: x");
+      expect(proposal).toMatchObject({ reason: "approval-required" });
+      expect(proposal).not.toHaveProperty("coveredChecks");
+      const proposalId = proposal?.proposalId ?? "";
+
+      const made = await service.execute(proposalId, await claim(proposalId));
+
+      expect(made).toMatchObject({ status: "succeeded" });
+      expect(made).not.toHaveProperty("coveredChecks");
+      expect(
+        events
+          .filter((event) => event.extra?.coveredChecksOmittedCount !== undefined)
+          .map((event) => event.extra?.coveredChecksOmittedCount),
+      ).toEqual([35, 35]);
+    });
+
     // A shell line names no folder and may run only a part of a check.
     it("lists no check without a folder, and takes a kind off that failed since", async () => {
       await verify(lint());
@@ -1490,6 +1782,23 @@ describe("verified Code-task commit service", () => {
         packageDir: "packages/web",
       });
       await verify(redReport({ kind: "test" }), { targetOf: () => "tests-unknown" });
+      await verify(lint());
+
+      const refused = await service.propose("feat: x");
+
+      expect(refused).toMatchObject({ reason: "earlier-check-failed", failedChecks: ["test"] });
+      expect(refused).not.toHaveProperty("failedCheckPackages");
+    });
+
+    // The ledger is bounded. Once a check of a kind is dropped, its folder is gone, so naming the
+    // folder of the check that stayed would read as if it were the only red one.
+    it("names no folder for a kind of which one red check was discarded", async () => {
+      service = createVerifiedCommitService({
+        ...options,
+        openFailures: new OpenFailedChecks(1),
+      });
+      for (const packageDir of ["packages/web", "packages/api"])
+        await verify(redReport({ kind: "test" }), { targetOf: () => packageDir, packageDir });
       await verify(lint());
 
       const refused = await service.propose("feat: x");
@@ -2179,7 +2488,10 @@ describe("verified Code-task commit service", () => {
       context: (): ReturnType<typeof bound> => {
         const base = bound();
         if (base === undefined) return undefined;
-        return { ...base, repositoryDigest: codingWorkbenchRemoteDigest("example/keiko-signing") };
+        return {
+          ...base,
+          repositoryDigest: githubOriginDigest(githubComOrigin("example/keiko-signing")),
+        };
       },
     };
     options = { ...options, execution: { ...options.execution, branchProtectionReader: reader } };
@@ -4383,9 +4695,9 @@ describe("productive runtime status/diff/stage lane", () => {
     expect(diff.files).toEqual([expect.objectContaining({ path: "huge.txt", truncated: true })]);
   });
   // A diff search that stops at a bound shows its region as one replaced block: correct, not minimal.
-  // The log names the bound and the sides' sizes, so a whole-file hunk or count is reconstructable
-  // from the log alone (AGENTS.md §8).
-  it("logs a diff search that stopped at its bound, for the editor diff and the stage review", async () => {
+  // The log names the bound and the sides' sizes, so a whole-file hunk is reconstructable from the log
+  // alone (AGENTS.md §8). The stage review counts the same rewrite exactly, without reaching a bound.
+  it("logs a diff search that stopped at its bound, and still counts the rewrite exactly", async () => {
     const count = LINE_DIFF_MAX_EDIT_DISTANCE + 100;
     const lines = Array.from(
       { length: count },
@@ -4422,7 +4734,7 @@ describe("productive runtime status/diff/stage lane", () => {
       },
     };
     const boundedEvents = events.filter((event) => event.op === line.op);
-    expect(boundedEvents).toEqual([expect.objectContaining(line), expect.objectContaining(line)]);
+    expect(boundedEvents).toEqual([expect.objectContaining(line)]);
     const persisted = expectActivityLogProof(
       "git.runtime-diff.search-bounded.emitted-line",
       formatActivityLogProofLine(boundedEvents[0] ?? {}),

@@ -1,4 +1,5 @@
 #!/usr/bin/env node
+import { requireNormalPriority } from "./lib/measurement-host.mjs";
 import { compareStrings } from "./lib/compare-strings.mjs";
 // check:tool-catalog-performance — #3415 closeout.
 //
@@ -91,6 +92,7 @@ const TOOL_CATALOG_RULER_PATHS = [
   "scripts/check-perf-evidence.mjs",
   "scripts/check-tool-catalog-conformance.mjs",
   "scripts/check-tool-catalog-performance.mjs",
+  "scripts/lib/measurement-host.mjs",
   "scripts/coding-runtime-performance-evidence.mjs",
   "scripts/stage-dev-coding-runtime.mjs",
   "scripts/regenerate-tool-catalog-portable-evidence.mjs",
@@ -278,6 +280,7 @@ export async function measureToolCatalogPerformance(
   root = process.cwd(),
   clock = () => performance.now(),
 ) {
+  requireNormalPriority();
   const producer = await loadToolCatalogProducer(root);
   const cases = Object.fromEntries(
     toolCatalogCases(producer).map((testCase) => [
@@ -321,6 +324,7 @@ export async function measureToolCatalogPerformanceInFreshProcess(
   root = process.cwd(),
   harnessRoot = root,
 ) {
+  requireNormalPriority();
   const moduleUrl = pathToFileURL(
     join(harnessRoot, "scripts/check-tool-catalog-performance.mjs"),
   ).href;
@@ -851,6 +855,7 @@ function writeJson(root, path, value) {
 }
 
 function evidenceWriterDependencies(overrides = {}) {
+  requireNormalPriority();
   return {
     exists: existsSync,
     environment: referenceEnvironment,

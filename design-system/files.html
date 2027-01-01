@@ -26,6 +26,15 @@
 
     <style>
       /* Page-local specimens; the product draws the same parts in its shared file components. */
+      .ff-snapshots {
+        margin: 0;
+      }
+      .ff-snapshots figcaption {
+        grid-column: 1 / -1;
+      }
+      .ff-snapshots :is(.ff-act, .ff-copy) {
+        cursor: default;
+      }
       .ff-family {
         display: grid;
         grid-template-columns: repeat(auto-fill, minmax(176px, 1fr));
@@ -41,7 +50,8 @@
         font-weight: 600;
       }
       #family td > .ft,
-      #family td > [data-file] {
+      #family td > [data-file],
+      #named td > [data-file] {
         display: inline-block;
         vertical-align: -3px;
         margin-inline-end: 4px;
@@ -341,7 +351,7 @@
         color: var(--fg-muted);
         cursor: pointer;
       }
-      .ff-act:hover {
+      button.ff-act:hover {
         background: var(--button-ghost-surface-hover);
         color: var(--fg);
       }
@@ -400,7 +410,7 @@
         font: 12px var(--font-ui);
         cursor: pointer;
       }
-      .ff-copy:hover {
+      button.ff-copy:hover {
         background: var(--button-ghost-surface-hover);
         color: var(--fg);
       }
@@ -445,6 +455,7 @@
         box-shadow: var(--shadow-card);
       }
     </style>
+    <link rel="stylesheet" href="reference-tooltip.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -776,8 +787,7 @@
                       <span class="ff-well"
                         ><span data-file="Angebot.pdf" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="Angebot.pdf"
-                          ><span>Ange</span><span>bot.pdf</span></span
+                        ><span class="ff-name"><span>Ange</span><span>bot.pdf</span></span
                         ><span class="ff-meta"
                           ><span data-de="PDF-Dokument · 1,2 MB">PDF document · 1.2 MB</span></span
                         ></span
@@ -823,8 +833,7 @@
                             fill="#9fb0bb"
                           /></svg></span
                       ><span
-                        ><span class="ff-name" title="Umsatz.png"
-                          ><span>Ums</span><span>atz.png</span></span
+                        ><span class="ff-name"><span>Ums</span><span>atz.png</span></span
                         ><span class="ff-meta"
                           ><span data-de="Bild · 340 KB">Image · 340 KB</span></span
                         ></span
@@ -845,8 +854,7 @@
                     <li class="ff-chip">
                       <span class="ff-well"><span data-file="format.js" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="format.js"
-                          ><span>for</span><span>mat.js</span></span
+                        ><span class="ff-name"><span>for</span><span>mat.js</span></span
                         ><span class="ff-meta"
                           ><span data-de="JavaScript · 4 KB">JavaScript · 4 KB</span></span
                         ></span
@@ -873,7 +881,8 @@
                       ><span
                         ><span
                           class="ff-name"
-                          title="Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_final.xlsx"
+                          data-reference-tip="Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_final.xlsx"
+                          tabindex="0"
                           ><span>Quartalsbericht_Kreditrisiko_Filialen_Nord_2026_fi</span
                           ><span>nal.xlsx</span></span
                         ><span class="ff-meta"
@@ -897,8 +906,7 @@
                       <span class="ff-well"
                         ><span data-file="Vertrag.docx" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="Vertrag.docx"
-                          ><span>Vert</span><span>rag.docx</span></span
+                        ><span class="ff-name"><span>Vert</span><span>rag.docx</span></span
                         ><span class="ff-meta"
                           ><i class="ff-spin"></i
                           ><span data-de="Wird gelesen …">Reading …</span></span
@@ -921,8 +929,7 @@
                       <span class="ff-well"
                         ><span data-file="Protokoll.txt" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="Protokoll.txt"
-                          ><span>Protok</span><span>oll.txt</span></span
+                        ><span class="ff-name"><span>Protok</span><span>oll.txt</span></span
                         ><span class="ff-meta"
                           ><span data-de="Nur der Anfang">Only the beginning</span></span
                         ></span
@@ -1118,8 +1125,7 @@
                       <span class="ff-well"
                         ><span data-file="Angebot.pdf" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="Angebot.pdf"
-                          ><span>Ange</span><span>bot.pdf</span></span
+                        ><span class="ff-name"><span>Ange</span><span>bot.pdf</span></span
                         ><span class="ff-meta"
                           ><span data-de="PDF-Dokument">PDF document</span></span
                         ></span
@@ -1128,8 +1134,7 @@
                     <div class="ff-chip">
                       <span class="ff-well"><span data-file="format.js" data-size="28"></span></span
                       ><span
-                        ><span class="ff-name" title="format.js"
-                          ><span>for</span><span>mat.js</span></span
+                        ><span class="ff-name"><span>for</span><span>mat.js</span></span
                         ><span class="ff-meta">JavaScript</span></span
                       ><span></span>
                     </div>
@@ -1216,7 +1221,14 @@
             with the picture icon in its format colour, never grey.
           </p>
         </div>
-        <div class="ff-stage ff-mock" lang="en">
+        <figure class="ff-stage ff-mock ff-snapshots" lang="en" aria-labelledby="large-snapshots">
+          <figcaption
+            class="muted-cap"
+            id="large-snapshots"
+            data-de="Beispiele für die Bildansicht"
+          >
+            Image viewer snapshots
+          </figcaption>
           <div class="ff-view">
             <div class="ff-vh">
               <span data-file="Umsatz.png" data-size="20"></span>
@@ -1228,63 +1240,57 @@
                   ></small
                 >
               </div>
-              <button
-                class="ff-act"
-                type="button"
-                aria-label="Previous image"
-                data-de-label="Vorheriges Bild"
-                title="Previous image"
-              >
-                <span
-                  class="ico"
-                  data-licon="chevronR"
-                  data-size="18"
-                  aria-hidden="true"
-                  style="transform: scaleX(-1)"
-                ></span></button
-              ><button
-                class="ff-act"
-                type="button"
-                aria-label="Next image"
-                data-de-label="Nächstes Bild"
-                title="Next image"
-              >
-                <span
-                  class="ico"
-                  data-licon="chevronR"
-                  data-size="18"
-                  aria-hidden="true"
-                ></span></button
-              ><button
-                class="ff-act"
-                type="button"
-                aria-label="Original size"
-                data-de-label="Originalgröße"
-                title="Original size"
-              >
-                <span class="ico" data-licon="max" data-size="16" aria-hidden="true"></span></button
-              ><button
-                class="ff-act"
-                type="button"
-                aria-label="Download"
-                data-de-label="Herunterladen"
-                title="Download"
-              >
-                <span
-                  class="ico"
-                  data-licon="download"
-                  data-size="16"
-                  aria-hidden="true"
-                ></span></button
-              ><button
-                class="ff-act"
-                type="button"
-                aria-label="Close"
-                data-de-label="Schließen"
-                title="Close"
-              >
-                <span class="ico" data-licon="close" data-size="18" aria-hidden="true"></span>
-              </button>
+              <span class="ff-act"
+                ><span class="ico" style="transform: scaleX(-1)"
+                  ><svg
+                    role="img"
+                    aria-label="Previous image"
+                    data-de-label="Vorheriges Bild"
+                    data-licon="chevronR"
+                    width="18"
+                    height="18"
+                  ></svg></span></span
+              ><span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Next image"
+                    data-de-label="Nächstes Bild"
+                    data-licon="chevronR"
+                    width="18"
+                    height="18"
+                  ></svg></span></span
+              ><span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Original size"
+                    data-de-label="Originalgröße"
+                    data-licon="max"
+                    width="16"
+                    height="16"
+                  ></svg></span></span
+              ><span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Download"
+                    data-de-label="Herunterladen"
+                    data-licon="download"
+                    width="16"
+                    height="16"
+                  ></svg></span></span
+              ><span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Close"
+                    data-de-label="Schließen"
+                    data-licon="close"
+                    width="18"
+                    height="18"
+                  ></svg></span
+              ></span>
             </div>
             <div class="ff-vb">
               <svg
@@ -1314,22 +1320,24 @@
               <div>
                 <b>Umsatz.png</b><small><span data-de="Bild">Image</span></small>
               </div>
-              <button
-                class="ff-act"
-                type="button"
-                aria-label="Close"
-                data-de-label="Schließen"
-                title="Close"
-              >
-                <span class="ico" data-licon="close" data-size="18" aria-hidden="true"></span>
-              </button>
+              <span class="ff-act"
+                ><span class="ico"
+                  ><svg
+                    role="img"
+                    aria-label="Close"
+                    data-de-label="Schließen"
+                    data-licon="close"
+                    width="18"
+                    height="18"
+                  ></svg></span
+              ></span>
             </div>
             <div class="ff-vb ff-vb-gone">
               <span data-file="Umsatz.png" data-size="40"></span>
               <p data-de="Vorschau nicht mehr verfügbar">Preview no longer available</p>
             </div>
           </div>
-        </div>
+        </figure>
       </section>
       <section class="sec" id="copy">
         <div class="sec-head">
@@ -1346,7 +1354,10 @@
             says what to do, for six seconds. A screen reader hears either once.
           </p>
         </div>
-        <div class="ff-two ff-mock" lang="en">
+        <figure class="ff-two ff-mock ff-snapshots" lang="en" aria-labelledby="copy-snapshots">
+          <figcaption class="muted-cap" id="copy-snapshots" data-de="Beispiele für Kopierzustände">
+            Copy control snapshots
+          </figcaption>
           <div class="ff-win">
             <h3><span data-de="In Ruhe">At rest</span></h3>
             <div class="ff-body">
@@ -1359,42 +1370,48 @@
                 <div class="ff-out">
                   <div>
                     <span>JavaScript</span
-                    ><button
-                      class="ff-copy"
-                      type="button"
-                      title="Copy"
-                      aria-label="Copy code"
-                      data-de-label="Code kopieren"
-                    >
-                      <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
-                    </button>
+                    ><span class="ff-copy"
+                      ><span class="ico"
+                        ><svg
+                          role="img"
+                          aria-label="Copy code"
+                          data-de-label="Code kopieren"
+                          data-licon="copy"
+                          width="15"
+                          height="15"
+                        ></svg></span
+                    ></span>
                   </div>
                   <pre>const days = fill(range);</pre>
                 </div>
                 <div>
-                  <button
-                    class="ff-copy"
-                    type="button"
-                    title="Copy"
-                    aria-label="Copy answer"
-                    data-de-label="Antwort kopieren"
-                  >
-                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
-                  </button>
+                  <span class="ff-copy"
+                    ><span class="ico"
+                      ><svg
+                        role="img"
+                        aria-label="Copy answer"
+                        data-de-label="Antwort kopieren"
+                        data-licon="copy"
+                        width="15"
+                        height="15"
+                      ></svg></span
+                  ></span>
                 </div>
               </div>
               <div class="ff-out">
                 <div>
                   <span class="mono">$ npm test</span
-                  ><button
-                    class="ff-copy"
-                    type="button"
-                    title="Copy"
-                    aria-label="Copy output"
-                    data-de-label="Ausgabe kopieren"
-                  >
-                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
-                  </button>
+                  ><span class="ff-copy"
+                    ><span class="ico"
+                      ><svg
+                        role="img"
+                        aria-label="Copy output"
+                        data-de-label="Ausgabe kopieren"
+                        data-licon="copy"
+                        width="15"
+                        height="15"
+                      ></svg></span
+                  ></span>
                 </div>
                 <pre>7 passed · 3.1 s</pre>
               </div>
@@ -1406,10 +1423,10 @@
               <div class="ff-out">
                 <div>
                   <span>JavaScript</span
-                  ><button class="ff-copy ok" type="button">
+                  ><span class="ff-copy ok">
                     <span class="ico" data-licon="check" data-size="15" aria-hidden="true"></span
                     ><span data-de="Kopiert">Copied</span>
-                  </button>
+                  </span>
                 </div>
                 <pre>const days = fill(range);</pre>
               </div>
@@ -1418,21 +1435,23 @@
                   <span class="mono">$ npm test</span
                   ><output data-de="Nicht kopiert. Markiere den Text und kopiere ihn."
                     >Not copied. Select the text and copy it.</output
-                  ><button
-                    class="ff-copy"
-                    type="button"
-                    title="Copy"
-                    aria-label="Copy output"
-                    data-de-label="Ausgabe kopieren"
-                  >
-                    <span class="ico" data-licon="copy" data-size="15" aria-hidden="true"></span>
-                  </button>
+                  ><span class="ff-copy"
+                    ><span class="ico"
+                      ><svg
+                        role="img"
+                        aria-label="Copy output"
+                        data-de-label="Ausgabe kopieren"
+                        data-licon="copy"
+                        width="15"
+                        height="15"
+                      ></svg></span
+                  ></span>
                 </div>
                 <pre>expected &quot;1 s&quot;, received &quot;1.0 s&quot;</pre>
               </div>
             </div>
           </div>
-        </div>
+        </figure>
         <table class="tbl" style="margin-top: 18px">
           <thead>
             <tr>
@@ -1563,6 +1582,62 @@
           </tbody>
         </table>
       </section>
+      <section class="sec" id="named">
+        <div class="sec-head">
+          <div class="num">08 — NAMED</div>
+          <h2 data-de="Wo eine Datei genannt wird">Where a file is named</h2>
+          <p
+            data-de="Jede Zeile, Karte, Überschrift, jeder Reiter, Verweis und Schritt, der eine Datei nennt, zeigt das Icon ihres Typs vor dem Namen: 14 Pixel in Zeilen, 16 in Listen und Dialogen. Das Icon folgt der Endung. Kein Icon steht bei einem Ordner oder Projekt, in einem Satz oder einer Meldung, in der Ausgabe eines Befehls, im Inhalt einer Datei und in einer Auswahlliste des Systems, die keine Zeichnung aufnimmt; dort steht es neben der Liste. Wo ein Verweis keine Datei sein muss (Arbeitsschritt, Quelle aus einem Pod), erscheint es nur bei einer bekannten Endung."
+          >
+            Every row, card, header, tab, reference and step that names a file shows the icon of its
+            type before the name: 14 pixels in rows, 16 in lists and dialogs. The icon follows the
+            ending. No icon stands by a folder or a project, inside a sentence or a notice, in a
+            command&rsquo;s output, in a file&rsquo;s content, or in a native select, which holds no
+            drawing; there it stands beside the list. Where a reference need not be a file (a step
+            of a run, a source from a Pod), the icon appears only for a known ending.
+          </p>
+        </div>
+        <table class="tbl">
+          <thead>
+            <tr>
+              <th data-de="Ort">Place</th>
+              <th data-de="Beispiel">Example</th>
+            </tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td data-de="Dateikarte, Pod-Quelle, Dokumentliste">
+                File card, Pod source, document list
+              </td>
+              <td><span data-file="report.pdf" data-size="16"></span> report.pdf</td>
+            </tr>
+            <tr>
+              <td data-de="Quelle einer Antwort">Source of an answer</td>
+              <td><span data-file="report.pdf" data-size="14"></span> report.pdf · page 3</td>
+            </tr>
+            <tr>
+              <td data-de="Änderungsliste, Diff-Kopf, Git-Fenster">
+                Change list, diff header, Git window
+              </td>
+              <td><span data-file="duration.ts" data-size="14"></span> src/format/duration.ts</td>
+            </tr>
+            <tr>
+              <td data-de="Suchtreffer, Problem, Brotkrume, Verlauf">
+                Search result, problem, breadcrumb, history
+              </td>
+              <td><span data-file="client.ts" data-size="14"></span> src/runtime/client.ts:41</td>
+            </tr>
+            <tr>
+              <td data-de="Arbeitsschritt, Freigabe">Step of a run, approval</td>
+              <td><span data-file="settings.json" data-size="14"></span> Read src/settings.json</td>
+            </tr>
+            <tr>
+              <td data-de="Dialog zu einer Datei">Dialog about one file</td>
+              <td><span data-file="release.zip" data-size="14"></span> release.zip</td>
+            </tr>
+          </tbody>
+        </table>
+      </section>
     </main>
     <script>
       (function () {
@@ -1575,11 +1650,7 @@
         const buttons = [...document.querySelectorAll("[data-lang-set]")];
         function row(type, lang) {
           const known = [...type.names, ...type.endings];
-          const shown = [
-            ...type.endings.slice(0, type.names.length > 0 ? 3 : 5),
-            ...type.names.slice(0, 2),
-          ].join(" ");
-          return `<li>${types.svg(type, 28)}<span><b>${type[lang]}</b><small title="${known.join(" ")}">${shown}</small></span></li>`;
+          return `<li>${types.svg(type, 28)}<span><b>${type[lang]}</b><small>${known.join(" ")}</small></span></li>`;
         }
         function apply(lang) {
           for (const node of texts) node.textContent = node.dataset[lang];
@@ -1601,5 +1672,6 @@
       })();
     </script>
     <script src="theme-control.js"></script>
+    <script src="reference-tooltip.js"></script>
   </body>
 </html>

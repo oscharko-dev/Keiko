@@ -7,7 +7,7 @@ import { existsSync, readFileSync } from "node:fs";
 import { basename, join, matchesGlob } from "node:path";
 
 import { collectWorkspacePackages } from "../workspace-graph.mjs";
-import { workspaceGraph } from "./ci-test-selection.mjs";
+import { isTestCode, workspaceGraph } from "./ci-test-selection.mjs";
 import { compareStrings } from "./compare-strings.mjs";
 
 /** A change to one of these can break the tests of any package. */
@@ -23,11 +23,6 @@ const EVERY_PACKAGE = [
 const TEST_SETUP = ["ci-test-selection.mjs", "vitest-workers.mjs", "vitest-duration-sequencer.mjs"];
 /** It has a test configuration of its own, so the other packages' run does not hold its tests. */
 const UI_PACKAGE = "keiko-ui";
-// Tests, their folders, and helper files named for test support or test fixtures.
-const TEST_CODE = [
-  /\.test\.|\/(?:tests?|__tests__|test-support|testing)\//u,
-  /(?:\/|[.-])test-(?:support|fixtures|helpers?)\.|\/(?:_support|testing)\./u,
-];
 const RELATIVE_IMPORT = /(?:from|import\(?)\s*["'](\.[^"']+)["']/gu;
 
 const packageOf = (path) => /^packages\/([^/]+)\//u.exec(path)?.[1];
@@ -77,8 +72,7 @@ export function readerPackages(files, { changed, named }) {
     const reader = packageOf(path);
     if (readers.has(reader)) continue;
     const text = source();
-    const imports =
-      TEST_CODE.some((kind) => kind.test(path)) && patterns.some((pattern) => pattern.test(text));
+    const imports = isTestCode(path) && patterns.some((pattern) => pattern.test(text));
     if (imports || names.some((name) => text.includes(name))) readers.add(reader);
   }
   return readers;
@@ -99,7 +93,10 @@ export async function affectedIn(cwd, paths, tracked) {
   const manifest = JSON.parse(readFileSync(join(cwd, "package.json"), "utf8"));
   if (manifest.workspaces === undefined) return { packages: [], total: 0 };
   const workspaces = await collectWorkspacePackages(cwd, { includeDevDependencies: true });
-  const graph = workspaceGraph(workspaces.map((workspace) => [basename(workspace.dir), workspace]));
+  const graph = workspaceGraph(
+    workspaces.map((workspace) => [basename(workspace.dir), workspace]),
+    sourcesIn(cwd, tracked.code),
+  );
   const named = namedFiles(paths, sourcesIn(cwd, tracked.scripts));
   const everything = TEST_SETUP.some((name) => named.has(name));
   const declared = everything ? [...graph.keys()] : affectedPackages(graph, paths);
@@ -109,20 +106,24 @@ export async function affectedIn(cwd, paths, tracked) {
   return { packages, total: graph.size };
 }
 
+/** What a test run adds so that it writes the report the coverage gate reads. */
+export const MEASURE = "--coverage --coverage.reporter=lcovonly";
+
 /** The runs that hold the tests of `packages`, each with the name it is reported under. */
 export function suiteRuns(packages) {
   const runs = [];
-  // The configurations of the pull request's coverage jobs, without measuring.
+  // The configurations of the pull request's coverage jobs, measuring as they do.
   const vitest = "node node_modules/vitest/vitest.mjs run --config";
   const others = packages.filter((name) => name !== UI_PACKAGE);
   if (others.length > 0) {
-    const folders = others.map((name) => `packages/${name}/src/`);
+    // With the root suite, as the coverage jobs run it: much of the code is covered only from there.
+    const folders = [...others.map((name) => `packages/${name}/src/`), "tests/"];
     const command = [`${vitest} vitest.coverage.packages.config.ts`, ...folders];
     const label = `the tests of the packages the change reaches (${others.join(", ")})`;
-    runs.push({ command: command.join(" "), label });
+    runs.push({ command: `${command.join(" ")} ${MEASURE}`, label });
   }
   if (packages.includes(UI_PACKAGE)) {
-    const command = `${vitest} packages/${UI_PACKAGE}/vitest.coverage.config.ts`;
+    const command = `${vitest} packages/${UI_PACKAGE}/vitest.coverage.config.ts ${MEASURE}`;
     runs.push({ command, label: `the tests of ${UI_PACKAGE}` });
   }
   return runs;

@@ -904,20 +904,37 @@ const TYPED_REGISTRY_PATHS = {
   "@oscharko-dev/keiko-model-gateway": ["packages/keiko-model-gateway/src/index.ts"],
 };
 
-function typedRegistryProgram(repoRoot) {
+// TypeScript keeps every resolved signature (including unrelated generic calls) on the
+// checker until its Program dies. Reuse the same parsed files and module graph across batches,
+// but keep only the canonical call nodes. Never filter by spelling: aliases can hide either API.
+function typedRegistryScan(repoRoot) {
   const rootNames = sourceFilesForRegistry(repoRoot);
-  return ts.createProgram({
-    rootNames,
-    options: {
-      baseUrl: repoRoot,
-      paths: TYPED_REGISTRY_PATHS,
-      target: ts.ScriptTarget.ES2022,
-      module: ts.ModuleKind.NodeNext,
-      moduleResolution: ts.ModuleResolutionKind.NodeNext,
-      skipLibCheck: true,
-      strict: true,
-    },
-  });
+  const options = {
+    baseUrl: repoRoot,
+    paths: TYPED_REGISTRY_PATHS,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    skipLibCheck: true,
+    strict: true,
+  };
+  const host = ts.createCompilerHost(options);
+  const readSource = host.getSourceFile;
+  const snapshots = new Map();
+  host.getSourceFile = (name, ...args) => {
+    if (!snapshots.has(name)) snapshots.set(name, readSource(name, ...args));
+    return snapshots.get(name);
+  };
+  let program = ts.createProgram({ rootNames, options, host });
+  const files = program.getSourceFiles();
+  const sites = { registrations: [], emissions: [] };
+  const sources = files.filter((file) => isTypedRegistrySourceFile(repoRoot, file));
+  const batchSize = 512;
+  for (let start = 0; start < sources.length; start += batchSize) {
+    if (start > 0) program = ts.createProgram({ rootNames, options, host, oldProgram: program });
+    collectTypedSites(program.getTypeChecker(), sources.slice(start, start + batchSize), sites);
+  }
+  return { program, sites };
 }
 
 export function isTypedRegistrySourceFile(repoRoot, sourceFile) {
@@ -1158,7 +1175,6 @@ function rejectReservedEnvelopeField(context, site, fields) {
 }
 
 function collectTypedRegistration(context, sourceFile, node) {
-  if (typedCallKind(context.checker, node) !== "activity-log-operation") return;
   const site = registrySite(context.repoRoot, sourceFile, node);
   const value = registrationLiteral(context, node, site);
   if (value === undefined) return;
@@ -1187,7 +1203,6 @@ function collectTypedRegistration(context, sourceFile, node) {
 }
 
 function collectTypedEmission(context, sourceFile, node) {
-  if (typedCallKind(context.checker, node) !== "activity-log-event") return;
   const site = registrySite(context.repoRoot, sourceFile, node);
   const argument = node.arguments[0];
   const symbol =
@@ -1206,9 +1221,13 @@ function collectTypedEmission(context, sourceFile, node) {
   operation.emitterSites.push(site);
 }
 
-function collectTypedSites(context, sourceFiles, collector) {
+function collectTypedSites(checker, sourceFiles, sites) {
   for (const sourceFile of sourceFiles) {
-    visitSource(sourceFile, (node) => collector(context, sourceFile, node));
+    visitSource(sourceFile, (node) => {
+      const kind = typedCallKind(checker, node);
+      if (kind === "activity-log-operation") sites.registrations.push(node);
+      if (kind === "activity-log-event") sites.emissions.push(node);
+    });
   }
 }
 
@@ -1723,17 +1742,15 @@ export function generateTypedActivityLogRegistry(
   repoRoot = REPO_ROOT,
   failureClassContracts = ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS,
 ) {
-  const program = typedRegistryProgram(repoRoot);
+  const { program, sites } = typedRegistryScan(repoRoot);
   const checker = program.getTypeChecker();
   const operations = [];
   const bySymbol = new Map();
   const violations = typedRegistryDiagnostics(program, repoRoot);
-  const sourceFiles = program
-    .getSourceFiles()
-    .filter((sourceFile) => isTypedRegistrySourceFile(repoRoot, sourceFile));
   const context = { repoRoot, checker, operations, bySymbol, violations };
-  collectTypedSites(context, sourceFiles, collectTypedRegistration);
-  collectTypedSites(context, sourceFiles, collectTypedEmission);
+  for (const node of sites.registrations)
+    collectTypedRegistration(context, node.getSourceFile(), node);
+  for (const node of sites.emissions) collectTypedEmission(context, node.getSourceFile(), node);
   addDuplicateRegistrationViolations(context);
   addMissingEmitterViolations(context);
   addOwnerBypassViolations(context);
@@ -2548,6 +2565,31 @@ function applicableHelpers(relPath) {
   );
 }
 
+// Only the legacy discovery list opts in. Keep line numbers for diagnostics, dynamic sites
+// and every typed registration and proof. A repeated operation in one function still has
+// one site per occurrence. Changing the function's name changes the recorded site.
+function legacySymbolSites(entries, relPath, input) {
+  const file = ts.createSourceFile(relPath, input, ts.ScriptTarget.Latest);
+  const owners = file.statements
+    .filter((node) => ts.isFunctionDeclaration(node) && node.name !== undefined)
+    .map((node) => ({
+      name: node.name.text,
+      start: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+      end: file.getLineAndCharacterOfPosition(node.getEnd()).line + 1,
+    }));
+  const counts = new Map();
+  return entries.map((entry) => {
+    if (!OP_NAME_PATTERN.test(entry.op) || entry.sourceKind !== undefined) return entry;
+    const line = Number(entry.site.slice(relPath.length + 1));
+    const owner = owners.find((fn) => fn.start <= line && line <= fn.end);
+    if (owner === undefined) return entry;
+    const anchor = `${relPath}#${owner.name}/${entry.op}`;
+    const occurrence = (counts.get(anchor) ?? 0) + 1;
+    counts.set(anchor, occurrence);
+    return { ...entry, site: `${anchor}/${String(occurrence)}` };
+  });
+}
+
 // Every catalog entry contributed by one file: object-literal `op:` properties plus every
 // positional-helper call site that applies to this file. Comments are blanked exactly once, here,
 // and every extractor below — including the file-level category-binding tier — scans that blanked
@@ -2555,7 +2597,8 @@ function applicableHelpers(relPath) {
 // Blanking preserves length and every newline's offset (see `blankComments`), so `lines`/`offsets`
 // computed against it are exactly the real file's line numbers.
 function entriesForFile(absPath, relPath) {
-  const source = blankComments(readFileSync(absPath, "utf8"));
+  const input = readFileSync(absPath, "utf8");
+  const source = blankComments(input);
   const lines = source.split("\n");
   const offsets = lineOffsets(source);
   const constMap = collectConstStrings(source);
@@ -2566,7 +2609,10 @@ function entriesForFile(absPath, relPath) {
       scanHelperCalls(source, offsets, constMap, relPath, helper),
     ),
   ];
-  return applyFileCategoryBindingTier(entries, source);
+  const classified = applyFileCategoryBindingTier(entries, source);
+  return /^\/\/ @activity-log-sites symbols\r?\n/u.test(input)
+    ? legacySymbolSites(classified, relPath, input)
+    : classified;
 }
 
 function compareEntries(left, right) {

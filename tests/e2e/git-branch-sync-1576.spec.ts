@@ -1,3 +1,6 @@
+import type { GitRepositoryStatusResponse } from "@oscharko-dev/keiko-contracts";
+import { gitStatus } from "./support/git-status.js";
+import { pushReview, reviewedPushButton, REVIEW_DIGEST } from "./support/git-push-review.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -161,60 +164,21 @@ function branchBody(fixture: GitFixture): unknown {
   };
 }
 
-function baseStatusBody(fixture: GitFixture): Record<string, unknown> {
-  return {
-    schemaVersion: "1",
-    root: fixture.browserProjectPath,
-    repositoryRoot: fixture.browserProjectPath,
-    state: "available",
-    available: true,
-    branch: "main",
-    detached: false,
-    clean: true,
-    stagedCount: 0,
-    unstagedCount: 0,
-    untrackedCount: 0,
-    conflictedCount: 0,
-    changes: [],
-    truncated: false,
-    maxChanges: 500,
-  };
-}
-
-function detachedStatusBody(fixture: GitFixture): unknown {
-  return {
-    ...baseStatusBody(fixture),
-    branch: undefined,
-    detached: true,
-  };
-}
-
-function conflictedStatusBody(fixture: GitFixture): unknown {
-  return {
-    ...baseStatusBody(fixture),
-    clean: false,
-    conflictedCount: 1,
-    changes: [
-      {
-        path: "src/conflict.ts",
-        indexStatus: "U",
-        worktreeStatus: "U",
-        staged: false,
-        unstaged: false,
-        untracked: false,
-        conflicted: true,
-      },
-    ],
-  };
-}
-
-function statusBody(fixture: GitFixture, mode: SummaryMode): unknown {
-  if (mode === "detached") return detachedStatusBody(fixture);
-  if (mode === "conflicted") return conflictedStatusBody(fixture);
-  return {
-    ...baseStatusBody(fixture),
-    branch: mode === "publish" ? "feature/local" : "main",
-  };
+function statusBody(fixture: GitFixture, mode: SummaryMode): GitRepositoryStatusResponse {
+  const root = fixture.browserProjectPath;
+  if (mode === "detached") return gitStatus(root, undefined);
+  if (mode !== "conflicted") return gitStatus(root, mode === "publish" ? "feature/local" : "main");
+  return gitStatus(root, "main", [
+    {
+      path: "src/conflict.ts",
+      indexStatus: "U",
+      worktreeStatus: "U",
+      staged: false,
+      unstaged: false,
+      untracked: false,
+      conflicted: true,
+    },
+  ]);
 }
 
 function summaryBody(fixture: GitFixture, mode: SummaryMode): unknown {
@@ -339,15 +303,17 @@ function syncExecuteBody(operation: "fetch" | "pull"): unknown {
 // whose preview carried none).
 const PUSH_HEAD_COMMIT_SHA = "a".repeat(40);
 
-function pushPreviewBody(): unknown {
+function pushPreviewBody(mode: SummaryMode): unknown {
+  const branch = mode === "publish" ? "feature/local" : "main";
   return {
     schemaVersion: "1",
     remoteAlias: "origin",
-    remoteBranchName: "main",
-    sourceBranchName: "main",
+    remoteBranchName: branch,
+    sourceBranchName: branch,
+    review: pushReview(branch, { targetState: mode === "publish" ? "new" : "known" }),
     headCommitSha: PUSH_HEAD_COMMIT_SHA,
     riskClass: "normal",
-    wouldCreateRemoteBranch: false,
+    wouldCreateRemoteBranch: mode === "publish",
     wouldTriggerChecks: true,
     forceBlocked: false,
     preflightBlockingCodes: [],
@@ -396,6 +362,10 @@ async function installReadRoutes(
       return;
     }
     await route.fulfill(jsonBody(projectBody(fixture)));
+  });
+  // The paired status names a draft owner, so the composer reads that owner's empty draft.
+  await page.route("**/api/git/commit-drafts/**", async (route) => {
+    await route.fulfill(jsonBody({ text: "", revision: 0 }));
   });
   await page.route("**/api/git/branches**", async (route) => {
     await route.fulfill(jsonBody(branchBody(fixture)));
@@ -475,7 +445,7 @@ async function installMutationRoutes(
   });
   await page.route("**/api/git-delivery/push/preview", async (route) => {
     calls.pushPreviews.push(parsePostBody(route));
-    await route.fulfill(jsonBody(pushPreviewBody()));
+    await route.fulfill(jsonBody(pushPreviewBody(modeRef.value)));
   });
   await page.route("**/api/git-delivery/push/execute", async (route) => {
     calls.pushExecutes.push(parsePostBody(route));
@@ -724,9 +694,18 @@ test("Issue #1576 - ahead-only state pushes without force", async ({ page }) => 
   await expect
     .poll(() => calls.pushPreviews.length, { message: "push preview route called" })
     .toBeGreaterThan(0);
+  const confirm = await reviewedPushButton(page, "main");
+  expect(calls.pushExecutes).toEqual([]);
+  await confirm.click();
   await expect
     .poll(() => calls.pushExecutes.length, { message: "push execute route called" })
     .toBeGreaterThan(0);
+  expect(calls.pushExecutes).toHaveLength(1);
+  expect(calls.pushExecutes[0]).toMatchObject({
+    reviewDigest: REVIEW_DIGEST,
+    verifiedCommitSha: PUSH_HEAD_COMMIT_SHA,
+    forcePush: false,
+  });
   expect(calls.pushPreviews.at(-1)).toMatchObject({
     schemaVersion: "1",
     projectId: fixture.browserProjectPath,
@@ -754,6 +733,20 @@ test("Issue #1576 - no-upstream state publishes and sets upstream tracking", asy
     sourceBranchName: "feature/local",
     forcePush: false,
     setUpstreamTracking: true,
+  });
+  const confirm = await reviewedPushButton(page, "feature/local");
+  expect(calls.pushExecutes).toEqual([]);
+  await confirm.click();
+  await expect(
+    gitWindow.getByRole("status", { name: /Publish upstream: succeeded/u }),
+  ).toBeVisible();
+  expect(calls.pushExecutes).toHaveLength(1);
+  expect(calls.pushExecutes[0]).toMatchObject({
+    remoteBranchName: "feature/local",
+    setUpstreamTracking: true,
+    forcePush: false,
+    reviewDigest: REVIEW_DIGEST,
+    verifiedCommitSha: PUSH_HEAD_COMMIT_SHA,
   });
 });
 

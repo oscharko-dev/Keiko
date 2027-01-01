@@ -338,7 +338,6 @@ function buildCallModel(
     return null;
   }
   const seed = salienceSeedFor(deps, modelId);
-  const reasoningEffort = salienceReasoningEffortFor(deps, modelId);
   return async (messages): Promise<string> => {
     const response = await model.call(
       {
@@ -348,9 +347,7 @@ function buildCallModel(
         ...(responseFormat !== undefined ? { responseFormat } : {}),
         // A model that samples deterministically classifies the same words the same way (#4697).
         ...(seed !== undefined ? { seed, temperature: 0 } : {}),
-        ...(reasoningEffort === undefined
-          ? { reasoningPreference: SALIENCE_REASONING_EFFORT }
-          : { reasoningEffort }),
+        reasoningPreference: SALIENCE_REASONING_PREFERENCE,
         // A slow or briefly unavailable gateway is waited for, never given up on: the call keeps
         // the coding route's timeout floors and its outage window, and only a newer turn's abort
         // ends it (owner decision: keep waiting, never abort on its own).
@@ -386,24 +383,12 @@ function salienceResponseFormatFor(
 
 // Learning reads one turn at a time in the background, so its cost per turn decides whether it keeps
 // up with a conversation (#4844: 90 % of a reasoning model's learner tokens were reasoning). The call
-// asks for low effort as an explicit effort where the model's capability lists it, and otherwise as
-// the gateway's reasoning preference: few gateways declare their efforts, so the preference is what
-// reaches most installations. The gateway sends that only to a deployment it saw reasoning by
-// default, so it never switches reasoning on, and stops asking a deployment that rejected it for as
-// long as that gateway configuration lives.
-const SALIENCE_REASONING_EFFORT = "low";
-
-function salienceReasoningEffortFor(
-  deps: UiHandlerDeps,
-  modelId: string,
-): typeof SALIENCE_REASONING_EFFORT | undefined {
-  const config = currentGatewayConfig(deps);
-  if (config === undefined) return undefined;
-  const efforts = findConfiguredCapability(config, modelId)?.reasoningEfforts;
-  return efforts?.includes(SALIENCE_REASONING_EFFORT) === true
-    ? SALIENCE_REASONING_EFFORT
-    : undefined;
-}
+// asks for low effort as the gateway's reasoning preference, never as an explicit effort: an explicit
+// one is a person's choice, which the gateway never drops. The gateway sends the preference to a model
+// whose capability lists "low" and to a deployment it saw reasoning by default, so it never switches
+// reasoning on elsewhere. A deployment that rejects it is answered once without it and not asked again
+// for as long as that gateway configuration lives.
+const SALIENCE_REASONING_PREFERENCE = "low";
 
 function salienceSeedFor(deps: UiHandlerDeps, modelId: string): number | undefined {
   const config = currentGatewayConfig(deps);
@@ -532,6 +517,8 @@ interface PersistedCandidate {
   readonly disposition: CaptureDisposition;
   // A reason was written to a learned decision.
   readonly reasonAdded?: true;
+  readonly storedId?: MemoryId;
+  readonly replacedId?: MemoryId | undefined;
 }
 
 // Who decided, in which mode, under which correlation: what every capture decision of one turn shares.
@@ -664,6 +651,7 @@ interface LearningTrace {
   readonly seen: ReadonlyMap<MemoryId, SeenFact>;
   // A pending turn only: whether a Forget written after it in the same Chat names the fact.
   readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
+  readonly sourceAvailable?: (() => boolean) | undefined;
 }
 
 function recordLearningConfirmation(
@@ -804,15 +792,15 @@ function learnedFromThisMessage(
   vault: MemoryVaultStore,
   body: string,
   trace: LearningTrace,
-): boolean {
-  if (trace.sourceMessageId === undefined) return false;
+): MemoryId | undefined {
+  if (trace.sourceMessageId === undefined) return undefined;
   return vault
     .listMemoriesAcrossScopes(trace.scopes, {
       sourceMessageId: trace.sourceMessageId,
       sensitivity: ["public"],
       includeExpired: true,
     })
-    .some((record) => record.body === body && restsOn(record, trace.sourceMessageId));
+    .find((record) => record.body === body && restsOn(record, trace.sourceMessageId))?.id;
 }
 
 function standsAsSeen(vault: MemoryVaultStore, id: MemoryId, seen: SeenFact | undefined): boolean {
@@ -832,9 +820,10 @@ function settleBeforeInsert(
 ): PersistedCandidate | null {
   const exactSuppression = personRefused(vault, record, trace);
   if (exactSuppression !== null) return refuse(exactSuppression);
-  if (learnedFromThisMessage(vault, record.body, trace)) {
+  const storedId = learnedFromThisMessage(vault, record.body, trace);
+  if (storedId !== undefined) {
     recordRelation(outcome, "merged", trace);
-    return { action: null, disposition: "merged" };
+    return { action: null, disposition: "merged", storedId };
   }
   return null;
 }
@@ -907,7 +896,7 @@ function notInserted(
       return settle.refuse(stored.reason);
     case "merged":
       recordRelation(outcome, settle.decision, trace);
-      return { action: null, disposition: "merged" };
+      return { action: null, disposition: "merged", storedId: stored.mergedInto };
   }
 }
 
@@ -919,7 +908,12 @@ function acceptedCandidate(
 ): PersistedCandidate {
   const { mode, surface, correlationId } = trace;
   recordAutoAcceptedMemoryCaptureDecision(deps, mode, surface, inserted, correlationId);
-  const stored = { action: acceptedMemoryAction(inserted), disposition: "accepted" } as const;
+  const stored = {
+    action: acceptedMemoryAction(inserted),
+    disposition: "accepted",
+    storedId: inserted.id,
+    replacedId: replaced?.id,
+  } as const;
   return addsReason(replaced, inserted) ? { ...stored, reasonAdded: true } : stored;
 }
 
@@ -936,17 +930,11 @@ function reasonOfRecord(record: MemoryRecord | undefined): string | undefined {
 }
 
 // A write whose record the learner saw is gone or changed settles alone: the turn's other facts are
-// still learned. A reason added in place reports a decision deleted inside the write window as
-// not-found, which is the same gone record (#4205 L3). A confirmation's failure stays the turn's.
-function settlesAlone(
-  error: unknown,
-  outcome: Exclude<SalienceOutcome, { readonly kind: "confirmation" }>,
-): boolean {
-  if (error instanceof MemoryStoragePreconditionError) return true;
+// still learned. The vault can report disappearance during the write as not-found (#4205 L3).
+function settlesAlone(error: unknown): boolean {
   return (
-    outcome.kind === "details-added" &&
-    error instanceof MemoryStorageError &&
-    error.code === "not-found"
+    error instanceof MemoryStoragePreconditionError ||
+    (error instanceof MemoryStorageError && error.code === "not-found")
   );
 }
 
@@ -966,7 +954,7 @@ async function settleCandidate(
       recordRelation(outcome, "unconfirmed-dropped", trace);
       return { action: null, disposition: "none" };
     }
-    if (outcome.kind === "confirmation" || !settlesAlone(error, outcome)) throw error;
+    if (!settlesAlone(error)) throw error;
     emitSalienceFailureDiagnostic(
       deps,
       trace.correlationId,
@@ -975,7 +963,7 @@ async function settleCandidate(
       error,
     );
     recordRelation(outcome, "refused", trace);
-    if (outcome.kind === "details-added") return { action: null, disposition: "none" };
+    if (outcome.kind !== "candidate") return { action: null, disposition: "none" };
     return rejectedCandidate(deps, trace, outcome, "ambiguous-update");
   }
 }
@@ -1034,21 +1022,21 @@ interface TurnSalienceInputs {
  * the window's earlier turns learned, which this turn adds to once it is learned.
  */
 export interface StoredWindowTurn {
-  readonly answer: SalienceWindowAnswer;
+  readonly answer: SalienceWindowAnswer & {
+    readonly seen: Map<MemoryId, SeenFact>;
+    readonly successors: Map<string, MemoryId>;
+  };
   readonly index: number;
   readonly learned: Map<number, LearnedItem>;
 }
 
 // The fact an earlier turn's item became, as the store now holds it: the record it confirmed or
-// added to by id, the record it added by its exact body. Nothing else relates two items.
+// added to or the record the novelty gate actually stored or merged into.
 function earlierFact(
   item: LearnedItem | undefined,
   facts: readonly KnownFact[],
 ): KnownFact | undefined {
-  if (item === undefined) return undefined;
-  return item.kind === "known"
-    ? facts.find((fact) => fact.id === item.memoryId)
-    : facts.find((fact) => fact.body === item.body);
+  return item === undefined ? undefined : facts.find((fact) => fact.id === item.memoryId);
 }
 
 function learnFromWindowTurn(
@@ -1056,7 +1044,13 @@ function learnFromWindowTurn(
   window: StoredWindowTurn,
   deps: Parameters<typeof learnFromSalienceTurnAnswer>[2],
 ): readonly SalienceOutcome[] {
-  const answer = salienceTurnAnswer(window.answer, window.index, (position) =>
+  const known = window.answer.known.map((fact) => {
+    const next = window.answer.successors.get(fact.id);
+    // Keep the original numbered slot. A fact outside the current authorized
+    // snapshot must never be supplied to the per-turn learner as a successor.
+    return input.knownFacts.find((current) => current.id === next) ?? fact;
+  });
+  const answer = salienceTurnAnswer({ ...window.answer, known }, window.index, (position) =>
     earlierFact(window.learned.get(position), input.knownFacts),
   );
   const learning = learnFromSalienceTurnAnswer(input, answer, deps);
@@ -1195,7 +1189,13 @@ async function extractTurnSalienceOutcomes(
           ...salienceModelDeps(source.call, captureContext),
           onDiagnostic,
         });
-  return { kind: "outcomes", outcomes, seen: known.seen, refusals };
+  // Numbered references must still stand as shown. Facts learned inside the
+  // window use the revision from the turn that first made them available.
+  const seen = new Map(known.seen);
+  if (source.kind === "window") {
+    for (const [id, revision] of source.window.answer.seen) seen.set(id, revision);
+  }
+  return { kind: "outcomes", outcomes, seen, refusals };
 }
 
 interface SalienceCaptureSummary {
@@ -1261,19 +1261,69 @@ interface SalienceCaptureResult {
   readonly summary: SalienceCaptureSummary;
 }
 
+// A proposal identifies an answer position until the vault settles it. A rejected
+// candidate never lends a same-worded record to another turn.
+function bindStoredItem(window: StoredWindowTurn, outcome: LearnedCandidate, id?: MemoryId): void {
+  for (const [position, item] of window.learned) {
+    if (item.kind !== "stored" || item.memoryId !== String(outcome.proposal.proposalId)) continue;
+    if (id === undefined) window.learned.delete(position);
+    else window.learned.set(position, { kind: "known", memoryId: id });
+  }
+}
+
+// Only a committed supersession in this answer may move a numbered reference.
+function rememberSuccessor(
+  window: StoredWindowTurn,
+  vault: MemoryVaultStore,
+  { storedId, replacedId }: PersistedCandidate,
+): void {
+  if (storedId === undefined) return;
+  const record = vault.getMemory(storedId);
+  if (record?.status !== "accepted") return;
+  const { successors, seen } = window.answer;
+  if (!seen.has(storedId))
+    seen.set(storedId, { status: record.status, updatedAt: record.updatedAt });
+  if (replacedId === undefined) return;
+  for (const fact of window.answer.known) {
+    if ((successors.get(fact.id) ?? fact.id) === replacedId) successors.set(fact.id, storedId);
+  }
+  redirectLearnedItems(window, replacedId, storedId);
+}
+
+function redirectLearnedItems(
+  window: StoredWindowTurn,
+  replacedId: MemoryId,
+  storedId: MemoryId,
+): void {
+  for (const [position, learned] of window.learned) {
+    if (learned.memoryId === replacedId)
+      window.learned.set(position, { kind: "known", memoryId: storedId });
+  }
+}
+
 async function persistSalienceActions(
   deps: UiHandlerDeps,
   vault: MemoryVaultStore,
   outcomes: readonly SalienceOutcome[],
   trace: LearningTrace,
+  window: StoredWindowTurn | undefined,
 ): Promise<SalienceCaptureResult> {
   const actions: ConversationMemoryActionWire[] = [];
   const summary = emptySalienceCaptureSummary();
   // One outcome after the other: a supersession must see what the previous outcome stored.
   const persistFrom = async (index: number): Promise<void> => {
     const outcome = outcomes[index];
-    if (outcome === undefined || !memoryEffectivelyEnabled(deps)) return;
+    if (
+      outcome === undefined ||
+      !memoryEffectivelyEnabled(deps) ||
+      trace.sourceAvailable?.() === false
+    )
+      return;
     const persisted = await settleCandidate(deps, outcome, vault, trace);
+    if (window !== undefined && outcome.kind === "candidate") {
+      bindStoredItem(window, outcome, persisted.storedId);
+      rememberSuccessor(window, vault, persisted);
+    }
     if (persisted.action !== null) actions.push(persisted.action);
     tallyDisposition(summary, persisted.disposition);
     tallyStored(summary, outcome, persisted);
@@ -1328,11 +1378,43 @@ interface SalienceCaptureInputs extends TurnSalienceInputs {
   readonly sourceSurface?: CaptureContext["sourceSurface"];
   readonly surface: SalienceCaptureSurface;
   readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
+  readonly sourceAvailable?: (() => boolean) | undefined;
 }
 
 type SalienceCaptureRun =
   | { readonly kind: "unavailable" }
   | { readonly kind: "captured"; readonly actions: readonly ConversationMemoryActionWire[] };
+
+function canStillLearnTurn(
+  deps: UiHandlerDeps,
+  request: SalienceTurnRequest,
+  inputs: SalienceCaptureInputs,
+): boolean {
+  return memoryTurnEnabled(deps, request.memory) && inputs.sourceAvailable?.() !== false;
+}
+
+function turnLearningTrace(
+  decision: DecisionTrace,
+  request: SalienceTurnRequest,
+  context: ConversationMemoryRuntimeContext,
+  inputs: SalienceCaptureInputs,
+  seen: LearningTrace["seen"],
+): LearningTrace {
+  return {
+    ...decision,
+    sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
+    sourceMessageId: request.sourceMessageId,
+    sourcePosition: inputs.sourcePosition,
+    sourceAvailable: inputs.sourceAvailable,
+    conversationId: context.conversationId,
+    scopes: conversationMemoryScopes(context),
+    signal: inputs.signal,
+    statement: request.content,
+    seen,
+    erasedLater: (record) =>
+      inputs.sourceAvailable?.() === false || inputs.erasedLater?.(record) === true,
+  };
+}
 
 async function runSalienceCapture(
   deps: UiHandlerDeps,
@@ -1357,7 +1439,8 @@ async function runSalienceCapture(
     inputs,
   );
   inputs.signal.throwIfAborted();
-  if (!memoryTurnEnabled(deps, request.memory)) return { kind: "captured", actions: [] };
+
+  if (!canStillLearnTurn(deps, request, inputs)) return { kind: "captured", actions: [] };
   if (extraction.kind === "unavailable") return { kind: "unavailable" };
   if (extraction.kind === "refused") {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, extraction.reason);
@@ -1367,20 +1450,13 @@ async function runSalienceCapture(
   for (const reason of refusals) {
     recordTurnCaptureRefusal(deps, decisionTrace, context, captureContext.nowMs, reason);
   }
-  const { actions, summary } = await persistSalienceActions(deps, vault, outcomes, {
-    surface,
-    mode,
-    correlationId,
-    sourceMessageCount: request.sourceMessageId === undefined ? 0 : 1,
-    sourceMessageId: request.sourceMessageId,
-    sourcePosition: inputs.sourcePosition,
-    conversationId: context.conversationId,
-    scopes: conversationMemoryScopes(context),
-    signal: inputs.signal,
-    statement: request.content,
-    seen,
-    erasedLater: inputs.erasedLater,
-  });
+  const { actions, summary } = await persistSalienceActions(
+    deps,
+    vault,
+    outcomes,
+    turnLearningTrace(decisionTrace, request, context, inputs, seen),
+    inputs.window,
+  );
   if (outcomes.length > 0) logSettlement(deps, mode, summary, request, correlationId);
   return { kind: "captured", actions };
 }
@@ -1420,6 +1496,7 @@ export interface StoredLearningTurn {
   readonly sourcePosition?: MemoryLearningPosition | undefined;
   /** Whether a Forget the person wrote later in the same Chat, still waiting, names a fact. */
   readonly erasedLater?: ((record: MemoryRecord) => boolean) | undefined;
+  readonly sourceAvailable?: (() => boolean) | undefined;
 }
 
 /**
@@ -1495,6 +1572,7 @@ export async function learnStoredTurn(
       parentCorrelationId: turn.parentCorrelationId,
       sourcePosition: turn.sourcePosition,
       erasedLater: turn.erasedLater,
+      sourceAvailable: turn.sourceAvailable,
       signal,
       window,
     });
@@ -1534,7 +1612,7 @@ export class UnreadableLearnerAnswerError extends Error {
 
 /** How asking a learning window ended. */
 export type LearningWindowAsk =
-  | { readonly kind: "asked"; readonly answer: SalienceWindowAnswer }
+  | { readonly kind: "asked"; readonly answer: StoredWindowTurn["answer"] }
   | { readonly kind: "unavailable" | "failed" | "cancelled" };
 
 function windowTurnOf(deps: UiHandlerDeps, turn: StoredLearningTurn): SalienceWindowTurn {
@@ -1562,9 +1640,10 @@ async function windowAnswer(
   });
   if (vault === undefined || call === null) return { kind: "unavailable" };
   const policy = memoryCapturePolicyForDeps(deps);
+  const snapshot = gatherKnownFacts(vault, first.context);
   const plan = planSalienceWindow(
     turns.map((turn) => windowTurnOf(deps, turn)),
-    gatherKnownFacts(vault, first.context).facts,
+    snapshot.facts,
     previousUserText(deps, first.request, first.context, policy),
   );
   const answer = splitSalienceWindowAnswer(
@@ -1572,7 +1651,10 @@ async function windowAnswer(
     plan,
   );
   if (!answer.readable) throw new UnreadableLearnerAnswerError();
-  return { kind: "asked", answer };
+  return {
+    kind: "asked",
+    answer: { ...answer, seen: new Map(snapshot.seen), successors: new Map() },
+  };
 }
 
 // The message boundary always exists here, so the legacy text boundary is never used.

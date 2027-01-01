@@ -1,0 +1,30 @@
+/* One glyph and one word (design-system/settings-models.html). Only the glyph carries the tone. */
+.cmpStatusLabel {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+
+.cmpStatusLabel > svg {
+  flex: none;
+}
+
+.cmpStatusLabel[data-tone="ok"] > svg {
+  color: var(--feedback-success);
+}
+
+.cmpStatusLabel[data-tone="info"] > svg,
+.cmpStatusLabel[data-tone="busy"] > svg {
+  color: var(--feedback-info);
+}
+
+.cmpStatusLabel[data-tone="warn"] > svg {
+  color: var(--feedback-warning);
+}
+
+.cmpStatusLabel[data-tone="danger"] > svg {
+  color: var(--feedback-danger);
+}

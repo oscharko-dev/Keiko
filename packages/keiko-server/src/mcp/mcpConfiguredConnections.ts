@@ -34,7 +34,7 @@ import {
 import { savePrivateJson } from "../private-json.js";
 import { recordMcpRelay, resolveMcpSecretHeaders } from "./mcpCredentialRelay.js";
 import { HUNG_TIMEOUTS_BEFORE_RECYCLE, McpReconnectPolicy } from "./mcpReconnectPolicy.js";
-import type { McpSettingsStore } from "./mcpSettingsStore.js";
+import { McpServerAdmissionChangedError, type McpSettingsStore } from "./mcpSettingsStore.js";
 import type { McpAuthorization } from "./mcpAuthorization.js";
 
 import { raceAbort } from "../abort-race.js";
@@ -103,6 +103,20 @@ function currentGeneration(
     return options.settings.generation(server, correlationId);
   } catch {
     throw new ManagedMcpError("not-admitted");
+  }
+}
+
+/** One verified read admits the attached connection and supplies what its metadata is checked for. */
+function admittedSecrets(
+  options: Options,
+  server: McpServerDefinition,
+  correlationId: string,
+): ReadonlyMap<string, string> {
+  try {
+    return options.settings.admittedSecrets(server, correlationId);
+  } catch (error) {
+    if (error instanceof McpServerAdmissionChangedError) throw new ManagedMcpError("not-admitted");
+    throw error;
   }
 }
 
@@ -420,17 +434,16 @@ function guardedConnection(
   signal: AbortSignal,
   connection: ExternalMcpConnection,
   health: ConnectionHealth,
-  correlationId: string,
+  configured: ReadonlyMap<string, string>,
 ): ExternalMcpConnection {
   // OAuth refreshes keep the connection alive, so the current tokens join the floor each time.
-  const floor = (known: Iterable<string>): string[] => [
-    ...known,
-    ...oauthCredentials(options, server),
-  ];
-  const secrets = floor(options.settings.connectionSecrets(server, correlationId).values());
+  const floor = (known: Iterable<string>): string[] =>
+    [...known].concat(oauthCredentials(options, server));
+  const secrets = floor(configured.values());
   admitMetadata(connection, secrets);
   return {
     signal: connection.signal,
+    ...(connection.windowsTracked ? { windowsTracked: true as const } : {}),
     tools: connection.tools,
     // A later listing can set different tools aside, so the card reads the live value, and a name
     // the connect-time check never saw loses its name when it carries a configured credential.
@@ -509,7 +522,19 @@ function unsupportedLocalServer(options: Options, server: McpServerDefinition): 
 }
 /** The card names at most this many set-aside tools; the count in the log is complete. */
 const MAX_REFUSED_TOOLS_SHOWN = 32;
+/** On Windows an enabled, supported local server says that its program runs outside the sandbox. */
 function connectionView(
+  options: Options,
+  connections: ReadonlyMap<string, ConnectionEntry>,
+  server: McpServerDefinition,
+): McpServerConnectionView {
+  const view = connectionStateView(options, connections, server);
+  const usable = view.state !== "disabled" && view.state !== "unsupported";
+  return options.windows && server.transport.kind === "local" && usable
+    ? { ...view, outsideSandbox: true }
+    : view;
+}
+function connectionStateView(
   options: Options,
   connections: ReadonlyMap<string, ConnectionEntry>,
   server: McpServerDefinition,
@@ -536,6 +561,7 @@ function connectedView(name: string, client: ExternalMcpConnection): McpServerCo
   return {
     name,
     state: "connected",
+    ...(client.windowsTracked ? { windowsTracked: true as const } : {}),
     toolCount: client.tools.length,
     ...(refused.length === 0
       ? {}
@@ -579,9 +605,9 @@ async function openConnection(
     serverDigest: createHash("sha256").update(server.name).digest("hex"),
   });
   try {
-    currentGeneration(options, server, correlationId);
+    const configured = admittedSecrets(options, server, correlationId);
     if (signal.aborted || client.signal.aborted) throw new ManagedMcpError("closed");
-    return guardedConnection(options, server, signal, client, health, correlationId);
+    return guardedConnection(options, server, signal, client, health, configured);
   } catch (error) {
     // The failed handoff never installs an entry that can close this connection later.
     void client.close().catch(() => undefined);
@@ -763,10 +789,10 @@ export function createConfiguredMcpConnections(input: ConnectionOptions): Config
       const pending = manager.connect(name, context.correlationId);
       const entry = connections.get(name);
       const connection = await waitForRelayConnection(pending, context.signal);
-      const mappedOnWindows = options.windows && checkCatalog !== undefined;
-      if (mappedOnWindows) await yieldToEventLoop();
+      const checkedOnWindows = options.windows && checkCatalog !== undefined;
+      if (checkedOnWindows) await yieldToEventLoop();
       assertRelayCallerActive(context.signal);
-      if (mappedOnWindows && connection.signal.aborted) throw new ManagedMcpError("not-admitted");
+      if (checkedOnWindows && connection.signal.aborted) throw new ManagedMcpError("not-admitted");
       const server = currentServer(options, name, context.correlationId);
       return endpointFor(entry, connection, server, checkCatalog).fetch(request, context);
     },

@@ -54,13 +54,29 @@ export function changesetFiles(tool: CodingSafeActivityTool): readonly string[] 
 
 /** The call's subject from its arguments, or undefined when it names none Keiko can read. */
 export function toolArgumentSubject(tool: CodingSafeActivityTool): string | undefined {
+  return toolArgumentLabels(tool)?.summary;
+}
+
+interface ArgumentLabels {
+  readonly summary: string;
+  readonly full: string;
+  /** The subject names a file or folder, not a pattern or an address. */
+  readonly isPath?: true;
+}
+
+/** Preserve the projected path before compacting it for the resting row. */
+export function toolArgumentLabels(tool: CodingSafeActivityTool): ArgumentLabels | undefined {
   const files = changesetFiles(tool);
-  if (files.length === 1 && files[0] !== undefined) return shortPath(files[0]);
+  if (files.length === 1 && files[0] !== undefined)
+    return { summary: shortPath(files[0]), full: files[0], isPath: true };
   const text = readableArguments(tool);
   if (text === undefined) return undefined;
   for (const key of subjectKeys(tool.tool)) {
     const value = topLevelString(text, key)?.trim();
-    if (value !== undefined && value !== "") return isPathKey(key) ? shortPath(value) : value;
+    if (value !== undefined && value !== "")
+      return isPathKey(key)
+        ? { summary: shortPath(value), full: value, isPath: true }
+        : { summary: value, full: value };
   }
   return undefined;
 }
@@ -128,4 +144,14 @@ export function completeDiffText(tool: CodingSafeActivityTool): string | undefin
   if (!isFileChangeTool(tool) || output === undefined) return undefined;
   if (output.hiddenLineCount > 0 || output.truncated || output.tail !== "") return undefined;
   return HUNK_HEADER.test(output.head) ? output.head : undefined;
+}
+
+export function shortenedFileDiff(tool: CodingSafeActivityTool): boolean {
+  const output = tool.presentation?.output;
+  return (
+    isFileChangeTool(tool) &&
+    output !== undefined &&
+    (output.hiddenLineCount > 0 || output.truncated) &&
+    (fileChangeStats(tool) !== undefined || HUNK_HEADER.test(output.head))
+  );
 }

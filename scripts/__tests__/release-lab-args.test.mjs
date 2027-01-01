@@ -9,22 +9,75 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join, parse } from "node:path";
+import { join, parse, resolve } from "node:path";
 import { fileURLToPath, URL } from "node:url";
 import { describe, expect, it } from "vitest";
 import { claimOutputDirectory, parseArgs } from "../testing/release-lab/prepare-artifact.mjs";
 import {
+  caseOutcome,
   splitArgs,
+  runReleaseLab,
+  runPlaywright,
   releaseLabExitCode,
   journeyReport,
   collectResults,
 } from "../testing/release-lab/run.mjs";
 import { hostCommand } from "../testing/release-lab/windows-command.mjs";
 
-// On Windows the lab runs npm.cmd and npx.cmd through cmd.exe, which receives the arguments joined
+// On Windows the lab prepares the artifact through npm.cmd. The shell receives the arguments joined
 // with spaces. Each argument is quoted, and a value a quoted cmd.exe argument cannot carry
 // literally is refused before any command runs (#4857).
 describe("release lab commands", () => {
+  it("isolates the installed server from the invoking machine and cleans its home", () => {
+    const out = join(tmpdir(), "lab output");
+    const report = join(out, "playwright.json");
+    const host = {
+      PATH: "lab-path",
+      SystemRoot: "system",
+      HOME: "operator",
+      APPDATA: "profile",
+      KEIKO_CONFIG_FILE: "personal",
+      KEIKO_E2E_UI_PORT: "1",
+      KEIKO_E2E_ARTIFACT: "wrong",
+      NODE_OPTIONS: "--inspect",
+      HTTP_PROXY: "proxy",
+      https_proxy: "proxy",
+      npm_config_registry: "mirror",
+      PLAYWRIGHT_BROWSERS_PATH: "browsers",
+      PLAYWRIGHT_JSON_OUTPUT_NAME: "old",
+    };
+    let home;
+    const result = runPlaywright(
+      { out, grep: "@smoke" },
+      report,
+      (_command, _args, { env }) => {
+        home = env.HOME;
+        expect(existsSync(home)).toBe(true);
+        expect(home).not.toBe(host.HOME);
+        expect(env).toEqual({
+          HOME: home,
+          USERPROFILE: home,
+          APPDATA: home,
+          LOCALAPPDATA: home,
+          TEMP: home,
+          TMP: home,
+          TMPDIR: home,
+          PATH: host.PATH,
+          SystemRoot: host.SystemRoot,
+          KEIKO_OS_KEYCHAIN: "off",
+          KEIKO_E2E_ARTIFACT: join(out, "artifact", "artifact.json"),
+          KEIKO_E2E_STATE_DIR: join(home, "state"),
+          PLAYWRIGHT_BROWSERS_PATH: host.PLAYWRIGHT_BROWSERS_PATH,
+          PLAYWRIGHT_JSON_OUTPUT_NAME: report,
+        });
+        return { status: 1 };
+      },
+      host,
+    );
+    expect(result.status).toBe(1);
+    expect(existsSync(home)).toBe(false);
+  });
+
   it("passes arguments unchanged and without a shell outside Windows", () => {
     expect(hostCommand("npx", ["--grep", "@smoke uf-4757"], "darwin")).toEqual({
       command: "npx",
@@ -157,6 +210,58 @@ describe("release lab commands", () => {
   });
 });
 
+describe("release lab report evidence", () => {
+  const ref = { spec: "pod.spec.ts", title: "reads PDF" };
+  const sibling = { spec: "pod.spec.ts", title: "answers" };
+  const result = (status) => ({ title: ref.title, tests: [{ status }] });
+
+  it("routes preparation and selection flags to the right directories", () => {
+    const args = ["--out", "proof", "--from", "npm", "1.2.3", "--grep", "pod"];
+    const { run, prepare } = splitArgs(args);
+    expect(run).toEqual({ grep: "pod", out: resolve("proof") });
+    expect(parseArgs(prepare)).toEqual({
+      from: "npm",
+      source: "1.2.3",
+      out: join(run.out, "artifact"),
+    });
+    expect(() => splitArgs(["--grep", "--out"])).toThrow(/--grep needs a value/u);
+    const floating = ["--from", "npm", "latest", "--out", run.out];
+    expect(() => parseArgs(floating)).toThrow(/exact version/u);
+  });
+
+  it.each([
+    [["expected"], "passed"],
+    [["expected", "skipped"], "skipped"],
+    [["skipped", "flaky", "expected"], "flaky"],
+    [["unexpected", "flaky", "expected"], "failed"],
+  ])("keeps the worst matching result across projects for %j", (verdicts, outcome) => {
+    const results = collectResults({
+      file: ref.spec,
+      suites: verdicts.map((status) => ({ specs: [result(status)] })),
+    });
+    expect(caseOutcome(results, ref)).toBe(outcome);
+    expect(caseOutcome(results, sibling)).toBe("not-run");
+    expect(caseOutcome(results, { ...ref, spec: "chat.spec.ts" })).toBe("not-run");
+  });
+
+  it("distinguishes missing, incomplete, partial and red journeys sharing cases", () => {
+    const journeys = [
+      { id: "none", cases: [] },
+      { id: "missing", cases: [sibling] },
+      { id: "mixed", cases: [ref, sibling] },
+      { id: "complete", cases: [ref] },
+      { id: "partial", cases: [ref], status: "partial" },
+    ];
+    const states = (status) => {
+      const results = collectResults({ file: ref.spec, specs: [result(status)] });
+      return journeyReport({ journeys }, results).map((journey) => journey.state);
+    };
+    expect(states("expected")).toEqual(["gap", "not-run", "partly-run", "green", "partial"]);
+    expect(states("flaky")).toEqual(["gap", "not-run", "red", "red", "red"]);
+    expect(states("unexpected")).toEqual(["gap", "not-run", "red", "red", "red"]);
+  });
+});
+
 describe("default release smoke evidence", () => {
   const catalogue = JSON.parse(
     readFileSync(new URL("../../tests/e2e/journeys/catalogue.json", import.meta.url), "utf8"),
@@ -209,5 +314,68 @@ describe("default release smoke evidence", () => {
     const journey = result.journeys.find((item) => item.id === "J22");
     expect(releaseLabExitCode({ ...result, journeys: [journey, journey] }, 0)).toBe(2);
     expect(releaseLabExitCode({ ...result, journeys: [{ ...journey, id: "J23" }] }, 0)).toBe(2);
+  });
+});
+
+describe("release lab report", () => {
+  it("discards previous evidence before preparation and requires a fresh Playwright report", () => {
+    const out = mkdtempSync(join(tmpdir(), "keiko-stale-report-"));
+    try {
+      const files = ["playwright.json", "result.json", "summary.md"].map((name) => join(out, name));
+      for (const file of files) writeFileSync(file, "{}");
+      const code = runReleaseLab(["--out", out, "--grep", "two words", "--from", "npm", "1.5.18"], {
+        prepare(options) {
+          expect(files.filter((file) => existsSync(file))).toEqual([]);
+          expect(options).toEqual({ out: join(out, "artifact"), from: "npm", source: "1.5.18" });
+          return { productVersion: options.source, from: options.from };
+        },
+        play(run, path) {
+          expect(run).toEqual({ out, grep: "two words" });
+          expect(path).toBe(files[0]);
+          return { status: 0 };
+        },
+      });
+      expect(code).toBe(2);
+      expect(files.filter((file) => existsSync(file))).toEqual([]);
+    } finally {
+      rmSync(out, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["--out", "--grep"])("requires a value for %s", (flag) => {
+    for (const tail of [[], [""], ["--from", "checkout"]]) {
+      expect(() => splitArgs([flag, ...tail])).toThrow(`${flag} needs a value`);
+    }
+  });
+
+  it.each([
+    ["complete", ["expected", "expected"], "passed", "green"],
+    ["partial", ["expected"], "passed", "partial"],
+    ["complete", ["expected", "skipped"], "skipped", "partly-run"],
+    ["complete", ["skipped"], "skipped", "not-run"],
+    ["complete", ["skipped", "flaky"], "flaky", "red"],
+    ["complete", ["unexpected", "flaky"], "failed", "red"],
+    ["complete", [], "not-run", "not-run"],
+  ])("maps %s with %j to %s and %s", (status, verdicts, outcome, state) => {
+    const reference = { spec: "one.spec.ts", title: "test ${mode}" };
+    const results = collectResults({
+      file: reference.spec,
+      suites: [
+        {
+          specs: verdicts.map((verdict, index) => ({
+            title: "test " + String(index),
+            tests: [{ status: verdict }],
+          })),
+        },
+      ],
+      specs: [
+        { file: "other.spec.ts", title: "test unrelated", tests: [{ status: "unexpected" }] },
+      ],
+    });
+    const cases = [reference, { spec: reference.spec, title: "test 0" }];
+    const [journey] = journeyReport({ journeys: [{ status, cases }] }, results);
+    expect(journey.cases[0].outcome).toBe(outcome);
+    expect(journey.state).toBe(state);
+    expect(journeyReport({ journeys: [{ cases: [] }] }, results)[0].state).toBe("gap");
   });
 });

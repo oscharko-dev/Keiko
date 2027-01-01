@@ -6,6 +6,7 @@ import { createServer as createNetServer } from "node:net";
 import { get as httpGet } from "node:http";
 import { homedir as defaultHomedir } from "node:os";
 import { dirname, join, resolve } from "node:path";
+import { recheckShortcutLocation, shortcutUiDataDir } from "./launcher-location.js";
 import { fileURLToPath } from "node:url";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { isProcessAlive } from "@oscharko-dev/keiko-security/process-scope";
@@ -64,9 +65,10 @@ import {
   emitLifecycleHealth,
   emitLifecycleStatus,
   type LifecycleHealthOutcome,
+  type StartSigns,
 } from "./lifecycle-health-activity.js";
 import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
-import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-secret-file.js";
+import { writeLauncherSecretFile, type LauncherSecretFile } from "./launcher-handoff-file.js";
 import {
   nativeUiGenerationReaped,
   nativeUiGenerationOwned,
@@ -86,6 +88,7 @@ import type { CliIo } from "./runner.js";
 import {
   createCliSecurityLogSink,
   createIndependentCliControlLogSink,
+  createShortcutControlLogSink,
   emitCliWindowsSystemFailure,
   type CliSecurityLogSinkFactory,
 } from "./security-log.js";
@@ -107,6 +110,7 @@ import {
   writeExclusivePidFile,
   writeBrowserOpenRequest,
   type PidRecord,
+  defaultUiDataDir,
 } from "./state-paths.js";
 import {
   defaultReadProcessCommandLine,
@@ -127,9 +131,18 @@ import { visibleWindowsHelperSpawnOptions } from "./windows-helper-start.js";
 import { LAUNCH_FAILURE_NOTE_ENV, type LaunchFailureReason } from "./launch-failure-note.js";
 import {
   readUiStartupSign,
+  uiStartupProgressPath,
+  UI_STARTUP_PROGRESS_INTERVAL_MS,
+  UI_STARTUP_MAX_HORIZON_MS,
   type UiStartupProgressFailureRecorder,
   type UiStartupSign,
 } from "./ui-startup-progress.js";
+import {
+  blockedStartFolder,
+  blockedStartFolderSentence,
+  type BlockedStartFolder,
+} from "./start-folder-check.js";
+import { uiStartRefusalSentence, type UiStartRefusal } from "./ui-start-refusal.js";
 
 type LifecycleCommand = "start" | "stop" | "status" | "restart";
 type SpawnFn = (command: string, args: readonly string[], opts: SpawnOptions) => ChildProcess;
@@ -260,10 +273,14 @@ interface RawLifecycleOptions {
 }
 
 export interface LifecycleCliDeps {
+  /** Tries whether the folders of a failed start take a write; a test names the answer. */
+  readonly blockedStartFolder?:
+    ((folders: readonly string[]) => BlockedStartFolder | undefined) | undefined;
   /** The running Node.js version; injected only by tests. */
   readonly nodeVersion?: string | undefined;
   readonly nativeUiRuntime?: NativeUiRuntime | undefined;
   readonly cwd?: string | undefined;
+  readonly shortcutArgs?: readonly string[] | undefined;
   readonly homedir?: (() => string) | undefined;
   readonly spawnFn?: SpawnFn | undefined;
   readonly fetchImpl?: FetchFn | undefined;
@@ -292,6 +309,7 @@ export interface LifecycleCliDeps {
 }
 
 interface LifecycleRuntimeDeps {
+  readonly checkShortcutFolders?: (() => boolean) | undefined;
   readonly nodeVersion?: string | undefined;
   readonly nativeUiRuntime?: NativeUiRuntime | undefined;
   readonly home: string;
@@ -436,7 +454,11 @@ function buildLifecycleOptions(
 ): LifecycleOptions | null {
   const endpoint = resolveLoopbackEndpoint({ host: raw.hostRaw, port: raw.portRaw }, env);
   const startTimeoutMs = parsePositiveSeconds(
-    optionOrEnv(raw.startTimeoutRaw, env.KEIKO_START_TIMEOUT_SECS, "20"),
+    optionOrEnv(
+      raw.startTimeoutRaw,
+      env.KEIKO_START_TIMEOUT_SECS,
+      String(DEFAULT_START_WINDOW_MS / 1_000),
+    ),
   );
   const stopTimeoutMs = parsePositiveSeconds(
     optionOrEnv(raw.stopTimeoutRaw, env.KEIKO_STOP_TIMEOUT_SECS, "10"),
@@ -683,6 +705,10 @@ function trackedUiRecord(
   const tracking = lifecycleTracking(path);
   if (tracking.kind === "process") return tracking.record;
   if (tracking.kind === "absent") return undefined;
+  if (tracking.kind === "empty") {
+    rmSync(path, { force: true });
+    return undefined;
+  }
   if (tracking.kind === "starting" && nativeUiAttemptSettled(options.stateDir, tracking.launchId)) {
     removePendingUiLaunch(path, tracking.launchId);
     emitNativeUiOwnership(sink, "cleanup", "acknowledged");
@@ -985,12 +1011,13 @@ async function reportHealthyStart(
 function spawnUiProcess(
   options: LifecycleOptions,
   env: EnvSource,
-  deps: Pick<LifecycleRuntimeDeps, "spawnFn">,
+  deps: Pick<LifecycleRuntimeDeps, "spawnFn" | "checkShortcutFolders">,
   cwd: string,
   pairingSecret: string,
   launchId: string,
 ): ChildProcess {
-  mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
+  if (deps.checkShortcutFolders === undefined)
+    mkdirSync(options.stateDir, { recursive: true, mode: 0o700 });
   const layout = resolveLaunchInstallLayout(cwd, env);
   const entry = layout?.binPath ?? join(dirname(fileURLToPath(import.meta.url)), "index.js");
   const child = deps.spawnFn(process.execPath, uiProcessArguments(options, entry, launchId), {
@@ -1080,11 +1107,8 @@ function uiProcessArguments(
   ];
 }
 
-// The closed start result a failed `keiko start` reports (#3532): the child exited before it
-// became healthy, or it stayed alive without answering the health check in time.
-// "still-starting": the child lives but did not answer in time. Nothing proves that it hangs, so it
-// is left running; a finished Keiko was ended here 33 s after its start (#4966). Only an owned native
-// start ends in "health-timeout", because its process ends by itself when it is not confirmed.
+// A detached launch is stopped only after silence and independent ownership verification.
+// An ambiguous health answer or an unverified process remains tracked for a manual stop.
 type StartOutcome = "healthy" | "process-exited" | "health-timeout" | "still-starting";
 
 type StartupSignReader = (
@@ -1095,58 +1119,85 @@ type StartupSignReader = (
 
 interface StartWait {
   readonly outcome: StartOutcome;
+  readonly lastToken?: string | undefined;
   /**
-   * Windows only (#4358): how often the UI process's progress restarted the window, and how often
+   * How often the UI process's progress restarted the window, and how often
    * a record was there but could not be read as one (a link, not a regular file).
    */
-  readonly signs?: { readonly lifeSigns: number; readonly unreadableSigns: number };
+  readonly signs?: StartSigns;
 }
 
-// A UI process that keeps making progress is not waited on forever: after this long the launcher
-// stops waiting. Fifteen minutes is four times the
-// slowest start measured (239 s, x64 Node under emulation on Windows on ARM); a first start on
-// native x64 hardware is unmeasured. An explicit, longer `--start-timeout` raises it.
+// A detached launch remains bounded even if its progress record changes indefinitely.
+// A longer explicit window raises this ceiling. A native supervisor ends an unconfirmed UI process
+// at the same ceiling, whatever happens to this launcher.
+const DEFAULT_START_WINDOW_MS = 20_000;
 const START_CEILING_MS = 15 * 60_000;
-// Windows only: before its first record the UI process is still being loaded by Node.js, and on a
+// Before its first record the UI process is still being loaded by Node.js, and on a
 // busy computer the virus scanner alone can take longer than the start window.
 const SILENT_START_MS = 5 * 60_000;
 const STILL_STARTING_NOTICE =
-  "Keiko is still starting. Right after an installation or update this can take a few minutes.\n";
+  "Keiko is still starting. Run `keiko status` with the same state folder to check readiness.\n";
+const DATA_UPGRADE_NOTICE =
+  "Keiko is bringing your saved data up to date. With a long history this can take several minutes. " +
+  "Your data is safe, and Keiko is ready when it is done.\n";
+const DATA_UPGRADE_WAIT_NOTICE =
+  "Keiko is bringing your saved data up to date. With a long history this can take several minutes. " +
+  "Your command continues when it is done.\n";
 
 /**
- * On Windows the window bounds a start that makes no progress (#4358): it restarts whenever the UI
- * process records a completed startup step (ui-startup-progress.ts), and stretches to the bound
- * the process announced for a step that blocks it, and ends one window after its last record. A
- * process that has not recorded anything yet is still being loaded and is waited for up to
- * SILENT_START_MS. On every other platform there is no reader: the deadline is the fixed one it
- * always was, and nothing is read or counted.
+ * Module loading and synchronous startup checks alternate. A cold machine that needed minutes
+ * to load code can also spend a long time in a single check with no module loads. Each distinct
+ * observation earns one writer interval of extra silence, capped like an announced blocking step.
+ * Neither a live pid nor repeated reads of the same record earn time. Only health proves readiness.
  */
 class StartWindow {
   private lastToken: string | undefined;
   private signs = 0;
   private unreadable = 0;
   private announced = false;
+  private upgradeAnnounced = false;
+  private answered = false;
   private readonly ceiling: number;
+  private readonly noticeAt: number;
   private readonly silentDeadline: number;
 
   public constructor(
     private readonly windowMs: number,
     private deadline: number,
-    private readonly read: ((recordFailure: () => void) => UiStartupSign | undefined) | undefined,
+    private readonly read: (recordFailure: () => void) => UiStartupSign | undefined,
     private readonly onExtended: () => void,
-    /** How long a process without any record is waited for; 0 keeps the window for it. */
-    private readonly silentMs: number,
+    private readonly onUpgrade: () => void,
+    /** How long a process without any record is waited for. */
+    silentMs: number,
+    ceiling: number,
   ) {
     const now = performance.now();
-    this.ceiling = now + Math.max(START_CEILING_MS, windowMs);
+    this.noticeAt = deadline;
+    this.ceiling = ceiling;
     this.silentDeadline = now + Math.max(silentMs, windowMs);
   }
 
+  // A responder with an unconfirmed identity is never grounds to stop a live process.
+  public observe(health: HealthProbeResult): void {
+    this.answered ||= health.reachable;
+  }
+
+  public expired(): StartWait {
+    // At the absolute ceiling the child may still be making progress. A late or
+    // conflicting responder also prevents automatic cleanup.
+    const active = performance.now() < this.deadline;
+    return this.result(this.answered || active ? "still-starting" : "health-timeout");
+  }
+
   public result(outcome: StartOutcome): StartWait {
-    if (this.read === undefined) return { outcome };
     return {
       outcome,
-      signs: { lifeSigns: this.signs, unreadableSigns: this.unreadable },
+      lastToken: this.lastToken,
+      signs: {
+        lifeSigns: this.signs,
+        unreadableSigns: this.unreadable,
+        dataUpgrade: this.upgradeAnnounced,
+      },
     };
   }
 
@@ -1156,73 +1207,93 @@ class StartWindow {
     this.onExtended();
   }
 
+  private announceUpgrade(): void {
+    if (this.upgradeAnnounced) return;
+    this.upgradeAnnounced = true;
+    // This says why the start takes longer; the general notice would add nothing.
+    this.announced = true;
+    this.onUpgrade();
+  }
+
   /** The current deadline, after taking a new progress record into account. */
   public current(): number {
-    if (this.read === undefined) return this.deadline;
     const sign = this.read(() => {
       this.unreadable += 1;
     });
-    if (sign === undefined && this.lastToken === undefined) return this.silentWait();
+    if (performance.now() >= this.noticeAt) this.announce();
+    if (sign === undefined && this.lastToken === undefined)
+      return Math.min(this.silentDeadline, this.ceiling);
     if (sign !== undefined && sign.token !== this.lastToken) {
       this.lastToken = sign.token;
-      const extended = performance.now() + Math.max(this.windowMs, sign.horizonMs);
-      if (extended > this.deadline) {
-        this.announce();
-        this.signs += 1;
-        this.deadline = extended;
-      }
+      this.signs += 1;
+      if (sign.upgrading === true) this.announceUpgrade();
+      const credit = Math.min(
+        UI_STARTUP_MAX_HORIZON_MS,
+        (this.signs - 1) * UI_STARTUP_PROGRESS_INTERVAL_MS,
+      );
+      const wait = Math.max(this.windowMs + credit, sign.horizonMs);
+      this.deadline = Math.max(this.deadline, performance.now() + wait);
     }
     return Math.min(this.deadline, this.ceiling);
-  }
-
-  private silentWait(): number {
-    if (this.silentMs === 0) return this.deadline;
-    if (performance.now() >= this.deadline) this.announce();
-    return this.silentDeadline;
   }
 }
 
 function startWindow(
   options: LifecycleOptions,
   launchId: string,
-  deps: Pick<LifecycleRuntimeDeps, "readStartupSign" | "platform">,
+  deps: Pick<LifecycleRuntimeDeps, "readStartupSign">,
   io: CliIo,
   deadline: number,
   silentMs: number,
+  ceiling: number,
 ): StartWindow {
   const read = deps.readStartupSign ?? readUiStartupSign;
   return new StartWindow(
     options.startTimeoutMs,
     deadline,
-    deps.platform === "win32"
-      ? (recordFailure): UiStartupSign | undefined =>
-          read(options.stateDir, launchId, recordFailure)
-      : undefined,
+    (recordFailure) => read(options.stateDir, launchId, recordFailure),
     () => {
       io.out(STILL_STARTING_NOTICE);
     },
+    () => {
+      io.out(DATA_UPGRADE_NOTICE);
+    },
     silentMs,
+    ceiling,
   );
+}
+
+/** A shorter explicit window bounds the whole start; otherwise progress may use the ceiling. */
+function startCeilingMs(options: LifecycleOptions): number {
+  return options.startTimeoutMs < DEFAULT_START_WINDOW_MS
+    ? options.startTimeoutMs
+    : Math.max(START_CEILING_MS, options.startTimeoutMs);
 }
 
 async function waitForHealth(
   options: LifecycleOptions,
   pid: number,
   launchId: string,
-  deps: Pick<
-    LifecycleRuntimeDeps,
-    "healthProbe" | "sleep" | "isProcessAlive" | "readStartupSign" | "platform"
-  >,
+  deps: Pick<LifecycleRuntimeDeps, "healthProbe" | "sleep" | "isProcessAlive" | "readStartupSign">,
   io: CliIo,
-  ownedDeadline?: number,
+  /** An owned start must be confirmed inside its grant, or its process ends by itself. */
+  grantDeadline?: number,
 ): Promise<StartWait> {
-  // An owned start must be confirmed inside its own deadline, or its process ends by itself.
-  const deadline = ownedDeadline ?? performance.now() + options.startTimeoutMs;
-  const silentMs = ownedDeadline === undefined ? SILENT_START_MS : 0;
-  const window = startWindow(options, launchId, deps, io, deadline, silentMs);
-  const wait = await pollStartHealth(options, pid, launchId, deps, window);
-  if (ownedDeadline !== undefined || wait.outcome !== "health-timeout") return wait;
-  return { ...wait, outcome: "still-starting" };
+  const now = performance.now();
+  const deadline = now + options.startTimeoutMs;
+  // A shorter explicit window bounds even the wait for the first sign.
+  const silentMs =
+    options.startTimeoutMs < DEFAULT_START_WINDOW_MS ? options.startTimeoutMs : SILENT_START_MS;
+  const window = startWindow(
+    options,
+    launchId,
+    deps,
+    io,
+    deadline,
+    silentMs,
+    grantDeadline ?? now + Math.max(START_CEILING_MS, options.startTimeoutMs),
+  );
+  return pollStartHealth(options, pid, launchId, deps, window);
 }
 
 // One probe, then one wait, then the next probe: strictly sequential and bounded by the start window.
@@ -1235,14 +1306,14 @@ async function pollStartHealth(
   deps: Pick<LifecycleRuntimeDeps, "healthProbe" | "sleep" | "isProcessAlive">,
   window: StartWindow,
 ): Promise<StartWait> {
-  if (performance.now() >= window.current()) return window.result("health-timeout");
   if (!deps.isProcessAlive(pid)) return window.result("process-exited");
   const remaining = Math.ceil(window.current() - performance.now());
-  if (remaining <= 0) return window.result("health-timeout");
+  if (remaining <= 0) return window.expired();
   const health = await deps.healthProbe(
     healthUrl(options),
     Math.min(HEALTH_PROBE_TIMEOUT_MS, remaining),
   );
+  window.observe(health);
   if (
     health.version === SDK_VERSION &&
     health.launchId === launchId &&
@@ -1336,7 +1407,12 @@ function commandLineEndpoint(
   return resolveLoopbackEndpoint({ host, port }, {}) ?? undefined;
 }
 
-function trackedCommandLine(deps: LifecycleRuntimeDeps, pid: number): string | undefined {
+type EndpointReader = Pick<
+  LifecycleRuntimeDeps,
+  "readCommandLine" | "platform" | "securityLogSink"
+>;
+
+function trackedCommandLine(deps: EndpointReader, pid: number): string | undefined {
   const read =
     deps.readCommandLine ??
     ((id: number): string | undefined =>
@@ -1375,7 +1451,7 @@ function trackedRecordNamesForeignProcess(
 
 function trackedEndpointOptions(
   options: LifecycleOptions,
-  deps: LifecycleRuntimeDeps,
+  deps: EndpointReader,
   record: PidRecord,
 ): LifecycleOptions {
   if (record.launchId === undefined) return options;
@@ -1567,16 +1643,14 @@ function healthConflictsWithTracked(
   return health.version === SDK_VERSION;
 }
 
-// The sentence a person can act on when a start gave up (#4358): not the technical outcome. A start
-// that never answered in time is "still starting or too slow", which on a first start right after an
-// installation is the usual cause; a process that ended is a plain failure. Both say what to do.
+// Distinguish an early exit from a readiness deadline and give a next step for either.
 type EndedStartOutcome = Exclude<StartOutcome, "healthy" | "still-starting">;
 
 function unhealthyStartSentence(outcome: EndedStartOutcome): string {
   const again =
     "Wait a moment and open Keiko again; if it happens again, create the support report with `keiko support export` and send it to support.";
   return outcome === "health-timeout"
-    ? `Keiko is still starting or took too long to start. ${again}`
+    ? `Keiko did not pass its health check before the startup deadline. ${again}`
     : `Keiko stopped while it was starting. ${again}`;
 }
 
@@ -1589,12 +1663,23 @@ function reportStillStarting(
   pid: number,
 ): number {
   io.err(
-    `keiko start: Keiko is still starting (process id ${String(pid)}) and was left running. ` +
+    `keiko start: Keiko could not confirm readiness (process id ${String(pid)}) and was left running. ` +
       `Run \`keiko start\` again in a few minutes: it opens Keiko at ${lifecycleBaseUrl(options)}. ` +
       `If that does not help, run \`keiko stop\` first. ${activityLogHint(options)}\n`,
   );
   deps.noteLeftRunning?.();
   return startFailed(deps, "health-timeout");
+}
+
+// A UI process that refused its start has ended, and its last record names the reason.
+function startRefusal(
+  options: LifecycleOptions,
+  deps: Pick<LifecycleRuntimeDeps, "readStartupSign">,
+  launchId: string,
+  startOutcome: EndedStartOutcome,
+): UiStartRefusal | undefined {
+  if (startOutcome !== "process-exited") return undefined;
+  return (deps.readStartupSign ?? readUiStartupSign)(options.stateDir, launchId)?.refused;
 }
 
 async function reportUnhealthyStart(
@@ -1609,6 +1694,13 @@ async function reportUnhealthyStart(
   // process is confirmed gone. If it survives forced termination, KEEP the pid file so `keiko
   // stop` can still find and finish the orphan (never orphan the port silently).
   const outcome = await terminateAndConfirm(pid, options, deps, undefined, launchId);
+  const refusal = startRefusal(options, deps, launchId, startOutcome);
+  if (refusal !== undefined && outcome.confirmed) {
+    removePidFileIfMatches(pidFile(options), pid, launchId);
+    rmSync(uiStartupProgressPath(options.stateDir), { force: true });
+    io.err(`keiko start: ${uiStartRefusalSentence(refusal)}\n`);
+    return startFailed(deps, refusal);
+  }
   const plain = unhealthyStartSentence(startOutcome);
   if (outcome.confirmed) {
     removePidFileIfMatches(pidFile(options), pid, launchId);
@@ -1616,6 +1708,7 @@ async function reportUnhealthyStart(
       `keiko start: ${plain} (UI did not become healthy (${startOutcome}). ${activityLogHint(options)})\n`,
     );
   } else {
+    deps.noteLeftRunning?.();
     io.err(
       `keiko start: ${plain} (UI did not become healthy (${startOutcome}) and did not exit under ${forcedStopLabel(deps.platform)} (pid ${String(pid)} kept in ${pidFile(options)}). ${activityLogHint(options)})\n`,
     );
@@ -1739,6 +1832,7 @@ async function refusedOrSwitched(
   deps: LifecycleRuntimeDeps,
 ): Promise<LifecycleResult | undefined> {
   if (!(await ensureStartPortAvailable(options, io, deps))) return startFailed(deps, "port-in-use");
+  if (deps.checkShortcutFolders?.() === false) return startFailed(deps, "state-dir");
   if (!clearStaleShutdownRequest(options.stateDir, io)) {
     return startFailed(deps, "stale-shutdown-request");
   }
@@ -1794,9 +1888,7 @@ async function startOrReuseUi(
   return native === undefined ? startDirectUi(context) : startOwnedUi(context, native);
 }
 
-// Windows only; other platforms keep their start path unchanged (the directory is created where
-// the UI process is spawned). The state directory defaults to `.keiko` in the working directory. A
-// launch from a directory the
+// Create the state directory before the child can publish progress. A launch from a directory the
 // person cannot write to (a scheduled task or a shortcut without "Start in" runs in
 // `C:\Windows\System32`) used to end as "failed to spawn the UI process", which names the wrong
 // thing and offers no way out (#4358). The message names the cause and both remedies; the cause is
@@ -1819,9 +1911,65 @@ function ensureStartStateDir(
   }
 }
 
+function prepareUiStateForSpawn(context: OwnedUiStartContext): boolean {
+  const { options, io, deps } = context;
+  return deps.checkShortcutFolders?.() ?? ensureStartStateDir(options, io, deps.securityLogSink);
+}
+
+// A progress file is a hint, never permission to signal. Verify the same published child
+// before requesting cleanup. The stop owner checks identity again before sending a signal.
+function silentStartOutcome(
+  context: OwnedUiStartContext,
+  pid: number,
+  owner: Parameters<typeof trackedUiIsVerified>[1],
+  record: PidRecord,
+  started: StartWait,
+): StartOutcome {
+  const { options, deps, launchId } = context;
+  const sign = (deps.readStartupSign ?? readUiStartupSign)(options.stateDir, launchId);
+  if (sign?.token !== started.lastToken) return "still-starting";
+  if (!trackedUiIsVerified(options, owner, record))
+    return deps.isProcessAlive(pid) ? "still-starting" : "process-exited";
+  return "health-timeout";
+}
+
+async function expiredStartOutcome(
+  context: OwnedUiStartContext,
+  pid: number,
+  record: PidRecord,
+  started: StartWait,
+): Promise<StartOutcome> {
+  const { options, deps, launchId } = context;
+  const owner = await withLaunchWitness(deps, record);
+  // Readiness can arrive in the last sleep or during the Windows identity query.
+  // Matching health admits the child even if we lack permission to signal it.
+  const health = await deps.healthProbe(healthUrl(options));
+  if (!deps.isProcessAlive(pid)) return "process-exited";
+  if (!sameTrackedUiRecord(readPidRecord(pidFile(options), true), record)) return "still-starting";
+  if (health.reachable && health.launchId === launchId && health.version === SDK_VERSION)
+    return "healthy";
+  return health.reachable
+    ? "still-starting"
+    : silentStartOutcome(context, pid, owner, record, started);
+}
+
+async function directStartOutcome(
+  context: OwnedUiStartContext,
+  pid: number,
+  started: StartWait,
+): Promise<StartOutcome> {
+  if (started.outcome !== "health-timeout") return started.outcome;
+  const { options, deps, launchId } = context;
+  const record = readPidRecord(pidFile(options), true);
+  if (!deps.isProcessAlive(pid)) return "process-exited";
+  if (record?.pid !== pid || record.launchId !== launchId || record.nativeAppRuntime === true)
+    return "still-starting";
+  return expiredStartOutcome(context, pid, record, started);
+}
+
 async function startDirectUi(context: OwnedUiStartContext): Promise<number> {
   const { options, io, env, deps, cwd, pairingSecret, launchId } = context;
-  if (deps.platform === "win32" && !ensureStartStateDir(options, io, deps.securityLogSink)) {
+  if (!prepareUiStateForSpawn(context)) {
     return startFailed(deps, "state-dir");
   }
   let child: ChildProcess;
@@ -1860,7 +2008,7 @@ async function startDirectUi(context: OwnedUiStartContext): Promise<number> {
   io.out(`Starting Keiko UI on ${lifecycleBaseUrl(options)} ...\n`);
 
   const started = await waitForHealth(options, child.pid, launchId, deps, io);
-  const startOutcome = started.outcome;
+  const startOutcome = await directStartOutcome(context, child.pid, started);
   emitLifecycleHealth(
     deps.securityLogSink,
     "start",
@@ -1969,10 +2117,11 @@ async function startOwnedUi(
   context: OwnedUiStartContext,
   runtime: NativeUiRuntime,
 ): Promise<number> {
-  const { options, io, deps, pairingSecret, launchId } = context;
-  const deadline = performance.now() + options.startTimeoutMs;
-  if (!ensureStartStateDir(options, io, deps.securityLogSink))
-    return startFailed(deps, "state-dir");
+  const { options, deps, pairingSecret, launchId } = context;
+  const grantMs = startCeilingMs(options);
+  const now = performance.now();
+  const bounds = { deadline: now + options.startTimeoutMs, grantMs, grantDeadline: now + grantMs };
+  if (!prepareUiStateForSpawn(context)) return startFailed(deps, "state-dir");
   let secretFile: LauncherSecretFile;
   try {
     secretFile = writeLauncherSecretFile(
@@ -1985,7 +2134,7 @@ async function startOwnedUi(
     return reportOwnedAdmissionFailure(context, error);
   }
   try {
-    return await launchOwnedUi(context, runtime, secretFile, deadline);
+    return await launchOwnedUi(context, runtime, secretFile, bounds);
   } finally {
     // Every outcome after the file exists ends here: a healthy UI already deleted it when it read
     // it, and any other end (refused admission, PID publication, health, an exception) leaves none.
@@ -1993,11 +2142,17 @@ async function startOwnedUi(
   }
 }
 
+interface OwnedStartBounds {
+  readonly deadline: number;
+  readonly grantMs: number;
+  readonly grantDeadline: number;
+}
+
 async function launchOwnedUi(
   context: OwnedUiStartContext,
   runtime: NativeUiRuntime,
   secretFile: LauncherSecretFile,
-  deadline: number,
+  bounds: OwnedStartBounds,
 ): Promise<number> {
   const { options, io, env, deps, cwd, launchId } = context;
   let launch: NativeUiLaunch;
@@ -2008,8 +2163,7 @@ async function launchOwnedUi(
       cwd,
       env: nativeUiProcessEnvironment(options, env, launchId, runtime, secretFile),
       launchId,
-      startTimeoutMs: options.startTimeoutMs,
-      deadline,
+      ...bounds,
       reserve: (): void => {
         if (!nativeUiLaunchIdUnused(options.stateDir, launchId))
           throw new Error("Native launch identity was already used");
@@ -2023,10 +2177,17 @@ async function launchOwnedUi(
   emitNativeUiOwnership(deps.securityLogSink, "admission", "acknowledged");
   if (!(await publishOwnedUiPid(context, launch))) return startFailed(deps, "pid-publication");
   io.out(`Starting Keiko UI on ${lifecycleBaseUrl(options)} ...\n`);
-  const started = await waitForHealth(options, launch.pid, launchId, deps, io, deadline);
+  const started = await waitForHealth(
+    options,
+    launch.pid,
+    launchId,
+    deps,
+    io,
+    bounds.grantDeadline,
+  );
   const outcome = started.outcome === "still-starting" ? "health-timeout" : started.outcome;
   emitLifecycleHealth(deps.securityLogSink, "start", outcome, outcome === "healthy", started.signs);
-  if (outcome === "healthy") return commitOwnedUi(context, launch, deadline);
+  if (outcome === "healthy") return commitOwnedUi(context, launch, bounds.grantDeadline);
   await launch.abort();
   return reportUnhealthyStart(options, io, deps, launch.pid, launchId, outcome);
 }
@@ -2225,13 +2386,49 @@ async function cmdStatus(
   const current = runningPidRecord(requested, deps.isProcessAlive, deps.securityLogSink);
   if (current === undefined) return stoppedStatus(io);
   const sameLaunch = statusStillTracksLaunch(current, record, deps.isProcessAlive);
-  const fromTrackedProcess = endpoint !== requested;
+  return presentStatus(io, deps, record, endpoint, health, {
+    sameLaunch,
+    fromTrackedProcess: endpoint !== requested,
+  });
+}
+
+function hasStartupSign(endpoint: LifecycleOptions, record: PidRecord): boolean {
+  return (
+    record.launchId !== undefined &&
+    readUiStartupSign(endpoint.stateDir, record.launchId) !== undefined
+  );
+}
+
+function statusHeadline(
+  record: PidRecord,
+  endpoint: LifecycleOptions,
+  loading: boolean,
+  addressKnown: boolean,
+): string {
+  const pid = String(record.pid);
+  if (loading)
+    return `Keiko may still be starting (tracked pid ${pid}). Readiness is unconfirmed.\n`;
+  if (addressKnown) return `Keiko UI is running on ${lifecycleBaseUrl(endpoint)} (pid ${pid}).\n`;
+  return `Keiko UI address could not be confirmed for tracked pid ${pid}.\n`;
+}
+
+function presentStatus(
+  io: CliIo,
+  deps: Pick<LifecycleRuntimeDeps, "securityLogSink">,
+  record: PidRecord,
+  endpoint: LifecycleOptions,
+  health: HealthProbeResult,
+  status: {
+    readonly sameLaunch: boolean;
+    readonly fromTrackedProcess: boolean;
+    readonly duringLaunch?: boolean;
+  },
+): number {
+  const { sameLaunch, fromTrackedProcess, duringLaunch = false } = status;
   const observed = describeTrackedStatus(record, health, sameLaunch, fromTrackedProcess);
-  if (observed.addressKnown) {
-    io.out(`Keiko UI is running on ${lifecycleBaseUrl(endpoint)} (pid ${String(current.pid)}).\n`);
-  } else {
-    io.out(`Keiko UI address could not be confirmed for tracked pid ${String(current.pid)}.\n`);
-  }
+  const loading =
+    sameLaunch && !health.reachable && (duringLaunch || hasStartupSign(endpoint, record));
+  io.out(statusHeadline(record, endpoint, loading, observed.addressKnown));
   io.out(
     observed.outcome === "identity-unverified" && health.reachable
       ? "Diagnostic evidence: unknown (the health answer did not come from the tracked Keiko).\n"
@@ -2398,6 +2595,8 @@ const LAUNCHED_NOTHING: ReadonlySet<LaunchFailureReason> = new Set([
   "state-dir-in-start-folder",
   "stop-failed",
   "lifecycle-busy",
+  "disk-full",
+  "data-folder-not-writable",
 ]);
 
 export async function runLifecycleCli(
@@ -2435,19 +2634,81 @@ function lifecycleLogContext(
   readonly correlationId: string;
   readonly securityLogSink: SecurityLogSink | undefined;
   readonly reservationLogSink: SecurityLogSink | undefined;
+  readonly shortcutStartUiDataDir?: string | null | undefined;
 } {
   const correlationId = lifecycleInvocationCorrelationId(env);
   const factory = deps.securityLogSinkFactory;
   const injected = bindSecurityLogCorrelation(deps.securityLogSink, correlationId);
+  if (deps.shortcutArgs !== undefined) {
+    const folders = { stateDir, uiDataDir: shortcutUiDataDir(env) };
+    const sink = createShortcutControlLogSink(folders, home, factory, correlationId) ?? injected;
+    return {
+      correlationId,
+      securityLogSink: sink,
+      reservationLogSink: sink,
+      shortcutStartUiDataDir: command === "start" ? folders.uiDataDir : undefined,
+    };
+  }
   const securityLogSink = injected ?? createCliSecurityLogSink(stateDir, factory, correlationId);
   if (command === "status") {
-    // Layout and reservation evidence must survive even when status cannot own its target state.
     const controlSink = createIndependentCliControlLogSink(stateDir, home, factory, correlationId);
     writeInstallLayoutOverrideEvidence(controlSink, env);
     return { correlationId, securityLogSink, reservationLogSink: controlSink ?? injected };
   }
   writeInstallLayoutOverrideEvidenceWithFactory(factory, stateDir, env);
   return { correlationId, securityLogSink, reservationLogSink: securityLogSink };
+}
+
+function shortcutFoldersAvailable(context: ShortcutStartContext): boolean {
+  const { options, io, env, deps, cwd, reservationLogSink } = context;
+  try {
+    recheckShortcutLocation(cwd, options.stateDir, env, deps.home);
+  } catch (error) {
+    const message =
+      error instanceof LauncherError
+        ? error.message
+        : "keiko start: the shortcut's folders could not be checked. Check access and try again.";
+    io.err(`${message}\n`);
+    emitLifecycleHealth(reservationLogSink, "start", "state-dir-unavailable", false);
+    return false;
+  }
+  return true;
+}
+
+function startWithShortcutLocation(context: ShortcutStartContext): Promise<LifecycleResult> {
+  const { options, io, env, deps, cwd } = context;
+  const checkShortcutFolders = (): boolean => shortcutFoldersAvailable(context);
+  if (!checkShortcutFolders()) return Promise.resolve(startFailed(deps, "state-dir"));
+  writeInstallLayoutOverrideEvidence(deps.securityLogSink, env);
+  return cmdStart(options, io, env, { ...deps, checkShortcutFolders }, cwd);
+}
+
+interface ShortcutStartContext {
+  readonly options: LifecycleOptions;
+  readonly io: CliIo;
+  readonly env: EnvSource;
+  readonly deps: LifecycleRuntimeDeps;
+  readonly cwd: string;
+  readonly reservationLogSink: SecurityLogSink | undefined;
+}
+
+/** The options of a command to run, or the exit code of one that ends at its arguments. */
+function admittedOptions(
+  outcome: ParseOutcome,
+  command: LifecycleCommand,
+  io: CliIo,
+  recordFailure: LifecycleCliDeps["recordFailure"],
+): LifecycleOptions | number {
+  if (outcome.kind === "help") {
+    io.out(USAGE);
+    return 0;
+  }
+  if (outcome.kind === "refuse") return refusedAtParse(outcome, io, recordFailure);
+  if (outcome.kind === "usage" || misplacedOrderFlag(command, outcome.value)) {
+    io.err(USAGE);
+    return 2;
+  }
+  return outcome.value;
 }
 
 async function runLifecycle(
@@ -2460,47 +2721,82 @@ async function runLifecycle(
   const cwd = deps.cwd ?? process.cwd();
   const home = (deps.homedir ?? defaultHomedir)();
   const outcome = parseWithStateDirGuard(command, args, cwd, env, home);
-  if (outcome.kind === "help") {
-    io.out(USAGE);
-    return 0;
-  }
-  if (outcome.kind === "usage") {
-    io.err(USAGE);
-    return 2;
-  }
-  if (outcome.kind === "refuse") {
-    return refusedAtParse(outcome, io, deps.recordFailure);
-  }
-
-  const options = outcome.value;
-  if (misplacedOrderFlag(command, options)) {
-    io.err(USAGE);
-    return 2;
-  }
-  const { correlationId, securityLogSink, reservationLogSink } = lifecycleLogContext(
-    command,
-    options.stateDir,
-    home,
+  const options = admittedOptions(outcome, command, io, deps.recordFailure);
+  if (typeof options === "number") return options;
+  const log = lifecycleLogContext(command, options.stateDir, home, env, deps);
+  const { reservationLogSink, shortcutStartUiDataDir } = log;
+  const failed: { reason?: LaunchFailureReason } = {};
+  const recordFailure = (reason: LaunchFailureReason): void => {
+    failed.reason = reason;
+    deps.recordFailure?.(reason);
+  };
+  const fullDeps = runtimeDeps(
+    { ...deps, recordFailure },
     env,
-    deps,
+    log.securityLogSink,
+    log.correlationId,
   );
-  const fullDeps = runtimeDeps(deps, env, securityLogSink, correlationId);
-
-  const result = await guardedLifecycleInvocation(
-    command,
-    options.stateDir,
-    io,
-    lifecycleHandlers(options, io, env, fullDeps, cwd)[command],
-    { home, recordFailure: deps.recordFailure, securityLogSink: reservationLogSink },
-  );
+  const operation =
+    shortcutStartUiDataDir !== undefined
+      ? (): Promise<LifecycleResult> =>
+          startWithShortcutLocation({ options, io, env, deps: fullDeps, cwd, reservationLogSink })
+      : lifecycleHandlers(options, io, env, fullDeps, cwd)[command];
+  const result = await guardedLifecycleInvocation(command, options, io, operation, {
+    ...fullDeps,
+    activation: env[PACKAGE_ACTIVATION_ENV] !== undefined,
+    securityLogSink: reservationLogSink,
+    shortcutUiDataDir: shortcutStartUiDataDir,
+  });
+  if (result === 1) explainBlockedStart(command, failed.reason, options, io, env, deps);
   return finishedOrSwitched(result, {
-    args,
+    args: deps.shortcutArgs ?? args,
     env: childEnv(env),
     stateDir: options.stateDir,
     cwd,
     err: io.err,
     spawnFn: deps.spawnFn,
   });
+}
+
+/** Steps that fail when a folder takes no write. Every other reason explains itself. */
+const FOLDER_BOUND_FAILURES: ReadonlySet<LaunchFailureReason | undefined> = new Set([
+  "state-dir",
+  "stale-shutdown-request",
+  "spawn-refused",
+  "missing-child-pid",
+  "pid-publication",
+  "process-exited",
+  "native-ownership",
+]);
+
+function mayBeFolderBound(
+  command: LifecycleCommand,
+  failure: LaunchFailureReason | undefined,
+  shortcut: boolean,
+): boolean {
+  if (command !== "start" && command !== "restart") return false;
+  // A shortcut's folders were refused for where they lie: nothing is written there.
+  if (failure === "state-dir" && shortcut) return false;
+  return FOLDER_BOUND_FAILURES.has(failure);
+}
+
+// The last word of a failed start: a full or locked folder explains the step that stopped it.
+function explainBlockedStart(
+  command: LifecycleCommand,
+  failure: LaunchFailureReason | undefined,
+  options: LifecycleOptions,
+  io: CliIo,
+  env: EnvSource,
+  deps: Pick<LifecycleCliDeps, "recordFailure" | "blockedStartFolder" | "shortcutArgs">,
+): void {
+  if (!mayBeFolderBound(command, failure, deps.shortcutArgs !== undefined)) return;
+  const named = env.KEIKO_UI_DATA_DIR;
+  const dataDir = named === undefined || named === "" ? defaultUiDataDir(options.stateDir) : named;
+  const check = deps.blockedStartFolder ?? blockedStartFolder;
+  const reason = check([options.stateDir, dataDir]);
+  if (reason === undefined) return;
+  io.err(`keiko ${command}: ${blockedStartFolderSentence(reason)}\n`);
+  deps.recordFailure?.(reason);
 }
 
 function lifecycleHandlers(
@@ -2527,18 +2823,130 @@ function misplacedOrderFlag(command: LifecycleCommand, options: LifecycleOptions
   );
 }
 
+interface GuardedCommand {
+  readonly command: LifecycleCommand;
+  readonly options: LifecycleOptions;
+  readonly io: CliIo;
+  readonly operation: () => Promise<LifecycleResult>;
+  readonly deps: ReservationDeps;
+}
+
+type ReservationDeps = Pick<
+  LifecycleRuntimeDeps,
+  "home" | "recordFailure" | "sleep" | "isProcessAlive" | "healthProbe"
+> &
+  EndpointReader & {
+    readonly activation: boolean;
+    readonly shortcutUiDataDir: string | null | undefined;
+  };
+
+function reportPendingLaunch(io: CliIo, options: LifecycleOptions, record: PidRecord): void {
+  const sign =
+    record.launchId === undefined
+      ? undefined
+      : readUiStartupSign(options.stateDir, record.launchId);
+  if (sign?.upgrading === true) {
+    io.out(DATA_UPGRADE_WAIT_NOTICE);
+    return;
+  }
+  io.out(
+    `Waiting for the current Keiko command to finish (tracked process id ${String(record.pid)}). ` +
+      "Run `keiko status` with the same state folder to check readiness.\n",
+  );
+}
+
+// A busy status is a read-only snapshot. Never clean up tracking, open a target log, or
+// attribute health from the requested address to a different launch.
+async function statusDuringLaunch(context: GuardedCommand, record: PidRecord): Promise<number> {
+  const { options, deps, io } = context;
+  const endpoint = trackedEndpointOptions(options, deps, record);
+  const health = await deps.healthProbe(healthUrl(endpoint));
+  const current = readPidRecord(pidFile(options), true);
+  const sameLaunch = sameTrackedUiRecord(current, record) && deps.isProcessAlive(record.pid);
+  return presentStatus(io, deps, record, endpoint, health, {
+    sameLaunch,
+    fromTrackedProcess: endpoint !== options,
+    duringLaunch: true,
+  });
+}
+
+async function underLifecycleGuard(
+  context: GuardedCommand,
+  expected?: PidRecord,
+): Promise<LifecycleResult | undefined> {
+  const { command, options, operation, deps, io } = context;
+  const path = pidFile(options);
+  const result = await withUiLifecycleGuard(
+    options.stateDir,
+    command !== "status",
+    async () => {
+      if (expected !== undefined && !sameTrackedUiRecord(readPidRecord(path, true), expected)) {
+        if (command === "stop" && lifecycleTracking(path).kind === "absent")
+          return stoppedStatus(io);
+        io.err("Keiko changed while waiting. Run `keiko status` to check the current launch.\n");
+        return startFailed(deps, "lifecycle-busy");
+      }
+      return operation();
+    },
+    deps.home,
+    { requireResolvedState: true, shortcutUiDataDir: deps.shortcutUiDataDir },
+  );
+  if (result.kind === "complete") return result.value;
+  if (result.kind === "absent") return stoppedStatus(io);
+  return undefined;
+}
+
+// A second command can observe a published launch, but only the lifecycle owner may mutate
+// it. Queue ordinary starts and stops for this generation, rechecking it under the guard. A
+// fenced stop still has to pass its order check. Never queue a restart or a package switch.
+async function pollLifecycleOwner(
+  context: GuardedCommand,
+  record: PidRecord,
+  path: string,
+): Promise<LifecycleResult | undefined> {
+  const { options, deps } = context;
+  const deadline = performance.now() + Math.max(START_CEILING_MS, options.startTimeoutMs);
+  while (performance.now() < deadline) {
+    await deps.sleep(500);
+    const result = await underLifecycleGuard(context, record);
+    if (result !== undefined) return result;
+    if (!sameTrackedUiRecord(readPidRecord(path, true), record)) break;
+  }
+  return undefined;
+}
+
+async function waitForLifecycleOwner(
+  context: GuardedCommand,
+): Promise<LifecycleResult | undefined> {
+  const { command, options, io, deps } = context;
+  if (command === "restart" || deps.activation || deps.shortcutUiDataDir !== undefined)
+    return undefined;
+  const path = pidFile(options);
+  const record = readPidRecord(path, true);
+  if (record?.launchId === undefined || !deps.isProcessAlive(record.pid)) return undefined;
+  if (command === "status") return statusDuringLaunch(context, record);
+  emitNativeUiOwnership(deps.securityLogSink, "reservation", "held");
+  reportPendingLaunch(io, options, record);
+  return pollLifecycleOwner(context, record, path);
+}
+
 async function guardedLifecycleInvocation(
   command: LifecycleCommand,
-  stateDir: string,
+  options: LifecycleOptions,
   io: CliIo,
   operation: () => Promise<LifecycleResult>,
-  deps: Pick<LifecycleRuntimeDeps, "home" | "recordFailure" | "securityLogSink">,
+  deps: ReservationDeps,
 ): Promise<LifecycleResult> {
   try {
-    const result = await withUiLifecycleGuard(stateDir, command !== "status", operation, deps.home);
-    if (result.kind === "complete") return result.value;
-    if (result.kind === "absent") return stoppedStatus(io);
+    const context = { command, options, io, operation, deps };
+    const result = (await underLifecycleGuard(context)) ?? (await waitForLifecycleOwner(context));
+    if (result !== undefined) return result;
   } catch (error) {
+    if (error instanceof LauncherError && error.code === "SHORTCUT_GUARD_OVERLAP") {
+      io.err(`${error.message}\n`);
+      emitLifecycleHealth(deps.securityLogSink, "start", "state-dir-unavailable", false);
+      return startFailed(deps, "state-dir");
+    }
     const reason =
       error instanceof UiLifecycleTrackingError
         ? "UI lifecycle ownership remains uncertain"
@@ -2548,7 +2956,9 @@ async function guardedLifecycleInvocation(
     deps.recordFailure?.("native-ownership");
     return 1;
   }
-  io.err("keiko: another UI lifecycle operation is still in progress.\n");
+  io.err(
+    "keiko: another UI lifecycle operation is still in progress. Run `keiko status` with the same state folder and try again.\n",
+  );
   emitNativeUiOwnership(deps.securityLogSink, "reservation", "held");
   deps.recordFailure?.("lifecycle-busy");
   return 1;

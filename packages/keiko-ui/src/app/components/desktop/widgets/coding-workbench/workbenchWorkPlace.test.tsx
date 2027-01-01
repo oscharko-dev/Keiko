@@ -6,14 +6,19 @@ import {
   ActiveWorkspaceProvider,
   type ActiveWorkspaceApi,
 } from "../../context/ActiveWorkspaceContext";
-import { allocatedCodingWindow } from "../../hooks/codingWorkbenchSlots";
+import { allocatedCodingWindow, followedWorktreeText } from "../../hooks/codingWorkbenchSlots";
+import { sanitizePersistedWindows } from "../../hooks/workspace-persistence";
 import type { WindowCfgRecord, WindowRenderContext } from "../../windows/WindowsRegistry";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
 import { CodingWorkbenchWindowHost } from "./CodingWorkbenchWindowHost";
 import {
   UNKNOWN_WORK_PLACES,
+  followedWorktree,
+  lastWorktreeOf,
   startPlaceOf,
   workPlacesAfter,
+  workPlacesOf,
+  workPlacesPatch,
   workPlacesRefused,
   workPlacesWithTask,
   type StartPlace,
@@ -365,7 +370,7 @@ describe("after the server refused the person's own folder", () => {
     letter(startPlaceOf({ root, selected: undefined, instance: null, offered: undefined, record }));
 
   it("asks for this repository only, and stops asking with the answer", () => {
-    const refused = workPlacesRefused(LOCAL_RECORD, "/a");
+    const refused = workPlacesRefused(LOCAL_RECORD, "/a", "local");
     expect(refused).toEqual({
       complete: true,
       worktreeRoots: [],
@@ -393,8 +398,188 @@ describe("after the server refused the person's own folder", () => {
 
   it("claims no complete record once a refusal had to be dropped", () => {
     let record: WorkPlaceRecord = { ...LOCAL_RECORD, worktreeRoots: [], localRoots: [] };
-    for (let index = 0; index <= 16; index += 1) record = workPlacesRefused(record, `/r${index}`);
+    for (let index = 0; index <= 16; index += 1)
+      record = workPlacesRefused(record, `/r${index}`, "local");
     expect(record.openRoots).toHaveLength(16);
     expect(placeIn("/r0", record)).toBe("A");
+  });
+});
+
+// #4931: beside another repository's workspace the window cannot see that its worktree is gone.
+describe("on the way back to the worktree of a repository", () => {
+  const elsewhere = { repositoryRoot: "/b", executionLocation: "worktree" } as WorkspaceInstance;
+  const own = { repositoryRoot: "/a", executionLocation: "worktree" } as WorkspaceInstance;
+  const left: WorkPlaceRecord = {
+    complete: true,
+    worktreeRoots: ["/a", "/c"],
+    localRoots: ["/b"],
+    openRoots: [],
+  };
+  const input = { root: "/a", selected: undefined, offered: undefined, record: left };
+
+  it.each([undefined, "worktree"] as const)("only goes on in it, chosen: %s", (selected) => {
+    const place = startPlaceOf({ ...input, selected, instance: elsewhere });
+    expect(place).toEqual({ location: "worktree", resumes: true });
+  });
+
+  it("claims no way back where the window works already or never worked", () => {
+    expect(startPlaceOf({ ...input, instance: own })).toEqual({ location: "worktree" });
+    const never = { ...input, record: { ...left, worktreeRoots: [] } };
+    const chosen = { ...never, selected: "worktree", instance: elsewhere } as const;
+    expect(startPlaceOf(chosen)).toEqual({ location: "worktree" });
+  });
+
+  it.each([
+    [undefined, "lost"],
+    [["worktree"], "lost-worktree-only"],
+  ] as const)("asks once the server said that it is gone, offered: %j", (offered, question) => {
+    const gone = workPlacesRefused(left, "/a", "worktree");
+    expect(gone).toEqual({ ...left, openRoots: ["/a"] });
+    for (const instance of [elsewhere, null])
+      for (const selected of [undefined, "worktree"] as const)
+        expect(startPlaceOf({ root: "/a", selected, instance, offered, record: gone })).toEqual({
+          location: "worktree",
+          question,
+        });
+    // The other repository's worktree is not in doubt, and the next workspace here is the answer.
+    expect(startPlaceOf({ ...input, root: "/c", instance: elsewhere, record: gone }).resumes).toBe(
+      true,
+    );
+    expect(workPlacesAfter(gone, "/a", "worktree")).toEqual(left);
+    expect(workPlacesAfter(gone, "/a", "local").worktreeRoots).toEqual(["/c"]);
+  });
+});
+
+// A repository names several worktrees. The record names the one the window worked in last.
+describe("the worktree a window worked in last", () => {
+  const elsewhere = { repositoryRoot: "/b", executionLocation: "worktree" } as WorkspaceInstance;
+  const inA = { root: "/a", taskId: "coding-workbench-main-new", baseBranch: "main" };
+  const inB = { root: "/b", taskId: "PROJ-7 fix", baseBranch: "dev" };
+  const empty: WorkPlaceRecord = {
+    complete: true,
+    worktreeRoots: [],
+    localRoots: [],
+    openRoots: [],
+  };
+  const both = workPlacesAfter(
+    workPlacesAfter(empty, "/a", "worktree", inA),
+    "/b",
+    "worktree",
+    inB,
+  );
+  const input = { root: "/a", selected: undefined, offered: undefined, record: both };
+
+  it("is kept by repository, and the newest one replaces the one before", () => {
+    expect(lastWorktreeOf(both, "/a")).toEqual(inA);
+    expect(lastWorktreeOf(both, "/b")).toEqual(inB);
+    expect(workPlacesAfter(both, "/b", "worktree", inB)).toBe(both);
+    const next = { ...inB, taskId: "PROJ-8" };
+    expect(workPlacesAfter(both, "/b", "worktree", next).worktreeTasks).toEqual([next, inA]);
+    const moved = { ...inB, baseBranch: "main" };
+    expect(workPlacesAfter(both, "/b", "worktree", moved).worktreeTasks).toEqual([moved, inA]);
+  });
+
+  it("stays through a time in Local, and goes when the server refuses or History opens a task", () => {
+    expect(lastWorktreeOf(workPlacesAfter(both, "/a", "local"), "/a")).toEqual(inA);
+    for (const forgotten of [
+      workPlacesRefused(both, "/a", "worktree"),
+      workPlacesRefused(both, "/a", "local"),
+      workPlacesWithTask(both, "/a"),
+    ])
+      expect(forgotten.worktreeTasks).toEqual([inB]);
+  });
+
+  it("goes with its repository once the record is full", () => {
+    let record = both;
+    for (let index = 0; index < 15; index += 1) {
+      const root = `/r${String(index)}`;
+      record = workPlacesAfter(record, root, "worktree", { ...inA, root });
+    }
+    expect(record.worktreeRoots).toHaveLength(16);
+    expect(record.worktreeTasks).toHaveLength(16);
+    expect(lastWorktreeOf(record, "/a")).toBeUndefined();
+    expect(lastWorktreeOf(record, "/b")).toEqual(inB);
+  });
+
+  it("comes through the configuration, and a damaged entry names none", () => {
+    expect(workPlacesOf(workPlacesPatch(both))).toEqual(both);
+    const entries = [
+      "",
+      "{",
+      "null",
+      "7",
+      '{"root":"/a"}',
+      '{"root":"/a","taskId":"","baseBranch":"m"}',
+    ];
+    for (const entry of entries)
+      expect(workPlacesOf({ followedWorktreeTasks: [entry] }).worktreeTasks).toEqual([]);
+    expect(workPlacesPatch(empty)).not.toHaveProperty("followedWorktreeTasks");
+  });
+
+  it.each([undefined, ["worktree"]] as const)(
+    "requires a new choice after a saved task identity is damaged, offered %j",
+    (offered) => {
+      const base = {
+        ...allocatedCodingWindow(0, undefined).cfg,
+        repositoryPath: "/a",
+        followedWorktreeRoots: ["/a", "/b"],
+      };
+      for (const damaged of [["{", followedWorktreeText(inB)], "not an array"]) {
+        const [window] = sanitizePersistedWindows([
+          {
+            id: "coding",
+            type: "coding",
+            x: 0,
+            y: 0,
+            w: 600,
+            h: 500,
+            z: 1,
+            max: false,
+            cfg: { ...base, followedWorktreeTasks: damaged },
+          },
+        ]);
+        if (window === undefined) throw new Error("Missing restored window.");
+        expect(placeOf(window.cfg, ACTIVE["worktree of /b"], offered)).toEqual({
+          location: "worktree",
+          question: offered === undefined ? "unknown" : "unknown-worktree-only",
+        });
+      }
+      expect(placeOf(base, ACTIVE["worktree of /b"], offered)).toEqual({
+        location: "worktree",
+        resumes: true,
+      });
+    },
+  );
+
+  it("is a managed worktree, never the person's own folder", () => {
+    const instance = { ...elsewhere, taskId: "t", baseBranch: "main" };
+    expect(followedWorktree(instance)).toEqual({ root: "/b", taskId: "t", baseBranch: "main" });
+    expect(followedWorktree({ ...instance, executionLocation: "local" })).toBeUndefined();
+    expect(followedWorktree(null)).toBeUndefined();
+  });
+
+  it("is where the window goes on, on its own branch only", () => {
+    const place = { location: "worktree", resumes: true };
+    expect(startPlaceOf({ ...input, instance: elsewhere })).toEqual(place);
+    expect(startPlaceOf({ ...input, instance: elsewhere, branch: "main" })).toEqual(place);
+    // Nothing says where the window works on another branch, and its worktree is not gone.
+    const other = { ...input, instance: elsewhere, branch: "release" };
+    for (const selected of [undefined, "worktree"] as const)
+      expect(startPlaceOf({ ...other, selected })).toEqual({
+        location: "worktree",
+        question: "unknown",
+      });
+    expect(startPlaceOf({ ...other, offered: ["worktree"] })).toEqual({ location: "worktree" });
+  });
+
+  // The window left A for B, and B's worktree went. That was reported as the end of A's as well.
+  it("is not gone because the worktree of another repository is", () => {
+    expect(startPlaceOf({ ...input, root: "/b", instance: null }).question).toBe("lost");
+    expect(startPlaceOf({ ...input, instance: null })).toEqual({
+      location: "worktree",
+      resumes: true,
+    });
+    const gone = workPlacesRefused(both, "/a", "worktree");
+    expect(startPlaceOf({ ...input, instance: null, record: gone }).question).toBe("lost");
   });
 });

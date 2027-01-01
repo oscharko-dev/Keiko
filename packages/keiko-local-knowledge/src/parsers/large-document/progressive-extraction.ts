@@ -28,6 +28,7 @@ import type { IndexingLogContext } from "../../indexing/types.js";
 import type { KnowledgeLogSink } from "../../knowledge-log.js";
 
 import { largeDocumentDiagnostic } from "./diagnostics.js";
+import { recognitionRefusal } from "../ocr/ocr-pipeline-parser.js";
 
 // ─── Byte source ──────────────────────────────────────────────────────────────
 export interface ProgressiveExtractionSource {
@@ -71,6 +72,8 @@ export interface ProgressiveExtractionOptions {
   readonly mediaType: string;
   readonly policy: LargeDocumentResourcePolicy;
   readonly signal?: AbortSignal;
+  // The driver adds the read deadline without replacing the caller's signal for OCR adapters.
+  readonly windowSignal?: AbortSignal;
   readonly now: () => number;
   // Resume: the extractor skips pages at or before this page number and continues from the
   // recorded character offset so document-relative offsets stay aligned.
@@ -207,6 +210,7 @@ function stopDiagnostic(
 }
 
 function hasPartialCoverageWarning(diagnostics: readonly ParserDiagnostic[]): boolean {
+  if (recognitionRefusal(diagnostics) !== undefined) return true;
   return diagnostics.some(
     (diagnostic) =>
       diagnostic.severity !== "info" &&
@@ -246,6 +250,101 @@ function settledStopReason(
   return stopReason === "completed" && isAborted(signal) ? "cancelled" : stopReason;
 }
 
+// Node shortens an overflowing delay to one millisecond. Preserve long policy budgets.
+function armWindowDeadline(controller: AbortController, budgetMs: number): () => void {
+  const maxDelay = 2_147_483_647;
+  let timer: ReturnType<typeof setTimeout>;
+  const arm = (remaining: number): void => {
+    timer = setTimeout(
+      () => {
+        if (remaining > maxDelay) arm(remaining - maxDelay);
+        else controller.abort();
+      },
+      Math.min(remaining, maxDelay),
+    );
+  };
+  arm(budgetMs);
+  return (): void => {
+    clearTimeout(timer);
+  };
+}
+
+// A read can stall before the extractor yields anything. Time only next(), leaving persistence
+// outside the deadline. The elapsed check in limitStop also catches synchronous parser work.
+async function readWindow(
+  iterator: AsyncIterator<ProgressiveExtractionWindow>,
+  signal: AbortSignal,
+  deadline: AbortController,
+  budgetMs: number,
+): Promise<IteratorResult<ProgressiveExtractionWindow> | undefined> {
+  let onStop: (() => void) | undefined;
+  const stopped = new Promise<undefined>((resolve) => {
+    onStop = (): void => {
+      resolve(undefined);
+    };
+    signal.addEventListener("abort", onStop, { once: true });
+  });
+  const disarm = armWindowDeadline(deadline, budgetMs);
+  try {
+    return await Promise.race([iterator.next(), stopped]);
+  } finally {
+    disarm();
+    if (onStop !== undefined) signal.removeEventListener("abort", onStop);
+  }
+}
+
+async function closeWindows(
+  windows: AsyncIterator<ProgressiveExtractionWindow>,
+  signal: AbortSignal,
+): Promise<void> {
+  // A generator queues return() behind next(). A stalled reader cannot block Stop.
+  if (signal.aborted) void Promise.allSettled([windows.return?.()]);
+  else await windows.return?.();
+}
+
+// Some readers finish on Stop and others reject the pending read. Normalize only reader
+// cancellation here so errors from persisting a window still reach the storage failure path.
+async function* windowsUntilStopped(
+  extractor: ProgressiveExtractor,
+  source: ProgressiveExtractionSource,
+  options: ProgressiveExtractionOptions,
+): AsyncGenerator<ProgressiveExtractionWindow | "timeout"> {
+  const deadline = new AbortController();
+  const signal =
+    options.signal === undefined
+      ? deadline.signal
+      : AbortSignal.any([options.signal, deadline.signal]);
+  if (isAborted(signal)) return;
+  const reader = extractor.extractWindows(source, {
+    ...options,
+    signal: options.signal ?? signal,
+    windowSignal: signal,
+  });
+  const windows = reader[Symbol.asyncIterator]();
+  try {
+    while (!isAborted(signal)) {
+      const next = await readWindow(windows, signal, deadline, options.policy.maxWallClockMs);
+      if (next === undefined || next.done) break;
+      yield next.value;
+    }
+  } catch (cause) {
+    if (!isAborted(signal)) throw cause;
+  } finally {
+    await closeWindows(windows, signal);
+  }
+  if (deadline.signal.aborted) yield "timeout";
+}
+
+function initialDriveState(options: ProgressiveExtractionOptions): DriveState {
+  return {
+    pageCount: options.resumeFromPage ?? 0,
+    windowCount: options.resumeWindowIndex ?? 0,
+    extractedTextBytes: options.resumeExtractedTextBytes ?? utf8ByteLength(""),
+    objectCursor: options.resumeObjectCursor ?? 0,
+    lastPageNumber: options.resumeFromPage ?? 0,
+  };
+}
+
 // Pulls windows one at a time, enforces the resource policy between windows, and flushes each
 // window through the sink. Returns a content-free summary. The driver never holds more than one
 // window's text in memory.
@@ -257,16 +356,14 @@ export async function runProgressiveExtraction(
 ): Promise<ProgressiveExtractionSummary> {
   let lastProgressAt = options.now();
   const diagnostics: ParserDiagnostic[] = [];
-  const state: DriveState = {
-    pageCount: options.resumeFromPage ?? 0,
-    windowCount: options.resumeWindowIndex ?? 0,
-    extractedTextBytes: options.resumeExtractedTextBytes ?? utf8ByteLength(""),
-    objectCursor: options.resumeObjectCursor ?? 0,
-    lastPageNumber: options.resumeFromPage ?? 0,
-  };
+  const state = initialDriveState(options);
   let stopReason: ProgressiveStopReason = "completed";
 
-  for await (const window of extractor.extractWindows(source, options)) {
+  for await (const window of windowsUntilStopped(extractor, source, options)) {
+    if (window === "timeout") {
+      stopReason = "timeout";
+      break;
+    }
     const stop = limitStop(state, window, options, lastProgressAt);
     if (stop !== undefined) {
       stopReason = stop;

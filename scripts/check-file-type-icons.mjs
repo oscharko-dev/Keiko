@@ -10,6 +10,8 @@
 //   raw-sprite        the sprite is used directly instead of through FileTypeIcon
 //   generic-file-icon the plain line icon stands for a file, although FileTypeIcon knows its type
 //   raw-file-name     an attached or sent file is written as text instead of through FileCard
+//   unmarked-file-name a file is named on a surface without the icon of its type beside it
+//                     (design-system/files.html#named; scripts/lib/unmarked-file-names.mjs)
 //
 // The same gate holds the colour rule of "Keiko Icon System.html#colour", because it is broken the
 // same way, by one place that draws its own:
@@ -25,6 +27,7 @@ import { fileURLToPath } from "node:url";
 
 import { staleFileTypes } from "./generate-file-types.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
+import { unmarkedFileNames } from "./lib/unmarked-file-names.mjs";
 
 const REPO_ROOT = resolve(dirname(fileURLToPath(import.meta.url)), "..");
 const UI = "packages/keiko-ui/src";
@@ -33,13 +36,48 @@ const SECOND_SETS = ["packages/keiko-ui/public/assets/icons", "design-system/ass
 
 /** Where the plain line icon means an action or a kind of source, not one file. */
 export const GENERIC_FILE_ICON_USES = Object.freeze({
+  [`${UI}/app/components/desktop/AttachmentStrip.tsx`]: "the Attach file action",
   [`${UI}/app/components/desktop/skills/MarkdownSkillAuthor.tsx`]: "write a skill as text",
   [`${UI}/app/components/desktop/skills/SkillLibraryPane.tsx`]: "a skill, not a file",
   [`${UI}/app/components/desktop/widgets/cards/FilesWidget.tsx`]: "the New file action",
   [`${UI}/app/components/desktop/widgets/panels/PromptEnhancerPanel.tsx`]: "the insert action",
   [`${UI}/app/components/desktop/widgets/quality-intelligence/RunLauncher.tsx`]:
     "the kind of requirement source",
-  [`${UI}/app/local-knowledge/[capsuleId]/capsule-detail.tsx`]: "the kind of knowledge source",
+});
+
+const DESKTOP = `${UI}/app/components/desktop`;
+
+// Surfaces hidden by owner decision (AGENTS.md, "Hidden surfaces"); they are judged when they return.
+const HIDDEN_SURFACES = /\/(?:figma|quality-intelligence)\/|PromptEnhancer/u;
+
+/**
+ * Names that look like a file's and are not, each with what it is and, where the file writes it more
+ * than once, how often: a further use is judged like any other.
+ */
+export const NAMED_WITHOUT_ICON = Object.freeze({
+  [`${DESKTOP}/JiraChatTools.tsx`]: {
+    "mcp ? exchange.call.name : t(jiraToolLabel(exchange))": "the name of a tool",
+  },
+  [`${DESKTOP}/modals/ViewerFileJump.tsx`]: {
+    "file.path": "a native option holds no drawing; the chosen file's icon stands beside the list",
+  },
+  [`${DESKTOP}/skills/JiraTemplateTools.tsx`]: { "entry.name": "a ticket template" },
+  [`${DESKTOP}/skills/SkillWorkspacePane.tsx`]: {
+    'skillHeading(document.text) ?? document.stored?.name ?? t("chat.skills.untitled")':
+      "a skill's title",
+  },
+  [`${DESKTOP}/workspace-trust/WorkspaceTrustPanel.tsx`]: { "project.path": "a folder" },
+  [`${DESKTOP}/widgets/cards/FilesWidget.tsx`]: { "entry.name": "a folder in the tree" },
+  [`${DESKTOP}/widgets/cards/shared/diffView.tsx`]: {
+    "labels?.previousPath(file.oldPath) ?? ` (was ${file.oldPath})`":
+      "a sentence about a renamed file",
+  },
+  [`${DESKTOP}/widgets/coding-workbench/CodingWorkbenchInfoPanel.tsx`]: {
+    path: "the folder a run works in",
+  },
+  [`${DESKTOP}/widgets/cards/git-client/ConnectPanel.tsx`]: {
+    "repo.path": ["a repository folder", 2],
+  },
 });
 
 const SOURCE_RULES = [
@@ -57,7 +95,7 @@ const SOURCE_RULES = [
   },
   {
     rule: "generic-file-icon",
-    pattern: /\bIcons\.file\b/u,
+    pattern: /\bIcons\.file\b|\bIcons\[\s*["']file["']\s*\]|\bfile\b[^{}]*\}\s*=\s*Icons\b/u,
     applies: (path) => path.startsWith(UI) && !Object.hasOwn(GENERIC_FILE_ICON_USES, path),
     fix: "render <FileTypeIcon name={…} />",
   },
@@ -194,6 +232,38 @@ export function findingsInSource(path, text) {
     );
 }
 
+const judgesNames = (path) =>
+  path.startsWith(UI) &&
+  path.endsWith(".tsx") &&
+  !path.startsWith(FILES) &&
+  !HIDDEN_SURFACES.test(path);
+
+/** The file names written without an icon, and allowances whose name is gone. */
+export function unmarkedFindings(path, text) {
+  if (!judgesNames(path)) return [];
+  const allowed = new Map(Object.entries(NAMED_WITHOUT_ICON[path] ?? {}));
+  const left = new Map([...allowed].map(([expression, why]) => [expression, usesOf(why)]));
+  const fix = "put <FileTypeIcon name={…} inline /> before the name";
+  const unmarked = unmarkedFileNames(path, text).filter(({ expression }) => {
+    const uses = left.get(expression) ?? 0;
+    left.set(expression, uses - 1);
+    return uses <= 0;
+  });
+  return [
+    ...unmarked.map(({ line }) => ({ rule: "unmarked-file-name", path, line, fix })),
+    ...[...allowed.keys()]
+      .filter((expression) => left.get(expression) > 0)
+      .map((expression) => ({
+        rule: "unmarked-file-name",
+        path,
+        line: 1,
+        fix: `remove "${expression}" from NAMED_WITHOUT_ICON or lower its count`,
+      })),
+  ];
+}
+
+const usesOf = (why) => (Array.isArray(why) ? why[1] : 1);
+
 const isTest = (path) => /\.test\.|\/__tests__\//u.test(path);
 
 function sourcePaths(repoRoot, directory, ending) {
@@ -228,7 +298,16 @@ export function fileTypeIconFindings(repoRoot = REPO_ROOT) {
       ...findingsInSource(path, text),
       ...glyphForThingFindings(path, text),
       ...brandAsStateFindings(path, text),
+      ...unmarkedFindings(path, text),
     ]),
+    ...Object.keys(NAMED_WITHOUT_ICON)
+      .filter((path) => !texts.has(path))
+      .map((path) => ({
+        rule: "unmarked-file-name",
+        path,
+        line: 1,
+        fix: "remove the entry from NAMED_WITHOUT_ICON",
+      })),
     ...Object.keys(GENERIC_FILE_ICON_USES)
       .filter((path) => !/\bIcons\.file\b/u.test(texts.get(path) ?? ""))
       .map((path) => ({

@@ -50,30 +50,34 @@ import type {
   KnowledgeSourceId,
 } from "@oscharko-dev/keiko-contracts";
 import {
-  ATLASSIAN_CONNECTOR_AUTH_REF_PREFIX,
   ATLASSIAN_CONNECTOR_HUMAN_INITIATION_REASON,
   ATLASSIAN_CONNECTOR_SCHEMA_VERSION,
   DEFAULT_ATLASSIAN_SYNC_BOUNDS,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import {
   applyConnectorSyncRun,
+  capsuleCanAnswer,
   createConnectorPodShell,
   createDefaultParserRegistry,
   getCapsule,
   readIndexedConnectorItemKeys,
   recordUnappliedConnectorSyncRun,
   requireConnectorSourceMetadata,
+  withdrawConfirmedConnectorItems,
   type ConnectorSourceMetadata,
   type ConnectorSyncApplyResult,
   type ConnectorSyncContentItem,
+  type ConnectorSyncEnumeration,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
+import { connectorIdForAuthRef } from "./connectorPodSource.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { currentGatewayConfig } from "../redaction-secrets.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 import { openKnowledgeStoreForDeps } from "../local-knowledge-store-open.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
+  configuredEmbeddingProviders,
   localKnowledgeEmbeddingAdapterForProvider,
   resolveNewCapsuleEmbeddingIdentity,
   resolveProcessingModel,
@@ -82,12 +86,7 @@ import {
 
 const ACTIVITY_RING_LIMIT = 200;
 
-// The connector identity a pod is keyed by: derived from the credential's opaque authRef so it is
-// stable across credential ROTATION (vault.set on the same reference) yet never a display name or
-// URL. The `cred-` prefix keeps it inside the contracts' safe-identifier alphabet.
-export function connectorIdForAuthRef(authRef: string): string {
-  return `cred-${authRef.slice(ATLASSIAN_CONNECTOR_AUTH_REF_PREFIX.length)}`;
-}
+export { connectorIdForAuthRef };
 
 // One deterministic source id per connector capsule (a connector pod has exactly one source).
 export function connectorSourceIdFor(capsuleId: KnowledgeCapsuleId): KnowledgeSourceId {
@@ -156,12 +155,21 @@ export class AtlassianSyncJobRegistry {
     return this.jobs.get(jobId);
   }
 
-  hasActiveRunForCapsule(capsuleId: string): boolean {
+  private activeRunForCapsule(capsuleId: string): MutableSyncJob | undefined {
     for (const job of this.jobs.values()) {
       if (String(job.capsuleId) !== capsuleId) continue;
-      if (job.state.status === "pending" || job.state.status === "running") return true;
+      if (job.state.status === "pending" || job.state.status === "running") return job;
     }
-    return false;
+    return undefined;
+  }
+
+  hasActiveRunForCapsule(capsuleId: string): boolean {
+    return this.activeRunForCapsule(capsuleId) !== undefined;
+  }
+
+  activeJobIdForCapsule(capsuleId: string, authRef: string): string | undefined {
+    const job = this.activeRunForCapsule(capsuleId);
+    return job?.authRef === authRef ? job.jobId : undefined;
   }
 
   cancel(jobId: string): MutableSyncJob | undefined {
@@ -307,6 +315,8 @@ export interface StartAtlassianSyncInput {
   // How this run was admitted (Issue #2244). Absent means a direct human-triggered BFF call,
   // which is human-approved by construction and records `allowed` + `human-initiated`.
   readonly governance?: AtlassianSyncGovernance | undefined;
+  /** The request that started the run, when a request did. */
+  readonly correlationId?: string | undefined;
   readonly now?: (() => number) | undefined;
 }
 
@@ -332,6 +342,8 @@ function jiraIncrementalFor(
   sourceId: KnowledgeSourceId,
 ): JiraIncrementalSyncOptions | undefined {
   if (metadata.provider !== "jira" || metadata.providerWatermark === undefined) return undefined;
+  const capsule = getCapsule(store, capsuleId);
+  if (capsule === undefined || !capsuleCanAnswer(store, capsule)) return undefined;
   return {
     providerWatermark: metadata.providerWatermark,
     knownItemKeys: readIndexedConnectorItemKeys(store, capsuleId, sourceId),
@@ -339,6 +351,7 @@ function jiraIncrementalFor(
 }
 
 function prepareResyncTarget(
+  deps: UiHandlerDeps,
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   credential: AtlassianCredentialMetadata,
@@ -357,6 +370,13 @@ function prepareResyncTarget(
       409,
       "CONNECTOR_BASE_URL_CHANGED",
       "The credential's base URL no longer matches the pod's approved connector scope.",
+    );
+  }
+  if (configuredEmbeddingProviders(currentGatewayConfig(deps)).length === 0) {
+    throw new AtlassianSyncRequestError(
+      409,
+      "EMBEDDING_UNAVAILABLE",
+      "No configured embedding-capable model is available for connector pods.",
     );
   }
   const jiraIncremental = jiraIncrementalFor(store, metadata, capsuleId, sourceId);
@@ -388,7 +408,7 @@ async function prepareInitialTarget(
   store: KnowledgeStore,
   input: StartAtlassianSyncInput,
 ): Promise<PreparedSyncTarget> {
-  const identity = await resolveNewCapsuleEmbeddingIdentity(deps, store);
+  const identity = await resolveNewCapsuleEmbeddingIdentity(deps, store, input.correlationId);
   if (!identity.ok) {
     throw new AtlassianSyncRequestError(
       409,
@@ -505,16 +525,21 @@ function itemsForSink(items: readonly AtlassianSyncItem[]): readonly ConnectorSy
 
 type CompletedFetchOutcome = Extract<AtlassianSyncFetchOutcome, { status: "completed" }>;
 
-function partitionFailureKeys(outcome: CompletedFetchOutcome): {
-  readonly deniedItemKeys: readonly string[];
-  readonly failedItemKeys: readonly string[];
-} {
+function completedEnumeration(
+  outcome: CompletedFetchOutcome,
+  carriedItemKeys: readonly string[] = [],
+): ConnectorSyncEnumeration {
   const denied: string[] = [];
   const failed: string[] = [];
   for (const failure of outcome.failures) {
     (failure.reason === "permission-denied" ? denied : failed).push(failure.itemKey);
   }
-  return { deniedItemKeys: denied, failedItemKeys: failed };
+  return {
+    enumeratedItemKeys: outcome.enumeratedItemKeys,
+    carriedItemKeys,
+    deniedItemKeys: denied,
+    failedItemKeys: failed,
+  };
 }
 
 function failureReasonsOf(outcome: CompletedFetchOutcome): readonly AtlassianSyncFailureReason[] {
@@ -550,19 +575,38 @@ function reportSyncFailure(context: SyncRunContext, error: unknown): void {
 }
 
 // Atlassian delivered, but no configured model can index the pod: the run says which of the two it is.
-function recordUnindexable(
+async function recordUnindexable(
   context: SyncRunContext,
   store: KnowledgeStore,
-  progress: CompletedFetchOutcome["progress"],
-  message: string,
-): FinalizedRun {
-  reportSyncFailure(context, new AtlassianSyncRequestError(409, "EMBEDDING_UNAVAILABLE", message));
-  return recordUnappliedOutcome(context, store, {
-    status: "failed",
-    applicable: false,
-    reason: "indexing-failed",
-    progress,
-  });
+  model: Extract<Awaited<ReturnType<typeof resolveProcessingModel>>, { readonly ok: false }>,
+  enumeration: ConnectorSyncEnumeration,
+): Promise<FinalizedRun> {
+  const { job } = context;
+  const signal = job.controller.signal;
+  await withdrawConfirmedConnectorItems(
+    {
+      store,
+      capsuleId: job.capsuleId,
+      sourceId: job.sourceId,
+      logSink: processServerLogSink(),
+    },
+    job.jobId,
+    enumeration,
+    signal,
+  );
+  if (signal.aborted)
+    return recordUnappliedRun(context, store, { outcome: "cancelled", reason: undefined });
+  if (model.reason === "search-model-change-open") {
+    return recordUnappliedRun(context, store, {
+      outcome: "partial",
+      reason: "search-model-change-open",
+    });
+  }
+  reportSyncFailure(
+    context,
+    new AtlassianSyncRequestError(409, "EMBEDDING_UNAVAILABLE", model.message),
+  );
+  return recordUnappliedRun(context, store, { outcome: "failed", reason: "indexing-failed" });
 }
 
 async function applyCompletedOutcome(
@@ -580,14 +624,18 @@ async function applyCompletedOutcome(
   }
   // A pod left on an older search model is moved by the sync, as a folder pod is by processing it
   // (#4885): indexing on with its own model would leave it at "needs processing".
-  const model = await resolveProcessingModel(context.deps, store, capsule, "refreshing");
-  if (!model.ok) return recordUnindexable(context, store, outcome.progress, model.message);
-  const { provider, replacement } = model.resolved;
+  const { job } = context;
+  const model = await resolveProcessingModel(context.deps, store, capsule, "refreshing", job.jobId);
+  const signal = job.controller.signal;
+  if (signal.aborted)
+    return recordUnappliedRun(context, store, { outcome: "cancelled", reason: undefined });
   // Jira (#2243): carried keys re-join the enumerated view inside the sink; the watermark only
   // advances monotonically (never regresses on a re-sync that saw no newer update) and only on
   // applied runs.
   const snapshot = context.enumeration.snapshot;
-  const carriedItemKeys = snapshot?.carriedItemKeys ?? [];
+  const enumeration = completedEnumeration(outcome, snapshot?.carriedItemKeys);
+  if (!model.ok) return recordUnindexable(context, store, model, enumeration);
+  const { provider, replacement } = model.resolved;
   const providerWatermark =
     context.metadata.provider === "jira"
       ? laterJiraProviderTimestamp(context.metadata.providerWatermark, snapshot?.providerWatermark)
@@ -613,9 +661,7 @@ async function applyCompletedOutcome(
     {
       runId: context.job.jobId,
       items: itemsForSink(outcome.items),
-      enumeratedItemKeys: outcome.enumeratedItemKeys,
-      ...partitionFailureKeys(outcome),
-      ...(carriedItemKeys.length === 0 ? {} : { carriedItemKeys }),
+      ...enumeration,
       ...(providerWatermark === undefined ? {} : { providerWatermark }),
     },
   );
@@ -643,7 +689,14 @@ function recordUnappliedOutcome(
   store: KnowledgeStore,
   outcome: Exclude<AtlassianSyncFetchOutcome, { status: "completed" }>,
 ): FinalizedRun {
-  const mapping = mapUnappliedRun(outcome);
+  return recordUnappliedRun(context, store, mapUnappliedRun(outcome));
+}
+
+function recordUnappliedRun(
+  context: SyncRunContext,
+  store: KnowledgeStore,
+  mapping: UnappliedRunMapping,
+): FinalizedRun {
   const apply = recordUnappliedConnectorSyncRun(
     {
       store,
@@ -749,7 +802,8 @@ async function finalizeRun(
     const completedAt = context.now();
     const fetched = outcome.status === "completed" ? failureReasonsOf(outcome) : [];
     const runReason = result.reason === undefined ? [] : [result.reason];
-    const failureReasons = fetched.length > 0 ? fetched : runReason;
+    const failureReasons =
+      result.reason === "search-model-change-open" || fetched.length === 0 ? runReason : fetched;
     context.job.state = terminalJobState(
       context.job,
       progressWithIndexing(outcome.progress, result.apply),
@@ -868,7 +922,7 @@ export async function startAtlassianSyncJob(
   try {
     target =
       input.capsuleId !== undefined
-        ? prepareResyncTarget(opened.store, input.capsuleId, input.credential)
+        ? prepareResyncTarget(deps, opened.store, input.capsuleId, input.credential)
         : await prepareInitialTarget(deps, opened.store, input);
   } finally {
     opened.close();

@@ -1,19 +1,18 @@
+import { makeTempDirectory, CommandCancelledError } from "@oscharko-dev/keiko-security";
 // #4496 (ADR-0043 D21): the private execution root of a Windows verification run. An access entry
 // cannot keep a credential-named file away from a tree that may modify the workspace (#4493 finding
 // 5), so the steps run in a copy that leaves every credential-named entry and every link out. The
 // copy is made once, after the dependency bootstrap installed into the workspace, shared by the
 // run's steps, and removed when the run ends. Counts only on the log: never a path or a name.
 
-import { mkdtempSync, realpathSync, rmdirSync, type RmOptions } from "node:fs";
+import { realpathSync, rmdirSync, type RmOptions } from "node:fs";
 import { rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
-import { basename, join } from "node:path";
+import { basename } from "node:path";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { CommandCancelledError } from "@oscharko-dev/keiko-security";
 import { isCredentialNamedSegment, type WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
@@ -192,7 +191,7 @@ function logCopied(run: StepCopyRun, counts: LinkFreeCopyCounts, durationMs: num
 // The copy's empty folder. One whose real path cannot be read is removed again, being empty.
 function makeCopyRoot(correlationId: string | undefined): string {
   try {
-    const made = mkdtempSync(join(tmpdir(), "keiko-step-"));
+    const made = makeTempDirectory("keiko-step-");
     try {
       return realpathSync(made);
     } catch (error) {

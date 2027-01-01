@@ -993,7 +993,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Diese Datei ist aus Sicherheitsgründen von der Leseoberfläche ausgeschlossen (entspricht einem Sperrmuster wie .env, *.pem, node_modules, .git, …).",
   "filePreview.searchableDocument":
     "Ist der Ordner dieser {format}-Datei mit einem Chat verbunden, kann Keiko ihren Text lesen und durchsuchen. Verschlüsselte Dokumente und gescannte Seiten ohne Textebene lassen sich nicht lesen. Für dieses Format ist hier keine Inline-Vorschau verfügbar.",
-  "filePreview.error.loadFailed": "Die Datei konnte nicht geladen werden. Versuchen Sie es erneut.",
+  "filePreview.error.loadFailed": "Die Datei konnte nicht geladen werden. Versuche es erneut.",
   "filePreview.error.unreadable": "Diese Datei kann nicht gelesen werden.",
   "filePreview.binary.tooLarge": "Vorschau deaktiviert, da diese Datei {maxBytes} überschreitet.",
   "filePreview.binary.unsupported":
@@ -1123,6 +1123,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.nothingToUnstage": "Es ist nichts vorgemerkt, das zurückgenommen werden kann.",
   "chat.git.reason.someUnchanged": "Einige dieser Dateien haben keine Änderungen zum Vormerken.",
   "chat.git.reason.someNotStaged": "Einige dieser Dateien sind nicht vorgemerkt.",
+  "chat.git.reason.takesUnnamed":
+    "Git würde weitere vorgemerkte Änderungen mit zurücknehmen, die du nicht genannt hast.",
   "chat.git.reason.pathNotFound": "Es gibt keine Datei und keinen Ordner mit diesem Namen.",
   "chat.git.reason.messagePolicy":
     "Die Commit-Nachricht erfüllt die Commit-Regeln dieses Repositorys nicht.",
@@ -1137,6 +1139,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dafür ist kein Remote verfügbar. Gibt es mehrere, das gewünschte nennen.",
   "chat.git.reason.noUpstream": "Dieser Branch folgt noch keinem Remote-Branch.",
   "chat.git.reason.nothingToPush": "Es gibt nichts Neues zu pushen.",
+  "chat.git.reason.sendingSwitchedOff":
+    "Die Administration hat das Pushen in Keiko abgeschaltet und kann es wieder erlauben.",
   "chat.git.reason.uncommittedChanges":
     "Es gibt Änderungen, die noch nicht committet sind. Diese zuerst committen.",
   "chat.git.reason.pullFirst":
@@ -1179,6 +1183,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.certificate":
     "Dieser Computer vertraut dem Zertifikat des Remote-Servers nicht. Prüft die Firma den Netzwerkverkehr, muss dieser Computer ihrem Zertifikat vertrauen (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git).",
   "chat.git.reason.remoteUnreachable": "Das Remote war nicht erreichbar.",
+  "chat.git.reason.noAnswer":
+    "Die Antwort des Servers fehlt. Die Commits sind vielleicht schon dort. Rufe den Stand ab, bevor du erneut pushst.",
   "chat.git.reason.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
   "chat.git.reason.checkoutTimedOut":
     "Der Checkout hat zu lange gebraucht, deshalb hat Keiko ihn abgebrochen. Einige Dateien des Pull Requests können schon geschrieben sein. Prüfe den Git-Status, bevor du es erneut versuchst.",
@@ -1270,6 +1276,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.draft.showLess": "Weniger anzeigen",
   "chat.jira.draft.empty": "(leer)",
   "chat.jira.draft.cleared": "Geleert",
+  "chat.jira.draft.distinctFrom":
+    "Wird trotzdem als eigene Arbeit neben {issues} angelegt (gleiche Überschrift).",
   "chat.jira.draft.requirements": "Anforderungen: {ids}",
   "chat.jira.draft.requirementsMissing":
     "Keine Anforderungsreferenzen: Die Freigabe erstellt dieses Issue ohne Quellnachverfolgung.",
@@ -2535,6 +2543,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.fact.assigneeCleared": "Geleert (nicht zugewiesen)",
   "chat.jira.fact.file": "Datei",
   "chat.jira.fact.fileName": "Dateiname",
+  "chat.jira.fact.distinctFrom": "Trotzdem angelegt neben (gleiche Überschrift)",
   "chat.jira.fact.requirements": "Anforderungen",
   "chat.jira.fact.links": "Verknüpfungen",
   "chat.jira.fact.updates": "Änderungen",
@@ -2599,6 +2608,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Anforderungen konnten aus keinem Knowledge Pod gelesen werden. Wähle den Knowledge Pod mit dem Lastenheft. In Jira wurde nichts angelegt.",
   "chat.jira.outcome.failure.sourceChanged":
     "Die Quellanforderungen haben sich geändert. Lies sie erneut und bereite den Entwurf neu vor. In Jira wurde nichts geändert.",
+  "chat.jira.outcome.identityConflict":
+    "Prüfe in Jira, ob es einen passenden Vorgang gibt, bevor du mit dieser Änderung fortfährst.",
+  "chat.jira.outcome.identityConflictKeys":
+    "Prüfe {issues} in Jira auf einen möglichen Treffer, bevor du mit dieser Änderung fortfährst.",
+  "chat.jira.outcome.identityConflictMoreOne":
+    "Prüfe {issues} und einen weiteren möglichen Treffer in Jira, bevor du mit dieser Änderung fortfährst.",
+  "chat.jira.outcome.identityConflictMore":
+    "Prüfe {issues} und {count} weitere mögliche Treffer in Jira, bevor du mit dieser Änderung fortfährst.",
   "chat.jira.outcome.failure.conflict":
     "Der Jira-Stand hat sich geändert. Lies den aktuellen Vorgang, bevor du eine weitere Änderung anforderst.",
   "chat.jira.outcome.failure.transition":
@@ -2665,7 +2682,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.folder.refusal.notText": "Diese Datei ist kein Text. Keiko kann sie nicht lesen.",
   "chat.folder.refusal.noTextLayer":
     "Dieses Dokument enthält nur Bilder oder gescannte Seiten, keinen lesbaren Text.",
-  "chat.folder.refusal.encrypted": "Dieses Dokument ist mit einem Passwort geschützt.",
+  "chat.folder.refusal.encrypted":
+    "Dieses Dokument ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert.",
   "chat.folder.refusal.damaged": "Dieses Dokument ist beschädigt und lässt sich nicht öffnen.",
   "chat.folder.refusal.tooLarge": "Dieses Dokument ist zu groß zum Lesen.",
   "chat.folder.refusal.unreadable": "Die Datei konnte gerade nicht gelesen werden.",
@@ -2686,6 +2704,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Das ausgewählte Dokument wurde geändert oder liegt außerhalb der aktuell verbundenen Knowledge Pods.",
   "chat.knowledge.failure.sourceChanged":
     "Die verbundenen Quellen wurden während dieser Anfrage geändert.",
+  "chat.knowledge.failure.retrievalUnavailable":
+    "Keiko konnte die verbundenen Knowledge Pods nicht vollständig durchsuchen.",
+  "chat.knowledge.search.number": "Suche {number}",
+  "chat.knowledge.search.nothingNew": "Keine neuen Textstellen gefunden",
+  "chat.knowledge.search.spent": "Alle Suchen aufgebraucht",
+  "chat.knowledge.search.queryRequired": "Gib einen Suchbegriff ein.",
+  "chat.knowledge.search.reindex":
+    "Indexiere die verbundenen Knowledge Pods neu, bevor du erneut suchst.",
+  "chat.knowledge.search.stopped": "Suche beendet",
+  "chat.knowledge.failure.retryRetrieval":
+    "Bitte Keiko in einer neuen Nachricht, die Dokumente erneut zu durchsuchen.",
   "chat.knowledge.failure.restartSource":
     "Bitte Keiko, die Dokumente aus den aktuell verbundenen Knowledge Pods erneut zu lesen.",
   "chat.knowledge.outcome.results": "Wissensergebnisse",
@@ -2822,7 +2851,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.jira": "Jira Pods",
   "chat.connectors.github": "GitHub-Pods",
   "chat.connectors.githubModelUnavailable":
-    "GitHub-Werkzeuge stehen erst zur Verfügung, wenn dieses Modell die Werkzeugprüfung in den Einstellungen bestanden hat.",
+    "Mit ausgewähltem GitHub-Pod werden Fragen erst beantwortet, wenn dieses Modell die Werkzeugprüfung unter Einstellungen > Modelle bestanden hat, du ein Modell wählst, das sie bestanden hat, oder du den GitHub-Pod ausschaltest.",
   "chat.connectors.githubUnavailable": "GitHub-Pod nicht verfügbar",
   "chat.connectors.githubVerify": "Verbindung des GitHub-Pods aktualisieren",
   "chat.connectors.knowledge": "Knowledge Pods",
@@ -2844,6 +2873,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.edit": "GitHub-Pod bearbeiten",
   "githubPods.namePlaceholder": "z. B. Team-Repositorys",
   "githubPods.baseUrlPlaceholder": "https://github.com",
+  "githubPods.tokenAgain": "Gib zum erneuten Prüfen das Zugriffstoken noch einmal ein.",
   "githubPods.tokenHint":
     "Erstelle in deinen GitHub-Einstellungen ein feingranulares persönliches Zugriffstoken (fine-grained). Es wird nie wieder angezeigt.",
   "githubPods.tokenGuide.summary": "Welches Token muss ich erstellen?",
@@ -3067,18 +3097,27 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubPods.save": "GitHub-Pod speichern",
   "githubPods.saveFailed":
     "Der GitHub-Pod konnte nicht gespeichert werden. Öffne ihn erneut und versuche es noch einmal.",
+  "githubPods.connectionSaveFailed":
+    "Die Verbindung konnte nicht gespeichert werden. Prüfe Adresse und Token und versuche es noch einmal.",
+  "githubPods.connectionSaveUnanswered":
+    "Keiko hat keine Antwort bekommen. Ob die Verbindung gespeichert ist, steht nicht fest. Wenn ja, kannst du sie oben unter „GitHub-Verbindung“ auswählen. Sonst versuche es noch einmal.",
+  "githubPods.saveUnanswered":
+    "Keiko hat keine Antwort bekommen. Ob der GitHub-Pod gespeichert ist, steht nicht fest. Schließe das Formular und sieh in der Liste nach, bevor du es noch einmal versuchst.",
   "githubPods.drag": "GitHub-Pod {name} ziehen",
   "githubPods.workspaceHint":
     "Ziehe diesen GitHub-Pod auf die Arbeitsfläche oder füge ihn mit dieser Schaltfläche hinzu. Verbinde seinen Anschluss mit einem Chat.",
   "githubPods.state.connectionMissing": "Verbindung fehlt",
   "githubPods.state.updateRequired": "Aktualisierung nötig",
   "githubPods.state.tokenExpired": "Token abgelaufen",
+  "githubPods.state.tokenRefused": "Zugriff erneuern",
   "githubPods.hint.connectionMissing":
     "Die Verbindung dieses Pods wurde entfernt. Bearbeite den Pod und wähle eine Verbindung.",
   "githubPods.hint.updateRequired":
     "Das Token dieser Verbindung wurde geändert. Aktualisiere die Verbindung, bevor du diesen Pod verwendest.",
   "githubPods.hint.tokenExpired":
     "Das Token ist abgelaufen. Ersetze es, bevor du diesen Pod verwendest.",
+  "githubPods.hint.tokenRefused":
+    "GitHub hat den Zugriff bei der letzten Prüfung abgelehnt. Erneuere ihn auf GitHub oder ersetze das Token, bevor du diesen Pod verwendest.",
   "githubPods.updateConnection": "Verbindung aktualisieren",
   "githubPods.tokenExpires": "Token läuft am {time} ab",
   "githubPods.account": "Angemeldet als {account} · {baseUrl}",
@@ -3212,6 +3251,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "GitHub hat das erneute Ausführen abgelehnt. Das Token der Verbindung braucht die Berechtigung „Actions“ mit Lesen und Schreiben.",
   "githubChange.rerunChanged":
     "Keiko hat keine Jobs erneut ausgeführt, weil sich der Pull Request oder der Lauf nach der Vorschau geändert hat. Frage noch einmal, um den aktuellen Stand zu sehen.",
+  "githubChange.sendingOff":
+    "Neue Pull Requests aus Keiko sind hier ausgeschaltet. Deine Administration kann das ändern. Auf GitHub wurde nichts geändert.",
   "githubChange.rerunNotCurrent":
     "Keiko hat keine Jobs erneut ausgeführt. Dieser Lauf gehört zu einem älteren Commit des Pull Requests, und Keiko führt nur Läufe des aktuellen Commits des Pull Requests erneut aus. Frage stattdessen nach dem aktuellen Lauf.",
   "githubChange.rerunNotFailed":
@@ -3533,6 +3574,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.connectors.failed": "Nicht gespeichert. Bitte erneut versuchen.",
   "atlassianConnectors.live.title": "Jira Live-Pods",
   "atlassianConnectors.connect.title": "Jira verbinden",
+  "atlassianConnectors.live.connect": "Verbinden",
   "atlassianConnectors.live.add": "Jira Pod erstellen",
   "chat.mcp.tool": "MCP-Aktion",
   "chat.mcp.writeApproval.title": "MCP-Aktion freigeben",
@@ -3590,7 +3632,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Entwurf hat sich geändert, seit du ihn geprüft hast. Deshalb wurde nichts geändert. Prüfe den aktuellen Entwurf und gib ihn erneut frei.",
   "chat.jira.outcome.draftRefusal.connection-changed":
     "Die Jira-Verbindung hat sich geändert, seit dieser Entwurf erstellt wurde. Deshalb wurde nichts geändert. Erstelle den Entwurf erneut für das aktuelle Jira.",
-  "chat.jira.outcome.itemUnlisted": "Eintrag, der nicht in Ihrer Anfrage stand",
+  "chat.jira.outcome.itemUnlisted": "Eintrag, der nicht in deiner Anfrage stand",
   "chat.jira.outcome.more": "und {count} weitere",
   "chat.jira.outcome.newTab": "(öffnet Jira in einem neuen Tab)",
   "chat.jira.outcome.validation.required-field": "Ein Pflichtfeld in Jira fehlte.",
@@ -3698,19 +3740,37 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Die Zeit ist abgelaufen. Die übrigen Anforderungen können in einem zweiten Lauf entworfen werden",
   "chat.jira.batch.stopped.tooLarge": "Der Bestand ist größer, als ein Entwurf fassen kann",
   "chat.jira.batch.stopped.nothingDrafted": "Es wurde nichts entworfen",
+  "damagedData.title.chats": "Deine Chats und Projekte waren nicht lesbar",
+  "damagedData.title.knowledge": "Deine Knowledge Pods waren nicht lesbar",
+  "damagedData.title.memory": "Deine Erinnerungen waren nicht lesbar",
+  "damagedData.happened":
+    "Keiko hat die Datei am {date} beschädigt vorgefunden und beiseitegelegt.",
+  "damagedData.original": "Gelöscht wurde nichts, das Original liegt hier:",
+  "damagedData.originals": "Gelöscht wurde nichts, die Originale liegen hier:",
+  "damagedData.next":
+    "Wenn du eine Sicherung deines Keiko-Datenordners hast, beende Keiko, spiele sie zurück und starte neu. Sonst behalte das Original und frage deinen Support.",
+  "damagedData.close": "Meldung schließen",
   "browserApproval.title": "Diesen Browser verbinden",
   "browserApproval.close": "Schließen",
   "browserApproval.notice":
     "Verbinde diesen Browser, um private Entwürfe zu speichern und geschützte Funktionen zu verwenden.",
   "browserApproval.launchNotice": "Keiko öffnet ein verbundenes Fenster in diesem Browser.",
   "browserApproval.restarted":
-    "Keiko wurde neu gestartet, deshalb muss dieser Browser erneut verbunden werden. Ein Klick auf „Browser verbinden“ genügt. Deine Chats bleiben erhalten. Noch nicht Gesendetes bleibt in diesem Fenster. Ein Browser, den du unter Einstellungen → Sicherheit → Browser-Freigaben gemerkt hast, verbindet sich von selbst wieder.",
+    "Keiko wurde neu gestartet, deshalb muss dieser Browser erneut verbunden werden. Wähle „Browser verbinden“. Nach einem unterbrochenen Lauf musst du möglicherweise bis zu einer Minute warten und es erneut versuchen. Deine Chats bleiben erhalten. Noch nicht Gesendetes bleibt in diesem Fenster. Ein Browser, den du unter Einstellungen → Sicherheit → Browser-Freigaben gemerkt hast, verbindet sich von selbst wieder.",
   "browserApproval.restartedCompact":
     "Keiko wurde neu gestartet. Verbinde erneut; deine Chats bleiben erhalten.",
   "browserApproval.launchFailed":
     "Keiko konnte diesen Browser nicht verbinden. Versuche es erneut oder öffne Keiko über den Starter.",
   "browserApproval.launchOpenedElsewhere":
     "Keiko hat die Verbindung in einem neuen Browserfenster oder Tab geöffnet. Falls sie in einem anderen Browser oder Profil erschienen ist, mach dort weiter.",
+  "browserApproval.short.notConnected": "Nicht verbunden",
+  "browserApproval.short.restarted": "Keiko wurde neu gestartet",
+  "browserApproval.short.failed": "Verbindung nicht bestätigt",
+  "browserApproval.short.launchFailed": "Verbindung fehlgeschlagen",
+  "browserApproval.short.launchOpenedElsewhere": "Anderswo geöffnet",
+  "browserApproval.heldByRun":
+    "Solange ein Lauf mit Shell oder eine Projektprüfung ohne Sandbox arbeitet, verbindet Keiko keinen neuen Browser. Mach im bereits verbundenen Browser weiter oder versuch es nach dem Abschluss erneut. Ein Lauf mit Shell zählt auch nach seinem Ende noch eine Weile. Ist kein Browser mehr verbunden oder lehnt Keiko dauerhaft ab, starte Keiko neu. Deine Dateien bleiben erhalten. Warte nach dem Neustart bis zu einer Minute und versuch es erneut. Vom Lauf gestartete Programme können weiterarbeiten. Prüfe den Task-Manager oder starte Windows neu.",
+  "browserApproval.heldByRunCompact": "Neue Browser können sich noch nicht verbinden.",
   "browserApproval.open": "Browser verbinden",
   "browserApproval.description":
     "Gib diesen Browser über einen Browser frei, der bereits mit dieser Keiko-Installation verbunden ist.",
@@ -3741,7 +3801,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Browser ist für die aktuelle Sitzung verbunden. Das Speichern für spätere Verbindungen konnte nicht bestätigt werden.",
   "browserApproval.manage": "Browser-Freigaben",
   "browserApproval.manageDescription":
-    "Gib nur selbst gestartete Anfragen nach Vergleich beider Codes frei. Ein Widerruf beendet auch die zugehörigen aktiven Sitzungen.",
+    "Gib nur Anfragen frei, die du selbst gestartet hast, und vergleiche vorher beide Codes. Ein Widerruf beendet auch die zugehörigen aktiven Sitzungen.",
   "browserApproval.refresh": "Aktualisieren",
   "browserApproval.pendingRequests": "Offene Anfragen",
   "browserApproval.noRequests": "Keine offenen Anfragen.",
@@ -3816,18 +3876,26 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der gespeicherte Entwurf konnte nicht geladen werden. Deine Änderungen sind noch nicht gespeichert. Lass dieses Fenster geöffnet und versuche es erneut.",
   "chat.draft.failed":
     "Dieser Entwurf konnte nicht gespeichert werden. Lass dieses Fenster geöffnet und versuche es erneut.",
+  "chat.draft.diskFull":
+    "Die Festplatte dieses Computers ist voll. Lass dieses Fenster geöffnet, gib Speicherplatz frei und versuche es erneut.",
   "chat.draft.awaitsBrowser": "Dein Entwurf bleibt in diesem Fenster.",
   "jiraWait.openPods": "Knowledge Pods öffnen",
   "browserApproval.connectToSend": "Browser verbinden, um zu senden",
   "browserApproval.connectToContinue": "Browser verbinden, um fortzufahren",
   "browserApproval.notConnected": "Dieser Browser ist nicht verbunden.",
+  "chat.answerEnded.connect":
+    "Die Verbindung dieses Browsers ist abgelaufen oder wurde beendet. Verbinde ihn neu und stell deine Frage noch einmal.",
+  "chat.answerEnded.connected":
+    "Die Verbindung dieses Browsers ist abgelaufen oder wurde beendet. Er ist jetzt wieder verbunden. Stell deine Frage noch einmal.",
   "chat.draft.title.notSaved": "Entwurf nicht gespeichert",
   "chat.draft.title.notLoaded": "Gespeicherter Entwurf nicht geladen",
   "chat.draft.title.conflict": "Wähle, welchen Entwurf du behältst",
   "chat.grounding.sourceUpdatePendingTitle": "Verbundene Quellen werden aktualisiert",
   "chat.grounding.sourceUpdateFailedTitle": "Quellen nicht aktualisiert",
+  "chat.draft.tooLarge":
+    "Dieser Entwurf ist zu lang zum Speichern. Kürze ihn, um deine Änderungen zu speichern.",
   "chat.draft.conflict":
-    "Ein anderes Fenster hat den gespeicherten Entwurf geändert. Behalte diesen Entwurf, um ihn zu ersetzen, oder ersetze diesen Text durch den gespeicherten Entwurf.",
+    "Es gibt zwei Versionen dieses Entwurfs. Behalte deine Änderungen oder verwende den gespeicherten Entwurf.",
   "chat.draft.retry": "Erneut speichern",
   "chat.draft.retryLoad": "Entwurf erneut laden",
   "chat.draft.keepLocal": "Diesen Entwurf behalten",
@@ -3963,6 +4031,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.skills.jira.proposalTitle": "Vorschlag für {issueType} ({count} Vorgänge geprüft)",
   "chat.skills.jira.error":
     "Jira oder die Vorlagenbibliothek konnte nicht gelesen werden, die Einhaltung wurde nicht geprüft. Prüfe den Pod und versuche es erneut.",
+  "composer.menu.title": "Hinzufügen und mehr",
+  "composer.menu.active": "Hinzufügen und mehr. Aktiv: {items}",
   "chat.skills.title": "Skills",
   "chat.skills.chat.title": "Chat-Skills",
   "chat.skills.sessionRequired":
@@ -4056,18 +4126,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.skills.jira.openProposal": "Im Editor öffnen",
   "editor.empty.title": "Projekt öffnen",
   "editor.empty.description":
-    "Wählen Sie einen Projektordner aus, um mit der Bearbeitung zu beginnen. Der Editor arbeitet innerhalb des ausgewählten Workspace-Stammverzeichnisses.",
+    "Wähle einen Projektordner aus, um mit der Bearbeitung zu beginnen. Der Editor arbeitet innerhalb des ausgewählten Workspace-Stammverzeichnisses.",
   "editor.empty.selectFolder": "Ordner auswählen…",
   "editor.empty.open": "Öffnen",
   "editor.empty.pathLabel": "Pfad zum Projektordner",
   "editor.empty.pickerTitle": "Projektordner auswählen",
-  "editor.empty.dialogBusy": "Ein nativer Dialog ist bereits geöffnet. Schließen Sie ihn zuerst.",
+  "editor.empty.dialogBusy": "Ein nativer Dialog ist bereits geöffnet. Schließe ihn zuerst.",
   "editor.empty.pickerUnsupported":
-    "Die native Ordnerauswahl ist auf dieser Plattform nicht verfügbar. Geben Sie unten einen Pfad ein.",
+    "Die native Ordnerauswahl ist auf dieser Plattform nicht verfügbar. Gib unten einen Pfad ein.",
   "editor.empty.connectionFailed":
-    "Das Projekt konnte nicht verbunden werden. Prüfen Sie den Ordner und versuchen Sie es erneut.",
+    "Das Projekt konnte nicht verbunden werden. Prüfe den Ordner und versuche es erneut.",
   "editor.empty.workspaceUnavailable":
-    "Die gespeicherte Workspace-Identität ist nicht mehr aktuell. Entfernen Sie den veralteten Projekteintrag, bevor Sie diesen Ordner erneut verbinden.",
+    "Die gespeicherte Workspace-Identität ist nicht mehr aktuell. Entferne den veralteten Projekteintrag, bevor du diesen Ordner erneut verbindest.",
   "editor.runtime.chooseFile":
     "Wähle im Projektbaum eine Datei aus, um mit der Bearbeitung zu beginnen.",
   "editor.runtime.watchRefresh": "Dateiliste aktualisieren.",
@@ -4079,9 +4149,66 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.actions.reload": "Neu laden",
   "editor.fileHistory.open": "Dateiverlauf öffnen",
   "editor.fileHistory.dirtyConflict":
-    "Nicht gespeicherte Änderungen verhindern die Wiederherstellung. Speichern oder verwerfen Sie den aktuellen Puffer zuerst.",
+    "Nicht gespeicherte Änderungen verhindern die Wiederherstellung. Speichere oder verwirf den aktuellen Puffer zuerst.",
   "editor.localHistoryProtection.savedBrief": "Gespeichert. Dateiverlauf nicht verfügbar.",
   "editor.localHistoryProtection.suppressedBrief": "Ohne Eintrag im Dateiverlauf gespeichert.",
+  "editor.outline.kind.file": "Datei",
+  "editor.outline.kind.module": "Modul",
+  "editor.outline.kind.namespace": "Namensraum",
+  "editor.outline.kind.class": "Klasse",
+  "editor.outline.kind.method": "Methode",
+  "editor.outline.kind.property": "Eigenschaft",
+  "editor.outline.kind.field": "Feld",
+  "editor.outline.kind.constructor": "Konstruktor",
+  "editor.outline.kind.enum": "Aufzählung",
+  "editor.outline.kind.interface": "Schnittstelle",
+  "editor.outline.kind.function": "Funktion",
+  "editor.outline.kind.variable": "Variable",
+  "editor.outline.kind.constant": "Konstante",
+  "editor.outline.kind.struct": "Struktur",
+  "editor.outline.kind.enumMember": "Aufzählungswert",
+  "editor.outline.kind.typeParameter": "Typparameter",
+  "editor.notice.renameUnavailable": "Umbenennen ist für diese Datei nicht verfügbar.",
+  "editor.notice.renamePlaceCursor": "Setze die Einfügemarke auf ein Symbol, um es umzubenennen.",
+  "editor.notice.noAnswer": "Keiko hat nicht geantwortet. Versuche es noch einmal.",
+  "editor.notice.actionFailed": "Die Aktion wurde nicht abgeschlossen. Versuche es noch einmal.",
+  "editor.notice.renameFailed": "Umbenennen fehlgeschlagen.",
+  "editor.notice.formatUnavailable": "Formatieren ist für diese Datei nicht verfügbar.",
+  "editor.notice.saveNoFile": "Es ist keine Datei zum Speichern geöffnet.",
+  "editor.notice.saveRunning": "Es wird bereits gespeichert.",
+  "editor.notice.saveLoading": "Die Datei wird noch geladen.",
+  "editor.notice.saveNothing": "Es gibt nichts zu speichern.",
+  "editor.notice.moreDocuments": "{count} weitere geöffnete Dokumente",
+  "editor.notice.compareExternal": "Externe Änderungen vergleichen: {file}",
+  "editor.notice.compareRecovered": "Wiederhergestellte Änderungen vergleichen: {file}",
+  "editor.external.thisFile": "diese Datei",
+  "editor.external.changed": "Die Datei wurde auf dem Datenträger geändert: {file}.",
+  "editor.external.changedUnsaved":
+    "Die Datei wurde auf dem Datenträger geändert, während du ungespeicherte Änderungen hast: {file}.",
+  "editor.external.deleted": "Die Datei wurde auf dem Datenträger gelöscht: {file}.",
+  "editor.external.moved": "Die Datei wurde vielleicht verschoben: {file}.",
+  "editor.external.movedFrom":
+    "Die Datei wurde vielleicht verschoben. Vorher lag sie hier: {file}.",
+  "editor.external.behind":
+    "Keiko hat vielleicht Änderungen an Dateien verpasst. Aktualisiere, um den aktuellen Stand zu sehen.",
+  "editor.external.degraded":
+    "Keiko kann die Dateien gerade nicht zuverlässig überwachen. Aktualisiere, um den aktuellen Stand zu sehen.",
+  "editor.rename.prompt": "Symbol umbenennen",
+  "editor.rename.notLoaded": "{file} gehört zur Umbenennung, ist aber nicht im Editor geöffnet.",
+  "editor.rename.unsaved": "{file} gehört zur Umbenennung und hat ungespeicherte Änderungen.",
+  "editor.rename.changed": "{file} wurde geändert, nachdem die Umbenennung vorbereitet war.",
+  "editor.replace.changed":
+    "Die geöffnete Datei stimmt nicht mehr mit der geprüften Vorschau überein.",
+  "editor.replace.readOnly": "Die geöffnete Datei ist schreibgeschützt, weil sie sehr groß ist.",
+  "editor.replace.failed":
+    "Die geprüfte Vorschau ließ sich nicht auf die geöffnete Datei anwenden.",
+  "editor.formatOnSave.capped":
+    "Das Formatieren beim Speichern hat angehalten, weil nur ein Teil der Datei formatiert zurückkam. Es wurde nichts geschrieben. Schalte es aus, um die Datei unformatiert zu speichern.",
+  "editor.formatOnSave.changed":
+    "Das Formatieren beim Speichern hat angehalten, weil sich die Datei dabei geändert hat.",
+  "editor.formatOnSave.timeout":
+    "Das Formatieren beim Speichern hat zu lange gedauert. Speichere noch einmal, sobald das Formatieren verfügbar ist.",
+  "editor.formatOnSave.failed": "Formatieren beim Speichern fehlgeschlagen: {reason}",
   "editor.outline.title": "Gliederung",
   "editor.outline.workspaceLabel": "Arbeitsbereichsgliederung",
   "editor.outline.hide": "Gliederungsbereich ausblenden",
@@ -4092,11 +4219,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.localHistoryProtection.savedUnprotected":
     "Die Datei wurde gespeichert, aber der lokale Verlauf konnte diese Version nicht schützen.",
   "editor.localHistoryProtection.workspaceUnavailable":
-    "Verbinden Sie dieses Projekt erneut. Bearbeiten und speichern Sie die Datei danach noch einmal.",
+    "Verbinde dieses Projekt erneut. Bearbeite und speichere die Datei danach noch einmal.",
   "editor.localHistoryProtection.filesystemIdentityUnsupported":
-    "Verschieben Sie dieses Projekt auf ein Dateisystem mit stabiler Dateiidentität, bevor Sie sich auf den lokalen Verlauf verlassen.",
+    "Verschiebe dieses Projekt auf ein Dateisystem mit stabiler Dateiidentität, bevor du dich auf den lokalen Verlauf verlässt.",
   "editor.localHistoryProtection.historyUnavailable":
-    "Speichern Sie erneut, sobald der lokale Verlauf verfügbar ist.",
+    "Speichere erneut, sobald der lokale Verlauf verfügbar ist.",
   "editor.localHistoryProtection.suppressedSecretDetected":
     "Dieser Speichervorgang wurde nicht als Wiederherstellungspunkt gesichert: Der Inhalt scheint ein Secret zu enthalten. Die Wiederherstellung über den lokalen Verlauf ist für diesen Speichervorgang nicht verfügbar.",
   "editor.localHistoryProtection.diagnosticReference": "Diagnosereferenz: {correlationId}",
@@ -4278,6 +4405,185 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Änderungen von {upstream} in {branch} übernehmen? Offene Editor-Puffer werden nach erfolgreichem Git-Vorgang abgeglichen.",
   "gitClientWindow.confirm.pull.action": "Änderungen übernehmen",
   "gitClientWindow.confirm.cancel": "Abbrechen",
+  "gitClientWindow.confirm.push.titleOne": "1 Commit pushen?",
+  "gitClientWindow.confirm.push.title": "{count} Commits pushen?",
+  "gitClientWindow.confirm.push.titleUnknown": "Diesen Branch pushen?",
+  "gitClientWindow.confirm.push.body": "Auf dem Server können andere diese Arbeit sehen.",
+  "gitClientWindow.confirm.push.unknown":
+    "Keiko kann nicht erkennen, welche Commits der Server schon hat, und zählt die neuen deshalb nicht.",
+  "gitClientWindow.confirm.push.repository": "Repository",
+  "gitClientWindow.confirm.push.server": "Server",
+  "gitClientWindow.confirm.push.address": "Adresse",
+  "gitClientWindow.confirm.push.branch": "Branch",
+  "gitClientWindow.confirm.push.branchNew": "{branch} (neu auf dem Server)",
+  "gitClientWindow.confirm.push.branchOther": "{branch}, auf dem Server {target}",
+  "gitClientWindow.confirm.push.branchOtherNew": "{branch}, auf dem Server {target} (dort neu)",
+  "gitClientWindow.confirm.push.showOne": "Den Commit anzeigen",
+  "gitClientWindow.confirm.push.show": "Die {count} Commits anzeigen",
+  "gitClientWindow.confirm.push.moreOne": "und 1 weiterer",
+  "gitClientWindow.confirm.push.more": "und {count} weitere",
+  "gitClientWindow.confirm.push.uncommittedOne":
+    "1 nicht committete Änderung bleibt auf diesem Computer.",
+  "gitClientWindow.confirm.push.uncommitted":
+    "{count} nicht committete Änderungen bleiben auf diesem Computer.",
+  "gitClientWindow.confirm.push.localSteps":
+    "Hier ist eine Pre-Push-Prüfung oder Git LFS eingerichtet. Keikos Push führt beides nicht aus, Dateien in Git LFS werden also nicht hochgeladen.",
+  "gitClientWindow.confirm.push.action": "Pushen",
+  "gitClientWindow.confirm.headCommit": "Letzter Commit",
+  "gitClientWindow.confirm.pr.title": "Diesen Pull Request erstellen?",
+  "gitClientWindow.confirm.pr.body": "Andere können ihn auf dem Server sehen und prüfen.",
+  "gitClientWindow.confirm.pr.name": "Titel",
+  "gitClientWindow.confirm.pr.from": "Von",
+  "gitClientWindow.confirm.pr.into": "Nach",
+  "gitClientWindow.confirm.pr.action": "Pull Request erstellen",
+  "gitClientWindow.send.pr-exists.title": "Für {branch} gibt es schon einen Pull Request",
+  "gitClientWindow.send.pr-exists.body":
+    "Öffne ihn auf dem Server, um ihn zu lesen oder zu ändern.",
+  "gitClientWindow.send.pr-refused.title": "Der Server hat diesen Pull Request abgelehnt",
+  "gitClientWindow.send.pr-refused.body":
+    "Es wurde kein Pull Request erstellt. Prüfe deinen Zugriff, den Titel und die Branches und versuche es dann erneut.",
+  "gitClientWindow.send.server-busy.title": "Der Server nimmt gerade keine Anfragen mehr an",
+  "gitClientWindow.send.server-busy.body":
+    "Es wurde kein Pull Request erstellt. Warte ein paar Minuten und versuche es dann erneut.",
+  "gitClientWindow.send.fetch-elsewhere.title":
+    "Dieses Remote ruft aus einem anderen Repository ab",
+  "gitClientWindow.send.fetch-elsewhere.body":
+    "Es wurde nichts gesendet. Für GitHub braucht Keiko dasselbe Repository zum Abrufen und zum Pushen. Setze beide Adressen dieses Remotes auf das Repository, in das du pushst, und prüfe dann erneut.",
+  "gitClientWindow.send.branch-name.title": "Keiko kann einen Branch mit diesem Namen nicht pushen",
+  "gitClientWindow.send.branch-name.body":
+    "Es wurde nichts gesendet. Erstelle einen Branch mit einem einfacheren Namen und pushe diesen.",
+  "gitClientWindow.send.push-refused.title": "Der Server hat diesen Push abgelehnt",
+  "gitClientWindow.send.push-refused.body":
+    "Eine Regel auf dem Server hat ihn gestoppt, und er hat keinen deiner Commits übernommen. Ist der Branch geschützt, lege sie auf einen eigenen Branch. Sonst frage, wer den Server betreut, welche Regel es war.",
+  "gitClientWindow.send.not-allowed-pr.title":
+    "Die Regeln hier lassen diesen Pull Request nicht zu",
+  "gitClientWindow.send.not-allowed-pr.body":
+    "Es wurde kein Pull Request erstellt. Wähle einen anderen Ziel-Branch.",
+  "gitClientWindow.send.not-created.title": "Der Pull Request wurde nicht erstellt",
+  "gitClientWindow.send.not-created.body":
+    "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
+  "gitClientWindow.send.not-updated.title": "Der Pull Request wurde nicht aktualisiert",
+  "gitClientWindow.send.not-updated.body":
+    "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
+  "gitClientWindow.send.unconfirmed.title": "Die Änderung ließ sich nicht bestätigen",
+  "gitClientWindow.send.unconfirmed.body":
+    "Der Pull Request kann schon geändert sein. Sieh auf dem Server nach und erstelle dann eine neue Vorschau.",
+  "gitClientWindow.send.branch-differs.title":
+    "{branch} auf dem Server stimmt nicht mit deinem Branch hier überein",
+  "gitClientWindow.send.branch-differs.body":
+    "Es wurde kein Pull Request erstellt. Rufe den aktuellen Stand ab, dann zeigt das Git-Fenster den nächsten Schritt.",
+  "gitClientWindow.send.branch-differs-update.title":
+    "{branch} auf dem Server stimmt nicht mit deinem Branch hier überein",
+  "gitClientWindow.send.branch-differs-update.body":
+    "Der Pull Request wurde nicht geändert. Rufe den aktuellen Stand ab, dann zeigt das Git-Fenster den nächsten Schritt.",
+  "gitClientWindow.send.server-busy-update.title": "Der Server nimmt gerade keine Anfragen mehr an",
+  "gitClientWindow.send.server-busy-update.body":
+    "Der Pull Request wurde nicht geändert. Warte ein paar Minuten und versuche es dann erneut.",
+  "gitClientWindow.confirm.push.asOf": "Gezählt nach dem Stand des letzten Abrufens.",
+  "gitClientWindow.send.no-answer-update.title": "Die Antwort des Servers fehlt",
+  "gitClientWindow.send.no-answer-update.body":
+    "Der Pull Request ist vielleicht schon aktualisiert. Sieh auf dem Server nach, bevor du ihn erneut aktualisierst.",
+  "gitClientWindow.send.no-preview.title": "Die Vorschau konnte nicht geladen werden",
+  "gitClientWindow.send.no-preview.body":
+    "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
+  "gitClientWindow.send.updated.title": "Pull Request #{number} aktualisiert",
+  "gitClientWindow.send.updated.body": "Deine Änderungen sind auf dem Server.",
+  "gitClientWindow.confirm.push.upToDate":
+    "Die Prüfung hat keine neuen Commits zum Senden gefunden.",
+  "gitClientWindow.send.created.title": "Pull Request #{number} erstellt",
+  "gitClientWindow.send.created.body": "Andere können ihn auf dem Server prüfen.",
+  "gitClientWindow.send.step.checkAgain": "Erneut prüfen",
+  "gitClientWindow.send.step.tryAgain": "Erneut versuchen",
+  "gitClientWindow.send.step.createBranch": "Branch erstellen",
+  "gitClientWindow.send.step.fetch": "Abrufen",
+  "gitClientWindow.send.step.openPods": "Knowledge Pods öffnen",
+  "gitClientWindow.send.step.push": "Pushen",
+  "gitClientWindow.send.confirmation-required.title": "Deine Bestätigung ist abgelaufen",
+  "gitClientWindow.send.confirmation-required.body":
+    "Es wurde nichts gesendet. Prüfe die Angaben und bestätige erneut.",
+  "gitClientWindow.send.default-branch.title": "{branch} ist der Standard-Branch",
+  "gitClientWindow.send.default-branch.body":
+    "Es wurde nichts gesendet. Lege deine Commits auf einen eigenen Branch und pushe diesen.",
+  "gitClientWindow.send.not-allowed.title": "Die Regeln hier lassen diesen Push nicht zu",
+  "gitClientWindow.send.not-allowed.body":
+    "Es wurde nichts gesendet. Lege deine Commits auf einen eigenen Branch und pushe diesen.",
+  "gitClientWindow.send.task-workspace.title": "Dieser Ordner gehört zu einer Workbench-Aufgabe",
+  "gitClientWindow.send.task-workspace.body":
+    "Es wurde nichts gesendet. Sende aus der Aufgabe in der Workbench.",
+  "gitClientWindow.send.nothing-to-send.title": "Der Server hat schon alle deine Commits",
+  "gitClientWindow.send.nothing-to-send.body": "Es gibt nichts zu pushen.",
+  "gitClientWindow.send.no-branch.title": "Kein Branch mit Commits ist ausgecheckt",
+  "gitClientWindow.send.no-branch.body": "Wechsle zu einem Branch mit Commits oder erstelle einen.",
+  "gitClientWindow.send.no-remote.title": "Dieses Repository hat noch keinen Server",
+  "gitClientWindow.send.no-remote.body":
+    "Füge ein Git-Remote mit dem Namen origin hinzu und versuche es dann erneut.",
+  "gitClientWindow.send.several-addresses.title": "Dieses Remote hat mehrere Push-Adressen",
+  "gitClientWindow.send.several-addresses.body":
+    "Es wurde nichts gesendet. Keiko pusht an eine Adresse. Lass in den Git-Einstellungen nur eine stehen und prüfe dann erneut.",
+  "gitClientWindow.send.address-unclear.title": "Keiko erkennt nicht, wohin das ginge",
+  "gitClientWindow.send.address-unclear.body":
+    "Es wurde nichts gesendet. Berichtige die Adresse des Remotes in den Git-Einstellungen und prüfe dann erneut.",
+  "gitClientWindow.send.github-not-in-pod.title": "Dieses Repository ist in keinem GitHub-Pod",
+  "gitClientWindow.send.github-not-in-pod.body":
+    "Nimm es in den Knowledge Pods in einen Pod auf und versuche es dann erneut.",
+  "gitClientWindow.send.not-github.title": "Dieser Server ist kein verbundenes GitHub",
+  "gitClientWindow.send.not-github.body":
+    "Keiko erstellt Pull Requests auf GitHub-Servern, die in den Knowledge Pods verbunden sind. Verbinde diesen dort oder erstelle den Pull Request auf der Webseite des Servers.",
+  "gitClientWindow.send.github-unavailable.title": "Keiko konnte die GitHub-Verbindung nicht lesen",
+  "gitClientWindow.send.github-unavailable.body":
+    "Es wurde nichts gesendet. Deine Commits sind auf diesem Computer sicher.",
+  "gitClientWindow.send.branch-unreadable.title": "Keiko konnte den Branch nicht prüfen",
+  "gitClientWindow.send.branch-unreadable.body":
+    "Es wurde kein Pull Request erstellt. Prüfe den Repository-Zugriff in den Knowledge Pods und versuche es erneut.",
+  "gitClientWindow.send.branch-unreadable-update.title": "Keiko konnte den Branch nicht prüfen",
+  "gitClientWindow.send.branch-unreadable-update.body":
+    "Der Pull Request wurde nicht geändert. Prüfe den Repository-Zugriff in den Knowledge Pods und versuche es erneut.",
+  "gitClientWindow.send.created-unconfirmed.title":
+    "Pull Request Nr. {number} konnte nicht geprüft werden",
+  "gitClientWindow.send.created-unconfirmed.body":
+    "Öffne ihn auf dem Server und prüfe seine Commits, bevor du fortfährst.",
+  "gitClientWindow.send.send-unavailable.title": "Keiko konnte den Pull Request nicht senden",
+  "gitClientWindow.send.send-unavailable.body": "Die Anfrage ist auf diesem Computer geblieben.",
+  "gitClientWindow.sync.upstreamGone":
+    "{ref} ist nicht mehr auf dem Server. Du kannst diesen Branch erneut pushen.",
+  "gitClientWindow.send.branch-not-sent.title":
+    "{branch} ist noch nicht vollständig auf dem Server",
+  "gitClientWindow.send.branch-not-sent.body":
+    "Es wurde kein Pull Request erstellt. Pushe den Branch zuerst und erstelle dann den Pull Request.",
+  "gitClientWindow.send.base-not-allowed.title": "Der Pull Request kann nicht nach {branch} gehen",
+  "gitClientWindow.send.base-not-allowed.body":
+    "Es wurde kein Pull Request erstellt. Wähle einen anderen Ziel-Branch.",
+  "gitClientWindow.send.switched-off-pr.title":
+    "Pull Requests aus Keiko zu erstellen ist hier abgeschaltet",
+  "gitClientWindow.send.switched-off-pr.body": "Deine Administration kann das ändern.",
+  "gitClientWindow.send.no-answer.title": "Die Antwort des Servers fehlt",
+  "gitClientWindow.send.no-answer.body":
+    "Deine Commits sind vielleicht schon dort. Rufe den Stand ab, bevor du erneut pushst.",
+  "gitClientWindow.send.no-answer-pr.title": "Die Antwort des Servers fehlt",
+  "gitClientWindow.send.no-answer-pr.body":
+    "Den Pull Request gibt es vielleicht schon. Sieh auf dem Server nach, bevor du ihn erneut erstellst.",
+  "gitClientWindow.send.protected-branch.title": "{branch} ist geschützt",
+  "gitClientWindow.send.protected-branch.body":
+    "Es wurde nichts gesendet. Lege deine Commits auf einen eigenen Branch und pushe diesen.",
+  "gitClientWindow.send.changed.title": "Seit deiner Prüfung hat sich etwas geändert",
+  "gitClientWindow.send.changed.body":
+    "Es wurde nichts gesendet. Prüfe die neuen Angaben und bestätige dann erneut.",
+  "gitClientWindow.send.server-ahead.title": "Auf dem Server liegen neuere Commits",
+  "gitClientWindow.send.server-ahead.body":
+    "Es wurde nichts gesendet. Rufe sie ab, führe sie mit deinem Branch zusammen und pushe dann erneut.",
+  "gitClientWindow.send.github-not-connected.title":
+    "Dieses Repository hat keine GitHub-Verbindung",
+  "gitClientWindow.send.github-not-connected.body":
+    "Verbinde den Server in den Knowledge Pods und nimm das Repository in einen Pod auf.",
+  "gitClientWindow.send.checkout-busy.title": "Dieser Ordner wird gerade benutzt",
+  "gitClientWindow.send.checkout-busy.body":
+    "Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt benutzt ihn, oder Änderungen einer beendeten Aufgabe werden gerade zurückgenommen oder wiederhergestellt. Versuche es erneut, wenn das erledigt ist.",
+  "gitClientWindow.send.switched-off.title": "Pushen aus Keiko ist hier abgeschaltet",
+  "gitClientWindow.send.switched-off.body":
+    "Deine Administration kann das ändern. Deine Commits bleiben auf diesem Computer.",
+  "gitClientWindow.send.server-unreachable.title": "Der Server ist nicht erreichbar",
+  "gitClientWindow.send.server-unreachable.body":
+    "Deine Commits sind auf diesem Computer sicher. Prüfe das Netzwerk und versuche es dann erneut.",
   "gitClientWindow.branch.createdPendingSwitch":
     "Der Branch {branch} wurde erstellt, aber der Wechsel dorthin ist fehlgeschlagen. Behebe das Problem und wechsle anschließend über die Branch-Liste dorthin.",
   "gitClientWindow.addRepository.title": "Repository hinzufügen",
@@ -4389,6 +4695,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.history.loadFailed": "Der Commit-Verlauf konnte nicht geladen werden.",
   "gitClientWindow.status.loadFailed": "Der Repository-Status konnte nicht geladen werden.",
   "gitClientWindow.read.retryNamed": "Erneut versuchen: {read}",
+  "gitClientWindow.remotes.read": "Git-Remotes laden",
   "gitClientWindow.remotes.loadFailed": "Die Git-Remotes konnten nicht geladen werden.",
   "gitClientWindow.branch.loadFailed": "Die Branches konnten nicht geladen werden.",
   "gitClientWindow.sync.summaryUnavailable": "Der Sync-Status konnte nicht gelesen werden.",
@@ -4398,7 +4705,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.history.loadMore": "Weitere Commits laden",
   "gitClientWindow.history.loadingMore": "Weitere Commits werden geladen…",
   "gitClientWindow.history.retryLoadMore": "Commits erneut laden",
-  "gitClientWindow.history.end": "Ende des Verlaufs. {count} Commits geladen.",
+  "gitClientWindow.history.end": "Ende des Verlaufs. Geladene Commits: {count}.",
   "gitClientWindow.history.limitReached":
     "Die Grenze des begrenzten Verlaufs wurde erreicht. Ältere Commits sind hier nicht verfügbar.",
   "gitClientWindow.history.paginationStatusAria": "Status der Verlaufsseiten",
@@ -4408,8 +4715,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.panel.diffOpened": "Änderungsansicht geöffnet.",
   "gitClientWindow.sync.editorReconciliationFailed":
     "Der Pull wurde abgeschlossen, aber Editor-Puffer müssen wiederhergestellt werden. Prüfe offene Dateien, bevor du fortfährst.",
+  "chat.turn.answerInterrupted": "Antwort unterbrochen",
   "chat.turn.failed": "Beitrag fehlgeschlagen",
   "chat.turn.cancelled": "Beitrag abgebrochen",
+  "chat.turn.retryInComposer": "Im Eingabefeld erneut versuchen",
   "chat.answerCut.length.title": "Antwort am Längenlimit abgeschnitten",
   "chat.answerCut.length.body":
     "Das Modell hat seine maximale Länge erreicht. Der Text bleibt erhalten, ist aber nicht vollständig.",
@@ -4445,9 +4754,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.turnEnd.reason.modelFailure": "Die Anfrage an das Modell ist fehlgeschlagen.",
   "chat.turnEnd.completed": "In diesem Durchgang erledigt:",
   "chat.turnEnd.unconfirmed":
-    "Gesendet, aber nicht bestätigt — prüfe das in Jira, bevor du es erneut versuchst:",
+    "Gesendet, aber nicht bestätigt — prüfe das, bevor du es erneut versuchst:",
   "chat.turnEnd.unsettled":
-    "Gestartet, aber nicht abgeschlossen — prüfe das in Jira, bevor du es erneut versuchst:",
+    "Gestartet, aber nicht abgeschlossen — prüfe das, bevor du es erneut versuchst:",
   "chat.turnEnd.notDone":
     "Nicht erledigt — von Jira abgelehnt, durch einen früheren Eintrag blockiert oder nicht rechtzeitig gestartet:",
   "chat.turnEnd.itemWithoutKey": "(Eintrag {item}, ohne Schlüssel)",
@@ -4531,6 +4840,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "scope.missing.failed": "Die Datei konnte nicht in den Bereich aufgenommen werden.",
   "chat.earlier.show": "Frühere Nachrichten anzeigen",
   "chat.earlier.loading": "Frühere Nachrichten werden geladen…",
+  "chat.earlier.loaded": "Frühere Nachrichten geladen.",
   "chat.history.purge": "Dauerhaft löschen",
   "chat.history.renameEmptyTitle": "Titel darf nicht leer sein.",
   "chat.history.renameFailed": "Umbenennen fehlgeschlagen.",
@@ -4561,7 +4871,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.hint.resolvePolicy":
     "Behebe die nachfolgenden Commit-Richtlinienprobleme, um zu committen.",
   "commitComposer.hint.commitsStaged":
-    "Committet die bereitgestellten Änderungen in den aktuellen Branch.",
+    "Committet die vorgemerkten Änderungen in den aktuellen Branch.",
   "commitComposer.action.createPullRequest": "Pull Request erstellen",
   "commitComposer.action.merge": "Mergen…",
   "commitComposer.action.commit": "Commit",
@@ -4588,8 +4898,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Erstelle hier einen Branch, committe dort und öffne danach einen Pull Request.",
   "commitComposer.preview.policyBlocked":
     "Dieser Commit wird durch die Repository-Richtlinie blockiert.",
-  "commitComposer.preview.summary":
-    "{files} bereitgestellte {fileNoun} in {areas} {areaNoun}{tests}",
+  "commitComposer.preview.summary": "{files} vorgemerkte {fileNoun} in {areas} {areaNoun}{tests}",
   "commitComposer.preview.fileSingular": "Datei",
   "commitComposer.preview.filePlural": "Dateien",
   "commitComposer.preview.areaSingular": "Bereich",
@@ -4602,6 +4911,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.draft.body": "Textkörper",
   "commitComposer.draft.stagedChanged":
     "Die vorgemerkten Änderungen haben sich geändert. Erzeuge einen Entwurf für die aktuelle Auswahl.",
+  "commitComposer.draft.otherCheckout":
+    "Diese Nachricht gehört zum vorherigen Checkout. Kopiere den gewünschten Text, bevor du die lokale Änderung verwirfst.",
   "commitComposer.draft.editsKept":
     "Deine Eingaben wurden beibehalten. Der erzeugte Entwurf wurde verworfen.",
   "commitComposer.draft.applied":
@@ -4611,7 +4922,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "commitComposer.error.draftWorktreeUnavailable":
     "Keiko konnte nicht alle vorgemerkten Änderungen für den Entwurf lesen. Du kannst die Commit-Nachricht manuell eingeben.",
   "commitComposer.draft.generateHint":
-    "Keiko liest den ausgewählten staged Diff erst, wenn du diesen Button klickst.",
+    "Keiko liest die vorgemerkten Änderungen erst, wenn du diesen Button klickst.",
   "commitComposer.draft.unavailable":
     "Diese Repository-Richtlinie benötigt Angaben, die Keiko nicht sicher entwerfen kann.",
   "commitComposer.error.draftFailed": "Keiko konnte keinen Commit-Entwurf erzeugen.",
@@ -4642,7 +4953,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Branch verlangt signierte Commits. Keiko signiert diesen Commit; richte vorher die Commit-Signierung ein (Signaturschlüssel und commit.gpgsign), sonst schlägt der Commit fehl",
   "commitComposer.warning.mixed-scope": "Gemischter Umfang — Änderungen betreffen mehrere Bereiche",
   "commitComposer.warning.wip-marker": "Work-in-Progress-Markierung im Betreff",
-  "commitComposer.warning.large-change": "Große Änderung — viele Dateien bereitgestellt",
+  "commitComposer.warning.large-change": "Große Änderung — viele Dateien vorgemerkt",
   "commitComposer.warning.empty-body": "Kein Commit-Textkörper",
   "commitComposer.warning.non-conventional-subject": "Der Betreff ist kein Conventional-Commit-Typ",
   "commitComposer.violation.empty-subject": "Die Betreffzeile ist leer",
@@ -4657,14 +4968,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.error.noRepository": "Wähle zuerst ein Repository aus.",
   "promptEnhancer.error.cancelled": "Anfrage abgebrochen.",
   "promptEnhancer.error.failed":
-    "Die Prompt-Verbesserung ist fehlgeschlagen. Bitte versuchen Sie es erneut.",
-  "promptEnhancer.error.enterDraft": "Geben Sie einen Prompt-Entwurf zur Verbesserung ein.",
+    "Die Prompt-Verbesserung ist fehlgeschlagen. Bitte versuche es erneut.",
+  "promptEnhancer.error.enterDraft": "Gib einen Prompt-Entwurf zur Verbesserung ein.",
   "promptEnhancer.context.noFilesSource": "Keine verbundene Datei-Quelle",
   "promptEnhancer.context.connectedSource": "Verbundene Quelle",
   "promptEnhancer.context.connectedSources": "{count} verbundene Quellen",
   "promptEnhancer.context.title": "Grounding-Kontext",
   "promptEnhancer.context.changed":
-    "Der Grounding-Kontext hat sich geändert. Generieren Sie neu, um dieses Prüfarbeitsprodukt zu aktualisieren.",
+    "Der Grounding-Kontext hat sich geändert. Generiere neu, um dieses Prüfarbeitsprodukt zu aktualisieren.",
   "promptEnhancer.analysis.task": "Aufgabe",
   "promptEnhancer.analysis.domain": "Domäne",
   "promptEnhancer.analysis.criticality": "Kritikalität",
@@ -4695,7 +5006,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "promptEnhancer.grounding.title": "Grounding-Plan",
   "promptEnhancer.grounding.ready": "Grounding-Bereitschaft: verbundener Kontext verfügbar",
   "promptEnhancer.grounding.unavailable":
-    "Grounding-Bereitschaft: nicht verfügbar — verbinden Sie ein Datei-Fenster und generieren Sie neu, um diesen Prompt als Grounding-bereit zu markieren.",
+    "Grounding-Bereitschaft: nicht verfügbar — verbinde ein Datei-Fenster und generiere neu, um diesen Prompt als Grounding-bereit zu markieren.",
   "promptEnhancer.grounding.notRequired": "Grounding-Bereitschaft: nicht erforderlich",
   "promptEnhancer.grounding.meta":
     "Strategie: {strategy} / {requirement} / Zitate: {discipline} ({granularity})",
@@ -4746,7 +5057,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "promptEnhancer.copy.copyingStatus": "Gerenderter Prompt wird kopiert...",
   "promptEnhancer.copy.copied": "In die Zwischenablage kopiert.",
   "promptEnhancer.copy.failed":
-    "Zugriff auf die Zwischenablage fehlgeschlagen. Wählen Sie den Text manuell aus und verwenden Sie Cmd/Strg+C.",
+    "Zugriff auf die Zwischenablage fehlgeschlagen. Wähle den Text manuell aus und verwende Cmd/Strg+C.",
   "promptEnhancer.model.deterministicOnly": "Nur deterministisch (kein Modell)",
   "promptEnhancer.profile.auto": "Automatisch (empfohlen)",
   "promptEnhancer.profile.fast": "Schnell",
@@ -4763,7 +5074,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "promptEnhancer.header.reviewBeforeUse": "Vor Verwendung prüfen",
   "promptEnhancer.field.rawPrompt": "Roher Prompt",
   "promptEnhancer.field.draftPlaceholder":
-    "Beschreiben Sie die Aufgabe, für die Sie einen starken Prompt benötigen...",
+    "Beschreibe die Aufgabe, für die du einen starken Prompt benötigst...",
   "promptEnhancer.controls.ariaLabel": "Steuerelemente der Verbesserung",
   "promptEnhancer.controls.missingInformation": "Fehlende Informationen",
   "promptEnhancer.controls.model": "Verbesserungsmodell",
@@ -4800,12 +5111,12 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitDelivery.blockerSource.provider": "Provider",
   "gitDelivery.blockerSeverity.blocking": "Blockierend",
   "gitDelivery.blockerSeverity.advisory": "Hinweis",
-  "gitDelivery.remediation.user-actionable": "Sie können dies beheben",
+  "gitDelivery.remediation.user-actionable": "Du kannst dies beheben",
   "gitDelivery.remediation.internal": "Wird intern behandelt",
   "gitDelivery.blockReason.authority-denied":
     "Die Laufzeitberechtigung erlaubt diese Aktion nicht mehr",
   "gitDelivery.blockReason.checkout-busy":
-    "Ein anderer Vorgang verwendet diesen Checkout. Versuchen Sie es gleich erneut.",
+    "Ein anderer Vorgang verwendet diesen Checkout. Versuche es gleich erneut.",
   "gitDelivery.blockReason.policy-pack-blocked": "Durch das Richtlinienpaket abgelehnt",
   "gitDelivery.blockReason.protected-branch": "Ziel ist ein geschützter Branch",
   "gitDelivery.blockReason.provider-capability-absent": "Erforderliche Provider-Fähigkeit fehlt",
@@ -4908,6 +5219,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "searchPanel.error.allRootsFailed": "Die Workspace-Suche ist für alle Roots fehlgeschlagen.",
   "searchPanel.error.applyFailed": "Die Anwendung der Workspace-Ersetzung ist fehlgeschlagen.",
   "searchPanel.error.invalidRegex": "Der reguläre Ausdruck ist ungültig.",
+  "searchPanel.error.insertionPreviewChanged":
+    "Eine Datei hat sich nach der Ersetzungsvorschau geändert. Erstelle die Vorschau erneut.",
   "searchPanel.error.previewFailed": "Die Ersetzungsvorschau ist fehlgeschlagen.",
   "searchPanel.error.searchFailed": "Die Workspace-Suche ist fehlgeschlagen.",
   "searchPanel.field.excludeGlob": "Ausschluss-Glob",
@@ -4937,6 +5250,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "{count} Root-Vorschauen bereit. Jeden Root einzeln prüfen und anwenden.{errors}",
   "searchPanel.replace.noPreviewComputed": "Es wurde noch keine Ersetzungsvorschau berechnet.",
   "searchPanel.replace.omittedSuffix": " {count} Dateien ausgelassen.",
+  "searchPanel.replace.openBufferRecovery":
+    " Prüfe und speichere ungespeicherte Änderungen im Editor und öffne dann erneut die Vorschau.",
   "searchPanel.replace.rootPrefixedStatus": "{rootLabel}: {message}",
   "searchPanel.replace.searchLimitSuffix":
     " Die Suche hat nicht jeden Treffer erfasst; diese Vorschau ist möglicherweise unvollständig.",
@@ -5059,13 +5374,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.secretsNote":
     "Gespeicherte Geheimnisse bleiben lokal und werden nie an den Browser zurückgegeben. Wenn dein Browser diese Zugangsdaten als Passwort speichern möchte, lehne diese separate Browserabfrage ab. Unterstützte API-Key-Header: Authorization, X-Litellm-Key, X-Api-Key, api-key.",
   "gatewaySetup.ui.copy.titleUpdate": "Keiko-Zugangsdaten aktualisieren",
-  "gatewaySetup.ui.copy.titleSetup": "Keiko mit Ihren internen LLMs verbinden",
+  "gatewaySetup.ui.copy.titleSetup": "Keiko mit deinen internen LLMs verbinden",
   "gatewaySetup.ui.copy.descriptionUpdate":
-    "Lassen Sie gespeicherte Gateway-Felder leer, um den aktuellen Wert zu behalten. Keiko gibt vorhandene Geheimnisse nie an den Browser zurück.",
+    "Lass gespeicherte Gateway-Felder leer, um den aktuellen Wert zu behalten. Keiko gibt vorhandene Geheimnisse nie an den Browser zurück.",
   "gatewaySetup.ui.copy.descriptionSetup":
     "Keiko benötigt die interne Gateway-URL und das API-Token, bevor Chat und Agent-Workflows laufen können. Das Token wird einmal geprüft und nur auf diesem Rechner gespeichert.",
   "gatewaySetup.ui.copy.requirementsUpdate":
-    "Geben Sie mindestens ein Feld zum Aktualisieren ein. Leere gespeicherte Gateway-Felder behalten ihren aktuellen Wert.",
+    "Gib mindestens ein Feld zum Aktualisieren ein. Leere gespeicherte Gateway-Felder behalten ihren aktuellen Wert.",
   "gatewaySetup.ui.copy.requirementsSetup":
     "Basis-URL und API-Token sind erforderlich. Das Figma-Zugriffstoken ist optional.",
   "gatewaySetup.ui.success.figmaOnly": "Figma-Zugriffstoken geprüft.",
@@ -5163,7 +5478,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.build.cancelNote":
     "Der Abbruch beendet nur das Warten dieses Fensters — der serverseitige Build läuft im Hintergrund weiter.",
   "figmaSnapshotWindow.build.detachedNotice":
-    "Dieses Fenster wartet nicht mehr. Der Server erstellt den Snapshot möglicherweise weiterhin im Hintergrund. Sie können dieses Fenster gefahrlos schließen.",
+    "Dieses Fenster wartet nicht mehr. Der Server erstellt den Snapshot möglicherweise weiterhin im Hintergrund. Du kannst dieses Fenster gefahrlos schließen.",
   "figmaSnapshotWindow.build.reconnect": "Build erneut verbinden",
   "figmaSnapshotWindow.codegen.generateButton": "Code generieren",
   "figmaSnapshotWindow.codegen.generating": "Code wird generiert…",
@@ -5185,10 +5500,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.dashboard.loadingSnapshots": "Snapshots werden geladen…",
   "figmaSnapshotWindow.dashboard.metadataTitle": "Metadaten",
   "figmaSnapshotWindow.dashboard.noBoardSelectedDetail":
-    "Fügen Sie einen gültigen Figma-Board-Link ein oder laden Sie einen gespeicherten Snapshot, um den Verlauf dieses Boards zu sehen.",
+    "Füge einen gültigen Figma-Board-Link ein oder lade einen gespeicherten Snapshot, um den Verlauf dieses Boards zu sehen.",
   "figmaSnapshotWindow.dashboard.noBoardSelectedTitle": "Noch kein Board ausgewählt",
   "figmaSnapshotWindow.dashboard.noBoardSnapshotsDetail":
-    "Erstellen Sie den ersten Snapshot für dieses Board, damit er hier verfügbar ist.",
+    "Erstelle den ersten Snapshot für dieses Board, damit er hier verfügbar ist.",
   "figmaSnapshotWindow.dashboard.noBoardSnapshotsTitle":
     "Für dieses Board sind keine Snapshots gespeichert",
   "figmaSnapshotWindow.dashboard.noRecentSnapshotsDetail":
@@ -5207,29 +5522,29 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.dashboard.tabsAriaLabel": "Snapshot-Ansichten",
   "figmaSnapshotWindow.dashboard.title": "Gespeicherte Snapshots",
   "figmaSnapshotWindow.empty.note":
-    "Der Snapshot speichert die erfassten Bildschirme und ihre Struktur als unveränderlichen Nachweis — verbinden Sie dieses Fenster mit Quality Intelligence, um generierte Tests im Design zu verankern. Erfordert einen auf dem Server konfigurierten Figma-Zugriffstoken.",
+    "Der Snapshot speichert die erfassten Bildschirme und ihre Struktur als unveränderlichen Nachweis — verbinde dieses Fenster mit Quality Intelligence, um generierte Tests im Design zu verankern. Erfordert einen auf dem Server konfigurierten Figma-Zugriffstoken.",
   "figmaSnapshotWindow.empty.step1":
-    "Wählen Sie in Figma den Rahmen oder Abschnitt aus, den Sie erfassen möchten.",
+    "Wähle in Figma den Rahmen oder Abschnitt aus, den du erfassen möchtest.",
   "figmaSnapshotWindow.empty.step2":
-    "Kopieren Sie den Link dazu (Copy link to selection) — er enthält die node-id.",
+    "Kopiere den Link dazu (Copy link to selection) — er enthält die node-id.",
   "figmaSnapshotWindow.empty.step3":
-    "Fügen Sie ihn oben ein, bestätigen Sie den schreibgeschützten Umfang und erstellen Sie dann den Snapshot.",
+    "Füge ihn oben ein, bestätige den schreibgeschützten Umfang und erstelle dann den Snapshot.",
   "figmaSnapshotWindow.empty.title": "Bildschirme von einem Figma-Board erfassen",
   "figmaSnapshotWindow.error.buildTimeoutDetail":
     "Dieses Fenster wartet nicht mehr auf das Snapshot-Ergebnis. Der Server schließt den Build möglicherweise weiterhin im Hintergrund ab.",
   "figmaSnapshotWindow.error.buildTimeoutRemediation":
-    "Verbinden Sie sich erneut mit demselben Board, um weiter zu warten, oder schließen Sie dieses Fenster und kehren Sie später zurück.",
+    "Verbinde dich erneut mit demselben Board, um weiter zu warten, oder schließe dieses Fenster und kehre später zurück.",
   "figmaSnapshotWindow.error.buildTimeoutTitle": "Figma-Snapshot läuft noch",
   "figmaSnapshotWindow.error.consentCheckboxRequired":
-    "Aktivieren Sie unten das Kontrollkästchen zur Bestätigung des schreibgeschützten Zugriffs und erstellen Sie den Snapshot erneut.",
+    "Aktiviere unten das Kontrollkästchen zur Bestätigung des schreibgeschützten Zugriffs und erstelle den Snapshot erneut.",
   "figmaSnapshotWindow.error.consentRequiredSuffix":
-    "Aktivieren Sie unten das Bestätigungs-Kontrollkästchen und erstellen Sie den Snapshot erneut.",
+    "Aktiviere unten das Bestätigungs-Kontrollkästchen und erstelle den Snapshot erneut.",
   "figmaSnapshotWindow.error.egressBlocked.caRemediation":
-    "Ein Fehler bei der TLS-Zertifikatsprüfung hat die Anfrage blockiert. Prüfen Sie die CA-Bundle-Konfiguration und versuchen Sie es erneut. Es wurde kein Snapshot gespeichert.",
+    "Ein Fehler bei der TLS-Zertifikatsprüfung hat die Anfrage blockiert. Prüfe die CA-Bundle-Konfiguration und versuche es erneut. Es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.egressBlocked.networkRemediation":
-    "Die ausgehende Netzwerkanfrage an Figma ist fehlgeschlagen. Prüfen Sie die DNS-Auflösung und die Netzwerkverbindung und versuchen Sie es erneut. Es wurde kein Snapshot gespeichert.",
+    "Die ausgehende Netzwerkanfrage an Figma ist fehlgeschlagen. Prüfe die DNS-Auflösung und die Netzwerkverbindung und versuche es erneut. Es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.egressBlocked.proxyRemediation":
-    "Prüfen Sie den konfigurierten Proxy, die NO_PROXY-Regeln und das CA-Bundle und versuchen Sie es erneut. Es wurde kein Snapshot gespeichert.",
+    "Prüfe den konfigurierten Proxy, die NO_PROXY-Regeln und das CA-Bundle und versuche es erneut. Es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.egressBlocked.title":
     "Figma-Snapshot durch ausgehenden Netzwerkzugriff blockiert",
   "figmaSnapshotWindow.error.generic.title": "Figma-Snapshot fehlgeschlagen",
@@ -5239,10 +5554,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.error.sourceChanged":
     "Die Figma-Datei wurde während der Erfassung geändert. Starte den Snapshot erneut oder verwende einen Link zu einer bestimmten Version.",
   "figmaSnapshotWindow.error.tokenAttention.remediation":
-    "Öffnen Sie die Figma-Zugriffstoken-Einstellungen, um den schreibgeschützten Token hinzuzufügen oder zu erneuern, und versuchen Sie es dann erneut. Es wurde kein Snapshot gespeichert.",
+    "Öffne die Figma-Zugriffstoken-Einstellungen, um den schreibgeschützten Token hinzuzufügen oder zu erneuern, und versuche es dann erneut. Es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.tokenAttention.title": "Figma-Zugriffstoken erfordert Aufmerksamkeit",
   "figmaSnapshotWindow.error.upstreamUnavailable.remediation":
-    "Versuchen Sie es später erneut — es wurde kein Snapshot gespeichert.",
+    "Versuche es später erneut — es wurde kein Snapshot gespeichert.",
   "figmaSnapshotWindow.error.upstreamUnavailable.title": "Figma ist derzeit nicht verfügbar",
   "figmaSnapshotWindow.fact.file": "Datei",
   "figmaSnapshotWindow.fact.integrity": "Integrität",
@@ -5259,7 +5574,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.form.consentRequired": "Erforderlich vor dem ersten Snapshot eines Boards.",
   "figmaSnapshotWindow.form.consentSuffix": ").",
   "figmaSnapshotWindow.form.hint":
-    "Fügen Sie einen Figma-Board-Link mit einem node-id-Parameter ein (Abschnitts- oder Rahmenanker). Der Zugriffstoken wird serverseitig aufgelöst — er erreicht diese Seite nie.",
+    "Füge einen Figma-Board-Link mit einem node-id-Parameter ein (Abschnitts- oder Rahmenanker). Der Zugriffstoken wird serverseitig aufgelöst — er erreicht diese Seite nie.",
   "figmaSnapshotWindow.form.snapshotButton": "Snapshot",
   "figmaSnapshotWindow.gallery.capturedScreenPlural":
     "{count} erfasste und strukturelle Bildschirme",
@@ -5333,9 +5648,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "figmaSnapshotWindow.storedSnapshot.loadButton": "Snapshot laden",
   "figmaSnapshotWindow.storedSnapshot.loading": "Wird geladen…",
   "figmaSnapshotWindow.validation.invalidLink":
-    "Das sieht nicht wie ein Figma-Board-Link aus. Verwenden Sie einen figma.com-Design-/File-Link, der einen node-id-Parameter enthält.",
+    "Das sieht nicht wie ein Figma-Board-Link aus. Verwende einen figma.com-Design-/File-Link, der einen node-id-Parameter enthält.",
   "figmaSnapshotWindow.validation.missingNodeId":
-    "Fügen Sie eine node-id hinzu, indem Sie in Figma einen Rahmen oder Abschnitt auswählen und dessen Link kopieren (Copy link to selection).",
+    "Füge eine node-id hinzu, indem du in Figma einen Rahmen oder Abschnitt auswählst und dessen Link kopierst (Copy link to selection).",
   "figmaSnapshotWindow.version.latest": "Neueste",
   "figmaSnapshotWindow.viewSource.ariaLabel": "Figma-Ansichtsquelle: {name}",
   "figmaSnapshotWindow.viewSource.createImageSourceAria":
@@ -5603,6 +5918,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.activity.reason.answer-grounding-rejected": "Belegprüfung abgelehnt",
   "grounded.activity.reason.no-evidence-stated": "Keine Belege angegeben",
   "grounded.activity.reason.no-evidence": "Keine Belege",
+  "grounded.activity.reason.passages-shortened": "Textstellen gekürzt",
   "grounded.activity.reason.empty-query": "Leere Anfrage",
   "grounded.activity.reason.empty-answer": "Leere Antwort",
   "grounded.activity.reason.embedding-failed": "Embedding fehlgeschlagen",
@@ -5662,6 +5978,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.detail.incomplete":
     "Die Antwort wurde vor dem Ende abgebrochen und ist möglicherweise unvollständig.",
   "grounded.detail.noEvidence": "Für diesen Teil der Antwort liegen keine passenden Belege vor.",
+  "grounded.detail.morePassages":
+    "Keiko hat die Dokumente erneut durchsucht und weitere Textstellen gefunden.",
+  "grounded.detail.searchFailed": "Keiko konnte die Dokumente nicht erneut durchsuchen.",
+  "grounded.detail.earlierResults":
+    "Keiko konnte die Dokumente nicht erneut durchsuchen. Die Antwort stützt sich auf die bisherigen Ergebnisse.",
+  "grounded.detail.passagesShortened":
+    "Einige Textstellen waren gekürzt. Öffne das Dokument, um den vollständigen Text zu lesen.",
   "grounded.detail.staleEvidence":
     "Ein Teil der Belege ist möglicherweise veraltet. Prüfe diese Angaben anhand der aktuellen Quelle.",
   "grounded.detail.scopeIncomplete":
@@ -5679,6 +6002,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "grounded.uncertainty.original": "Technische Originaldetails",
   "grounded.uncertainty.summary": "Unsicherheit ({count}) — {kinds}",
   "grounded.uncertainty.kind.noEvidence": "keine Evidenz",
+  "grounded.uncertainty.kind.passagesShortened": "gekürzte Textstellen",
   "grounded.uncertainty.kind.staleEvidence": "veraltete Evidenz",
   "grounded.uncertainty.kind.scopeIncomplete": "Umfang unvollständig",
   "grounded.uncertainty.kind.budgetClipped": "Budget gekürzt",
@@ -5733,6 +6057,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.regenerate.running": "Antwort wird neu generiert",
   "chat.regenerate.cancel": "Regenerierung abbrechen",
   "chat.regenerate.action": "Antwort neu generieren",
+  "chat.regenerate.imageNote":
+    "Für eine neue Antwort braucht Keiko die ursprünglichen Bilder. Falls sie abgelaufen sind, hänge sie an eine neue Frage an.",
   "chat.regenerate.cancelShort": "Abbrechen",
   "chat.regenerate.short": "Neu generieren",
   "chat.repository.openInEditor": "{path}{range} im Editor öffnen",
@@ -5752,6 +6078,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.repository.role.docs": "Dokumentation",
   "chat.repository.role.generated": "Generiert",
   "chat.repository.role.asset": "Asset",
+  "chat.repository.fileStatus.added": "Hinzugefügte Datei",
+  "chat.repository.fileStatus.modified": "Geänderte Datei",
+  "chat.repository.fileStatus.deleted": "Gelöschte Datei",
+  "chat.repository.fileStatus.renamed": "Umbenannte Datei",
   "chat.repository.role.file": "Datei",
   "chat.repository.match.exact": "Exakter Treffer",
   "chat.repository.match.strong": "Starker Treffer",
@@ -5781,6 +6111,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.repository.removeReference": "Repository-Referenz {path} entfernen",
   "chat.questionMap.label": "Fragen im Chatverlauf",
   "chat.questionMap.jump": "{preview} {time}: Zu Frage {index} springen",
+  "chat.questionMap.jumpUnnumbered": "{preview} {time}: Zu dieser Frage springen",
   "chat.answer.expand": "Antwort ausklappen",
   "chat.answer.collapse": "Antwort einklappen",
   "chat.messageLabel": "Chatnachricht",
@@ -5845,8 +6176,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Es ist noch kein Modell bereit. Öffne Einstellungen > Modelle und aktiviere ein Modell, dann kannst du chatten.",
   "chat.setupHint.choose-model.title": "Richte ein Modell ein, um zu chatten",
   "chat.setupHint.choose-model.body":
+    "Keiko braucht ein Modell aus deinem Gateway, bevor du chatten kannst.",
+  "chat.setupHint.choose-model.bodyWithPath":
     "Keiko braucht ein Modell aus deinem Gateway, bevor du chatten kannst. Füge eins unter Einstellungen > Modelle hinzu.",
   "chat.setupHint.activate-model.title": "Aktiviere ein Modell, um zu chatten",
+  "chat.setupHint.activate-model.body": "Deine Modelle sind eingerichtet.",
   "chat.setupHint.action.choose-model": "Modell einrichten",
   "chat.setupHint.action.activate-model": "Modell aktivieren",
   "chat.loadingGateway": "Verbindung zum Gateway wird hergestellt…",
@@ -5860,8 +6194,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Deine nächste Nachricht kann gesendet werden, sobald diese Antwort fertig ist – oder brich die Antwort zuerst ab.",
   "chat.send.statusQueued": "Nachricht wird gesendet…",
   "chat.send.statusContacting": "Antwort wird vorbereitet…",
-  "chat.send.statusWaitingForConnection":
-    "Wartet auf eine freie Verbindung. Andere Vorgänge in Keiko nutzen sie gerade; diese Antwort beginnt, sobald eine frei ist.",
+  "chat.send.statusWaitingForConnection": "Wartet auf eine Verbindung zu Keiko…",
   "chat.send.statusAwaitingDecision": "Deine Entscheidung steht aus",
   "chat.send.statusStreaming": "Antwort wird empfangen…",
   "chat.send.statusCancelled": "Antwort abgebrochen.",
@@ -5891,6 +6224,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.grounding.liveFiles": "Live-Dateikontext",
   "chat.grounding.liveFilesUnavailableHint":
     "Verbinde ein Files-Fenster mit diesem Chat, um Antworten in deinem Repository zu verankern.",
+  "chat.grounding.liveFilesMultipleSourcesHint":
+    "Die verbundenen Quellen werden bereits zusammen genutzt.",
   "chat.grounding.multiple": "Mehrere Quellen",
   "chat.grounding.disconnectConfirm":
     "Dadurch werden {count} Grounding-{sourceLabel} getrennt. Fortfahren?",
@@ -5905,6 +6240,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.grounding.withState": "{label} ({state})",
   "chat.grounding.state.draft": "Entwurf",
   "chat.grounding.state.indexing": "wird eingelesen",
+  "chat.grounding.state.interrupted": "unterbrochen",
+  "chat.grounding.state.paused": "angehalten",
   "chat.grounding.state.stale": "neu einlesen nötig",
   "chat.grounding.state.deleting": "wird gelöscht",
   "chat.grounding.state.error": "fehlgeschlagen",
@@ -5922,6 +6259,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Für den Abruf zur Frage wurden {used} von {tokens} Token verwendet.",
   "chat.memory.disabledLast": "MemoriaViva war für die letzte Anfrage deaktiviert.",
   "chat.memory.retrievedHeading": "Für diese Frage abgerufene Erinnerungen",
+  "chat.memory.commonTopic":
+    "Diese Wörter kommen zu häufig vor, um die Suche einzugrenzen. Ergänze ein konkretes Detail.",
+  "chat.memory.missingTopic":
+    "Nenne ein Thema, ein Projekt oder eine Person, um eine Erinnerung zu finden.",
   "chat.memory.noneRetrieved": "Für diese Frage wurden keine Erinnerungen abgerufen.",
   "chat.memory.profileHeading": "Persönliches Profil",
   "chat.memory.profileDescription":
@@ -6024,13 +6365,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "memoria.removedBody":
     "Die Erinnerung ist gelöscht. Kein neuer Chat und keine neue Aufgabe nutzt sie.",
   "memory.liveCodingSessionKeeps":
-    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
+    "Eine laufende Coding-Aufgabe hat diese Erinnerung schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench anhalten.",
   "memory.liveCodingSessionKeepsMany":
-    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
+    "Eine laufende Coding-Aufgabe hat einige dieser Erinnerungen schon erhalten. Sie kann den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench anhalten.",
   "memory.liveCodingSessionMayKeep":
-    "Falls eine laufende Coding-Aufgabe diese Erinnerung schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
+    "Falls eine laufende Coding-Aufgabe diese Erinnerung schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench anhalten.",
   "memory.liveCodingSessionMayKeepMany":
-    "Falls eine laufende Coding-Aufgabe einige dieser Erinnerungen schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench stoppen.",
+    "Falls eine laufende Coding-Aufgabe einige dieser Erinnerungen schon erhalten hat, kann sie den Text bis zum Laufende ans Modell senden. Du kannst sie in ihrer Workbench anhalten.",
   "memoria.notFoundTitle": "Erinnerung nicht gefunden",
   "memoria.notFoundBody":
     "Diese Erinnerung wurde möglicherweise gelöscht. Öffne stattdessen eine Erinnerung aus der Liste.",
@@ -6299,6 +6640,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "updates.remediation.failedTitle": "Folgeaktion fehlgeschlagen",
   "updates.remediation.failedBody":
     "Die Folgeaktion wurde nicht abgeschlossen. Führe sie erneut aus, bevor du fortfährst.",
+  "updates.remediation.connectorSync":
+    "In einem verbundenen Pod fehlt gespeicherter Text. Synchronisiere einen neuen Pod über dieselbe Verbindung. Prüfe seine Antworten, bevor du den alten Pod entfernst.",
+  "updates.remediation.searchModelChange":
+    "Schließe in Knowledge Pods den Suchmodellwechsel ab, wiederhole ihn oder verwirf ihn. Starte die Aktion dann erneut.",
   "updates.remediation.failedActionHelp":
     "Versuche diese Aktion erneut, um die Folgearbeit abzuschließen.",
   "updates.remediation.canComplete": "Alle erforderlichen Folgearbeiten sind abgeschlossen.",
@@ -6502,18 +6847,21 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Blockiert: Das Projekt des Chats ist nicht verfügbar.",
   "gitChangeScope.connect.title": "Git-Änderung mit Chat verbinden",
   "gitChangeScope.connect.description":
-    "Verbinden Sie den Vergleich dieses Repositorys mit einem Chat, um dessen Pull-Request-Beschreibung zu erstellen und zu verfeinern.",
+    "Verbinde den Vergleich dieses Repositorys mit einem Chat, um dessen Pull-Request-Beschreibung zu erstellen und zu verfeinern.",
   "gitChangeScope.connect.chatLabel": "Chat",
   "gitChangeScope.connect.chatPlaceholder": "Chat auswählen",
   "gitChangeScope.connect.modeLabel": "Vergleich",
-  "gitChangeScope.connect.modeComparison": "Exakter Vergleich Basis…Head",
+  "gitChangeScope.connect.modeComparison": "Exakter Vergleich von Basis und Head",
   "gitChangeScope.connect.modePullRequest": "Offener Pull Request für diesen Branch",
   "gitChangeScope.connect.baseLabel": "Basis-Branch",
   "gitChangeScope.connect.headLabel": "Head-Branch",
   "gitChangeScope.connect.submit": "Verbinden",
   "gitChangeScope.connect.cancel": "Abbrechen",
   "gitChangeScope.connect.openButton": "Mit Chat verbinden",
-  "gitChangeScope.connect.noChats": "Für dieses Repository sind noch keine Chats geöffnet.",
+  "gitChangeScope.connect.newChat": "Neuer Chat für dieses Repository",
+  "gitChangeScope.connect.noChats": "In diesem Repository wurde noch kein Chat gestartet.",
+  "gitChangeScope.connect.newChatHint":
+    "Keiko benennt den Chat nach dem Branch. Du findest ihn im Chatverlauf.",
   "gitChangeScope.connect.noBaseBranch":
     "Wähle einen anderen Basis-Branch, bevor du diese Git-Änderung verbindest.",
   "gitChangeScope.connect.chatLoadError":
@@ -6642,6 +6990,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationships.impact.failed": "Die Impact-Analyse konnte nicht geladen werden.",
   "relationships.impact.retry": "Impact erneut laden",
   "relationships.impact.cardAria": "Begrenzte Impact-Analyse",
+  "relationships.list.typeExample": "z. B. reads-context",
+  "relationships.list.more": "{count} weitere: {summary}",
+  "relationships.create.endpointExample": "ID des Elements",
   "relationships.impact.loading": "Loading…",
   "relationships.impact.none": "In dieser Richtung sind keine weiteren Objekte betroffen.",
   "relationships.impact.downstreamTitle": "Auswirkung nach unten",
@@ -6671,7 +7022,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.createFailed.other":
     "Die Verbindung konnte nicht angelegt werden. Erstelle den Pod erneut. Schlägt es wieder fehl, exportiere das Aktivitätsprotokoll für den Support.",
   "atlassianConnectors.empty":
-    "Noch keine Connectoren. Fügen Sie einen hinzu, um Confluence-Bereiche oder Jira-Projekte zu synchronisieren.",
+    "Noch keine Connectoren. Füge einen hinzu, um Confluence-Bereiche oder Jira-Projekte zu synchronisieren.",
   "atlassianConnectors.provider.confluence": "Confluence",
   "atlassianConnectors.provider.jira": "Jira",
   "atlassianConnectors.list.added": "Hinzugefügt",
@@ -6680,7 +7031,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.routeError.title":
     "Bei den Atlassian-Connectoren ist ein Fehler aufgetreten",
   "atlassianConnectors.routeError.body":
-    "Diese Seite konnte nicht dargestellt werden. Ihre Connectoren und deren Einstellungen sind davon nicht betroffen.",
+    "Diese Seite konnte nicht dargestellt werden. Deine Connectoren und deren Einstellungen sind davon nicht betroffen.",
   "atlassianConnectors.routeError.retry": "Erneut versuchen",
   "atlassianConnectors.list.manage": "Verwalten",
   "atlassianConnectors.list.delete": "Löschen",
@@ -6703,11 +7054,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.add.submit": "Connector speichern",
   "atlassianConnectors.add.saving": "Wird gespeichert…",
   "atlassianConnectors.add.cancel": "Abbrechen",
-  "atlassianConnectors.validation.displayName": "Geben Sie einen Namen für diesen Connector ein.",
+  "atlassianConnectors.validation.displayName": "Gib einen Namen für diesen Connector ein.",
   "atlassianConnectors.validation.baseUrl":
-    "Geben Sie eine HTTPS-Adresse ohne eingebettete Anmeldedaten, Query oder Fragment ein.",
-  "atlassianConnectors.validation.email": "Geben Sie die Konto-E-Mail für das Zugriffstoken ein.",
-  "atlassianConnectors.validation.token": "Fügen Sie das Zugriffstoken ein.",
+    "Gib eine HTTPS-Adresse ohne eingebettete Anmeldedaten, Query oder Fragment ein.",
+  "atlassianConnectors.validation.email": "Gib die Konto-E-Mail für das Zugriffstoken ein.",
+  "atlassianConnectors.validation.token": "Füge das Zugriffstoken ein.",
   "atlassianConnectors.verify.button": "Verbindung prüfen",
   "atlassianConnectors.verify.verifying": "Wird geprüft…",
   "atlassianConnectors.verify.ok.label": "Verbindung geprüft",
@@ -6726,10 +7077,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Atlassian hat den Zugriff verweigert. Prüfe die Kontoberechtigungen sowie Einschränkungen der Website oder Lizenz. Prüfe die Verbindung danach erneut. Fehlen dem Token die Rechte, ersetze es.",
   "atlassianConnectors.verify.unreachable.label": "Website nicht erreichbar",
   "atlassianConnectors.verify.unreachable.copy":
-    "Die Basis-URL konnte nicht erreicht werden. Prüfen Sie URL und Netzwerk und versuchen Sie es erneut.",
+    "Die Basis-URL konnte nicht erreicht werden. Prüfe URL und Netzwerk und versuche es erneut.",
   "atlassianConnectors.verify.timeout.label": "Zeitüberschreitung der Verbindung",
   "atlassianConnectors.verify.timeout.copy":
-    "Die Website hat nicht rechtzeitig geantwortet. Versuchen Sie es gleich erneut.",
+    "Die Website hat nicht rechtzeitig geantwortet. Versuche es gleich erneut.",
   "atlassianConnectors.verify.redirect-refused.label": "Weiterleitung abgelehnt",
   "atlassianConnectors.verify.redirect-refused.copy":
     "Die Adresse leitet weiter, oft auf eine zwischengeschaltete Anmeldeseite. Gib die endgültige HTTPS-Adresse der Atlassian-Website ein, oder melde dich dort an und prüfe die Verbindung erneut.",
@@ -6748,16 +7099,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.scope.jiraPlaceholder": "z. B. PROJ",
   "atlassianConnectors.scope.addKey": "Schlüssel hinzufügen",
   "atlassianConnectors.scope.removeKey": "Schlüssel {key} entfernen",
-  "atlassianConnectors.scope.keyHint": "Fügen Sie einzeln Schlüssel hinzu; bis zu {max} Schlüssel.",
+  "atlassianConnectors.scope.keyHint": "Füge einzeln Schlüssel hinzu; bis zu {max} Schlüssel.",
   "atlassianConnectors.scope.jqlLabel": "JQL-Filter (optional)",
   "atlassianConnectors.scope.jqlPlaceholder": "z. B. updated >= -30d",
   "atlassianConnectors.scope.jqlHint":
-    "JQL läuft mit Ihren eigenen Atlassian-Berechtigungen und liefert nur für Sie sichtbare Vorgänge.",
+    "JQL läuft mit deinen eigenen Atlassian-Berechtigungen und liefert nur für dich sichtbare Vorgänge.",
   "atlassianConnectors.scope.bounds": "Jeder Lauf synchronisiert höchstens {maxItems} Elemente.",
   "atlassianConnectors.scope.empty":
-    "Fügen Sie vor dem Synchronisieren mindestens einen Schlüssel hinzu.",
+    "Füge vor dem Synchronisieren mindestens einen Schlüssel hinzu.",
   "atlassianConnectors.scope.invalidKey": "Dieser Schlüssel ist für diesen Anbieter ungültig.",
-  "atlassianConnectors.scope.maxKeys": "Sie können bis zu {max} Schlüssel hinzufügen.",
+  "atlassianConnectors.scope.maxKeys": "Du kannst bis zu {max} Schlüssel hinzufügen.",
   "atlassianConnectors.scope.duplicateKey": "Dieser Schlüssel ist bereits hinzugefügt.",
   "atlassianConnectors.sync.start": "Sync starten",
   "atlassianConnectors.sync.starting": "Wird gestartet…",
@@ -6787,24 +7138,26 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "atlassianConnectors.sync.reason.auth-unverified":
     "Jira konnte gerade nicht geprüft werden. Die Verbindung bleibt unverändert. Versuche es gleich noch einmal.",
   "atlassianConnectors.sync.reason.auth-failed":
-    "Authentifizierung fehlgeschlagen. Prüfen Sie die Connector-Anmeldeinformation erneut.",
+    "Authentifizierung fehlgeschlagen. Prüfe die Connector-Anmeldeinformation erneut.",
   "atlassianConnectors.sync.reason.permission-denied":
-    "Dem Konto fehlt die Berechtigung für einige Elemente. Erteilen Sie den Zugriff in Atlassian.",
+    "Dem Konto fehlt die Berechtigung für einige Elemente. Erteile den Zugriff in Atlassian.",
   "atlassianConnectors.sync.reason.rate-limited":
-    "Atlassian hat den Sync gedrosselt. Versuchen Sie es in Kürze erneut.",
+    "Atlassian hat den Sync gedrosselt. Versuche es in Kürze erneut.",
   "atlassianConnectors.sync.reason.timeout":
-    "Zeitüberschreitung beim Sync. Versuchen Sie es erneut oder grenzen Sie den Bereich ein.",
+    "Zeitüberschreitung beim Sync. Versuche es erneut oder grenze den Bereich ein.",
   "atlassianConnectors.sync.reason.unavailable":
-    "Atlassian war vorübergehend nicht verfügbar. Versuchen Sie es später erneut.",
+    "Atlassian war vorübergehend nicht verfügbar. Versuche es später erneut.",
   "atlassianConnectors.sync.reason.scope-exceeded":
-    "Der Bereich hat sein Limit überschritten. Reduzieren Sie die ausgewählten Schlüssel.",
+    "Der Bereich hat sein Limit überschritten. Reduziere die ausgewählten Schlüssel.",
   "atlassianConnectors.sync.reason.bounds-exceeded":
-    "Der Lauf hat sein Größen- oder Zeitlimit erreicht. Grenzen Sie den Bereich ein und synchronisieren Sie erneut.",
+    "Der Lauf hat sein Größen- oder Zeitlimit erreicht. Grenze den Bereich ein und synchronisiere erneut.",
   "atlassianConnectors.sync.reason.cancelled": "Der Sync wurde vor dem Abschluss abgebrochen.",
   "atlassianConnectors.sync.reason.malformed-payload":
     "Einige Elemente lieferten unerwartete Daten und wurden übersprungen.",
   "atlassianConnectors.sync.reason.indexing-failed":
-    "Ein Teil der Inhalte konnte nicht indexiert werden. Synchronisieren Sie erneut. Bleibt es dabei, prüfen Sie das Suchmodell in den Einstellungen.",
+    "Ein Teil der Inhalte konnte nicht indexiert werden. Synchronisiere erneut. Bleibt es dabei, prüfe das Suchmodell in den Einstellungen.",
+  "atlassianConnectors.sync.reason.search-model-change-open":
+    "Starte den Sync erneut, sobald der Suchmodellwechsel beendet ist.",
   "atlassianConnectors.approvals.title": "Freigaben für Schreibaktionen",
   "atlassianConnectors.approvals.empty": "Keine Schreibaktionen warten auf Prüfung.",
   "atlassianConnectors.approvals.target": "Ziel",
@@ -6963,6 +7316,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Modus erfordert eine Freigabe, bevor die Aktion ausgeführt wird.",
   "atlassianConnectors.reviewReason.deterministic-risk-approval-required":
     "Diese risikoreiche Aktion erfordert immer eine Freigabe.",
+  "atlassianConnectors.result.unconfirmedTitle": "Änderung nicht bestätigt",
+  "atlassianConnectors.result.unconfirmed":
+    "Confluence hat die Anfrage angenommen. Prüfe zuerst die Seite, bevor du es erneut versuchst.",
   "atlassianConnectors.result.succeededTitle": "Abgeschlossen",
   "atlassianConnectors.result.succeeded": "Die Aktion wurde erfolgreich abgeschlossen.",
   "atlassianConnectors.result.succeededTarget": "Ergebnis: {target}",
@@ -7077,6 +7433,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "managedLanguage.valueDisabled": "deaktiviert",
   "managedLanguage.valueDefault": "Standard",
   "managedLanguage.editTypeChecking": "Typprüfungsmodus",
+  "managedLanguage.typeCheckingBasic": "Einfach",
+  "managedLanguage.typeCheckingStandard": "Standard",
+  "managedLanguage.typeCheckingStrict": "Streng",
   "managedLanguage.editStaticcheck": "Statische Analyse aktivieren",
   "managedLanguage.editDialect": "Shell-Dialekt",
   "managedLanguage.editJavaSource": "Java-Quelllevel",
@@ -7119,7 +7478,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Servereigene Einstellungen konnten nicht sicher gelesen werden.",
   "managedLanguage.reasonInvalid": "Der Server hat einen ungültigen Zustand abgelehnt.",
   "managedLanguage.announcedApplied": "{action} für {language} abgeschlossen.",
-  "filesWidget.error.enterName": "Geben Sie einen Namen ein.",
+  "filesWidget.error.enterName": "Gib einen Namen ein.",
   "filesWidget.error.reservedName": "Dieser Name ist reserviert.",
   "filesWidget.error.nameContainsSlash": "Ein Name darf keinen Schrägstrich enthalten.",
   "filesWidget.error.unableToReadFolder": "Dieser Ordner kann nicht gelesen werden.",
@@ -7144,7 +7503,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filesWidget.tree.newFileName": "Name der neuen Datei",
   "filesWidget.directory.loading": "Lädt…",
   "filesWidget.directory.noRootPrompt":
-    "Es ist noch kein Ordner geöffnet. Geben Sie oben einen Ordnerpfad ein und klicken Sie auf Öffnen.",
+    "Es ist noch kein Ordner geöffnet. Gib oben einen Ordnerpfad ein und klicke auf Öffnen.",
   "filesWidget.directory.noProjectAvailable": "Es ist kein registriertes Projekt verfügbar.",
   "filesWidget.directory.retry": "Erneut versuchen",
   "filesWidget.directory.truncated":
@@ -7180,9 +7539,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "filesWidget.deleteDialog.titleFolder": "Ordner löschen?",
   "filesWidget.deleteDialog.titleFile": "Datei löschen?",
   "filesWidget.deleteDialog.bodyFolder":
-    '"{name}" wird endgültig gelöscht, einschließlich des gesamten Inhalts. Dies kann nicht rückgängig gemacht werden.',
+    "„{name}“ wird endgültig gelöscht, einschließlich des gesamten Inhalts. Dies kann nicht rückgängig gemacht werden.",
   "filesWidget.deleteDialog.bodyFile":
-    '"{name}" wird endgültig gelöscht. Dies kann nicht rückgängig gemacht werden.',
+    "„{name}“ wird endgültig gelöscht. Dies kann nicht rückgängig gemacht werden.",
   "filesWidget.deleteDialog.deleting": "Lösche…",
   "filesWidget.deleteDialog.delete": "Löschen",
   "filesWidget.deleteDialog.cancel": "Abbrechen",
@@ -7203,41 +7562,41 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "pdfCitationPreviewWindow.page": "Seite {pageNumber}",
   "pdfCitationPreviewWindow.failure.sessionEnded.title": "Vorschau-Sitzung beendet",
   "pdfCitationPreviewWindow.failure.sessionEnded.message":
-    "Diese verifizierte Vorschau-Sitzung ist nicht mehr aktiv. Öffnen Sie das Zitat erneut, um eine neue Vorschau zu erstellen.",
+    "Diese verifizierte Vorschau-Sitzung ist nicht mehr aktiv. Öffne das Zitat erneut, um eine neue Vorschau zu erstellen.",
   "pdfCitationPreviewWindow.failure.rangeFailed.title": "Vorschaubereich fehlgeschlagen",
   "pdfCitationPreviewWindow.failure.rangeFailed.message":
-    "Der PDF-Byte-Bereich konnte nicht geladen werden. Öffnen Sie das Zitat erneut, um eine neue Vorschau zu erstellen.",
+    "Der PDF-Byte-Bereich konnte nicht geladen werden. Öffne das Zitat erneut, um eine neue Vorschau zu erstellen.",
   "pdfCitationPreviewWindow.failure.timedOut.title": "Zeitüberschreitung bei der Vorschau",
   "pdfCitationPreviewWindow.failure.timedOut.message":
-    "Die verifizierte PDF-Vorschau wurde nicht rechtzeitig geladen. Versuchen Sie es erneut, um das Dokument erneut anzufordern.",
+    "Die verifizierte PDF-Vorschau wurde nicht rechtzeitig geladen. Versuche es noch einmal, dann lädt Keiko das Dokument neu.",
   "pdfCitationPreviewWindow.failure.changed.title": "Vorschau geändert",
   "pdfCitationPreviewWindow.failure.changedStatus.message":
-    "Die verifizierte PDF-Quelle befindet sich nicht mehr im erwarteten Vorschauzustand. Öffnen Sie die Antwort erneut oder lesen Sie das Dokument neu ein, bevor Sie die Vorschau erneut anzeigen.",
+    "Die verifizierte PDF-Quelle befindet sich nicht mehr im erwarteten Vorschauzustand. Öffne die Antwort erneut oder lies das Dokument neu ein. Danach kannst du die Vorschau wieder öffnen.",
   "pdfCitationPreviewWindow.failure.tooLarge.title": "Vorschau zu groß",
   "pdfCitationPreviewWindow.failure.tooLarge.message":
     "Das verifizierte PDF überschreitet die Größenbegrenzung für die passive Vorschau dieses Betrachters.",
   "pdfCitationPreviewWindow.failure.temporarilyUnavailable.title":
     "Vorschau vorübergehend nicht verfügbar",
   "pdfCitationPreviewWindow.failure.temporarilyUnavailable.message":
-    "Keiko konnte das verifizierte PDF nicht sicher lesen. Versuchen Sie es erneut, um die Vorschau erneut anzufordern.",
+    "Keiko konnte das verifizierte PDF nicht sicher lesen. Versuche es noch einmal, dann lädt Keiko die Vorschau neu.",
   "pdfCitationPreviewWindow.failure.notReady.title": "Vorschau noch nicht bereit",
   "pdfCitationPreviewWindow.failure.notReady.message":
-    "Keiko verifiziert die PDF-Quelle für die passive Vorschau noch. Versuchen Sie es in Kürze erneut.",
+    "Keiko verifiziert die PDF-Quelle für die passive Vorschau noch. Versuche es in Kürze erneut.",
   "pdfCitationPreviewWindow.failure.sourceChanged.message":
-    "Die verifizierten PDF-Bytes stimmen nicht mehr mit dem Zitat überein, das diese Vorschau geöffnet hat. Lesen Sie das Dokument neu ein und fragen Sie erneut.",
+    "Die verifizierten PDF-Bytes stimmen nicht mehr mit dem Zitat überein, das diese Vorschau geöffnet hat. Lies das Dokument neu ein und frage erneut.",
   "pdfCitationPreviewWindow.failure.sourceUnavailable.title": "Vorschauquelle nicht verfügbar",
   "pdfCitationPreviewWindow.failure.sourceUnavailable.message":
-    "Die verifizierte PDF-Quelle ist für die passive Vorschau nicht mehr verfügbar. Suchen Sie die Datei oder binden Sie das Quellstammverzeichnis neu ein.",
+    "Die verifizierte PDF-Quelle ist für die passive Vorschau nicht mehr verfügbar. Suche die Datei oder binde das Quellstammverzeichnis neu ein.",
   "pdfCitationPreviewWindow.failure.blocked.title": "Vorschau blockiert",
   "pdfCitationPreviewWindow.failure.blocked.message":
     "Die verifizierte Quelle ist kein PDF mehr und kann im PDF-Betrachter nicht dargestellt werden.",
   "pdfCitationPreviewWindow.failure.generic.title": "Vorschau fehlgeschlagen",
   "pdfCitationPreviewWindow.failure.generic.message":
-    "Keiko konnte die verifizierte PDF-Vorschau nicht laden. Versuchen Sie es erneut, um das Dokument erneut anzufordern.",
+    "Keiko konnte die verifizierte PDF-Vorschau nicht laden. Versuche es noch einmal, dann lädt Keiko das Dokument neu.",
   "pdfCitationPreviewWindow.failure.reVerificationRequired.title":
     "Vorschau erfordert erneute Verifizierung",
   "pdfCitationPreviewWindow.failure.reVerificationRequired.message":
-    "Dieser Betrachter wurde ohne aktive verifizierte Vorschau-Sitzung wiederhergestellt. Öffnen Sie das Zitat aus der Antwort erneut, um die Quelle zu verifizieren, bevor Keiko PDF-Bytes darstellt.",
+    "Dieser Betrachter wurde ohne aktive verifizierte Vorschau-Sitzung wiederhergestellt. Öffne das Zitat aus der Antwort erneut, um die Quelle zu verifizieren, bevor Keiko PDF-Bytes darstellt.",
   "pdfCitationPreviewWindow.documentLabelFallback": "PDF-Vorschau",
   "pdfCitationPreviewWindow.toolbar.ariaLabel": "PDF-Vorschausteuerung",
   "pdfCitationPreviewWindow.toolbar.previous": "Zurück",
@@ -7253,15 +7612,64 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "pdfCitationPreviewWindow.loading.rendering": "Verifizierte PDF-Vorschau wird gerendert…",
   "pdfCitationPreviewWindow.loading.opening": "Verifizierte PDF-Vorschau wird geöffnet…",
   "pdfCitationPreviewWindow.scrollRegionLabel": "{documentLabel} PDF-Vorschau",
+  "gitClientWindow.changes.keikoHidden": "Ausgeblendete Keiko-Dateien: {count}",
+  "gitClientWindow.changes.keikoAtLeast": "Mindestens {count} Keiko-Dateien ausgeblendet",
+  "gitClientWindow.changes.keikoShown":
+    "„Alle vormerken“ erfasst auch sichtbare Keiko-Dateien mit offenen Änderungen.",
+  "gitClientWindow.changes.keikoDirectory":
+    "Ein Ordner enthält ausgeblendete Keiko-Dateien. Zeige sie an, um den Ordner oder alle Dateien vorzumerken.",
+  "gitClientWindow.changes.showKeiko": "Keiko-Dateien anzeigen",
+  "gitClientWindow.changes.hideKeiko": "Keiko-Dateien ausblenden",
+  "gitClientWindow.changes.noVisible": "Keine weiteren Änderungen sichtbar.",
   "gitClientWindow.changes.countOne": "{count} Änderung",
   "gitClientWindow.changes.countMany": "{count} Änderungen",
   "gitClientWindow.changes.stagedCount": "{count} vorgemerkt",
   "gitClientWindow.changes.stagingScopeHint":
-    "Dateien über die Kontrollkästchen auswählen. Keiko verwendet für den Commit-Entwurf nur bereitgestellte Dateien.",
+    "Dateien über die Kontrollkästchen auswählen. Keiko verwendet für den Commit-Entwurf nur vorgemerkte Dateien.",
   "gitClientWindow.connect.stagedDraftHint":
-    "Nach dem Bereitstellen der Änderungen zeigt Keiko ihre strukturelle Zusammenfassung und einen zulässigen Commit-Entwurf zur Prüfung.",
+    "Keiko zeigt eine Zusammenfassung der vorgemerkten Änderungen. Wähle Mit Keiko erzeugen für einen Entwurf der Commit-Nachricht.",
   "gitClientWindow.diff.regionAriaLabel": "Diff",
   "gitClientWindow.diff.scopeAriaLabel": "Diff-Bereich",
+  "gitClientWindow.diff.scopeWorktree": "Arbeitsverzeichnis",
+  "gitClientWindow.diff.scopeStaged": "Vorgemerkt",
+  "gitClientWindow.diff.truncated":
+    "Dieser Diff ist groß und wurde bei {bytes} Bytes oder {files} Dateien gekürzt.",
+  "gitClientWindow.history.committed": "committete",
+  "gitClientWindow.history.filesChangedOne": "{count} Datei geändert",
+  "gitClientWindow.history.filesChangedMany": "{count} Dateien geändert",
+  "gitClientWindow.changes.truncated": "Die Liste ist unvollständig. {shown} im Fenster.",
+  "gitClientWindow.ui.currentBranchNote": "aktuell",
+  "gitClientWindow.outcome.status.succeeded": "Erfolgreich",
+  "gitClientWindow.outcome.status.blocked": "Blockiert",
+  "gitClientWindow.outcome.status.approval-required": "Freigabe erforderlich",
+  "gitClientWindow.outcome.status.failed": "Fehlgeschlagen",
+  "gitClientWindow.outcome.status.recovery-required": "Wiederherstellung erforderlich",
+  "gitClientWindow.outcome.action.stage": "Vormerken",
+  "gitClientWindow.outcome.action.unstage": "Zurücknehmen",
+  "gitClientWindow.outcome.action.commit": "Commit",
+  "gitClientWindow.outcome.action.branch-create": "Branch anlegen",
+  "gitClientWindow.outcome.action.branch-switch": "Branch wechseln",
+  "gitClientWindow.outcome.code.reason": "Grund: {code}",
+  "gitClientWindow.outcome.code.preflight": "Vorabprüfung: {code}",
+  "gitClientWindow.outcome.code.approver": "Freigabe nötig durch: {code}",
+  "gitClientWindow.outcome.code.error": "Fehler: {code}",
+  "gitClientWindow.changes.stageFile": "{path} vormerken",
+  "gitClientWindow.changes.unstageFile": "Vormerkung von {path} zurücknehmen",
+  "gitClientWindow.changes.status.added": "hinzugefügt",
+  "gitClientWindow.changes.status.copied": "kopiert",
+  "gitClientWindow.changes.status.deleted": "gelöscht",
+  "gitClientWindow.changes.status.modified": "geändert",
+  "gitClientWindow.changes.status.renamed": "umbenannt",
+  "gitClientWindow.changes.status.typeChanged": "Typ geändert",
+  "gitClientWindow.changes.status.unmerged": "nicht zusammengeführt",
+  "gitClientWindow.changes.status.conflicted": "mit Konflikt",
+  "gitClientWindow.changes.status.untracked": "nicht verfolgt",
+  "gitClientWindow.changes.status.changed": "geändert",
+  "gitClientWindow.changes.status.other": "Status {code}",
+  "gitClientWindow.changes.status.staged": "vorgemerkt: {staged}",
+  "gitClientWindow.changes.status.stagedAndWorktree":
+    "vorgemerkt: {staged}; Arbeitsverzeichnis: {worktree}",
+  "gitClientWindow.sync.syncingButton": "Wird synchronisiert…",
   "gitClientWindow.sidebar.resizeAriaLabel": "Breite der Änderungsspalte anpassen",
   "gitClientWindow.toolbar.sync": "Synchronisierung",
   "gitClientWindow.sync.aheadSuffix": " ({count} voraus)",
@@ -7313,6 +7721,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.certificateNotTrusted":
     "dem Zertifikat des Servers wird nicht vertraut",
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
+  "gitClientWindow.sync.rejection.noAnswer":
+    "die Antwort des Servers fehlt. Rufe den Stand ab, bevor du erneut pushst",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
   "gitClientWindow.sync.hint.retry": "Versuche es erneut.",
   "gitClientWindow.sync.hint.stageChanges": "Merke die Änderungen zuerst vor.",
@@ -7330,6 +7740,11 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.panel.pullRequest": "Pull Request",
   "gitClientWindow.panel.merge": "Merge",
   "gitClientWindow.action.backToDiff": "Zurück zu Änderungen",
+  "governedPullRequestCard.live.busy": "Der Pull Request wird bearbeitet.",
+  "governedPullRequestCard.live.preview": "Die Vorschau ist fertig.",
+  "governedPullRequestCard.description.failed.title": "Dieser Schritt hat nicht geklappt",
+  "governedPullRequestCard.description.failed.body":
+    "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
   "governedPullRequestCard.description.heading": "Beschreibung",
   "governedPullRequestCard.description.regionAria": "Pull-Request-Beschreibung",
   "governedPullRequestCard.description.state.current": "Übernommen und bestätigt",
@@ -7346,7 +7761,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Beschreibung Repository (Besitzer/Repo)",
   "governedPullRequestCard.description.field.prNumberAria": "Beschreibung Pull-Request-Nummer",
   "governedPullRequestCard.description.field.prNumberHint":
-    "Geben Sie die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
+    "Gib die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
   "governedPullRequestCard.description.field.language": "Sprache",
   "governedPullRequestCard.description.field.languageAria": "Beschreibung Sprache",
   "governedPullRequestCard.description.action.status": "Status aktualisieren",
@@ -7354,9 +7769,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedPullRequestCard.description.action.approve": "Genehmigen",
   "governedPullRequestCard.description.action.apply": "Übernehmen",
   "governedPullRequestCard.description.refreshHint.stale":
-    "Diese Vorschau ist veraltet — der Pull Request hat sich seit der Erstellung geändert. Vorschau erneut abrufen, bevor Sie genehmigen oder übernehmen.",
+    "Diese Vorschau ist veraltet — der Pull Request hat sich seit der Erstellung geändert. Vorschau erneut abrufen, bevor du genehmigst oder übernimmst.",
   "governedPullRequestCard.description.refreshHint.targetChanged":
-    "Das Repository oder die Pull-Request-Nummer hat sich seit der letzten Vorschau geändert. Vorschau erneut abrufen, bevor Sie genehmigen oder übernehmen.",
+    "Das Repository oder die Pull-Request-Nummer hat sich seit der letzten Vorschau geändert. Vorschau erneut abrufen, bevor du genehmigst oder übernimmst.",
   "gitClientWindow.ui.changesAndHistory": "Änderungen und Verlauf",
   "gitClientWindow.ui.resolveConflicts":
     "Löse die Konflikte oder brich den Vorgang in Git ab. Vormerken, Zurücknehmen, Commit-Vorschau, Entwurfserstellung, Commit und Sync sind bis dahin nicht verfügbar.",
@@ -7392,6 +7807,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.diff": "Diff",
   "gitClientWindow.ui.loadingDiff": "Diff wird geladen…",
   "gitClientWindow.ui.noDiff": "Kein Diff-Inhalt für diese Änderung.",
+  "gitClientWindow.ui.noConflictDiff":
+    "Diese Datei ist noch im Konflikt, aber es gibt keine Zeilen zu vergleichen: Die Datei gleicht deiner Fassung, eine Seite hat sie gelöscht, oder sie ist keine Textdatei. Behalte die Fassung, die du willst, und merke die Datei dann vor.",
   "gitClientWindow.ui.selectChange": "Wähle eine Änderung, um ihren Diff zu sehen.",
   "gitClientWindow.ui.loadingHistory": "Verlauf wird geladen…",
   "gitClientWindow.ui.historyAfterSelect":
@@ -7452,14 +7869,14 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Abgewichen: {ahead} voraus, {behind} zurück. Fetche den neuesten Stand und gleiche ihn dann mit Merge ab.",
   "gitClientWindow.sync.behindDesc":
     "{behind} hinter {ref}. Hole die Fast-Forward-Änderungen per Pull.",
-  "gitClientWindow.sync.aheadDesc": "{ahead} vor {ref}. Pushe die lokalen Commits.",
+  "gitClientWindow.sync.aheadDesc": "Dein Branch liegt vor {ref}. Prüfe den Push vor dem Senden.",
   "gitClientWindow.sync.upToDateDesc":
     "Auf dem Stand von {ref}. Fetch prüft auf Remote-Aktualisierungen.",
   "gitClientWindow.sync.mergeHint":
     "Nutze nach dem Fetch den Merge-Einstieg, um abgewichene Branches abzugleichen.",
   "governedDelivery.ui.prNumber": "Pull-Request-Nummer",
   "governedDelivery.ui.prNumberHint":
-    "Geben Sie die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
+    "Gib die numerische Pull-Request-Nummer ein, zum Beispiel 1499.",
   "governedDelivery.ui.baseBranch": "Basis-Branch",
   "governedDelivery.ui.headBranch": "Head-Branch",
   "governedDelivery.ui.mergeTarget": "Merge-Ziel",
@@ -7471,20 +7888,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.strategyMergeCommit": "Merge-Commit erstellen",
   "governedDelivery.ui.strategyProviderDefault": "Standard des Anbieters",
   "governedDelivery.ui.strategyIneligible":
-    "Die angeforderte Strategie „{strategy}“ ist nicht zulässig.",
-  "governedDelivery.ui.strategyDefault": "Keiko wählt „{strategy}“ als Standard.",
-  "governedDelivery.ui.runPreview": "Vorschau ausführen, um zulässige Strategien zu laden",
+    "Du kannst „{strategy}“ für diesen Merge nicht verwenden. Wähle eine angebotene Strategie und öffne die Vorschau erneut.",
   "governedDelivery.ui.deleteBranch": "Head-Branch nach dem Merge löschen",
   "governedDelivery.ui.highRiskAria": "Bestätigung für Merge mit hohem Risiko",
   "governedDelivery.ui.highRisk": "Bestätigung bei hohem Risiko",
   "governedDelivery.ui.highRiskHint":
-    "Dieser Merge ist per Richtlinie als hohes Risiko eingestuft. Bestätigen Sie ausdrücklich, bevor Sie mergen; der Server erzwingt weiterhin das Genehmigungstoken.",
+    "Dieser Merge ist per Richtlinie als hohes Risiko eingestuft. Bestätige ausdrücklich, bevor du mergst; der Server erzwingt weiterhin das Genehmigungstoken.",
   "governedDelivery.ui.mergePr": "Pull Request mergen",
   "governedDelivery.ui.mergeUnconfirmed":
-    "GitHub hat den Merge angenommen. Aktualisieren Sie den Pull Request mit der Vorschau, um seinen Status zu bestätigen.",
+    "GitHub hat den Merge angenommen. Aktualisiere den Pull Request mit der Vorschau, um seinen Status zu bestätigen.",
   "governedDelivery.ui.mergeOutcomeUnknown":
-    "Keiko konnte nicht feststellen, ob GitHub den Pull Request gemergt hat. Prüfen Sie seinen Status mit der Vorschau.",
-  "governedDelivery.ui.selectProjectMerge": "Wählen Sie ein Projekt, um einen Merge zu öffnen.",
+    "Keiko konnte nicht feststellen, ob GitHub den Pull Request gemergt hat. Prüfe seinen Status mit der Vorschau.",
+  "governedDelivery.ui.selectProjectMerge": "Wähle ein Projekt, um einen Merge zu öffnen.",
   "governedDelivery.ui.draftState": "Entwurfsstatus",
   "governedDelivery.ui.noChange": "Keine Änderung",
   "governedDelivery.ui.toDraft": "In Entwurf umwandeln",
@@ -7495,7 +7910,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "governedDelivery.ui.openDraft": "Als Entwurf öffnen",
   "governedDelivery.ui.prMetadata": "Pull-Request-Metadaten",
   "governedDelivery.ui.metadata": "Metadaten",
-  "governedDelivery.ui.selectProjectPr": "Wählen Sie ein Projekt, um einen Pull Request zu öffnen.",
+  "governedDelivery.ui.selectProjectPr": "Wähle ein Projekt, um einen Pull Request zu öffnen.",
   "relationshipPanel.ui.lifecycleStatus": "Lebenszyklus-Status",
   "relationshipPanel.ui.currentState": "Aktueller Zustand",
   "relationshipPanel.ui.recentTransitions": "Letzte Übergänge",
@@ -7526,9 +7941,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Zum Abschnitt der Nachweisreferenzen springen",
   "relationshipPanel.ui.viewEvidence": "Nachweise anzeigen",
   "relationshipPanel.ui.selectARelationshipFromThe":
-    "Wählen Sie eine Beziehung aus der Liste, um sie zu prüfen.",
+    "Wähle eine Beziehung aus der Liste, um sie zu prüfen.",
   "relationshipPanel.ui.ifTheListIsEmpty":
-    "Ist die Liste leer, erstellen Sie über „+ Neue Beziehung“ in der Werkzeugleiste eine.",
+    "Ist die Liste leer, erstelle über „+ Neue Beziehung“ in der Werkzeugleiste eine.",
   "relationshipPanel.ui.thisRelationshipIsNoLonger": "Diese Beziehung ist nicht mehr verfügbar.",
   "relationshipPanel.ui.itMayHaveBeenDeleted":
     "Sie wurde möglicherweise gelöscht, durch die Aufbewahrung entfernt oder hat in diesem Arbeitsbereich nie existiert.",
@@ -7538,7 +7953,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationshipPanel.ui.filterByTypePressTo": "Nach Typ filtern (/ drücken zum Fokussieren)",
   "relationshipDialog.ui.createRelationship": "Beziehung erstellen",
   "relationshipDialog.ui.createANewRelationshipBetween":
-    "Erstellen Sie eine neue Beziehung zwischen zwei Endpunkten des Arbeitsbereichs.",
+    "Erstelle eine neue Beziehung zwischen zwei Endpunkten des Arbeitsbereichs.",
   "relationshipDialog.ui.sourceKind": "Quelltyp",
   "relationshipDialog.ui.sourceEndpointKind": "Typ des Quellendpunkts",
   "relationshipDialog.ui.sourceId": "Quell-ID",
@@ -7548,18 +7963,16 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationshipDialog.ui.targetId": "Ziel-ID",
   "relationshipDialog.ui.targetEndpointId": "ID des Zielendpunkts",
   "relationshipDialog.ui.relationshipSummary": "Beziehungsübersicht",
-  "chatHistoryPanel.ui.chatHistory": "Chat-Verlauf",
-  "chatHistoryPanel.ui.searchChatHistory": "Chat-Verlauf durchsuchen",
+  "chatHistoryPanel.ui.chatHistory": "Chatverlauf",
+  "chatHistoryPanel.ui.searchChatHistory": "Chatverlauf durchsuchen",
   "chatHistoryPanel.ui.conversationState": "Konversationsstatus",
   "chatHistoryPanel.ui.noConversations": "Keine Konversationen",
   "inspectorPanel.ui.activeWindow": "Aktives Fenster",
   "inspectorPanel.ui.noWindowFocused": "Kein Fenster fokussiert",
   "inspectorPanel.ui.openWindows": "Geöffnete Fenster",
   "searchResults.ui.workspaceSearchResults": "Suchergebnisse im Arbeitsbereich",
-  "voiceDialog.ui.stopVoiceDialogue": "Sprachdialog beenden",
-  "voiceDialog.ui.leaveVoiceDialogue": "Sprachdialog verlassen",
   "chatWindow.ui.whenMutedKeikoCannotHear":
-    "Bei Stummschaltung kann Keiko Ihr Mikrofon nicht hören, bis Sie die Stummschaltung aufheben.",
+    "Bei Stummschaltung kann Keiko dein Mikrofon nicht hören, bis du die Stummschaltung aufhebst.",
   "workflowHandoff.ui.workflowResultActions": "Aktionen für das Workflow-Ergebnis",
   "workflowHandoff.ui.openResult": "Ergebnis öffnen",
   "agentGate.ui.grantAppliesOnlyToThis": "Die Freigabe gilt nur für diese eingereihte Aktion.",
@@ -7578,12 +7991,22 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationshipPanel.ui.deniedAt": "Abgelehnt am",
   "relationshipPanel.ui.focusModeOn": "Fokusmodus: an",
   "relationshipPanel.ui.focusModeOff": "Fokusmodus: aus",
-  "voiceDialog.ui.voiceProfile": "Sprachprofil: {profile}",
-  "voiceDialog.ui.voiceProfileTitle": "Sprachprofil",
+  "voiceDialog.status.ready": "Der Sprachdialog ist bereit.",
+  "voiceDialog.status.preparing": "Der Sprachdialog wird vorbereitet…",
+  "voiceDialog.status.reconnecting": "Die Verbindung zum Sprachdialog wird wiederhergestellt…",
+  "voiceDialog.status.listening": "Ich höre zu.",
+  "voiceDialog.status.thinking": "Der Assistent denkt nach.",
+  "voiceDialog.status.checking-sources": "Verbundene Quellen werden geprüft…",
+  "voiceDialog.status.speaking": "Der Assistent spricht.",
+  "voiceDialog.status.muted": "Das Mikrofon im Sprachdialog ist stummgeschaltet.",
+  "voiceDialog.status.interrupted": "Sprachdialog unterbrochen.",
+  "voiceDialog.status.error":
+    "Der Sprachdialog konnte nicht fortgesetzt werden. Du kannst im Textchat weiterschreiben.",
+  "voiceDialog.status.idle": "Der Sprachdialog ist bereit.",
+  "voiceDialog.status.connecting": "Die Verbindung zum Sprachdialog wird hergestellt…",
+  "voiceDialog.status.mute": "Mikrofon im Sprachdialog stummschalten",
+  "voiceDialog.status.unmute": "Mikrofon im Sprachdialog einschalten",
   "voiceDialog.ui.mode": "Sprachdialogmodus",
-  "voiceDialog.ui.speak": "Sprechen",
-  "voiceDialog.ui.startSpeaking": "Sprechen starten",
-  "voiceDialog.ui.stopSpeakingAndSend": "Sprechen beenden und senden",
   "workflowHandoff.ui.run": "Workflow-Lauf {label} – {status}",
   "governedDelivery.ui.confirmHighRisk": "Ich bestätige diesen Merge mit hohem Risiko",
   "governedDelivery.ui.createPr": "Pull Request erstellen",
@@ -7605,8 +8028,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "voiceDialog.ui.personaFemale": "Weibliche Stimme",
   "voiceDialog.ui.personaNeutral": "Neutrale Stimme",
   "gitClientWindow.sync.run": "Sync ausführen: {state}",
-  "gitClientWindow.sync.syncing": "synchronisiert",
-  "voiceDialog.ui.stop": "Stopp",
+  "gitClientWindow.sync.syncing": "wird synchronisiert",
   "workflowHandoff.ui.evidence": "Nachweis",
   "relationshipDialog.ui.cancel": "Abbrechen",
   "relationshipDialog.ui.close": "Schließen",
@@ -7622,9 +8044,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.voiceRequestTimeoutLabel": "Sprachanfrage-Timeout",
   "gatewaySetup.ui.timeoutInvalid": "Der Anfrage-Timeout ist ungültig.",
   "gatewaySetup.ui.foundryDeploymentsRequired":
-    "Microsoft Foundry benötigt Deployment-Namen. Fügen Sie die Namen aus dem Tab „Deployments“ ein.",
+    "Microsoft Foundry benötigt Deployment-Namen. Füge die Namen aus dem Tab „Deployments“ ein.",
   "gatewaySetup.ui.success.verifiedAndFigma": "{verified} und Figma-Zugriffstoken.{skipped}",
   "gatewaySetup.ui.success.verified": "{verified}.{skipped}",
+  "gatewaySetup.roles.checking": "Modellrollen werden geprüft…",
+  "gatewaySetup.roles.chat": "Neue Chats: {model}",
+  "gatewaySetup.roles.search": "Suchmodell: {model}",
+  "gatewaySetup.roles.reranker": "Reranker: {model}",
+  "gatewaySetup.roles.noChat": "Kein Modell bereit",
+  "gatewaySetup.roles.noSearch": "Einrichtung erforderlich",
+  "gatewaySetup.roles.off": "Aus",
+  "gatewaySetup.roles.unavailable":
+    "Keiko hat die Verbindung gespeichert, konnte aber die Modellliste nicht laden. Prüfe die Modellrollen in den Einstellungen.",
   "gatewaySetup.ui.verifiedModels.one": "{count} Workflow-Chatmodell geprüft",
   "gatewaySetup.ui.verifiedModels.other": "{count} Workflow-Chatmodelle geprüft",
   "agentGate.ui.approve": "Genehmigen",
@@ -7645,6 +8076,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",
   "gitClientWindow.ui.repositoryBusy":
     "Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er fertig ist, und versuche es dann erneut.",
+  "gitClientWindow.ui.leftoverLock":
+    "Wenn die Meldung bleibt und kein Git mehr läuft, hat ein abgestürztes Git seine Sperre liegen lassen. Lösche dann die Sperrdatei und versuche es erneut: meist index.lock im Ordner .git des Repositorys, bei einem Arbeitsbereich einer Aufgabe im Ordner .git/worktrees dieses Repositorys.",
   "gitClientWindow.ui.commitSigningRecovery":
     "Git konnte diesen Commit nicht signieren. Prüfe den Signaturschlüssel (user.signingKey) und das Signaturformat (gpg.format) des Repositorys. Stelle sicher, dass Keiko das Signaturprogramm ausführen kann (gpg für OpenPGP oder ssh-keygen für SSH). Klicke danach erneut auf Commit.",
   "figmaJson.ui.qiSource": "QI-Quelle",
@@ -7687,6 +8120,40 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "resourceLimits.ui.step": "Schritt",
   "relationshipPanel.ui.sourceEndpoint": "Quellendpunkt",
   "relationshipPanel.ui.targetEndpoint": "Zielendpunkt",
+  "governedDelivery.ui.readinessUnknown": "nicht verfügbar",
+  "governedDelivery.ui.policyBlocked": "gesperrt",
+  "governedDelivery.ui.policyAllowed": "erlaubt",
+  "governedDelivery.ui.blockerDetail": "Hindernis: {code}",
+  "governedDelivery.ui.policyDetail": "Richtliniengrund: {code}",
+  "governedDelivery.prRecommendation.create-as-draft": "einen Pull Request als Entwurf erstellen",
+  "governedDelivery.prRecommendation.create-as-ready": "einen Pull Request zur Prüfung erstellen",
+  "governedDelivery.prRecommendation.update-to-ready": "den Pull Request zur Prüfung freigeben",
+  "governedDelivery.prRecommendation.keep-as-draft": "den Pull Request als Entwurf behalten",
+  "governedDelivery.prRecommendation.keep-as-is": "den Pull Request beibehalten",
+  "governedDelivery.prRecommendation.blocked": "die folgenden Hindernisse beheben",
+  "governedDelivery.prBlocker.head-unpublished": "Pushe den Quellbranch auf den Server.",
+  "governedDelivery.prBlocker.base-missing": "Der Zielbranch ist nicht verfügbar.",
+  "governedDelivery.prBlocker.head-equals-base": "Wähle einen anderen Zielbranch.",
+  "governedDelivery.prBlocker.draft-pr": "Der Pull Request ist ein Entwurf.",
+  "governedDelivery.prBlocker.required-checks-failing":
+    "Eine erforderliche Prüfung ist fehlgeschlagen.",
+  "governedDelivery.prBlocker.checks-pending": "Die Prüfungen laufen noch.",
+  "governedDelivery.prBlocker.approval-insufficient": "Weitere Freigaben sind erforderlich.",
+  "governedDelivery.prBlocker.merge-conflict": "Löse die Merge-Konflikte.",
+  "governedDelivery.prBlocker.provider-error":
+    "Keiko konnte den Status des Pull Requests nicht lesen.",
+  "governedDelivery.prBlocker.unknown":
+    "Keiko konnte nicht feststellen, ob der Pull Request zur Prüfung bereit ist.",
+  "governedDelivery.ui.mergeServer": "GitHub-Server: {server}",
+  "governedDelivery.ui.mergeRunning": "Die Merge-Anfrage läuft.",
+  "governedDelivery.ui.mergeError": "Die Merge-Anfrage konnte nicht verarbeitet werden.",
+  "governedDelivery.ui.mergePreviewReady": "Die Merge-Vorschau ist bereit.",
+  "governedDelivery.mergeOutcome.succeeded": "Merge erfolgreich.",
+  "governedDelivery.mergeOutcome.blocked": "Der Merge ist gesperrt.",
+  "governedDelivery.mergeOutcome.approval-required": "Der Merge braucht eine Freigabe.",
+  "governedDelivery.mergeOutcome.failed": "Der Merge ist fehlgeschlagen.",
+  "governedDelivery.mergeOutcome.recovery-required":
+    "Prüfe den Pull Request auf dem Server, bevor du es erneut versuchst.",
   "governedDelivery.ui.yes": "ja",
   "governedDelivery.ui.no": "nein",
   "governedDelivery.ui.mergeable": "Mergefähig: {value}",
@@ -7711,7 +8178,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.ui.useDisk": "Datenträger-Version verwenden",
   "editor.ui.cancel": "Abbrechen",
   "editor.ui.srExternal":
-    "Gegenüberstellung der neuesten Datei auf dem Datenträger und des lokalen Editor-Puffers. „Lokale Version behalten“ erhält Ihren Puffer; „Neu laden“ ersetzt ihn durch die Datei auf dem Datenträger.",
+    "Gegenüberstellung der neuesten Datei auf dem Datenträger und des lokalen Editor-Puffers. „Lokale Version behalten“ erhält deinen Puffer; „Neu laden“ ersetzt ihn durch die Datei auf dem Datenträger.",
   "editor.ui.srRecovery":
     "Gegenüberstellung der Datei auf dem Datenträger und der wiederhergestellten ungespeicherten Änderungen. „Lokale Version behalten“ stellt die wiederhergestellten Änderungen her; „Datenträger-Version verwenden“ behält die Datei auf dem Datenträger.",
   "editor.ui.loadingFile": "Datei wird geladen…",
@@ -7725,11 +8192,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editor.ui.restoreUnsaved": "Ungespeicherte Änderungen wiederherstellen",
   "editor.ui.discard": "Verwerfen",
   "editor.ui.reloadWarning":
-    "Das Neuladen vom Datenträger ersetzt diesen Puffer durch die gespeicherte Datei und verwirft Ihre ungespeicherten Editor-Änderungen{location}.",
+    "Das Neuladen vom Datenträger ersetzt diesen Puffer durch die gespeicherte Datei und verwirft deine ungespeicherten Editor-Änderungen{location}.",
   "editor.ui.inFile": "in {file}",
   "editor.ui.unsavedTitle": "Ungespeicherte Editor-Änderungen",
+  "editor.ui.closeSaveFailed":
+    "Die Datei konnte nicht gespeichert werden und bleibt deshalb geöffnet.",
   "editor.ui.unsavedHint":
-    "Wählen Sie, wie mit diesen Dateien verfahren werden soll, bevor es weitergeht.",
+    "Wähle, wie mit diesen Dateien verfahren werden soll, bevor es weitergeht.",
   "editor.ui.saving": "Wird gespeichert...",
   "editor.ui.save": "Speichern",
   "editor.ui.splitControls": "Steuerung der Editor-Teilung",
@@ -7794,33 +8263,37 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "workspaceTrust.action.trust": "Vertrauen",
   "workspaceTrust.action.revoke": "Widerrufen",
   "workspaceTrust.management.description":
-    "Prüfen Sie jede registrierte Wurzel und treffen Sie eine ausdrückliche Vertrauensentscheidung. Vertrauensentscheidungen werden vom lokalen Server gespeichert und durchgesetzt.",
+    "Prüfe jede registrierte Wurzel und triff eine ausdrückliche Vertrauensentscheidung. Vertrauensentscheidungen werden vom lokalen Server gespeichert und durchgesetzt.",
   "workspaceTrust.management.digestHelp":
     "Eine Freigabe ist an die aktuelle Arbeitsbereichsidentität und das Manifest gebunden. Keiko kehrt in den eingeschränkten Modus zurück, wenn sich eines davon ändert.",
   "workspaceTrust.management.empty": "Keine registrierten Arbeitsbereichswurzeln verfügbar.",
   "workspaceTrust.settings.description":
-    "Prüfen oder widerrufen Sie das Ausführungsvertrauen registrierter Arbeitsbereichswurzeln.",
+    "Prüfe oder widerrufe das Ausführungsvertrauen registrierter Arbeitsbereichswurzeln.",
   "workspaceTrust.settings.open": "Arbeitsbereichsvertrauen öffnen",
   "modelSpeed.level.fast": "Zügig",
   "modelSpeed.level.moderate": "Mäßig",
   "modelSpeed.level.slow": "Langsam",
-  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
+  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate}.",
   "modelSpeed.detailsWithFirst":
-    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erste Ausgabe nach {firstToken}.",
+    "Modellgeschwindigkeit: {level}, etwa {rate}. Erste Ausgabe des gemessenen Schritts nach {firstToken}.",
   "modelSpeed.gauge.title": "Modellgeschwindigkeit",
-  "modelSpeed.gauge.rate": "{rate} Token/s",
-  "modelSpeed.gauge.firstText": "Erste Ausgabe nach {time}",
+  "modelSpeed.gauge.rate": "{rate} {unit}",
+  "modelSpeed.gauge.unit": "Token/s",
+  "modelSpeed.gauge.spokenUnit": "Token pro Sekunde",
+  "modelSpeed.gauge.firstText": "Erste Ausgabe des gemessenen Schritts nach {time}",
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
-  "modelSpeed.gauge.last": "Zuletzt gemessen: {rate} Token/s",
+  "modelSpeed.gauge.last": "Zuletzt gemessen: {rate}",
+  "modelSpeed.gauge.noneShort": "Noch keine Messung",
+  "modelSpeed.gauge.unratedShort": "Zu wenige Messwerte",
   "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
   "modelSpeed.gauge.unrated": "Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
   "modelSpeed.gauge.unratedLabel":
     "Modellgeschwindigkeit. Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
   "modelSpeed.gauge.live": "Live, während das Modell antwortet.",
-  "modelSpeed.gauge.restLabel":
-    "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate} Token pro Sekunde.",
+  "modelSpeed.gauge.restLabel": "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate}.",
   "modelSpeed.gauge.noneLabel": "Modellgeschwindigkeit. Noch keine Antwort gemessen.",
+  "modelWait.searchingAgain": "Keiko durchsucht die Dokumente erneut.",
   "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
   "modelWait.retrying": "Der Modelldienst ist gerade ausgelastet. Keiko versucht es weiter.",
   "modelWait.elapsed": "wartet seit {elapsed}",

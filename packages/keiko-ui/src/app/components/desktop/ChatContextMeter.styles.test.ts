@@ -75,3 +75,20 @@ describe("context meter in forced colours", () => {
     expect(adjust).toBe("none");
   });
 });
+
+// The brand green reads at 2.4:1 on the light composer; a state needs 3:1 (WCAG 1.4.11).
+describe("composer states drawn in green", () => {
+  it.each([
+    ["ChatContextMeter.module.css", ".cmpRoot", "color"],
+    ["composer/ComposerBar.module.css", ".cmpPlusMark", "background"],
+  ])("uses the green for text in both themes: %s %s", (file, selector, property) => {
+    const css = parse(readFileSync(join(import.meta.dirname, file), "utf8"));
+    const values: string[] = [];
+    css.walkRules(selector, (rule) => {
+      rule.walkDecls(property, (declaration) => {
+        values.push(declaration.value);
+      });
+    });
+    expect(values).toEqual(["var(--accent-text)"]);
+  });
+});

@@ -305,8 +305,9 @@ describe("ChatWindow dictation integration", () => {
     const mic = await screen.findByRole("button", { name: "Dictate a message" });
     await userEvent.click(mic);
 
-    const alert = await screen.findByRole("alert");
-    expect(alert).toHaveTextContent(/Microphone access was denied/u);
+    const hint = await screen.findByText(/Microphone access was denied/u);
+    expect(hint.closest("output")).toHaveAttribute("data-tone", "hint");
+    expect(hint).toHaveTextContent(/Allow microphone access/u);
     // The composer is still fully usable after a denied permission.
     expect(screen.getByRole("textbox", { name: "Chat message" })).toBeInTheDocument();
   });
@@ -1849,13 +1850,7 @@ describe("ChatWindow voice dialogue-session controller (Issue #1560)", () => {
 
 // ─── Issue #2894 (KEIKO-0217) — the built Interrupt control becomes reachable ────────────────────────
 //
-// VoiceDialogControls / VoiceDialogTurnControls (VoiceDialogMode.tsx) already built and tested the
-// Interrupt (barge-in) affordance, but nothing in ChatWindow's composer ever mounted it: grepping this
-// file for `realtimeVoice\.` found `.canInterrupt` / `.interrupt` were never read. These tests drive
-// the ChatWindow-rendered voice-dialogue layer directly (the same layer the tests above assert is
-// "clean" while idle) and prove the control now mounts once a session is connected, wired to the real
-// controller fields — without disturbing any assertion above, all of which run with the mock's
-// `canInterrupt` at its default `false` and `phase` never advanced to "connected".
+// Exercise Interrupt from the mounted composer against the realtime session controller.
 describe("ChatWindow voice dialogue Interrupt control (Issue #2894, KEIKO-0217)", () => {
   it("stays absent while dialogue is active but not yet connected", async () => {
     vi.mocked(api.fetchVoiceCapability).mockResolvedValue({ voice: FULL_REALTIME_WITH_PERSONAS });

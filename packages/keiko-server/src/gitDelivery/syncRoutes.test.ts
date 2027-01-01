@@ -25,6 +25,7 @@ import { buildRedactor, createRunRegistry, type UiHandlerDeps } from "../index.j
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import type { RouteContext, RouteResult } from "../routes.js";
 import type { GitProcessResult, GitProcessRunner } from "../gitRoutes.js";
+import { handleGitSummary } from "../gitRepositoryReads.js";
 import {
   createGitDeliverySyncRouteGroup,
   createHandleSyncApprove,
@@ -483,6 +484,51 @@ describe("fetch execute — outcomes", () => {
     const body = await runFetch({ fetch: ok("") });
     expect(body.status).toBe("succeeded");
     expect(body.operation).toBe("fetch");
+  });
+
+  it("reports the pruned upstream in a previously cached repository summary", async () => {
+    execFileSync("git", ["init", "-q"], { cwd: projectId });
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_700_000_000_000);
+    const upstream = "origin/feature/test";
+    let pruned = false;
+    const runner: GitProcessRunner = (args) => {
+      switch (subcommand(args)) {
+        case "rev-parse":
+          return Promise.resolve(ok(`${projectId}\n`));
+        case "status":
+          return Promise.resolve(
+            ok(
+              `# branch.oid ${"a".repeat(40)}\0` +
+                porcelain(pruned ? { upstream } : { upstream, ahead: 0, behind: 0 }),
+            ),
+          );
+        case "remote":
+          return Promise.resolve(ok("origin\n"));
+        case "fetch":
+          pruned = true;
+          return Promise.resolve(ok(""));
+        default:
+          return Promise.resolve(ok(""));
+      }
+    };
+    const handler = createHandleSyncExecute("fetch", { execution: { ...seams({}), runner } });
+    const dependencies = deps();
+    const summary = ctxFor(`/api/git/summary?root=${encodeURIComponent(projectId)}`, {});
+    summary.req.method = "GET";
+    try {
+      const before = await handleGitSummary(summary, dependencies, { runner });
+      expect(before.body).toMatchObject({ available: true, upstream: { ref: upstream }, ahead: 0 });
+      expect(before.body).not.toMatchObject({ upstream: { gone: true } });
+      const fetch = await handler(ctxFor(FETCH_EXECUTE, syncBody()), dependencies);
+      expect(fetch.body).toMatchObject({ status: "succeeded", upstream: { gone: true } });
+      const after = await handleGitSummary(summary, dependencies, { runner });
+      expect(after.body).toMatchObject({
+        available: true,
+        upstream: { ref: upstream, gone: true },
+      });
+    } finally {
+      clock.mockRestore();
+    }
   });
 
   it("does not fetch and records authority denial when admitted authority is replaced", async () => {

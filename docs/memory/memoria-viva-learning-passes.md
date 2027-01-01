@@ -117,12 +117,11 @@ item's position (`earlier`), which resolves to the stored fact when the later tu
 answer is split per turn and every turn passes the same checks as before: verbatim evidence from its
 own words, the secret floor and the structural relation check.
 
-The call asks for `reasoningEffort: "low"` where the model's capability lists that effort, and
-otherwise for the gateway's `reasoningPreference: "low"`: few gateways declare their efforts, so the
-preference is what reaches most installations. The gateway sends that preference only to a
-deployment it has seen reasoning by default and stops asking a deployment that rejected it while
-that gateway configuration lives, so the learner never switches reasoning on for a model that
-answers without it (`salienceReasoningEffortFor`, `openai-adapter.ts`). A turn without a letter or
+The call always asks for the gateway's `reasoningPreference: "low"`. The gateway sends it to a model
+whose capability lists that effort and to a deployment it has seen reasoning by default, so the
+learner never switches reasoning on for an undeclared model that answers without it. A deployment
+that rejects the field, listed or not, is answered once without it and is not asked again while that
+gateway configuration lives (`mayPreferReasoning`, `openai-adapter.ts`). A turn without a letter or
 digit in any script ("?!", "👍") costs no call. Every worded turn, a question too, reaches the model:
 whether it states a fact is the model's to read, not a rule's.
 
@@ -132,7 +131,7 @@ whether it states a fact is the model's to read, not a rule's.
 triggering request (or `UNKNOWN_CORRELATION_ID` for a timer) as parent. The settled line records the
 closed trigger and outcome, Chat, turn, learned, skipped, memory-off, forgotten and failed counts,
 the capture action count, the Chats still pending, the backlog it found (`backlogTurnCount`, the
-turns waiting in the Chats it read, at most one page each, and `oldestBacklogAgeMs`, how long the
+user turns after each visited Chat’s learned position, including erasure replays, and `oldestBacklogAgeMs`, how long the
 oldest of them had waited; #4844), the learner calls it made (`learnerCallCount`), the duration and, for a cancelled pass, the cancellation
 latency. The learning model call carries the pass id as its parent correlation, and the
 existing `memory.learn.extraction`, `memory.learn.dropped` and `memory.learn.relation` lines carry

@@ -21,17 +21,16 @@ engineering environments, not for standing or unbounded authority or hosted mult
 ## Coding run confinement
 
 Keiko checks governed tools against the active mode and authority. The operating system's
-additional controls depend on the execution path. On Windows, the Workbench prefers a container
-or a verified supervisor for project checks. If neither is available, Keiko asks the person first. After a yes, approved checks can run on
-a private project copy with the signed-in account's file permissions and network access. The copy
-protects the original project from ordinary test output. It does not isolate the process from
-other files the account can access. Keiko checks live authority and package-script trust before
-running those checks. On Windows, Build supports edits and project checks. Plan is read-only.
+additional controls depend on the execution path. Native Windows Workbench commands use the
+signed-in Windows account. Separate project checks prefer a container or verified supervisor.
+If neither is available, Keiko asks before running these checks on a private copy.
+That copy protects the original project from ordinary test output. The account's file and
+network permissions still apply. Keiko checks live authority and package-script trust.
 
 | Platform               | Boundary                                                                                                                                                                                                                                                                                                                 | Network from the run                                                                                                                                                  | Evidence                                                                                                                                                                                  |
 | ---------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | macOS                  | Seatbelt limits ordinary file writes to the opened folder and the run's private area. `.env` files (except `.env.example`), the account's SSH and cloud credential folders, Git's stored credentials, Keychain and clipboard services are restricted. The Endpoint Security extension is not active in current releases. | Below Full access, Seatbelt restricts direct internet, local network and name resolution. Loopback services remain reachable. Full access allows direct internet use. | [macOS coding boundary](coding-runtime/macos-native-boundary.md), each statement with its test                                                                                            |
-| Windows                | The supervisor creates a per-run AppContainer and Job Object. If it is missing or blocked at startup, Keiko asks first and after a yes runs a standard child under the user's account and tracks observed processes for cleanup.                                                                                         | The AppContainer uses Keiko's named-pipe routes. For a standard child the host network policy applies.                                                                | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes)                                   |
+| Windows                | Native Workbench commands run with the Windows account’s permissions. Keiko tracks observed processes for cleanup.                                                                                                                                                                                                       | The host network policy applies.                                                                                                                                      | [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md#d21--the-runtime-supervisor-relays-the-confined-trees-loopback-traffic-through-named-pipes)                                   |
 | Linux (community tier) | Linux namespaces through bubblewrap or `unshare`. Without namespace support the runtime does not start.                                                                                                                                                                                                                  | A private network namespace whose only route leads to Keiko's model gateway.                                                                                          | [ADR-0043 D12](adr/ADR-0043-enforced-execution-isolation.md#d12--macos-and-linux-are-product-wired-windows-remains-fail-closed), [ADR-0183](adr/ADR-0183-linux-desktop-community-tier.md) |
 
 When Keiko cannot track every process of a macOS run, the Coding Workbench says so once: “The macOS
@@ -39,15 +38,18 @@ sandbox confines this run”. The Seatbelt limits in the table above still apply
 processes it knows to end with the run, but cannot confirm that every one has ended. Nothing is
 required.
 
-With the Windows sandbox, the folder a run works in must be on the drive Windows runs from, usually
-`C:`. A run in a folder on another drive or on a network share is refused. This also applies to the
-worktrees Keiko creates: if Keiko's state folder is on another drive, set `KEIKO_STATE_DIR` to a
-folder inside your home folder on the Windows drive, for example
-`C:\Users\<you>\.keiko-c`, and restart Keiko. Keiko does not move your existing data there. If your
-home folder is on another drive, `KEIKO_STATE_DIR` cannot point to the Windows drive: start
-`keiko start` from a folder on that drive without the variable, so the state folder is `.keiko` in it.
-The folder packages and the portable app cannot run a task with the sandbox then. The repository
-itself may stay on another drive when the run works in a new worktree.
+Native Windows Workbench commands use the permissions of your signed-in account. When you select
+an ordinary folder or local checkout, Keiko works in it directly. For a task in a new Git worktree,
+Keiko edits that worktree. Either working folder can be on another local drive.
+
+Earlier versions used a Windows sandbox that required the working folder on the system volume,
+the drive where Windows is installed (usually `C:`). That restriction ended for native Workbench
+tasks with [ADR-0043 D21](adr/ADR-0043-enforced-execution-isolation.md). You can leave Keiko's
+state folder and your project on their current drives.
+
+A separate Windows project check can use a container. When the verified Windows supervisor runs
+a check on the host, Keiko copies the project into a private temporary folder and runs the check
+there. The result records which execution path the check used.
 
 A project check or governed command ends together with the processes it started, so a dev server
 that a script leaves running is stopped when that step ends. On Windows without the sandbox this is
@@ -79,32 +81,23 @@ Keep secrets out of project files and prompts. Filters for known credentials can
 sensitive value. On macOS, treat startup environment variables as accessible to other processes
 under the same account.
 
+### Protection on Windows
+
+The model runs commands without a sandbox and with the permissions of your signed-in Windows
+account. Keiko explains this once per installation and keeps it in the Workbench details.
+Your chosen mode decides when Keiko asks for approval. Changing projects or opening a chat from an
+earlier version keeps these rules. An old sandbox preference has no effect.
+
+The Windows Workbench starts OpenCode directly. It needs no supervisor to start a task.
+Keiko supplies search, tracks processes it observes for cleanup, and records the run.
+For native commands, Keiko sets RemoteSigned for PowerShell in its child process. MachinePolicy and
+UserPolicy take precedence. Closing the run leaves the computer's settings alone.
+
 ### Without the Windows sandbox
 
-When Windows does not start the supervisor, the Coding Workbench asks before the first run: “Run
-without the Windows sandbox?”. Nothing starts without the sandbox until a person has answered. A yes
-holds for every window and task until Keiko is started again. After a no the prompt stays in the
-composer, and the next start asks again. If a run has its sandbox and only its project checks would
-have none, the run waits while the Coding Workbench asks about the checks. A no there stops the
-checks of that run; the run itself goes on. Only a paired browser window can answer; no run, model
-or tool can.
-
-A run that then works without the supervisor says so once: “This run works without the Windows sandbox”. Closing the notice closes it in every window, task and browser
-tab until Keiko is started again. The details of the run keep the full explanation.
-
-- **What is missing.** The run has no AppContainer and no Job Object. OpenCode runs with the file
-  permissions of the signed-in account, and the network policy of the computer applies.
-- **What still holds.** Keiko checks every governed tool request against the mode and the
-  authority, asks for approval where the mode requires it, and keeps the audit trail. It tracks the
-  processes it can observe for cleanup after the run.
-- **What you can do.** Nothing is required. If application control blocks the supervisor, the IT
-  team can allow `keiko-runtime-supervisor.exe` in the `runtime\native` folder of the Keiko
-  installation. Keiko starts a verified private copy of it from a temporary folder for each run, so
-  a rule for the original path alone is not enough. Allow the file by its hash
-  (`Get-FileHash keiko-runtime-supervisor.exe`); the hash can change with an update. The file is not
-  signed, so there is no publisher to allow. The
-  [troubleshooting page](troubleshooting/windows-npm-coding-workbench.md) shows how to find out why
-  it did not start.
+Separate project checks still follow their own protection rules. If a check needs permission
+to run without its supervisor, Keiko asks before the check. Only a paired browser can answer.
+See [Windows troubleshooting](troubleshooting/windows-npm-coding-workbench.md).
 
 ## Workspace trust-boundary rules
 

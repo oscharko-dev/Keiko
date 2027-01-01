@@ -812,7 +812,7 @@ it.each(["workspace-changed", "version-changed"] as const)(
 
 /**
  * A database with the runtime's persistence contract (`opencodePersistenceContract.ts`), holding
- * the one session `SESSION` in `WORKSPACE`.
+ * the one idle session `SESSION` in `WORKSPACE`.
  */
 function realisticDatabase(path: string): void {
   const database = new DatabaseSync(path);
@@ -827,7 +827,7 @@ function realisticDatabase(path: string): void {
       'DROP TABLE kv; CREATE TABLE kv ("key" TEXT PRIMARY KEY, "value", "time_created", "time_updated")',
     );
     database
-      .prepare("INSERT INTO session_v2 (id, directory, version) VALUES (?, ?, ?)")
+      .prepare("INSERT INTO session_v2 (id, directory, version, doorbell) VALUES (?, ?, ?, 0)")
       .run(SESSION, WORKSPACE, OPENCODE_PINNED_VERSION);
     database
       .prepare("INSERT INTO session_message (id, session_id, data) VALUES ('msg_1', ?, 'x')")
@@ -1391,6 +1391,43 @@ describe("binding a run to a fork of the retained session", () => {
     expect(bound).toMatchObject({ ok: true, sessionId: "ses_fork_1" });
     expect(fake.calls).toContain(`fork:${SESSION}:msg_2`);
   });
+
+  it.each([1, 2])(
+    "counts a scheduled prompt but only forks at an operator boundary (%i)",
+    async (ordinal) => {
+      const rows = turns().map((row) =>
+        row.id === "msg_2"
+          ? {
+              ...row,
+              type: "synthetic",
+              metadata: { source: "automation", automation: { id: "aut_1" } },
+            }
+          : row,
+      );
+      const fake = fakeClient({
+        sessions: (calls) =>
+          calls.includes(`remove:${SESSION}`) ? [session("ses_fork_1")] : [session(SESSION)],
+        messages: { [SESSION]: rows },
+      });
+      const bound = await bindContinuedSession(
+        fake.client,
+        FORK({
+          kind: "fork",
+          sourceTaskId: TASK,
+          boundary: { kind: "turn", ordinal, userTurnCount: 3 },
+        }),
+        WORKSPACE,
+        undefined,
+      );
+      if (ordinal === 1) {
+        expect(bound).toMatchObject({ ok: false, reason: "fork-boundary-unresolved" });
+        expect(fake.calls.some((call) => call.startsWith("fork:"))).toBe(false);
+      } else {
+        expect(bound).toMatchObject({ ok: true, sessionId: "ses_fork_1" });
+        expect(fake.calls).toContain(`fork:${SESSION}:msg_3`);
+      }
+    },
+  );
 
   it.each([
     ["more user turns than the runtime has", { ordinal: 1, userTurnCount: 4 }],

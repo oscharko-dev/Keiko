@@ -85,7 +85,7 @@ describe("a package of many large parts", () => {
     };
     // The control: with a larger input limit the same package is read.
     expect(await parseWith(800_000)).toEqual([]);
-    expect(await parseWith(400_000)).toEqual(["MALFORMED_INPUT"]);
+    expect(await parseWith(400_000)).toEqual(["OVERSIZED_FILE"]);
   });
 });
 

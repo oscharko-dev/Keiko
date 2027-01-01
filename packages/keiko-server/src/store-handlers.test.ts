@@ -2452,44 +2452,48 @@ describe("DELETE /api/projects", () => {
         removeRepository: runtimeLane(),
         pruneRetainedSessions: vi.fn(source === "session-prune" ? fail : (): number => 0),
       } as unknown as UiHandlerDeps["codingRuntimeOrchestrator"],
+      ...(source === "open-revert-prune" ? { pruneOpenReverts: fail } : {}),
     };
   }
 
-  it.each(["workspace-cleanup", "binding-read", "binding-detach", "session-prune"])(
-    "removes the repository when its %s step fails, and says so",
-    async (source) => {
-      store.createProject(projDir);
-      const records: { readonly source?: unknown; readonly correlationId?: unknown }[] = [];
-      const correlationId = "6c2d8e10-3f4a-4b5c-8d9e-0a1b2c3d4e5f";
-      const sink = createBufferedServerLogSink();
-      setServerLogger(createServerLogger({ sink, level: "info" }));
-      try {
-        const result = await handleDeleteProject(
-          {
-            ...directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
-            correlationId,
+  it.each([
+    "workspace-cleanup",
+    "binding-read",
+    "binding-detach",
+    "session-prune",
+    "open-revert-prune",
+  ])("removes the repository when its %s step fails, and says so", async (source) => {
+    store.createProject(projDir);
+    const records: { readonly source?: unknown; readonly correlationId?: unknown }[] = [];
+    const correlationId = "6c2d8e10-3f4a-4b5c-8d9e-0a1b2c3d4e5f";
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const result = await handleDeleteProject(
+        {
+          ...directRouteContext(`/api/projects?path=${encodeURIComponent(projDir)}`).ctx,
+          correlationId,
+        },
+        deps({
+          ...failingCleanupDeps(source),
+          diagnostics: {
+            record: (record: (typeof records)[number]): number => records.push(record),
           },
-          deps({
-            ...failingCleanupDeps(source),
-            diagnostics: {
-              record: (record: (typeof records)[number]): number => records.push(record),
-            },
-          }),
-        );
-        expect(result).toMatchObject({ status: 204 });
-        expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
-          outcome: "removed",
-          completeness: "partial",
-        });
-      } finally {
-        resetServerLogger();
-      }
-      expect(store.listProjects()).toHaveLength(0);
-      expect(records).toEqual([
-        expect.objectContaining({ source: `store-handlers.${source}`, correlationId }),
-      ]);
-    },
-  );
+        }),
+      );
+      expect(result).toMatchObject({ status: 204 });
+      expect(expectActivityLogProof("project.removal.outcome", removalLine(sink))).toMatchObject({
+        outcome: "removed",
+        completeness: "partial",
+      });
+    } finally {
+      resetServerLogger();
+    }
+    expect(store.listProjects()).toHaveLength(0);
+    expect(records).toEqual([
+      expect.objectContaining({ source: `store-handlers.${source}`, correlationId }),
+    ]);
+  });
 
   it("records the plain refusal of a repository with Coding tasks under the request's correlation", async () => {
     store.createProject(projDir);
@@ -2894,6 +2898,41 @@ describe("GET /api/chats", () => {
     const body = (await res.json()) as { chats: { title: string }[] };
     expect(body.chats).toHaveLength(2);
     expect(body.chats.map((chat) => chat.title)).toEqual(["Chat 2", "Chat 1"]);
+  });
+
+  it("pages only visible chats even with managed worktrees above, between and below them", () => {
+    const managedRoot = join(tmp, "managed-worktrees");
+    const worktree = join(managedRoot, "task");
+    mkdirSync(worktree, { recursive: true });
+    store.createProject(projDir);
+    store.createProject(worktree);
+    store.createChat(worktree, "Oldest internal", "m1");
+    const first = store.createChat(projDir, "First visible", "m1");
+    store.createChat(worktree, "Internal", "m1");
+    const last = store.createChat(projDir, "Last visible", "m1");
+    store.createChat(worktree, "Newest internal", "m1");
+    const read = (query: string): { chats: { id: string }[]; nextCursor?: string } => {
+      const { ctx } = directRouteContext("/api/chats?history=1" + query, "");
+      const result = handleListChats(ctx, { ...deps(), managedTaskWorkspaceRoot: managedRoot });
+      expect(result.status).toBe(200);
+      return result.body as { chats: { id: string }[]; nextCursor?: string };
+    };
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      const newest = read("&limit=1");
+      expect(newest.chats.map((chat) => chat.id)).toEqual([last.id]);
+      const older = read("&limit=1&cursor=" + String(newest.nextCursor));
+      expect(older.chats.map((chat) => chat.id)).toEqual([first.id]);
+      expect(older.nextCursor).toBeUndefined();
+      const both = read("&limit=2");
+      expect(both.chats.map((chat) => chat.id)).toEqual([last.id, first.id]);
+      expect(both.nextCursor).toBeUndefined();
+      const pages = sink.events.filter((event) => event.op === "chat.history.read");
+      expect(pages.map((event) => event.extra?.withheldChatCount)).toEqual([1, 2, 3]);
+    } finally {
+      resetServerLogger();
+    }
   });
 
   // The history of the project opened last hid every chat of another folder from the person.

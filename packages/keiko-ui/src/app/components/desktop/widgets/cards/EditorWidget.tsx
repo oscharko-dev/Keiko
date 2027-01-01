@@ -82,7 +82,7 @@ import {
   type EditorDirtyByPane,
 } from "./editorDirtyState";
 import { EditorEmptyState } from "./EditorEmptyState";
-import { deleteEditorHotExitSnapshot } from "./editorHotExitStore";
+import { discardEditorHotExitSnapshot } from "./editorHotExitSchedule";
 import {
   sameEditorOutlineSnapshot,
   type EditorOutlineRevealRequest,
@@ -368,7 +368,10 @@ function DirtyCloseDialog(props: {
         <p>{tUi("editor.ui.unsavedHint")}</p>
         <ul>
           {props.pending.dirtyFiles.map((file) => (
-            <li key={file}>{file}</li>
+            <li key={file}>
+              <FileTypeIcon name={file} size={14} inline />
+              {file}
+            </li>
           ))}
         </ul>
         {props.pending.error !== undefined ? <p role="alert">{props.pending.error}</p> : null}
@@ -391,7 +394,7 @@ function DirtyCloseDialog(props: {
           </button>
           <button
             type="button"
-            className="ed-icon-action"
+            className="ed-reload"
             onClick={props.onCancel}
             disabled={props.pending.saving}
           >
@@ -956,7 +959,7 @@ export function EditorWidget({
           setPendingClose({
             ...pendingClose,
             saving: false,
-            error: "Save failed. The close action was not applied.",
+            error: tUi("editor.ui.closeSaveFailed"),
           });
           return;
         }
@@ -964,7 +967,7 @@ export function EditorWidget({
       pendingClose.apply();
       setPendingClose(null);
     })();
-  }, [dirtyByPane, pendingClose, requestExternalSave]);
+  }, [dirtyByPane, pendingClose, requestExternalSave, tUi]);
 
   const discardPendingClose = useCallback((): void => {
     if (pendingClose === null || pendingClose.saving) return;
@@ -982,7 +985,7 @@ export function EditorWidget({
       // widget's own clean-delete effect cannot be relied on here: applying the close unmounts that
       // widget in the same React commit as the dirty flag is cleared, so the effect never runs.
       // Deletion is scoped to the still-current workspace root (apply() may switch roots afterward).
-      void deleteEditorHotExitSnapshot(workspaceRoot, path);
+      void discardEditorHotExitSnapshot(workspaceRoot, path);
     }
     pendingClose.apply();
     setPendingClose(null);
@@ -1140,7 +1143,7 @@ export function EditorWidget({
   const dropHotExitSnapshotForMutatedPath = useCallback(
     (path: string): void => {
       if (dirtyFilesUnderPath(dirtyByPane, path).length > 0) return;
-      void deleteEditorHotExitSnapshot(workspaceRoot, path);
+      void discardEditorHotExitSnapshot(workspaceRoot, path);
     },
     [dirtyByPane, workspaceRoot],
   );
@@ -2129,7 +2132,9 @@ export function EditorWidget({
             >
               <FileTypeIcon name={draggedTab.file} />
               <span className="ed-tab-drag-ghost-label">{draggedTab.file}</span>
-              <span className="ed-tab-drag-ghost-close">×</span>
+              <span className="ed-tab-drag-ghost-close">
+                <CloseIcon size={14} />
+              </span>
             </div>,
             document.body,
           )

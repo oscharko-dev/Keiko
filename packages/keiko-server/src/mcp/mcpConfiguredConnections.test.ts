@@ -476,6 +476,65 @@ it("resolves all remote header credentials in one verified Settings decision", a
   }
 });
 
+it("admits an attached connection with credentials from one verified Settings read", async () => {
+  const f = fixture(
+    {
+      kind: "remote",
+      url: "https://synthetic.example.test/mcp",
+      headers: { "x-fixture": { secretEnv: "KEIKO_MCP_SECRET_FIRST" } },
+    },
+    { KEIKO_MCP_SECRET_FIRST: { server: "notes", value: "synthetic-first-secret-value" } },
+  );
+  const read = vi.spyOn(f.store, "read");
+  let readsAtAttach = 0;
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: (options) => {
+      readsAtAttach = read.mock.calls.length;
+      return Promise.resolve({
+        tools,
+        signal: options.signal,
+        call: () => Promise.resolve({ content: [] }),
+        close: () => Promise.resolve(),
+      });
+    },
+  });
+  managers.push(manager);
+  try {
+    await manager.connect(f.server.name, "initial-attach");
+    expect(read.mock.calls.length - readsAtAttach).toBe(1);
+  } finally {
+    read.mockRestore();
+  }
+});
+
+it("preserves a credential-store read error after attaching and closes the incomplete connection", async () => {
+  const f = fixture({ kind: "remote", url: "https://synthetic.example.test/mcp" });
+  const fault = new Error("Synthetic credential store read error");
+  const close = vi.fn(() => Promise.resolve());
+  const read = vi.spyOn(f.store, "admittedSecrets").mockImplementation(() => {
+    throw fault;
+  });
+  const manager = createConfiguredMcpConnections({
+    settings: f.store,
+    stateDir: f.root,
+    log: { write: () => undefined },
+    egress: () => undefined,
+    connect: ({ signal }) =>
+      Promise.resolve({ tools, signal, call: () => Promise.resolve({ content: [] }), close }),
+  });
+  managers.push(manager);
+  try {
+    await expect(manager.connect(f.server.name, "initial-attach")).rejects.toBe(fault);
+    expect(close).toHaveBeenCalledOnce();
+  } finally {
+    read.mockRestore();
+  }
+});
+
 it("ends a canceled relay wait while the shared attachment continues", async () => {
   const f = fixture();
   const opening = deferred<AbortSignal>();
@@ -659,6 +718,53 @@ describe("admitting a configured local stdio owner", () => {
     ]);
     expect(f.connect).not.toHaveBeenCalled();
   });
+});
+
+// ADR-0043 D21: Settings says on Windows, and only there, that a local server runs outside the sandbox.
+describe("local servers outside the sandbox", () => {
+  const LOCAL = { kind: "local", command: [process.execPath], environment: {} } as const;
+  const REMOTE = { kind: "remote", url: "https://synthetic.example.test/mcp" } as const;
+  it.each([
+    { platform: "win32", transport: LOCAL, enabled: true, unsupported: false, outside: true },
+    { platform: "win32", transport: LOCAL, enabled: false, unsupported: false, outside: undefined },
+    { platform: "win32", transport: LOCAL, enabled: true, unsupported: true, outside: undefined },
+    { platform: "win32", transport: REMOTE, enabled: true, unsupported: false, outside: undefined },
+    { platform: "darwin", transport: LOCAL, enabled: true, unsupported: false, outside: undefined },
+    { platform: "linux", transport: LOCAL, enabled: true, unsupported: false, outside: undefined },
+  ] as const)(
+    "reports it on $platform for $transport.kind, enabled $enabled, unsupported $unsupported",
+    ({ platform, transport, enabled, unsupported, outside }) => {
+      const f = fixture(transport);
+      if (!enabled)
+        f.store.update(
+          {
+            expectedRevision: f.store.read("test").revision,
+            servers: [{ ...f.server, enabled: false }],
+            secrets: {},
+          },
+          "test",
+        );
+      const host = vi.spyOn(process, "platform", "get").mockReturnValue(platform);
+      let manager: ConfiguredMcpConnections;
+      try {
+        manager = createConfiguredMcpConnections({
+          settings: f.store,
+          stateDir: f.root,
+          log: { write: () => undefined },
+          egress: () => undefined,
+          nativeOwner: {
+            resolve: () => Promise.resolve(undefined),
+            unsupported: () => unsupported,
+            close: () => Promise.resolve(),
+          },
+        });
+      } finally {
+        host.mockRestore();
+      }
+      managers.push(manager);
+      expect(manager.inspect("test")[0]?.outsideSandbox).toBe(outside);
+    },
+  );
 });
 
 describe("configured MCP connections", () => {

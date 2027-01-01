@@ -1,3 +1,4 @@
+import type { VerificationReserveRefusal } from "../gitDelivery/verifiedCommitTypes.js";
 import { createHash, randomBytes } from "node:crypto";
 
 import { checkOrderNowMs } from "../gitDelivery/checkOrder.js";
@@ -26,7 +27,7 @@ import type {
   CodingVerificationExecutedObserver,
 } from "./codingToolFacadePorts.js";
 import type { CodingToolAction, CodingToolResult } from "./codingToolIpc.js";
-import { isOpenCodeNativeDeliveryToolName } from "./opencodeNativeDeliveryTools.js";
+import { isOpenCodeKeikoServedNativeToolName } from "./opencodeNativeDeliveryTools.js";
 import type { CodingRuntimeAuthorityService } from "./runtimeAuthorityService.js";
 
 /**
@@ -229,29 +230,35 @@ export function createCodingToolNativeSettlementFacet(
   const verification = nativeVerificationTracker(observers.verification);
   return {
     refused: (call): void => {
-      refused.add(nativeCallKey(call));
+      const key = nativeCallKey(call);
+      // A refused replay must never mark the original, still-running check as denied.
+      if (!verification.owns(key)) refused.add(key);
     },
     settled: (input): CodingToolNativeSettlement => {
-      // A Keiko delivery tool is served by this facade, which settles its every request itself;
-      // counting the runtime's report of the same call would count it twice (#3897).
-      if (isOpenCodeNativeDeliveryToolName(input.tool)) return "duplicate";
+      // A Keiko tool is served by this facade, which settles its every request itself; counting
+      // the runtime's report of the same call would count it twice (#3897).
+      if (isOpenCodeKeikoServedNativeToolName(input.tool)) return "duplicate";
       const key = nativeCallKey(input);
       if (settled.has(key)) return "duplicate";
       settled.add(key);
       const action = nativeToolAction(input.tool);
       const refusedByPolicy = refused.take(key);
+      verification.settled(key, input, refusedByPolicy);
       onToolSettled?.(action, nativeToolStatus(input, refusedByPolicy));
       // A native edit the runtime applied is the run's edit like a governed one: it needs a check
       // at its own revision before the run can succeed (#3901). The plan agent's private notes are
       // planning and need none.
       if (action === "edit" && input.state === "succeeded" && input.workspaceEdit !== false)
         observers.observeEditOutcome?.({ kind: "applied", changedPaths: input.changedPaths });
-      verification.settled(key, input, refusedByPolicy);
       return "counted";
     },
-    verificationAdmitted: (call, kind, resources): void => {
-      verification.admitted(nativeCallKey(call), kind, resources);
+    verificationAdmitted: (call, kind, resources): VerificationReserveRefusal | undefined => {
+      const key = nativeCallKey(call);
+      if (settled.has(key) || refused.has(key)) return "busy";
+      return verification.admitted(key, kind, resources);
     },
+    verificationShell: verification.shell,
+    verificationStopped: verification.stopped,
     verificationDenied: (): void => {
       observers.verification?.blocked?.("verification-command-denied");
     },
@@ -280,7 +287,14 @@ interface PendingNativeVerification {
 }
 
 interface NativeVerificationTracker {
-  readonly admitted: (key: string, kind: VerificationKind, resources?: readonly string[]) => void;
+  readonly owns: (key: string) => boolean;
+  readonly admitted: (
+    key: string,
+    kind: VerificationKind,
+    resources?: readonly string[],
+  ) => VerificationReserveRefusal | undefined;
+  readonly shell: NonNullable<CodingToolNativeSettlementFacet["verificationShell"]>;
+  readonly stopped: () => void;
   readonly settled: (
     key: string,
     input: CodingToolNativeSettlementInput,
@@ -288,8 +302,68 @@ interface NativeVerificationTracker {
   ) => void;
 }
 
+function pendingVerification(
+  hooks: CodingToolNativeVerificationHooks,
+  kind: VerificationKind,
+  resources: readonly string[],
+  commitProof: CodingToolNativeCommitProof | undefined,
+): PendingNativeVerification {
+  return {
+    kind,
+    resources,
+    credited: hooks.credited?.(resources, true) ?? [],
+    editRevision: hooks.revision?.(),
+    executed: hooks.admitted?.(),
+    admittedAtMs: checkOrderNowMs(),
+    startedAt: performance.now(),
+    commitProof,
+  };
+}
+
 function scopeOfCheck(digest: string | undefined): { readonly checkScopeDigest?: string } {
   return digest === undefined ? {} : { checkScopeDigest: digest };
+}
+
+// A producer may replay either half of a handoff. Never reassign a shell id to another
+// reservation. Ambiguous or excess ids fall back to the run's process-tree receipt.
+function discardCheck(entry: PendingNativeVerification): void {
+  entry.commitProof?.discard?.();
+}
+
+function backgroundChecks(pending: Map<string, PendingNativeVerification>): {
+  readonly observe: NativeVerificationTracker["shell"];
+  readonly active: (key: string) => boolean;
+  readonly clear: () => void;
+} {
+  const calls = new Set<string>();
+  const shells = new Map<string, string | undefined>();
+  const finish = (id: string): void => {
+    const key = shells.get(id);
+    if (key === undefined) return;
+    const entry = pending.get(key);
+    if (entry !== undefined) discardCheck(entry);
+    pending.delete(key);
+    shells.set(id, undefined);
+    calls.delete(key);
+  };
+  return {
+    observe: (event): void => {
+      if (event.state === "running") {
+        const key = nativeCallKey(event);
+        if (!pending.has(key) || calls.has(key)) return;
+        calls.add(key);
+        if (shells.has(event.shellId)) shells.set(event.shellId, undefined);
+        else if (shells.size < NATIVE_SETTLEMENT_MEMORY_MAX) shells.set(event.shellId, key);
+        return;
+      }
+      finish(event.shellId);
+    },
+    active: (key): boolean => calls.has(key),
+    clear: (): void => {
+      calls.clear();
+      shells.clear();
+    },
+  };
 }
 
 /**
@@ -303,58 +377,86 @@ function nativeVerificationTracker(
   hooks: CodingToolNativeVerificationHooks | undefined,
 ): NativeVerificationTracker {
   const pending = new Map<string, PendingNativeVerification>();
+  const jobs = backgroundChecks(pending);
   return {
-    admitted: (key, kind, resources = []): void => {
-      if (hooks === undefined) return;
-      if (pending.size >= NATIVE_SETTLEMENT_MEMORY_MAX)
-        pending.delete(pending.keys().next().value ?? "");
-      pending.set(key, {
-        kind,
-        resources,
-        credited: hooks.credited?.(resources, true) ?? [],
-        editRevision: hooks.revision?.(),
-        executed: hooks.admitted?.(),
-        admittedAtMs: checkOrderNowMs(),
-        startedAt: performance.now(),
-        commitProof: hooks.commitProof?.(),
-      });
+    shell: jobs.observe,
+    owns: (key): boolean => pending.has(key),
+    admitted: (key, kind, resources = []): VerificationReserveRefusal | undefined => {
+      if (hooks === undefined) return undefined;
+      // Never evict an active command to make room for a new check.
+      if (pending.size >= NATIVE_SETTLEMENT_MEMORY_MAX || pending.has(key)) return "busy";
+      const proof = hooks.commitProof?.();
+      if (typeof proof === "string") return proof;
+      try {
+        pending.set(key, pendingVerification(hooks, kind, resources, proof));
+      } catch (error) {
+        proof?.discard?.();
+        throw error;
+      }
+      return undefined;
+    },
+    stopped: (): void => {
+      for (const [key, entry] of pending) {
+        discardCheck(entry);
+        pending.delete(key);
+      }
+      jobs.clear();
     },
     settled: (key, input, refusedByPolicy): void => {
       const entry = pending.get(key);
       if (entry === undefined || hooks === undefined) return;
+      // Completion of a shell tool can mean handoff. Silence is never proof of process exit.
+      if (jobs.active(key)) return;
+      if (input.exitCode === undefined && !refusedByPolicy) return;
       pending.delete(key);
-      if (refusedByPolicy || input.exitCode === undefined) return;
-      // The admission saw the line's commands; the finished line shows whether its status is the
-      // check's own. A line whose status another command decided proves nothing either way.
-      if (input.exitStatusCheck !== entry.kind) return;
-      const exitCode = input.exitCode;
-      const result = nativeResult(entry, exitCode, scopeOfCheck(input.checkScopeDigest));
-      const { passed, durationMs, arrivedAtMs, checkScopeDigest } = result;
-      hooks.publish({ ...result, kind: entry.kind, executed: entry.executed });
-      const credited = passed ? creditedKinds(hooks, entry, input.ownWorkdir === true) : [];
-      entry.commitProof?.settle({
-        passed,
-        ...scopeOfCheck(checkScopeDigest),
-        kinds: [entry.kind, ...credited],
-        exitCode,
-        durationMs,
-        arrivedAtMs,
-      });
-      for (const kind of credited) {
-        hooks.publish({ ...result, kind, executed: entry.executed, creditedBy: entry.kind });
-      }
+      settleForeground(hooks, entry, input, refusedByPolicy);
     },
   };
+}
+
+function settleForeground(
+  hooks: CodingToolNativeVerificationHooks,
+  entry: PendingNativeVerification,
+  input: CodingToolNativeSettlementInput,
+  refused: boolean,
+): void {
+  const { exitCode } = input;
+  if (refused || exitCode === undefined || input.exitStatusCheck !== entry.kind) {
+    discardCheck(entry);
+    return;
+  }
+  let handedOff = false;
+  try {
+    const result = nativeResult(entry, exitCode, input);
+    const { passed, durationMs, arrivedAtMs, checkScopeDigest } = result;
+    const credited = passed ? creditedKinds(hooks, entry, input.ownWorkdir === true) : [];
+    entry.commitProof?.settle({
+      passed,
+      ...scopeOfCheck(checkScopeDigest),
+      kinds: [entry.kind, ...credited],
+      exitCode,
+      durationMs,
+      arrivedAtMs,
+    });
+    handedOff = true;
+    hooks.publish({ ...result, kind: entry.kind, executed: entry.executed });
+    for (const kind of credited) {
+      hooks.publish({ ...result, kind, executed: entry.executed, creditedBy: entry.kind });
+    }
+  } finally {
+    if (!handedOff) discardCheck(entry);
+  }
 }
 
 // Stamped once: the display and the commit proof hold this red result from the same instant.
 function nativeResult(
   entry: PendingNativeVerification,
   exitCode: number,
-  checked: ReturnType<typeof scopeOfCheck>,
+  { checkScopeDigest, ownWorkdir, workdir }: CodingToolNativeSettlementInput,
 ): Omit<CodingToolNativeVerificationResult, "kind" | "executed" | "creditedBy"> {
   return {
-    ...checked,
+    ...scopeOfCheck(checkScopeDigest),
+    line: { resources: entry.resources, startFolder: ownWorkdir === true ? workdir : "." },
     passed: exitCode === 0,
     editRevision: entry.editRevision,
     admittedAtMs: entry.admittedAtMs,

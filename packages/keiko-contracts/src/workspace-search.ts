@@ -5,6 +5,10 @@ import type {
 } from "./connected-context.js";
 import { isValidLineRange, isValidScopePath } from "./connected-context.js";
 import type { EditorPatchRejectionReason } from "./editor-patch-apply.js";
+import {
+  MAX_RECURSIVE_TEXT_FILE_BYTES,
+  WORKSPACE_PORTABLE_PATH_MAX_BYTES,
+} from "./workspace-contract-primitives.js";
 
 declare global {
   interface RegExpConstructor {
@@ -76,6 +80,7 @@ export interface WorkspaceReplacePreviewRequest {
   readonly query: string;
   readonly mode: WorkspaceSearchMode;
   readonly caseSensitive: boolean;
+  readonly wholeWord?: boolean | undefined;
   readonly includeGlobs: readonly string[];
   readonly excludeGlobs: readonly string[];
   readonly replacement: string;
@@ -108,8 +113,9 @@ export interface WorkspaceReplacePreviewResponse {
   readonly truncated: boolean;
   readonly omittedFileCount: number;
   // KEIKO-0645/KEIKO-0645-r3: distinguishes the cause of `truncated`. `omittedFileCount` counts
-  // files that matched the query but were dropped by the per-request `maxFiles` cap inside
-  // buildReplacePreviewFiles -- a precise "replace-file-omitted" signal. `searchTruncationReasons`
+  // files that matched the query but were dropped inside buildReplacePreviewFiles, by the
+  // per-request `maxFiles` cap or because the replaced file would exceed
+  // WORKSPACE_REPLACE_MAX_RESULT_BYTES -- a precise "replace-file-omitted" signal. `searchTruncationReasons`
   // is the upstream `searchText` coverage cause list (see `ContextCoverageTruncationReason`): it
   // covers bounded-search exits generally, not just a distinct matching file being dropped -- for
   // example "match-cap" fires when the overall match budget is exhausted while still inside one
@@ -121,14 +127,25 @@ export interface WorkspaceReplacePreviewResponse {
   readonly searchTruncationReasons: readonly ContextCoverageTruncationReason[];
 }
 
+/** One reviewed file: the hash names the exact content whose edits the preview showed. */
 export interface WorkspaceReplaceApplyFile {
   readonly path: string;
   readonly baseContentHash: string;
-  readonly edits: readonly WorkspaceReplacePreviewEdit[];
 }
 
+/**
+ * Applies a reviewed preview. It names the replace once, with the terms the preview was computed
+ * from, and never lists the edits: the server derives them again with the preview's own rule from
+ * content the hash proves unchanged, so they are the reviewed ones. The size of the request
+ * therefore does not depend on how many matches a preview found.
+ */
 export interface WorkspaceReplaceApplyRequest {
   readonly root: string;
+  readonly query: string;
+  readonly mode: WorkspaceSearchMode;
+  readonly caseSensitive: boolean;
+  readonly wholeWord?: boolean | undefined;
+  readonly replacement: string;
   readonly files: readonly WorkspaceReplaceApplyFile[];
 }
 
@@ -150,6 +167,11 @@ export const WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES = 64 * 1024;
 // JSON writes one byte of text as at most six (a control character as `\u0001`).
 const JSON_ESCAPE_EXPANSION = 6;
 /**
+ * The largest file a replace produces, in UTF-8 bytes. A preview leaves a file out that would grow
+ * beyond it, and apply refuses the same file, so both sides decide by this one bound.
+ */
+export const WORKSPACE_REPLACE_MAX_RESULT_BYTES = 2 * MAX_RECURSIVE_TEXT_FILE_BYTES;
+/**
  * The largest preview request a server reads: the longest valid replacement in its longest JSON
  * form, and as much room for the other fields as a search request has.
  */
@@ -159,6 +181,17 @@ const MAX_GLOBS = 32;
 const MAX_GLOB_LENGTH = 200;
 export const WORKSPACE_SEARCH_MAX_RESULTS = 200;
 export const WORKSPACE_REPLACE_MAX_FILES = 200;
+// The keys, the hash and the punctuation of one apply file, rounded up.
+const REPLACE_APPLY_FILE_OVERHEAD_BYTES = 256;
+/**
+ * The largest apply request a server reads: what a preview request may hold, and the most files a
+ * preview returns, each with the longest valid path in its longest JSON form. No preview the server
+ * accepts therefore leads to an apply request it refuses to read.
+ */
+export const WORKSPACE_REPLACE_APPLY_MAX_BODY_BYTES =
+  WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES +
+  WORKSPACE_REPLACE_MAX_FILES *
+    (WORKSPACE_PORTABLE_PATH_MAX_BYTES * JSON_ESCAPE_EXPANSION + REPLACE_APPLY_FILE_OVERHEAD_BYTES);
 const TEXT_ENCODER = new TextEncoder();
 const SHA256_HEX = /^[a-f0-9]{64}$/u;
 const REGEX_META_CHARS = new Set(["\\", "(", ")", "[", "]", "{", "}", "+", "*", "?", "|"]);
@@ -366,19 +399,20 @@ export function regexSafetyIssue(source: string): string | undefined {
   const safeSource = safeRegexSource(source);
   if (safeSource === undefined) return "query regex invalid";
   try {
-    new RegExp(safeSource);
+    new RegExp(safeSource, "u");
   } catch {
     return "query regex invalid";
   }
   return undefined;
 }
 
-function regexEscapeToken(character: string): string | undefined {
+function regexEscapeToken(character: string, inClass: boolean): string | undefined {
   switch (character) {
     case "b":
       return String.raw`\b`;
     case "B":
-      return String.raw`\B`;
+      // Inside a class the legacy escape denotes a literal B. Unicode mode requires it bare.
+      return inClass ? "B" : String.raw`\B`;
     case "d":
       return String.raw`\d`;
     case "D":
@@ -435,7 +469,7 @@ function safeRegexCharacterClass(
     if (character === "\\") {
       const escapedCharacter = source[index + 1];
       if (escapedCharacter === undefined) return undefined;
-      output += regexEscapeToken(escapedCharacter) ?? RegExp.escape(escapedCharacter);
+      output += regexEscapeToken(escapedCharacter, true) ?? RegExp.escape(escapedCharacter);
       index += 1;
     } else if (character === "^" && index === start + 1) {
       output += "^";
@@ -466,7 +500,7 @@ function safeRegexSource(source: string): string | undefined {
     if (character === "\\") {
       const escapedCharacter = source[index + 1];
       if (escapedCharacter === undefined) return undefined;
-      output += regexEscapeToken(escapedCharacter) ?? RegExp.escape(escapedCharacter);
+      output += regexEscapeToken(escapedCharacter, false) ?? RegExp.escape(escapedCharacter);
       index += 1;
     } else {
       output += regexOperatorToken(character) ?? RegExp.escape(character);
@@ -485,7 +519,7 @@ export function compileSafeWorkspaceSearchRegex(source: string, caseSensitive: b
   if (issue !== undefined) throw new TypeError(issue);
   const safeSource = safeRegexSource(source);
   if (safeSource === undefined) throw new TypeError("query regex invalid");
-  return new RegExp(safeSource, caseSensitive ? "g" : "gi");
+  return new RegExp(safeSource, caseSensitive ? "gu" : "giu");
 }
 
 function validateRoot(root: unknown, reasons: string[]): void {
@@ -534,11 +568,7 @@ function validateGlobs(value: unknown, field: string, reasons: string[]): void {
   }
 }
 
-function validateSharedRequest(value: unknown, reasons: string[]): void {
-  if (!isRecord(value)) {
-    reasons.push("request invalid");
-    return;
-  }
+function validateSearchTerms(value: Record<string, unknown>, reasons: string[]): void {
   validateRoot(value.root, reasons);
   if (!WORKSPACE_SEARCH_MODES.includes(value.mode as WorkspaceSearchMode)) {
     reasons.push("mode invalid");
@@ -547,54 +577,27 @@ function validateSharedRequest(value: unknown, reasons: string[]): void {
   if (typeof value.caseSensitive !== "boolean") {
     reasons.push("caseSensitive invalid");
   }
+  if (value.wholeWord !== undefined && typeof value.wholeWord !== "boolean") {
+    reasons.push("wholeWord invalid");
+  }
+}
+
+function validateSharedRequest(value: unknown, reasons: string[]): void {
+  if (!isRecord(value)) {
+    reasons.push("request invalid");
+    return;
+  }
+  validateSearchTerms(value, reasons);
   validateGlobs(value.includeGlobs, "includeGlobs", reasons);
   validateGlobs(value.excludeGlobs, "excludeGlobs", reasons);
 }
 
-function validateReplaceEdit(value: unknown, reasons: string[]): void {
-  if (!isRecord(value) || !isRecord(value.range)) {
-    reasons.push("edit invalid");
-    return;
+function validateReplacement(replacement: unknown, reasons: string[]): void {
+  if (typeof replacement !== "string") {
+    reasons.push("replacement invalid");
+  } else if (utf8ByteLength(replacement) > WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES) {
+    reasons.push("replacement too large");
   }
-  const range = value.range;
-  // The four bounds and their ORDERING are one rule with one reason string: each bound was
-  // previously checked in isolation, so a backwards range reached the patch applier, which would
-  // slice from a start position after its end. The sibling isValidLineRange in connected-context.ts
-  // already enforces this ordering for line ranges; an out-of-order range is malformed and is
-  // rejected, never silently swapped.
-  if (!isWellFormedEditRange(range)) {
-    reasons.push("edit range invalid");
-  }
-  if (typeof value.originalText !== "string" || typeof value.newText !== "string") {
-    reasons.push("edit text invalid");
-  }
-}
-
-function isPositiveInteger(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) && value >= 1;
-}
-
-function isWellFormedEditRange(range: Record<string, unknown>): boolean {
-  if (
-    !isPositiveInteger(range.startLine) ||
-    !isPositiveInteger(range.startColumn) ||
-    !isPositiveInteger(range.endLine) ||
-    !isPositiveInteger(range.endColumn)
-  ) {
-    return false;
-  }
-  return !isBackwardsRange(range.startLine, range.startColumn, range.endLine, range.endColumn);
-}
-
-// A zero-width range (end === start) is a legal insertion point and stays accepted.
-function isBackwardsRange(
-  startLine: number,
-  startColumn: number,
-  endLine: number,
-  endColumn: number,
-): boolean {
-  if (endLine < startLine) return true;
-  return endLine === startLine && endColumn < startColumn;
 }
 
 function validateApplyFile(value: unknown, reasons: string[]): void {
@@ -608,11 +611,6 @@ function validateApplyFile(value: unknown, reasons: string[]): void {
   if (typeof value.baseContentHash !== "string" || !SHA256_HEX.test(value.baseContentHash)) {
     reasons.push("file baseContentHash invalid");
   }
-  if (!Array.isArray(value.edits) || value.edits.length === 0) {
-    reasons.push("file edits invalid");
-    return;
-  }
-  for (const edit of value.edits) validateReplaceEdit(edit, reasons);
 }
 
 export function validateWorkspaceSearchRequest(value: unknown): ValidationResult {
@@ -621,9 +619,6 @@ export function validateWorkspaceSearchRequest(value: unknown): ValidationResult
   if (isRecord(value)) {
     if (!isPositiveIntegerWithin(value.maxResults, WORKSPACE_SEARCH_MAX_RESULTS)) {
       reasons.push("maxResults invalid");
-    }
-    if (value.wholeWord !== undefined && typeof value.wholeWord !== "boolean") {
-      reasons.push("wholeWord invalid");
     }
     if (
       value.scopePath !== undefined &&
@@ -661,11 +656,7 @@ export function validateWorkspaceReplacePreviewRequest(value: unknown): Validati
   const reasons: string[] = [];
   validateSharedRequest(value, reasons);
   if (isRecord(value)) {
-    if (typeof value.replacement !== "string") {
-      reasons.push("replacement invalid");
-    } else if (utf8ByteLength(value.replacement) > WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES) {
-      reasons.push("replacement too large");
-    }
+    validateReplacement(value.replacement, reasons);
     if (!isPositiveIntegerWithin(value.maxFiles, WORKSPACE_REPLACE_MAX_FILES)) {
       reasons.push("maxFiles invalid");
     }
@@ -679,7 +670,8 @@ export function validateWorkspaceReplaceApplyRequest(value: unknown): Validation
     reasons.push("request invalid");
     return buildResult(reasons);
   }
-  validateRoot(value.root, reasons);
+  validateSearchTerms(value, reasons);
+  validateReplacement(value.replacement, reasons);
   if (!Array.isArray(value.files) || value.files.length === 0) {
     reasons.push("files invalid");
   } else if (value.files.length > WORKSPACE_REPLACE_MAX_FILES) {

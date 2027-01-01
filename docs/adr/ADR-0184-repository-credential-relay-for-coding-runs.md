@@ -97,8 +97,10 @@ authenticates the capability itself.
   person's `settings-security.xml`, and the npm auth keys scoped to a registry (`_authToken`,
   `_auth`, `username` with `_password`). Environment reads use a filtered copy of Keiko's
   environment: names starting with `KEIKO_` and the names of model providers and gateways are
-  never visible to a resolver. The resolved credential stays in the relay; the run's settings carry
-  the capability instead.
+  never visible to a `${…}` reference. uv's `UV_INDEX_<NAME>_USERNAME`/`_PASSWORD` are read by that
+  fixed form instead, so an index may be named `aws` or `gateway` and still reaches no other
+  variable. The resolved credential stays in the relay; the run's settings carry the capability
+  instead.
 - **An environment credential is as private as Keiko's exec environment.** `${env.NAME}` (Maven)
   and `${NAME}` (npm) are read from Keiko's own process environment. A variable the person exported
   in the shell that starts Keiko sits in the server's exec environment, and Node cannot scrub that
@@ -385,10 +387,9 @@ D9) and up to three redirects (D3). The difference follows from what each relay 
   activates by `-P` reaches its real URL without a credential, and an inactive-profile repository that
   shares an id with a bound one makes that id unrelayed (`id-ambiguous`), never a credential for the
   other host.
-- **Python on Windows.** uv reads its user file under `XDG_CONFIG_HOME` on macOS and Linux. On
-  Windows the run's uv file is written both there and under the run's private profile
-  (`AppData\Roaming\uv`); which one a given uv release reads there has not been qualified on a
-  Windows machine yet.
+- **Python on Windows.** With a configured index the run sets `UV_CONFIG_FILE` to its private
+  `uv.toml`. It also keeps a copy under the private roaming profile. The Windows launch still
+  needs qualification on a Windows machine.
 - **Other package managers.** Yarn Berry, Go, Cargo and NuGet are not routed through the relay.
 - **Wrapper downloads not covered.** `gradlew` takes its distribution URL from the project, and the
   run cannot redirect it. Below Full access, a Maven version the person has not installed is not

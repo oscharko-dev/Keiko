@@ -222,6 +222,33 @@ describe("EditorRuntimeWidget format-on-save result cap", () => {
     expect(surface.props?.fileModel.dirty).toBe(true);
   });
 
+  it.each(["the formatting", "the write"])(
+    "names a lost connection in Keiko's words when %s got no answer",
+    async (step) => {
+      vi.mocked(requestEditorFormatting).mockResolvedValue({ edits: [], truncated: false });
+      const lost = new TypeError("Failed to fetch");
+      if (step === "the write") vi.mocked(saveFilesContent).mockRejectedValue(lost);
+      else vi.mocked(requestEditorFormatting).mockRejectedValue(lost);
+
+      await editAndSave();
+
+      await waitFor(() => {
+        expect(surface.props?.saveError).toContain("Keiko did not answer. Try again.");
+      });
+      expect(surface.props?.saveError).not.toContain("Failed to fetch");
+    },
+  );
+
+  it("does not call an answered failure a lost connection", async () => {
+    vi.mocked(requestEditorFormatting).mockRejectedValue(new Error("Unreadable answer"));
+
+    await editAndSave();
+
+    await waitFor(() => {
+      expect(surface.props?.saveError).toContain("The action was not completed. Try again.");
+    });
+  });
+
   it("writes a complete reformat that reports itself uncapped", async () => {
     vi.mocked(requestEditorFormatting).mockResolvedValue({
       edits: [REFORMAT_EDIT],

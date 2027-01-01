@@ -76,6 +76,12 @@ export interface ParseGitHubIssueReferenceOptions {
    * `repository-required` rather than guessed.
    */
   readonly boundOwnerAndRepo?: string | undefined;
+  /**
+   * The canonical web root of the GitHub server the checkout is bound to, resolved by the server
+   * from a verified connection and never taken from the untrusted input. An issue URL must sit
+   * directly below it. Absent, only github.com is a supported host.
+   */
+  readonly webUrl?: string | undefined;
 }
 
 // GitHub login rule: 1–39 characters, alphanumerics and hyphens, no leading or trailing hyphen.
@@ -86,7 +92,9 @@ const REPOSITORY_SEGMENT = /^[A-Za-z0-9._-]{1,100}$/u;
 // ASCII digits only, no leading zero. `\d` remains ASCII-only under `u`:
 // a fullwidth "１２" is not a number here.
 const ISSUE_NUMBER = /^[1-9]\d{0,9}$/u;
-const ISSUE_URL_PREFIX = "https://github.com/";
+/** The web root of github.com, the one GitHub server Keiko recognises without a connection. */
+export const GITHUB_COM_WEB_URL = "https://github.com";
+const SCHEME_LENGTH = "https://".length;
 const RELATIVE_PREFIX = "#";
 
 export function isGitHubOwnerAndRepo(value: string): boolean {
@@ -141,15 +149,23 @@ function referenceFor(ownerAndRepo: string, number: string): GitHubIssueReferenc
   return issueNumber === undefined ? reject("invalid-number") : accept(ownerAndRepo, issueNumber);
 }
 
-// `https://github.com/<owner>/<repo>/issues/<n>` and nothing else: no query, no fragment, no
-// trailing slash, no port, no userinfo, no other host. The scheme and host are compared
-// case-insensitively because both are case-insensitive by specification; the path is not, because
-// a path segment is part of the repository identity and is validated as written.
-function parseIssueUrl(input: string): GitHubIssueReferenceParseResult {
-  if (!input.slice(0, ISSUE_URL_PREFIX.length).toLowerCase().startsWith(ISSUE_URL_PREFIX)) {
-    return reject("unsupported-host");
-  }
-  const path = input.slice(ISSUE_URL_PREFIX.length);
+// The part of an issue URL below the web root, or undefined when it sits below another one. The
+// scheme and host are compared case-insensitively because both are case-insensitive by
+// specification; a path prefix of the web root is not.
+function pathBelowWebRoot(input: string, webUrl: string): string | undefined {
+  const root = `${webUrl}/`;
+  const written = input.slice(0, root.length);
+  const authorityEnd = root.indexOf("/", SCHEME_LENGTH);
+  const normalised = written.slice(0, authorityEnd).toLowerCase() + written.slice(authorityEnd);
+  return normalised === root ? input.slice(root.length) : undefined;
+}
+
+// `<web root>/<owner>/<repo>/issues/<n>` and nothing else: no query, no fragment, no trailing
+// slash, no other port, no userinfo, no other host. The path is compared as written, because a
+// path segment is part of the repository identity.
+function parseIssueUrl(input: string, webUrl: string): GitHubIssueReferenceParseResult {
+  const path = pathBelowWebRoot(input, webUrl);
+  if (path === undefined) return reject("unsupported-host");
   if (path.includes("?") || path.includes("#")) return reject("malformed");
   const segments = path.split("/");
   if (segments.length !== 4) return reject("malformed");
@@ -184,11 +200,12 @@ function parseRelativeForm(
 /**
  * Parse one user-supplied GitHub issue reference.
  *
- * Accepted forms: a full `https://github.com/<owner>/<repo>/issues/<n>` URL, `<owner>/<repo>#<n>`,
- * and — only when `boundOwnerAndRepo` is supplied — `#<n>` or `<n>`. Surrounding whitespace is
- * ignored; nothing else is normalised. A pull-request URL is refused by name so the caller can say
- * so, and every other URL that is not exactly an issue on github.com is refused as either an
- * unsupported host or malformed.
+ * Accepted forms: a full `<web root>/<owner>/<repo>/issues/<n>` URL (the web root is github.com
+ * unless `webUrl` names a connected server), `<owner>/<repo>#<n>`, and — only when
+ * `boundOwnerAndRepo` is supplied — `#<n>` or `<n>`. Surrounding whitespace is ignored; nothing
+ * else is normalised. A pull-request URL is refused by name so the caller can say so, and every
+ * other URL that is not exactly an issue below the web root is refused as either an unsupported
+ * host or malformed.
  */
 export function parseGitHubIssueReference(
   input: string,
@@ -199,7 +216,9 @@ export function parseGitHubIssueReference(
   if (trimmed.length > GITHUB_ISSUE_REFERENCE_MAX_CHARS || hasControlCharacter(trimmed)) {
     return reject("malformed");
   }
-  if (trimmed.includes("://")) return parseIssueUrl(trimmed);
+  if (trimmed.includes("://")) {
+    return parseIssueUrl(trimmed, options.webUrl ?? GITHUB_COM_WEB_URL);
+  }
   if (trimmed.startsWith(RELATIVE_PREFIX) || ISSUE_NUMBER.test(trimmed)) {
     return parseRelativeForm(trimmed, options);
   }

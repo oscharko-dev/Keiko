@@ -4,8 +4,8 @@ import { createBufferedServerLogSink } from "../../../../tests/support/buffered-
 // discard the exception entirely and report the same closed refusal a client sees for a genuinely
 // different remote — losing the errorKind/stack evidence ADR-0173's no-silent-failures contract
 // requires. These tests prove the read failure is now surfaced as body-free structured evidence
-// (through the caller's `onReadFailure` hook, and through the activity log line
-// `prepareGitDeliveryRequest` writes) while the client-visible refusal itself is unchanged.
+// (through the caller's `reportReadFailure` hook, and through the activity log line
+// `prepareGitHubDeliveryRequest` writes) while the client-visible refusal itself is unchanged.
 
 import { execFileSync } from "node:child_process";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -21,10 +21,16 @@ import type { RouteContext } from "../routes.js";
 import { createInMemoryUiStore, type UiStore } from "../store/index.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import {
+  connectedGitHubServer,
+  unreadableGitHubServer,
+} from "../github/connectedServer.test-support.js";
+import { githubComOrigin } from "../github/repositoryOrigin.js";
+import {
+  approvedRepositoryDigest,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
-  gitDeliveryRepositoryBindingMismatch,
-  prepareGitDeliveryRequest,
+  prepareGitHubDeliveryRequest,
+  requestedGitHubOrigin,
   type GitDeliveryRepositoryReadFailure,
 } from "./requestPreparation.js";
 import { permittedGitDeliveryAuthority } from "./runBoundAuthority.test-support.js";
@@ -32,6 +38,8 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
+
+const SILENT = { write: (): void => undefined };
 
 function workspaceAt(root: string): WorkspaceInfo {
   return {
@@ -62,15 +70,17 @@ afterEach(() => {
   rmSync(brokenRoot, { force: true });
 });
 
-describe("gitDeliveryRepositoryBindingMismatch — read-failure evidence", () => {
-  it("fails closed (mismatch=true) and reports body-free structured evidence instead of discarding the exception", async () => {
+describe("requestedGitHubOrigin — read-failure evidence", () => {
+  it("fails closed (no origin) and reports body-free structured evidence instead of discarding the exception", async () => {
     const captured: GitDeliveryRepositoryReadFailure[] = [];
-    const mismatch = await gitDeliveryRepositoryBindingMismatch(
+    const origin = await requestedGitHubOrigin(
+      {},
       workspaceAt(brokenRoot),
       "owner/repo",
+      { activityLog: SILENT },
       (failure) => captured.push(failure),
     );
-    expect(mismatch).toBe(true);
+    expect(origin).toBeUndefined();
     expect(captured).toHaveLength(1);
     const failure = captured[0];
     expect(failure).toBeDefined();
@@ -86,7 +96,7 @@ describe("gitDeliveryRepositoryBindingMismatch — read-failure evidence", () =>
   });
 
   it("does not report a read failure for a clean read that simply names a different remote", async () => {
-    // A real Git worktree with NO origin remote configured → `readVerifiedGitHubOwnerAndRepo`
+    // A real Git worktree with NO origin remote configured → `readVerifiedGitHubOrigin`
     // resolves cleanly to `undefined`, which is a mismatch WITHOUT a read failure — the two must
     // stay distinguishable (a bare non-Git directory would itself fail the `git remote` read, which
     // is not the case this assertion is about).
@@ -94,16 +104,78 @@ describe("gitDeliveryRepositoryBindingMismatch — read-failure evidence", () =>
     try {
       execFileSync("git", ["init", "-q"], { cwd: dir });
       const captured: GitDeliveryRepositoryReadFailure[] = [];
-      const mismatch = await gitDeliveryRepositoryBindingMismatch(
+      const origin = await requestedGitHubOrigin(
+        {},
         workspaceAt(dir),
         "owner/repo",
+        { activityLog: SILENT },
         (failure) => captured.push(failure),
       );
-      expect(mismatch).toBe(true);
+      expect(origin).toBeUndefined();
       expect(captured).toHaveLength(0);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("requestedGitHubOrigin on a connected GitHub server", () => {
+  const SERVER = "https://git.example.test";
+  let root: string;
+
+  beforeEach(() => {
+    root = mkdtempSync(join(tmpdir(), "keiko-gd-origin-"));
+    execFileSync("git", ["init", "-q"], { cwd: root });
+    execFileSync("git", ["remote", "add", "origin", `${SERVER}/acme/app.git`], { cwd: root });
+  });
+
+  afterEach(() => {
+    rmSync(root, { recursive: true, force: true });
+  });
+
+  it("answers the server with the repository, and nothing without the connection", async () => {
+    const connected = connectedGitHubServer(SERVER, ["acme/app"]);
+    await expect(
+      requestedGitHubOrigin(connected, workspaceAt(root), "Acme/App", { activityLog: SILENT }),
+    ).resolves.toEqual({
+      webUrl: SERVER,
+      ownerAndRepo: "acme/app",
+    });
+    await expect(
+      requestedGitHubOrigin(connected, workspaceAt(root), "acme/other", { activityLog: SILENT }),
+    ).resolves.toBeUndefined();
+    await expect(
+      requestedGitHubOrigin({}, workspaceAt(root), "acme/app", { activityLog: SILENT }),
+    ).resolves.toBeUndefined();
+  });
+
+  it("logs unreadable connections as a warning with their cause", async () => {
+    const events: ServerLogEvent[] = [];
+    const observation = {
+      activityLog: { write: (event: ServerLogEvent): number => events.push(event) },
+      correlationId: "request-00000001",
+    };
+    const deps = unreadableGitHubServer(SERVER);
+    await expect(
+      requestedGitHubOrigin(deps, workspaceAt(root), "acme/app", observation),
+    ).resolves.toBeUndefined();
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({
+      level: "warn",
+      errorKind: "read-failed",
+      correlationId: "request-00000001",
+      extra: { outcome: "connection-store-unreadable", causeChain: ["TypeError"] },
+    });
+  });
+
+  // An approval is bound by hash. For github.com the bound value stays what it was.
+  it("binds an approval to the server only where it is not github.com", () => {
+    expect(approvedRepositoryDigest(githubComOrigin("acme/app"))).toEqual({});
+    const [first, second] = [SERVER, "https://other.example.test"].map((webUrl) =>
+      approvedRepositoryDigest({ webUrl, ownerAndRepo: "acme/app" }),
+    );
+    expect(first).toEqual({ repositoryDigest: expect.stringMatching(/^[a-f0-9]{64}$/u) as string });
+    expect(first).not.toEqual(second);
   });
 });
 
@@ -120,7 +192,7 @@ function ctxFor(correlationId: string): RouteContext {
   };
 }
 
-describe("prepareGitDeliveryRequest — repository-mismatch activity log line", () => {
+describe("prepareGitHubDeliveryRequest — repository-mismatch activity log line", () => {
   let store: UiStore;
   let registeredDir: string;
 
@@ -158,7 +230,7 @@ describe("prepareGitDeliveryRequest — repository-mismatch activity log line", 
       store,
     };
 
-    const result = await prepareGitDeliveryRequest(
+    const result = await prepareGitHubDeliveryRequest(
       ctxFor("11111111-1111-4111-8111-111111111111"),
       deps,
       {
@@ -189,14 +261,14 @@ describe("prepareGitDeliveryRequest — repository-mismatch activity log line", 
           readonly causeChain?: readonly string[];
         }
       | undefined;
-    expect(extra?.failureKind).toBe("GitLazyFetchGuardUnsupportedError");
+    expect(extra?.failureKind).toBe("GitProbeFailedError");
     expect(Array.isArray(extra?.frames)).toBe(true);
     expect(Array.isArray(extra?.causeChain)).toBe(true);
     const persisted = expectActivityLogProof(
       "git.delivery.repository.mismatch.emitted-line",
       formatActivityLogProofLine(mismatchEvent ?? {}),
     );
-    expect(persisted).toMatchObject({ failureKind: "GitLazyFetchGuardUnsupportedError" });
+    expect(persisted).toMatchObject({ failureKind: "GitProbeFailedError" });
   });
 });
 

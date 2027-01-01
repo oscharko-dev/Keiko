@@ -3,6 +3,7 @@ import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditorDiagnostic } from "@oscharko-dev/keiko-editor";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
 import {
   resetEditorProblemsStoreForTests,
   setPaneDiagnostics,
@@ -26,6 +27,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetEditorProblemsStoreForTests();
+  window.localStorage.removeItem(I18N_STORAGE_KEY);
 });
 
 describe("ProblemsPanel", () => {
@@ -34,6 +36,65 @@ describe("ProblemsPanel", () => {
     expect(screen.getByTestId("problems-empty")).toBeInTheDocument();
     expect(screen.getByText(/currently open files only/i)).toBeInTheDocument();
   });
+
+  it.each([
+    { locale: "en", notice: /update and review the lockfile, then run verification again/i },
+    { locale: "de", notice: /aktualisiere und prüfe das Lockfile.*Verifikation erneut/i },
+  ] as const)(
+    "shows recovery as a warning when the lockfile differs in $locale",
+    async ({ locale, notice }) => {
+      await loadLocaleMessages(locale);
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      setVerificationReport("/ws", {
+        workspaceRoot: "/ws",
+        results: [
+          {
+            kind: "lint",
+            scriptName: "lint",
+            command: "npm",
+            args: [],
+            status: "skipped",
+            exitCode: null,
+            signal: null,
+            durationMs: 0,
+            truncated: false,
+            redacted: true,
+            outputSummary: "",
+            appliedLimits: [],
+          },
+        ],
+        overallStatus: "failed",
+        startedAtMs: 1,
+        durationMs: 2,
+        counts: {
+          passed: 0,
+          failed: 0,
+          skipped: 1,
+          denied: 0,
+          "timed-out": 0,
+          cancelled: 0,
+          "resource-exceeded": 0,
+        },
+        dependencies: {
+          state: "refused",
+          refusalReason: "lockfile-mismatch",
+          lockfile: "present",
+          exitCode: null,
+          durationMs: 0,
+          detail: "The lockfile is stale.",
+        },
+      });
+      render(
+        <I18nProvider>
+          <ProblemsPanel root="/ws" />
+        </I18nProvider>,
+      );
+
+      expect(screen.getByTestId("problems-row")).toHaveTextContent(notice);
+      expect(screen.getByTestId("problems-row")).toHaveAccessibleName(notice);
+      expect(screen.queryByRole("alert")).toBeNull();
+    },
+  );
 
   it("does not claim there are no problems while verification updates are reconnecting", () => {
     render(<ProblemsPanel root="/ws" />);

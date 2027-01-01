@@ -38,6 +38,7 @@ export const DOCTOR_INVENTORY_OPERATION = defineActivityLogOperation({
   fields: {
     entryCount: COUNT_FIELD,
     runningEntryCount: COUNT_FIELD,
+    runningVersionDiffers: { type: "boolean", dataClass: "closed-enum", required: false },
     runningPathRole: {
       type: "string",
       dataClass: "closed-enum",
@@ -155,6 +156,7 @@ export function doctorInventoryActivityLogEvent(
   correlationId: string,
 ): DoctorInventoryActivityLogEvent {
   const { entries, skipped, readFailures } = inventory;
+  const running = entries.find((entry) => entry.kind === "running-entry");
   const ofKind = (kind: InstallInventoryKind): number =>
     countWhere(entries, (entry) => entry.kind === kind);
   const ofStatus = (status: InstallInventoryStatus): number =>
@@ -165,8 +167,8 @@ export function doctorInventoryActivityLogEvent(
     {
       entryCount: entries.length,
       runningEntryCount: ofKind("running-entry"),
-      runningPathRole:
-        entries.find((entry) => entry.kind === "running-entry")?.pathRole ?? "not-on-path",
+      runningVersionDiffers: running?.installedVersion !== undefined,
+      runningPathRole: running?.pathRole ?? "not-on-path",
       projectBuildCount: ofKind("project-build"),
       projectPackageCount: ofKind("project-package"),
       pathShimCount: ofKind("path-shim"),

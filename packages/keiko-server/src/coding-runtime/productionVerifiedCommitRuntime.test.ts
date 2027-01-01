@@ -1,3 +1,7 @@
+import { bindVerificationFixture } from "../test-support/nativeVerificationRuntime.js";
+import { OpenFailedChecks } from "../gitDelivery/openFailedChecks.js";
+import { createVerifiedCommitService } from "../gitDelivery/verifiedCommitService.js";
+import { gateKey } from "./nativeWriteGate.js";
 import { privateWorkspaceId } from "./runtimeIdentifiers.js";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
@@ -115,6 +119,28 @@ function binding(runId: string): VerifiedCommitRuntimeBinding {
     signal: new AbortController().signal,
   };
 }
+
+it("hands off the checkout to the store and accepts a later tree receipt", () => {
+  const owner = "run-00002";
+  const runtime = deps(owner);
+  const openFailures = new OpenFailedChecks();
+  const service = createVerifiedCommitService({
+    ...runtime,
+    openFailures,
+    context: () => resolveVerifiedCommitContext(runtime, binding(owner)),
+  });
+  bindVerificationFixture(runtime.snapshots.nativeVerification, owner);
+  const reservation = service.reserveVerification?.(root, "native");
+  if (!reservation || typeof reservation === "string") throw new Error("Missing native check");
+  const ledger = runtime.snapshots.nativeVerification;
+  expect(ledger?.busy(gateKey(root))).toBe(true);
+  ledger?.reaped(owner);
+  expect(ledger?.busy(gateKey(root))).toBe(false);
+  const retry = openFailures.admitCommit(gateKey(root));
+  expect(retry).toBeTypeOf("function");
+  retry?.();
+  reservation.release();
+});
 
 // #3384 batch-1 B3-16: this is the last line of defense before an activity-log write --
 // server-log.ts's applyEnvelopeFields never shape-validates the primary `correlationId` field

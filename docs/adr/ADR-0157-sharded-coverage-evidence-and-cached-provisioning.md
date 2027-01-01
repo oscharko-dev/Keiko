@@ -209,6 +209,14 @@ keep. GitHub's default single pending slot is enough by construction: the workfl
 holds one live run per pull request, so at most two of these jobs ever compete. A run that is not a pull request keeps a group
 of one, `ci-sonar-<run_id>`, for the reason the previous paragraph gives.
 
+### Owner change, 2026-12-28 — measure new code once
+
+The [test contract](../qa/test-concept.md) binds coverage to the changed
+inputs. An unchanged product contributes no new product lines. Check changes
+still own their script tests, new-code line coverage at or above 85 percent
+and zero new Sonar findings. A missing report cannot be counted as green.
+The join still requires the declared producers on an ordinary product run.
+
 ## Consequences
 
 The critical path is set by the slowest coverage job plus the finalizer, instead of by their sum.

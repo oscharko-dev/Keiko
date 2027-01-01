@@ -193,9 +193,9 @@ const CHAT_REQUEST_DISPATCH_OPERATION = defineActivityLogOperation({
     // Sampling fields left out because the deployment refused them before; absent when none.
     omittedSamplingFieldCount: { type: "integer", dataClass: "count", required: false },
     // What became of a preference the server only asked for (`reasoningPreference`): `sent`;
-    // `held-back` ("low" for a deployment not yet seen reasoning); `omitted` (the provider rejected
-    // the value); `overridden` (an explicit effort or the tool-calling rule decided). Absent when
-    // the request preferred nothing.
+    // `held-back` ("low" neither listed by the capability nor for a deployment seen reasoning yet);
+    // `omitted` (the provider rejected the value); `overridden` (an explicit effort or the
+    // tool-calling rule decided). Absent when the request preferred nothing.
     reasoningPreference: {
       type: "string",
       dataClass: "closed-enum",
@@ -348,16 +348,23 @@ function rememberChatCompatibility(
 let reasoningOmittedEndpoints = new WeakMap<object, Set<string>>();
 
 // Deployments seen reasoning: an answer that reported reasoning tokens or returned reasoning text
-// (#4844). A "low" preference is sent only to them, so it can only lower what a model already
-// spends and never switch reasoning on for a model that answers without it by default. Learned from
+// (#4844). A "low" preference is sent only to them and to a model whose capability lists "low", so it
+// never switches reasoning on for an undeclared model that answers without it by default. Learned from
 // the provider's own answers, never from a list of model names; keyed and bounded like the memos
 // above.
 let reasoningObservedEndpoints = new WeakMap<object, Set<string>>();
 
-// Requests whose logical call already dropped the preference after a rejection: the compatibility
-// retries outside the reasoning wrapper (stream options, stream) share the request object, so they
-// keep the omission even when the shared memo was not (or could not be) written.
-const reasoningDroppedRequests = new WeakSet();
+// What one logical call settled about its reasoning, keyed like the other per-call memos (the call
+// scope, else the request object).
+interface ReasoningCallState {
+  // Decided at the first send and kept for the whole call (#4844): a concurrent answer or rejection
+  // that changes the shared memos never changes what this call's retries send. A rejection of the
+  // call's own preference turns it to "omitted".
+  preference?: "sent" | "held-back" | "omitted";
+  // Whether the last request body of the call carried a reasoning level, noted at send time.
+  carriedLevel: boolean;
+}
+const reasoningCalls = new WeakMap<object, ReasoningCallState>();
 
 // Deployments that refused a sampling field (a GPT-5 class model takes no `temperature: 0`), keyed by
 // endpoint URL, model id, reasoning level sent (some models refuse the field only while they reason)
@@ -371,7 +378,7 @@ function samplingMemoKey(
   field: SamplingField,
 ): string {
   const effort = reasoningEffortField(request, config).reasoning_effort ?? "default";
-  return `${reasoningEndpointKey(url, config.modelId)}\n${effort}\n${field}`;
+  return memoKey(url, config.modelId, effort, field);
 }
 
 function sentSamplingFields(request: GatewayRequest): readonly SamplingField[] {
@@ -380,12 +387,17 @@ function sentSamplingFields(request: GatewayRequest): readonly SamplingField[] {
   );
 }
 
+// One encoding for every composite memo key: no part can run into the next, whatever it contains.
+function memoKey(...parts: readonly string[]): string {
+  return JSON.stringify(parts);
+}
+
 function reasoningEndpointKey(url: string, modelId: string): string {
-  return `${url}\n${modelId}`;
+  return memoKey(url, modelId);
 }
 
 function reasoningMemoKey(url: string, modelId: string, preference: ReasoningPreference): string {
-  return `${reasoningEndpointKey(url, modelId)}\n${preference}`;
+  return memoKey(url, modelId, preference);
 }
 
 function reasoningOmitted(scope: object, key: string): boolean {
@@ -554,6 +566,8 @@ export interface AdapterDeps {
   readonly costClass: CostClass;
   /** Stable, credential-scoped provider identity before per-call timeout copies are made. */
   readonly compatibilityMemoScope?: object | undefined;
+  /** The reasoning levels the routed model's capability lists; a preferred "low" among them is sent. */
+  readonly declaredReasoningEfforts?: readonly ModelReasoningEffort[] | undefined;
   /**
    * One gateway call's own scope, shared by every attempt of that call (its outage retries too):
    * a request-shape correction the call proved (the output-token field the provider named as
@@ -1489,11 +1503,12 @@ function errorSignal(payload: unknown): string {
 // "max_tokens=N cannot be greater than max_model_len=M"; Anthropic says "prompt is too long",
 // llama.cpp "exceeds the available context size", TGI "`max_new_tokens` must be <= N" — each an
 // overflow like any other, and each a form REPORTED_CONTEXT_WINDOW_PATTERNS reads the window from.
-// llama.cpp names the class in `type` (`exceed_context_size_error`) and the window in `n_ctx`. The
-// exceed clause is bounded on one line: an open `.*` rescans the whole remainder from every
-// occurrence of "context".
+// llama.cpp names the class in `type` (`exceed_context_size_error`) and the window in `n_ctx`.
+// A deadline can expire independently of prompt size, even on a client error. Require a
+// context limit or an adjacent overflow verb before asking the caller to compact.
 const CONTEXT_OVERFLOW_SIGNALS: readonly RegExp[] = [
-  /context[_ -]?length[_ -]?exceeded|context window|context[^\n]{0,120}exceed|maximum context/,
+  /context[_ -]?length[_ -]?exceeded|context window|maximum context/,
+  /context[_ -](?:length|size|limit|tokens?)(?:\b|_)[^\n]{0,120}exceed|context[_ -]exceed/,
   /too many tokens|prompt (?:is )?too long|context overflow|greater than max_model_len/,
   /available context size|exceed_context_size|max_new_tokens`? must be <=/,
 ];
@@ -2685,6 +2700,8 @@ export class OpenAiAdapter implements ProviderAdapter {
   private wireRequest(request: ProviderGatewayRequest, config: ModelProviderConfig): WireRequest {
     const url = chatCompletionsUrl(config);
     const current = this.withRememberedReasoningOmission(request, config, url);
+    this.reasoningCall(request).carriedLevel =
+      reasoningEffortField(current, config).reasoning_effort !== undefined;
     const reasoningPreference = this.reasoningPreferenceOutcome(request, config, url);
     const endpoints = samplingOmittedEndpoints.get(this.deps.compatibilityMemoScope ?? config);
     const omitted = sentSamplingFields(current).filter(
@@ -3080,20 +3097,43 @@ export class OpenAiAdapter implements ProviderAdapter {
     return sent ? request : { ...request, reasoningPreference: undefined };
   }
 
+  private reasoningCall(request: ProviderGatewayRequest): ReasoningCallState {
+    const callScope = this.deps.compatibilityCallScope ?? request;
+    const state = reasoningCalls.get(callScope) ?? { carriedLevel: false };
+    reasoningCalls.set(callScope, state);
+    return state;
+  }
+
   // Whether this deployment gets the request's reasoning preference: not after it rejected that
-  // value, and "low" only where it was seen reasoning (reasoningObservedEndpoints).
+  // value, and "low" only where its capability lists that level or it was seen reasoning
+  // (reasoningObservedEndpoints). A list can be wrong, so a listed level is dropped on a refusal too.
+  // An "off" that was rejected leaves the field away, so a later answer to it counts as the model's
+  // default; a "low" learned that way costs one rejected request where the deployment refuses it.
   private mayPreferReasoning(
     request: ProviderGatewayRequest,
     preference: ReasoningPreference,
     config: ModelProviderConfig,
     url: string,
   ): boolean {
+    const state = this.reasoningCall(request);
+    state.preference ??= this.decideReasoningPreference(preference, config, url);
+    return state.preference === "sent";
+  }
+
+  private decideReasoningPreference(
+    preference: ReasoningPreference,
+    config: ModelProviderConfig,
+    url: string,
+  ): NonNullable<ReasoningCallState["preference"]> {
     const scope = this.deps.compatibilityMemoScope ?? config;
-    if (reasoningDroppedRequests.has(request)) return false;
-    if (reasoningOmitted(scope, reasoningMemoKey(url, config.modelId, preference))) return false;
-    return (
-      preference === "off" || reasoningObserved(scope, reasoningEndpointKey(url, config.modelId))
-    );
+    if (reasoningOmitted(scope, reasoningMemoKey(url, config.modelId, preference))) {
+      return "omitted";
+    }
+    const allowed =
+      preference === "off" ||
+      this.deps.declaredReasoningEfforts?.includes(preference) === true ||
+      reasoningObserved(scope, reasoningEndpointKey(url, config.modelId));
+    return allowed ? "sent" : "held-back";
   }
 
   // What the dispatch line says about the request's reasoning preference.
@@ -3105,12 +3145,8 @@ export class OpenAiAdapter implements ProviderAdapter {
     const preference = request.reasoningPreference;
     if (preference === undefined) return undefined;
     if (!sendsReasoningPreference(request, config)) return "overridden";
-    if (this.mayPreferReasoning(request, preference, config, url)) return "sent";
-    const scope = this.deps.compatibilityMemoScope ?? config;
-    const omitted =
-      reasoningDroppedRequests.has(request) ||
-      reasoningOmitted(scope, reasoningMemoKey(url, config.modelId, preference));
-    return omitted ? "omitted" : "held-back";
+    this.mayPreferReasoning(request, preference, config, url);
+    return this.reasoningCall(request).preference;
   }
 
   // The preference this request puts on the wire, decided before the call.
@@ -3136,16 +3172,6 @@ export class OpenAiAdapter implements ProviderAdapter {
     this.noteReasoning(request, config, usage?.reasoningTokens, bytes);
   }
 
-  // Whether the request put a reasoning level on the wire. A "low" preference that was held back
-  // (the deployment was not yet seen reasoning) did not, so a model only the learner uses still
-  // shows its default.
-  private wireCarriedReasoning(request: GatewayCallRequest, config: ModelProviderConfig): boolean {
-    if (request.reasoningEffort !== undefined) return true;
-    const preference = request.reasoningPreference;
-    if (preference === undefined) return false;
-    return this.mayPreferReasoning(request, preference, config, chatCompletionsUrl(config));
-  }
-
   // Notes a deployment that reasoned in a completed answer to a request that put no reasoning level on
   // the wire (#4844): only the model's own default counts, so an effort a caller chose (a Workbench
   // turn's "high" that switches a model's reasoning on) never makes "low" look like a reduction.
@@ -3155,7 +3181,9 @@ export class OpenAiAdapter implements ProviderAdapter {
     reasoningTokens: number | undefined,
     reasoningBytes: number,
   ): void {
-    if (this.wireCarriedReasoning(request, config)) return;
+    // A "low" preference that was held back put no level on the wire, so a model only the learner
+    // uses still shows its default.
+    if (this.reasoningCall(request).carriedLevel) return;
     if (!answerShowsReasoning(reasoningTokens, reasoningBytes)) return;
     const scope = this.deps.compatibilityMemoScope ?? config;
     const key = reasoningEndpointKey(chatCompletionsUrl(config), config.modelId);
@@ -3190,7 +3218,7 @@ export class OpenAiAdapter implements ProviderAdapter {
     const key = reasoningMemoKey(url, config.modelId, sent);
     first.dispose();
     this.logChatCompatibilityRetry(url, config, first.response.status, "reasoning_effort");
-    reasoningDroppedRequests.add(request);
+    this.reasoningCall(request).preference = "omitted";
     const retry = await run();
     if (retry.response.ok) rememberReasoningOmitted(scope, key);
     else await this.forgetIfRejectedAgain(retry, config, scope, key);

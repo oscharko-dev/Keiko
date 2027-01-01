@@ -25,6 +25,9 @@
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="reference.css" />
+    <link rel="stylesheet" href="select.css" />
+    <link rel="stylesheet" href="keiko-inputs.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
   </head>
   <body class="ds book">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -43,7 +46,11 @@
       </header>
 
       <div class="row apart">
-        <label class="row"><input type="checkbox" id="density" />Compact density</label>
+        <label class="c-check"
+          ><input type="checkbox" id="density" /><span class="bx" aria-hidden="true"
+            ><span data-licon="check" data-size="12"></span></span
+          >Compact density</label
+        >
         <nav class="row jump" aria-label="Examples">
           <a href="#form">Form</a><a href="#collection">Table and list</a
           ><a href="#matrix">States</a>
@@ -101,31 +108,21 @@
             <label class="compact-stack"
               >Filter by name<input class="c-field" id="filter" type="search" autocomplete="off"
             /></label>
-            <label class="compact-stack"
-              >View<span class="c-select"
-                ><select id="view">
-                  <option>Table</option>
-                  <option>List</option></select
-                ><span
-                  class="ico chev"
-                  data-licon="chevron"
-                  data-size="16"
-                  aria-hidden="true"
-                ></span></span
-            ></label>
-            <label class="compact-stack"
-              >Refresh state<span class="c-select"
-                ><select id="refresh">
-                  <option>Ready</option>
-                  <option>Loading</option>
-                  <option>Failed</option></select
-                ><span
-                  class="ico chev"
-                  data-licon="chevron"
-                  data-size="16"
-                  aria-hidden="true"
-                ></span></span
-            ></label>
+            <div class="compact-stack">
+              <label for="view-trigger">View</label>
+              <keiko-select id="view" aria-label="View">
+                <span data-option="Table">Table</span>
+                <span data-option="List">List</span>
+              </keiko-select>
+            </div>
+            <div class="compact-stack">
+              <label for="refresh-trigger">Refresh state</label>
+              <keiko-select id="refresh" aria-label="Refresh state">
+                <span data-option="Ready">Ready</span>
+                <span data-option="Loading">Loading</span>
+                <span data-option="Failed">Failed</span>
+              </keiko-select>
+            </div>
           </div>
           <output id="result" class="hint"
             ><span class="mark" data-licon="info" data-size="18" aria-hidden="true"></span
@@ -191,7 +188,9 @@
         <h2>Show progress only when measured</h2>
         <div class="box stack">
           <label class="compact-stack"
-            >Indexing · 8 of 12 files<progress max="12" value="8">8 of 12</progress></label
+            >Indexing · 8 of 12 files<progress class="c-reference-progress" max="12" value="8">
+              8 of 12
+            </progress></label
           >
           <p class="hint">
             <span class="mark" data-licon="clock" data-size="18" aria-hidden="true"></span> Waiting
@@ -237,7 +236,9 @@
               <th scope="row">Focus</th>
               <td>
                 Two-pixel --control-focus outline with --control-offset. Scroll into view clear of
-                sticky chrome. Preserve it through async replacement.
+                sticky chrome. Preserve it through async replacement. In forced colors, pane
+                dividers use an inset Highlight outline so keyboard focus survives background
+                replacement.
               </td>
             </tr>
             <tr>
@@ -260,9 +261,9 @@
               <td>
                 Keep the trigger and its width. Guard repeat requests. Mark the region busy, leave a
                 polite status outside it and keep cancellation reachable. The Coding Workbench's
-                repository list stays open when a passing wait begins: its rows are held and a
-                polite status line in the menu says to wait. While it is first being read it says so
-                and never calls the chosen folder unavailable.
+                project, place and branch lists stay open and usable while the workspace is read,
+                opened or switched: a choice counts at once. The start of a run closes them. While
+                it is first being read it says so and never calls the chosen folder unavailable.
               </td>
             </tr>
             <tr>
@@ -310,6 +311,7 @@
       </section>
     </main>
     <script src="theme-control.js"></script>
+    <script src="select.js"></script>
     <script src="reference.js"></script>
     <script src="controls.js"></script>
   </body>

@@ -643,6 +643,115 @@ it("never re-runs what somebody dispatched, on any lane", () => {
   }
 });
 
+describe("release pull requests without a Mac runner", () => {
+  const run = {
+    ...ciRunnerNotAcquired.run,
+    path: ".github/workflows/portable-assets.yml",
+    head_repository: { full_name: "o/r" },
+    repository: { full_name: "o/r" },
+    head_sha: "a".repeat(40),
+    head_branch: "release/cut",
+    run_number: 7,
+    pull_requests: [{ number: 7, base: { ref: "dev" } }],
+  };
+  const jobs = ciRunnerNotAcquired.jobs.map((job) => {
+    if (job.name === "ci")
+      return {
+        ...job,
+        name: "Report release PR packages",
+        steps: [{ name: "Check both Mac package uploads in this attempt", conclusion: "failure" }],
+      };
+    if (isFailedJob(job)) return { ...job, name: "Stage and smoke portable asset (macos-arm64)" };
+    return job;
+  });
+  const pr = { ...ciRunnerNotAcquired, run, jobs };
+
+  it("checks the live PR number, repository, dev base and newest head before retrying", () => {
+    const current = {
+      number: 7,
+      state: "open",
+      base: { ref: "dev" },
+      head: {
+        sha: run.head_sha,
+        ref: run.head_branch,
+        repo: run.repository,
+      },
+    };
+    function observe(pull, runs = [run]) {
+      const request = (path) => {
+        if (path.includes("/annotations?")) return pr.annotations[path.split("/").at(-2)] ?? [];
+        if (path.includes("/jobs?")) return { total_count: jobs.length, jobs };
+        if (path.includes("/pulls?")) return [pull];
+        if (path.includes("/runs?")) return { workflow_runs: runs };
+        return run;
+      };
+      return classifyRun(collectObservation(run.id, { repository: "o/r", request })).decision;
+    }
+    expect(observe(current)).toBe("rerun");
+    for (const change of [
+      { state: "closed" },
+      { number: 8 },
+      { head: { ...current.head, ref: "elsewhere" } },
+      { head: { ...current.head, repo: { full_name: "fork/r" } } },
+      { base: { ref: "other" } },
+      { head: { ...current.head, sha: "b".repeat(40) } },
+    ])
+      expect(observe({ ...current, ...change })).toBe("no-action");
+    expect(observe(current, [run, { ...run, id: run.id + 1, run_number: 8 }])).toBe("no-action");
+  });
+
+  it("requests a whole new attempt for either missing Mac", () => {
+    for (const target of ["macos-arm64", "macos-x64"]) {
+      const legs = jobs.map((job) => ({ ...job, name: job.name.replace("macos-arm64", target) }));
+      const request = vi.fn();
+      const { acted } = runObserver(
+        { mode: "enforce", runId: run.id },
+        { repository: "o/r", collect: () => ({ ...pr, jobs: legs }), request },
+      );
+      expect(acted).toBe(true);
+      expect(request).toHaveBeenCalledExactlyOnceWith(
+        "repos/o/r/actions/runs/" + String(run.id) + "/rerun",
+        "POST",
+      );
+    }
+  });
+
+  it("leaves forks, stale heads, partial inventories, cancellations and exhausted attempts alone", () => {
+    for (const change of [
+      { head_repository: { full_name: "fork/r" } },
+      { conclusion: "cancelled" },
+      { pull_requests: [] },
+      { pull_requests: [null] },
+      { pull_requests: [...run.pull_requests, ...run.pull_requests] },
+      { run_attempt: 3 },
+      { event: "schedule" },
+    ])
+      expect(classifyRun(withRun(pr, change)).decision).toBe("no-action");
+    expect(classifyRun({ ...pr, isCurrent: false }).decision).toBe("no-action");
+    expect(classifyRun({ ...pr, jobsTotal: 4 }).decision).toBe("no-action");
+  });
+
+  it("requires a pinned zero-step Mac failure and no genuine failure", () => {
+    for (const change of [
+      { name: "Stage and smoke portable asset (windows-x64)" },
+      { steps: [{ conclusion: "failure" }] },
+    ]) {
+      const changed = jobs.map((job) => (job.name.includes("macos") ? { ...job, ...change } : job));
+      expect(classifyRun({ ...pr, jobs: changed }).decision).toBe("no-action");
+    }
+    const reportError = jobs.map((job) =>
+      job.name.startsWith("Report")
+        ? { ...job, steps: [{ name: "Checkout", conclusion: "failure" }] }
+        : job,
+    );
+    expect(classifyRun({ ...pr, jobs: reportError }).decision).toBe("no-action");
+    expect(classifyRun({ ...pr, annotations: {} }).decision).toBe("no-action");
+    expect(
+      classifyRun({ ...pr, jobs: [...jobs, failedJobOf(genuineRun).job], jobsTotal: 4 }).decision,
+    ).toBe("no-action");
+  });
+});
+
 describe("the stable tag build", () => {
   const path = ".github/workflows/portable-assets.yml";
   const tagBuild = {
@@ -768,11 +877,24 @@ describe("the dev rehearsal", () => {
   });
 
   it.each([
+    ".github/workflows/macos-native-boundary.yml",
+    ".github/workflows/npm-folder-qualify.yml",
+  ])("does not reserve a PR place for nightly qualification %s", (name) => {
+    const { decision, rerun } = sweep({ active: { in_progress: running(name) } });
+    expect(decision.classification).toBe(CLASSIFICATION.infra);
+    expect(rerun).toHaveBeenCalledExactlyOnceWith(
+      own.id,
+      path,
+      expect.objectContaining({ keepsEarlierStages: false }),
+    );
+  });
+
+  it.each([
     ["requested", ".github/workflows/ci.yml"],
-    ["waiting", ".github/workflows/npm-folder-qualify.yml"],
+    ["waiting", ".github/workflows/portable-assets.yml"],
     ["queued", ".github/workflows/ci.yml"],
     ["pending", ".github/workflows/coding-workbench-customer-shape.yml"],
-    ["in_progress", ".github/workflows/macos-native-boundary.yml"],
+    ["in_progress", ".github/workflows/portable-assets.yml"],
   ])("waits while a %s pull request run of %s needs the runners", (status, workflowPath) => {
     const { decision, rerun } = sweep({ active: { [status]: running(workflowPath) } });
     expect(decision).toMatchObject({
@@ -919,11 +1041,11 @@ describe("the dev rehearsal", () => {
 describe("a re-run of the dev rehearsal", () => {
   const workflow = readFileSync(resolve(repoRoot, ".github/workflows/portable-assets.yml"), "utf8");
 
-  it("fails when the plan no longer gives it the build, so it never turns green unmeasured", () => {
-    expect(workflow).toContain(
-      "if: ${{ github.run_attempt != '1' && steps.plan.outputs.portable-build != 'dev-rehearsal' }}",
-    );
-    expect(workflow).toMatch(/cannot measure this commit\." >&2\n {10}exit 1\n/u);
+  it("measures even a Windows re-run and keeps the planner on the nightly bundle", () => {
+    const { jobs } = parse(workflow);
+    expect(jobs.stage.if).not.toContain("run_attempt");
+    expect(jobs.stage.if).not.toContain("outputs.ready");
+    expect(jobs.assemble.if).toContain("needs.rehearsal-readiness.outputs.ready == 'true'");
   });
 });
 
@@ -1326,6 +1448,8 @@ describe("observer workflow wiring", () => {
       "      checks: read",
       "      contents: read",
       "      pull-requests: read",
+      "      contents: read",
+      "      actions: read",
     ]);
     expect(grants.filter((line) => line.endsWith(": write"))).toHaveLength(1);
   });
@@ -1343,11 +1467,12 @@ describe("observer workflow wiring", () => {
     }
   });
 
-  it("observes the excluded wall-clock lanes so their exclusion is recorded, not silent", () => {
+  it("records exclusions for measurements and live external inputs", () => {
     for (const path of [
       ".github/workflows/nightly-perf-evidence.yml",
       ".github/workflows/mutation-security.yml",
       ".github/workflows/osv-scanner.yml",
+      ".github/workflows/sonar-dev-analysis.yml",
     ]) {
       expect(observedWorkflowNames).toContain(displayNameOf(path));
       expect(RERUN_ELIGIBLE_WORKFLOW_PATHS.has(path)).toBe(false);
@@ -1392,7 +1517,9 @@ describe("observer workflow wiring", () => {
   it("passes the run id and mode through env indirection, never into the run body", () => {
     expect(workflow).toContain('--run-id "$OBSERVED_RUN_ID"');
     expect(workflow).toContain('--mode "$OBSERVER_MODE"');
-    expect(workflow).not.toMatch(/run: \|[\s\S]*\$\{\{/u);
+    for (const job of Object.values(parse(workflow).jobs)) {
+      for (const step of job.steps) expect(step.run ?? "").not.toContain("${{");
+    }
   });
 
   it("keeps the allowlisted lanes pointing at workflow files that exist", () => {
@@ -1406,13 +1533,13 @@ describe("observer workflow wiring", () => {
 describe("the observer's concurrency group", () => {
   // The sweep and every observer of a Portable assets run except a pull-request build's share
   // "portable": such a build is never re-run, so its observer there could only displace a waiting one.
-  it("keeps a pull-request build's observer out of the shared portable group", () => {
+  it("keeps PR and nightly reports out of the shared portable group", () => {
     const { concurrency } = parse(
       readFileSync(resolve(repoRoot, ".github/workflows/infra-failure-retry.yml"), "utf8"),
     );
     expect(concurrency).toEqual({
       group:
-        "infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id || (github.event_name == 'schedule' || github.event.workflow_run.path == '.github/workflows/portable-assets.yml' && github.event.workflow_run.event != 'pull_request') && 'portable' || github.event.workflow_run.id }}",
+        "infra-failure-retry-${{ github.event_name == 'workflow_dispatch' && inputs.run_id || (github.event_name == 'schedule' || github.event.workflow_run.path == '.github/workflows/portable-assets.yml' && github.event.workflow_run.event == 'push') && 'portable' || github.event.workflow_run.id }}",
       "cancel-in-progress": false,
     });
   });

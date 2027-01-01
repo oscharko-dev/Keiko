@@ -1,3 +1,4 @@
+import { openOnlyWorkbench } from "./support/open-only-workbench.js";
 import { selectWorkbenchAction } from "./support/workbench-frame-actions.js";
 // Issue #2386 — Code Task real-authority journey: the browser drives the mounted question / pause /
 // resume / follow-up surfaces against the REAL coding runtime composition. The webServer entry
@@ -514,9 +515,7 @@ async function repairAppSession(page: Page): Promise<void> {
   await page.goto(`/${launcherPairingFragment()}`);
   await expect.poll(() => page.url()).not.toContain("keiko-app-session");
   const launcher = page.getByRole("button", { name: "Coding Workbench", exact: true });
-  await expect(launcher).toBeVisible();
-  // The launcher opens one more Workbench per click, so it is clicked only while none is open.
-  if ((await workbench(page).count()) === 0) await launcher.click();
+  await openOnlyWorkbench(page, launcher);
   await expect(workbench(page)).toBeVisible();
 }
 
@@ -524,6 +523,30 @@ async function runState(page: Page, runId: string): Promise<string | undefined> 
   const snapshot = await page.request.get(`/api/coding-workbench/runtime/runs/${runId}`);
   expect(snapshot.ok()).toBe(true);
   return ((await snapshot.json()) as { readonly state?: string }).state;
+}
+
+async function checkPendingRun(page: Page, runId: string): Promise<void> {
+  const panel = workbench(page);
+  const refresh = panel.getByTestId("coding-runtime-status").getByRole("button", {
+    name: "Refresh status",
+  });
+  const listing = `/api/coding-workbench/runtime/runs/${runId}/questions`;
+  const [snapshot, questions] = await Promise.all([
+    page.waitForResponse(
+      (reply) => new URL(reply.url()).pathname === "/api/coding-workbench/runtime/status",
+    ),
+    page.waitForResponse((reply) => new URL(reply.url()).pathname === listing),
+    refresh.click(),
+  ]);
+  expect(snapshot.ok()).toBe(true);
+  expect(questions.ok()).toBe(true);
+  expect(await snapshot.json()).toMatchObject({ runId });
+  expect(await questions.json()).toMatchObject({
+    questions: expect.arrayContaining([expect.objectContaining({ id: expect.any(String) })]),
+  });
+  await expect(refresh).toBeEnabled();
+  await expect(panel.getByRole("button", { name: "Stop run" })).toBeEnabled();
+  await awaitApproveQuestion(page);
 }
 
 async function proveLiveActivityTimeline(
@@ -543,6 +566,7 @@ async function proveLiveActivityTimeline(
   await expect(timeline.getByText(FUNCTIONAL_PLAN_STEP_READ, { exact: true })).toBeVisible();
   if (!realBinaryJourney) await proveScriptedWorkspaceRead(timeline);
   await proveUnpairedClientReadsNoQuestionText(request, new URL(page.url()).origin, runId);
+  await checkPendingRun(page, runId);
   await answerApproveQuestion(page);
   await proveRealBinaryEditApplied(page, runId);
   await openRealBinaryManualEditor(page);
@@ -588,7 +612,7 @@ function toolActivity(timeline: Locator, tool: string): Locator {
 async function openCompletedTool(row: Locator, label: string): Promise<void> {
   await expect(row).toHaveCount(1);
   await expect(row).toBeVisible();
-  const summary = row.locator("summary");
+  const summary = row.locator(":scope > summary");
   await summary.click();
   await expect(row).toHaveAttribute("open", "");
   await expect(summary.getByText(label, { exact: true })).toBeVisible();
@@ -602,6 +626,7 @@ test("#2386 authority: matches a completed tool with quotes in its identifier", 
       <li>
         <details data-tool-state="succeeded">
           <summary><span title='tool"quoted'>Localized tool name</span></summary>
+          <details><summary>Technical details</summary></details>
           <p>Tool output</p>
         </details>
       </li>

@@ -1,3 +1,4 @@
+import type { PairingHold } from "../coding-app-session/pairingHold.js";
 import type { McpRelayPauseEntry } from "../mcp/mcpCredentialRelay.js";
 import { withTurnGitOutcome, type TurnGitOutcomeLedger } from "./codingRuntimeTurnGitOutcome.js";
 import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
@@ -128,6 +129,7 @@ export interface CodingRuntimeHost {
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   /** Whether the composed tool profile hands the model a shell tool (only `native` does). */
   readonly taskHasShellTool?: boolean | undefined;
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   readonly runtimeCapabilityAuthenticator?:
     | {
         readonly authenticate: (
@@ -248,6 +250,7 @@ export interface CodingRuntimeControlPlaneInput {
   readonly claimRecoveryRetry?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["claimRecoveryRetry"];
+  readonly undoBlocksStart?: ((root: string) => Promise<boolean>) | undefined;
   readonly reserveStartingWorkspace?: Parameters<
     typeof createCodingRuntimeOrchestrator
   >[0]["reserveStartingWorkspace"];
@@ -257,6 +260,8 @@ export interface CodingRuntimeControlPlaneInput {
   /** Process-wide ledger used once at bootstrap before further Workbench views are created. */
   readonly startupSnapshots?: CodingRuntimeSnapshotStore | undefined;
   readonly startupReconciled?: boolean | undefined;
+  /** The process's one pairing hold, kept while startup looks after an interrupted run. */
+  readonly pairingHold?: PairingHold | undefined;
   readonly externalWakes?: boolean | undefined;
   readonly evidence: CodingRuntimeEvidenceAggregator;
   readonly workspaceLifecycle: WorkspaceLifecycleService;
@@ -443,7 +448,12 @@ function runContinuityDependencies(
     history:
       input.historyStore === undefined
         ? undefined
-        : new CodingRuntimeHistory(input.historyStore, input.serverPrincipal, input.activityLog),
+        : new CodingRuntimeHistory(
+            input.historyStore,
+            input.serverPrincipal,
+            input.activityLog,
+            input.sessionContinuity?.blocksCheckoutBranchMove,
+          ),
     sessionContinuity: input.sessionContinuity,
     verificationDebt: input.verificationDebt,
     settledFacts: input.settledFacts,
@@ -458,11 +468,16 @@ function hostRunFacts(
   runtimeHost: CodingRuntimeHost | undefined,
 ): Pick<
   Parameters<typeof createCodingRuntimeOrchestrator>[0],
-  "runEffort" | "taskHasShellTool" | "toolBudgetExhausted" | "confirmRunProtection"
+  | "runEffort"
+  | "taskHasShellTool"
+  | "runShellWithheld"
+  | "toolBudgetExhausted"
+  | "confirmRunProtection"
 > {
   return {
     runEffort: runtimeHost?.runEffort?.read,
     taskHasShellTool: runtimeHost?.taskHasShellTool,
+    runShellWithheld: runtimeHost?.runShellWithheld,
     toolBudgetExhausted: runtimeHost?.toolBudgetExhausted,
     confirmRunProtection: runtimeHost?.confirmRunProtection,
   };
@@ -484,6 +499,8 @@ function createControlPlaneOrchestrator(
     approvalAuthority,
     eventHub,
     snapshots: input.snapshots,
+    undoBlocksStart: input.undoBlocksStart,
+    pairingHold: input.pairingHold,
     evidence: input.evidence,
     workspaceLifecycle: input.workspaceLifecycle,
     launchResolver,

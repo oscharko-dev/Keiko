@@ -126,7 +126,7 @@ function moveInHistory(
   if (target.root !== root) onRootChange?.(target.root);
 }
 
-function restoredDirectory(root: string, path: string | undefined): string | null {
+export function restoredDirectory(root: string, path: string | undefined): string | null {
   if (root.length === 0 || path === undefined) return null;
   return isValidScopePath(path, { mustBeRelative: true }) &&
     !hasControlCharacter(path) &&

@@ -43,6 +43,13 @@ contained a job with zero executed steps at all.
 
 ## Decision
 
+**Portable scheduling amendment after run 52353587468.** The push lane on dev now runs only
+Windows staging and smokes. The historical dev rehearsal retry rules below apply to this push
+lane alone. The nightly portable qualification has its own read-only observer group per run and
+cannot enter the retry lane. It checks both scheduled Mac jobs, including cancelled attempts, and
+reports missing execution as **not measured**. The stable-tag retry policy stays in force.
+
+
 **D1 — The load-bearing evidence is structural; the message signature only narrows it.** A failed
 job classifies `infra` when its step list contains zero steps that reached a terminal state **and**
 one of its failure-level annotations matches a pinned signature. The step count is a fact from the
@@ -59,6 +66,13 @@ the run, not a chosen one. One failed job that executed a step therefore makes t
 never be re-executed behind an infrastructure excuse (ADR-0156: "a real defect may never hide behind
 a slow measurement"). A run with no failed job at all is `genuine` too: the empty set is not
 vacuously infrastructure weather.
+
+**Amendment (#5028, 2026-12-28).** ADR-0178 D12 moved the native boundary and
+npm folder workflows to nightly, manual and publication calls. They no longer
+participate in the pull-request runner reservation. The observer retains the
+reservation for workflows with a pull-request trigger and a Mac runner in
+their job inventory, including portable release builds. The existing nightly
+retry policy and the response to an unreadable list still apply.
 
 **Amendment (#4931, 2026-12-22): an aggregate is not a measurement.** The required `ci` job of
 `ci.yml` runs under `always()`, executes one step and fails because a job it needs failed. Counted as
@@ -105,7 +119,7 @@ on it, and the release decision keeps its own owner-request and exactly-once rul
 
 **Amendment (#4931, 2026-12-22): the macOS lanes and the stable tag build.** The eligible set gains
 `coding-workbench-customer-shape.yml`, `macos-native-boundary.yml` and `portable-assets.yml`. Their
-pull-request, nightly and tag runs judge one committed tree. The first two are pull-request lanes of their own whose macOS
+pull-request, nightly and tag runs judge one committed tree. At the time the first two had their own pull-request lanes whose macOS
 arm64 jobs GitHub left without a runner; run `50950697644` waited 28 minutes for a person. For
 `portable-assets.yml` only the two push builds qualify: a stable tag (`vX.Y.Z`) and the rehearsal of
 `dev` (see the next amendment). A dispatched run of every lane classifies `excluded-lane`: it may carry other inputs, for
@@ -178,6 +192,13 @@ stays bound by its digest (`scripts/lib/portable-stage-attempt.mjs`). The macOS 
 secure-read harness themselves, one macOS job less. A dev rehearsal is still re-run whole, because it
 decides again whether it owns a build.
 
+**Amendment — Mac capacity on release pull requests.** Portable assets may retry a release
+pull request in the same repository when its only failed measurements are Mac staging jobs
+with zero executed steps and a pinned infrastructure annotation. The Linux package report
+joins those results. Confirm the open PR, its current head, dev base and newest run again.
+Use the normal three-attempt bound, always re-running the entire workflow so the files and
+attestations belong to one attempt (ADR-0178 D10). No scheduled PR sweep.
+
 **D5 — Every decision is a redacted record, and dry-run is the default.** The observer writes counts,
 the run id, the workflow file path, the matched signature ids and a fixed reason phrase to its job
 summary — never annotation text, log bodies, branch, commit, actor or title (AGENTS.md §7). The
@@ -242,6 +263,15 @@ makes a red check actionable.
 job-granular-with-dependents; re-running one job of a run whose other failure is genuine would still
 re-execute the genuine one through its dependents. The run-level all-or-nothing rule in D2 is the
 only formulation that cannot re-execute a real defect.
+
+**Extend the observer to jobs cancelled during checkout.** Checkouts consumed the full job budget
+for `Secret scan` (161036754867) and `Coverage shard (scripts 3/3)` (161048753655) before any
+measurement started. Both checkout steps ended `cancelled`, a status also used by deliberate
+cancellation. The coverage run itself ended `cancelled`. Letting the observer re-run these jobs
+would require widening the cancellation or executed-step rules. Instead the two jobs bound each
+checkout attempt to two minutes and permit one second attempt within the same job after a failed
+first checkout. Both attempts use the original checkout inputs. The job still fails if the second
+checkout fails. Every measurement stays downstream of checkout and runs at most once per attempt.
 
 **Classify from the job log instead of the annotation.** Log text is unbounded, attacker-influenceable
 in a pull request, and would put raw bodies inside the decision evidence. The annotation set is

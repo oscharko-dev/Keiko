@@ -235,6 +235,16 @@
     "reason": "An absent, unreadable or invalid own manifest declares no Node.js range; the verdict becomes the closed unknown value that process.started records as nodeSupport. Start is never refused on it."
   },
   {
+    "path": "packages/keiko-cli/src/start-folder-check.ts",
+    "owner": "refusedWrite",
+    "reason": "The write is a question to the operating system and its refusal is the answer: a closed reason that the failed start tells the person; a start through the app also records it on the registered portable.launch.failed line. The error names a folder of the person, so it is not passed on."
+  },
+  {
+    "path": "packages/keiko-cli/src/start-folder-check.ts",
+    "owner": "removeRest",
+    "reason": "Best-effort removal of the small probe file after the write already gave its answer. The start has failed and is reported either way."
+  },
+  {
     "path": "packages/keiko-cli/src/state-paths.ts",
     "owner": "readOpenPrograms",
     "reason": "#4966: the note exists only after a stop that left a program open. An absent or unreadable note is the closed undefined, and keiko stop then leaves out one sentence of advice; the runtime recorded the unproven end of the run on its coding-runtime.reap.stage line before the server wrote the note."
@@ -288,6 +298,16 @@
     "path": "packages/keiko-evidence/src/store.ts",
     "owner": "warnPendingManifestLockRelease",
     "reason": "A throwing terminal Node warning channel must preserve the already settled write or transform refusal. The exact owner stamp is already retained and queued before the warning. The locking test forces this warning failure and proves original-outcome preservation and exact recovery."
+  },
+  {
+    "path": "packages/keiko-evidence/src/store.ts",
+    "owner": "adviseOrder",
+    "reason": "The waiter mark only orders writers; a mark failure leaves the lock to decide, which reports its own failure. (#5012)"
+  },
+  {
+    "path": "packages/keiko-git/src/runner.ts",
+    "owner": "signalledGroup",
+    "reason": "A process group that is gone or was never formed is the closed result false, and the caller then signals the Git child itself. The run still settles with its own exit, abort or timeout result."
   },
   {
     "path": "packages/keiko-local-knowledge/src/bounded-ooxml-package.ts",
@@ -600,6 +620,11 @@
     "reason": "The publication error leaves the transaction as a value, so that the cleanup receipt commits, and is thrown unchanged right after it. Nothing is discarded (#4931)."
   },
   {
+    "path": "packages/keiko-server/src/update-local-state.ts",
+    "owner": "handoffFinished",
+    "reason": "A journal that cannot be read or validated proves no finished update, so the update counts as unfinished: the fail-safe answer. The caller then reports the damaged update record, which refuses the start with its own recorded reason."
+  },
+  {
     "path": "packages/keiko-server/src/update-package-activator.ts",
     "owner": "<anonymous>",
     "reason": "The switching process runs outside Keiko and has no log port. It prints the closed file system code and exits with 1; the pending record stays, so the next start repairs the installation and its outcome is logged."
@@ -731,8 +756,18 @@
   },
   {
     "path": "packages/keiko-tools/src/git-mutation-node.ts",
+    "owner": "execUnstageRows",
+    "reason": "The failed read becomes the closed execution result with its failure category; nothing was changed, and the delivery orchestrator records that result."
+  },
+  {
+    "path": "packages/keiko-tools/src/git-mutation-node.ts",
     "owner": "reportConversionCleanup",
     "reason": "A cleanup report port that throws cannot replace the conversion's result; the lost report, like an absent port, surfaces only as the closed Node process warning KEIKO_GIT_CONVERSION_CLEANUP_UNREPORTED (the same accepted gap as KEIKO_GIT_CLEANUP_UNREPORTED); the port the server wires (logGitIndexCleanupIncomplete) is a plain log write that does not throw (#4573)."
+  },
+  {
+    "path": "packages/keiko-tools/src/git-mutation-node.ts",
+    "owner": "runIndexInfo",
+    "reason": "The failed step becomes the closed execution result with its failure category and step index, which the delivery orchestrator records."
   },
   {
     "path": "packages/keiko-tools/src/git-mutation-node.ts",
@@ -858,5 +893,60 @@
     "path": "packages/keiko-cli/src/state-paths.ts",
     "owner": "isForeignMark",
     "reason": "A mark that cannot be read is not taken for Keiko's: uninstall and repair keep the file and name it as kept."
+  },
+  {
+    "path": "packages/keiko-cli/src/undo-maintenance.ts",
+    "owner": "cleaned",
+    "reason": "The server records its refusal with the reason under the command's correlation id. When the server package itself cannot be loaded, nothing was touched and no log port exists yet. In both cases the command tells the person that data stays and where."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "currentBranch",
+    "reason": "An unreadable or detached HEAD names no branch, so no branch lock is looked at."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "processExists",
+    "reason": "The catch maps the closed ESRCH result and treats every other failure as a living process, so the lock stays."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "processNamespace",
+    "reason": "Without a readable process namespace the signature matches no other process, so the lock stays."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "releaseAbandonedGitLocks",
+    "reason": "A checkout whose Git directory cannot be resolved has no lock to release; the write that follows reports it."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "releaseAbandonedLock",
+    "reason": "A lock that cannot be read or removed stays, and the write that follows reports it as held."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "forgetGitLock",
+    "reason": "A record that cannot be removed is an empty private file; it surfaces as a closed process warning and never changes the write it belonged to."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "openSignedGitLock",
+    "reason": "A lock that cannot be signed still holds; it surfaces as a closed process warning and is only never released after a crash."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "linkUnlessUnsupported",
+    "reason": "Only an existing lock is rethrown. A drive that has no hard links answers with the closed result false, and the lock is then created and signed in two steps."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "discard",
+    "reason": "A file that cannot be removed is the closed result false. The caller then takes its lock back and throws, or keeps the record so that the next start of Keiko releases the lock."
+  },
+  {
+    "path": "packages/keiko-workspace/src/gitAbandonedLock.ts",
+    "owner": "lockNamesRecord",
+    "reason": "A lock that cannot be read counts as naming the record, so the record stays and the original failure is rethrown."
   }
 ]

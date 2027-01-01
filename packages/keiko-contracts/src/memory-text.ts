@@ -16,21 +16,36 @@ export function normalizeMemoryText(text: string): string {
     .toLocaleLowerCase("und");
 }
 
-export function tokenizeMemoryText(text: string): readonly string[] {
-  if (text === "") return [];
-  const split = normalizeMemoryText(text).split(NON_WORD);
-  const seen = new Set<string>();
-  const out: string[] = [];
-  for (const piece of split) {
-    if (piece === "" || seen.has(piece)) continue;
-    seen.add(piece);
-    out.push(piece);
+// Segment before folding marks: Thai word boundaries depend on the written vowels.
+const DICTIONARY_SCRIPT = /[\p{Script=Han}\p{Script=Hiragana}\p{Script=Katakana}\p{Script=Thai}]/u;
+const WORDS = new Intl.Segmenter("und", { granularity: "word" });
+
+const WRITTEN_SEPARATOR = /[^\p{L}\p{N}\p{M}]+/u;
+
+export function* memoryWordSegments(text: string): Iterable<string> {
+  if (!DICTIONARY_SCRIPT.test(text)) return;
+  for (const run of text.split(WRITTEN_SEPARATOR)) {
+    if (!DICTIONARY_SCRIPT.test(run)) continue;
+    for (const { segment, isWordLike } of WORDS.segment(run)) {
+      if (isWordLike && segment !== run) yield segment;
+    }
   }
-  return out;
+}
+
+export function wholeMemoryWords(text: string): readonly string[] {
+  return normalizeMemoryText(text).split(NON_WORD).filter(Boolean);
+}
+
+export function tokenizeMemoryText(text: string): readonly string[] {
+  const seen = new Set(wholeMemoryWords(text));
+  for (const segment of memoryWordSegments(text)) {
+    for (const word of wholeMemoryWords(segment)) seen.add(word);
+  }
+  return [...seen];
 }
 
 const MIN_SHARED_PREFIX_CHARS = 4;
-const MAX_INFLECTION_CHARS = 3;
+const GRAMMATICAL_ENDING = /^(?:s|es|e|n|en|ed|ing)$/u;
 
 // Two tokens are the same word only when one is a short inflection of the other: "Tabelle" reaches
 // "Tabellen", and "Java" does not reach "JavaScript".
@@ -39,7 +54,8 @@ export function sameMemoryWord(a: string, b: string): boolean {
   const [shorter, longer] = a.length < b.length ? [a, b] : [b, a];
   return (
     shorter.length >= MIN_SHARED_PREFIX_CHARS &&
-    longer.length - shorter.length <= MAX_INFLECTION_CHARS &&
-    longer.startsWith(shorter)
+    longer.startsWith(shorter) &&
+    GRAMMATICAL_ENDING.test(longer.slice(shorter.length)) &&
+    !/\p{N}/u.test(shorter)
   );
 }

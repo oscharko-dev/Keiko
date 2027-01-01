@@ -20,11 +20,16 @@ const STAGED: CodingWorkbenchRuntimeRevertState = { ...NEWEST, staged: true };
 
 function renderBar(
   revert: CodingWorkbenchRuntimeRevertState | null,
-  options: { readonly busy?: boolean } = {},
+  options: { readonly busy?: boolean; readonly settled?: boolean } = {},
 ): ReturnType<typeof vi.fn> & { readonly view: ReturnType<typeof render> } {
   const onRevert = vi.fn();
   const view = render(
-    <CodingWorkbenchRevertBar revert={revert} busy={options.busy ?? false} onRevert={onRevert} />,
+    <CodingWorkbenchRevertBar
+      revert={revert}
+      busy={options.busy ?? false}
+      settled={options.settled ?? false}
+      onRevert={onRevert}
+    />,
   );
   return Object.assign(onRevert, { view });
 }
@@ -167,7 +172,7 @@ describe("CodingWorkbenchRevertBar", () => {
 
   it.each([
     ["changed-after-turn", "because the staging changed after the request"],
-    ["head-moved", "because the request made a commit"],
+    ["head-moved", "because a commit was made since"],
   ] as const)(
     "says an index-only undo took nothing back when the outcome is %s",
     (index, reason) => {
@@ -225,6 +230,99 @@ describe("CodingWorkbenchRevertBar", () => {
     expect(screen.queryByRole("group")).toBeNull();
   });
 
+  // FU-1224-09.12: Undo leaves uncertain files alone until explicitly picked.
+  describe("with files that may hold somebody else's changes", () => {
+    const paths = ["send.ts", "src/b.ts", "src/c.ts", "src/d.ts", "src/e.ts", "src/f.ts"] as const;
+    const MIXED = { ...NEWEST, fileCount: 9, unattributed: { count: 8, paths } };
+
+    async function askFor(
+      revert: CodingWorkbenchRuntimeRevertState,
+      settled = true,
+    ): Promise<HTMLElement> {
+      render(
+        <CodingWorkbenchRevertBar
+          revert={revert}
+          settled={settled}
+          busy={false}
+          onRevert={vi.fn()}
+        />,
+      );
+      await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
+      return screen.getByRole("group");
+    }
+
+    it("names them in the question, to the ear as well, with Cancel still focused", async () => {
+      const group = await askFor(MIXED);
+
+      expect(group).toHaveAccessibleName(
+        /^Undo changes made by Keiko.*These files may also contain your changes/u,
+      );
+      expect(group).toHaveAccessibleDescription(/send\.ts/u);
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+      expect(await axe(group)).toHaveNoViolations();
+    });
+
+    it("avoids a no-op when every file needs a choice", async () => {
+      await askFor({ ...MIXED, fileCount: 8, indexPathCount: 1 });
+      const confirm = screen.getByRole("button", { name: "Undo now" });
+      expect(confirm).toBeDisabled();
+      await userEvent.click(screen.getByRole("checkbox", { name: paths[0] }));
+      expect(confirm).toBeEnabled();
+    });
+
+    it("starts unchecked and sends only the paths still selected at confirmation", async () => {
+      const undo = renderBar(MIXED);
+      await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
+      const boxes = screen.getAllByRole("checkbox");
+      for (const box of boxes) expect(box).not.toBeChecked();
+      await userEvent.click(screen.getByRole("checkbox", { name: "src/b.ts" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "send.ts" }));
+      await userEvent.click(screen.getByRole("checkbox", { name: "send.ts" }));
+      await userEvent.click(screen.getByRole("button", { name: "Undo now" }));
+      expect(undo).toHaveBeenCalledWith("undo", ["src/b.ts"]);
+    });
+
+    it("reaches every one by keyboard, and counts those it cannot name", async () => {
+      const group = await askFor(MIXED);
+      expect(group).not.toHaveTextContent("f.ts");
+
+      await userEvent.tab({ shift: true });
+      expect(screen.getByRole("button", { name: "Show 1 more" })).toHaveFocus();
+      await userEvent.keyboard("{Enter}");
+
+      expect(group).toHaveTextContent("f.ts");
+      expect(group).toHaveTextContent("Not listed here: 2.");
+    });
+
+    it("says that there are some even when none can be named", async () => {
+      const group = await askFor({ ...NEWEST, unattributed: { count: 1, paths: [] } });
+      expect(group).toHaveAccessibleDescription(/^Not listed here: 1\./u);
+    });
+
+    it.each([true, false])("promises no Restore (settled: %s)", async (settled) => {
+      const group = await askFor(MIXED, settled);
+      expect(group).not.toHaveTextContent("You can restore the changes");
+      expect(group).toHaveTextContent("you may not be able to restore anything afterwards");
+      expect(group.textContent.includes("it stops first")).toBe(!settled);
+    });
+
+    it("says it in German", () => {
+      expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.undo.unattributed"]).toContain(
+        "Wähle jede Datei aus",
+      );
+    });
+
+    it("asks as before when Keiko's own edits explain every file", async () => {
+      const group = await askFor(NEWEST);
+      expect(group).toHaveTextContent("You can restore the changes until your next request");
+      expect(group).toHaveTextContent(
+        "Once you close Keiko, you can no longer undo or restore these changes here. This also applies if you restore a backup of .keiko.",
+      );
+      expect(group).not.toHaveTextContent("Look at these files first");
+      expect(group).not.toHaveAttribute("aria-describedby");
+    });
+  });
+
   it("retires the confirmation when a newer revision still offers undo", async () => {
     const onRevert = vi.fn();
     const { rerender } = render(
@@ -259,6 +357,18 @@ describe("CodingWorkbenchRevertBar", () => {
     await userEvent.click(screen.getByRole("button", { name: "Restore now" }));
 
     expect(onRevert).toHaveBeenCalledExactlyOnceWith("restore");
+  });
+
+  it.each([false, true])("shows a staged undo without a Restore action (settled %s)", (settled) => {
+    const revert = { ...STAGED, restoreUnavailable: true } as const;
+    renderBar(revert, { settled });
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Undo is staged. Keiko could not verify the file state needed to restore the changes.",
+    );
+    expect(screen.queryByRole("button", { name: "Restore changes" })).toBeNull();
+    expect(screen.getByRole("status").textContent?.includes("Stop the run to keep the undo.")).toBe(
+      !settled,
+    );
   });
 
   it("says what the undo did to the staged changes, and never claims more than it did", () => {
@@ -399,7 +509,7 @@ describe("CodingWorkbenchRevertBar", () => {
     const { rerender } = render(bar(NEWEST));
     await userEvent.click(screen.getByRole("button", { name: "Undo last request" }));
     expect(screen.getByRole("group")).toHaveAccessibleName(
-      "3 files return to the state before your last request. You can restore the changes until your next request, for at most 30 minutes after the run.",
+      "3 files return to the state before your last request. You can restore the changes until your next request, for at most 30 minutes after the run. Once you close Keiko, you can no longer undo or restore these changes here. This also applies if you restore a backup of .keiko.",
     );
     rerender(bar(STAGED));
     expect(screen.getByRole("status")).toHaveTextContent("until your next request");
@@ -590,13 +700,109 @@ describe("CodingWorkbenchRevertBar refused send while unsettled", () => {
 describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
   it("says so in one calm line, politely announced, with nothing to press", async () => {
     const view = render(
-      <CodingWorkbenchRevertBar revert={null} unavailable busy={false} onRevert={vi.fn()} />,
+      <CodingWorkbenchRevertBar
+        revert={null}
+        unavailable="windows"
+        busy={false}
+        onRevert={vi.fn()}
+      />,
     );
 
     expect(screen.getByRole("status")).toHaveTextContent("Undo isn't available on Windows.");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("names a damaged record and only offers dismissal", async () => {
+    const onRevert = renderBar(
+      {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "undo-record-damaged",
+      },
+      { settled: true },
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Check your files before continuing");
+    await userEvent.click(screen.getByRole("button"));
+    expect(onRevert).toHaveBeenCalledExactlyOnceWith("dismiss");
+  });
+
+  it("explains that a restart of Keiko ended Undo", async () => {
+    const view = render(
+      <CodingWorkbenchRevertBar
+        revert={null}
+        unavailable="keiko-restarted"
+        busy={false}
+        onRevert={vi.fn()}
+      />,
+    );
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("You can’t undo the last request because Keiko restarted.");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await axe(view.container)).toHaveNoViolations();
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unavailable.keiko-restarted"]).toBe(
+      "Nach dem Neustart von Keiko kannst du die letzte Anfrage nicht mehr rückgängig machen.",
+    );
+  });
+
+  it("explains an unrecorded turn without offering a destructive action", async () => {
+    const { view } = renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "state-path-too-long",
+    });
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("You can’t undo these changes");
+    expect(notice).toHaveTextContent(
+      "The path of Keiko’s data folder is too long to save the previous file versions.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("addresses the person directly in the German notice", () => {
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unavailable.title"]).toBe(
+      "Du kannst diese Änderungen nicht rückgängig machen",
+    );
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.sessionOnly"]).toContain(
+      "Wenn du Keiko schließt",
+    );
+  });
+
+  it("explains missing snapshots without assuming the operating system", () => {
+    renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "turn-not-recorded",
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Keiko couldn’t record the changes for this request.",
+    );
+    expect(screen.queryByRole("button")).toBeNull();
+  });
+
+  it("says the same for a run whose own state withholds Undo", () => {
+    renderBar({
+      staged: false,
+      fileCount: 0,
+      additions: 0,
+      deletions: 0,
+      unavailable: "windows",
+    });
+
+    expect(screen.getByRole("status")).toHaveTextContent("Undo isn't available on Windows.");
+    expect(screen.queryByRole("button")).toBeNull();
   });
 
   it("says it in German", () => {
@@ -609,5 +815,114 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     const view = render(<CodingWorkbenchRevertBar revert={null} busy={false} onRevert={vi.fn()} />);
 
     expect(view.container).toBeEmptyDOMElement();
+  });
+});
+
+describe("CodingWorkbenchRevertBar after Keiko ended inside an undo", () => {
+  const left = (
+    change: Partial<NonNullable<CodingWorkbenchRuntimeRevertState["interrupted"]>> = {},
+  ): CodingWorkbenchRuntimeRevertState => ({
+    staged: false,
+    fileCount: 0,
+    additions: 0,
+    deletions: 0,
+    interrupted: {
+      action: "undo",
+      written: { count: 30, paths: ["alt/back.txt"] },
+      outstanding: { count: 60, paths: ["alt/open.txt"] },
+      byHand: { count: 0, paths: [] },
+      unclear: { count: 0, paths: [] },
+      ...change,
+    },
+  });
+
+  it("shows only the interrupted Undo when a restart also ended Undo", () => {
+    render(
+      <CodingWorkbenchRevertBar
+        revert={{ ...left(), unavailable: "turn-not-recorded" }}
+        unavailable="keiko-restarted"
+        busy={false}
+        onRevert={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Undo not finished");
+    expect(screen.getByRole("button", { name: "Finish undo" })).toBeVisible();
+  });
+
+  it("says how far the undo came and finishes it with one button", async () => {
+    const onRevert = renderBar(left(), { settled: true });
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Undo not finishedThis undo stopped halfway. Files with the state before your last request: 30 of 90.",
+    );
+    expect(screen.queryByText(/neither state/u)).toBeNull();
+    await userEvent.click(screen.getByRole("button", { name: "Finish undo" }));
+    expect(onRevert).toHaveBeenCalledExactlyOnceWith("undo");
+  });
+
+  it("folds the files and names them by what they show", async () => {
+    const { view } = renderBar(
+      left({ unclear: { count: 1, paths: ["alt/half.txt"] }, staged: true }),
+    );
+
+    expect(screen.getByRole("status")).toHaveTextContent("Files in neither state: 1.");
+    expect(screen.getByRole("status")).toHaveTextContent("may still be staged.");
+    expect(screen.getByText("open.txt")).not.toBeVisible();
+    await userEvent.click(screen.getByText("Show files"));
+    expect(screen.getByText("open.txt")).toBeVisible();
+    expect(screen.getByText("Still to write: 60")).toBeVisible();
+    expect(screen.getByText("Check yourself: 1")).toBeVisible();
+    expect(screen.getByText("Already written: 30")).toBeVisible();
+    expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it.each([
+    ["undo", "Undo done, check GitAll files have the state before your last request.", "still be"],
+    ["restore", "Restore done, check GitAll files have the changes again.", "no longer be"],
+  ] as const)("sends the person to Git when only %s's staging is left", (action, text, staging) => {
+    renderBar(left({ action, outstanding: { count: 0, paths: [] }, staged: true }));
+
+    expect(screen.getByRole("status")).toHaveTextContent(text);
+    expect(screen.getByRole("status")).toHaveTextContent(`may ${staging} staged.`);
+    expect(screen.queryByText(/halfway/u)).toBeNull();
+    expect(screen.queryByRole("button", { name: /^Finish/u })).toBeNull();
+  });
+
+  it("speaks of no files when the undo only changed Git's staging", () => {
+    const none = { count: 0, paths: [] };
+    renderBar(left({ written: none, outstanding: none, staged: true }));
+
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Undo done, check GitWhat the request staged in Git may still be staged.",
+    );
+    expect(screen.queryByText("Show files")).toBeNull();
+  });
+
+  it("offers no button for a rest Keiko cannot write, and says what to do", () => {
+    renderBar(
+      left({
+        outstanding: { count: 0, paths: [] },
+        byHand: { count: 60, paths: ["alt/open.txt"] },
+      }),
+    );
+
+    expect(screen.queryByRole("button", { name: "Finish undo" })).toBeNull();
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "Files Keiko can't write itself: 60. Bring them back with Git or in the Editor.",
+    );
+  });
+
+  it("goes away when the person closes it", async () => {
+    const onRevert = renderBar(left());
+    await userEvent.click(screen.getByRole("button", { name: "Close and don't show again" }));
+    expect(onRevert).toHaveBeenCalledExactlyOnceWith("dismiss");
+  });
+
+  it("names a restore as one and waits while it is finished", async () => {
+    const onRevert = renderBar(left({ action: "restore" }), { busy: true });
+
+    expect(screen.getByText("Restore not finished")).toBeVisible();
+    await userEvent.click(screen.getByRole("button", { name: "Applying…" }));
+    expect(onRevert).not.toHaveBeenCalled();
   });
 });

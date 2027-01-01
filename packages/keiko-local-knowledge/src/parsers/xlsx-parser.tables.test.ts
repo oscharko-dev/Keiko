@@ -236,7 +236,6 @@ describe("worksheet unit lineage", () => {
 
 describe("hostile worksheet input", () => {
   it("reads an oversized number format as General without quadratic work", async () => {
-    // Varied text so the part does not trip the archive's compression-ratio guard.
     const hostile = Array.from(
       { length: 40_000 },
       (_v, n) => `[${((n * 2_654_435_761) % 9_973).toString(36)}`,

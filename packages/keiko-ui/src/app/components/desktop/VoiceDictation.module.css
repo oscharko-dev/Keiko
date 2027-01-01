@@ -4,9 +4,13 @@
   justify-content: flex-end;
   flex: 1 1 0;
   min-width: 0;
+  /* Takes back the row's gap before it, COMPOSER_BAR_GAP in composerBarPlan.ts:
+     without room the level costs the other controls nothing. */
+  margin-inline-start: -6px;
   min-height: 36px;
   overflow: hidden;
   color: var(--text-secondary);
+  container-type: inline-size;
 }
 
 .cmpWaveform[data-recording="true"] {
@@ -53,6 +57,14 @@
   text-overflow: ellipsis;
   white-space: nowrap;
   font-size: 0.85rem;
+}
+
+/* A sliver of a trace or of a word says nothing; the microphone's Stop shows the recording. */
+@container (max-width: 39px) {
+  .cmpWaveform > svg,
+  .cmpWaveform > .cmpStatus {
+    opacity: 0;
+  }
 }
 
 .cmpStop {

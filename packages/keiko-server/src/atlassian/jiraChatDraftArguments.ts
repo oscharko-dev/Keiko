@@ -69,7 +69,7 @@ const PROBLEM_GUIDANCE: Readonly<Record<JiraDraftProblem, string>> = {
     "The draft takes an items array, or the draftId and draftDigest of a staged draft.",
   "items-missing": "The draft needs items: a non-empty array of draft items.",
   "item-shape":
-    "is not an object with only ref, projectId, issueTypeId, fields, parent, links and requirementIds.",
+    "is not an object with only ref, projectId, issueTypeId, fields, parent, links, requirementIds and distinctFrom.",
   "item-ref":
     "needs a ref: a short name that starts with a letter and holds only letters, digits, - or _. Other items name this item by it.",
   "item-ids":

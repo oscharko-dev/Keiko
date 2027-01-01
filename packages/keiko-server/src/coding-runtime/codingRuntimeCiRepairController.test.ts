@@ -7,6 +7,7 @@ import {
   readySnapshot,
   AT,
   COMMIT,
+  REMOTE_DIGEST,
 } from "../gitDelivery/ciObservationTest/_support.js";
 import { createCodingRuntimeCiReadinessStore } from "./codingRuntimeCiReadinessStore.js";
 import { createCodingRuntimeCiRepairBudgetStore } from "./codingRuntimeCiRepairBudgetStore.js";
@@ -57,7 +58,7 @@ function fixture(
   const logs: ServerLogEvent[] = [];
   const context: CiRepairBudgetContext = {
     runId: "run-1",
-    remoteDigest: "a".repeat(64),
+    remoteDigest: REMOTE_DIGEST,
     prNumber: 17,
     correlationId: "correlation-1",
     stillAuthorized: () => clock.live,

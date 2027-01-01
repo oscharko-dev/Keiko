@@ -6,6 +6,7 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 
+import { createPairingHold } from "./pairingHold.js";
 import { createSessionRegistry } from "./sessionRegistry.js";
 
 function fixedClock(startMs: number): { now: () => number; advance: (ms: number) => void } {
@@ -39,6 +40,59 @@ describe("createSessionRegistry", () => {
     second?.();
     expect(registry.inspect(mint.cookieToken)?.lastSeenAtMs).toBe(300);
     clock.advance(21);
+    expect(registry.inspect(mint.cookieToken)).toBeUndefined();
+  });
+
+  // While pairing is held a person cannot get a new session, so a valid one must not lapse by
+  // inactivity meanwhile: a run they paused would otherwise lock them out until a restart.
+  it("ends no session by inactivity that was valid when pairing became held", () => {
+    const clock = fixedClock(0);
+    const hold = createPairingHold(clock.now);
+    const registry = createSessionRegistry({
+      now: clock.now,
+      idleTtlMs: 100,
+      absoluteTtlMs: 1000,
+      pairingHeldSinceMs: hold.heldSinceMs,
+    });
+    const lapsed = registry.mint("p");
+    clock.advance(150);
+    const valid = registry.mint("p");
+    clock.advance(50);
+    hold.hold("run-a");
+    clock.advance(500);
+    expect(registry.inspect(valid.cookieToken)).toBeDefined();
+    expect(registry.inspect(lapsed.cookieToken)).toBeUndefined();
+    hold.release("run-a");
+    expect(registry.inspect(valid.cookieToken)).toBeUndefined();
+  });
+
+  it("leaves a session ended whose inactivity limit fell on the moment pairing became held", () => {
+    const clock = fixedClock(0);
+    const hold = createPairingHold(clock.now);
+    const registry = createSessionRegistry({
+      now: clock.now,
+      idleTtlMs: 100,
+      absoluteTtlMs: 1000,
+      pairingHeldSinceMs: hold.heldSinceMs,
+    });
+    const session = registry.mint("p");
+    clock.advance(100);
+    hold.hold("run-a");
+    expect(registry.inspect(session.cookieToken)).toBeUndefined();
+  });
+
+  it("keeps the absolute lifetime while pairing is held", () => {
+    const clock = fixedClock(0);
+    const hold = createPairingHold(clock.now);
+    const registry = createSessionRegistry({
+      now: clock.now,
+      idleTtlMs: 100,
+      absoluteTtlMs: 1000,
+      pairingHeldSinceMs: hold.heldSinceMs,
+    });
+    const mint = registry.mint("p");
+    hold.hold("run-a");
+    clock.advance(1000);
     expect(registry.inspect(mint.cookieToken)).toBeUndefined();
   });
 
@@ -246,6 +300,27 @@ describe("createSessionRegistry", () => {
     expect(registry.inspect(mint.cookieToken)).toBeUndefined();
   });
 
+  it.each([12, 18])("ends the active cookie after %i hours and identifies its reader", (hours) => {
+    const clock = fixedClock(0);
+    const registry = createSessionRegistry({ now: clock.now });
+    const { cookieToken, session } = registry.mint("browser");
+    const step = 20 * 60_000;
+    for (let minute = 20; minute <= 700; minute += 20) {
+      clock.advance(step);
+      expect(registry.verify(cookieToken)).toBeDefined();
+    }
+    clock.advance(step - 42_000);
+    const release = registry.beginOperation(cookieToken);
+    expect(release).toBeDefined();
+    clock.advance(41_999);
+    expect(registry.inspect(cookieToken)).toBeDefined();
+    clock.advance(1 + (hours - 12) * 3_600_000);
+    expect(registry.inspect(cookieToken)).toBeUndefined();
+    expect(registry.ranOut(session.sessionId, session.rotationCount)).toBe(true);
+    release?.();
+    expect(registry.verify(cookieToken)).toBeUndefined();
+  });
+
   it("expires a session after the absolute lifetime bound", () => {
     const clock = fixedClock(1_000);
     const registry = createSessionRegistry({
@@ -256,6 +331,50 @@ describe("createSessionRegistry", () => {
     const mint = registry.mint("p");
     clock.advance(501);
     expect(registry.verify(mint.cookieToken)).toBeUndefined();
+  });
+
+  it("tells a session whose time ran out from one that a decision ended", () => {
+    const clock = fixedClock(1_000);
+    const registry = createSessionRegistry({
+      now: clock.now,
+      idleTtlMs: 1_000_000,
+      absoluteTtlMs: 500,
+    });
+    const expiring = registry.mint("p").session.sessionId;
+    const rotated = registry.mint("p").session.sessionId;
+    const revoked = registry.mint("p").session.sessionId;
+    const approved = registry.mintForApproval("p", {
+      approvalId: `bra_${"a".repeat(32)}`,
+      expiresAtMs: 1_100,
+    }).session.sessionId;
+    registry.revoke(revoked);
+    registry.rotate(rotated);
+    expect(registry.ranOut(expiring, 0)).toBe(false);
+    clock.advance(100);
+    expect(registry.inspectSession(approved)).toBeUndefined();
+    expect(registry.ranOut(approved, 0)).toBe(true);
+    clock.advance(400);
+    for (const id of [expiring, rotated, revoked])
+      expect(registry.inspectSession(id)).toBeUndefined();
+    expect(registry.ranOut(expiring, 0)).toBe(true);
+    // The proof that was rotated away ended by the rotation, its successor by its time.
+    expect([0, 1].map((count) => registry.ranOut(rotated, count))).toEqual([false, true]);
+    expect(registry.ranOut(revoked, 0)).toBe(false);
+    expect(registry.ranOut("sess_unknown", 0)).toBe(false);
+  });
+
+  it("still knows that a proof ran out after its id was opened again, until a sign-out", () => {
+    const clock = fixedClock(1_000);
+    const registry = createSessionRegistry({ now: clock.now, absoluteTtlMs: 500 });
+    const approval = { approvalId: `bra_${"a".repeat(32)}`, expiresAtMs: 10_000 };
+    const { sessionId } = registry.mintForApproval("p", approval).session;
+    clock.advance(500);
+    expect(registry.inspectSession(sessionId)).toBeUndefined();
+    const renewed = registry.mintForApproval("p", approval, sessionId).session;
+    expect(renewed).toMatchObject({ sessionId, rotationCount: 1 });
+    expect([0, 1].map((count) => registry.ranOut(sessionId, count))).toEqual([true, false]);
+    registry.revoke(sessionId);
+    expect([0, 1].map((count) => registry.ranOut(sessionId, count))).toEqual([false, false]);
   });
 
   it("rotation invalidates the prior cookie and issues a fresh one", () => {

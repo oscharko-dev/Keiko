@@ -8,6 +8,26 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
   "chat.error.title.tooBroad": "Frage zur verbundenen Quelle eingrenzen",
   "chat.error.title.tooBroad.remediation":
     "Frage nach einer bestimmten Datei, einem Ordner, Symbol, Bezeichner oder genauen Wortlaut. Bei weiten Fragen über große Projektordner zuerst den Bereich unter Dateien eingrenzen.",
+  "chat.error.modelChecking.title": "Das Modell wird noch geprüft",
+  "chat.error.attachmentsUnsaved.title": "Deine Anhänge sind noch nicht gespeichert",
+  "chat.error.attachmentCleanup.title": "Die Bildkopie wird später entfernt",
+  "chat.error.skillSelection.title": "Die Skill-Auswahl konnte nicht aktualisiert werden",
+  "chat.error.clarification.message":
+    "Keiko braucht mehr Kontext, um die verbundenen Quellen gezielt zu durchsuchen.",
+  "chat.error.clarification.empty": "Die verbundene Quelle enthält nichts Durchsuchbares.",
+  "chat.error.clarification.unsearchable": "Die verbundene Quelle konnte nicht durchsucht werden.",
+  "chat.error.clarification.examples": "Zum Beispiel:",
+  "chat.error.clarification.title": "Keiko braucht mehr Kontext",
+  "chat.error.clarification.remediation":
+    "Nenne eine konkrete Datei, einen Bezeichner, eine Fehlermeldung oder einen genauen Wortlaut.",
+  "chat.error.modelHeld.title": "Wähle ein anderes Modell",
+  "chat.error.modelHeld.message": "Das ausgewählte Modell kann gerade nicht antworten.",
+  "chat.error.modelHeld.remediation":
+    "Wähle ein anderes Modell oder versuche es später noch einmal mit diesem.",
+  "chat.error.modelRemoved.title": "Wähle ein anderes Modell",
+  "chat.error.modelRemoved.message":
+    "Das für diesen Chat gewählte Modell ist nicht mehr verfügbar.",
+  "chat.error.modelRemoved.remediation": "Wähle ein anderes Modell, um weiterzumachen.",
   "chat.error.modelNotReady.title": "Modellprüfung erforderlich",
   "chat.error.modelNotReady.message":
     "Die Bereitschaftsprüfung für das ausgewählte Modell fehlt, ist nicht mehr gültig oder ist fehlgeschlagen.",
@@ -44,6 +64,8 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
     "Der an diesen Chat gebundene Jira Pod ist nicht mehr verfügbar. Wähle erneut einen Jira Pod.",
   "chat.error.jiraPodUnavailable.remediation":
     "Öffne das Menü Konnektoren über der Unterhaltung, schalte einen Jira Pod ein und sende deine Nachricht erneut.",
+  "chat.error.jiraSignInCheck.title": "Keiko konnte deine Jira-Anmeldung nicht bestätigen",
+  "chat.error.jiraSignInCheck.message": "Öffne Knowledge Pods und prüfe die Jira-Verbindung.",
   "chat.error.jiraPodVerification.title": "Jira Pod muss geprüft werden",
   "chat.error.jiraPodVerification.message":
     "Der Jira Pod muss erneut geprüft werden, bevor dieser Chat ihn nutzen kann. Prüfe ihn im Fenster Knowledge Pods.",
@@ -90,7 +112,7 @@ export const ERROR_TEXT_DE_MESSAGES: Readonly<Record<OwnErrorTextKey, string>> =
   "chat.error.attemptAdmission.remediation":
     "Prüfe das Modell-Gateway, bevor du eine neue Anfrage sendest.",
   "chat.error.imageUnavailable.message":
-    "Keiko bewahrt ein angehängtes Bild nur kurz auf. Hänge es erneut an und frage noch einmal.",
+    "Keiko bewahrt ein angehängtes Bild nur kurz und nur für die aktuelle Browser-Verbindung auf. Hänge es erneut an und frage noch einmal.",
   "chat.error.attachmentOversized.message":
     "Angehängte Inhalte sind zu groß. Kürze oder entferne sie.",
   "chat.error.group.retry.title": "Bitte versuche es noch einmal",

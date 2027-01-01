@@ -1,3 +1,4 @@
+import type { VerificationAttemptLease } from "../gitDelivery/verifiedCommitTypes.js";
 import {
   answerUnguardedChoice,
   openUnguardedCheckReason,
@@ -115,6 +116,7 @@ import {
   recordProposalApprovalResolutionFailure,
   resolveChildModelForRun,
   waitForRuntimeProposalApproval,
+  createProjectScriptTrustPort,
   waitForWorkspaceScriptTrust,
   verificationLivenessRefusal,
   SCRIPT_TRUST_WAIT_CEILING_MS,
@@ -2266,16 +2268,20 @@ describe("production managed worktree tools", () => {
       },
     );
 
-    it.each(["PROJECT_NOT_FOUND", "VERIFICATION_RUNNER_UNAVAILABLE", "INTERNAL"] as const)(
-      "claims nothing beyond the generic failure for the runner fault %s",
-      async (code) => {
+    it.each([
+      ["PROJECT_NOT_FOUND", { verificationOutcome: "runner-refused" }],
+      ["VERIFICATION_RUNNER_UNAVAILABLE", { verificationOutcome: "runner-unavailable" }],
+      ["INTERNAL", {}],
+    ] as const)(
+      "reports only the established outcome for the runner fault %s",
+      async (code, outcome) => {
         const facade = verificationFacade({
           records: [],
           runToReport: () => Promise.reject(new VerificationRunnerError(code, "PRIVATE_FAULT")),
         });
         const result = await executeVerification(facade, "verification-fault");
         expect(result).toMatchObject({ status: "failed" });
-        expect(codingToolVerificationPresentation(result)).toEqual({});
+        expect(codingToolVerificationPresentation(result)).toEqual(outcome);
       },
     );
   });
@@ -3636,9 +3642,19 @@ describe("production managed worktree tools", () => {
   ] as const)(
     "reports a step that ran to %s in a cancelled run as that outcome, not as not run",
     async (stepStatus, reasonCode) => {
+      const workspaceRoot = realpathSync(mkdtempSync(join(tmpdir(), "keiko-cancelled-check-")));
+      onTestFinished(() => {
+        rmSync(workspaceRoot, { recursive: true, force: true });
+      });
+      writeFileSync(
+        join(workspaceRoot, "package.json"),
+        JSON.stringify({ scripts: { test: "node --test", lint: "eslint ." } }),
+      );
       const log: ServerLogEvent[] = [];
       const facade = verificationFacade({
-        runToReport: () => Promise.resolve(cancelledAfterRed(stepStatus)),
+        workspaceRoot,
+        runToReport: ({ projectId }) =>
+          Promise.resolve({ ...cancelledAfterRed(stepStatus), workspaceRoot: projectId }),
         records: [],
         log,
       });
@@ -5110,8 +5126,10 @@ describe("production managed worktree tools", () => {
     const commitProposal: VerifiedCommitProposal = {
       binding: approvalRequiredResult,
       checked: {
+        checkout: DIGEST,
         runId: "run-1",
         candidate: {
+          checkout: DIGEST,
           head: { kind: "born", sha: approvalRequiredResult.parentSha },
           base: { kind: "born", sha: approvalRequiredResult.baseSha },
           stagedTreeDigest: approvalRequiredResult.stagedTreeDigest,
@@ -5752,6 +5770,32 @@ describe("H1 repository search mounted into production composition (#3386)", () 
       status: "completed",
       search: { ok: false, reason: "scope-denied" },
     });
+  });
+
+  // The search a Windows run uses in place of OpenCode's grep and glob.
+  it("never returns a hit from .env or from the project's .keiko folder", async () => {
+    const root = tempWorkspace();
+    mkdirSync(join(root, "src"));
+    mkdirSync(join(root, ".keiko"));
+    for (const path of [".env", join(".keiko", "settings.json"), join("src", "app.ts")])
+      writeFileSync(join(root, path), "const parseConfig = 'sentinel';\n");
+    const facade = searchFacade({
+      workspaceRoot: root,
+      resolveWorkspaceRootAccess: () => ({
+        kind: "managed-task" as const,
+        canonicalRoot: root,
+        fs: nodeWorkspaceFs,
+        repositoryRoot: root,
+      }),
+    });
+
+    const result = await facade.execute({ capability: "opaque-capability", body: searchBody() });
+
+    expect(result).toMatchObject({ status: "completed", search: { ok: true } });
+    const text = JSON.stringify(result);
+    expect(text).toContain("src/app.ts");
+    expect(text).not.toContain(".env");
+    expect(text).not.toContain(".keiko");
   });
 
   it("reports a result-limit truncation instead of inventing exhaustive coverage", async () => {
@@ -6555,13 +6599,22 @@ describe("native verification publication through the production facade", () => 
       for (const root of folders.splice(0)) rmSync(root, { recursive: true, force: true });
     });
 
-    function checkedRun(): CheckedRun {
+    function checkedRun(
+      before?: (root: string) => void,
+      atStart: Readonly<Record<string, string>> = {
+        test: "node --test",
+        lint: "eslint .",
+        check: "npm test",
+      },
+      completedScriptNames?: readonly string[],
+    ): CheckedRun {
       const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-shared-check-")));
       folders.push(root);
+      before?.(root);
       const scripts = (table: Readonly<Record<string, string>>): void => {
         writeFileSync(join(root, "package.json"), JSON.stringify({ scripts: table }));
       };
-      scripts({ test: "node --test", lint: "eslint .", check: "npm test" });
+      scripts(atStart);
       const ledger = new CodingRuntimeRunEffortLedger();
       ledger.begin("run-1");
       const log: ServerLogEvent[] = [];
@@ -6591,7 +6644,7 @@ describe("native verification publication through the production facade", () => 
           return Promise.resolve({
             ...report,
             overallStatus: status,
-            results: report.results.map((result) => ({ ...result, status })),
+            results: report.results.map((result) => ({ ...result, status, completedScriptNames })),
             counts: {
               ...report.counts,
               passed: status === "passed" ? 1 : 0,
@@ -6642,7 +6695,7 @@ describe("native verification publication through the production facade", () => 
                   exitStatusCheck: kind,
                   checkScopeDigest: openCodeNativeCheckDigest(command, workdir ?? "."),
                 }),
-            ...(workdir === undefined ? {} : { ownWorkdir: true }),
+            ...(workdir === undefined ? {} : { ownWorkdir: true, workdir }),
           });
           for (const event of events.slice(before)) seen(event);
         },
@@ -6747,6 +6800,225 @@ describe("native verification publication through the production facade", () => 
         expect(run.ledger.needsVerification("run-1")).toBe(false);
       },
     );
+
+    // FU-1223-03.2: a run that rewrote the script it is checked with read "Tests passed" like any other.
+    describe("says when the script of the check changed during the run", () => {
+      const summaries = (run: CheckedRun): readonly unknown[] =>
+        run.events.map((event) => event.verificationSummary?.scriptChanged);
+      const scriptLines = (run: CheckedRun): readonly unknown[] =>
+        run.log
+          .filter((event) => event.op === "coding-runtime.verification")
+          .filter(({ extra }) => String(extra?.state).startsWith("script-"))
+          .map(({ correlationId, extra }) => [correlationId, extra?.state, extra?.verifierId]);
+      const nested = (run: CheckedRun, folder: string, test: string): void => {
+        mkdirSync(join(run.root, folder), { recursive: true });
+        writeFileSync(
+          join(run.root, folder, "package.json"),
+          JSON.stringify({ scripts: { test } }),
+        );
+      };
+
+      it.each(["governed", "shell"] as const)("on the %s check", async (path) => {
+        const run = checkedRun();
+        const check = async (): Promise<void> => {
+          if (path === "governed") await run.governed("passed");
+          else run.shell("npm test", 0);
+        };
+        await check();
+        run.scripts({ test: "true" });
+        await check();
+        run.scripts({ test: "node --test", unrelated: "vite" });
+        await check();
+        expect(summaries(run)).toEqual([undefined, true, undefined]);
+        expect(scriptLines(run)).toEqual([["run-verification-3", "script-changed", "test"]]);
+        expect(JSON.stringify(run.log)).not.toContain("node --test");
+      });
+
+      it.each(["governed", "shell"] as const)(
+        "records an unreadable script folder beside a proven change on the %s check",
+        async (path) => {
+          const scripts = {
+            test: "npm run unit; npm --prefix nested run helper",
+            unit: "node --test",
+          };
+          const run = checkedRun(
+            (root) => {
+              mkdirSync(join(root, "nested"));
+            },
+            scripts,
+            ["test"],
+          );
+          run.scripts({ ...scripts, unit: "node changed.cjs" });
+          const unreadable = join(run.root, "nested");
+          const realPath = nodeWorkspaceFs.realPath;
+          const resolve = vi.spyOn(nodeWorkspaceFs, "realPath").mockImplementation((folder) => {
+            if (folder === unreadable) {
+              throw Object.assign(
+                new Error("synthetic filesystem failure", { cause: new TypeError("fixture") }),
+                { code: "EIO" },
+              );
+            }
+            return realPath(folder);
+          });
+          try {
+            if (path === "governed") await run.governed("passed");
+            else run.shell("npm test", 0);
+            expect(resolve).toHaveBeenCalledWith(unreadable);
+            expect(summaries(run)).toEqual([true]);
+            expect(run.events.at(-1)?.verificationStatus).toBe("passed");
+            const failure = run.log.find(
+              (event) =>
+                event.op === "coding-runtime.verification" &&
+                event.correlationId === "run-verification-3" &&
+                event.extra?.state === "script-probe-failed",
+            );
+            expect(failure).toMatchObject({
+              errorKind: "unavailable",
+              extra: { verifierId: "test", causeChain: ["TypeError"] },
+            });
+            const frames = failure?.extra?.frames;
+            expect(
+              Array.isArray(frames) &&
+                frames.some(
+                  (frame: unknown) =>
+                    typeof frame === "string" && frame.includes("scriptBaseline."),
+                ),
+            ).toBe(true);
+            const log = JSON.stringify(run.log);
+            expect(log).not.toContain("synthetic filesystem failure");
+            expect(log).not.toContain("node changed.cjs");
+            expect(log).not.toContain(unreadable);
+          } finally {
+            resolve.mockRestore();
+          }
+        },
+      );
+
+      it("leaves failed checks without a completed script receipt unproven", async () => {
+        const run = checkedRun();
+        run.scripts({ test: "node --test test" });
+        await run.governed("failed");
+        run.shell("npm test", 1);
+        expect(summaries(run)).toEqual([undefined, undefined]);
+        expect(scriptLines(run)).toEqual([
+          ["run-verification-3", "script-unknown", "test"],
+          ["run-verification-3", "script-unknown", "test"],
+        ]);
+      });
+
+      it.each([
+        ["main", ["test"]],
+        ["pre and main", ["pretest", "test"]],
+      ] as const)(
+        "attributes the lifecycle sequences the governed runner completed (%j)",
+        async (label, phases) => {
+          const run = checkedRun(undefined, { test: "node --test", pretest: "echo old" }, phases);
+          run.scripts({ test: "node --test", pretest: "echo new" });
+          await run.governed("passed");
+          expect(summaries(run)).toEqual([label === "pre and main" ? true : undefined]);
+        },
+      );
+
+      it.each([
+        ["its lifecycle script", "npm test", { pretest: "rm -r test" }],
+        ["a script it calls", "npm run check", { test: "true" }],
+        ["another script only", "npm test", { lint: "true" }],
+      ] as const)("for %s", (what, command, change) => {
+        const run = checkedRun();
+        run.scripts({ test: "node --test", lint: "eslint .", check: "npm test", ...change });
+        run.shell(command, 0);
+        expect(summaries(run)[0]).toBe(what === "a script it calls" ? true : undefined);
+        if (what === "its lifecycle script") {
+          expect(scriptLines(run)).toContainEqual(["run-verification-3", "script-unknown", "test"]);
+        }
+      });
+
+      it.each([
+        ["npm test", "packages/a"],
+        ["cd packages/a && npm test", undefined],
+        ["npm --prefix packages/a test", undefined],
+      ])("for the package folder of %s", (command, workdir) => {
+        const run = checkedRun((root) => {
+          for (const name of ["a", "b"]) {
+            mkdirSync(join(root, "packages", name), { recursive: true });
+            writeFileSync(
+              join(root, "packages", name, "package.json"),
+              JSON.stringify({ scripts: { test: "node --test" } }),
+            );
+          }
+        });
+        run.scripts({ test: "true" });
+        nested(run, "packages/b", "true");
+        run.shell(command, 0, workdir);
+        nested(run, "packages/a", "true");
+        run.shell(command, 0, workdir);
+        expect(summaries(run)).toEqual([undefined, true]);
+      });
+
+      it.each([
+        [`cd "packages/a" && npm test`, "packages/a"],
+        [`cd 'packages/a' && npm test`, "packages/a"],
+        [`cd "ROOT/packages/a" && npm test`, "packages/a"],
+        [`cd "my packages/a" && npm test`, "my packages/a"],
+        [`npm --prefix "packages/a" test`, "packages/a"],
+        [`npm --prefix='packages/a' test`, "packages/a"],
+      ])("for the quoted folder of %s", (line, folder) => {
+        const run = checkedRun((root) => {
+          mkdirSync(join(root, folder), { recursive: true });
+          writeFileSync(join(root, folder, "package.json"), `{"scripts":{"test":"node --test"}}`);
+        });
+        const command = line.replace("ROOT", run.root.replaceAll("\\", "/"));
+        run.scripts({ test: "true" });
+        run.shell(command, 0);
+        expect([summaries(run), scriptLines(run)]).toEqual([[undefined], []]);
+        run.scripts({ test: "node --test" });
+        nested(run, folder, "true");
+        run.shell(command, 0);
+        expect(summaries(run)).toEqual([undefined, true]);
+      });
+
+      it.each(["governed", "shell"] as const)(
+        "claims nothing on the %s check when the script runs those of other packages",
+        async (path) => {
+          const table = { test: "npm run unit --workspaces", unit: "vitest" };
+          const run = checkedRun((root) => {
+            mkdirSync(join(root, "packages/a"), { recursive: true });
+            writeFileSync(join(root, "packages/a/package.json"), `{"scripts":{"unit":"vitest"}}`);
+          }, table);
+          const check = async (): Promise<void> => {
+            if (path === "governed") await run.governed("passed");
+            else run.shell("npm test", 0);
+          };
+          run.scripts({ ...table, unit: "true" });
+          await check();
+          run.scripts(table);
+          nested(run, "packages/a", "true");
+          await check();
+          expect(summaries(run)).toEqual([undefined, undefined]);
+          expect(scriptLines(run)).toEqual([
+            ["run-verification-3", "script-unknown", "test"],
+            ["run-verification-3", "script-unknown", "test"],
+          ]);
+          run.scripts({ test: "true" });
+          await check();
+          expect(summaries(run).at(-1)).toBe(true);
+        },
+      );
+
+      it("claims nothing where the package of the line is not known, and logs that", () => {
+        const run = checkedRun();
+        run.scripts({ test: "true" });
+        run.shell("npm test --workspace a", 0);
+        run.shell("npm test", 0, "../elsewhere");
+        run.shell("cd missing && npm test", 0);
+        expect(summaries(run)).toEqual([undefined, undefined, undefined]);
+        expect(scriptLines(run)).toEqual([
+          ["run-verification-3", "script-unknown", "test"],
+          ["run-verification-3", "script-unknown", "test"],
+          ["run-verification-3", "script-unknown", "test"],
+        ]);
+      });
+    });
 
     it("asks for a new check when an edit follows the shared pass", async () => {
       const run = checkedRun();
@@ -6868,6 +7140,20 @@ describe("native verification publication through the production facade", () => 
       }
     });
 
+    it("logs a package.json it cannot read when the run starts, once and without a check", () => {
+      const root = labWorkspace(`{"scripts":{"test":"${"x".repeat(2_000_000)}"}}`);
+      try {
+        const { verificationLines } = admitCheck(root, 0);
+        const atStart = verificationLines.filter(
+          (entry) => entry.extra?.state === "script-probe-failed" && !("verifierId" in entry.extra),
+        );
+        expect(atStart).toHaveLength(1);
+        expect(JSON.stringify(verificationLines)).not.toContain(root);
+      } finally {
+        rmSync(root, { recursive: true, force: true });
+      }
+    });
+
     it.each([
       ["no package.json", undefined],
       ["a malformed package.json", "{ not json"],
@@ -6876,7 +7162,10 @@ describe("native verification publication through the production facade", () => 
       try {
         const { events, verificationLines } = admitCheck(root, 0);
         expect(events.map((event) => event.verificationSummary?.verifierId)).toEqual(["test"]);
-        expect(verificationLines).toHaveLength(1);
+        // Without a root package.json nothing is known about the script either, and that is said.
+        expect(verificationLines.slice(1).map((entry) => entry.extra?.state)).toEqual(
+          manifest === undefined ? ["script-unknown"] : [],
+        );
         const line = expectActivityLogProof(
           "coding-runtime.verification.emitted-line",
           formatActivityLogProofLine(verificationLines[0] ?? {}),
@@ -6948,6 +7237,65 @@ describe("a native check line proves the staged commit candidate (#3907 AC3)", (
     return { settlement };
   }
   const call = { messageId: "message-proof-1", callId: "tool-proof-1" };
+
+  it("holds the checkout across a shell timeout until its producer reports process exit", () => {
+    const { service, begin, complete } = proofService();
+    const release = vi.fn<() => void>();
+    const reserveVerification = vi.fn(() => ({ begin, release }));
+    const { settlement } = nativeProofFacade({
+      ...service,
+      reserveVerification,
+    });
+    settlement.verificationAdmitted?.(call, "test");
+    expect(reserveVerification).toHaveBeenCalledWith(expect.any(String), "native");
+    settlement.verificationShell?.({ state: "running", shellId: "sh_timeout", ...call });
+    settlement.settled({ ...call, tool: "shell", state: "succeeded" });
+    expect(release).not.toHaveBeenCalled();
+    settlement.verificationShell?.({ state: "ended", shellId: "sh_other" });
+    expect(release).not.toHaveBeenCalled();
+    settlement.verificationShell?.({ state: "ended", shellId: "sh_timeout" });
+    expect(release).toHaveBeenCalledOnce();
+    expect(complete).not.toHaveBeenCalled();
+  });
+
+  it("keeps the native check until a delayed red proof settles", async () => {
+    const { service, begin, complete } = proofService();
+    const release = vi.fn<() => void>();
+    const gate = deferred<boolean>();
+    complete.mockReturnValueOnce(gate.promise);
+    const { settlement } = nativeProofFacade({
+      ...service,
+      reserveVerification: () => ({ begin, release }),
+    });
+    settlement.verificationAdmitted?.(call, "test");
+    expect(begin).toHaveBeenCalledOnce();
+    settlement.settled({
+      ...call,
+      tool: "shell",
+      state: "failed",
+      exitCode: 1,
+      exitStatusCheck: "test",
+    });
+    await vi.waitFor(() => {
+      expect(complete).toHaveBeenCalledOnce();
+    });
+    settlement.verificationStopped?.();
+    expect(release).not.toHaveBeenCalled();
+    gate.resolve(false);
+    await vi.waitFor(() => {
+      expect(release).toHaveBeenCalledOnce();
+    });
+  });
+
+  it.each(["busy", "check-unconfirmed"] as const)(
+    "refuses native verification synchronously and keeps the reason %s",
+    (reason) => {
+      const { service, begin } = proofService();
+      const { settlement } = nativeProofFacade({ ...service, reserveVerification: () => reason });
+      expect(settlement.verificationAdmitted?.(call, "test")).toBe(reason);
+      expect(begin).not.toHaveBeenCalled();
+    },
+  );
 
   it("opens the ticket at admission and completes it with the line's passing report", async () => {
     const { service, begin, complete } = proofService();
@@ -7077,6 +7425,64 @@ describe("verification waiting on the operator's package-script trust decision",
       }),
     };
   }
+
+  it("reports a red check before release when opening the proof failed", async () => {
+    const order: string[] = [];
+    const service = verificationService();
+    const facade = verificationFacade({
+      records: [],
+      runToReport: () => Promise.resolve(failedVerificationReport()),
+      verifiedCommitService: {
+        ...service,
+        reserveVerification: (): VerificationAttemptLease => ({
+          begin: (): Promise<never> => Promise.reject(new Error("proof read failed")),
+          release: (): void => {
+            order.push("released");
+          },
+        }),
+        observeVerification: () => {
+          order.push("reported");
+        },
+      },
+    });
+    await facade.execute(verificationCall("proof-read-failure"));
+    expect(order).toEqual(["reported", "released"]);
+  });
+
+  it("releases the check when the governed runner throws", async () => {
+    const release = vi.fn<() => void>();
+    const facade = verificationFacade({
+      records: [],
+      runToReport: () => Promise.reject(new Error("runner failed")),
+      verifiedCommitService: {
+        ...verificationService(),
+        reserveVerification: (): VerificationAttemptLease => ({
+          begin: (): Promise<{ readonly kind: "unavailable" }> =>
+            Promise.resolve({ kind: "unavailable" }),
+          release,
+        }),
+      },
+    });
+    await facade.execute(verificationCall("runner-failed"));
+    expect(release).toHaveBeenCalledOnce();
+  });
+
+  it("refuses a governed check before proof or dispatch during commit", async () => {
+    const runToReport = vi.fn(() => Promise.resolve(verificationReport("passed")));
+    const service = verificationService();
+    const begin = vi.spyOn(service, "beginVerification");
+    const facade = verificationFacade({
+      records: [],
+      runToReport,
+      verifiedCommitService: { ...service, reserveVerification: () => "busy" },
+    });
+
+    await expect(facade.execute(verificationCall("during-commit"))).resolves.toMatchObject({
+      reasonCode: "checkout-busy",
+    });
+    expect(begin).not.toHaveBeenCalled();
+    expect(runToReport).not.toHaveBeenCalled();
+  });
 
   it.each([
     ["test", "package.json"],
@@ -9589,5 +9995,56 @@ describe("a plain folder workspace without a repository (owner decision 2026-10-
     expect(runToReport).toHaveBeenCalledTimes(1);
     expect(result).toMatchObject({ status: "completed" });
     expect(JSON.stringify(result)).not.toContain("repository-required");
+  });
+});
+
+describe("the script trust a shell line on Windows asks for", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  function port(trusted: () => boolean): {
+    readonly scripts: ReturnType<typeof createProjectScriptTrustPort>;
+    readonly asked: ReturnType<typeof vi.fn>;
+  } {
+    const asked = vi.fn();
+    const scripts = createProjectScriptTrustPort({
+      authorityRef: { runId: "run-1", envelopeDigest: DIGEST },
+      workspaceRoot: "/managed/worktree",
+      effectiveMode: "supervised-coding",
+      requestOperatorDecision: asked,
+      verificationRunner: { scriptTrustFor: () => ({ trusted: trusted() }) },
+    } as unknown as ProductionManagedWorktreeToolInput);
+    return { scripts, asked };
+  }
+
+  it("asks nothing while the project is trusted", async () => {
+    const { scripts, asked } = port(() => true);
+    await expect(scripts.ask()).resolves.toBe(true);
+    expect(asked).not.toHaveBeenCalled();
+  });
+
+  it("announces one question for calls that run at once and hands both the answer", async () => {
+    vi.useFakeTimers();
+    let granted = false;
+    const { scripts, asked } = port(() => granted);
+    const both = Promise.all([scripts.ask(), scripts.ask()]);
+    granted = true;
+    await vi.advanceTimersByTimeAsync(1_000);
+    await expect(both).resolves.toEqual([true, true]);
+    expect(asked.mock.calls).toEqual([
+      ["workspace-script-trust"],
+      ["workspace-script-trust", "accepted"],
+    ]);
+  });
+
+  it("does not ask again in the run after a question nobody answered", async () => {
+    vi.useFakeTimers();
+    const { scripts, asked } = port(() => false);
+    const first = scripts.ask();
+    await vi.advanceTimersByTimeAsync(SCRIPT_TRUST_WAIT_CEILING_MS + 1_000);
+    await expect(first).resolves.toBe(false);
+    await expect(scripts.ask()).resolves.toBe(false);
+    expect(asked).toHaveBeenCalledTimes(2);
   });
 });

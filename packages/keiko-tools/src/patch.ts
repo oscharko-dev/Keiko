@@ -65,7 +65,7 @@ import {
   type PatchValidation,
 } from "./types.js";
 
-const PATCH_SOURCE_MAX_FILE_BYTES = 1_000_000;
+export const PATCH_SOURCE_MAX_FILE_BYTES = 1_000_000;
 const PATCH_SOURCE_MAX_TOTAL_BYTES = 4_000_000;
 
 interface SourceReadBudget {
@@ -1212,6 +1212,8 @@ function completionWithoutReceipt(
   }
 }
 
+type RetainDirectory = NonNullable<Parameters<WorkspaceWriter["mkdirp"]>[1]>;
+
 function applyOne(
   writer: WorkspaceWriter,
   fs: WorkspaceFs,
@@ -1219,6 +1221,7 @@ function applyOne(
   requireEffect: () => void,
   done: CompletedWrite[],
   onCleanup: ApplyDeps["onCleanup"],
+  retainDirectory: RetainDirectory,
 ): void {
   requireEffect();
   const before = done.length;
@@ -1228,7 +1231,7 @@ function applyOne(
   };
   if (plan.kind !== "delete") {
     const dir = plan.absolute.replace(/[/\\][^/\\]*$/, "");
-    writer.mkdirp(dir);
+    writer.mkdirp(dir, retainDirectory);
     requireEffect();
   }
   const unchanged = writePrecondition(fs, plan);
@@ -1285,13 +1288,14 @@ function commit(
     cleanupStore,
   }: Pick<ApplyDeps, "onRollback" | "onCleanup" | "cleanupStore">,
   root: string,
+  retainDirectory: RetainDirectory,
 ): readonly CompletedWrite[] {
   const done: CompletedWrite[] = [];
   let path = "";
   try {
     for (const plan of plans) {
       path = plan.path;
-      applyOne(writer, fs, plan, requireEffect, done, onCleanup);
+      applyOne(writer, fs, plan, requireEffect, done, onCleanup, retainDirectory);
       requireEffect();
     }
     return done;
@@ -1433,30 +1437,69 @@ function publicationSkipped(deps: ApplyDeps): never {
   return notifyRollback(error, "not-written", deps.onRollback);
 }
 
+// After verification, a temporary cleanup error cannot refuse publication or revoke the proof needed
+// for durable cleanup. It is reported where it happens and counted once publication has settled.
+function releasePublishedTemps(
+  release: () => void,
+  reportStoreFailure: ReturnType<typeof storeFailureReporter>,
+): { readonly reportFailed: boolean } | undefined {
+  try {
+    release();
+    return undefined;
+  } catch (cause) {
+    return { reportFailed: reportStoreFailure(cause)?.reportFailed === true };
+  }
+}
+
+function finishWindowsPublication(
+  result: PatchApplyResult | undefined,
+  releaseFailure: { readonly reportFailed: boolean } | undefined,
+  deps: ApplyDeps,
+): PatchApplyResult {
+  if (result === undefined) return publicationSkipped(deps);
+  if (releaseFailure === undefined) return result;
+  const previous = result.cleanup ?? { pendingCount: 0, storeFailureCount: 0, recoveredCount: 0 };
+  const cleanup = { ...previous, storeFailureCount: previous.storeFailureCount + 1 };
+  return {
+    ...result,
+    cleanup: releaseFailure.reportFailed ? { ...cleanup, reportFailed: true } : cleanup,
+  };
+}
+
+function temporaryRelease(
+  temps: DisposableStack,
+  records: Parameters<typeof forgetAbsentReservations>[0],
+  store: Parameters<typeof forgetAbsentReservations>[1],
+): () => void {
+  return (): void => {
+    temps.dispose();
+    forgetAbsentReservations(records, store);
+  };
+}
+
 function publishWindowsPatch(
   local: ReturnType<typeof createContainedNodeWorkspaceWriter> | undefined,
   plans: readonly PlannedWrite[],
   deps: ApplyDeps,
   requireEffect: () => void,
   publish: (deferCleanup?: (finish: () => PatchApplyResult["cleanup"]) => void) => PatchApplyResult,
+  retain: RetainDirectory,
 ): PatchApplyResult {
   const store = deps.cleanupStore;
   if (!local || !store?.windows) return publish();
   using temps = new DisposableStack();
   let result: PatchApplyResult | undefined;
   const publication = { started: false };
+  let releaseFailure: { readonly reportFailed: boolean } | undefined;
   try {
-    const records = local.prepareWindows(plans, requireEffect, temps, deps.onCleanup);
+    const records = local.prepareWindows(plans, requireEffect, temps, deps.onCleanup, retain);
     requireEffect();
     try {
       store.windows.run(
         records,
         (afterDurableCommit) => {
           publication.started = true;
-          const releaseTemps = (): void => {
-            temps.dispose();
-            forgetAbsentReservations(records, store);
-          };
+          const releaseTemps = temporaryRelease(temps, records, store);
           try {
             result = publish((finish) => {
               afterDurableCommit(() => {
@@ -1466,7 +1509,10 @@ function publishWindowsPatch(
           } catch (error) {
             preservePublicationFailure(error, releaseTemps, deps.onCleanup);
           }
-          releaseTemps();
+          releaseFailure = releasePublishedTemps(
+            releaseTemps,
+            storeFailureReporter(deps.onCleanup),
+          );
         },
         storeFailureReporter(deps.onCleanup),
       );
@@ -1475,11 +1521,49 @@ function publishWindowsPatch(
       throw error;
     }
   } catch (error) {
-    if (result !== undefined) return cleanupWarning(result, error, deps.onCleanup);
-    if (publication.started) throw error;
-    return notifyRollback(error, "not-written", deps.onRollback);
+    if (result !== undefined) result = cleanupWarning(result, error, deps.onCleanup);
+    else if (publication.started) throw error;
+    else return notifyRollback(error, "not-written", deps.onRollback);
   }
-  return result ?? publicationSkipped(deps);
+  return finishWindowsPublication(result, releaseFailure, deps);
+}
+
+interface DirectoryRollback {
+  readonly retain: RetainDirectory;
+  readonly receipt: NonNullable<ApplyDeps["onRollback"]>;
+}
+
+function rollbackNewDirectories(
+  onRollback: ApplyDeps["onRollback"],
+  write: (directories: DirectoryRollback) => PatchApplyResult,
+): PatchApplyResult {
+  const dirs = new DisposableStack();
+  let effect: { outcome: RollbackOutcome; cause: unknown } | undefined;
+  try {
+    return write({
+      retain: (remove) => {
+        dirs.defer(remove);
+      },
+      receipt: (outcome, cause) => {
+        effect = { outcome, cause };
+      },
+    });
+  } catch (error) {
+    // File rollback and Windows staging cleanup have both unwound before the parent directories.
+    try {
+      dirs.dispose();
+    } catch (directoryError) {
+      return reportRollback(error, "", "incomplete", () =>
+        onRollback?.("incomplete", firstFailure(directoryError)),
+      );
+    }
+    const restored = effect;
+    if (restored === undefined) throw error;
+    return notifyRollback(error, restored.outcome, (outcome) => {
+      if (restored.cause === undefined) onRollback?.(outcome);
+      else onRollback?.(outcome, restored.cause);
+    });
+  }
 }
 
 // Applies a validated patch atomically. Fail-closed: no write unless applyEnabled === true.
@@ -1514,21 +1598,24 @@ export function applyPatch(
     throw new CommandCancelledError("apply cancelled before write phase");
   }
   const plans = planWrites(workspace, fs, signal, validation.files, allowOverwrite);
-  const publish: Parameters<typeof publishWindowsPatch>[4] = (deferCleanup) => {
-    const done = commit(writer, fs, plans, requireEffect, deps, workspace.root);
-    // Past the final guard every effect has committed. A discard may already have destroyed
-    // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
-    const cleanup = discardCommittedWrites(
-      workspace.root,
-      writer,
-      done,
-      requireEffect,
-      deps,
-      deferCleanup,
-    );
-    return cleanup === undefined ? summarize(plans) : { ...summarize(plans), cleanup };
-  };
-  return process.platform === "win32"
-    ? publishWindowsPatch(local, plans, deps, requireEffect, publish)
-    : publish();
+  return rollbackNewDirectories(deps.onRollback, ({ retain, receipt }) => {
+    const scoped = { ...deps, onRollback: receipt };
+    const publish: Parameters<typeof publishWindowsPatch>[4] = (deferCleanup) => {
+      const done = commit(writer, fs, plans, requireEffect, scoped, workspace.root, retain);
+      // Past the final guard every effect has committed. A discard may already have destroyed
+      // its rollback copy, so no cleanup or reporting outcome can re-enter rollback.
+      const cleanup = discardCommittedWrites(
+        workspace.root,
+        writer,
+        done,
+        requireEffect,
+        scoped,
+        deferCleanup,
+      );
+      return cleanup === undefined ? summarize(plans) : { ...summarize(plans), cleanup };
+    };
+    return process.platform === "win32"
+      ? publishWindowsPatch(local, plans, scoped, requireEffect, publish, retain)
+      : publish();
+  });
 }

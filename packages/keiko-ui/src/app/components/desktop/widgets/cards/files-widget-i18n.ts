@@ -16,6 +16,8 @@ const EN_FILES_WIDGET_MESSAGES = {
   "git.folder.deleted": "Folder contains {count} Git changes, including deleted files",
   "git.ignored": "Ignored by Git",
   "git.status.timedOut": "Git took too long, so Keiko stopped.",
+  "git.status.failed": "Git could not read the status.",
+  "git.diff.failed": "Git could not read the changes.",
   "git.diff.timedOut": "Git took too long, so Keiko stopped.",
   "git.diff.unavailable": "The Git diff could not be loaded.",
   "tree.hidden": "Hidden",
@@ -44,8 +46,12 @@ const DE_FILES_WIDGET_MESSAGES = {
   "git.folder.conflicted": "Ordner enthält {count} Git-Änderungen, einschließlich Konflikten",
   "git.folder.deleted": "Ordner enthält {count} Git-Änderungen, einschließlich gelöschter Dateien",
   "git.ignored": "Von Git ignoriert",
-  "git.status.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
-  "git.diff.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
+  "git.status.timedOut":
+    "Keiko hat die Abfrage abgebrochen, weil das Lesen des Git-Status zu lange gedauert hat.",
+  "git.status.failed": "Git konnte den Status nicht lesen.",
+  "git.diff.failed": "Git konnte die Änderungen nicht lesen.",
+  "git.diff.timedOut":
+    "Keiko hat die Abfrage abgebrochen, weil das Lesen des Git-Diffs zu lange gedauert hat.",
   "git.diff.unavailable": "Der Git-Diff konnte nicht geladen werden.",
   "tree.hidden": "Versteckt",
   "tree.absolutePathRequired": "Absoluten Ordnerpfad eingeben.",

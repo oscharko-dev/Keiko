@@ -10,6 +10,8 @@ import {
   type InstallInventory,
 } from "./install-inventory.js";
 import { runRepairCli } from "./repair.js";
+import { runLauncherCli } from "./launcher.js";
+import { makeCapturedIo } from "./test-support/cli-io.js";
 
 const reader = vi.hoisted(() => ({ accessDenied: false }));
 
@@ -106,6 +108,20 @@ describe("launcher records when the reader throws", () => {
     expect(inventory.readFailures).toEqual([
       { step: "launcher-state", errorKind: "validation-failed" },
     ]);
+  });
+
+  it("reports unreadable launcher status and keeps the original records", async () => {
+    const raw = '{"version":1,"entries":[]}';
+    const { cwd } = inventoryWithStateFolder(raw);
+    reader.accessDenied = true;
+    const io = makeCapturedIo();
+    expect(await runLauncherCli(["status"], io.io, {}, { cwd, homedir: () => cwd })).toBe(1);
+    expect(io.err()).toContain(
+      "launcher-state.json or a recorded shortcut could not be read safely",
+    );
+    expect(io.out()).not.toContain("no shortcuts recorded");
+    reader.accessDenied = false;
+    expect(readFileSync(join(cwd, ".keiko", "launcher-state.json"), "utf8")).toBe(raw);
   });
 
   it("counts no failed read for records that were read but are not usable", () => {

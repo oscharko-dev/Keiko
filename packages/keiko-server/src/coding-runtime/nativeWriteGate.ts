@@ -71,7 +71,7 @@ const listeners = new Set<() => void>();
  * a case-sensitive volume under macOS that only orders two folders that differ by case, which is the
  * safe direction.
  */
-function gateKey(root: string): string {
+export function gateKey(root: string): string {
   const key = realpathOfExistingAncestor(resolve(root));
   return process.platform === "darwin" || process.platform === "win32" ? key.toLowerCase() : key;
 }
@@ -235,7 +235,8 @@ function proposedToolPaths(
   return hasPeerTargets(run, [...requested]) ? undefined : combined;
 }
 
-export type NativeWriteAdmission = "admitted" | "workspace-busy" | "authority-refused";
+export type NativeWriteAdmission =
+  "admitted" | "workspace-busy" | "check-unconfirmed" | "authority-refused";
 
 /** Reserve the write before preparing its receipt. A refused preparation releases its claim. */
 export function reserveNativeToolWrite(

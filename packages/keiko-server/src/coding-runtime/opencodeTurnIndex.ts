@@ -8,6 +8,7 @@ import {
 } from "./governedIndexPaths.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import { releaseAbandonedLocksBefore } from "../gitDelivery/abandonedGitLocks.js";
 import { logGitIndexCleanupIncomplete } from "../gitDelivery/indexCleanupLog.js";
 import {
   type GitIndexTransactionObserver,
@@ -447,7 +448,7 @@ export async function restoreTurnIndex(
   const images = provenImages(start, live, left);
   if (images === undefined) return UNAVAILABLE;
   if (images.live.headSha !== images.start.headSha || images.left.headSha !== images.start.headSha)
-    return { outcome: "head-moved", restoredCount: 0 };
+    return movedHeadOutcome(images, governed);
   return await restoreTouched(root, images, governed, onRestored, correlationId);
 }
 
@@ -491,6 +492,18 @@ export async function turnIndexIncomplete(
 ): Promise<boolean> {
   if (!governed.truncated || record === undefined) return false;
   return (await record.start) !== undefined;
+}
+
+// The turn or, after it, the person committed. Beside a person's commit, a turn that staged nothing
+// has nothing to report.
+function movedHeadOutcome(
+  { start, left }: ProvenImages,
+  governed: GovernedIndexRecord,
+): TurnIndexRestoreResult {
+  const stagedNothing = governed.paths.length === 0 && !governed.truncated;
+  return stagedNothing && left.headSha === start.headSha
+    ? NO_RESTORE
+    : { outcome: "head-moved", restoredCount: 0 };
 }
 
 interface ProvenImages {
@@ -635,7 +648,7 @@ export interface TurnIndexMoves {
   readonly entries: readonly TurnIndexMove[];
 }
 
-type TransactionResult = "applied" | "changed" | "flags-changed" | "failed";
+type TransactionResult = "applied" | "changed" | "head-moved" | "flags-changed" | "failed";
 
 /**
  * Moves every path of `moves` between its two recorded entries in a private copy of the index, under
@@ -656,6 +669,7 @@ async function moveInTransaction(
     expected.set(path, direction === "undo" ? from : to);
     target.set(path, direction === "undo" ? to : from);
   }
+  releaseAbandonedLocksBefore("turn-index", root, processServerLogSink(), correlationId);
   return await withGitIndexTransaction(
     root,
     (transaction) =>
@@ -679,7 +693,7 @@ export async function reapplyTurnIndexMoves(
   root: string,
   moves: TurnIndexMoves,
   correlationId?: string,
-): Promise<"restored" | "changed-after-turn" | "index-flags-changed" | "unavailable"> {
+): Promise<"restored" | ReturnType<typeof indexOutcomeOf>> {
   const result = await moveInTransaction(root, moves, "restore", correlationId);
   return result === "applied" ? "restored" : indexOutcomeOf(result);
 }
@@ -687,8 +701,9 @@ export async function reapplyTurnIndexMoves(
 /** The outcome a refused transaction reports: drift, a flagged entry left alone, or unavailable. */
 function indexOutcomeOf(
   result: Exclude<TransactionResult, "applied">,
-): "changed-after-turn" | "index-flags-changed" | "unavailable" {
+): "changed-after-turn" | "head-moved" | "index-flags-changed" | "unavailable" {
   if (result === "changed") return "changed-after-turn";
+  if (result === "head-moved") return result;
   return result === "flags-changed" ? "index-flags-changed" : "unavailable";
 }
 
@@ -709,7 +724,7 @@ async function moveCopy(
   // Under the lock, on the copy that will replace the index: every path still holds exactly the
   // entry the move starts from, so a person's staging of the same path is never overwritten (the
   // end-of-turn index is no proof of what Keiko wrote).
-  if (inside.headSha !== plan.headSha) return "changed";
+  if (inside.headSha !== plan.headSha) return "head-moved";
   for (const [path, state] of plan.expected) if (stateOf(inside, path) !== state) return "changed";
   if (collidesOutsidePlan(inside, plan)) return "changed";
   // The entries are rewritten with `update-index --cacheinfo`, which clears skip-worktree and

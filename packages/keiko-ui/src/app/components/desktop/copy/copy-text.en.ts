@@ -10,8 +10,10 @@ export const COPY_TEXT_EN = {
   diff: "Copy changes as a patch",
   shownDiff: "Copy the part shown",
   task: "Copy prompt",
+  source: "Copy source",
   message: "Copy message",
   table: "Copy table",
+  location: "Copy location",
   copied: "Copied",
   failed: "Not copied. Select the text and copy it.",
 } as const;

@@ -15,8 +15,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
+import { expressionScope, interpolate } from "../lib/ci-local/expressions.mjs";
 
 import {
+  reviewedRoot,
   PREBUILD_JOB_NAMES,
   namedReleaseBuild,
   prebuildOwed,
@@ -87,7 +89,15 @@ function facts() {
         head_repository: { full_name: REPOSITORY },
       },
     ],
-    jobs: PREBUILD_JOB_NAMES.map((name) => ({ name, conclusion: "success" })),
+    jobs: PREBUILD_JOB_NAMES.map((name) => ({
+      name,
+      run_id: RUN_ID,
+      run_attempt: 1,
+      started_at: STARTED,
+      head_sha: HEAD,
+      status: "completed",
+      conclusion: "success",
+    })),
     artifacts: ARTIFACTS.map(artifact),
   };
 }
@@ -230,6 +240,32 @@ describe("resolving the release pull request's build", () => {
     expect(resolveWith((data) => addForeignRuns(data, 98))).toMatchObject({ found: true });
   });
 
+  it("refuses a green partial retry with fresh uploads and a previous Mac job", () => {
+    const result = resolveWith((data) => {
+      data.runs[0].run_attempt = 2;
+      data.artifacts[3].name = "npm-root-release-2";
+      for (const job of data.jobs) job.run_attempt = 2;
+      data.jobs[1].run_attempt = 1;
+    });
+    expect(result).toMatchObject({
+      found: false,
+      reason: expect.stringContaining("Re-run all jobs"),
+    });
+  });
+
+  it("rejects a job copied into a newer attempt with its original start time", () => {
+    const result = resolveWith((data) => {
+      data.runs[0].run_attempt = 2;
+      data.artifacts[3].name = "npm-root-release-2";
+      for (const job of data.jobs) job.run_attempt = 2;
+      data.jobs[1].started_at = "2026-12-23T09:00:00Z";
+    });
+    expect(result).toMatchObject({
+      found: false,
+      reason: expect.stringContaining("Re-run all jobs"),
+    });
+  });
+
   it("reads the current attempt of a fully re-run build", () => {
     const rerun = (data) => {
       const earlier = data.artifacts.map((entry) => ({
@@ -239,6 +275,7 @@ describe("resolving the release pull request's build", () => {
       }));
       data.artifacts.push(...earlier);
       data.runs[0].run_attempt = 2;
+      for (const job of data.jobs) job.run_attempt = 2;
       data.artifacts[3].name = "npm-root-release-2";
     };
     expect(resolveWith(rerun)).toMatchObject({ found: true, runAttempt: 2, npmArtifactId: 4 });
@@ -350,6 +387,14 @@ describe("the attested file list", () => {
       try {
         const selected = { env: { ...env, GITHUB_TOKEN: "step-token" } };
         await expect(main(["--verify", root, listPath], selected)).resolves.toBe(0);
+        await expect(main(["--verify-root", listPath], selected)).resolves.toBe(0);
+        // Run identity is checked even when an operator verifies only the independent root.
+        await expect(
+          main(["--verify-root", listPath], {
+            env: { ...env, KEIKO_PREBUILD_RUN_ATTEMPT: "6" },
+            runGh,
+          }),
+        ).rejects.toThrow("did not merge the released head");
         expect(gh).toHaveBeenCalled();
         for (const [command, , options] of gh.mock.calls) {
           expect([command, options.env.GH_TOKEN]).toEqual(["gh", "step-token"]);
@@ -526,6 +571,95 @@ describe("which pull request builds release files", () => {
     expect(prebuildOwed({ ...release, baseVersion: "1.8.0-beta.1" })).toBe(false);
   });
 
+  it.each([
+    ["next", "latest", "1.13.1", true],
+    ["latest", "latest", "1.13.1", false],
+    ["next", "next", "1.13.1", false],
+    ["next", "latest", "1.12.1", false],
+    ["next", "latest", "1.13.0", false],
+  ])("prebuilds the protected maintenance transition %s to %s for %s", (from, to, target, owed) => {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REPOSITORY: REPOSITORY,
+      KEIKO_HEAD_REPOSITORY: REPOSITORY,
+      KEIKO_BASE_SHA: RELEASED,
+      KEIKO_BUILD_SHA: HEAD,
+    };
+    const runGit = ([, ref]) => {
+      const base = ref.startsWith(RELEASED + ":");
+      const version = base ? "1.14.0" : target;
+      const name = "keiko";
+      const channel = base ? from : to;
+      const row = {
+        packageName: name,
+        packageVersion: version,
+        releaseTag: "v" + version,
+        distTag: "latest",
+        publicationChannel: channel,
+      };
+      return {
+        status: 0,
+        stdout: JSON.stringify(
+          ref.endsWith(":package.json") ? { name, version } : { entries: [row] },
+        ),
+      };
+    };
+    expect(releasePrebuildPlan({ env, runGit }).outputs).toBe("build=" + String(owed) + "\n");
+  });
+  it("never reads an untrusted maintenance catalog from a fork", () => {
+    const probe = () => {
+      throw new Error("untrusted");
+    };
+    expect(
+      prebuildOwed({
+        ...release,
+        headRepository: "outside/Keiko",
+        headVersion: "1.7.1",
+        maintenance: probe,
+      }),
+    ).toBe(false);
+    expect(() => prebuildOwed({ ...release, headVersion: "1.7.1", maintenance: probe })).toThrow(
+      "untrusted",
+    );
+  });
+
+  // A correction that keeps a version npm does not have yet moves the release tag onto its tree, and
+  // the tag refuses a tree whose pull request built no files.
+  it.each([
+    ["404", "build=true\n"],
+    ["200", "build=false\n"],
+  ])("builds for a correction of an unpublished cut (registry %s)", (status, outputs) => {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REPOSITORY: REPOSITORY,
+      KEIKO_HEAD_REPOSITORY: REPOSITORY,
+      KEIKO_BASE_SHA: RELEASED,
+      KEIKO_BUILD_SHA: HEAD,
+    };
+    const manifest = JSON.stringify({ name: "@scope/keiko", version: "1.14.0" });
+    const probed = [];
+    const runCurl = (args) => {
+      probed.push(args.at(-1));
+      return { status: 0, stdout: status };
+    };
+    const runGit = () => ({ status: 0, stdout: manifest });
+    expect(releasePrebuildPlan({ env, runGit, runCurl }).outputs).toBe(outputs);
+    expect(probed).toEqual(["https://registry.npmjs.org/%40scope/keiko/1.14.0"]);
+  });
+
+  it("fails the plan when npm cannot say whether the version is published", () => {
+    const env = {
+      GITHUB_EVENT_NAME: "pull_request",
+      GITHUB_REPOSITORY: REPOSITORY,
+      KEIKO_HEAD_REPOSITORY: REPOSITORY,
+      KEIKO_BASE_SHA: RELEASED,
+      KEIKO_BUILD_SHA: HEAD,
+    };
+    const runGit = () => ({ status: 0, stdout: '{"name":"keiko","version":"1.14.0"}' });
+    const runCurl = () => ({ status: 0, stdout: "503" });
+    expect(() => releasePrebuildPlan({ env, runGit, runCurl })).toThrow("npm could not say");
+  });
+
   it("fails the plan when git cannot show a version", () => {
     const env = { GITHUB_EVENT_NAME: "pull_request", KEIKO_BASE_SHA: RELEASED };
     const runGit = () => ({ status: 128, stdout: "" });
@@ -563,9 +697,10 @@ describe("the portable workflow keeps the rest of the release after the merge", 
 
   it("names its jobs as the resolver reads them", () => {
     const stage = workflow.jobs.stage;
-    const names = stage.strategy.matrix.include.map((leg) =>
-      stage.name.replace("${{ matrix.platform_target }}", leg.platform_target),
-    );
+    const names = interpolate(
+      stage.strategy.matrix.include,
+      expressionScope({ github: { event_name: "push", ref: "refs/tags/v1.13.1" } }),
+    ).map((leg) => stage.name.replace("${{ matrix.platform_target }}", leg.platform_target));
     const single = ["stage-npm-root", "attest-release-files"].map((id) => workflow.jobs[id].name);
     expect([...names, ...single]).toEqual([...PREBUILD_JOB_NAMES]);
   });
@@ -586,7 +721,22 @@ describe("the portable workflow keeps the rest of the release after the merge", 
       expect(job.environment, name).toBeUndefined();
       expect(JSON.stringify(job), name).not.toContain("secrets.");
     }
-    for (const name of ["assemble", "release-inputs", "qualify-npm-runtime"]) {
+    const independent = parse(readFileSync(".github/workflows/npm-qualification.yml", "utf8"));
+    expect(Object.keys(independent.on)).toEqual(["push"]);
+    expect(independent.on.push.tags).toEqual(["v*"]);
+    for (const job of Object.values(independent.jobs)) {
+      expect(job.if).not.toContain("pull_request");
+      expect(job.if).toContain("startsWith(github.ref, 'refs/tags/v')");
+    }
+    const rootAttest = workflow.jobs["attest-npm-root"];
+    expect(rootAttest.permissions).toMatchObject({
+      attestations: "write",
+      "id-token": "write",
+      contents: "read",
+      actions: "read",
+    });
+    expect(JSON.stringify(rootAttest)).not.toContain("secrets.");
+    for (const name of ["assemble", "release-inputs"]) {
       expect(workflow.jobs[name].if, name).not.toContain("pull_request");
     }
   });
@@ -599,19 +749,173 @@ describe("the portable workflow keeps the rest of the release after the merge", 
     const step = workflow.jobs["stage-npm-root"].steps.find(
       (candidate) => candidate.name === "Build the governed package",
     );
-    expect(step.run.split(" && ")).toEqual(built);
+    const plan = workflow.jobs["stage-npm-root"].steps;
+    const finish = plan.find(
+      (candidate) => candidate.name === "Prepare the governed package files",
+    );
+    expect(plan.indexOf(finish)).toBe(plan.indexOf(step) + 1);
+    expect(step.if).toBe("${{ github.event_name == 'pull_request' }}");
+    expect(finish.if).toBe(step.if);
+    expect([step, finish].flatMap((item) => item.run.split(" && "))).toEqual(built);
   });
 
   it("gives the decision job more time than its steps may take together", () => {
     const job = workflow.jobs["release-files"];
     const steps = job.steps.reduce((sum, step) => sum + (step["timeout-minutes"] ?? 0), 0);
     expect(job["timeout-minutes"]).toBeGreaterThan(steps + 5);
+    // A step that waits for another run counts with its limit, so the sum above includes the wait.
+    for (const step of job.steps) {
+      const wait = /\btimeout (\d+)m /u.exec(step.run ?? "");
+      if (wait) expect(step["timeout-minutes"], step.name).toBeGreaterThan(Number(wait[1]));
+    }
   });
 
-  it("builds on the tag whenever the decision names no run", () => {
+  it("requires a successful prebuild decision before a tag can allocate a staging runner", () => {
+    expect(workflow.jobs.stage.if).toContain(
+      "needs.release-files.result == 'success' && startsWith(github.ref, 'refs/tags/v')",
+    );
     expect(workflow.jobs.stage.if).toContain("needs.release-files.outputs.run-id == ''");
     expect(workflow.jobs.assemble.if).toContain(
       "(needs.stage.result == 'success' || (needs.stage.result == 'skipped' && needs.release-files.outputs.run-id != ''))",
     );
   });
+});
+
+describe("portable-independent root authority", () => {
+  function rootInventory(change) {
+    const data = facts();
+    const run = data.runs[0];
+    run.status = "in_progress";
+    run.conclusion = null;
+    data.jobs = ["Stage the single root npm tarball", "Attest the reviewed npm root"].map(
+      (name) => ({
+        name,
+        run_id: run.id,
+        run_attempt: run.run_attempt,
+        started_at: STARTED,
+        status: "completed",
+        conclusion: "success",
+        head_sha: HEAD,
+      }),
+    );
+    data.jobs.push({
+      name: "Stage and smoke portable asset (macos-x64)",
+      status: "queued",
+      conclusion: null,
+    });
+    data.artifacts = data.artifacts.filter((item) => item.name === "npm-root-release-1");
+    change?.(data, run);
+    return data;
+  }
+
+  function root(change) {
+    return reviewedRoot({
+      runGh: ghOf(rootInventory(change)),
+      repository: REPOSITORY,
+      sha: RELEASED,
+    });
+  }
+  it("reads the attested archive id for a stable tag without consulting the portable job conclusion", async () => {
+    const env = {
+      GITHUB_SHA: RELEASED,
+      GITHUB_REPOSITORY: REPOSITORY,
+      GITHUB_EVENT_NAME: "push",
+      GITHUB_REF: "refs/tags/v1.3.0",
+    };
+    const runGh = ghOf(rootInventory());
+    await expect(main(["--root-only"], { env, runGh })).resolves.toBe(0);
+    for (const ref of ["refs/heads/dev", "refs/tags/v1.3.0-beta.3"]) {
+      await expect(
+        main(["--root-only"], { env: { ...env, GITHUB_REF: ref }, runGh }),
+      ).rejects.toThrow("stable tag push");
+    }
+    await expect(main(["--root-only", "wrong"], { env, runGh })).rejects.toThrow("stable tag push");
+    await expect(main(["--verify-root", "extra", "list"], { env, runGh })).rejects.toThrow(
+      "only the reviewed npm root",
+    );
+    await expect(main(["--verify-root"], { env, runGh })).rejects.toThrow(
+      "only the reviewed npm root",
+    );
+  });
+  it("makes the portable tag wait on the exact pending run and then check the full set", () => {
+    const data = facts();
+    Object.assign(data.runs[0], { status: "in_progress", conclusion: null });
+    expect(
+      resolveReleasePrebuild({ runGh: ghOf(data), repository: REPOSITORY, sha: RELEASED }),
+    ).toMatchObject({ found: false, waitingFor: RUN_ID });
+    const plan = parse(readFileSync(".github/workflows/portable-assets.yml", "utf8")).jobs[
+      "release-files"
+    ].steps.find((step) => step.id === "plan");
+    expect(plan.run).toContain("gh run watch");
+    expect(plan.run).toContain("node scripts/release-prebuild.mjs");
+  });
+  it("binds an in-flight reviewed release PR root before portable stages finish", () => {
+    expect(root()).toMatchObject({
+      runId: RUN_ID,
+      runAttempt: 1,
+      commitSha: HEAD,
+      npmArtifactId: 4,
+    });
+    expect(
+      root((_, run) => {
+        run.status = "completed";
+        run.conclusion = "success";
+      }).found,
+    ).toBe(true);
+    expect(
+      root((data, run) => {
+        run.status = "completed";
+        run.conclusion = "failure";
+        Object.assign(data.jobs[2], { status: "completed", conclusion: "failure" });
+      }).found,
+    ).toBe(true);
+    expect(() =>
+      root((data, run) => {
+        run.status = "completed";
+        run.conclusion = "failure";
+        data.jobs[1].conclusion = "failure";
+      }),
+    ).toThrow("root job");
+  });
+  it.each([
+    (data) => data.jobs.pop() && data.jobs.pop(),
+    (data) => {
+      data.jobs[0].conclusion = "failure";
+    },
+    (data) => {
+      data.jobs[1].run_attempt = 2;
+    },
+    (data) => {
+      data.jobs[1].started_at = "2026-12-23T09:00:00Z";
+    },
+    (data) => {
+      data.jobs[1].head_sha = TREE;
+    },
+    (data) => {
+      data.jobs[1].run_id = 5;
+    },
+    (data) => data.jobs.push(data.jobs[1]),
+    (data) => data.artifacts.pop(),
+    (data) => data.artifacts.push(data.artifacts[0]),
+    (data) => {
+      data.artifacts[0].expired = true;
+    },
+    (data) => {
+      data.artifacts[0].created_at = "unavailable";
+    },
+    (_, run) => {
+      run.run_started_at = "unavailable";
+    },
+    (data) => {
+      data.artifacts[0].created_at = "1999-01-01T00:00:00Z";
+    },
+    (data) => {
+      data.trees[HEAD] = HEAD;
+    },
+    (_data, run) => {
+      run.event = "push";
+    },
+  ])("rejects an unbound, failed or partial root fact %#", (damage) =>
+    expect(() => root(damage)).toThrow(/build|qualified|job|tree|root|pull/u),
+  );
 });

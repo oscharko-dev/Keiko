@@ -655,7 +655,7 @@ describe("AppShell canonical workspace scope synchronization", () => {
         await waitFor(() => expect(mocks.workspace?.conns[0]?.boundScopeKind).toBe(expectedKind));
         await waitFor(() => expect(currentFilesWindow().cfg["root"]).toBe(native.root));
         await act(async () => {
-          await new Promise<void>((resolve) => setTimeout(resolve, 100));
+          await new Promise<void>((resolve) => setImmediate(resolve));
         });
         const reply = await native.ask();
         expect({
@@ -969,22 +969,42 @@ describe("AppShell canonical workspace scope synchronization", () => {
     expect(ambiguitySerializations).toHaveLength(1);
   });
 
-  it("refreshes an unchanged local ambiguity before adopting another client's resolved source", async () => {
-    await mountAmbiguousFiles();
-    mocks.fetchChats.mockClear();
-    mocks.serverChat = chat([scope("/manuals/New")], 2);
-    await act(async () => {
-      mocks.workspace?.api.update("unconnected-files", { cfg: { root: "/unrelated/new" } });
-    });
-    await waitFor(() =>
-      expect(mocks.workspace?.conns[0]?.boundScopeFingerprint).toBe(
-        connectedScopeFingerprint(scope("/manuals/New")),
-      ),
-    );
-    expect(mocks.fetchChats).toHaveBeenCalledWith("/repo", expect.any(String), "chat-1");
-    expect(mocks.updateChatConnectedScopes).not.toHaveBeenCalled();
-    expect(mocks.workspace?.conns[0]?.boundScopeElided).not.toBe(true);
-  });
+  it.each([false, true])(
+    "refreshes an unchanged local ambiguity before adopting another client's resolved source (runtimeOnly=%s)",
+    async (runtimeOnly) => {
+      const release = runtimeOnly
+        ? registerChatWindowRuntime("chat-window", {
+            conversationId: "chat-1",
+            projectPath: "/repo",
+          })
+        : (): void => undefined;
+      try {
+        await mountAmbiguousFiles(runtimeOnly);
+        mocks.fetchChats.mockClear();
+        mocks.serverChat = chat([scope("/manuals/New")], 2);
+        await act(async () => {
+          mocks.workspace?.api.update("unconnected-files", { cfg: { root: "/unrelated/new" } });
+        });
+        await waitFor(() =>
+          expect(mocks.workspace?.conns[0]?.boundScopeFingerprint).toBe(
+            connectedScopeFingerprint(scope("/manuals/New")),
+          ),
+        );
+        expect(mocks.fetchChats).toHaveBeenCalledWith("/repo", expect.any(String), "chat-1");
+        expect(mocks.updateChatConnectedScopes).not.toHaveBeenCalled();
+        expect(mocks.workspace?.conns[0]?.boundScopeElided).not.toBe(true);
+        if (runtimeOnly) {
+          const chatWindow = mountedWorkspaceSnapshot().wins.find(
+            (win) => win.id === "chat-window",
+          );
+          expect(chatWindow).toBeDefined();
+          expect(chatWindow?.cfg["chatId"]).toBeUndefined();
+        }
+      } finally {
+        release();
+      }
+    },
+  );
 
   it("forgets the ambiguity after an edge is removed and recreated", async () => {
     const initial = await mountAmbiguousFiles();

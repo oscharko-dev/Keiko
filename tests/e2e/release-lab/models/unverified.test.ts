@@ -1,5 +1,6 @@
 import { expect, it } from "vitest";
 import {
+  continueSetup,
   assertNamedSetupProbes,
   assertPassive,
   assertPassiveWorkbenchProfile,
@@ -10,6 +11,25 @@ import {
   rejectSetupCompletionTimeout,
   verifiedSetup,
 } from "../../../../scripts/testing/release-lab/models/unverified.mjs";
+
+it("waits for the first setup reload before reading the installed workspace", async () => {
+  const calls: string[] = [];
+  const next = {
+    click(): Promise<void> {
+      calls.push("click");
+      return Promise.resolve();
+    },
+  };
+  const page = {
+    waitForEvent(event: string): Promise<void> {
+      calls.push(event);
+      return Promise.reject(new Error("missing reload"));
+    },
+    getByRole: (): { getByRole: () => typeof next } => ({ getByRole: (): typeof next => next }),
+  };
+  await expect(continueSetup(page)).rejects.toThrow("missing reload");
+  expect(calls).toEqual(["load", "click"]);
+});
 
 it("keeps a cold gateway profile distinct from an unactivated coding-ready fixture", () => {
   const profile = { status: "unavailable", reason: "no-tool-calling" };

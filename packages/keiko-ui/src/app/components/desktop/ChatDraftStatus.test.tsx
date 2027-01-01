@@ -47,6 +47,17 @@ function DraftHarness(): React.JSX.Element {
 }
 
 describe("quiet private draft persistence", () => {
+  it("names a full disk as the reason a draft was not saved, until a save fails otherwise", async () => {
+    vi.mocked(writeChatDraft).mockRejectedValueOnce(new ApiError("STORAGE_FULL", "Full", 507));
+    render(<DraftHarness />);
+    await userEvent.type(screen.getByLabelText("Message"), "Keep");
+    await userEvent.click(screen.getByRole("button", { name: "Flush" }));
+    expect(await screen.findByText(/disk of this computer is full/iu)).toBeInTheDocument();
+    await userEvent.click(screen.getByRole("button", { name: "Retry draft save" }));
+    expect(await screen.findByText(/could not be saved/iu)).toBeInTheDocument();
+    expect(screen.queryByText(/disk of this computer is full/iu)).not.toBeInTheDocument();
+  });
+
   it.each(["loading", "saved", "unsaved", "saving"] as const)(
     "does not announce routine autosave phase %s, including retained text",
     (phase) => {
@@ -193,8 +204,7 @@ describe("the Chat composer form of the draft notice", () => {
     expect(card).toHaveAccessibleName("Draft not saved");
   });
 
-  // messages.html#mapping: a save or load failed → Error; a draft another window changed waits on
-  // the person → Warning.
+  // A save or load failure uses Error severity. Two draft versions needing a choice use Warning.
   it.each([
     ["failed", "danger", "Draft not saved"],
     ["unavailable", "danger", "Draft not saved"],
@@ -209,6 +219,8 @@ describe("the Chat composer form of the draft notice", () => {
     expect(card).toHaveAttribute("data-tone", tone);
     expect(card).toHaveAccessibleName(title);
     expect(within(card).getAllByRole("button")).toHaveLength(phase === "conflict" ? 2 : 1);
+    if (phase === "conflict")
+      expect(card).toHaveTextContent("Two versions of this draft are available.");
   });
 
   it.each([

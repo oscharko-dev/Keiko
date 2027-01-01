@@ -885,6 +885,10 @@ describe("the walk's verdict on the workspace-read line", () => {
   });
 });
 
+function isReviewWait(event: ServerLogEvent): boolean {
+  return event.op === "coding-runtime.change-review.observed";
+}
+
 describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
   it("denies discovery when managed-root authority is revoked before postflight", async () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-coding-revoked-discover-"));
@@ -2054,7 +2058,9 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
           discard: vi.fn((): boolean => true),
           waitForMutation: () => Promise.resolve("succeeded"),
         },
-        activityLog: { write: (event): void => void events.push(event) },
+        activityLog: {
+          write: (event): void => void (isReviewWait(event) ? [] : events).push(event),
+        },
       });
 
       await expect(
@@ -2087,11 +2093,13 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
 
   async function reviewedEdit(
     settlement:
+      | "cancelled"
       | "rejected"
       | "rollback-incomplete"
       | { readonly refused: "EDIT_WRITE_NOT_APPLIED"; readonly windowsSharingPath: string }
       | { readonly refused: "TIMED_OUT"; readonly reviewExpired: true },
     reasonCode:
+      | "CANCELLED"
       | "CHANGE_REJECTED"
       | "CHANGE_REVIEW_EXPIRED"
       | "EDIT_ROLLBACK_INCOMPLETE"
@@ -2101,6 +2109,7 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     const events: ServerLogEvent[] = [];
     const reviewRun = { runId: liveBinding.runId, state: "running" } as const;
     const worked: boolean[] = [];
+    const waits: ServerLogEvent[] = [];
     const ports = createCodingToolReadEditPorts({
       secureWorkspaceTextRead: { readText: vi.fn() },
       editorAgentClient: {
@@ -2137,7 +2146,9 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
             });
           }),
       },
-      activityLog: { write: (event): void => void events.push(event) },
+      activityLog: {
+        write: (event): void => void (isReviewWait(event) ? waits : events).push(event),
+      },
     });
 
     await expect(
@@ -2156,6 +2167,15 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
     // The open review is not work of the run; once it is settled the run works again.
     expect(worked).toEqual([false]);
     expect(codingRunWorks(reviewRun)).toBe(true);
+    // The log brackets the wait once, however many paths settle it.
+    expect(waits).toMatchObject([
+      { correlationId: liveBinding.runId, extra: { state: "waiting" } },
+      { correlationId: liveBinding.runId, extra: { state: "settled" } },
+    ]);
+    expectActivityLogProof(
+      "coding-runtime.change-review.observed.emitted-line",
+      formatActivityLogProofLine(waits[0] ?? {}),
+    );
     return events;
   }
 
@@ -2174,6 +2194,24 @@ describe("CodingTool read/edit producer adapters (Issue #2332)", () => {
       "CHANGE_REVIEW_EXPIRED",
     );
     expect(events.at(-1)?.extra).toMatchObject({ reasonCode: "TIMED_OUT" });
+  });
+
+  it("keeps a cancelled edit and its refusal on the same run as cancellation", async () => {
+    const events = await reviewedEdit("cancelled", "CANCELLED");
+    expect(events).toMatchObject([
+      {
+        op: "coding-runtime.editor-mutation.settled",
+        correlationId: admittedBinding.runId,
+        errorKind: "cancelled",
+        extra: { state: "cancelled", actionKind: "edit" },
+      },
+      {
+        op: "coding-runtime.edit.refused",
+        correlationId: admittedBinding.runId,
+        errorKind: "cancelled",
+        extra: { reasonCode: "CANCELLED" },
+      },
+    ]);
   });
 
   it("reports incomplete rollback after a queued review", async () => {
@@ -2823,7 +2861,9 @@ describe("CodingTool edit evidence for deletions and renames (#3873 follow-up)",
         discard: vi.fn((): boolean => true),
         waitForMutation: () => Promise.resolve("succeeded"),
       },
-      activityLog: { write: (event): void => void events.push(event) },
+      activityLog: {
+        write: (event): void => void (isReviewWait(event) ? [] : events).push(event),
+      },
     });
   }
 

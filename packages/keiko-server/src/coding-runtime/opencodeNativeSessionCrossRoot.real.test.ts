@@ -53,7 +53,7 @@ import {
  */
 const BINARY = process.env.KEIKO_OPENCODE_REAL_BINARY;
 const RESOURCE_ROOT = process.env.KEIKO_OPENCODE_REAL_RESOURCE_ROOT;
-const TOOL_PROFILE = process.platform === "win32" ? "direct" : "native";
+const TOOL_PROFILE = "native";
 const TASK_ID = "task-native-cross-root";
 const SOURCE_WORKSPACE_ID = "workspace-source";
 const TARGET_WORKSPACE_ID = "workspace-target";

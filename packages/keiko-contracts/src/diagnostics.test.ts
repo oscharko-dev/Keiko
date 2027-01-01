@@ -411,11 +411,11 @@ describe("isClientDiagnosticIngestRequest", () => {
   // PR #3625 review (GitClientWindow.tsx finding): the closed unavailable reason is evidence for a
   // resolved-unavailable retry failure only — never a discard, and never a recovered or superseded
   // retry — so a reason on any other outcome must refuse the whole report, fail-closed.
-  it("accepts the closed unavailable reason only alongside retry-failed", () => {
+  it.each(["git-error", "timeout"])("accepts %s only alongside retry-failed", (reason) => {
     const retryFailedWithReason = {
       operation: "status-read",
       outcome: "retry-failed",
-      reason: "git-error",
+      reason,
     };
     expect(
       isClientDiagnosticIngestRequest({
@@ -424,9 +424,10 @@ describe("isClientDiagnosticIngestRequest", () => {
       }),
     ).toBe(true);
     for (const invalid of [
-      { operation: "status-read", outcome: "retry-recovered", reason: "git-error" },
-      { operation: "status-read", outcome: "retry-superseded", reason: "git-error" },
-      { operation: "repository-clone", outcome: "discarded-failed", reason: "git-error" },
+      { operation: "status-read", outcome: "retry-recovered", reason },
+      { operation: "status-read", outcome: "retry-superseded", reason },
+      { operation: "repository-clone", outcome: "discarded-failed", reason },
+      { operation: "checkout-selection", outcome: "retry-failed", reason: "timeout" },
       { operation: "status-read", outcome: "retry-failed", reason: "not-a-real-reason" },
       { operation: "status-read", outcome: "retry-failed", reason: 7 },
     ]) {
@@ -1534,6 +1535,7 @@ describe("isClientGitRetryAttemptIngestRequest", () => {
       "history-read": true,
       "diff-read": true,
       "blame-read": true,
+      "commit-preview": true,
     };
     for (const operation of Object.keys(retriable)) {
       expect(isClientGitRetryAttemptIngestRequest({ ...attemptRequest(), operation })).toBe(true);
@@ -1933,6 +1935,8 @@ describe("closed diagnostic navigation and render context", () => {
     ["git sync outcome", "settled"],
     ["git conflict controls blocked", "started"],
     ["git conflict controls blocked", "settled"],
+    ["git repository closed", "started"],
+    ["git repository closed", "settled"],
   ])("accepts %s %s without repository content", (stage, phase) => {
     const report = {
       kind: "stage",
@@ -1957,6 +1961,7 @@ describe("closed diagnostic navigation and render context", () => {
         navigationOutcome,
       };
       expect(isClientStageIngestRequest({ ...base, stage: "editor project selection" })).toBe(true);
+      expect(isClientStageIngestRequest({ ...base, stage: "debug frame navigation" })).toBe(true);
       expect(isClientStageIngestRequest({ ...base, stage: "editor watch recovery" })).toBe(true);
       expect(isClientStageIngestRequest({ ...base, stage: "files directory load" })).toBe(true);
       expect(isClientStageIngestRequest({ ...base, stage: "files source preview" })).toBe(true);

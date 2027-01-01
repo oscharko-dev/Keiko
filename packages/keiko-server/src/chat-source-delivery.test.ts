@@ -13,6 +13,7 @@ import {
 import {
   CHAT_MODEL_STATUS_KEY_HEADER,
   handleReadDesktopChatModelStatus,
+  readBufferedChatModelStatus,
 } from "./chat-buffered-model-status.js";
 import { readSourceDeliveries } from "./chat-source-delivery-store.js";
 import type { UiHandlerDeps } from "./deps.js";
@@ -93,6 +94,25 @@ describe("source deliveries of a buffered grounded request", () => {
       recordSourceDelivery(owner, `status-other-${String(i).padStart(10, "0")}`, undefined, POD, 1);
     }
     expect(readSourceDeliveries(owner, STREAM_ID)).toEqual([]);
+  });
+
+  it("marks a second search for its own request without inventing a delivery", () => {
+    const deps = { store: {} } as unknown as UiHandlerDeps;
+    const req = {
+      headers: { [CHAT_MODEL_STATUS_KEY_HEADER]: STREAM_ID },
+    } as unknown as IncomingMessage;
+    const active = withSourceDeliveryRequest(deps, { req, correlationId: undefined });
+    const read = (): unknown => readBufferedChatModelStatus(deps.store, STREAM_ID);
+    expect(read()).toEqual({ state: "waiting" });
+    active.sourceDelivery?.followUpSearch?.(true);
+    expect(read()).toEqual({ state: "waiting", searchingAgain: true });
+    expect(readSourceDeliveries(deps.store, STREAM_ID)).toEqual([]);
+    expect(readBufferedChatModelStatus(deps.store, "status-0000000000000009")).toEqual({
+      state: "waiting",
+    });
+    expect(readBufferedChatModelStatus({}, STREAM_ID)).toEqual({ state: "waiting" });
+    active.sourceDelivery?.followUpSearch?.(false);
+    expect(read()).toEqual({ state: "waiting" });
   });
 
   it("reports only what a search returned", () => {

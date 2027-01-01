@@ -136,6 +136,24 @@ describe("updateConfluencePage — optimistic version bump", () => {
 });
 
 describe("addConfluencePageComment", () => {
+  it.each([
+    { ...response(201, '{"id":"123"}'), truncated: true },
+    response(201, "{"),
+    response(201, "{}"),
+  ])("keeps an accepted comment without a receipt unconfirmed", async (reply) => {
+    const { deps, requests } = scripted([reply]);
+    const result = await addConfluencePageComment(deps, { pageId: "123", commentText: "hi" });
+    expect(requests).toMatchObject([{ method: "POST", expectsCreationReceipt: true }]);
+    expect(result).toMatchObject({ ok: false, outcome: "succeeded-unconfirmed", httpStatus: 201 });
+  });
+
+  it("keeps page creation without a version unconfirmed", async () => {
+    const { deps, requests } = scripted([response(200, '{"id":"123"}')]);
+    const result = await createConfluencePage(deps, { spaceId: "777", title: "T", bodyText: "b" });
+    expect(requests).toMatchObject([{ method: "POST", expectsCreationReceipt: true }]);
+    expect(result).toMatchObject({ ok: false, outcome: "succeeded-unconfirmed", httpStatus: 200 });
+  });
+
   it("POSTs /wiki/api/v2/footer-comments with the escaped storage body", async () => {
     const { deps, requests } = scripted([response(201, '{"id":"9001"}')]);
     const result = await addConfluencePageComment(deps, {
@@ -153,11 +171,12 @@ describe("addConfluencePageComment", () => {
     });
   });
 
-  it("classifies a malformed created-comment payload typed", async () => {
+  it("retains the diagnostic for an unconfirmed comment with an invalid id", async () => {
     const { deps } = scripted([response(201, '{"id":"not numeric"}')]);
     expect(await addConfluencePageComment(deps, { pageId: "123", commentText: "hi" })).toEqual({
       ok: false,
       reason: "malformed-payload",
+      outcome: "succeeded-unconfirmed",
       httpStatus: 201,
     });
   });

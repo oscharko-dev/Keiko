@@ -1,3 +1,4 @@
+import { makeTempDirectory, lendTempDirectories } from "@oscharko-dev/keiko-security";
 // Node spawn adapter for the governed LSP process manager (Issue #1381, Epic #1491, ADR-0069 D2).
 // This is the only module in the lsp/ subdir that touches `node:child_process` and the filesystem;
 // the manager consumes the injected `LspSpawnFn` port so every lifecycle branch is testable against
@@ -20,9 +21,9 @@ import type {
   ChildProcessWithoutNullStreams,
   SpawnOptionsWithoutStdio,
 } from "node:child_process";
-import { mkdtempSync, rmSync, symlinkSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { extname, isAbsolute, join } from "node:path";
+import { rmSync, symlinkSync } from "node:fs";
+import { delimiter, extname, isAbsolute, join } from "node:path";
+import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   activityLogErrorKindOr,
   activityLogEvent,
@@ -460,7 +461,7 @@ export function createApprovedExecutablePath(
   workspace: WorkspaceInfo,
   processEnv: NodeJS.ProcessEnv,
 ): ApprovedExecutablePath {
-  const path = mkdtempSync(join(tmpdir(), "keiko-lsp-tools-"));
+  const path = makeTempDirectory("keiko-lsp-tools-");
   const cleanup = (): void => {
     try {
       rmSync(path, { recursive: true, force: true });
@@ -782,6 +783,13 @@ export function createDefaultLspSpawnFn(
     let spawnedChild: ChildProcessWithoutNullStreams | undefined;
     try {
       const plan = buildLspSpawnPlan(executable, args, childEnv, cwd);
+      // Even a dead language server can have live, uncontained descendants.
+      // Only the manager's containment evidence can authorize their cleanup.
+      lendTempDirectories([
+        home.path,
+        env.CARGO_HOME,
+        ...(environmentVariableValue(plan.options.env ?? {}, "PATH")?.split(delimiter) ?? []),
+      ]);
       const child = spawnChild(plan.command, plan.args, plan.options);
       spawnedChild = child;
       // The immediate child's exit is not proof that descendants stopped using HOME. The manager

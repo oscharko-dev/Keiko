@@ -2,6 +2,7 @@ import { buildTextPdf } from "../../packages/keiko-local-knowledge/src/parsers/p
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { pairedBrowserStorageState } from "./support/paired-browser-config.js";
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
+import { watchPageErrors } from "./support/page-errors.js";
 import { createHash } from "node:crypto";
 import {
   appendFileSync,
@@ -191,8 +192,7 @@ interface CorpusPaths {
 }
 
 function collectPageErrors(page: Page): () => void {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = watchPageErrors(page);
   page.on("console", (message) => {
     if (message.type() === "error") errors.push(message.text());
   });
@@ -615,6 +615,13 @@ async function detail(request: APIRequestContext, capsuleId: string): Promise<Ca
 }
 
 type TerminalIndexingStatus = "succeeded" | "failed" | "cancelled";
+type IndexingJob = CapsuleDetail["indexingJobs"][number];
+
+interface IndexingAdmission {
+  readonly ok: boolean;
+  readonly capsuleId: string;
+  readonly jobId?: string;
+}
 
 const TERMINAL_INDEXING_STATUS_PATTERN = /^(succeeded|failed|cancelled)$/u;
 
@@ -629,7 +636,7 @@ async function indexCapsule(
   expectedOutcome: TerminalIndexingStatus = "succeeded",
 ): Promise<void> {
   const knownJobIds = new Set((await detail(request, capsuleId)).indexingJobs.map((job) => job.id));
-  const accepted = await apiJson<{ ok: boolean; capsuleId: string; jobId?: string }>(
+  const accepted = await apiJson<IndexingAdmission>(
     request,
     "post",
     `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}/index`,
@@ -637,10 +644,22 @@ async function indexCapsule(
     202,
   );
   expect(accepted).toMatchObject({ ok: true, capsuleId });
-  const findJob = async (): Promise<CapsuleDetail["indexingJobs"][number] | undefined> =>
-    (await detail(request, capsuleId)).indexingJobs.find((job) =>
-      accepted.jobId === undefined ? !knownJobIds.has(job.id) : job.id === accepted.jobId,
-    );
+  await expectIndexingOutcome(
+    request,
+    capsuleId,
+    (job) => (accepted.jobId === undefined ? !knownJobIds.has(job.id) : job.id === accepted.jobId),
+    expectedOutcome,
+  );
+}
+
+async function expectIndexingOutcome(
+  request: APIRequestContext,
+  capsuleId: string,
+  matchesJob: (job: IndexingJob) => boolean,
+  expectedOutcome: TerminalIndexingStatus = "succeeded",
+): Promise<void> {
+  const findJob = async (): Promise<IndexingJob | undefined> =>
+    (await detail(request, capsuleId)).indexingJobs.find(matchesJob);
   // Admission is bounded by the default expectation timeout; the run itself by the ceiling above.
   await expect
     .poll(async () => (await findJob()) !== undefined, {
@@ -688,8 +707,16 @@ async function expectIndexed(
 
 // The large-documents section lives inside the one collapsed "Technical details" disclosure on the
 // pod page (design-system/knowledge-pods.html#pod) — open it before asserting the region.
+// The page remembers that Technical details were open, so a later visit must not click them shut.
 async function openAdvancedDiagnostics(page: Page): Promise<void> {
-  await page.getByText("Technical details", { exact: true }).click();
+  const details = page.getByTestId("pod-technical-details");
+  await expect(details).toBeVisible();
+  await expect(async () => {
+    if ((await details.getAttribute("open")) === null) {
+      await page.getByText("Technical details", { exact: true }).click();
+    }
+    await expect(details).toHaveAttribute("open", "", { timeout: 1_000 });
+  }).toPass();
 }
 
 // Inside Technical details every topic is one closed row (Index, Large documents, Maintenance,
@@ -876,21 +903,21 @@ async function captureGroundingCatalogEvidence(
 async function uiCreateCapsule(page: Page, displayName: string): Promise<KnowledgeCapsule> {
   await page.getByRole("button", { name: "Create pod", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Documents/u }).click();
-  const createDialog = page.getByRole("dialog", { name: "Create Knowledge Pod" });
+  const createDialog = page.getByRole("dialog", { name: "New Knowledge Pod" });
   await expect(createDialog.getByRole("textbox")).toHaveCount(1);
   await expect(createDialog.getByRole("radio")).toHaveCount(0);
   await expect(createDialog.getByRole("checkbox")).toHaveCount(0);
   await expect(createDialog.getByRole("combobox")).toHaveCount(0);
   await expect(createDialog.getByRole("group")).toHaveCount(0);
-  await createDialog.getByRole("button", { name: "Create Knowledge Pod" }).click();
+  await createDialog.getByRole("button", { name: "Create pod", exact: true }).click();
   await expect(createDialog.getByRole("alert")).toHaveText("Pod display name is required.");
-  await createDialog.getByLabel("Knowledge Pod display name").fill(displayName);
+  await createDialog.getByLabel("Name", { exact: true }).fill(displayName);
   const responsePromise = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" &&
       new URL(response.url()).pathname === "/api/local-knowledge/capsules",
   );
-  await createDialog.getByRole("button", { name: "Create Knowledge Pod" }).click();
+  await createDialog.getByRole("button", { name: "Create pod", exact: true }).click();
   const response = await responsePromise;
   expect(response.status()).toBe(201);
   expect(response.request().postDataJSON()).toEqual({ displayName: displayName.trim() });
@@ -1061,7 +1088,8 @@ async function expectJiraPodSection(page: Page, healthy: boolean, width: number)
   await expect(card.getByText(JIRA_LAYOUT_POD.baseUrl, { exact: true })).toHaveCount(0);
   await expect(card.getByText("jira.example.invalid", { exact: true })).toBeVisible();
   await expect(card.getByTestId("acx-pod-state")).toHaveText("Connected");
-  await expect(card.locator(".acx-hint")).toHaveCount(0);
+  // Include guidance hidden from assistive technology by the card's single announcement.
+  await expect(card.locator("section[data-compact]")).toHaveCount(0);
   // Drag identity, Use in chat, a visible Delete, and More: the same four as a Knowledge Pod row.
   await expect(card.getByRole("button")).toHaveCount(4);
   await expect(
@@ -1105,7 +1133,7 @@ async function uiRenameCapsule(page: Page, fromName: string, toName: string): Pr
 // Technical details › Limits on the pod page; Process changes sits in the header's ⋯ menu and
 // Delete in the header itself.
 async function openTechnicalDetailsRow(page: Page, id: "limits"): Promise<void> {
-  await page.getByText("Technical details", { exact: true }).click();
+  await openAdvancedDiagnostics(page);
   await openTechnicalRow(page, id);
 }
 
@@ -1151,7 +1179,11 @@ async function stubNativeFileDialog(page: Page, smallFilesRoot: string): Promise
   });
 }
 
-async function uiExercisePicker(page: Page, capsuleName: string): Promise<void> {
+async function uiExercisePicker(
+  page: Page,
+  capsuleId: string,
+  capsuleName: string,
+): Promise<string> {
   const smallFilesRoot = join(CORPUS_DATA_ROOT, "small-files");
   await uiOpenCapsuleDetails(page, capsuleName);
   // The size limit sits in Technical details › Limits. #3687 (501e8d199) pinned the shared byte
@@ -1172,21 +1204,35 @@ async function uiExercisePicker(page: Page, capsuleName: string): Promise<void> 
   await expect(page.getByRole("button", { name: "Add documents", exact: true })).toBeEnabled();
   expect(connections).toBe(0);
 
-  // Second pick: two validated files under one folder fold into the shared root plus relative
-  // files, and the add connects that one source.
-  const connection = page.waitForRequest(
-    (request) =>
-      request.method() === "POST" && new URL(request.url()).pathname.endsWith("/connection"),
-  );
-  await chooseDocuments(page);
-  const body = (await connection).postDataJSON() as {
+  // Adding the second pick both connects the files and starts a job for this Pod.
+  const podRoute = `/api/local-knowledge/capsules/${encodeURIComponent(capsuleId)}`;
+  const [connection, indexed] = await Promise.all([
+    page.waitForRequest(
+      (request) =>
+        request.method() === "POST" && new URL(request.url()).pathname === `${podRoute}/connection`,
+    ),
+    page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === `${podRoute}/index`,
+    ),
+    chooseDocuments(page),
+  ]);
+  const body = connection.postDataJSON() as {
     readonly scope: { readonly rootPath: string; readonly files: readonly string[] };
   };
   expect(body.scope.rootPath).toBe(smallFilesRoot);
   expect([...body.scope.files].sort()).toEqual(["notes.txt", "readme.md"]);
+  expect(indexed.status(), await indexed.text()).toBe(202);
+  const admitted = (await indexed.json()) as IndexingAdmission;
+  expect(admitted).toMatchObject({ ok: true, capsuleId });
+  if (typeof admitted.jobId !== "string" || admitted.jobId === "") {
+    throw new Error("The document picker did not report its indexing job.");
+  }
   await page.getByRole("button", { name: "Back to all Knowledge Pods" }).click();
   await page.unroute("**/api/native-file-dialog/open");
   await page.unroute("**/api/native-file-dialog/capability");
+  return admitted.jobId;
 }
 
 // Delete sits quietly in the pod page header and opens the shared delete dialog: asked once,
@@ -1236,7 +1282,7 @@ async function uiCombineCapsules(
   await expect(dialog).toBeVisible();
   await dialog.getByRole("button", { name: "Create Knowledge Pod Set" }).click();
   await expect(page.getByText("Knowledge Pod Set name is required.")).toBeVisible();
-  await page.getByLabel("Knowledge Pod Set name").fill(setName);
+  await dialog.getByRole("textbox", { name: "Knowledge Pod Set name" }).fill(setName);
   await dialog.getByRole("button", { name: "Create Knowledge Pod Set" }).click();
   await expect(page.getByText("Select at least one Knowledge Pod to combine.")).toBeVisible();
   await dialog
@@ -1303,9 +1349,9 @@ async function runRegressionPass(
 
   const uiCapsule = `E2E Pass ${passLabel} UI`;
   const renamedUiCapsule = `E2E Pass ${passLabel} UI Renamed`;
-  await uiCreateCapsule(page, uiCapsule);
+  const createdUiCapsule = await uiCreateCapsule(page, uiCapsule);
   await uiRenameCapsule(page, uiCapsule, renamedUiCapsule);
-  await uiExercisePicker(page, renamedUiCapsule);
+  const pickerJobId = await uiExercisePicker(page, createdUiCapsule.id, renamedUiCapsule);
 
   const listAfterPicker = await apiJson<{ capsules: readonly CapsuleListEntry[] }>(
     request,
@@ -1315,10 +1361,9 @@ async function runRegressionPass(
   const pickedCapsule = listAfterPicker.capsules.find(
     (capsule) => capsule.displayName === renamedUiCapsule,
   );
-  expect(pickedCapsule).toBeDefined();
-  if (pickedCapsule === undefined) throw new Error(`Missing capsule ${renamedUiCapsule}`);
-  await indexCapsule(request, pickedCapsule.id);
-  await expectIndexed(request, pickedCapsule.id);
+  expect(pickedCapsule?.id).toBe(createdUiCapsule.id);
+  await expectIndexingOutcome(request, createdUiCapsule.id, (job) => job.id === pickerJobId);
+  await expectIndexed(request, createdUiCapsule.id);
 
   const smallId = await createCapsule(request, `E2E Pass ${passLabel} Small Files`);
   await connectFolder(request, smallId, corpus.smallFiles);
@@ -1438,7 +1483,7 @@ async function runRegressionPass(
     return { path, bytes: readFileSync(path) };
   });
   await uiDeleteCapsule(page, renamedUiCapsule);
-  assertNoRowsForCapsule(pickedCapsule.id);
+  assertNoRowsForCapsule(createdUiCapsule.id);
   for (const { path, bytes } of originals) expect(readFileSync(path)).toEqual(bytes);
 
   const tableCounts = Object.fromEntries(
@@ -1788,20 +1833,36 @@ function seedPreviouslyProcessedPod(
   ).toBeGreaterThan(0);
 }
 
+async function captureMigrationChoice(
+  page: Page,
+  dialog: Locator,
+  locale: "en" | "de",
+): Promise<void> {
+  const theme = await page.locator("html").getAttribute("data-theme");
+  if (theme !== "light" && theme !== "dark") throw new Error("Missing migration theme");
+  await captureDialog(dialog, `pod-migration-${theme}-${locale}`);
+}
+
 async function uiStartPodMigration(
   page: Page,
   capsule: KnowledgeCapsule,
   scenario: "change" | "repair",
+  locale: "en" | "de" = "en",
 ): Promise<void> {
-  const action =
-    scenario === "change" ? "Choose what happens to each pod" : "Process these pods again";
+  const choose = locale === "de" ? "Für jeden Pod entscheiden" : "Choose what happens to each pod";
+  const action = scenario === "change" ? choose : "Process these pods again";
   await page.getByRole("button", { name: action, exact: true }).click();
   const dialog = page.getByRole("dialog");
   if (scenario === "change") {
-    await dialog.getByRole("button", { name: "Continue", exact: true }).click();
+    await dialog
+      .getByRole("button", { name: locale === "de" ? "Weiter" : "Continue", exact: true })
+      .click();
   }
-  const start = dialog.getByRole("button", { name: /^Start /u });
-  const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 document` });
+  const start = dialog.getByRole("button", {
+    name: locale === "de" ? "Einlesen starten" : /^Start /u,
+  });
+  const unit = locale === "de" ? "Dokument" : "document";
+  const choice = dialog.getByRole("group", { name: `${capsule.displayName} · 1 ${unit}` });
   const reprocess = choice.getByRole("radio").and(choice.locator('input[value="reindex"]'));
   if (scenario === "change") {
     await expect(start).toBeDisabled();
@@ -1810,6 +1871,9 @@ async function uiStartPodMigration(
     await expect(reprocess).toBeChecked();
   }
   await expect(start).toBeEnabled();
+  if (scenario === "change") {
+    await captureMigrationChoice(page, dialog, locale);
+  }
   const admitted = page.waitForResponse(
     (response) =>
       response.request().method() === "POST" && new URL(response.url()).pathname === MIGRATION_PATH,
@@ -1824,55 +1888,72 @@ async function uiStartPodMigration(
   });
 }
 
-test("processes a previously indexed document Pod again through the migration panel", async ({
-  page,
-  request,
-}) => {
-  test.setTimeout(60_000);
-  await ensureProject(request);
-  const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-search-model-change-"));
-  const name = "Previously processed documents";
-  const id = await createCapsule(request, name);
-  const capsulePath = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
-  try {
-    writeFileSync(
-      join(folder, "old-index.md"),
-      "A synthetic instruction with enough text to read.",
-    );
-    await connectFolder(request, id, folder);
-    await indexCapsule(request, id);
-    const saved = await apiJson<{ readonly capsule: KnowledgeCapsule }>(
-      request,
-      "get",
-      capsulePath,
-    );
-    seedPreviouslyProcessedPod(saved.capsule, "change");
-    await resetWorkspaceState(page);
-    await openLocalKnowledge(page);
-    await uiStartPodMigration(page, saved.capsule, "change");
-
-    await expect
-      .poll(async () => apiJson(request, "get", MIGRATION_PATH))
-      .toMatchObject({
-        active: { modelId: saved.capsule.embeddingModelIdentity.modelId },
-        needed: false,
-        running: false,
-      });
-    const indexed = await expectIndexed(request, id);
-    expect(indexed.health.documentCount).toBe(1);
-    await expect(
-      page
-        .getByRole("article", { name: `Knowledge Pod: ${name}` })
-        .getByRole("button", { name: `Use in chat: ${name}` }),
-    ).toBeVisible();
-  } finally {
+for (const [locale, theme] of [
+  ["en", "light"],
+  ["en", "dark"],
+  ["de", "light"],
+  ["de", "dark"],
+] as const) {
+  test(`processes a previously indexed document Pod again through the migration panel ${locale} ${theme} @pod-migration`, async ({
+    page,
+    request,
+  }) => {
+    test.setTimeout(60_000);
+    ensureDir(CORPUS_DATA_ROOT);
+    await ensureProject(request);
+    const folder = mkdtempSync(join(CORPUS_DATA_ROOT, "pod-search-model-change-"));
+    const name = `Previously processed documents ${locale} ${theme}`;
+    const id = await createCapsule(request, name);
+    const capsulePath = `/api/local-knowledge/capsules/${encodeURIComponent(id)}`;
     try {
-      await apiJson(request, "delete", capsulePath, {});
+      writeFileSync(
+        join(folder, "old-index.md"),
+        "A synthetic instruction with enough text to read.",
+      );
+      await connectFolder(request, id, folder);
+      await indexCapsule(request, id);
+      const saved = await apiJson<{ readonly capsule: KnowledgeCapsule }>(
+        request,
+        "get",
+        capsulePath,
+      );
+      seedPreviouslyProcessedPod(saved.capsule, "change");
+      await resetWorkspaceState(page);
+      await page.addInitScript(
+        (preferences) => {
+          localStorage.setItem("keiko.locale", preferences.locale);
+          localStorage.setItem("keiko.theme", preferences.theme);
+        },
+        { locale, theme },
+      );
+      await openLocalKnowledge(page);
+      await expect(page.locator("html")).toHaveAttribute("lang", locale);
+      await expect(page.locator("html")).toHaveAttribute("data-theme", theme);
+      await uiStartPodMigration(page, saved.capsule, "change", locale);
+
+      await expect
+        .poll(async () => apiJson(request, "get", MIGRATION_PATH))
+        .toMatchObject({
+          active: { modelId: saved.capsule.embeddingModelIdentity.modelId },
+          needed: false,
+          running: false,
+        });
+      const indexed = await expectIndexed(request, id);
+      expect(indexed.health.documentCount).toBe(1);
+      await expect(
+        page.getByRole("article", { name: `Knowledge Pod: ${name}` }).getByRole("button", {
+          name: `${locale === "de" ? "Im Chat verwenden" : "Use in chat"}: ${name}`,
+        }),
+      ).toBeVisible();
     } finally {
-      rmSync(folder, { force: true, recursive: true });
+      try {
+        await apiJson(request, "delete", capsulePath, {});
+      } finally {
+        rmSync(folder, { force: true, recursive: true });
+      }
     }
-  }
-});
+  });
+}
 
 async function changePodNoticeLanguage(page: Page, to: "en" | "de"): Promise<void> {
   const german = to === "de";

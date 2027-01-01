@@ -14,6 +14,7 @@
 #endif
 #include <stdarg.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <wchar.h>
 #include <wctype.h>
@@ -117,10 +118,15 @@ static void show_box(const wchar_t *text, UINT icon) {
   (void)MessageBoxW(NULL, text, L"Keiko", MB_OK | icon);
 }
 
+static int clicked_launcher_owns_feedback(void);
+static void defer_bootstrap_failure(void);
+
 static void report_bootstrap_failure(int has_console, const wchar_t *console_line,
                                      const wchar_t *dialog_text) {
   if (has_console) {
     fwprintf(stderr, L"%ls", console_line);
+  } else if (clicked_launcher_owns_feedback()) {
+    defer_bootstrap_failure();
   } else {
     show_box(dialog_text, MB_ICONERROR);
   }
@@ -205,11 +211,12 @@ enum { KEIKO_FEEDBACK_DELAY_MS = 2000, KEIKO_FEEDBACK_JOIN_MS = 3000 };
  * behavior, which is measured on Windows.
  * Wide escapes end their string literal so that no hex digit that follows is read into them. */
 #define KEIKO_FEEDBACK_TEXT_EN \
-  L"Keiko is being set up. The first start can take several minutes. " \
+  L"Keiko is being set up or is bringing your saved data up to date. This can take several minutes. " \
   L"Your browser opens when Keiko is ready.\r\n\r\n" \
   L"You can close this message; Keiko keeps starting and your browser opens when it is ready."
 #define KEIKO_FEEDBACK_TEXT_DE \
-  L"Keiko wird eingerichtet. Der erste Start kann einige Minuten dauern. " \
+  L"Keiko wird eingerichtet oder bringt deine gespeicherten Daten auf den neuen Stand. " \
+  L"Das kann einige Minuten dauern. " \
   L"Dein Browser \x00f6" L"ffnet sich, sobald Keiko bereit ist.\r\n\r\n" \
   L"Du kannst diese Meldung schlie\x00df" L"en; Keiko startet weiter und dein Browser " \
   L"\x00f6" L"ffnet sich, sobald Keiko bereit ist."
@@ -250,10 +257,19 @@ static DWORD WINAPI feedback_thread(LPVOID context) {
   return 0;
 }
 
+static int clicked_launcher_owns_feedback(void) {
+  wchar_t parent_progress[2];
+  return GetEnvironmentVariableW(L"KEIKO_PORTABLE_PARENT_FEEDBACK", parent_progress, 2) == 1 &&
+         parent_progress[0] == L'1';
+}
+
 static void feedback_start(keiko_feedback *feedback) {
   feedback->done = NULL;
   feedback->thread = NULL;
   feedback->thread_id = 0;
+  /* The clicked launcher already owns the early startup notice. The installed launcher still
+   * runs its own preflight, claims its own instance, and reports its own failure. */
+  if (clicked_launcher_owns_feedback()) return;
   if (!desktop_is_interactive()) return; /* nobody to read it: no thread, no wait */
   feedback->done = CreateEventW(NULL, TRUE, FALSE, NULL);
   if (feedback->done == NULL) return; /* no feedback, the start itself goes on */
@@ -399,11 +415,59 @@ typedef struct {
   L"Keiko wird gerade gestartet, beendet oder aktualisiert.\r\n\r\n" \
   L"Warte einen Moment und \x00f6" L"ffne Keiko erneut."
 
+#define KEIKO_FAILURE_INSTALLED_LAUNCHER_EN \
+  L"The installed Keiko launcher is unavailable or the installation is damaged.\r\n\r\n" \
+  L"Reinstall Keiko from the current package."
+#define KEIKO_FAILURE_INSTALLED_LAUNCHER_DE \
+  L"Der installierte Keiko-Starter ist nicht verf\x00fc" L"gbar oder die Installation ist besch\x00e4" L"digt.\r\n\r\n" \
+  L"Installiere Keiko mit dem aktuellen Paket neu."
+
+#define KEIKO_FAILURE_DATA_IN_USE_EN \
+  L"Keiko is already running with the same data.\r\n\r\n" \
+  L"Use the Keiko window that is open, or end that Keiko and start again. Nothing was changed."
+#define KEIKO_FAILURE_DATA_IN_USE_DE \
+  L"Keiko l\x00e4" L"uft bereits mit denselben Daten.\r\n\r\n" \
+  L"Benutze das offene Keiko-Fenster oder beende das laufende Keiko und starte neu. Es wurde nichts ge\x00e4" L"ndert."
+
+#define KEIKO_FAILURE_DATA_NEWER_EN \
+  L"Your data was last opened with a newer Keiko version, and this older version can't read it.\r\n\r\n" \
+  L"Install the newer version again to continue. Nothing was changed."
+#define KEIKO_FAILURE_DATA_NEWER_DE \
+  L"Deine Daten wurden zuletzt mit einer neueren Keiko-Version ge\x00f6" L"ffnet, und diese \x00e4" L"ltere Version kann sie nicht lesen.\r\n\r\n" \
+  L"Installiere wieder die neuere Version, um weiterzuarbeiten. Es wurde nichts ge\x00e4" L"ndert."
+
+#define KEIKO_FAILURE_DISK_FULL_EN \
+  L"The disk with your Keiko data is full, so Keiko can't start. Your chats and settings are still there.\r\n\r\n" \
+  L"Free some space and start Keiko again."
+#define KEIKO_FAILURE_DISK_FULL_DE \
+  L"Der Datentr\x00e4" L"ger mit deinen Keiko-Daten ist voll, deshalb kann Keiko nicht starten. Deine Chats und Einstellungen sind noch da.\r\n\r\n" \
+  L"Gib Speicherplatz frei und starte Keiko neu."
+
+#define KEIKO_FAILURE_NOT_WRITABLE_EN \
+  L"Keiko is not allowed to write to its data folder, so it can't start. Your chats and settings are still there.\r\n\r\n" \
+  L"Allow your account to write to that folder and start Keiko again."
+#define KEIKO_FAILURE_NOT_WRITABLE_DE \
+  L"Keiko darf nicht in seinen Datenordner schreiben und kann deshalb nicht starten. Deine Chats und Einstellungen sind noch da.\r\n\r\n" \
+  L"Erlaube deinem Konto das Schreiben in diesen Ordner und starte Keiko neu."
+
+#define KEIKO_FAILURE_UPDATE_RECORD_EN \
+  L"An update was not finished, and its record can't be read. Your chats and settings are still there.\r\n\r\n" \
+  L"Install the current Keiko version again. If that does not help, contact support."
+#define KEIKO_FAILURE_UPDATE_RECORD_DE \
+  L"Eine Aktualisierung wurde nicht beendet, und ihr Protokoll ist nicht lesbar. Deine Chats und Einstellungen sind noch da.\r\n\r\n" \
+  L"Installiere die aktuelle Keiko-Version neu. Hilft das nicht, wende dich an den Support."
+
 static const keiko_failure_text KEIKO_FAILURE_TEXTS[] = {
   {"health-timeout", KEIKO_FAILURE_HEALTH_TIMEOUT_EN, KEIKO_FAILURE_HEALTH_TIMEOUT_DE},
   {"port-in-use", KEIKO_FAILURE_PORT_IN_USE_EN, KEIKO_FAILURE_PORT_IN_USE_DE},
   {"setup-busy", KEIKO_FAILURE_SETUP_BUSY_EN, KEIKO_FAILURE_SETUP_BUSY_DE},
   {"lifecycle-busy", KEIKO_FAILURE_LIFECYCLE_BUSY_EN, KEIKO_FAILURE_LIFECYCLE_BUSY_DE},
+  {"data-folder-in-use", KEIKO_FAILURE_DATA_IN_USE_EN, KEIKO_FAILURE_DATA_IN_USE_DE},
+  {"data-from-newer-version", KEIKO_FAILURE_DATA_NEWER_EN, KEIKO_FAILURE_DATA_NEWER_DE},
+  {"update-record-damaged", KEIKO_FAILURE_UPDATE_RECORD_EN, KEIKO_FAILURE_UPDATE_RECORD_DE},
+  {"disk-full", KEIKO_FAILURE_DISK_FULL_EN, KEIKO_FAILURE_DISK_FULL_DE},
+  {"data-folder-not-writable", KEIKO_FAILURE_NOT_WRITABLE_EN, KEIKO_FAILURE_NOT_WRITABLE_DE},
+  {"installed-launcher-unavailable", KEIKO_FAILURE_INSTALLED_LAUNCHER_EN, KEIKO_FAILURE_INSTALLED_LAUNCHER_DE},
 };
 
 /* The exit code a console child gets from Ctrl+C or a logoff (STATUS_CONTROL_C_EXIT): the child was
@@ -416,16 +480,19 @@ static const keiko_failure_text KEIKO_FAILURE_TEXTS[] = {
  * is cleared first, so that on every error path below, and for a start WITH a console too, an
  * externally set value is never inherited by the child: the CLI honors only a path the launcher
  * itself named, and a start with a console names none. */
-static void prepare_failure_note(keiko_launcher_buffers *buffers, int has_console) {
+static int launcher_note_path(wchar_t path[KEIKO_NOTE_CAP]) {
   wchar_t directory[KEIKO_NOTE_CAP];
-  DWORD length;
+  DWORD length = GetTempPathW((DWORD)KEIKO_NOTE_CAP, directory);
+  return length > 0 && length < (DWORD)KEIKO_NOTE_CAP &&
+    _snwprintf_s(path, KEIKO_NOTE_CAP, _TRUNCATE, L"%lskeiko-launch-note-%lu.txt",
+                 directory, (unsigned long)GetCurrentProcessId()) > 0;
+}
+
+static void prepare_failure_note(keiko_launcher_buffers *buffers, int has_console) {
   buffers->failure_note[0] = L'\0';
   (void)SetEnvironmentVariableW(L"KEIKO_PORTABLE_FAILURE_NOTE", NULL);
   if (has_console) return;
-  length = GetTempPathW((DWORD)KEIKO_NOTE_CAP, directory);
-  if (length == 0 || length >= (DWORD)KEIKO_NOTE_CAP) return;
-  if (_snwprintf_s(buffers->failure_note, KEIKO_NOTE_CAP, _TRUNCATE, L"%lskeiko-launch-note-%lu.txt",
-                   directory, (unsigned long)GetCurrentProcessId()) <= 0) {
+  if (!launcher_note_path(buffers->failure_note)) {
     buffers->failure_note[0] = L'\0';
     return;
   }
@@ -433,6 +500,30 @@ static void prepare_failure_note(keiko_launcher_buffers *buffers, int has_consol
   if (!SetEnvironmentVariableW(L"KEIKO_PORTABLE_FAILURE_NOTE", buffers->failure_note)) {
     buffers->failure_note[0] = L'\0';
   }
+}
+
+/* Leave the installed launcher's own closed note for its waiting caller. When Node could not
+ * write one, publish a fixed fallback in the same slot. The waiting caller owns feedback even
+ * if that slot is unavailable. */
+static void leave_foreground_failure_note(const wchar_t *path, const char *reason) {
+  DWORD written = 0;
+  DWORD length = (DWORD)strlen(reason);
+  HANDLE file;
+  int ok;
+  if (path[0] == L'\0') return;
+  file = CreateFileW(path, GENERIC_WRITE, FILE_SHARE_READ, NULL, CREATE_NEW,
+                     FILE_ATTRIBUTE_NORMAL | FILE_FLAG_OPEN_REPARSE_POINT, NULL);
+  if (file == INVALID_HANDLE_VALUE) return;
+  ok = WriteFile(file, reason, length, &written, NULL) && written == length;
+  (void)CloseHandle(file);
+  if (!ok) (void)DeleteFileW(path);
+}
+
+static void defer_bootstrap_failure(void) {
+  wchar_t path[KEIKO_NOTE_CAP];
+  if (!launcher_note_path(path)) return;
+  (void)DeleteFileW(path);
+  leave_foreground_failure_note(path, "installed-launcher-unavailable");
 }
 
 /* The CLI's bounded closed reason and optional SAC flag. The file is removed once read. */
@@ -476,9 +567,70 @@ static void show_failure_box(const keiko_launcher_buffers *buffers) {
   char reason[32];
   int smart_app_control_on = 0;
   wchar_t text[1024];
+  if (clicked_launcher_owns_feedback()) {
+    leave_foreground_failure_note(buffers->failure_note, "launch-error");
+    return;
+  }
   read_failure_reason(buffers->failure_note, reason, &smart_app_control_on);
+  if (strcmp(reason, "installed-launcher-reported") == 0) return;
   show_box(failure_feedback(reason, smart_app_control_on, ui_language_is_german(), text,
                             sizeof(text) / sizeof(text[0])), MB_ICONERROR);
+}
+
+static int foreground_terminal_requested(void) {
+  wchar_t presentation[9];
+  return GetEnvironmentVariableW(L"KEIKO_PORTABLE_FOREGROUND_HANDOFF", presentation, 9) == 8 &&
+         wcscmp(presentation, L"terminal") == 0;
+}
+
+static HANDLE inherit_standard_stream(DWORD id, DWORD access) {
+  HANDLE source = GetStdHandle(id);
+  HANDLE inherited = NULL;
+  if (source == NULL || source == INVALID_HANDLE_VALUE) {
+    SECURITY_ATTRIBUTES security = {(DWORD)sizeof(security), NULL, TRUE};
+    return CreateFileW(L"NUL", access, FILE_SHARE_READ | FILE_SHARE_WRITE, &security,
+                       OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+  }
+  if (!DuplicateHandle(GetCurrentProcess(), source, GetCurrentProcess(), &inherited,
+                       0, TRUE, DUPLICATE_SAME_ACCESS)) return INVALID_HANDLE_VALUE;
+  return inherited;
+}
+
+/* Preserve the clicked CLI's redirected streams. No other handle is inherited by Node. */
+static int launch_with_standard_streams(keiko_launcher_buffers *buffers,
+                                        PROCESS_INFORMATION *process) {
+  STARTUPINFOEXW startup;
+  HANDLE handles[3] = {INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE, INVALID_HANDLE_VALUE};
+  SIZE_T bytes = 0;
+  DWORD flags = EXTENDED_STARTUPINFO_PRESENT | creation_flags_for_console_state(GetConsoleCP() != 0);
+  int initialized = 0, started = 0;
+  ZeroMemory(&startup, sizeof(startup));
+  startup.StartupInfo.cb = (DWORD)sizeof(startup);
+  (void)InitializeProcThreadAttributeList(NULL, 1, 0, &bytes);
+  if (bytes == 0) return 0;
+  startup.lpAttributeList = (LPPROC_THREAD_ATTRIBUTE_LIST)malloc(bytes);
+  if (startup.lpAttributeList == NULL) return 0;
+  if (!InitializeProcThreadAttributeList(startup.lpAttributeList, 1, 0, &bytes)) goto cleanup;
+  initialized = 1;
+  handles[0] = inherit_standard_stream(STD_INPUT_HANDLE, GENERIC_READ);
+  handles[1] = inherit_standard_stream(STD_OUTPUT_HANDLE, GENERIC_WRITE);
+  handles[2] = inherit_standard_stream(STD_ERROR_HANDLE, GENERIC_WRITE);
+  if (handles[0] == INVALID_HANDLE_VALUE || handles[1] == INVALID_HANDLE_VALUE ||
+      handles[2] == INVALID_HANDLE_VALUE) goto cleanup;
+  if (!UpdateProcThreadAttribute(startup.lpAttributeList, 0, PROC_THREAD_ATTRIBUTE_HANDLE_LIST,
+                                 handles, sizeof(handles), NULL, NULL)) goto cleanup;
+  startup.StartupInfo.dwFlags = STARTF_USESTDHANDLES;
+  startup.StartupInfo.hStdInput = handles[0];
+  startup.StartupInfo.hStdOutput = handles[1];
+  startup.StartupInfo.hStdError = handles[2];
+  started = CreateProcessW(buffers->node, buffers->command, NULL, NULL, TRUE,
+                           flags, NULL, buffers->root, &startup.StartupInfo, process);
+cleanup:
+  if (initialized) DeleteProcThreadAttributeList(startup.lpAttributeList);
+  free(startup.lpAttributeList);
+  for (size_t index = 0; index < 3; index++)
+    if (handles[index] != INVALID_HANDLE_VALUE) CloseHandle(handles[index]);
+  return started;
 }
 
 static int launch_after_preflight(keiko_launcher_buffers *buffers, int has_console,
@@ -596,7 +748,9 @@ static int launch_after_preflight(keiko_launcher_buffers *buffers, int has_conso
   ZeroMemory(&startup, sizeof(startup));
   ZeroMemory(&process, sizeof(process));
   startup.cb = sizeof(startup);
-  if (!CreateProcessW(
+  int started = foreground_terminal_requested()
+      ? launch_with_standard_streams(buffers, &process)
+      : CreateProcessW(
         buffers->node,
         buffers->command,
         NULL,
@@ -607,7 +761,8 @@ static int launch_after_preflight(keiko_launcher_buffers *buffers, int has_conso
         buffers->root,
         &startup,
         &process
-      )) {
+      );
+  if (!started) {
     /* The child never ran, so the CLI notifier cannot have reported anything — this is the one
      * post-preflight failure the launcher itself must surface (corrupt PE, access denied). */
     report_bootstrap_failure(
@@ -637,7 +792,7 @@ static int launcher_has_console(void) {
    * (set the UI-launch marker and suppress the child console window). */
   int has_console = GetConsoleWindow() != NULL;
   if (!has_console && AttachConsole(ATTACH_PARENT_PROCESS)) has_console = 1;
-  return has_console;
+  return has_console || foreground_terminal_requested();
 }
 
 static int run_launcher(keiko_launcher_buffers *buffers) {
@@ -755,6 +910,7 @@ cleanup:
 }
 
 int wmain(int argc, wchar_t **argv) {
+  if (argc == 2 && wcscmp(argv[1], L"--supports-managed-launch-handoff") == 0) return 0;
   if (argc == 3 && wcscmp(argv[1], L"--coordinate-update") == 0) {
     wchar_t *executable = (wchar_t *)calloc(KEIKO_PATH_CAP, sizeof(wchar_t));
     char activation_id[33];
@@ -836,6 +992,7 @@ int wmain(int argc, wchar_t **argv) {
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
 #include <unistd.h>
 
 #include "keiko-portable-update-coordinator.h"
@@ -944,6 +1101,7 @@ static int resume_update(keiko_coordinator_context *coordinator, const char *exe
 }
 
 int main(int argc, char **argv) {
+  if (argc == 2 && strcmp(argv[1], "--supports-managed-launch-handoff") == 0) return 0;
 #if defined(__linux__)
   if (argc == 4 && strcmp(argv[1], "--own-runtime") == 0)
     return keiko_runtime_owner_linux(argv[2], argv[3], 0);
@@ -991,6 +1149,8 @@ int main(int argc, char **argv) {
 
   char node[PATH_MAX];
   char cli[PATH_MAX];
+  const char *handoff = getenv("KEIKO_PORTABLE_FOREGROUND_HANDOFF");
+  int is_handoff = handoff != NULL;
 #if defined(__APPLE__)
   if (!join_path(node, sizeof(node), app_root, "/Contents/Resources/runtime/node/bin/node")) {
     return 1;
@@ -1005,13 +1165,18 @@ int main(int argc, char **argv) {
    * CI and test runners never exec this binary at all. The marker is inherited by the whole
    * launched tree, which is harmless — it asserts how the process was started, not what it may
    * do. */
-  if (!isatty(STDERR_FILENO)) {
+  if ((handoff == NULL && !isatty(STDERR_FILENO)) ||
+      (handoff != NULL && strcmp(handoff, "desktop") == 0)) {
     setenv("KEIKO_PORTABLE_UI_LAUNCH", "1", 1);
   }
 #else
   if (!join_path(node, sizeof(node), app_root, "/runtime/node/bin/node")) return 1;
   if (!join_path(cli, sizeof(cli), app_root, "/app/dist/cli/index.js")) return 1;
 #endif
+  if (is_handoff) {
+    struct stat entry;
+    if (stat(cli, &entry) != 0 || !S_ISREG(entry.st_mode) || access(cli, R_OK) != 0) return 126;
+  }
   execl(
     node,
     node,
@@ -1024,6 +1189,9 @@ int main(int argc, char **argv) {
     app_root,
     (char *)NULL
   );
+  /* A foreground parent can report the failure to exec before any installed CLI was running. */
+  if (is_handoff) return 126;
+  fputs("keiko portable launch: the bundled runtime could not be started\n", stderr);
   return 1;
 }
 #endif

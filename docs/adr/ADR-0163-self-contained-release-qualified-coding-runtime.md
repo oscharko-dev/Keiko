@@ -132,8 +132,9 @@ every inherited `PATH` entry that provides an `rg` (and every empty or relative 
 `PATH` and from the matching read allowlist, so an unverified host ripgrep is never executed in the
 pinned one's place; a mapped child inherits no `PATH` at all. The pinned OpenCode runtime has no
 switch that disables its own ripgrep download: it looks for `rg` on `PATH`, then in its own `bin`
-directory (`<run>/home/.local/share/opencode/bin`, since the run's `HOME` is private and
-`XDG_DATA_HOME` is never set), then downloads. A degraded launch of every profile therefore places a
+directory (`<run>/home/.local/share/opencode/bin`, since the run's `HOME` is private; a Windows run
+with OpenCode's own tools has the short `<run>/d/opencode/bin`, because Git for Windows cannot create
+the runtime's Undo record above 260 characters, amended 2026-12-23), then downloads. A degraded launch of every profile therefore places a
 refusing `rg` placeholder in that private directory before the runtime starts (amended 2026-10-28):
 the lookup ends there, search fails visibly with a fixed message, and no profile, Full access
 included, fetches an unverified binary at run time. The pinned executable must still verify
@@ -141,6 +142,15 @@ included, fetches an unverified binary at run time. The pinned executable must s
 ship the same unmodified executable at the same paths (amended 2026-10-24), verified against the
 same pinned digest at every launch. Details:
 [`docs/qa/ripgrep-runtime-evidence.md`](../qa/ripgrep-runtime-evidence.md).
+
+**Amended 2026-12-23 — a Windows run searches with Keiko (owner decision).** OpenCode's `grep` and
+`glob` start `rg.exe`, which application control may refuse and which fails inside Keiko's Windows
+sandbox. A Windows run with OpenCode's own tools therefore does not offer or allow them; it offers
+Keiko's `keiko_repository_search` and `keiko_workspace_discover` instead, also to the read-only
+explore subagent. That run looks for no ripgrep: `coding-runtime.ripgrep.resolved` records
+`outcome=skipped`, `reason=keiko-search`, the refusing placeholder still ends the runtime's download
+lookup, and the child `PATH` keeps every absolute entry, so the person's shell finds what it finds
+standalone. macOS, Linux and the mapped profiles are unchanged.
 
 There are exactly three pre-signing lanes, and a lane is a declaration the artifact carries in its
 own manifest, never an argument a caller supplies:
@@ -252,7 +262,32 @@ self-contained release unit therefore needs no service: `keiko start` installs a
 the Workbench offers no Repair, and the supervisor's verified pin is the only Windows precondition
 (`gateway-service-unqualified` when it is missing). A person never runs a separate step after
 installing or updating. A machine carrying the 1.5.x `KeikoRuntimeGateway` service removes it with
-`keiko gateway-service uninstall` or a full `keiko uninstall` (2026-11-17, superseded 2026-11-19).
+`keiko gateway-service uninstall`; a full `keiko uninstall` leaves the machine-wide service in place.
+
+A run with OpenCode's own tools confined this way offers no Undo (amended 2026-12-24). The server
+says so on the revert state (`unavailable: "windows"`) once a settled turn changed files and
+keeps saying so for the completed run. That run is not held: it settles and stops like any run without
+Undo. An Undo request is refused as `nothing-to-undo`.
+
+Measured (run 51508382945, unless another source is named):
+
+- In the sandbox, starting git with stdin `ignore` fails with `EPERM`.
+- In the sandbox, the git commands that do start end with access-denied.
+- Unconfined, all of these commands succeed.
+- OpenCode 2.5.1 treats a failing `rev-parse` as "no Git project" (read from its source).
+- Keiko 1.8.0 offers no Undo on Windows (read from its code).
+
+Inferred, not measured: the AppContainer cannot open the null device, which `ignore` needs.
+
+Decision (2026-12-24): a sandboxed run offers no Undo. Keiko does not patch OpenCode and keeps no
+Undo record of its own. Each OpenCode upgrade retests this
+([`docs/coding-runtime/opencode-upgrade.md`](../coding-runtime/opencode-upgrade.md)).
+
+OpenCode 2.6.7 can throw `EPERM` while looking up an inaccessible executable on `PATH`, before
+Git's own execution and directory-project fallback. The relayed Windows launch filters the
+search path using its existing grants (ADR-0043 D21). When Git is unavailable, OpenCode opens a
+directory project. Its Git-based discovery, history and snapshots require usable Git. The existing
+Workbench notice covers the sandboxed run's unavailable Undo.
 
 ### D4 — macOS uses an entitled Endpoint Security System Extension
 
@@ -324,12 +359,16 @@ The activation manager submits exactly Keiko's bundled extension through Apple's
 framework and keeps the request alive while local-user approval is pending. After system-extension
 activation, the monitor reports a closed `needs-full-disk-access` state when `es_new_client`
 returns Apple's `ES_NEW_CLIENT_RESULT_ERR_NOT_PERMITTED`. Keiko opens Apple's documented Full Disk
-Access settings page once, continues polling without admitting a runtime, and proceeds
-automatically when the monitor becomes `active`. MDM-preapproved machines skip these prompts.
+Access settings page once, continues polling, and the process guard takes effect when
+the monitor becomes `active`. MDM-preapproved machines skip these prompts.
 
-`active` is required before the BFF/UI starts and before `runtimeAvailable` can become true.
-Rejection, replacement deferral, entitlement absence, TCC denial, and activation failure remain
-content-free unavailable states. Keiko cannot approve either permission on the user's behalf.
+The system extension is an optional process guard on a signed install, not a precondition for
+starting. When it cannot start or become `active` within the launcher's eight-second availability
+window (rejection, replacement deferral, entitlement absence, TCC denial or activation failure),
+portable launch reports the closed `guard-unavailable` state, starts the BFF and UI, and the
+Workbench verifies Seatbelt isolation at run start (D9, ADR-0043 D23). A signature-probe failure
+or an invalid manager file still refuses launch (`unavailable`). Keiko cannot approve either
+permission on the user's behalf.
 
 **Orphaned trees are reaped by the platform owners, not by a server-side recovery port (#4106).**
 The unused `createNativeRuntimeRecoveryPort` (`--reconcile` by persisted handle) was deleted with
@@ -382,12 +421,22 @@ exposes drive mappings that resolve to UNC paths. Node opens by pathname, leavin
 checks and the opening for a concurrent filesystem change. Content is released only after the
 descriptor and later path checks agree. The native reader can enforce the boundary while opening.
 
-The Windows reader has no folder listing. One lookup may still list a folder while that reader works,
-and also when discovery found the reader missing or refused: the names of the project's agents,
-commands and skills for the notice that a run takes none of them (ADR-0137). The server then lists
-the folder under the same deny list, no-link walk and live run binding as its other contained reads.
-No run and no model receives these entries. Beside a working or an absent reader, byte, range,
-information and every other listing request stays unavailable.
+The Windows text reader has no native folder listing. The server may list the fixed Markdown
+source folders under the same deny list, no-link walk and live run binding as its other contained
+reads, with the existing entry limit and deadlines. The project-item notice uses that listing
+to tell the person which items the run cannot take. When the verified Windows reader supports only
+text, native Workbench startup also uses those folder entries as candidate paths. Each definition
+needs an independent verified secure text read in the current run and must pass the repository
+item sanitizer before Keiko materializes a copy. A failed read refuses the definition without
+falling back to a contained read. Only Markdown definitions can be admitted on this path. Verified
+reads of the fixed project config files preserve existing agent restrictions. The run must still
+own the workspace when copies are published. Entries from the contained listing stay in the scanner.
+Beside a working text-only reader, byte, range, information and every other listing request stay
+unavailable. The notice can still get names when the reader is missing.
+
+A folder exchanged and restored during the listing can show foreign names. Each candidate
+still needs its own descriptor-bound read before any content is admitted. The candidate listing
+confers no authority and adds no model tool.
 
 A Windows verification step can use its attested supervisor without the reader. The npm step
 checks the native layout and attests the supervisor and any selected step Node.js. It never
@@ -678,8 +727,8 @@ done exactly that; an evaluation runtime is not such a fact and stays in the det
 - Windows activation is tied to the exact shipped Job Object backend instead of a writable JSON
   receipt.
 - A release-signed macOS install explicitly pays the one-time administrator, System Extension, and
-  Full Disk Access approval cost when those permissions are not preapproved, and cannot start the
-  product runtime until the extension is active. An unsigned D9 evaluation install waives that
+  Full Disk Access approval cost when those permissions are not preapproved. Without them it starts
+  without the process guard, and the Workbench verifies Seatbelt isolation at run start (D4). An unsigned D9 evaluation install waives that
   activation (`waived-unsigned`) because the platform itself rules the extension out; it starts
   with the weaker, honestly declared containment instead.
 - A future Keiko Native distribution may replace the portable host and onboarding surface, but it
@@ -747,3 +796,5 @@ done exactly that; an evaluation runtime is not such a fact and stays in the det
 | 1.12    | 2026-11-17 | D3/D8: a Windows install or update reaches a usable Workbench without a separate service step: a healthy `keiko start` installs or repairs the gateway broker (ADR-0043 D19), and the Workbench offers Repair. A runtime that no lane offers now names the installation kind the server found (`npm-runtime-package-missing`, `portable-runtime-unverified`, otherwise `platform-unqualified`), logged as `coding-runtime.install.unqualified`. By owner decision the npm lane's Windows helper is re-pinned to the portable release build (`65cc98c3…`), so the npm and desktop packages carry one set of Windows native bytes (MSVC 14.51); the Windows npm runtime package is still unpublished until the owner publishes it (see the release publish workflow). |
 | 1.13    | 2026-11-19 | D3/D8: retired the Windows gateway broker setup; the supervisor confines every Windows run without a service, administrator or UAC prompt (#4068, ADR-0043 D21). |
 | 1.14    | 2026-11-20 | D3/D8: the Windows release build stops when a built native helper differs from the approved pin; the secure-read pin follows the bytes the 1.5.4 build shipped (`8699612e…`), and the Windows npm runtime package is reviewed as 1.1.7 with the same bytes (#4068). |
+| 1.15    | 2026-12-23 | A Windows run with OpenCode's own tools searches with Keiko's search; OpenCode's `grep` and `glob` are withheld there and no ripgrep is resolved (owner decision). |
+| 1.16    | 2026-12-24 | D3: a Windows run with OpenCode's own tools in Keiko's sandbox offers no Undo and says so after a turn that changed files. |

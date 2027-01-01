@@ -61,11 +61,12 @@ import { createGitHubCodeContextConnector } from "../coding-context/githubCodeCo
 import type { GitHubCodeContextApiPort } from "../coding-context/githubCodeContextConnector.js";
 import {
   gitHubCodeContextPortFor,
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
   isGitHubIssueReaderAuthorized,
 } from "../coding-context/githubIssueReaderAuthorization.js";
 import { createJiraCodeContextConnector } from "../coding-context/jiraCodeContextConnector.js";
 import { handleGitBlame, handleGitStatus, handleGitStructuredDiff } from "../gitRoutes.js";
+import type { KnowledgeEmbeddingEpoch } from "../knowledge-embedding-epoch.js";
 import { openStoreForDeps } from "../local-knowledge-grounded-qa.js";
 import { vaultAsQueryPort } from "../memory-query-port.js";
 import { memoryEffectivelyEnabled } from "../memory-enablement.js";
@@ -79,6 +80,7 @@ import {
 import { editorAgentRegistry } from "./agentSessionRegistry.js";
 import {
   buildLocalKnowledgeScope,
+  type EditorContextOperation,
   retrieveEditorLocalKnowledge,
 } from "./localKnowledgeRetrieval.js";
 
@@ -99,6 +101,8 @@ export interface ProviderOutcome {
 }
 
 export interface ProviderContext {
+  readonly editorOperation?: EditorContextOperation;
+  readonly onKnowledgeRead?: (epoch: KnowledgeEmbeddingEpoch) => void;
   readonly deps: UiHandlerDeps;
   readonly realRoot: string;
   readonly fs: WorkspaceFs;
@@ -134,7 +138,6 @@ export type GitContextReader = (input: {
 const REPO_SEARCH_MAX_HITS = 6;
 const FILES_FOCUS_MAX_LINES = 240;
 const FILES_FOCUS_MAX_CHANGED_FILES = 4;
-const LOCAL_KNOWLEDGE_MAX_REFERENCES = 8;
 const MEMORY_MAX_ENTRIES = 8;
 const MAX_CITATION_REF_CHARS = 160;
 // A live-state excerpt is intentionally narrower than the 50-file changeset ceiling and the
@@ -810,7 +813,7 @@ function localKnowledgeExcerpts(
   references: readonly RetrievalReference[],
 ): RawExcerpt[] {
   const excerpts: RawExcerpt[] = [];
-  for (const reference of references.slice(0, LOCAL_KNOWLEDGE_MAX_REFERENCES)) {
+  for (const reference of references) {
     if (isAborted(ctx.signal)) {
       break;
     }
@@ -832,6 +835,24 @@ function localKnowledgeExcerpts(
     }
   }
   return excerpts;
+}
+
+function knowledgeOutcome(
+  ctx: ProviderContext,
+  store: ReturnType<typeof openStoreForDeps>["store"],
+  outcome: Awaited<ReturnType<typeof retrieveEditorLocalKnowledge>>,
+): ProviderOutcome {
+  if (outcome.kind === "conflict") {
+    return { excerpts: [], omission: omission("local-knowledge", "denied") };
+  }
+  if (outcome.kind === "not-ready" || outcome.noEvidence) {
+    return { excerpts: [], omission: omission("local-knowledge", "not-ready") };
+  }
+  ctx.onKnowledgeRead?.(outcome.epoch);
+  return {
+    excerpts: localKnowledgeExcerpts(ctx, store, outcome.references),
+    omission: undefined,
+  };
 }
 
 export async function runLocalKnowledgeProvider(
@@ -864,17 +885,9 @@ export async function runLocalKnowledgeProvider(
       query,
       ctx.signal,
       ctx.correlationId,
+      ctx.editorOperation ?? "context",
     );
-    if (outcome.kind === "conflict") {
-      return { excerpts: [], omission: omission("local-knowledge", "denied") };
-    }
-    if (outcome.kind === "not-ready" || outcome.noEvidence) {
-      return { excerpts: [], omission: omission("local-knowledge", "not-ready") };
-    }
-    return {
-      excerpts: localKnowledgeExcerpts(ctx, env.store, outcome.references),
-      omission: undefined,
-    };
+    return knowledgeOutcome(ctx, env.store, outcome);
   } catch {
     return { excerpts: [], omission: omission("local-knowledge", "unavailable") };
   } finally {
@@ -1196,16 +1209,17 @@ export async function runConnectedContextProvider(
   if (isAborted(ctx.signal) || refs.length === 0) {
     return { excerpts: [], omission: omission("connected-context", "unavailable") };
   }
+  const remote = await githubRemoteOriginFor(
+    ctx.realRoot,
+    ctx.deps,
+    ctx.deps.codingContextGitHubRemoteResolver,
+    { correlationId: ctx.correlationId },
+  );
   const intake = connectedContextIntake(
     ctx.deps,
     ctx.realRoot,
     ctx.correlationId,
-    await githubRemoteOwnerAndRepoFor(
-      ctx.realRoot,
-      ctx.deps.env,
-      ctx.deps.codingContextGitHubRemoteResolver,
-      { correlationId: ctx.correlationId },
-    ),
+    remote?.ownerAndRepo,
   );
   if (isAborted(ctx.signal) || intake === undefined) {
     return { excerpts: [], omission: omission("connected-context", "unavailable") };

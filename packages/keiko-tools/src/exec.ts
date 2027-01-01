@@ -1,3 +1,14 @@
+import {
+  makeTempDirectory,
+  lendTempDirectories,
+  forgetTempDirectory,
+  redact,
+  redactCredentialShapes,
+  environmentVariableValue,
+  windowsCreationUnavailable,
+  WindowsSystemBinaryMissingError,
+  WindowsSystemDirectoryError,
+} from "@oscharko-dev/keiko-security";
 // Command execution — the spawn boundary. Deny-by-default allowlist is checked BEFORE any
 // spawn; the child runs with a clean name-allowlisted env, no shell, and a resolved-in-workspace
 // cwd. Timeout and abort both kill the process group (SIGTERM→SIGKILL after the grace period).
@@ -10,18 +21,9 @@
 import { spawn as nodeSpawn, spawnSync as nodeSpawnSync } from "node:child_process";
 import type { ChildProcess } from "node:child_process";
 import { accessSync, constants, mkdtempSync, realpathSync, rmSync, statSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { delimiter, join, resolve as resolvePath } from "node:path";
+import { delimiter, dirname, join, resolve as resolvePath } from "node:path";
 import { performance } from "node:perf_hooks";
 import { Readable, Writable } from "node:stream";
-import {
-  redact,
-  redactCredentialShapes,
-  environmentVariableValue,
-  windowsCreationUnavailable,
-  WindowsSystemBinaryMissingError,
-  WindowsSystemDirectoryError,
-} from "@oscharko-dev/keiko-security";
 import type {
   CommandTerminationEvidence,
   CommandTerminationReason,
@@ -55,7 +57,12 @@ import {
   type WorkspaceInfo,
 } from "@oscharko-dev/keiko-workspace";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
-import { CommandCancelledError, CommandDeniedError, CommandTimeoutError } from "./errors.js";
+import {
+  CommandCancelledError,
+  CommandDeniedError,
+  CommandTimeoutError,
+  ExecutableNotFoundError,
+} from "./errors.js";
 import {
   buildChildEnv,
   collectCredentialEnvValues,
@@ -169,8 +176,12 @@ export type {
 // "failed".
 export type WindowsTreeKill = (pid: number, processEnv: NodeJS.ProcessEnv) => WindowsTreeKillResult;
 
-export const nodeSpawnFn: SpawnFn = (command, args, options) =>
-  nodeSpawn(command, [...args], options);
+export const nodeSpawnFn: SpawnFn = (command, args, options) => {
+  const record = lendTempDirectories([options.cwd, ...args]);
+  const child = nodeSpawn(command, [...args], options);
+  record(child.pid);
+  return child;
+};
 
 // Supplies the child's HOME/USERPROFILE as an EPHEMERAL, EMPTY per-run directory instead of the
 // developer's real home (C5). `make` returns a fresh empty dir; `cleanup` removes it after the
@@ -181,10 +192,11 @@ export interface HomeProvider {
 }
 
 export const nodeHomeProvider: HomeProvider = {
-  make: (): string => mkdtempSync(join(tmpdir(), "keiko-home-")),
+  make: (): string => makeTempDirectory("keiko-home-"),
   cleanup: (dir): void => {
     // Best-effort: a leftover temp dir is not worth failing or rejecting the command over.
     rmSync(dir, { recursive: true, force: true });
+    forgetTempDirectory(dir);
   },
 };
 
@@ -274,6 +286,11 @@ export interface RunCommandInput {
   // which holds the same swallow-and-continue contract killGroup already holds for a misbehaving
   // killWindowsTree.
   readonly onTerminated?: ((evidence: CommandTerminationEvidence) => void) | undefined;
+  // The complete stdout of a settled run before the scrub, for a typed reader that must compare
+  // content byte for byte (Git blobs against the index or the working tree): a scrubbed copy is
+  // different content. Never called for a truncated or window-retained run. The receiver may only
+  // compare or scrub the bytes; the CommandResult stays redacted (ADR-0006 D5).
+  readonly onStdoutBytes?: ((bytes: Uint8Array) => void) | undefined;
 }
 
 const POSIX = process.platform !== "win32";
@@ -1242,7 +1259,7 @@ export function defaultResolveExecutable(command: string, deps: ExecutableResolv
       return candidate.real;
     }
   }
-  throw new CommandDeniedError(`executable not found on PATH: ${command}`, command);
+  throw new ExecutableNotFoundError(`executable not found on PATH: ${command}`, command);
 }
 
 // The command/args/attestation actually handed to spawn. For an inherited-network run this is the
@@ -2097,6 +2114,12 @@ function outputScrubSecrets(deps: RunCommandDeps): readonly string[] {
     : defaultOutputScrubSecrets(deps.processEnv, deps.policy);
 }
 
+// Only a complete stdout can be compared: a retained window has already dropped its middle.
+function handExactStdout(input: RunCommandInput, buffers: Buffers): void {
+  if (input.onStdoutBytes === undefined || buffers.window !== undefined) return;
+  input.onStdoutBytes(Buffer.concat(buffers.out));
+}
+
 function buildResult(options: BuildResultOptions): CommandResult {
   const { input, buffers, state, exitCode, termSignal, deps, startedAt, finishedAt, attestation } =
     options;
@@ -2127,6 +2150,7 @@ function buildResult(options: BuildResultOptions): CommandResult {
       ...attest,
     };
   }
+  handExactStdout(input, buffers);
   const originalOut = (
     buffers.window ? windowText(buffers.window.out, secrets) : Buffer.concat(buffers.out)
   ).toString("utf8");
@@ -2758,8 +2782,46 @@ function applyHomeIsolation(
   }
   const home = deps.home ?? executionHome(cwd, privateHome);
   const homeDir = target.executionHome ?? home.make();
-  if (privateHome) prepareConfinedHome(env, cwd, homeDir);
-  if (target.windowsStep !== undefined || windowsHost) prepareWindowsStepHome(env, homeDir);
+  return initializeCommandHome({
+    home,
+    homeDir,
+    cwd,
+    privateHome,
+    target,
+    windowsHost,
+    env,
+    reservation,
+  });
+}
+
+interface CommandHomeSetup {
+  readonly home: HomeProvider;
+  readonly homeDir: string;
+  readonly cwd: string;
+  readonly privateHome: boolean;
+  readonly target: SpawnTarget;
+  readonly windowsHost: boolean;
+  readonly env: Record<string, string>;
+  readonly reservation: WindowsTerminationReservation | undefined;
+}
+
+function initializeCommandHome({
+  home,
+  homeDir,
+  cwd,
+  privateHome,
+  target,
+  windowsHost,
+  env,
+  reservation,
+}: CommandHomeSetup): RunState {
+  try {
+    if (privateHome) prepareConfinedHome(env, cwd, homeDir);
+    if (target.windowsStep !== undefined || windowsHost) prepareWindowsStepHome(env, homeDir);
+  } catch (error) {
+    if (target.executionHome === undefined) home.cleanup(homeDir);
+    throw error;
+  }
   env.HOME = homeDir;
   env.USERPROFILE = homeDir;
   return createRunState(home, homeDir, reservation);
@@ -2849,6 +2911,33 @@ function windowsStepState(step: NonNullable<SpawnTarget["windowsStep"]>): Window
   };
 }
 
+function lendRunDirectories(
+  state: RunState,
+  cwd: string,
+  target: SpawnTarget,
+  env: Record<string, string>,
+): (pid: number | undefined) => void {
+  const launch = target.windowsStep?.launch;
+  const directories = [
+    state.homeDir,
+    cwd,
+    launch?.pathPrefix,
+    launch?.npmCopy,
+    dirname(target.command),
+    env.npm_config_cache,
+    ...target.args,
+  ];
+  const record = lendTempDirectories(directories);
+  // A package manager can leave an installer running after npm itself exits.
+  // Normal update reconciliation owns that handoff, even after a hard kill.
+  // An uncontained Windows intermediary (notably cmd.exe) may exit before
+  // its worker. Only the job supervisor owns the complete Windows step.
+  const unboundedHost = !POSIX && target.windowsStep === undefined;
+  if (unboundedHost || directories.some((path) => path?.includes("keiko-update-")))
+    return () => undefined;
+  return record;
+}
+
 function spawnChild(
   input: RunCommandInput,
   deps: RunCommandDeps,
@@ -2879,6 +2968,7 @@ function spawnChild(
     // every native helper does: Windows expands the user's LocalAppData, where its per-user lock
     // lives, through the process's USERPROFILE, and the step's home there refused every step (#4492).
     beginCommandExecution(input, deps, deadline);
+    const recordChild = lendRunDirectories(state, cwd, target, env);
     const child = spawnCommand(deps, input, target, state, {
       cwd,
       env: target.windowsStep === undefined ? env : {},
@@ -2890,6 +2980,7 @@ function spawnChild(
       ...(target.windowsVerbatimArguments === true ? { windowsVerbatimArguments: true } : {}),
       ...stepDescriptors(target),
     });
+    recordChild(child.pid);
     if (child.pid !== undefined)
       startConfinedStep(child, { target, deps, state, frames, deadline });
     else observeUnconnectedPipes(child);

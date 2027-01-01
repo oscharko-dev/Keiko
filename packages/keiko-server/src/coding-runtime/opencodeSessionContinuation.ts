@@ -29,6 +29,7 @@ import type {
   RetainedSessionStore,
   RetainedWakePredecessor,
 } from "./opencodeSessionRetention.js";
+import { openCodePromptKind } from "./opencodeTurnOrigin.js";
 import type { OpenCodeV2HttpClient } from "./opencodeV2HttpClient.js";
 import { codingRuntimeFactDigest } from "./runtimeAuthorityService.js";
 
@@ -618,19 +619,26 @@ async function forkPoint(
 ): Promise<string | undefined> {
   if (boundary.kind === "end") return undefined;
   const messages = await continuationMessages(client, sessionId, signal);
-  const turns = messages.flatMap((message) =>
-    message.type === "user" &&
-    typeof message.id === "string" &&
-    typeof message.text === "string" &&
-    message.text.trim() !== OPENCODE_RUNTIME_READINESS_PROMPT
-      ? [message.id]
-      : [],
-  );
+  // Coding History counts scheduled intents too. They occupy a position, but the operator
+  // can only choose a real user prompt as the boundary of a fork.
+  const turns = messages.filter(isHistoryTurn);
   const before = turns[boundary.ordinal];
-  if (turns.length !== boundary.userTurnCount || before === undefined) {
+  if (
+    turns.length !== boundary.userTurnCount ||
+    before?.type !== "user" ||
+    typeof before.id !== "string"
+  ) {
     throw new ContinuationRefused("fork-boundary-unresolved");
   }
-  return before;
+  return before.id;
+}
+
+function isHistoryTurn(message: Readonly<Record<string, unknown>>): boolean {
+  const prompt = openCodePromptKind(message);
+  if (prompt === undefined) return false;
+  if (prompt === "invalid" || typeof message.id !== "string" || typeof message.text !== "string")
+    throw new ContinuationRefused("fork-boundary-unresolved");
+  return prompt === "automation" || message.text.trim() !== OPENCODE_RUNTIME_READINESS_PROMPT;
 }
 
 /** Removes the messages a continued session already held: they belong to earlier runs. */

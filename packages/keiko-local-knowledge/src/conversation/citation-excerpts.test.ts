@@ -7,7 +7,12 @@ import { freshStore } from "../_support.js";
 import { insertDocumentTextRow } from "../discovery/persist.js";
 import { seedCapsuleSourceAndDocument, type SeededFixture } from "../indexing/_support.js";
 import type { KnowledgeStore } from "../store.js";
-import { readCitationExcerpt, readRedactedCitationExcerpt } from "./citation-excerpts.js";
+import {
+  capExcerpt,
+  readCappedCitationExcerpt,
+  readCitationExcerpt,
+  readRedactedCitationExcerpt,
+} from "./citation-excerpts.js";
 
 interface Fixture {
   readonly store: KnowledgeStore;
@@ -110,6 +115,17 @@ describe("readCitationExcerpt", () => {
     ).toBe("abcd");
   });
 
+  it("reports a budget cut on a legacy citation carrying only a start offset", () => {
+    insertText("abcdefghij");
+    const { store, seeded } = getFixture();
+    expect(
+      readCappedCitationExcerpt(store, seeded.capsuleId, citation({ characterStart: 3 }), 4),
+    ).toEqual({ text: "def…", shortened: true });
+    expect(
+      readCappedCitationExcerpt(store, seeded.capsuleId, citation({ characterStart: 6 }), 4),
+    ).toEqual({ text: "ghij", shortened: false });
+  });
+
   it("returns an empty fallback excerpt when the document text row is missing", () => {
     expect(
       readCitationExcerpt(getFixture().store, "missing-cap" as KnowledgeCapsuleId, citation()),
@@ -155,6 +171,30 @@ describe("readRedactedCitationExcerpt", () => {
     expect(redacted(0, text.length)).toBe(
       "Deployment notes. The service key is [REDACTED] and rotates monthly.",
     );
+  });
+
+  it("applies the selected content policy with the label before the passage", () => {
+    const value = "customer-owned-example";
+    const text = `password: "${value}"\nAfterwards the service restarts.`;
+    insertText(text);
+    expect(redacted(text.indexOf(value), text.length)).not.toContain(value);
+    expect(redacted(text.indexOf(value), text.length)).toContain("the service restarts.");
+    expect(
+      readRedactedCitationExcerpt(
+        getFixture().store,
+        getFixture().seeded.capsuleId,
+        citation({ characterStart: text.indexOf(value), characterEnd: text.length }),
+        (body) => body,
+      ),
+    ).toContain(value);
+  });
+
+  it("does not mistake the same public word for the masked occurrence at the citation", () => {
+    const value = "customer-owned-example";
+    const line = `${value}\npassword: "${value}"`;
+    insertText(line);
+    expect(redacted(0, value.length)).toBe(value);
+    expect(redacted(line.lastIndexOf(value), line.length - 1)).not.toContain(value);
   });
 
   it("masks a configured secret that the passage edge would split", () => {
@@ -232,5 +272,17 @@ describe("readRedactedCitationExcerpt", () => {
     const excerpt = redacted(0, cut);
     expect(excerpt).toContain("The service key is");
     expect(excerpt).not.toContain("sk-pr");
+  });
+});
+
+describe("capExcerpt", () => {
+  it("keeps Unicode characters whole within the stated bound", () => {
+    expect(capExcerpt("a😀z", 3)).toEqual({ text: "a…", shortened: true });
+  });
+
+  it("distinguishes a document's ellipsis from a cut at the default ceiling", () => {
+    expect(capExcerpt("see more…", 12_288)).toEqual({ text: "see more…", shortened: false });
+    const result = capExcerpt("x".repeat(12_289), 12_288);
+    expect(result).toEqual({ text: `${"x".repeat(12_287)}…`, shortened: true });
   });
 });

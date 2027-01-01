@@ -59,6 +59,7 @@ import {
   pendingConversationReadiness,
 } from "./gateway-readiness.js";
 import {
+  currentAuditRedactString,
   currentConversationReadinessPresentation,
   currentGatewayConfig,
   currentGateway,
@@ -66,16 +67,25 @@ import {
   currentGroundingLimits,
 } from "./deps.js";
 import { validateProjectPath } from "./store/validation.js";
+import { hasRefusedModelFile } from "./ownerPrivateStateFile.js";
 
 // Route 2 — resolved config (SafeGatewayConfig, never apiKey/baseUrl) or null when no config was resolved.
 // effectiveGroundingLimits carries the runtime-resolved limits (file config + env) so the UI can
 // surface caps without a separate API call.
 export function handleConfig(_ctx: RouteContext, deps: UiHandlerDeps): RouteResult {
   const config = currentGatewayConfig(deps);
+  const missing = config?.modelsMissingCredentials?.map(currentAuditRedactString(deps));
   return {
     status: 200,
     body: {
-      config: config === undefined ? null : toSafeObject(config),
+      config:
+        config === undefined
+          ? null
+          : {
+              ...toSafeObject(config),
+              ...(missing === undefined ? {} : { modelsMissingCredentials: missing }),
+              ...(hasRefusedModelFile() ? { modelMemoryRefused: true } : {}),
+            },
       configPresent: currentGatewayConfigPresent(deps),
       effectiveGroundingLimits: currentGroundingLimits(deps),
     },

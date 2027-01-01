@@ -1,6 +1,7 @@
 import { useEffect, useSyncExternalStore } from "react";
 import type { CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { CODING_WORKBENCH_RUNTIME_MODEL_ID_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import { ApiError } from "@/lib/api-shared-primitives";
 import { fetchCodingModelChoice, saveCodingModelChoice } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
@@ -142,6 +143,17 @@ function serverAnswer(
   return { state: returned ? { ...state, returned } : state, final: true };
 }
 
+// An older server without the route also returns NOT_FOUND. Only the model-choice handler's
+// specific refusal proves the pick is obsolete. An unknown response keeps the browser copy.
+function rejectedLegacyModel(error: unknown): boolean {
+  return (
+    error instanceof ApiError &&
+    error.status === 404 &&
+    error.code === "NOT_FOUND" &&
+    (error.serverMessage ?? error.message) === "The model is not configured."
+  );
+}
+
 // A browser choice reaches the server only when the server has none; it then leaves the browser.
 async function migrateLegacyChoice(answered: AnsweredChoice): Promise<AnsweredChoice> {
   const legacy = legacyChoice();
@@ -156,8 +168,12 @@ async function migrateLegacyChoice(answered: AnsweredChoice): Promise<AnsweredCh
     forgetLegacyChoice();
     return { state, final: true };
   } catch (error) {
-    // The choice is the person's all the same; it stays in the browser until it is handed over.
     reportPreferenceFailure("migrate", error);
+    if (rejectedLegacyModel(error)) {
+      if (legacyChoice() !== legacy) return { state: answered.state, final: false };
+      forgetLegacyChoice();
+      return answered;
+    }
     return { state, final: false };
   }
 }

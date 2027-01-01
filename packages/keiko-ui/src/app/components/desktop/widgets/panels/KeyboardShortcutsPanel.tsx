@@ -15,6 +15,7 @@ import type {
   EditorM7ReasonCode,
   EditorM7SettingValue,
 } from "@oscharko-dev/keiko-contracts";
+import { EDITOR_M7_COMMAND_REGISTRY } from "@oscharko-dev/keiko-contracts/runtime/editor-m7";
 import {
   bindingFromKeyboardEvent,
   detectKeyboardShortcutPlatform,
@@ -36,6 +37,9 @@ import {
   type SettingsMessageKey,
 } from "./settings-i18n";
 
+import { Button } from "../shared/Button";
+import { StatusLabel } from "../shared/StatusLabel";
+import { SettingsIssue } from "./SettingsIssue";
 import styles from "./EditorSettingsPanel.module.css";
 
 export function KeyboardShortcutsPanel({
@@ -88,11 +92,7 @@ export function KeyboardShortcutsPanel({
         {recordingId === null ? "" : t("settings.keyboard.recordingLive")}
         {issue === undefined ? "" : reasonLabel(issue, t)}
       </output>
-      {issue === undefined ? null : (
-        <div className={styles.alert} role="alert">
-          {reasonLabel(issue, t)}
-        </div>
-      )}
+      {issue === undefined ? null : <SettingsIssue waitsOnPerson title={reasonLabel(issue, t)} />}
       <div className={styles.list}>
         {rows.map((entry) => (
           <ShortcutRow
@@ -190,9 +190,9 @@ function ShortcutHeader({
       </h3>
       <p className={styles.description}>{t("settings.keyboard.description")}</p>
       {status.kind === "fallback" ? (
-        <output className={styles.alert}>
-          {t("settings.keyboard.fallback", { reason: status.reasonCode ?? "invalid" })}
-        </output>
+        <StatusLabel as="output" tone="warn">
+          {t("settings.keyboard.fallback")}
+        </StatusLabel>
       ) : null}
     </header>
   );
@@ -234,9 +234,9 @@ function ShortcutToolbar({
         />
         {t("settings.keyboard.modifiedOnly")}
       </label>
-      <button type="button" className={styles.button} disabled={disabled} onClick={onReset}>
+      <Button disabled={disabled} onClick={onReset}>
         {t("settings.keyboard.resetAll")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -360,25 +360,18 @@ function ShortcutActions({
   }
   return (
     <div className={styles.control}>
-      <button
+      <Button
         ref={setButtonRef}
-        type="button"
-        className={styles.button}
         disabled={disabled || !entry.command.rebindable}
         onClick={onRecord}
       >
         {entry.command.rebindable
           ? t("settings.keyboard.record")
           : t("settings.keyboard.protected")}
-      </button>
-      <button
-        type="button"
-        className={styles.button}
-        disabled={disabled || !removable}
-        onClick={onRemove}
-      >
+      </Button>
+      <Button disabled={disabled || !removable} onClick={onRemove}>
         {t("settings.keyboard.remove")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -428,12 +421,10 @@ function RecordingControls({
     // existing styles.control class (see KeyboardShortcutsPanel.module.css); no visual change.
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- see comment above
     <fieldset className={styles.control} ref={controlRef} onBlur={onBlur}>
-      <button ref={pressButtonRef} type="button" className={styles.button} onKeyDown={onCapture}>
+      <Button ref={pressButtonRef} onKeyDown={onCapture}>
         {t("settings.keyboard.pressShortcut")}
-      </button>
-      <button type="button" className={styles.button} onClick={onCancel}>
-        {t("settings.keyboard.cancel")}
-      </button>
+      </Button>
+      <Button onClick={onCancel}>{t("settings.keyboard.cancel")}</Button>
     </fieldset>
   );
 }
@@ -452,19 +443,14 @@ function ShortcutDiagnostics({
   return (
     <>
       {refusalReason === undefined ? null : (
-        <output className={styles.alert} id={refusalId}>
-          {shortcutRefusalLabel(refusalReason, t)}
+        <output id={refusalId}>
+          <StatusLabel tone="warn">{shortcutRefusalLabel(refusalReason, t)}</StatusLabel>
         </output>
       )}
-      {entry.conflictCommandIds.length === 0 ? (
-        <div className={styles.badges}>
-          <span className={styles.badge}>{entry.command.dispatchOwner}</span>
-          <span className={styles.badge}>{entry.command.contexts.join(", ")}</span>
-        </div>
-      ) : (
-        <output className={styles.alert}>
-          {t("settings.keyboard.conflict", { commands: entry.conflictCommandIds.join(", ") })}
-        </output>
+      {entry.conflictCommandIds.length === 0 ? null : (
+        <StatusLabel as="output" tone="warn">
+          {t("settings.keyboard.conflict", { commands: conflictNames(entry, t) })}
+        </StatusLabel>
       )}
     </>
   );
@@ -534,6 +520,13 @@ function filteredShortcutRows(
   });
 }
 
+/** The commands that already use the shortcut, by the names the list shows. */
+function conflictNames(entry: EffectiveKeyboardShortcut, t: I18nTranslate): string {
+  return EDITOR_M7_COMMAND_REGISTRY.filter(({ id }) => entry.conflictCommandIds.includes(id))
+    .map((command) => commandLabel(command, t))
+    .join(", ");
+}
+
 function commandLabel(command: EditorM7CommandDefinition, t: I18nTranslate): string {
   return t(command.labelKey as SettingsMessageKey);
 }
@@ -549,5 +542,7 @@ function scopeLabel(command: EditorM7CommandDefinition, t: I18nTranslate): strin
 }
 
 function reasonLabel(reason: EditorM7ReasonCode, t: I18nTranslate): string {
-  return t("settings.keyboard.reason", { reason });
+  if (reason === "RESERVED_KEYBINDING") return t("settings.keyboard.reason.reserved");
+  if (reason === "KEYBINDING_COLLISION") return t("settings.keyboard.reason.collision");
+  return t("settings.keyboard.reason.invalid");
 }

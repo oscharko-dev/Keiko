@@ -233,3 +233,16 @@ describe("the model's view of a long draft result", () => {
     expect(jiraDraftCondensedRows("keiko.jira.create", stored(created(40)))).toBeUndefined();
   });
 });
+
+describe("the address of a possible match", () => {
+  it("travels with a draft that asks about one, and only then", () => {
+    const asked = {
+      ref: "item-x",
+      state: "failed",
+      detail: { identityConflict: { issueKeys: ["KER-4"], moreCount: 0 } },
+    } as unknown as Item;
+
+    expect(stored([asked]).browseUrlPrefix).toBe(`${BASE_URL}/browse/`);
+    expect(stored(created(1)).browseUrlPrefix).toBeUndefined();
+  });
+});

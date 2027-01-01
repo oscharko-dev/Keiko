@@ -26,11 +26,9 @@
   min-height: var(--files-target-size, var(--space-8));
 }
 
-/* The toolbar appears on hover. Where nothing can hover, it has to be visible at once. */
-@media (hover: none), (pointer: coarse) {
-  .cmpTool.cmpTool {
-    opacity: 1;
-  }
+/* The toolbar is the only way to its actions, so it is visible at rest, not only on hover. */
+.cmpTool.cmpTool {
+  opacity: 1;
 }
 
 .cmpEntry.cmpEntry {
@@ -134,4 +132,8 @@
 .cmpDeleteDialog {
   position: static;
   margin: 0;
+}
+
+.cmpGitStatus[data-state="error"] {
+  color: var(--feedback-danger);
 }

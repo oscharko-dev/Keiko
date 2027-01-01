@@ -15,6 +15,8 @@ export const JIRA_ISSUE_LABELS_MAX_ENTRIES = 20;
 // re-mapping.
 export interface AtlassianWriteActionFailure {
   readonly ok: false;
+  /** The provider accepted the write but returned no usable receipt. Never replay it. */
+  readonly outcome?: "succeeded-unconfirmed";
   readonly reason: AtlassianConnectorWriteFailureReason;
   readonly httpStatus?: number | undefined;
 }

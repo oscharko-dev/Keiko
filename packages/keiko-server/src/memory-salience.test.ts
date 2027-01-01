@@ -8,10 +8,11 @@ import { join } from "node:path";
 import { createMemoryVault, type MemoryVaultStore } from "@oscharko-dev/keiko-memory-vault";
 import type { NormalizedResponse } from "@oscharko-dev/keiko-contracts";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
-import type {
-  GatewayCallRequest,
-  GatewayConfig,
-  GatewayRequest,
+import {
+  Gateway,
+  type GatewayCallRequest,
+  type GatewayConfig,
+  type GatewayRequest,
 } from "@oscharko-dev/keiko-model-gateway";
 import type {
   ConversationId,
@@ -782,15 +783,11 @@ describe("actionsForStoredTurn", () => {
   });
 
   // #4844: learning keeps up with a conversation only if its per-turn call stays cheap.
-  // The capability's own "low" goes as an explicit effort; everywhere else the call carries the
-  // gateway's "low" preference, which the gateway sends only to a model it saw reasoning.
-  it.each([
-    [["minimal", "low", "medium"], "low", undefined],
-    [["medium", "high"], undefined, "low"],
-    [undefined, undefined, "low"],
-  ] as const)(
-    "asks for low reasoning effort, explicitly only where the model lists it (%j)",
-    async (reasoningEfforts, expected, preference) => {
+  // The call always carries the gateway's "low" preference, never an explicit effort: the gateway
+  // sends it to a model that lists "low" or was seen reasoning, and drops it on a refusal.
+  it.each([[["minimal", "low", "medium"]], [["medium", "high"]], [undefined]] as const)(
+    "asks for low reasoning effort as a preference, whatever the model lists (%j)",
+    async (reasoningEfforts) => {
       const seen: GatewayRequest[] = [];
       const base = salienceConfig("gpt-test", false);
       const capability = base.capabilities?.[0];
@@ -814,10 +811,65 @@ describe("actionsForStoredTurn", () => {
         "ok",
       );
       expect(seen).toHaveLength(1);
-      expect(seen[0]?.reasoningEffort).toBe(expected);
-      expect(seen[0]?.reasoningPreference).toBe(preference);
+      expect(seen[0]?.reasoningEffort).toBeUndefined();
+      expect(seen[0]?.reasoningPreference).toBe("low");
     },
   );
+
+  it("learns from a model that lists low effort but refuses the field (FU-1218-17.1)", async () => {
+    const base = salienceConfig("gpt-test", false);
+    const capability = base.capabilities?.[0];
+    if (capability === undefined) throw new Error("expected a capability");
+    const config = {
+      ...base,
+      capabilities: [{ ...capability, reasoningEfforts: ["low"] }],
+    } as const;
+    const efforts: unknown[] = [];
+    const gateway = new Gateway(config, {
+      fetchImpl: (_url, init): Promise<Response> => {
+        if (typeof init?.body !== "string") throw new TypeError("expected a JSON request body");
+        const body = JSON.parse(init.body) as Record<string, unknown>;
+        efforts.push(body.reasoning_effort);
+        return Promise.resolve(
+          "reasoning_effort" in body
+            ? Response.json(
+                {
+                  error: {
+                    message: "Unsupported parameter: 'reasoning_effort'",
+                    param: "reasoning_effort",
+                    code: "unsupported_parameter",
+                  },
+                },
+                { status: 400 },
+              )
+            : Response.json({
+                choices: [
+                  { message: { role: "assistant", content: ATLAS_FACTS }, finish_reason: "stop" },
+                ],
+              }),
+        );
+      },
+    });
+    const vault = makeVault();
+    const ctx = context();
+    const actions = await actionsForStoredTurn(
+      makeDeps({
+        memoryVault: vault,
+        configPresent: true,
+        config,
+        modelPortFactory: () => ({
+          call: (request): Promise<NormalizedResponse> => gateway.chat(request),
+        }),
+      }),
+      { content: USER_TEXT, memory: { enabled: true } },
+      ctx,
+      "gpt-test",
+      "ok",
+    );
+    expect(efforts).toEqual(["low", undefined]);
+    expect(actions).toHaveLength(3);
+    expect(countMemories(vault, ctx)).toBe(3);
+  });
 
   it("asks for the low reasoning preference without a gateway configuration", async () => {
     const seen: GatewayRequest[] = [];
@@ -882,6 +934,33 @@ describe("actionsForStoredTurn", () => {
     // A model that samples deterministically is asked at temperature zero (#4697).
     expect(seen[0]?.temperature).toBe(0);
     expect(seen[0]?.responseFormat?.type).toBe("json_schema");
+  });
+
+  it("leaves the reasoning effort to the learner model that answers, not to the Chat model", async () => {
+    // FU-1218-14.5: a mixed setup must ask for what the model that answers can do: the gateway
+    // reads the routed model's own list.
+    const base = salienceConfig("salience-small", true);
+    const capability = base.capabilities?.[0];
+    if (capability === undefined) throw new Error("expected a capability");
+    const seen: GatewayRequest[] = [];
+    const deps = makeDeps({
+      memoryVault: makeVault(),
+      env: { KEIKO_MEMORY_SALIENCE_MODEL_ID: "salience-small" },
+      config: { ...base, capabilities: [{ ...capability, reasoningEfforts: ["low"] }] },
+      configPresent: true,
+      modelPortFactory: () => capturingModel(seen, () => ATLAS_FACTS),
+    });
+    await actionsForStoredTurn(
+      deps,
+      { content: USER_TEXT, memory: { enabled: true } },
+      context(),
+      "chat-heavy",
+      "ok",
+    );
+    expect(seen).toHaveLength(1);
+    expect(seen[0]?.modelId).toBe("salience-small");
+    expect(seen[0]?.reasoningEffort).toBeUndefined();
+    expect(seen[0]?.reasoningPreference).toBe("low");
   });
 
   it.each([

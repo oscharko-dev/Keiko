@@ -8,6 +8,7 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
+import { openComposerMenu } from "../../composer/_composerMenuTestSupport";
 import userEvent from "@testing-library/user-event";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts";
@@ -393,8 +394,10 @@ describe("attaching images to a Workbench prompt", () => {
 
   it("offers the attach button for an image model and attaches what it picks", async () => {
     const { taskActions } = renderComposer();
-    const button = screen.getByRole("button", { name: "Attach file" });
-    const input = button.previousElementSibling as HTMLInputElement;
+    const input = document.querySelector('input[type="file"]') as HTMLInputElement;
+    const opened = vi.spyOn(input, "click");
+    fireEvent.click(openComposerMenu().getByRole("button", { name: "Attach file" }));
+    expect(opened).toHaveBeenCalledOnce();
     // Owner decision 2026-11-29: the picker offers every file.
     expect(input.hasAttribute("accept")).toBe(false);
     await act(async () => {
@@ -430,7 +433,7 @@ describe("attaching images to a Workbench prompt", () => {
   // a picture, which it cannot see, is refused, and the notice says so.
   it("takes a text file for a model without image input, and refuses a pasted picture there", async () => {
     const { taskActions } = renderComposer(TEXT_MODEL);
-    expect(screen.getByRole("button", { name: "Attach file" })).toBeEnabled();
+    expect(openComposerMenu().getByRole("button", { name: "Attach file" })).toBeEnabled();
     await paste([png()]);
     await waitFor(() => {
       expect(screen.getByRole("status")).toHaveTextContent("cannot see images");
@@ -529,12 +532,14 @@ describe("attaching images to a Workbench prompt", () => {
     },
   );
 
-  it("names a password-protected document and a scan without text", async () => {
+  it("names a protected document without claiming a password, and a scan without text", async () => {
     renderComposer();
     readTextMock.mockResolvedValueOnce({ outcome: "encrypted" });
     await paste([new File(["x"], "locked.docx", { type: "application/msword" })]);
     await waitFor(() => {
-      expect(screen.getByRole("status")).toHaveTextContent("password-protected");
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "protected (password or certificate) or stored in an old Office format",
+      );
     });
     readTextMock.mockResolvedValueOnce({ outcome: "no-text-layer" });
     await paste([new File(["x"], "scan.pdf", { type: "application/pdf" })]);

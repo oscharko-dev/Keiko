@@ -16,7 +16,8 @@ import {
   type UnguardedProcessEntry,
   type UnguardedProcessHost,
 } from "./windowsUnguardedRuntime.js";
-import { decimalFileTime } from "./windowsProcessTable.js";
+import { hasUnlinkedProcess } from "./windowsForeignProcessEvidence.js";
+import { childrenByParent, decimalFileTime } from "./windowsProcessTable.js";
 import {
   reportRuntimeCleanupFailure,
   type RuntimeCleanupContext,
@@ -84,12 +85,26 @@ function matchInterruptedRoot(
   if (!validRootPid(pid)) return "ambiguous";
   const matches = snapshot.rows.filter((entry) => entry.pid === pid);
   const entry = matches[0];
-  if (!entry) return "absent";
+  if (!entry) return absentRoot(root, snapshot.rows);
   if (matches.length !== 1 || pid === process.pid || entry.parentPid === process.pid)
     return "ambiguous";
   if (createdAt === undefined) return "identity-missing";
   if (createdAt !== entry.createdAt) return "identity-mismatch";
   return observedFamily(entry, snapshot.rows);
+}
+
+// A later startup can clear the note once the possible survivors have gone or Windows
+// has restarted. A missing parent never grants permission to stop its possible children.
+function absentRoot(
+  root: InterruptedWindowsRoot,
+  rows: readonly UnguardedProcessEntry[],
+): WindowsRootReconciliation {
+  const { createdAt } = root;
+  if (createdAt === undefined) {
+    return rows.some((row) => row.parentPid === root.pid) ? "stop-unconfirmed" : "absent";
+  }
+  if (!decimalFileTime(createdAt) || createdAt === "0") return "ambiguous";
+  return hasUnlinkedProcess(createdAt, rows) ? "stop-unconfirmed" : "absent";
 }
 
 function observedFamily(
@@ -117,6 +132,7 @@ export async function reconcileInterruptedWindowsRoot(
   if (!before) return "table-unavailable";
   const family = matchInterruptedRoot(root, before);
   if (typeof family === "string") return family;
+  if (root.createdAt === undefined) return "identity-missing";
   try {
     await host.killTree(root.pid);
   } catch (error) {
@@ -128,7 +144,8 @@ export async function reconcileInterruptedWindowsRoot(
   const remains = after.rows.some(
     (row) => family.get(row.pid) === row.createdAt || family.has(row.parentPid),
   );
-  return remains ? "stop-unconfirmed" : "stopped";
+  if (remains || hasUnlinkedProcess(root.createdAt, after.rows)) return "stop-unconfirmed";
+  return "stopped";
 }
 
 // reconcile_job sends exactly one KRS1 REAPED with eight zero bytes. Its first
@@ -208,18 +225,6 @@ export function confirmWindowsJobExit(
   });
 }
 
-function childrenByParent(
-  rows: readonly UnguardedProcessEntry[],
-): ReadonlyMap<number, readonly UnguardedProcessEntry[]> {
-  const children = new Map<number, UnguardedProcessEntry[]>();
-  for (const row of rows) {
-    const siblings = children.get(row.parentPid);
-    if (siblings) siblings.push(row);
-    else children.set(row.parentPid, [row]);
-  }
-  return children;
-}
-
 // Observe the exact helper handle from creation. Only a launch, its live process family
 // and a later clean list together establish that the observed family has gone.
 export class WindowsJobObservation {
@@ -232,7 +237,7 @@ export class WindowsJobObservation {
   private exited = false;
   private acknowledged = false;
   private familySeen = false;
-  private captureFailed = false;
+  private captureState: "ready" | "missed-exit" | "failed" = "ready";
   private checking = false;
 
   private readonly host: UnguardedProcessHost;
@@ -275,10 +280,10 @@ export class WindowsJobObservation {
   private async stopPolling(): Promise<void> {
     try {
       await this.snapshot;
-      if (!this.captureFailed) this.host.releaseProcessTable?.();
+      if (this.captureState === "ready") this.host.releaseProcessTable?.();
       await this.host.waitForProcessTableClose?.();
     } catch (error) {
-      this.captureFailed = true;
+      this.captureState = "failed";
       reportRuntimeCleanupFailure(this.context, "windows-reader-stop", error);
     }
   }
@@ -286,17 +291,25 @@ export class WindowsJobObservation {
   private async capture(pid: number): Promise<void> {
     try {
       const rows = await this.host.listProcesses();
-      this.captureFailed = !rows?.length;
-      if (rows?.length) this.remember(pid, rows);
+      if (rows?.length) {
+        this.captureState = "ready";
+        this.remember(pid, rows);
+      } else {
+        // An unavailable first poll that finishes after exit gives no family evidence.
+        // Only the independent final reader can now establish a root-only result.
+        this.captureState =
+          this.exited && this.possibleParents.size === 0 ? "missed-exit" : "failed";
+      }
     } catch (error) {
-      this.captureFailed = true;
+      this.captureState = "failed";
       reportRuntimeCleanupFailure(this.context, "windows-job-capture", error);
     }
-    if (this.captureFailed) {
+    if (this.captureState !== "ready") {
       if (processTableStaysClosed(this.host)) clearInterval(this.poll);
       try {
         this.host.releaseProcessTable?.();
       } catch (error) {
+        this.captureState = "failed";
         reportRuntimeCleanupFailure(this.context, "windows-reader-stop", error);
       }
     }
@@ -353,8 +366,8 @@ export class WindowsJobObservation {
     this.checking = true;
     try {
       await this.stopped;
-      if (this.captureFailed) {
-        this.captureFailed = false;
+      if (this.captureState === "failed") {
+        this.captureState = "ready";
         return false;
       }
       if (signal?.aborted) return false;

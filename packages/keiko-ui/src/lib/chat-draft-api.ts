@@ -9,9 +9,13 @@ import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import { bffFetchJson } from "./http";
 
 /** The private, revision-checked draft owners the server keeps (ADR-0114 D1). */
-export type PrivateDraftSurface = "chat" | "coding-workbench";
+export type PrivateDraftSurface = "chat" | "coding-workbench" | "git-commit";
 
 function draftPath(surface: PrivateDraftSurface, key: string): string {
+  if (surface === "git-commit") {
+    const owner = key.slice(0, 64);
+    return `/api/git/commit-drafts/${owner}?root=${encodeURIComponent(key.slice(64))}`;
+  }
   const id = encodeURIComponent(key);
   return surface === "chat" ? `/api/chats/${id}/draft` : `/api/coding-workbench/drafts/${id}`;
 }
@@ -59,4 +63,12 @@ export function writeCodingWorkbenchDraft(
   update: CodingWorkbenchDraftUpdate,
 ): Promise<ChatDraft> {
   return writePrivateDraft("coding-workbench", windowId, update);
+}
+
+export function readGitCommitDraft(key: string): Promise<ChatDraft> {
+  return readPrivateDraft("git-commit", key);
+}
+
+export function writeGitCommitDraft(key: string, update: ChatDraftUpdate): Promise<ChatDraft> {
+  return writePrivateDraft("git-commit", key, update);
 }

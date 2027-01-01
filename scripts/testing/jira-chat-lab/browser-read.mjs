@@ -60,7 +60,7 @@ async function createPodThroughForm(page, hub, session, options, label) {
   await form.getByLabel("API token", { exact: true }).fill(readPrivateFile(tokenFile).trim());
   await options.onPhase?.({ phase: "pod-creation-may-have-started" });
   return verifyPodAction(page, () =>
-    form.getByRole("button", { name: "Create Jira Pod", exact: true }).click(),
+    form.getByRole("button", { name: "Connect", exact: true }).click(),
   );
 }
 /** Reuse a recorded verified Pod by identity; creation still goes through the existing UI. */

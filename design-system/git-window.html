@@ -384,7 +384,7 @@
         font-weight: 700;
       }
       .gw-status.M {
-        color: var(--info);
+        color: var(--fg);
         background: color-mix(in oklch, var(--info) 16%, transparent);
       }
       .gw-file.sel .gw-status {
@@ -518,6 +518,12 @@
       .gw-flow .gw-btn {
         flex: 1;
         justify-content: center;
+      }
+      .gw-flow-reason {
+        flex: 1 0 100%;
+        margin: 0;
+        font-size: var(--text-caption);
+        color: var(--text-secondary);
       }
 
       /* History list */
@@ -848,7 +854,7 @@
         color: var(--ed-syn-property);
       }
       .t-op {
-        color: var(--ed-syn-operator);
+        color: var(--fg);
       }
       .t-cm {
         color: var(--ed-syn-comment);
@@ -978,7 +984,8 @@
       }
       /* State switcher (preview affordance only) */
       .gw-states {
-        margin: 0;
+        margin: 0 0 var(--space-4);
+        flex-wrap: wrap;
         min-inline-size: 0;
         display: inline-flex;
         align-items: center;
@@ -1089,7 +1096,7 @@
         font-size: var(--text-caption);
         color: var(--fg-muted);
       }
-      #merge-form .c-select select {
+      #merge-form .c-keiko-select-trigger {
         inline-size: 100%;
       }
       @media (forced-colors: active) {
@@ -1105,13 +1112,146 @@
           color: GrayText;
         }
       }
+      /* The confirmation dialog of the Git window (product: ConfirmDialog). */
+      .gw-ask-pair {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 340px), 1fr));
+        gap: var(--space-4);
+        align-items: start;
+      }
+      .gw-ask {
+        display: grid;
+        gap: var(--space-4);
+        max-width: 440px;
+        padding: var(--space-5);
+        font-size: var(--text-body);
+        border: 1px solid var(--popover-border);
+        border-radius: var(--radius-lg);
+        background: var(--popover-surface);
+        box-shadow: var(--popover-shadow);
+      }
+      .gw-ask h3,
+      .gw-ask p {
+        margin: 0;
+        font-size: var(--text-body);
+        line-height: 1.5;
+        overflow-wrap: anywhere;
+      }
+      .gw-ask p {
+        color: var(--fg-muted);
+      }
+      .gw-ask dl {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: var(--space-2) var(--space-4);
+        margin: 0;
+      }
+      .gw-ask dt {
+        color: var(--fg-muted);
+      }
+      .gw-ask dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .gw-ask ol {
+        margin: var(--space-2) 0 0;
+        padding-inline-start: var(--space-5);
+      }
+      .gw-ask-f {
+        display: flex;
+        justify-content: flex-end;
+        gap: var(--space-3);
+      }
+      .gw-pr {
+        display: grid;
+        gap: var(--space-4);
+        padding: var(--space-4);
+        border: 1px solid var(--border-subtle);
+        border-radius: var(--radius-lg);
+        background: var(--surface-primary);
+      }
+      .gw-pr h3 {
+        display: flex;
+        align-items: center;
+        gap: var(--space-2);
+        margin: 0;
+        font-size: var(--text-body-lg);
+      }
+      .gw-pr dl {
+        display: grid;
+        grid-template-columns: max-content minmax(0, 1fr);
+        gap: var(--space-2) var(--space-4);
+        margin: 0;
+        font-size: var(--text-body);
+      }
+      .gw-pr dt,
+      .gw-pr-l {
+        color: var(--fg-muted);
+      }
+      .gw-pr dd {
+        margin: 0;
+        overflow-wrap: anywhere;
+      }
+      .gw-pr > label:not(.c-check),
+      .gw-pr-row > :is(label, .c-form-row) {
+        display: grid;
+        gap: var(--space-1);
+        font-size: var(--text-body-sm);
+      }
+      .gw-pr .c-seg {
+        justify-self: start;
+        flex-wrap: wrap;
+      }
+      .gw-pr .c-seg label {
+        position: relative;
+        padding: 5px 12px;
+        border-radius: 6px;
+        color: var(--text-secondary);
+        font: 12.5px var(--font-ui);
+        cursor: pointer;
+      }
+      .gw-pr .c-seg label:has(input:checked) {
+        background: var(--surface-secondary);
+        color: var(--text-primary);
+      }
+      .gw-pr-row {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 200px), 1fr));
+        gap: var(--space-3);
+      }
+      .gw-pr-f {
+        display: flex;
+        flex-wrap: wrap;
+        gap: var(--space-3);
+      }
+      .gw-says {
+        border-collapse: collapse;
+        font-size: var(--text-body-sm);
+        width: 100%;
+      }
+      .gw-says th,
+      .gw-says td {
+        padding: var(--space-2);
+        text-align: start;
+        vertical-align: top;
+        border-block-end: 1px solid var(--line);
+      }
+      .gw-ask-says {
+        display: grid;
+        gap: var(--space-3);
+        max-width: 560px;
+        margin-block: var(--space-4);
+      }
     </style>
+    <link rel="stylesheet" href="select.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="marks.js"></script>
     <script src="file-types.js"></script>
 
     <main class="main" id="main">
@@ -1119,55 +1259,21 @@
         <div class="ey">Patterns · Git</div>
         <h1>Git window</h1>
         <p class="lead">
-          Review changes, stage files and prepare commits in Changes. Open History to inspect an
-          earlier commit. The examples below show the <a href="MIGRATION.md">migration target</a>.
-        </p>
-        <p class="lead">
-          The shipped Connect panel shows a branch icon, a separate row of actions and a hint below
-          Recent. The proposed Empty view brings the instructions and actions together in one
-          compact hint above Recent.
-        </p>
-        <p class="lead">
-          If Git takes too long to read status, branches, remotes, history, a diff or sync details,
-          show a calm message and Retry beside the affected read. Any other failed read of them says
-          that it failed and also offers Retry. Dismissing the initialization question leaves the
-          request running. A new question never shows an earlier failure.
+          Stage files in Changes or inspect a commit in History. Empty shows how to connect a
+          repository. The preview uses fictional data.
         </p>
       </header>
 
       <section class="sec" id="showcase">
-        <div
-          class="sec-head"
-          style="
-            display: flex;
-            align-items: flex-end;
-            justify-content: space-between;
-            gap: 20px;
-            flex-wrap: wrap;
-          "
-        >
-          <div>
-            <div class="num">01 — SHOWCASE</div>
-            <h2>The window, in three states</h2>
-            <p>
-              Select a file in Changes to compare the index with HEAD (staged) or the working tree
-              with the index (unstaged). Each patch names its file, scope and revision. Press Right
-              Arrow on a file or choose View selected patch. Press Escape in the patch or choose
-              Back to file to return to the selected row. Explain diff opens a sample explanation.
-              In History, use the arrow keys to browse and Enter to inspect a commit’s metadata.
-              Never show a working change under a commit heading. The examples use fictional data.
-              Repository commands illustrate placement and do not run. Empty shows one
-              <a href="messages.html#hints">setup hint</a> and mutes the toolbar. Keep both choices
-              visible when the actions stack. Use the same primary ink and surface pair for Commit
-              and Connect.
-            </p>
-          </div>
-          <fieldset class="gw-states" aria-label="Preview state">
-            <button type="button" data-go="changes" class="on" aria-pressed="true">Changes</button>
-            <button type="button" data-go="history" aria-pressed="false">History</button>
-            <button type="button" data-go="empty" aria-pressed="false">Empty</button>
-          </fieldset>
+        <div class="sec-head">
+          <div class="num">01 — SHOWCASE</div>
+          <h2>The window, in three states</h2>
         </div>
+        <fieldset class="gw-states" aria-label="Preview state">
+          <button type="button" data-go="changes" class="on" aria-pressed="true">Changes</button>
+          <button type="button" data-go="history" aria-pressed="false">History</button>
+          <button type="button" data-go="empty" aria-pressed="false">Empty</button>
+        </fieldset>
 
         <div class="gw-frame">
           <div class="kx-win gw-win" id="gwWin" data-state="changes">
@@ -1849,10 +1955,108 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             </div>
           </div>
         </div>
+        <details>
+          <summary class="c-disclosure">Changes and connection states</summary>
+          <p>The examples show the <a href="MIGRATION.md">migration target</a>.</p>
+          <p>
+            The shipped Connect panel shows a branch icon, a separate row of actions and a hint
+            below Recent. The proposed Empty view brings the instructions and actions together in
+            one compact hint above Recent.
+          </p>
+          <p>
+            Changes shows the project count on the tab. When the list hides Keiko files, place their
+            count and Show Keiko files above the list, even when the project count is zero. Show the
+            count as a lower bound if Git stopped early. Hide Keiko files restores the project view.
+            Stage all follows the displayed list. Keep staged files and conflicts visible in both
+            views. The diff of a file in conflict shows both sides between Git's own markers. When
+            the file has no lines to compare, the empty diff says why it can be so and names the
+            next step: keep the version you want, then stage the file.
+          </p>
+        </details>
+        <details>
+          <summary class="c-disclosure">Keyboard shortcuts and preview behaviour</summary>
+          <p>
+            Select a file in Changes to compare the index with HEAD (staged) or the working tree
+            with the index (unstaged). Each patch names its file, scope and revision. Press Right
+            Arrow on a file or choose View selected patch. Press Escape in the patch or choose Back
+            to file to return to the selected row. Explain diff opens a sample explanation. In
+            History, use the arrow keys to browse and Enter to inspect a commit’s metadata. Never
+            show a working change under a commit heading. Close repository (Repository schließen)
+            returns this window to its start page, including after reload. Remove {name} from Keiko
+            ({name} aus Keiko entfernen) is available on recent rows and in the repository menu,
+            also with Delete on a focused option. Use the Coding Workbench confirmation, including
+            the extra confirmation for task history. Files stay on disk. Repository commands
+            illustrate placement and do not run. Empty shows one
+            <a href="messages.html#hints">setup hint</a> and mutes the toolbar. Keep both choices
+            visible when the actions stack. Use the same primary ink and surface pair for Commit and
+            Connect.
+          </p>
+        </details>
+      </section>
+
+      <section class="sec" id="initialize">
+        <h2>A folder that is not a repository</h2>
+        <p>
+          An ordinary folder isn't an error. The changes list says so and offers one button. Keiko
+          asks once, names the folder and creates nothing before the answer. While it works, the
+          button reads "Initializing…" ("Wird angelegt…"). A failure stands in the question: "The
+          repository could not be initialized." ("Das Repository konnte nicht angelegt werden."),
+          with its reason. If the question is closed and asked again before the first answer, a
+          neutral line says when that attempt did not complete.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="gw-ask" lang="en">
+            <p>This folder is not a Git repository.</p>
+            <div><button class="c-btn">Initialize Git repository</button></div>
+          </div>
+          <div class="gw-ask" lang="de">
+            <p>Dieser Ordner ist kein Git-Repository.</p>
+            <div><button class="c-btn">Git-Repository anlegen</button></div>
+          </div>
+          <section
+            class="gw-ask"
+            lang="en"
+            aria-label="Initialize this folder as a Git repository?"
+          >
+            <h3>Initialize this folder as a Git repository?</h3>
+            <p>
+              Keiko creates a local Git repository with the branch main in this folder. Your files
+              stay unchanged and nothing is committed or uploaded.
+            </p>
+            <p>/home/me/projects/notes</p>
+            <div class="gw-ask-f">
+              <button class="c-btn">Cancel</button
+              ><button class="c-btn c-btn--primary">Initialize Git repository</button>
+            </div>
+          </section>
+          <section
+            class="gw-ask"
+            lang="de"
+            aria-label="In diesem Ordner ein Git-Repository anlegen?"
+          >
+            <h3>In diesem Ordner ein Git-Repository anlegen?</h3>
+            <p>
+              Keiko legt in diesem Ordner ein lokales Git-Repository mit dem Branch main an. Deine
+              Dateien bleiben unverändert, und es wird nichts committet oder hochgeladen.
+            </p>
+            <p>/home/me/projects/notes</p>
+            <div class="gw-ask-f">
+              <button class="c-btn">Abbrechen</button
+              ><button class="c-btn c-btn--primary">Git-Repository anlegen</button>
+            </div>
+          </section>
+        </div>
       </section>
 
       <section class="sec" id="reads">
         <h2>A read that failed</h2>
+        <p>
+          If Git takes too long, show the timeout and Retry together, aligned at the start of the
+          message. Omit the Changes count until Git reports the status. Dismissing the
+          initialization question leaves the request running. If the person reopens the question
+          during the request and it fails, announce the failure there. A question opened after
+          settlement starts fresh.
+        </p>
         <p>
           The message stands where the answer should have been and says how to get it. A failed read
           is an error. A read that ran out of time is a calm hint (see the table on the messages
@@ -1881,7 +2085,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             <div class="c-msg-bd">
               <output class="c-msg-tt">Git took too long, so Keiko stopped.</output>
               <div class="c-msg-act">
-                <button class="c-btn" aria-label="Retry: List remotes" aria-disabled="true">
+                <button class="c-btn" aria-label="Retry: Load Git remotes" aria-disabled="true">
                   Retry
                 </button>
               </div>
@@ -1909,6 +2113,1299 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
         </p>
       </section>
 
+      <section class="sec" id="send">
+        <h2>Sending commits</h2>
+        <p>
+          While the repository has no remote, Create pull request and Merge are disabled and one
+          line under them says why: "This repository has no server yet. Add a Git remote named
+          origin, then try again." ("Dieses Repository hat noch keinen Server. Füge ein Git-Remote
+          mit dem Namen origin hinzu und versuche es dann erneut."). Returning to the window reads
+          the repository again. The result line of a Git action starts with the action in words and
+          a capital, for example "Create branch: Succeeded".
+        </p>
+        <div class="gw-flow" style="flex-wrap: wrap">
+          <button class="gw-btn" disabled>Create pull request</button>
+          <button class="gw-btn" disabled>Merge…</button>
+          <p class="gw-flow-reason">
+            This repository has no server yet. Add a Git remote named origin, then try again.
+          </p>
+        </div>
+        <p>
+          Push, Publish upstream and Create pull request ask once before anything leaves the
+          computer. Each dialog names the repository, server, branch and head commit. A push shows
+          the number and subjects of commits when the last fetch establishes them. A pull request
+          shows its title and target branch. Focus starts on Cancel.
+        </p>
+        <p>
+          Without a known state of the server's branch the title is "Push this branch?" ("Diesen
+          Branch pushen?") and one line says "Keiko can't tell which commits the server already has,
+          so it can't count the new ones." ("Keiko kann nicht erkennen, welche Commits der Server
+          schon hat, und zählt die neuen deshalb nicht."). When a pre-push check or Git LFS is set
+          up, one line says "A pre-push check or Git LFS is set up here. Keiko's push runs neither,
+          so files in Git LFS are not uploaded." ("Hier ist eine Pre-Push-Prüfung oder Git LFS
+          eingerichtet. Keikos Push führt beides nicht aus, Dateien in Git LFS werden also nicht
+          hochgeladen."). When the count is none, the title is "Push this branch?" too and one line
+          says "The review found no new commits to send." ("Die Prüfung hat keine neuen Commits zum
+          Senden gefunden."). At most 50 subjects are listed, then "and 12 more" ("und 12 weitere").
+          Under the subjects one line says "Counted from the last fetch." ("Gezählt nach dem Stand
+          des letzten Abrufens."), because Keiko knows the server's state only from there. Names
+          with hidden characters show them as marks. When the branch on the server has another name,
+          both names are shown. On a server that isn't GitHub, the address and path stand in place
+          of the repository. A pull request needs its branch on the server; if it is missing, the
+          push is asked first, as its own question.
+        </p>
+        <p>
+          One of something is written out: "Push 1 commit?", "Show the commit", "and 1 more", "1
+          uncommitted change stays on this computer." ("1 Commit pushen?", "Den Commit anzeigen",
+          "und 1 weiterer", "1 nicht committete Änderung bleibt auf diesem Computer."). Another name
+          reads "feature-x, named team-x on the server" and "feature-x, named team-x on the server
+          (new there)" ("feature-x, auf dem Server team-x", "feature-x, auf dem Server team-x (dort
+          neu)"). The other server's row is called Address ("Adresse").
+        </p>
+        <p>
+          The toolbar can say a branch is ahead of its local tracking ref. Preview supplies the
+          number of commits to send, taking into account other branches the server already has.
+          While the question is open, both places use that preview and say so if the number is
+          unavailable.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="card" lang="en">
+            <p>Your branch is ahead of origin/feature-x. Review the push before sending it.</p>
+            <p>
+              Keiko can't tell which commits the server already has, so it can't count the new ones.
+            </p>
+          </div>
+          <div class="card" lang="de">
+            <p>Dein Branch liegt vor origin/feature-x. Prüfe den Push vor dem Senden.</p>
+            <p>
+              Keiko kann nicht erkennen, welche Commits der Server schon hat, und zählt die neuen
+              deshalb nicht.
+            </p>
+          </div>
+        </div>
+        <div class="gw-ask-pair" id="deleted-upstream">
+          <div class="card" lang="en">
+            <button class="c-btn c-btn--primary">Push</button>
+            <p>
+              <output>
+                Fetch: succeeded in 1s. origin/feature-x is no longer on the server. You can push
+                this branch again.
+              </output>
+            </p>
+          </div>
+          <div class="card" lang="de">
+            <button class="c-btn c-btn--primary">Pushen</button>
+            <p>
+              <output>
+                Abrufen: erfolgreich in 1 s. origin/feature-x ist nicht mehr auf dem Server. Du
+                kannst diesen Branch erneut pushen.
+              </output>
+            </p>
+          </div>
+        </div>
+        <div class="gw-ask-pair">
+          <section class="gw-ask" lang="en" aria-label="Push 3 commits?">
+            <h3>Push 3 commits?</h3>
+            <p>Others can see this work on the server.</p>
+            <dl>
+              <dt>Repository</dt>
+              <dd>acme/app</dd>
+              <dt>Server</dt>
+              <dd>git.example.com</dd>
+              <dt>Branch</dt>
+              <dd>feature-x (new on the server)</dd>
+            </dl>
+            <details>
+              <summary class="c-disclosure">Show the 3 commits</summary>
+              <ol>
+                <li>Share text equality checks</li>
+                <li>Keep focus on the split diff</li>
+                <li>Cover empty files in the diff test</li>
+              </ol>
+              <p>Counted from the last fetch.</p>
+            </details>
+            <p>Counted from the last fetch.</p>
+            <p>2 uncommitted changes stay on this computer.</p>
+            <div class="gw-ask-f">
+              <button class="c-btn">Cancel</button
+              ><button class="c-btn c-btn--primary">Push</button>
+            </div>
+          </section>
+          <section class="gw-ask" lang="de" aria-label="3 Commits pushen?">
+            <h3>3 Commits pushen?</h3>
+            <p>Auf dem Server können andere diese Arbeit sehen.</p>
+            <dl>
+              <dt>Repository</dt>
+              <dd>acme/app</dd>
+              <dt>Server</dt>
+              <dd>git.example.com</dd>
+              <dt>Branch</dt>
+              <dd>feature-x (neu auf dem Server)</dd>
+            </dl>
+            <details>
+              <summary class="c-disclosure">Die 3 Commits anzeigen</summary>
+              <ol>
+                <li>Share text equality checks</li>
+                <li>Keep focus on the split diff</li>
+                <li>Cover empty files in the diff test</li>
+              </ol>
+              <p>Gezählt nach dem Stand des letzten Abrufens.</p>
+            </details>
+            <p>Gezählt nach dem Stand des letzten Abrufens.</p>
+            <p>2 nicht committete Änderungen bleiben auf diesem Computer.</p>
+            <div class="gw-ask-f">
+              <button class="c-btn">Abbrechen</button
+              ><button class="c-btn c-btn--primary">Pushen</button>
+            </div>
+          </section>
+          <section class="gw-ask" lang="en" aria-label="Create this pull request?">
+            <h3>Create this pull request?</h3>
+            <p>Others can see and review it on the server.</p>
+            <dl>
+              <dt>Repository</dt>
+              <dd>acme/app</dd>
+              <dt>Server</dt>
+              <dd>git.example.com</dd>
+              <dt>Title</dt>
+              <dd>Share text equality checks</dd>
+              <dt>From</dt>
+              <dd>feature-x</dd>
+              <dt>Head commit</dt>
+              <dd>17c1c77022a1</dd>
+              <dt>Into</dt>
+              <dd>master</dd>
+            </dl>
+            <div class="gw-ask-f">
+              <button class="c-btn">Cancel</button
+              ><button class="c-btn c-btn--primary">Create pull request</button>
+            </div>
+          </section>
+          <section class="gw-ask" lang="de" aria-label="Diesen Pull Request erstellen?">
+            <h3>Diesen Pull Request erstellen?</h3>
+            <p>Andere können ihn auf dem Server sehen und prüfen.</p>
+            <dl>
+              <dt>Repository</dt>
+              <dd>acme/app</dd>
+              <dt>Server</dt>
+              <dd>git.example.com</dd>
+              <dt>Titel</dt>
+              <dd>Share text equality checks</dd>
+              <dt>Von</dt>
+              <dd>feature-x</dd>
+              <dt>Letzter Commit</dt>
+              <dd>17c1c77022a1</dd>
+              <dt>Nach</dt>
+              <dd>master</dd>
+            </dl>
+            <div class="gw-ask-f">
+              <button class="c-btn">Abbrechen</button
+              ><button class="c-btn c-btn--primary">Pull Request erstellen</button>
+            </div>
+          </section>
+        </div>
+        <p>
+          A refusal says what stopped it, that nothing was sent, and the next step. Its level comes
+          from the <a href="messages.html#mapping">table on the messages page</a>. A step that is
+          certain to be refused is not offered. A refusal code stands only under Technical details.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="gw-ask-says" lang="en">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">main is protected</div>
+                <p class="c-msg-tx">
+                  Nothing was sent. Put your commits on a branch of their own and push that.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Create a branch</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">This has changed since you looked</div>
+                <p class="c-msg-tx">Nothing was sent. Check the new details, then confirm again.</p>
+                <div class="c-msg-act"><button class="c-btn">Check again</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">The server has newer commits</div>
+                <p class="c-msg-tx">
+                  Nothing was sent. Fetch them and merge them into your branch, then push again.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Fetch</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--hint c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span data-mark="github" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">This repository has no GitHub connection</div>
+                <p class="c-msg-tx">
+                  Connect the server in Knowledge Pods and add this repository to a pod.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Open Knowledge Pods</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="info" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">This folder is in use right now</div>
+                <p class="c-msg-tx">
+                  Nothing was sent. A Workbench task or another Git step is using it, or a finished
+                  task's changes are being undone or restored. Try again when that is done.
+                </p>
+              </div>
+            </div>
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="info" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Pushing from Keiko is switched off here</div>
+                <p class="c-msg-tx">
+                  Your administrator can change this. Your commits stay on this computer.
+                </p>
+              </div>
+            </div>
+            <div class="c-msg c-msg--danger c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="error" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">The server could not be reached</div>
+                <p class="c-msg-tx">
+                  Your commits are safe on this computer. Check the network, then try again.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Try again</button></div>
+              </div>
+            </div>
+          </div>
+          <div class="gw-ask-says" lang="de">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">main ist geschützt</div>
+                <p class="c-msg-tx">
+                  Es wurde nichts gesendet. Lege deine Commits auf einen eigenen Branch und pushe
+                  diesen.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Branch erstellen</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Seit deiner Prüfung hat sich etwas geändert</div>
+                <p class="c-msg-tx">
+                  Es wurde nichts gesendet. Prüfe die neuen Angaben und bestätige dann erneut.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Erneut prüfen</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Auf dem Server liegen neuere Commits</div>
+                <p class="c-msg-tx">
+                  Es wurde nichts gesendet. Rufe sie ab, führe sie mit deinem Branch zusammen und
+                  pushe dann erneut.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Abrufen</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--hint c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span data-mark="github" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Dieses Repository hat keine GitHub-Verbindung</div>
+                <p class="c-msg-tx">
+                  Verbinde den Server in den Knowledge Pods und nimm das Repository in einen Pod
+                  auf.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Knowledge Pods öffnen</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="info" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Dieser Ordner wird gerade benutzt</div>
+                <p class="c-msg-tx">
+                  Es wurde nichts gesendet. Eine Workbench-Aufgabe oder ein anderer Git-Schritt
+                  benutzt ihn, oder Änderungen einer beendeten Aufgabe werden gerade zurückgenommen
+                  oder wiederhergestellt. Versuche es erneut, wenn das erledigt ist.
+                </p>
+              </div>
+            </div>
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="info" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Pushen aus Keiko ist hier abgeschaltet</div>
+                <p class="c-msg-tx">
+                  Deine Administration kann das ändern. Deine Commits bleiben auf diesem Computer.
+                </p>
+              </div>
+            </div>
+            <div class="c-msg c-msg--danger c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="error" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Der Server ist nicht erreichbar</div>
+                <p class="c-msg-tx">
+                  Deine Commits sind auf diesem Computer sicher. Prüfe das Netzwerk und versuche es
+                  dann erneut.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Erneut versuchen</button></div>
+              </div>
+            </div>
+          </div>
+        </div>
+        <p>
+          Every other refusal has its own words too. A window that lost its browser connection shows
+          the shared "connect to continue" message instead. When the answer to a send is missing,
+          Keiko never sends again by itself.
+        </p>
+        <div class="gw-ask-pair">
+          <table class="gw-says" lang="en">
+            <thead>
+              <tr>
+                <th scope="col">Level</th>
+                <th scope="col">Title and text</th>
+                <th scope="col">Button</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>Your confirmation has expired</b><br />Nothing was sent. Check the details and
+                  confirm again.
+                </td>
+                <td>Check again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>main is the default branch</b><br />Nothing was sent. Put your commits on a
+                  branch of their own and push that.
+                </td>
+                <td>Create a branch</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>The rules here don't allow this push</b><br />Nothing was sent. Put your
+                  commits on a branch of their own and push that.
+                </td>
+                <td>Create a branch</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>This folder belongs to a Workbench task</b><br />Nothing was sent. Send it from
+                  the task in the Workbench.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>The server already has all your commits</b><br />There is nothing to push.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Hint</td>
+                <td>
+                  <b>No branch with a commit is checked out</b><br />Switch to a branch with
+                  commits, or create one.
+                </td>
+                <td>Create a branch</td>
+              </tr>
+              <tr>
+                <td>Hint</td>
+                <td>
+                  <b>This repository has no server yet</b><br />Add a Git remote named origin, then
+                  try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>This remote has several push addresses</b><br />Nothing was sent. Keiko pushes
+                  to one address. Leave one in the Git settings, then check again.
+                </td>
+                <td>Check again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>Keiko can't tell where this would go</b><br />Nothing was sent. Correct the
+                  remote's address in the Git settings, then check again.
+                </td>
+                <td>Check again</td>
+              </tr>
+              <tr>
+                <td>Hint</td>
+                <td>
+                  <b>This repository is in no GitHub pod</b><br />Add it to a pod in Knowledge Pods,
+                  then try again.
+                </td>
+                <td>Open Knowledge Pods</td>
+              </tr>
+              <tr>
+                <td>Hint</td>
+                <td>
+                  <b>This server isn't a connected GitHub</b><br />Keiko creates pull requests on
+                  GitHub servers connected in Knowledge Pods. Connect this one, or create the pull
+                  request on the server's web page.
+                </td>
+                <td>Open Knowledge Pods</td>
+              </tr>
+              <tr>
+                <td>Error</td>
+                <td>
+                  <b>Keiko couldn't read the GitHub connection</b><br />Nothing was sent. Your
+                  commits are safe on this computer.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>feature-x isn't fully on the server yet</b><br />No pull request was created.
+                  Push the branch first, then create the pull request.
+                </td>
+                <td>Push</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>feature-x on the server doesn't match your branch here</b><br />No pull request
+                  was created. Fetch the latest state; the Git window then shows the next step.
+                </td>
+                <td>Fetch</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>Keiko couldn't verify the branch</b><br />No pull request was created. Check
+                  repository access in Knowledge Pods, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Error</td>
+                <td>
+                  <b>Keiko couldn't send the pull request</b><br />The request stayed on this
+                  computer.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>Pull request #7 couldn't be verified</b><br />Open it on the server and check
+                  its commits before you continue.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The pull request can't go into release/1</b><br />No pull request was created.
+                  Choose another target branch.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>Creating pull requests from Keiko is switched off here</b><br />Your
+                  administrator can change this.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The server's answer didn't arrive</b><br />Your commits may already be there.
+                  Fetch to see the server's state before you push again.
+                </td>
+                <td>Fetch</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The server's answer didn't arrive</b><br />The pull request may already exist.
+                  Look on the server before you create it again.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>feature-x already has a pull request</b><br />Open it on the server to read or
+                  change it.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The server refused this pull request</b><br />No pull request was created.
+                  Check your access, the title and the branches, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The server takes no more requests right now</b><br />No pull request was
+                  created. Wait a few minutes, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Success</td>
+                <td><b>Pull request #7 created</b><br />Others can review it on the server.</td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>This remote fetches from another repository</b><br />Nothing was sent. For
+                  GitHub, Keiko needs the same repository for fetch and push. Set both addresses of
+                  this remote to the repository you push to, then check again.
+                </td>
+                <td>Check again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>Keiko can't push a branch with this name</b><br />Nothing was sent. Create a
+                  branch with a simpler name and push that.
+                </td>
+                <td>Create a branch</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The server refused this push</b><br />A rule on the server stopped it, and it
+                  took none of your commits. If the branch is protected, put them on a branch of
+                  their own. Otherwise ask whoever runs the server which rule it was.
+                </td>
+                <td>Create a branch</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>The rules here don't allow this pull request</b><br />No pull request was
+                  created. Choose another target branch.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Error</td>
+                <td>
+                  <b>The pull request was not created</b><br />Your entries are still here. Look at
+                  the technical details, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Error</td>
+                <td>
+                  <b>The pull request was not updated</b><br />Your entries are still here. Look at
+                  the technical details, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The server's answer didn't arrive</b><br />The pull request may already have
+                  changed. Look on the server before you update it again.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The change couldn't be confirmed</b><br />The pull request may already have
+                  changed. Look on the server, then preview it again.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>feature-x on the server doesn't match your branch here</b><br />The pull
+                  request was not changed. Fetch the latest state; the Git window then shows the
+                  next step.
+                </td>
+                <td>Fetch</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>The server takes no more requests right now</b><br />The pull request was not
+                  changed. Wait a few minutes, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Error</td>
+                <td>
+                  <b>The preview could not be loaded</b><br />Your entries are still here. Look at
+                  the technical details, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Warning</td>
+                <td>
+                  <b>Keiko couldn't verify the branch</b><br />The pull request was not changed.
+                  Check repository access in Knowledge Pods, then try again.
+                </td>
+                <td>Try again</td>
+              </tr>
+              <tr>
+                <td>Success</td>
+                <td><b>Pull request #7 updated</b><br />Your changes are on the server.</td>
+                <td>—</td>
+              </tr>
+            </tbody>
+          </table>
+          <table class="gw-says" lang="de">
+            <thead>
+              <tr>
+                <th scope="col">Stufe</th>
+                <th scope="col">Titel und Text</th>
+                <th scope="col">Schaltfläche</th>
+              </tr>
+            </thead>
+            <tbody>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Deine Bestätigung ist abgelaufen</b><br />Es wurde nichts gesendet. Prüfe die
+                  Angaben und bestätige erneut.
+                </td>
+                <td>Erneut prüfen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>main ist der Standard-Branch</b><br />Es wurde nichts gesendet. Lege deine
+                  Commits auf einen eigenen Branch und pushe diesen.
+                </td>
+                <td>Branch erstellen</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>Die Regeln hier lassen diesen Push nicht zu</b><br />Es wurde nichts gesendet.
+                  Lege deine Commits auf einen eigenen Branch und pushe diesen.
+                </td>
+                <td>Branch erstellen</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>Dieser Ordner gehört zu einer Workbench-Aufgabe</b><br />Es wurde nichts
+                  gesendet. Sende aus der Aufgabe in der Workbench.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>Der Server hat schon alle deine Commits</b><br />Es gibt nichts zu pushen.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Hinweis</td>
+                <td>
+                  <b>Kein Branch mit Commits ist ausgecheckt</b><br />Wechsle zu einem Branch mit
+                  Commits oder erstelle einen.
+                </td>
+                <td>Branch erstellen</td>
+              </tr>
+              <tr>
+                <td>Hinweis</td>
+                <td>
+                  <b>Dieses Repository hat noch keinen Server</b><br />Füge ein Git-Remote mit dem
+                  Namen origin hinzu und versuche es dann erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Dieses Remote hat mehrere Push-Adressen</b><br />Es wurde nichts gesendet.
+                  Keiko pusht an eine Adresse. Lass in den Git-Einstellungen nur eine stehen und
+                  prüfe dann erneut.
+                </td>
+                <td>Erneut prüfen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Keiko erkennt nicht, wohin das ginge</b><br />Es wurde nichts gesendet.
+                  Berichtige die Adresse des Remotes in den Git-Einstellungen und prüfe dann erneut.
+                </td>
+                <td>Erneut prüfen</td>
+              </tr>
+              <tr>
+                <td>Hinweis</td>
+                <td>
+                  <b>Dieses Repository ist in keinem GitHub-Pod</b><br />Nimm es in den Knowledge
+                  Pods in einen Pod auf und versuche es dann erneut.
+                </td>
+                <td>Knowledge Pods öffnen</td>
+              </tr>
+              <tr>
+                <td>Hinweis</td>
+                <td>
+                  <b>Dieser Server ist kein verbundenes GitHub</b><br />Keiko erstellt Pull Requests
+                  auf GitHub-Servern, die in den Knowledge Pods verbunden sind. Verbinde diesen dort
+                  oder erstelle den Pull Request auf der Webseite des Servers.
+                </td>
+                <td>Knowledge Pods öffnen</td>
+              </tr>
+              <tr>
+                <td>Fehler</td>
+                <td>
+                  <b>Keiko konnte die GitHub-Verbindung nicht lesen</b><br />Es wurde nichts
+                  gesendet. Deine Commits sind auf diesem Computer sicher.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>feature-x ist noch nicht vollständig auf dem Server</b><br />Es wurde kein Pull
+                  Request erstellt. Pushe den Branch zuerst und erstelle dann den Pull Request.
+                </td>
+                <td>Pushen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>feature-x auf dem Server stimmt nicht mit deinem Branch hier überein</b
+                  ><br />Es wurde kein Pull Request erstellt. Rufe den aktuellen Stand ab, dann
+                  zeigt das Git-Fenster den nächsten Schritt.
+                </td>
+                <td>Abrufen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Keiko konnte den Branch nicht prüfen</b><br />Es wurde kein Pull Request
+                  erstellt. Prüfe den Repository-Zugriff in den Knowledge Pods und versuche es
+                  erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Fehler</td>
+                <td>
+                  <b>Keiko konnte den Pull Request nicht senden</b><br />Die Anfrage ist auf diesem
+                  Computer geblieben.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Pull Request Nr. 7 konnte nicht geprüft werden</b><br />Öffne ihn auf dem
+                  Server und prüfe seine Commits, bevor du fortfährst.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Der Pull Request kann nicht nach release/1 gehen</b><br />Es wurde kein Pull
+                  Request erstellt. Wähle einen anderen Ziel-Branch.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>Pull Requests aus Keiko zu erstellen ist hier abgeschaltet</b><br />Deine
+                  Administration kann das ändern.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Die Antwort des Servers fehlt</b><br />Deine Commits sind vielleicht schon
+                  dort. Rufe den Stand ab, bevor du erneut pushst.
+                </td>
+                <td>Abrufen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Die Antwort des Servers fehlt</b><br />Den Pull Request gibt es vielleicht
+                  schon. Sieh auf dem Server nach, bevor du ihn erneut erstellst.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>Für feature-x gibt es schon einen Pull Request</b><br />Öffne ihn auf dem
+                  Server, um ihn zu lesen oder zu ändern.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Der Server hat diesen Pull Request abgelehnt</b><br />Es wurde kein Pull
+                  Request erstellt. Prüfe deinen Zugriff, den Titel und die Branches und versuche es
+                  dann erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Der Server nimmt gerade keine Anfragen mehr an</b><br />Es wurde kein Pull
+                  Request erstellt. Warte ein paar Minuten und versuche es dann erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Erfolg</td>
+                <td>
+                  <b>Pull Request #7 erstellt</b><br />Andere können ihn auf dem Server prüfen.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Dieses Remote ruft aus einem anderen Repository ab</b><br />Es wurde nichts
+                  gesendet. Für GitHub braucht Keiko dasselbe Repository zum Abrufen und zum Pushen.
+                  Setze beide Adressen dieses Remotes auf das Repository, in das du pushst, und
+                  prüfe dann erneut.
+                </td>
+                <td>Erneut prüfen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Keiko kann einen Branch mit diesem Namen nicht pushen</b><br />Es wurde nichts
+                  gesendet. Erstelle einen Branch mit einem einfacheren Namen und pushe diesen.
+                </td>
+                <td>Branch erstellen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Der Server hat diesen Push abgelehnt</b><br />Eine Regel auf dem Server hat ihn
+                  gestoppt, und er hat keinen deiner Commits übernommen. Ist der Branch geschützt,
+                  lege sie auf einen eigenen Branch. Sonst frage, wer den Server betreut, welche
+                  Regel es war.
+                </td>
+                <td>Branch erstellen</td>
+              </tr>
+              <tr>
+                <td>Info</td>
+                <td>
+                  <b>Die Regeln hier lassen diesen Pull Request nicht zu</b><br />Es wurde kein Pull
+                  Request erstellt. Wähle einen anderen Ziel-Branch.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Fehler</td>
+                <td>
+                  <b>Der Pull Request wurde nicht erstellt</b><br />Deine Angaben sind noch da. Sieh
+                  dir die technischen Details an und versuche es dann erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Fehler</td>
+                <td>
+                  <b>Der Pull Request wurde nicht aktualisiert</b><br />Deine Angaben sind noch da.
+                  Sieh dir die technischen Details an und versuche es dann erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Die Antwort des Servers fehlt</b><br />Der Pull Request ist vielleicht schon
+                  aktualisiert. Sieh auf dem Server nach, bevor du ihn erneut aktualisierst.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Die Änderung ließ sich nicht bestätigen</b><br />Der Pull Request kann schon
+                  geändert sein. Sieh auf dem Server nach und erstelle dann eine neue Vorschau.
+                </td>
+                <td>—</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>feature-x auf dem Server stimmt nicht mit deinem Branch hier überein</b
+                  ><br />Der Pull Request wurde nicht geändert. Rufe den aktuellen Stand ab, dann
+                  zeigt das Git-Fenster den nächsten Schritt.
+                </td>
+                <td>Abrufen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Der Server nimmt gerade keine Anfragen mehr an</b><br />Der Pull Request wurde
+                  nicht geändert. Warte ein paar Minuten und versuche es dann erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Fehler</td>
+                <td>
+                  <b>Die Vorschau konnte nicht geladen werden</b><br />Deine Angaben sind noch da.
+                  Sieh dir die technischen Details an und versuche es dann erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Warnung</td>
+                <td>
+                  <b>Keiko konnte den Branch nicht prüfen</b><br />Der Pull Request wurde nicht
+                  geändert. Prüfe den Repository-Zugriff in den Knowledge Pods und versuche es
+                  erneut.
+                </td>
+                <td>Erneut versuchen</td>
+              </tr>
+              <tr>
+                <td>Erfolg</td>
+                <td>
+                  <b>Pull Request #7 aktualisiert</b><br />Deine Änderungen sind auf dem Server.
+                </td>
+                <td>—</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+        <p>
+          A stage, unstage, commit or branch step that meets a locked repository says that nothing
+          was changed and that waiting helps. Keiko removes a lock only when a crash of its own left
+          it. For any other lock it also names the file a person can delete once no Git is running.
+        </p>
+        <div class="gw-ask-pair">
+          <div class="gw-ask-says" lang="en">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Commit: Recovery required</div>
+                <p class="c-msg-tx">
+                  Another Git operation has this repository locked or just changed it, for example
+                  in another Workbench. Nothing was changed. Wait until it has finished, then try
+                  again. If this message stays and no Git is running any more, a crashed Git left
+                  its lock behind. Then delete its lock file and try again: usually index.lock in
+                  the repository's .git folder, for a task workspace in that repository's
+                  .git/worktrees folder.
+                </p>
+              </div>
+            </div>
+          </div>
+          <div class="gw-ask-says" lang="de">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Commit: Wiederherstellung erforderlich</div>
+                <p class="c-msg-tx">
+                  Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum
+                  Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er
+                  fertig ist, und versuche es dann erneut. Wenn die Meldung bleibt und kein Git mehr
+                  läuft, hat ein abgestürztes Git seine Sperre liegen lassen. Lösche dann die
+                  Sperrdatei und versuche es erneut: meist index.lock im Ordner .git des
+                  Repositorys, bei einem Arbeitsbereich einer Aufgabe im Ordner .git/worktrees
+                  dieses Repositorys.
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sec" id="pull-request">
+        <h2>Pull request view</h2>
+        <p>
+          The view uses the shared fields, buttons and messages. What Keiko knows is a fact, not a
+          field: a new pull request always comes from the branch that is checked out, in the
+          repository its server belongs to, so both stand as text and follow a branch switch. Only a
+          value Keiko doesn't know is asked for. An update names an existing pull request, so its
+          number, repository and branch stay fields. Preview fills an empty title and body.
+        </p>
+        <p>
+          There is one primary button, and it says what it does. The answer stands right below the
+          buttons as one of the messages above, never as a code or a status word; its codes stand
+          only under Technical details ("Technische Details"). What the preview found, and the
+          description panel, follow under the answer.
+        </p>
+        <div class="gw-ask-pair">
+          <section class="gw-pr" lang="en" aria-label="Create pull request">
+            <h3>
+              <span class="ico" data-licon="branch" data-size="16" aria-hidden="true"></span> Pull
+              request
+            </h3>
+            <div class="c-seg" role="radiogroup" aria-label="Action">
+              <label class="c-radio"
+                ><input type="radio" id="gw-pr-1-create" name="gw-pr-1" checked /><span
+                  class="rb"
+                  aria-hidden="true"
+                ></span
+                >Create</label
+              >
+              <label class="c-radio"
+                ><input type="radio" id="gw-pr-1-update" name="gw-pr-1" /><span
+                  class="rb"
+                  aria-hidden="true"
+                ></span
+                >Update</label
+              >
+            </div>
+            <dl>
+              <dt>Repository</dt>
+              <dd>acme/app</dd>
+              <dt>From</dt>
+              <dd>feature-x</dd>
+            </dl>
+            <label><span class="gw-pr-l">Into</span><input class="c-field" value="main" /></label>
+            <label
+              ><span class="gw-pr-l">Title</span
+              ><input class="c-field" value="Share text equality checks"
+            /></label>
+            <label
+              ><span class="gw-pr-l">Body</span><textarea class="c-field c-field--area"></textarea>
+            </label>
+            <label class="c-check"
+              ><input type="checkbox" /><span class="bx"
+                ><svg
+                  aria-hidden="true"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                >
+                  <path d="M2.5 6.2l2.4 2.4 4.6-5" /></svg></span
+              >Open as draft</label
+            >
+            <div class="gw-pr-f">
+              <button class="c-btn">Preview</button
+              ><button class="c-btn c-btn--primary">Create pull request</button>
+            </div>
+          </section>
+          <section class="gw-pr" lang="de" aria-label="Pull Request erstellen">
+            <h3>
+              <span class="ico" data-licon="branch" data-size="16" aria-hidden="true"></span> Pull
+              Request
+            </h3>
+            <div class="c-seg" role="radiogroup" aria-label="Aktion">
+              <label class="c-radio"
+                ><input type="radio" id="gw-pr-2-create" name="gw-pr-2" checked /><span
+                  class="rb"
+                  aria-hidden="true"
+                ></span
+                >Erstellen</label
+              >
+              <label class="c-radio"
+                ><input type="radio" id="gw-pr-2-update" name="gw-pr-2" /><span
+                  class="rb"
+                  aria-hidden="true"
+                ></span
+                >Aktualisieren</label
+              >
+            </div>
+            <dl>
+              <dt>Repository</dt>
+              <dd>acme/app</dd>
+              <dt>Von</dt>
+              <dd>feature-x</dd>
+            </dl>
+            <label><span class="gw-pr-l">Nach</span><input class="c-field" value="main" /></label>
+            <label
+              ><span class="gw-pr-l">Titel</span
+              ><input class="c-field" value="Share text equality checks"
+            /></label>
+            <label
+              ><span class="gw-pr-l">Beschreibung</span
+              ><textarea class="c-field c-field--area"></textarea>
+            </label>
+            <label class="c-check"
+              ><input type="checkbox" /><span class="bx"
+                ><svg
+                  aria-hidden="true"
+                  viewBox="0 0 12 12"
+                  fill="none"
+                  stroke="currentColor"
+                  stroke-width="2"
+                >
+                  <path d="M2.5 6.2l2.4 2.4 4.6-5" /></svg></span
+              >Als Entwurf öffnen</label
+            >
+            <div class="gw-pr-f">
+              <button class="c-btn">Vorschau</button
+              ><button class="c-btn c-btn--primary">Pull Request erstellen</button>
+            </div>
+          </section>
+          <section class="gw-pr" lang="en" aria-label="Update pull request">
+            <h3>
+              <span class="ico" data-licon="branch" data-size="16" aria-hidden="true"></span> Pull
+              request
+            </h3>
+            <div class="c-seg" role="radiogroup" aria-label="Action">
+              <label class="c-radio"
+                ><input type="radio" id="gw-pr-3-create" name="gw-pr-3" /><span
+                  class="rb"
+                  aria-hidden="true"
+                ></span
+                >Create</label
+              >
+              <label class="c-radio"
+                ><input type="radio" id="gw-pr-3-update" name="gw-pr-3" checked /><span
+                  class="rb"
+                  aria-hidden="true"
+                ></span
+                >Update</label
+              >
+            </div>
+            <div class="gw-pr-row">
+              <label
+                ><span class="gw-pr-l">Pull request number</span><input class="c-field" value="7"
+              /></label>
+              <div class="c-form-row">
+                <label for="pr-draft-state-trigger"><span class="gw-pr-l">Draft state</span></label>
+                <keiko-select id="pr-draft-state" aria-label="Draft state">
+                  <span data-option="No change">No change</span>
+                </keiko-select>
+              </div>
+            </div>
+            <div class="gw-pr-row">
+              <label
+                ><span class="gw-pr-l">Repository (owner/repo)</span
+                ><input class="c-field" value="acme/app"
+              /></label>
+              <label
+                ><span class="gw-pr-l">From</span><input class="c-field" value="feature-x"
+              /></label>
+            </div>
+            <label><span class="gw-pr-l">Into</span><input class="c-field" value="main" /></label>
+            <label
+              ><span class="gw-pr-l">Title</span
+              ><input class="c-field" value="Share text equality checks"
+            /></label>
+            <label
+              ><span class="gw-pr-l">Body</span><textarea class="c-field c-field--area"></textarea>
+            </label>
+            <div class="gw-pr-f">
+              <button class="c-btn">Preview</button
+              ><button class="c-btn c-btn--primary">Update pull request</button>
+            </div>
+          </section>
+          <section class="gw-pr" lang="de" aria-label="Pull Request aktualisieren">
+            <h3>
+              <span class="ico" data-licon="branch" data-size="16" aria-hidden="true"></span> Pull
+              Request
+            </h3>
+            <div class="c-seg" role="radiogroup" aria-label="Aktion">
+              <label class="c-radio"
+                ><input type="radio" id="gw-pr-4-create" name="gw-pr-4" /><span
+                  class="rb"
+                  aria-hidden="true"
+                ></span
+                >Erstellen</label
+              >
+              <label class="c-radio"
+                ><input type="radio" id="gw-pr-4-update" name="gw-pr-4" checked /><span
+                  class="rb"
+                  aria-hidden="true"
+                ></span
+                >Aktualisieren</label
+              >
+            </div>
+            <div class="gw-pr-row">
+              <label
+                ><span class="gw-pr-l">Pull-Request-Nummer</span><input class="c-field" value="7"
+              /></label>
+              <div class="c-form-row">
+                <label for="pr-entwurfsstatus-trigger"
+                  ><span class="gw-pr-l">Entwurfsstatus</span></label
+                >
+                <keiko-select id="pr-entwurfsstatus" aria-label="Entwurfsstatus">
+                  <span data-option="Keine Änderung">Keine Änderung</span>
+                </keiko-select>
+              </div>
+            </div>
+            <div class="gw-pr-row">
+              <label
+                ><span class="gw-pr-l">Repository (Eigentümer/Repo)</span
+                ><input class="c-field" value="acme/app"
+              /></label>
+              <label
+                ><span class="gw-pr-l">Von</span><input class="c-field" value="feature-x"
+              /></label>
+            </div>
+            <label><span class="gw-pr-l">Nach</span><input class="c-field" value="main" /></label>
+            <label
+              ><span class="gw-pr-l">Titel</span
+              ><input class="c-field" value="Share text equality checks"
+            /></label>
+            <label
+              ><span class="gw-pr-l">Beschreibung</span
+              ><textarea class="c-field c-field--area"></textarea>
+            </label>
+            <div class="gw-pr-f">
+              <button class="c-btn">Vorschau</button
+              ><button class="c-btn c-btn--primary">Pull Request aktualisieren</button>
+            </div>
+          </section>
+        </div>
+      </section>
+
       <section class="sec" id="narrow">
         <h2>Small windows</h2>
         <p>
@@ -1918,19 +3415,41 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           column resizer is gone, and choosing a file or a commit brings what it opens into sight.
         </p>
         <p>
-          Toolbar cells share a row while they fit and take their own row otherwise. A branch, file
-          or commit name that is longer than its place ends with an ellipsis and keeps the whole
-          name in its title. A button or sentence that carries such a name wraps, and nothing
-          overlaps.
+          The toolbar follows the same width. Above 56rem its cells share one row. Up to 56rem the
+          repository and the window's three actions take the first row, branch and sync the second.
+          Up to 44rem branch and sync take a row each. A branch, file or commit name that is longer
+          than its place ends with an ellipsis and keeps the whole name in its title. A button or
+          sentence that carries such a name wraps. If the branch list lacks room below its button,
+          it can open above it. The list scrolls within the window.
         </p>
         <p lang="de">
-          Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander. Seitlich rollen
-          nur lange Zeilen im Diff.
+          Deutsch: Unter 56rem Inhaltsbreite stehen Liste und Inhalt untereinander, und die Leiste
+          hat zwei Zeilen. Bis 44rem bekommen Branch und Synchronisierung je eine eigene. Seitlich
+          rollen nur lange Zeilen im Diff. Fehlt unten Platz, kann die Branch-Liste oberhalb der
+          Schaltfläche öffnen. Sie lässt sich innerhalb des Fensters scrollen.
         </p>
+      </section>
+
+      <section class="sec" aria-label="Pull request readiness copy">
+        <p>Recommendation: resolve the issues below. A required check failed.</p>
+        <p>
+          Empfehlung: die folgenden Hindernisse beheben. Eine erforderliche Prüfung ist
+          fehlgeschlagen.
+        </p>
+        <p>Technical details disclose the original check and policy codes.</p>
       </section>
 
       <section class="sec" id="merge-form">
         <h2>Merge target and strategy</h2>
+        <p>
+          Final merge approval names the GitHub server from the preview. Errors show a localized
+          heading. Technical details carry provider diagnostics.
+        </p>
+        <p lang="de">
+          Die Merge-Freigabe nennt den GitHub-Server aus der Vorschau. Die Merge-Anfrage konnte
+          nicht verarbeitet werden.
+        </p>
+
         <p>
           Keep each field label above its field, at the caption size. Let the target fields stack
           when the pane narrows. Preview supplies the eligible strategies. A checkbox records each
@@ -1948,18 +3467,13 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           <label class="c-form-row"
             >Head branch<input class="c-field" value="feature/review"
           /></label>
-          <label class="c-form-row"
-            >Merge strategy<span class="c-select"
-              ><select>
-                <option>Squash and merge</option>
-                <option>Rebase and merge</option></select
-              ><span
-                class="chev ico"
-                data-licon="chevron"
-                data-size="14"
-                aria-hidden="true"
-              ></span></span
-          ></label>
+          <div class="c-form-row">
+            <label for="merge-strategy-trigger">Merge strategy</label>
+            <keiko-select id="merge-strategy" aria-label="Merge strategy">
+              <span data-option="Squash and merge">Squash and merge</span>
+              <span data-option="Rebase and merge">Rebase and merge</span>
+            </keiko-select>
+          </div>
           <label class="c-check"
             ><input type="checkbox" /><span class="bx" aria-hidden="true"
               ><span data-licon="check" data-size="12"></span></span
@@ -1967,7 +3481,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           >
         </div>
         <details lang="de">
-          <summary>Merge-Formular auf Deutsch</summary>
+          <summary class="c-disclosure">Merge-Formular auf Deutsch</summary>
           <div class="card c-form-grid">
             <label class="c-form-row"
               >Repository (Eigentümer/Repo)<input class="c-field" value="octo/example"
@@ -1979,18 +3493,13 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             <label class="c-form-row"
               >Head-Branch<input class="c-field" value="feature/review"
             /></label>
-            <label class="c-form-row"
-              >Merge-Strategie<span class="c-select"
-                ><select>
-                  <option>Squash und Merge</option>
-                  <option>Rebase und Merge</option></select
-                ><span
-                  class="chev ico"
-                  data-licon="chevron"
-                  data-size="14"
-                  aria-hidden="true"
-                ></span></span
-            ></label>
+            <div class="c-form-row">
+              <label for="merge-strategie-trigger">Merge-Strategie</label>
+              <keiko-select id="merge-strategie" aria-label="Merge-Strategie">
+                <span data-option="Squash und Merge">Squash und Merge</span>
+                <span data-option="Rebase und Merge">Rebase und Merge</span>
+              </keiko-select>
+            </div>
             <label class="c-check"
               ><input type="checkbox" /><span class="bx" aria-hidden="true"
                 ><span data-licon="check" data-size="12"></span></span
@@ -1998,6 +3507,281 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
             >
           </div>
         </details>
+        <h3 id="merge-strategy-availability">When the strategy cannot be chosen</h3>
+        <p>
+          Separate a preview that has not run, a read that could not verify the options, and an
+          answer that leaves no usable strategy.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-strategy-availability">
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>Run Preview to check which merge strategies are allowed.</p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>Öffne die Vorschau, um die erlaubten Merge-Strategien zu prüfen.</p>
+          </div>
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>Keiko could not verify the allowed merge strategies. Run Preview again.</p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko konnte die erlaubten Merge-Strategien nicht ermitteln. Öffne die Vorschau
+              erneut.
+            </p>
+          </div>
+          <div class="card c-form-grid" lang="en">
+            <div class="c-form-row">
+              <span>Merge strategy</span>
+              <keiko-select aria-label="Merge strategy" disabled>
+                <span data-option="unavailable">Choose a strategy</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko has no merge strategy it can use for this pull request. Check the repository’s
+              merge settings on GitHub.
+            </p>
+          </div>
+          <div class="card c-form-grid" lang="de">
+            <div class="c-form-row">
+              <span>Merge-Strategie</span>
+              <keiko-select aria-label="Merge-Strategie" disabled>
+                <span data-option="unavailable">Strategie wählen</span>
+              </keiko-select>
+            </div>
+            <p>
+              Keiko kann für diesen Pull Request keine Merge-Strategie verwenden. Prüfe auf GitHub
+              die Merge-Einstellungen des Repositorys.
+            </p>
+          </div>
+        </div>
+        <p>
+          When Preview can verify the options and the requested one is unavailable, name it and ask
+          the person to choose one of the offered strategies, then run Preview again.
+        </p>
+        <p lang="de">
+          „Diese Strategie ist für den Merge nicht verfügbar. Wähle eine angebotene Strategie und
+          öffne die Vorschau erneut.“
+        </p>
+        <p>
+          If the server withdraws a strategy during Merge, the selector is disabled until the next
+          Preview. “Run Preview again to see which merge strategies are still available.”
+        </p>
+        <p lang="de">
+          „Öffne die Vorschau erneut, um die noch verfügbaren Merge-Strategien zu sehen.“
+        </p>
+        <h3 id="merge-without-code-task">Merge on GitHub</h3>
+        <p>
+          Preview checks whether the existing Code task authority covers the current pull request
+          and commits. Without it, disable Merge and link to that pull request on its own GitHub
+          server.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-without-code-task">
+          <div lang="en" class="gw-ask">
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko needs an authorized Code task to merge this version of the pull request
+                  here.
+                </div>
+                <div class="c-msg-act">
+                  <a class="c-btn" href="https://git.example.com/octo/example/pull/42"
+                    >Open pull request on GitHub</a
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="gw-ask-f">
+              <button class="c-btn">Preview</button>
+              <button class="c-btn c-btn--primary" disabled>Merge Pull Request</button>
+            </div>
+          </div>
+          <div lang="de" class="gw-ask">
+            <div class="c-msg c-msg--info c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko braucht eine berechtigte Code-Aufgabe, um diese Version des Pull Requests
+                  hier zu mergen.
+                </div>
+                <div class="c-msg-act">
+                  <a class="c-btn" href="https://git.example.com/octo/example/pull/42"
+                    >Pull Request auf GitHub öffnen</a
+                  >
+                </div>
+              </div>
+            </div>
+            <div class="gw-ask-f">
+              <button class="c-btn">Vorschau</button>
+              <button class="c-btn c-btn--primary" disabled>Pull Request mergen</button>
+            </div>
+          </div>
+        </div>
+        <h3 id="merge-feedback">Merge readiness and result</h3>
+        <p>
+          Say what GitHub confirmed and what the person can do next. Use the
+          <a href="messages.html#mapping">state-to-level mapping</a> for every notice. Keep original
+          strategy, risk, policy, blocker and result values in Technical details, closed by default.
+        </p>
+        <div class="gw-ask-pair" aria-labelledby="merge-feedback">
+          <div lang="en">
+            <div class="c-msg c-msg--danger c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="error" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko could not check the pull request on GitHub. Check the pull request details
+                  and your GitHub connection, then run Preview again.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technical details</summary>
+              <p>blocker: provider-error (blocking, internal) → wait-for-provider</p>
+            </details>
+          </div>
+          <div lang="de">
+            <div class="c-msg c-msg--danger c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="error" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko konnte den Pull Request auf GitHub nicht prüfen. Prüfe die Angaben und die
+                  GitHub-Verbindung und öffne dann die Vorschau erneut.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technische Details</summary>
+              <p>blocker: provider-error (blocking, internal) → wait-for-provider</p>
+            </details>
+          </div>
+          <div lang="en">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="alert" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  The branches have merge conflicts. Resolve them on GitHub or in Git, then run
+                  Preview again.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technical details</summary>
+              <p>blocker: conflicts (blocking, user-actionable) → resolve-conflicts</p>
+            </details>
+          </div>
+          <div lang="de">
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="alert" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Die Branches haben Merge-Konflikte. Löse sie auf GitHub oder in Git und öffne dann
+                  die Vorschau erneut.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technische Details</summary>
+              <p>blocker: conflicts (blocking, user-actionable) → resolve-conflicts</p>
+            </details>
+          </div>
+          <div lang="en">
+            <div class="c-msg c-msg--hint c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko could not tell whether this pull request is ready to merge. Check it on
+                  GitHub, then run Preview again.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technical details</summary>
+              <p>recommendation: blocked</p>
+            </details>
+          </div>
+          <div lang="de">
+            <div class="c-msg c-msg--hint c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="info" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko konnte nicht feststellen, ob der Pull Request für den Merge bereit ist.
+                  Prüfe ihn auf GitHub und öffne dann die Vorschau erneut.
+                </div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technische Details</summary>
+              <p>recommendation: blocked</p>
+            </details>
+          </div>
+          <div lang="en">
+            <div class="c-msg c-msg--ok c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="success" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">GitHub merged the pull request.</div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technical details</summary>
+              <p>merged: true</p>
+            </details>
+          </div>
+          <div lang="de">
+            <div class="c-msg c-msg--ok c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true">
+                <span class="ico" data-licon="success" data-size="16"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">GitHub hat den Pull Request zusammengeführt.</div>
+              </div>
+            </div>
+            <details>
+              <summary class="c-disclosure">Technische Details</summary>
+              <p>merged: true</p>
+            </details>
+          </div>
+        </div>
       </section>
 
       <section class="sec" id="anatomy">
@@ -2126,6 +3910,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
     </main>
 
     <script src="theme-control.js"></script>
+    <script src="select.js"></script>
     <script src="reference.js"></script>
     <script src="git-window.js"></script>
   </body>

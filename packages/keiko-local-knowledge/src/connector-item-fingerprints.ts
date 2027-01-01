@@ -17,6 +17,7 @@ import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-
 import { compareFingerprintKeys } from "./fingerprint-diff.js";
 import { computeManualPageFingerprint } from "./manual-page-fingerprints.js";
 import type { KnowledgeStore } from "./store.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 export interface ConnectorItemFingerprint {
   readonly itemKey: string;
@@ -89,6 +90,24 @@ export function readConnectorItemFingerprints(
   return map;
 }
 
+export function deleteConnectorItemFingerprints(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  sourceId: KnowledgeSourceId,
+  itemKeys?: readonly string[],
+): void {
+  const scoped =
+    "DELETE FROM connector_item_fingerprints WHERE capsule_id = :capsuleId AND source_id = :sourceId";
+  const { db } = store._internal;
+  if (itemKeys === undefined) db.prepare(scoped).run({ capsuleId, sourceId });
+  else
+    db.prepare(`${scoped} AND item_key IN (SELECT value FROM json_each(:keys))`).run({
+      capsuleId,
+      sourceId,
+      keys: JSON.stringify(itemKeys),
+    });
+}
+
 // Replace the persisted fingerprint set for a connector source with the items from the latest
 // applied sync run, atomically (one transaction — the on-disk set always reflects exactly one
 // run, mirroring `replaceManualPageFingerprints`). A removed item simply drops out of the set.
@@ -101,9 +120,6 @@ export function replaceConnectorItemFingerprints(
 ): void {
   const db = store._internal.db;
   const now = store._internal.now();
-  const del = db.prepare(
-    "DELETE FROM connector_item_fingerprints WHERE capsule_id = :capsuleId AND source_id = :sourceId",
-  );
   const ins = db.prepare(
     [
       "INSERT OR REPLACE INTO connector_item_fingerprints (",
@@ -115,7 +131,7 @@ export function replaceConnectorItemFingerprints(
   );
   db.exec("BEGIN");
   try {
-    del.run({ capsuleId, sourceId });
+    deleteConnectorItemFingerprints(store, capsuleId, sourceId);
     for (const item of items) {
       ins.run({
         capsule_id: capsuleId,
@@ -132,7 +148,7 @@ export function replaceConnectorItemFingerprints(
     }
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw error;
   }
 }

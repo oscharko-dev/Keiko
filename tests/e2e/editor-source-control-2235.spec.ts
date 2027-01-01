@@ -10,7 +10,7 @@ import {
   collectPageErrors,
   createGitEditorWorkspace,
   openEditorWorkspace,
-  seedEditorWindow,
+  openTreeFile,
   type GitEditorWorkspace,
 } from "./support/editorWorkspace.js";
 import { replaceEditorBuffer } from "./support/editor-chord.js";
@@ -18,9 +18,7 @@ import { replaceEditorBuffer } from "./support/editor-chord.js";
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 
 interface AgentSession {
-  readonly sessionId?: unknown;
   readonly workspaceRoot?: unknown;
-  readonly activeFile?: unknown;
 }
 
 interface CodingContextWireResponse {
@@ -34,8 +32,6 @@ test.afterEach(() => {
   cleanupEditorWorkspaces();
 });
 
-// The seeded windows name a folder nobody connected, which has no Local History by design; a person
-// connects the repository first, so the journeys that save do the same.
 async function connectRepository(
   request: APIRequestContext,
   fixture: GitEditorWorkspace,
@@ -64,16 +60,27 @@ async function openFixtureEditor(
   fixture: GitEditorWorkspace,
   active: string,
 ): Promise<Locator> {
-  await seedEditorWindow(page, {
-    root: fixture.root,
-    active,
-    openFiles: [active],
-    windowId: `editor-source-control-2235-${active.replaceAll("/", "-")}`,
-    resetWorkspace: true,
-    maximized: true,
-  });
-  await page.goto("/");
+  const files = await openFixtureFiles(page, fixture);
+  const folders: string[] = [];
+  for (const segment of active.split("/").slice(0, -1)) {
+    folders.push(segment);
+    const row = files.locator(`${EDITOR_SELECTORS.treeRow}[data-path="${folders.join("/")}"]`);
+    if ((await row.getAttribute("aria-expanded")) !== "true") await row.press("ArrowRight");
+  }
+  return openTreeFileInEditor(page, files, active);
+}
+
+async function openTreeFileInEditor(page: Page, files: Locator, active: string): Promise<Locator> {
+  await openTreeFile(files, active);
+  await page
+    .getByTestId("file-preview-viewer")
+    .getByRole("button", { name: "Open in editor" })
+    .click();
   const workspace = await openEditorWorkspace(page);
+  await expect(workspace.locator('[role="tab"][aria-selected="true"]')).toHaveAttribute(
+    "data-tab-file",
+    active,
+  );
   await expect(workspace.locator(EDITOR_SELECTORS.monaco).first()).toBeVisible();
   return workspace;
 }
@@ -98,56 +105,74 @@ async function placeCursorAtLine(page: Page, workspace: Locator, line: number): 
   await expect(workspace.locator('[data-field="cursor"]')).toContainText(`Ln ${String(line)}`);
 }
 
-async function currentSessionId(
+async function liveAgentSessions(
   request: APIRequestContext,
   fixture: GitEditorWorkspace,
-): Promise<string | null> {
+): Promise<readonly AgentSession[]> {
   const response = await request.get("/api/editor/agent/sessions");
-  if (!response.ok()) return null;
-  const body = (await response.json()) as { readonly sessions?: readonly AgentSession[] };
-  const session = body.sessions?.find(
-    (candidate) =>
-      candidate.workspaceRoot === fixture.root && candidate.activeFile === fixture.conflictPath,
-  );
-  return typeof session?.sessionId === "string" ? session.sessionId : null;
+  expect(response.ok(), await response.text()).toBe(true);
+  const body = (await response.json()) as { readonly sessions: readonly AgentSession[] };
+  return body.sessions.filter((session) => session.workspaceRoot === fixture.root);
 }
 
-async function seedFilesAndEditorWindows(page: Page, fixture: GitEditorWorkspace): Promise<void> {
+/** The kind of every snapshot the page posts, so an agent registration cannot pass unseen. */
+function collectSnapshotKinds(page: Page): string[] {
+  const kinds: string[] = [];
+  page.on("request", (sent) => {
+    if (new URL(sent.url()).pathname !== "/api/editor/agent/snapshot") return;
+    if (sent.method() !== "POST") return;
+    kinds.push((sent.postDataJSON() as { readonly kind?: string }).kind ?? "read");
+  });
+  return kinds;
+}
+
+// Start with the project's Files tree. The preview creates the editor with its real
+// window identity and repository binding. Replace the previous server layout by revision.
+async function openFixtureFiles(page: Page, fixture: GitEditorWorkspace): Promise<Locator> {
+  await connectRepository(page.request, fixture);
+  const { root } = fixture;
+  const windows = [
+    {
+      id: "source-control-files-2235",
+      type: "files",
+      x: 10,
+      y: 10,
+      w: 440,
+      h: 650,
+      z: 10,
+      cfg: { root },
+      max: false,
+    },
+  ];
+  await expect
+    .poll(async () => {
+      const current = await page.request.get("/api/workspace/state");
+      const { workspace } = (await current.json()) as { workspace: { storageId: string } };
+      const response = await page.request.put("/api/workspace/state", {
+        data: { windows, connections: [] },
+        headers: {
+          ...MUTATION_HEADERS,
+          "If-Match": current.headers().etag ?? "",
+          "X-Keiko-Workspace-Storage": workspace.storageId,
+        },
+      });
+      return response.status();
+    })
+    .toBe(200);
   await page.addInitScript(
-    ({ argument: { root, file }, storageKeys }) => {
+    ({ argument, storageKeys }) => {
+      if (window.location.protocol === "about:") return;
       window.localStorage.setItem("keiko.theme", "dark");
       window.localStorage.setItem(storageKeys.view, JSON.stringify({ zoom: 1, x: 0, y: 0 }));
-      window.localStorage.setItem(
-        storageKeys.workspace,
-        JSON.stringify([
-          {
-            id: "source-control-files-2235",
-            type: "files",
-            x: 10,
-            y: 10,
-            w: 440,
-            h: 650,
-            z: 10,
-            cfg: { root },
-            max: false,
-          },
-          {
-            id: "source-control-editor-2235",
-            type: "editor",
-            x: 465,
-            y: 10,
-            w: 760,
-            h: 650,
-            z: 11,
-            cfg: { root, file, openFiles: [file] },
-            max: false,
-          },
-        ]),
-      );
+      window.localStorage.setItem(storageKeys.workspace, JSON.stringify(argument));
       window.localStorage.removeItem(storageKeys.connections);
     },
-    await workspaceStorageArgs(page, { root: fixture.root, file: fixture.nestedChangedPath }),
+    await workspaceStorageArgs(page, windows),
   );
+  await page.goto("/");
+  const files = page.getByRole("region", { name: /^Files/u });
+  await expect(files).toBeVisible();
+  return files;
 }
 
 async function readStructuredDiff(
@@ -167,6 +192,7 @@ test("staged and unstaged gutter channels open the bounded hunk peek", async ({
 }) => {
   const fixture = createGitEditorWorkspace();
   const errors = collectPageErrors(page);
+  const workspace = await openFixtureEditor(page, fixture, fixture.stagedPath);
   const [staged, unstaged] = await Promise.all([
     readStructuredDiff(request, fixture, "staged"),
     readStructuredDiff(request, fixture, "unstaged"),
@@ -183,9 +209,7 @@ test("staged and unstaged gutter channels open the bounded hunk peek", async ({
       ),
     ),
   ).toBe(true);
-  const workspace = await openFixtureEditor(page, fixture, fixture.stagedPath);
-
-  await workspace.getByRole("button", { name: /Refresh (?:editor )?change indicators/u }).click();
+  // The gutter reads both layers when the file opens.
   await expect(workspace.locator(".keiko-git-gutter-staged").first()).toBeVisible();
   await expect(workspace.locator(".keiko-git-gutter-unstaged").first()).toBeVisible();
   await placeCursorAtLine(page, workspace, 4);
@@ -213,12 +237,14 @@ test("on-demand blame opens its commit in the internal Git history", async ({ pa
   await expect(workspace.locator(".keiko-blame-gutter").first()).toBeVisible();
   await runEditorCommand(page, workspace, "Open line commit in Git");
 
-  const git = page.locator('[aria-label="Git"]').last();
+  const git = page
+    .locator(".window[data-window-id]")
+    .filter({ has: page.getByRole("list", { name: "Commit history" }) });
   await expect(git).toBeVisible();
   await expect(git.getByRole("tab", { name: "History" })).toHaveAttribute("aria-selected", "true");
-  await expect(git.getByRole("option", { selected: true })).toContainText(
-    "test: seed source-control fixture",
-  );
+  await expect(
+    git.getByRole("list", { name: "Commit history" }).locator('button[aria-current="true"]'),
+  ).toContainText("test: seed source-control fixture");
   await expect(git.getByRole("region", { name: "Commit details" })).toContainText(
     fixture.baseCommit,
   );
@@ -227,10 +253,8 @@ test("on-demand blame opens its commit in the internal Git history", async ({ pa
 
 test("conflict actions are navigable, undoable, and remain buffer-only until save", async ({
   page,
-  request,
 }) => {
   const fixture = createGitEditorWorkspace();
-  await connectRepository(request, fixture);
   const errors = collectPageErrors(page);
   const workspace = await openFixtureEditor(page, fixture, fixture.conflictPath);
   const tab = workspace.getByRole("tab", { name: /merge conflicts/u });
@@ -267,21 +291,15 @@ test("conflict actions are navigable, undoable, and remain buffer-only until sav
   expect(errors).toEqual([]);
 });
 
-test("Files reflects conflict, folder, ignored, and post-save status", async ({
-  page,
-  request,
-}) => {
+test("Files reflects conflict, folder, ignored, and post-save status", async ({ page }) => {
   const fixture = createGitEditorWorkspace();
-  await connectRepository(request, fixture);
-  await seedFilesAndEditorWindows(page, fixture);
+
   const errors = collectPageErrors(page);
   let statusReads = 0;
   page.on("request", (sent) => {
     if (new URL(sent.url()).pathname === "/api/git/status") statusReads += 1;
   });
-  await page.goto("/");
-  const files = page.getByRole("region", { name: /^Files/u });
-  await expect(files).toBeVisible();
+  const files = await openFixtureFiles(page, fixture);
   const src = files.locator(`${EDITOR_SELECTORS.treeRow}[data-path="src"]`);
   await expect(src.getByTitle(/conflict/u)).toBeVisible();
   // The caret is aria-hidden since #2605 (role="tree" may own only treeitem/group), so it is
@@ -298,8 +316,9 @@ test("Files reflects conflict, folder, ignored, and post-save status", async ({
   await expect(
     files.getByRole("treeitem", { name: /^ignored\.log .*Ignored by Git/u }),
   ).toBeVisible();
+  await nested.press("ArrowRight");
+  const workspace = await openTreeFileInEditor(page, files, fixture.nestedChangedPath);
   const beforeSave = statusReads;
-  const workspace = page.locator(EDITOR_SELECTORS.workspace).first();
   const pane = workspace.locator(EDITOR_SELECTORS.pane).first();
   await replaceEditorBuffer(page, pane, "export const nested = 2235;\n", fixture.root);
   await saveProtected(page, () => page.keyboard.press("Control+KeyS"));
@@ -309,23 +328,26 @@ test("Files reflects conflict, folder, ignored, and post-save status", async ({
   expect(errors).toEqual([]);
 });
 
-test("docked editor session assembles conflict-aware git context through the real BFF", async ({
+// ADR-0061: the docked editor is for people. It keeps the content-free safety state of an unsaved
+// buffer, and that state never makes it discoverable as an agent session.
+test("docked editor registers no agent session and lends its context no editor state", async ({
   page,
   request,
 }) => {
   const fixture = createGitEditorWorkspace();
   const errors = collectPageErrors(page);
-  await openFixtureEditor(page, fixture, fixture.conflictPath);
-  await expect.poll(async () => currentSessionId(request, fixture)).not.toBeNull();
-  const sessionId = await currentSessionId(request, fixture);
-  if (sessionId === null) throw new Error("The docked editor session did not register.");
+  const snapshotKinds = collectSnapshotKinds(page);
+  const workspace = await openFixtureEditor(page, fixture, fixture.conflictPath);
+  const pane = workspace.locator(EDITOR_SELECTORS.pane).first();
+  await replaceEditorBuffer(page, pane, "export const unsaved = 2235;\n", fixture.root);
+  await expect.poll(() => snapshotKinds).toContain("buffer-snapshot");
+  expect(await liveAgentSessions(request, fixture)).toEqual([]);
 
   const response = await request.post("/api/editor/context", {
     headers: MUTATION_HEADERS,
     data: {
       schemaVersion: "1",
       purpose: "diagnostic",
-      editorSessionId: sessionId,
       root: fixture.root,
       documentPath: fixture.conflictPath,
       queryText: "Explain the current merge conflict",
@@ -334,14 +356,15 @@ test("docked editor session assembles conflict-aware git context through the rea
   });
   expect(response.status(), await response.text()).toBe(200);
   const body = (await response.json()) as CodingContextWireResponse;
-  const gitEntries =
-    body.pack?.entries?.filter((entry) => entry.sourceKind === "git-context") ?? [];
-  expect(gitEntries.some((entry) => entry.id === "git-context-summary")).toBe(true);
-  expect(body.pack?.omissions).not.toContainEqual({
-    sourceKind: "git-context",
-    reason: "unavailable",
-  });
+  // Editor state and Git context need an agent session, so the editor's own request carries the
+  // focused file alone. The Git context assembly is pinned in codingContextProviders.test.ts.
+  const sourceKinds = body.pack?.entries?.map((entry) => entry.sourceKind) ?? [];
+  expect(sourceKinds).toContain("files-focus");
+  expect(sourceKinds).not.toContain("editor-state");
+  expect(sourceKinds).not.toContain("git-context");
   expect(JSON.stringify(body)).not.toContain(fixture.root);
   expect(JSON.stringify(body)).not.toContain("<<<<<<<");
+  expect(await liveAgentSessions(request, fixture)).toEqual([]);
+  expect(snapshotKinds.filter((kind) => !kind.startsWith("buffer-"))).toEqual([]);
   expect(errors).toEqual([]);
 });

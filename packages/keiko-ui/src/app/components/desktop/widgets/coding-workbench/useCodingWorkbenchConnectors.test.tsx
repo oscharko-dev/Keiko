@@ -404,6 +404,14 @@ describe("the MCP servers the person picks for the next run", () => {
     expect(result.current.mcpServers).toEqual([]);
   });
 
+  it("tells the menu when the server list is being read again", () => {
+    const { result, rerender } = renderHook(() => useCodingWorkbenchConnectors(list, "explicit"));
+    expect(result.current.menu.mcpCatalogChecking).toBe(false);
+    mocks.servers.catalogStatus = "checking";
+    rerender();
+    expect(result.current.menu.mcpCatalogChecking).toBe(true);
+  });
+
   it("keeps the server selection independent of the Pod pick", async () => {
     const pods = (): Promise<AtlassianConnectorMetadata[]> =>
       Promise.resolve([pod(READY_POD, "Acme Jira")]);

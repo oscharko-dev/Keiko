@@ -9,7 +9,7 @@
 // Tagged @smoke so every engine in the required browser lanes proves the recovery.
 
 import { expect, test } from "@playwright/test";
-import { openChatComposer } from "./support/chat-composer.js";
+import { openReadyChatComposer } from "./support/ready-chat-composer.js";
 
 test("window chunk @smoke — a chunk request that never answers offers a reload that recovers the window", async ({
   page,
@@ -33,7 +33,7 @@ test("window chunk @smoke — a chunk request that never answers offers a reload
   });
 
   try {
-    await openChatComposer(page);
+    await openReadyChatComposer(page);
 
     expect(lost).toBe(1);
     await expect(page.locator("[data-window-chunk]")).toHaveCount(0);

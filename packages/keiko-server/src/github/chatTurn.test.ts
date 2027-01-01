@@ -10,6 +10,7 @@ import type {
 } from "@oscharko-dev/keiko-connectors";
 import { safetyMarginTokensFor } from "@oscharko-dev/keiko-contracts/context-engineering";
 import type { ChatToolExchange } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import type {
   GitHubConnectionFailureReason,
   GitHubPodView,
@@ -32,7 +33,12 @@ import {
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
-import { mockRequest, mockResponse } from "../_support.js";
+import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { deferred, mockRequest, mockResponse } from "../_support.js";
+import { productAskHuman } from "../ask-human/product.js";
+import { handleCancelDesktopChat } from "../chat-approval-continuation.js";
+import { continuations } from "../chat-approval-continuation-state.js";
+import { createPairedBrowserFixture } from "../test-support/paired-browser.js";
 import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
 import { chatConnectorTools } from "../chat-context-connectors.js";
 import { installMcpChatCatalogRuntime } from "../mcp/mcpChatCatalogRuntime.js";
@@ -45,6 +51,11 @@ import { APP_SESSION_COOKIE_NAME } from "../coding-app-session/sessionCookie.js"
 import { createSessionRegistry } from "../coding-app-session/sessionRegistry.js";
 import { handleUpdateChat } from "../store-handlers.js";
 import { handleSendDesktopChat } from "../chat-handlers.js";
+import { handleSendDesktopChatStream } from "../chat-stream-handlers.js";
+import { createChatToolTurn } from "../chat-tool-runtime.js";
+import { handleGroundedAsk } from "../grounded-qa.js";
+import { createServerLogger, setServerLogger } from "../observability/index.js";
+import { bindRequestStreamAuthority } from "../sse-write.js";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import { buildUiHandlerDeps, currentContextProfileForModel, type UiHandlerDeps } from "../deps.js";
 import { createGitHubChatCatalogRuntime } from "./chatCatalogRuntime.js";
@@ -64,9 +75,19 @@ const GITHUB_UPSTREAM_DETAIL = "synthetic private GitHub upstream detail";
 const REPOSITORY = { id: 101, owner: "fixture-organization", name: "primary" };
 const SECOND_REPOSITORY = { ...REPOSITORY, id: 102, name: "secondary" };
 const cleanups: (() => Promise<void>)[] = [];
+const informationTool = vi.hoisted(() => ({ enabled: false }));
+vi.mock("@oscharko-dev/keiko-contracts/runtime/ask-human", async (load) => ({
+  ...(await load<typeof import("@oscharko-dev/keiko-contracts/runtime/ask-human")>()),
+  get ASK_HUMAN_PRODUCT_ENABLED(): boolean {
+    return informationTool.enabled;
+  },
+}));
 
 afterEach(async () => {
+  informationTool.enabled = false;
   for (const close of cleanups.splice(0)) await close();
+  resetServerLogger();
+  vi.useRealTimers();
   vi.restoreAllMocks();
 });
 
@@ -82,7 +103,7 @@ interface FixtureOptions {
   readonly githubReply?: (request: URL) => Response | undefined;
   readonly actions?: readonly ModelAction[];
   readonly followUp?: ModelAction;
-  readonly finalText?: string;
+  readonly finalText?: string | ((request: GatewayCallRequest) => string);
   readonly jiraProjects?: readonly {
     readonly id: string;
     readonly key: string;
@@ -169,10 +190,7 @@ function scriptedModel(calls: GatewayCallRequest[], options: FixtureOptions): Mo
       if (calls.length === 1) await options.afterFirstOffer?.();
       return {
         modelId: MODEL,
-        content:
-          toolCalls.length === 0
-            ? (options.finalText ?? "Finished the requested observation.")
-            : "",
+        content: toolCalls.length === 0 ? modelFinalText(request, options.finalText) : "",
         finishReason: toolCalls.length === 0 ? "stop" : "tool_calls",
         toolCalls,
         structuredOutput: null,
@@ -180,6 +198,12 @@ function scriptedModel(calls: GatewayCallRequest[], options: FixtureOptions): Mo
       };
     },
   };
+}
+
+function modelFinalText(request: GatewayCallRequest, text: FixtureOptions["finalText"]): string {
+  return typeof text === "function"
+    ? text(request)
+    : (text ?? "Finished the requested observation.");
 }
 
 function modelActions(round: number, options: FixtureOptions): readonly ModelAction[] {
@@ -373,7 +397,9 @@ async function installGitHub(
     egress: (): undefined => undefined,
   });
   const githubPods = createGitHubPodRuntime({ configPath, connections });
-  const githubChatCatalog = createGitHubChatCatalogRuntime(connections, undefined);
+  const githubChatCatalog = createGitHubChatCatalogRuntime(connections, undefined, {
+    sendingAllowed: true,
+  });
   Object.assign(deps, { githubConnections: connections, githubPods, githubChatCatalog });
   cleanups.unshift((): Promise<void> => githubChatCatalog.close());
   const context = {
@@ -465,20 +491,23 @@ function send(
   content: string,
   clientTurnId = "github-chat-human-turn",
   requestOptions: Readonly<Record<string, unknown>> = {},
+  paired = false,
 ): ReturnType<typeof handleSendDesktopChat> {
+  const req = mockRequest({
+    body: JSON.stringify({
+      chatId: f.chatId,
+      projectPath: f.root,
+      modelId: MODEL,
+      content,
+      clientTurnId,
+      ...requestOptions,
+      memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
+    }),
+  });
+  if (paired) bindRequestStreamAuthority(req, () => true, "fixture-browser");
   return handleSendDesktopChat(
     {
-      req: mockRequest({
-        body: JSON.stringify({
-          chatId: f.chatId,
-          projectPath: f.root,
-          modelId: MODEL,
-          content,
-          clientTurnId,
-          ...requestOptions,
-          memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
-        }),
-      }),
+      req,
       res: mockResponse().res,
       params: {},
       url: new URL("http://127.0.0.1/api/desktop/chat"),
@@ -487,6 +516,311 @@ function send(
     f.deps,
   );
 }
+
+/** Connects the Chat to `count` folders of their own, outside Keiko's state folder. */
+function connectFolders(f: Fixture, count: number): void {
+  if (count === 0) return;
+  const connectedScopes = Array.from({ length: count }, (_unused, index) => {
+    const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-github-chat-folder-")));
+    cleanups.push((): Promise<void> => {
+      rmSync(root, { recursive: true, force: true });
+      return Promise.resolve();
+    });
+    writeFileSync(join(root, "notes.md"), "Notes about pull request 7");
+    f.deps.store.createProject(root);
+    return { kind: "workspace-root" as const, root, relativePaths: [], connectedAtMs: index + 1 };
+  });
+  f.deps.store.updateChat(f.chatId, { connectedScopes });
+}
+
+/** Lets the scripted model stream as well, so a streamed turn that is not refused reaches it. */
+function streamable(f: Fixture, sendDelta = false): UiHandlerDeps {
+  const callStream: NonNullable<ModelPort["callStream"]> = async function* (request, signal) {
+    const model = f.deps.modelPortFactory(MODEL);
+    if (model === undefined) throw new Error("Missing scripted model");
+    const response = await model.call(request, signal);
+    if (sendDelta && response.content.length > 0) yield { type: "delta", token: response.content };
+    yield { type: "done", response };
+  };
+  return {
+    ...f.deps,
+    modelPortFactory: (id): ModelPort | undefined => {
+      const model = f.deps.modelPortFactory(id);
+      return model === undefined ? undefined : { ...model, callStream };
+    },
+  };
+}
+
+function admissions(
+  activity: ReturnType<typeof createBufferedServerLogSink>,
+): readonly (typeof activity.events)[number][] {
+  return activity.events.filter(({ op }) => op === "gateway.conversation.admission");
+}
+
+/**
+ * Asks a Chat with a Knowledge Pod and a GitHub Pod while the model's tool-calling proof is in its
+ * last minute, and lets the proof expire while the GitHub source is being prepared.
+ */
+async function askPodsWhileProofExpires(
+  f: Fixture,
+  gitHubPrepares: boolean,
+): ReturnType<typeof createChatToolTurn> {
+  f.deps.store.updateChat(f.chatId, {
+    localKnowledgeScopes: [
+      { kind: "capsule", capsuleId: "synthetic-pod" as KnowledgeCapsuleId, connectedAtMs: 1 },
+    ],
+  });
+  const catalog = f.deps.githubChatCatalog;
+  if (catalog === undefined) throw new Error("Missing GitHub catalog");
+  vi.useFakeTimers({ toFake: ["Date"] });
+  vi.setSystemTime(Date.now() + 24 * 60 * 60 * 1000 - 60_000);
+  const prepareCatalog = catalog.get.bind(catalog);
+  vi.spyOn(catalog, "get").mockImplementation(() => {
+    vi.setSystemTime(Date.now() + 120_000);
+    return gitHubPrepares ? prepareCatalog() : Promise.reject(new Error("Synthetic outage"));
+  });
+  const accepted = f.deps.store.admitChatTurn("proof-expires", {
+    chatId: f.chatId,
+    role: "user",
+    content: "Compare the document with pull request 7",
+    timestamp: Date.now(),
+    runId: undefined,
+    workflowId: undefined,
+    workflowStatus: undefined,
+    shortResult: undefined,
+    taskType: undefined,
+  });
+  if (accepted.kind !== "admitted") throw new Error("Expected an accepted human turn");
+  return createChatToolTurn(
+    f.deps,
+    MODEL,
+    accepted.userMessage,
+    new AbortController().signal,
+    CORRELATION,
+    { searchesKnowledge: true },
+  );
+}
+
+/** The same human question through each of the three routes that answer a Chat. */
+async function sendOn(
+  route: "buffered" | "streamed" | "grounded",
+  f: Fixture,
+  content: string,
+  streamResponse?: ReturnType<typeof mockResponse>,
+): Promise<unknown> {
+  if (route === "buffered") return send(f, content);
+  const context = {
+    req: mockRequest({
+      body: JSON.stringify({
+        chatId: f.chatId,
+        content,
+        clientTurnId: "github-chat-human-turn",
+        ...(route === "grounded" ? {} : { projectPath: f.root, modelId: MODEL }),
+      }),
+    }),
+    res: streamResponse?.res ?? mockResponse().res,
+    params: {},
+    url: new URL("http://127.0.0.1/api/desktop/chat"),
+    correlationId: CORRELATION,
+  };
+  return route === "grounded"
+    ? handleGroundedAsk(context, f.deps)
+    : handleSendDesktopChatStream(context, streamable(f, streamResponse !== undefined));
+}
+
+async function expectManualInformation(
+  product: NonNullable<ReturnType<typeof productAskHuman>>,
+  chatId: string,
+  lease: string,
+): Promise<void> {
+  const [expired] = await product.store.cards({ surface: "chat", scopeId: chatId });
+  if (lease !== "expired") {
+    expect(expired?.restart).not.toBe("manual");
+    return;
+  }
+  expect(expired).toMatchObject({ state: "ended", restart: "manual" });
+  if (expired === undefined) throw new Error("Missing expired card.");
+  expect(
+    await product.respond(
+      {
+        surface: "chat",
+        scopeId: chatId,
+        requestId: expired.requestId,
+        correlationId: CORRELATION,
+      },
+      { action: "answer", text: "Version 8." },
+      () => true,
+    ),
+  ).toEqual({ accepted: true });
+  expect(await product.store.cards({ surface: "chat", scopeId: chatId })).toMatchObject([
+    { restart: "saved", information: "Version 8." },
+  ]);
+}
+
+async function expectExpiredInformationLease(
+  deps: UiHandlerDeps,
+  canonicalTurnRef: string | undefined,
+  cancel: () => ReturnType<typeof handleCancelDesktopChat>,
+): Promise<void> {
+  const expiry = continuations.get(deps.store)?.get(canonicalTurnRef ?? "")?.expiresAt;
+  if (expiry === undefined) throw new Error("Expected a detached lease deadline.");
+  const clock = vi.spyOn(Date, "now").mockReturnValue(expiry);
+  try {
+    expect(await cancel()).toMatchObject({ status: 200, body: { cancelled: false } });
+  } finally {
+    clock.mockRestore();
+  }
+}
+
+async function testRetainedStop({
+  lease,
+  product,
+  deps,
+  chatId,
+  turnRef,
+  cancel,
+  cookie,
+  mintCookie,
+}: {
+  lease: string;
+  product: NonNullable<ReturnType<typeof productAskHuman>>;
+  deps: UiHandlerDeps;
+  chatId: string;
+  turnRef: string | undefined;
+  cancel: (session: string) => ReturnType<typeof handleCancelDesktopChat>;
+  cookie: string;
+  mintCookie: () => string;
+}): Promise<void> {
+  if (lease === "revoked") {
+    expect(await cancel(mintCookie())).toMatchObject({
+      status: 200,
+      body: { cancelled: false },
+    });
+    expect(await product.store.cards({ surface: "chat", scopeId: chatId })).toMatchObject([
+      { state: "open" },
+    ]);
+  } else if (lease === "current") {
+    expect(await cancel(cookie)).toMatchObject({ status: 200, body: { cancelled: true } });
+  } else {
+    await expectExpiredInformationLease(deps, turnRef, () => cancel(mintCookie()));
+  }
+}
+
+it.each([
+  { transport: "stream", lease: "current" },
+  { transport: "buffered", lease: "current" },
+  { transport: "buffered", lease: "revoked" },
+  { transport: "stream", lease: "revoked at expiry" },
+  { transport: "buffered", lease: "expired" },
+] as const)(
+  "keeps Ask Human Stop scoped to the paired $transport turn after disconnect (lease=$lease)",
+  async ({ transport, lease }) => {
+    informationTool.enabled = true;
+    const f = await fixture({
+      actions: [
+        {
+          name: "ask_human",
+          arguments: {
+            kind: "needs_source",
+            question: "What version does the private handbook require?",
+            why: "The compatibility check needs the edition.",
+          },
+        },
+      ],
+    });
+    const { channel, cookie, mintCookie } = createPairedBrowserFixture();
+    const model = f.deps.modelPortFactory(MODEL);
+    if (model === undefined) throw new Error("Missing fixture model.");
+    const modelPortFactory: UiHandlerDeps["modelPortFactory"] = () => ({
+      ...model,
+      async *callStream(request, signal): ReturnType<NonNullable<ModelPort["callStream"]>> {
+        yield { type: "done", response: await model.call(request, signal) };
+      },
+    });
+    let originalLive = true;
+    const deps = {
+      ...f.deps,
+      codingAppSessionChannel: {
+        ...channel,
+        isSessionLive: (id: string): boolean =>
+          originalLive && channel.isSessionLive?.(id) === true,
+      },
+      modelPortFactory,
+    };
+    const product = productAskHuman(deps);
+    if (product === undefined) throw new Error("Missing Ask Human composition.");
+    const ready = deferred<undefined>();
+    const dispose = product.observe((): void => {
+      ready.resolve(undefined);
+    });
+    const res = mockResponse().res;
+    const url = new URL("http://127.0.0.1/api/desktop/chat");
+    const req = mockRequest({
+      headers: { cookie, "x-keiko-chat-pending-lease": "bounded" },
+      body: JSON.stringify({
+        chatId: f.chatId,
+        projectPath: f.root,
+        modelId: MODEL,
+        content: "Check the handbook.",
+        clientTurnId: `information-stop-${transport}`,
+        memory: { enabled: false, budgetTokens: 0, mode: "governed-assist", context: {} },
+      }),
+    });
+    bindRequestStreamAuthority(req, () => true, "fixture-browser");
+    const context = { req, res, params: {}, url, correlationId: CORRELATION };
+    const handle = transport === "stream" ? handleSendDesktopChatStream : handleSendDesktopChat;
+    const running = handle(context, deps);
+    try {
+      await Promise.race([
+        ready.promise,
+        running.then((outcome) => {
+          throw new Error(`The Chat ended before asking: ${JSON.stringify(outcome)}`);
+        }),
+      ]);
+      const message = deps.store.listMessages(f.chatId).find(({ role }) => role === "user");
+      const body = JSON.stringify({
+        chatId: f.chatId,
+        canonicalTurnRef: message?.canonicalTurnRef,
+      });
+      const cancel = (session: string): ReturnType<typeof handleCancelDesktopChat> =>
+        handleCancelDesktopChat(
+          { ...context, req: mockRequest({ body, headers: { cookie: session } }) },
+          deps,
+        );
+      expect(await cancel(mintCookie())).toMatchObject({ status: 200, body: { cancelled: false } });
+      res.emit("close");
+      originalLive = !lease.startsWith("revoked");
+      await testRetainedStop({
+        deps,
+        product,
+        chatId: f.chatId,
+        lease,
+        cookie,
+        mintCookie,
+        cancel,
+        turnRef: message?.canonicalTurnRef,
+      });
+      await running;
+      await new Promise<void>((resolve) => setImmediate(resolve));
+      expect(await product.store.cards({ surface: "chat", scopeId: f.chatId })).toMatchObject([
+        { state: "ended" },
+      ]);
+      await expectManualInformation(product, f.chatId, lease);
+      expect(f.calls).toHaveLength(1);
+    } finally {
+      dispose();
+      const [card] = await product.store.cards({ surface: "chat", scopeId: f.chatId });
+      if (card?.state === "open")
+        await product.endRun({
+          surface: "chat",
+          scopeId: f.chatId,
+          runId: card.runId,
+          correlationId: CORRELATION,
+        });
+      await Promise.allSettled([running]);
+    }
+  },
+);
 
 const SUMMARY_CHECK_LINK =
   "https://github.com/fixture-organization/primary/pull/7/checks?check_run_id=42";
@@ -1160,36 +1494,42 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     }
   });
 
-  it("reads the default repository in Ask for approval mode without a read or write prompt", async () => {
-    const f = await fixture({ actions: [READ_GITHUB] });
-    const response = await send(f, "Read pull request 7");
-    expect(response.status, JSON.stringify(response.body)).toBe(200);
-    expect(firstCall(f).toolCatalog?.kind).toBe("bound");
-    expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
-      "/repositories/101/pulls/7",
-    ]);
-    expect(
-      f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")?.toolTranscript,
-    ).toMatchObject({
-      exchanges: [
-        {
-          call: { name: "github_pull_request" },
-          result: {
-            status: "completed",
-            data: {
-              operation: "github.pull-request",
-              items: [{ number: 7, title: "Synthetic pull request" }],
+  it.each([false, true])(
+    "reads the default repository without a read or write prompt with Ask Human at %s",
+    async (enabled) => {
+      informationTool.enabled = enabled;
+      const f = await fixture({ actions: [READ_GITHUB] });
+      const response = await send(f, "Read pull request 7", undefined, {}, true);
+      expect(response.status, JSON.stringify(response.body)).toBe(200);
+      const offered = firstCall(f).toolCatalog;
+      if (offered?.kind !== "bound") throw new Error("Expected a bound GitHub catalog.");
+      expect(offered.projection.tools.some(({ alias }) => alias === "ask_human")).toBe(enabled);
+      expect(f.github.mock.calls.map(([url]) => githubRequest(url).pathname)).toEqual([
+        "/repositories/101/pulls/7",
+      ]);
+      expect(
+        f.deps.store.listMessages(f.chatId).find(({ role }) => role === "user")?.toolTranscript,
+      ).toMatchObject({
+        exchanges: [
+          {
+            call: { name: "github_pull_request" },
+            result: {
+              status: "completed",
+              data: {
+                operation: "github.pull-request",
+                items: [{ number: 7, title: "Synthetic pull request" }],
+              },
             },
           },
-        },
-      ],
-    });
-    const transcript = f.deps.store
-      .listMessages(f.chatId)
-      .find(({ role }) => role === "user")?.toolTranscript;
-    expect(transcript?.readGrant).toBeUndefined();
-    expect(transcript?.exchanges[0]?.approval).toBeUndefined();
-  });
+        ],
+      });
+      const transcript = f.deps.store
+        .listMessages(f.chatId)
+        .find(({ role }) => role === "user")?.toolTranscript;
+      expect(transcript?.readGrant).toBeUndefined();
+      expect(transcript?.exchanges[0]?.approval).toBeUndefined();
+    },
+  );
 
   it("advertises no expected head for the file list and reads its page 150 through the compact read", async () => {
     const files = `${PRIMARY_ROUTE}/pulls/7/files`;
@@ -1269,14 +1609,84 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(f.github).toHaveBeenCalledTimes(1);
   });
 
-  it("withholds the GitHub catalog from a model without tool-calling verification", async () => {
+  // GitHub content is reachable only through tools. A model without them is refused with the reason
+  // on every route and beside every other source, instead of answering as if it had read GitHub.
+  it.each([
+    { route: "buffered", folders: 0 },
+    { route: "streamed", folders: 0 },
+    { route: "grounded", folders: 1 },
+    { route: "grounded", folders: 2 },
+  ] as const)(
+    "refuses a model without tool-calling verification on the $route route with $folders folders",
+    async ({ route, folders }) => {
+      const f = await fixture({ verified: false });
+      const activity = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink: activity, level: "info" }));
+      connectFolders(f, folders);
+
+      const response = await sendOn(route, f, "Read pull request 7");
+
+      expect(response, JSON.stringify(response)).toMatchObject({
+        status: 400,
+        body: { error: { code: "CONVERSATION_MODEL_NOT_READY" } },
+      });
+      expect(f.calls).toEqual([]);
+      expect(f.github).not.toHaveBeenCalled();
+      expect(savedAnswer(f)).toBeUndefined();
+      const refusals = activity.events.filter(
+        ({ op, extra }) =>
+          op === "gateway.conversation.admission" &&
+          extra?.disposition === "observation-unavailable",
+      );
+      expect(refusals).toMatchObject([
+        { correlationId: CORRELATION, extra: { reason: "unverified" } },
+      ]);
+    },
+  );
+
+  // The proof can run out between the GitHub source's check and the Knowledge Pod's. With a GitHub
+  // source on the turn that is a refusal, never a GitHub turn that lost its Knowledge Pod tools.
+  it("refuses a Pod question when the tool-calling proof expires after the GitHub source is ready", async () => {
+    const f = await fixture();
+    const activity = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: activity, level: "info" }));
+
+    await expect(askPodsWhileProofExpires(f, true)).rejects.toMatchObject({
+      name: "ConversationModelNotReadyError",
+      requiredCapability: "tool-calling",
+      reason: "stale",
+    });
+
+    expect(admissions(activity)).toMatchObject([
+      {
+        correlationId: CORRELATION,
+        extra: { disposition: "observation-unavailable", reason: "stale" },
+      },
+    ]);
+    expect(f.github).not.toHaveBeenCalled();
+  });
+
+  it("leaves a Pod question to plain text when the proof expires and no GitHub source came about", async () => {
+    const f = await fixture();
+    const activity = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink: activity, level: "info" }));
+
+    expect(await askPodsWhileProofExpires(f, false)).toBeUndefined();
+
+    expect(admissions(activity)).toMatchObject([
+      {
+        correlationId: CORRELATION,
+        extra: { disposition: "allowed-without-tools", reason: "stale" },
+      },
+    ]);
+  });
+
+  it("still answers in plain text without tool calling once the GitHub Pod is switched off", async () => {
     const f = await fixture({ verified: false });
-    const response = await send(f, "Read pull request 7");
+    f.deps.store.updateChat(f.chatId, { githubPodId: null });
+    const response = await send(f, "Say hello");
     expect(response.status, JSON.stringify(response.body)).toBe(200);
     expect(firstCall(f).toolCatalog).toBeUndefined();
-    expect(
-      createGatewayToolCatalogBridge({ ...firstCall(f), stream: false }, Date.now).tools,
-    ).toEqual([]);
     expect(f.github).not.toHaveBeenCalled();
   });
 
@@ -1572,6 +1982,9 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       }
       const response = await send(f, "List the Jira projects");
       expect(response.status).toBe(200);
+      expect(savedAnswer(f)).toContain(
+        "Keiko could not read the selected GitHub Pod for this answer.",
+      );
       const projection = createGatewayToolCatalogBridge(
         { ...firstCall(f), stream: false },
         Date.now,
@@ -1588,6 +2001,93 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       );
     },
   );
+
+  it.each(["buffered", "streamed", "grounded"] as const)(
+    "reports a selected GitHub Pod that could not be read on the %s Chat route",
+    async (route) => {
+      const f = await fixture({ finalText: "This answer uses the information available to me." });
+      const catalog = f.deps.githubChatCatalog;
+      if (catalog === undefined) throw new Error("Missing GitHub catalog");
+      vi.spyOn(catalog, "get").mockRejectedValue(new Error("Synthetic catalog failure"));
+      if (route === "grounded") connectFolders(f, 1);
+
+      await sendOn(route, f, "What do the available sources say about pull request 7?");
+
+      expect(savedAnswer(f)).toContain(
+        "Keiko could not read the selected GitHub Pod for this answer.",
+      );
+      expect(savedAnswer(f)).toContain("This answer uses the information available to me.");
+      expect(f.github).not.toHaveBeenCalled();
+      expect(f.calls.length).toBeGreaterThan(0);
+    },
+  );
+
+  it.each(["buffered", "streamed", "grounded"] as const)(
+    "prevents a fresh GitHub read claim when the fallback provider answers on the %s Chat route",
+    async (route) => {
+      const ownAnswer = "The available sources describe a pending review.";
+      const f = await fixture({
+        finalText: (request) =>
+          request.messages.some(
+            ({ role, content }) =>
+              role === "system" &&
+              content.includes("The selected GitHub Pod was not read in this turn."),
+          )
+            ? ownAnswer
+            : "I checked the selected GitHub Pod in this turn.",
+      });
+      const catalog = f.deps.githubChatCatalog;
+      if (catalog === undefined) throw new Error("Missing GitHub catalog");
+      vi.spyOn(catalog, "get").mockRejectedValue(new Error("Synthetic catalog failure"));
+      if (route === "grounded") connectFolders(f, 1);
+      const stream = route === "streamed" ? mockResponse({ captureBody: true }) : undefined;
+
+      await sendOn(route, f, "What is the current GitHub review status?", stream);
+
+      const answer = savedAnswer(f);
+      expect(answer).toContain(ownAnswer);
+      expect(answer).not.toContain("I checked the selected GitHub Pod");
+      expect(f.github).not.toHaveBeenCalled();
+      expect(
+        f.calls.some(({ messages }) =>
+          messages.some(
+            ({ role, content }) =>
+              role === "system" &&
+              content.includes("The selected GitHub Pod was not read in this turn."),
+          ),
+        ),
+      ).toBe(true);
+      if (stream !== undefined) expectGitHubOutageStream(stream.body(), ownAnswer);
+    },
+  );
+
+  function expectGitHubOutageStream(body: string, answer: string): void {
+    const notice = "Keiko could not read the selected GitHub Pod for this answer.";
+    const frames = body.split("\n\n");
+    const tokens = frames
+      .filter((frame) => frame.startsWith("event: token\n"))
+      .map((frame) => {
+        const payload = JSON.parse(frame.slice("event: token\ndata: ".length)) as {
+          readonly text: string;
+        };
+        return payload.text;
+      });
+    expect(tokens[0]?.startsWith(notice)).toBe(true);
+    expect(tokens.join("")).toContain(answer);
+    expect(frames.find((frame) => frame.startsWith("event: done\n"))).toContain(notice);
+  }
+
+  it("writes the selected GitHub source notice in the answer's interface language", async () => {
+    const f = await fixture();
+    const catalog = f.deps.githubChatCatalog;
+    if (catalog === undefined) throw new Error("Missing GitHub catalog");
+    vi.spyOn(catalog, "get").mockRejectedValue(new Error("Synthetic catalog failure"));
+    const response = await send(f, "Show pull request 7", "github-de", { uiLanguage: "de" });
+    expect(response.status).toBe(200);
+    expect(savedAnswer(f)).toContain(
+      "Keiko hat den ausgewählten GitHub-Pod für diese Antwort nicht gelesen.",
+    );
+  });
 
   it("advertises and executes both base catalogs in one bound model request", async () => {
     const f = await fixture({
@@ -1857,6 +2357,71 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       );
     },
   );
+
+  it("continues a review audit from its card with the stored filters", async () => {
+    const operation = "github.review-audit";
+    const filters = { since: "2026-11-01", author: "ada" };
+    const rows = Array.from({ length: 31 }, (_, index) => ({
+      number: index + 1,
+      state: "open",
+      user: { login: "ada" },
+      created_at: "2026-11-02T00:00:00Z",
+      updated_at: "2026-11-20T00:00:00Z",
+      merged_at: null,
+      head: { sha: REVIEWED_COMMIT },
+    }));
+    const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
+      actions: [
+        {
+          name: COMPACT_READ,
+          arguments: { operation, repository: "fixture-organization/primary", ...filters },
+        },
+      ],
+      githubReply: (url) => {
+        if (url.pathname === `${PRIMARY_ROUTE}/commits`)
+          return Response.json([{ sha: REVIEWED_COMMIT }]);
+        if (url.pathname.startsWith(`${PRIMARY_ROUTE}/contents/`))
+          return Response.json([], { status: 200 });
+        if (url.pathname.endsWith("/reviews") || url.pathname.endsWith("/events"))
+          return Response.json([]);
+        if (url.pathname !== `${PRIMARY_ROUTE}/pulls`) return undefined;
+        const size = Number(url.searchParams.get("per_page") ?? "30");
+        const page = Number(url.searchParams.get("page") ?? "1");
+        const more = page * size < rows.length;
+        return Response.json(rows.slice((page - 1) * size, page * size), {
+          headers: more
+            ? { link: `<https://api.github.com${PRIMARY_ROUTE}/pulls?page=9>; rel="next"` }
+            : {},
+        });
+      },
+    };
+    const f = await fixture(options);
+    expect((await send(f, "Audit the reviews")).status).toBe(200);
+    const stored = f.deps.store
+      .listMessages(f.chatId)
+      .flatMap((message) => message.toolTranscript?.exchanges ?? [])
+      .find(({ call }) => call.name === COMPACT_READ)?.result;
+    const cursor = (stored?.data as Record<string, unknown> | undefined)?.nextCursor;
+    if (stored === undefined || typeof cursor !== "string") throw new Error("Missing audit cursor");
+
+    // The card sends the repository and the cursor only: the stored filters come with it.
+    options.actions = [
+      {
+        name: COMPACT_READ,
+        arguments: { operation, repository: "fixture-organization/primary", cursor },
+      },
+    ];
+    f.calls.length = 0;
+    const reply = await send(
+      f,
+      `Read more. [github-continue:${stored.invocationId}:cursor=${cursor}]`,
+      "audit-next",
+    );
+    expect(reply.status, JSON.stringify(reply.body)).toBe(200);
+    const answered = JSON.stringify(f.calls.at(-1)?.messages);
+    expect(answered).toContain('\\"author\\":\\"ada\\"');
+    expect(answered).toContain('\\"complete\\":true');
+  });
 
   const CHECKS = `${PRIMARY_ROUTE}/commits/${REVIEWED_COMMIT}/check-runs`;
 

@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import colours from "./fileTypeColours.module.css";
+import styles from "./fileTypeIcon.module.css";
 import { fileTypeOf } from "./file-types";
 
 const SPRITE = "/assets/file-types.svg";
@@ -10,17 +11,24 @@ export interface FileTypeIconProps {
   readonly size?: number;
   /** An ignored file: the same drawing without its colour. */
   readonly quiet?: boolean;
+  /** In a line of text: the icon sits on the line, a space before the name. */
+  readonly inline?: boolean;
 }
 
 /**
  * The one icon of a file, on every surface (design-system/files.html). It is decorative: the file's
  * name stands beside it.
  */
-export function FileTypeIcon({ name, size = 16, quiet = false }: FileTypeIconProps): ReactNode {
+export function FileTypeIcon({
+  name,
+  size = 16,
+  quiet = false,
+  inline = false,
+}: FileTypeIconProps): ReactNode {
   const type = fileTypeOf(name);
   return (
     <svg
-      className="fi-img"
+      className={inline ? `fi-img ${styles.cmpInline ?? ""}` : "fi-img"}
       data-file-type={type.key}
       width={size}
       height={size}

@@ -6,7 +6,7 @@ import {
   registerKeikoEditorTheme,
   resolveEditorThemeTokensFromDom,
 } from "../widgets/cards/editorMonacoRuntime";
-import { readEditorThemeVariant } from "../hooks/useEditorThemeVariant";
+import { readEditorThemeVariant, watchEditorThemeInputs } from "../hooks/useEditorThemeVariant";
 
 import type { ClientComposerCodeStage as ComposerCodeStage } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 export type { ClientComposerCodeStage as ComposerCodeStage } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
@@ -74,7 +74,7 @@ function wireCodeKeys(instance: editor.IStandaloneCodeEditor, port: ComposerCode
 
 function codeAdapter(
   instance: editor.IStandaloneCodeEditor,
-  observer: MutationObserver,
+  unwatchTheme: () => void,
 ): ComposerCodeEditor {
   let selectedLanguage = "";
   return {
@@ -84,11 +84,10 @@ function codeAdapter(
     },
     async setLanguage(language): Promise<void> {
       selectedLanguage = language;
-      const monacoLanguage = language === "json" ? "javascript" : language;
-      await ensureMonacoLanguage(monacoLanguage);
+      await ensureMonacoLanguage(language);
       const model = instance.getModel();
       if (selectedLanguage === language && model && !model.isDisposed()) {
-        getMonacoNamespace().editor.setModelLanguage(model, monacoLanguage);
+        getMonacoNamespace().editor.setModelLanguage(model, language);
       }
     },
     select(anchor, head): void {
@@ -107,7 +106,7 @@ function codeAdapter(
       instance.focus();
     },
     dispose(): void {
-      observer.disconnect();
+      unwatchTheme();
       const model = instance.getModel();
       instance.dispose();
       model?.dispose();
@@ -118,11 +117,10 @@ function codeAdapter(
 function codeOptions(
   host: HTMLElement,
   port: ComposerCodePort,
-  language: string,
 ): editor.IStandaloneEditorConstructionOptions {
   return {
     value: port.value,
-    language,
+    language: port.language,
     theme: applyTheme(host, port),
     ariaLabel: port.label,
     automaticLayout: true,
@@ -159,12 +157,11 @@ export async function mountComposerCode(
 ): Promise<ComposerCodeEditor> {
   port.onStage("runtime");
   if (!ensureMonacoRuntime().supported) throw new TypeError("Composer editor runtime unavailable");
-  const language = port.language === "json" ? "javascript" : port.language;
   port.onStage("language");
-  await ensureMonacoLanguage(language);
+  await ensureMonacoLanguage(port.language);
   const monaco = getMonacoNamespace();
   port.onStage("theme");
-  const options = codeOptions(host, port, language);
+  const options = codeOptions(host, port);
   port.onStage("editor-mount");
   const instance = monaco.editor.create(host, options);
   port.onStage("editor-wiring");
@@ -180,10 +177,9 @@ export async function mountComposerCode(
     if (instance.hasTextFocus()) port.onSelect(...codeSelection(instance));
   });
   wireCodeKeys(instance, port);
-  const observer = new MutationObserver(() => {
+  const unwatchTheme = watchEditorThemeInputs(() => {
     applyTheme(host, port);
   });
-  observer.observe(document.documentElement, { attributes: true, attributeFilter: ["data-theme"] });
   resize();
-  return codeAdapter(instance, observer);
+  return codeAdapter(instance, unwatchTheme);
 }

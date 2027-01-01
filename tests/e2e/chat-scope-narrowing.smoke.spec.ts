@@ -257,7 +257,14 @@ async function verifyReloadedVisibleScope(
 ): Promise<void> {
   await page.reload();
   const { files, chatWindow, pill } = scopeViews(page);
-  await expect(pill).toContainText("/docs");
+  // The Files window keeps its selected file over a reload, so the chat does not widen to the
+  // folder behind a highlighted file.
+  await expect(files.locator('.tr-file[aria-selected="true"]')).toHaveAttribute(
+    "data-path",
+    "docs/other.ts",
+  );
+  await expect(pill).toContainText("File: other.ts");
+  await expectScope(request, fixture.root, fixture.chat.id, "files", ["docs/other.ts"]);
   await expectRetiredPinRemoved(page);
   const folder = files.locator('.tr-dir-enter[data-path="docs"]');
   if (await folder.isVisible()) await folder.click();

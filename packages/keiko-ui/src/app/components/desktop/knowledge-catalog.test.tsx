@@ -6,7 +6,7 @@ import { deferred } from "@/app/memoriaviva/components/__tests__/test-support";
 import { act, renderHook } from "@testing-library/react";
 import { useCodingWorkbenchKnowledgePods } from "./widgets/coding-workbench/useCodingWorkbenchKnowledgePods";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import type { CapsuleSetId, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { LOCAL_KNOWLEDGE_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge";
 import {
   resolveKnowledgePodModelUsePolicy,
@@ -21,6 +21,8 @@ import { translateOptionalWidget as translate } from "@/lib/optional-widget-i18n
 import { recordResponseCorrelationId } from "@/lib/bff-correlation";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
 import {
+  deleteCapsule,
+  deleteCapsuleSet,
   fetchCapsules,
   fetchCapsuleSets,
   type CapsuleListEntry,
@@ -184,6 +186,33 @@ const readyPodResponse: CapsulesResponse = {
     },
   ],
 };
+
+it("refreshes open chats after deletion, even while the old catalog is fresh", async () => {
+  fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);
+  await loadKnowledgeCatalog();
+  const chat = renderHook(() => useKnowledgeCatalog([capsuleScope(readyPod.id)]));
+  const other = renderHook(() => useKnowledgeCatalog([capsuleScope(readyPod.id)]));
+  expect(chat.result.current.capsules).toHaveLength(1);
+  const request = vi.fn().mockImplementation(() => Promise.resolve(Response.json({ ok: true })));
+  vi.stubGlobal("fetch", request);
+  try {
+    await act(async () => {
+      await deleteCapsule(readyPod.id);
+    });
+    expect(chat.result.current.capsules).toEqual([]);
+    expect(other.result.current.capsules).toEqual([]);
+    expect(fetchCapsulesMock).toHaveBeenCalledTimes(2);
+    expect(diagnostics.some(({ meta }) => meta?.knowledgeCatalog?.missingCount === 1)).toBe(true);
+    await act(async () => {
+      await deleteCapsuleSet("s1" as CapsuleSetId);
+    });
+    expect(fetchCapsuleSetsMock).toHaveBeenCalledTimes(3);
+    expect(JSON.stringify(diagnostics)).not.toContain(readyPod.displayName);
+    expect(JSON.stringify(diagnostics)).not.toContain(readyPod.id);
+  } finally {
+    vi.unstubAllGlobals();
+  }
+});
 
 it("blocks a new Workbench pick while a sibling refreshes and after the Pod is removed", async () => {
   fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);
@@ -440,6 +469,26 @@ describe("which sources can be asked", () => {
     expect(isReadyCapsuleSet({ ...set, knowledgePod: firstRun })).toBe(false);
     expect(isReadyCapsuleSet({ ...set, capsuleCount: 0, knowledgePod: REPROCESSED })).toBe(false);
   });
+});
+
+it("withholds a ready pod whose current summary reports no documents", () => {
+  const pod = wireCapsule("empty", "Empty folder", "ready");
+  expect(isReadyCapsule({ ...pod, sourceCount: 0 })).toBe(false);
+  const counts = {
+    capsuleCount: 1,
+    sourceCount: 1,
+    documentCount: 0,
+    chunkCount: 0,
+    vectorCount: 0,
+  };
+  const entry = { ...pod, knowledgePod: { ...REPROCESSED, readiness: "ready" as const, counts } };
+  expect(isReadyCapsule(entry)).toBe(false);
+  expect(
+    isReadyCapsule({
+      ...entry,
+      knowledgePod: { ...entry.knowledgePod, counts: { ...counts, documentCount: 1 } },
+    }),
+  ).toBe(true);
 });
 
 describe("a pod left on an earlier search model", () => {
@@ -1044,6 +1093,19 @@ describe("useKnowledgeCatalog seeds from an aged cache", () => {
 
 // #4371: a new session or a new server process must not be offered the previous server's pods.
 describe("useKnowledgeCatalog across a lost or replaced session", () => {
+  it("forgets cached rows even when the last chat closed before pairing", async () => {
+    vi.useFakeTimers();
+    fetchCapsulesMock.mockResolvedValueOnce(readyPodResponse);
+    await loadKnowledgeCatalog();
+    notifyCodingAppSessionChanged();
+
+    const unbound: readonly ChatLocalKnowledgeScope[] = [];
+    const { result } = renderHook(() => useKnowledgeCatalog(unbound));
+    expect(result.current.capsules).toEqual([]);
+    await flush();
+    expect(fetchCapsulesMock).toHaveBeenCalledTimes(2);
+  });
+
   it("drops the previous server's pods and reads the list again", async () => {
     vi.useFakeTimers();
     fetchCapsulesMock.mockResolvedValueOnce({ capsules: [wireCapsule("cap-old", "old", "ready")] });
@@ -1219,5 +1281,29 @@ describe("useKnowledgeCatalog diagnostics", () => {
     renderHook(() => useKnowledgeCatalog(bound));
     await flush();
     expect(diagnostics).toEqual([]);
+  });
+});
+
+describe("capsuleNameWithState for a run a restart cut off", () => {
+  const t = ((key: string, values?: Record<string, string>) =>
+    values === undefined ? key : `${values.label ?? ""} (${values.state ?? ""})`) as Parameters<
+    typeof capsuleNameWithState
+  >[1];
+
+  it("says interrupted, not processing", () => {
+    const cutOff = {
+      ...wireCapsule("cap-cut", "Cut off", "indexing"),
+      latestRun: {
+        status: "running" as const,
+        startedAt: 1,
+        totalDocuments: 1,
+        processedDocuments: 0,
+        failedDocuments: 0,
+        skippedDocuments: 0,
+        resumeJobId: "job-2",
+        resumableDocuments: 1,
+      },
+    };
+    expect(capsuleNameWithState(cutOff, t)).toBe("Cut off (chat.grounding.state.interrupted)");
   });
 });

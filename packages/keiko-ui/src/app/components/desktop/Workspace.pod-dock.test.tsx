@@ -1,4 +1,5 @@
-import { createRef } from "react";
+import { createRef, type ReactElement } from "react";
+import { KNOWLEDGE_CONNECTOR_NODE_SIZE } from "./windows/WindowsRegistry";
 import postcss from "postcss";
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
@@ -9,6 +10,7 @@ import {
   dispatchConnectorDrop,
   type LocalKnowledgeConnectorDragPayload,
 } from "@/app/local-knowledge/connector-drag";
+import { dispatchUseInChat } from "@/app/local-knowledge/use-in-chat-request";
 import { Workspace } from "./Workspace";
 import type { UseWorkspaceResult } from "./hooks/useWorkspace.types";
 import type { AppWindow } from "./windows/types";
@@ -23,25 +25,52 @@ function win(id: string, type: AppWindow["type"], cfg: AppWindow["cfg"] = {}): A
   return { id, type, x: 0, y: 0, w: 320, h: 380, z: 1, cfg, max: false };
 }
 
-async function mountWorkspace(wins: AppWindow[]): Promise<ReturnType<typeof workspaceApiFixture>> {
+function mountedCanvas(
+  initial: AppWindow[],
+  openChat?: () => string | null,
+): {
+  readonly api: ReturnType<typeof workspaceApiFixture>;
+  readonly publish: (next: AppWindow[]) => void;
+} {
+  const published = vi.fn(() => [...initial.map((entry) => entry.id), "node-1"]);
   const api = workspaceApiFixture({
     add: vi.fn(() => "node-1"),
-    currentWindowStack: () => [...wins.map((entry) => entry.id), "node-1"],
+    currentWindowStack: published,
   });
-  const ws: UseWorkspaceResult = {
-    wins,
-    winsById: new Map(wins.map((entry) => [entry.id, entry])),
-    snapPrev: null,
-    layoutLocked: false,
-    palOpen: false,
-    setPalOpen: vi.fn(),
-    conns: [],
-    connecting: null,
-    selection: { focusedWindowId: null, selectedWindowIds: [] },
-    view: { x: 0, y: 0, zoom: 1 },
-    api,
+  const wsRef = createRef<HTMLDivElement>();
+  const view = (windows: AppWindow[]): ReactElement => {
+    const ws: UseWorkspaceResult = {
+      wins: windows,
+      winsById: new Map(windows.map((entry) => [entry.id, entry])),
+      snapPrev: null,
+      layoutLocked: false,
+      palOpen: false,
+      setPalOpen: vi.fn(),
+      conns: [],
+      connecting: null,
+      selection: { focusedWindowId: null, selectedWindowIds: [] },
+      view: { x: 0, y: 0, zoom: 1 },
+      api,
+    };
+    return (
+      <Workspace
+        ws={ws}
+        wsRef={wsRef}
+        onNewChat={() => undefined}
+        {...(openChat === undefined ? {} : { onOpenChatForKnowledge: openChat })}
+      />
+    );
   };
-  render(<Workspace ws={ws} wsRef={createRef<HTMLDivElement>()} onNewChat={() => undefined} />);
+  const { rerender } = render(view(initial));
+  const publish = (next: AppWindow[]): void => {
+    published.mockReturnValue(next.map((entry) => entry.id));
+    rerender(view(next));
+  };
+  return { api, publish };
+}
+
+async function mountWorkspace(wins: AppWindow[]): Promise<ReturnType<typeof workspaceApiFixture>> {
+  const { api } = mountedCanvas(wins);
   const surface = document.querySelector("main.workspace") as HTMLElement;
   vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(new DOMRect(0, 0, 1600, 900));
   await act(async () => {
@@ -49,6 +78,45 @@ async function mountWorkspace(wins: AppWindow[]): Promise<ReturnType<typeof work
   });
   return api;
 }
+
+it("places Use in chat on the canvas and connects only to its new conversation", async () => {
+  const old = win("previous", "chat", { chatId: "already-bound" });
+  const openChat = vi.fn(() => "new-chat");
+  const { api, publish } = mountedCanvas([old], openChat);
+  const surface = screen.getByRole("main");
+  vi.spyOn(surface, "getBoundingClientRect").mockReturnValue(new DOMRect(80, 40, 1600, 900));
+  await act(async () => {
+    await vi.dynamicImportSettled();
+  });
+  act(() => {
+    expect(dispatchUseInChat({ ...PAYLOAD, label: "Handbook", lifecycleState: "ready" })).toBe(
+      true,
+    );
+  });
+  expect(openChat).toHaveBeenCalledOnce();
+  expect(api.add).toHaveBeenCalledExactlyOnceWith("connector", {
+    presentation: "node",
+    selectedKind: PAYLOAD.kind,
+    selectedId: PAYLOAD.id,
+    selectedLabel: "Handbook",
+    selectedState: "ready",
+  });
+  // The node's centre is at the left quarter of the canvas, with its grip at mid-height.
+  expect(api.update).toHaveBeenCalledExactlyOnceWith("node-1", {
+    ...KNOWLEDGE_CONNECTOR_NODE_SIZE,
+    x: 400 - KNOWLEDGE_CONNECTOR_NODE_SIZE.w / 2,
+    y: 422,
+  });
+  const node = win("node-1", "connector", { selectedKind: PAYLOAD.kind, selectedId: PAYLOAD.id });
+  publish([old, win("new-chat", "chat"), node]);
+  expect(api.connect).not.toHaveBeenCalled();
+  const ready = win("new-chat", "chat", { chatId: "fresh" });
+  publish([old, ready, node]);
+  expect(api.currentWindowStack).toHaveBeenCalled();
+  expect(api.connect).toHaveBeenCalledExactlyOnceWith("node-1", "new-chat", expect.any(Function));
+  publish([ready, old, node]);
+  expect(api.connect).toHaveBeenCalledOnce();
+});
 
 /** The window under the pointer, as the browser would report it. */
 function pointerOver(selector: string): void {

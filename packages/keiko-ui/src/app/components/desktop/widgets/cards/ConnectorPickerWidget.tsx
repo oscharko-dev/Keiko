@@ -18,6 +18,7 @@ import {
   listAtlassianConnectors,
   type AtlassianConnectorMetadata,
 } from "@/lib/atlassian-connectors-api";
+import { Icons } from "../../Icons";
 import { useGitHubPodsCatalog } from "../../useGitHubPodChoices";
 import { useConnectorRefresh } from "../../useConnectorRefresh";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
@@ -40,13 +41,16 @@ import {
   type LocalKnowledgeMessageKey,
 } from "@/app/local-knowledge/local-knowledge-i18n";
 import { STATUS_LABEL_KEYS } from "@/app/local-knowledge/connector-graph-types";
-import { shownLifecycleState } from "@/app/local-knowledge/failure-cause";
+import { type RunNamedState, shownLifecycleState } from "@/app/local-knowledge/failure-cause";
 import { isLiveConnectorKind } from "@/app/local-knowledge/connector-drag";
 import { PodIcon } from "@/app/local-knowledge/pod-icon";
 import KeikoSelect from "../../KeikoSelect";
 import { NATIVE_BLOCK_STYLE } from "../../native-element-styles";
 import { isReadyCapsule, isReadyCapsuleSet, useKnowledgeCatalog } from "../../knowledge-catalog";
 import { codedMessage } from "@/lib/browser-session-wait";
+import { oneOr } from "@/app/local-knowledge/counted-key";
+
+const CheckIcon = Icons.check;
 
 // ─── Types ────────────────────────────────────────────────────────────────────
 
@@ -65,11 +69,23 @@ export interface ConnectorPickerWidgetProps {
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
+/** The option names the pod's lifecycle, except where a cut-off or paused run says more. */
+function optionState(
+  capsule: CapsuleListEntry,
+): CapsuleListEntry["lifecycleState"] | RunNamedState {
+  const shown = shownLifecycleState(capsule);
+  return shown === "interrupted" || shown === "paused" ? shown : capsule.lifecycleState;
+}
+
 function lifecycleLabel(
   t: LocalKnowledgeTranslate,
-  state: CapsuleListEntry["lifecycleState"],
+  state: CapsuleListEntry["lifecycleState"] | RunNamedState,
 ): string {
   switch (state) {
+    case "paused":
+      return t("localKnowledge.pod.state.paused");
+    case "interrupted":
+      return t("localKnowledge.pod.state.interrupted");
     case "ready":
       return t("localKnowledge.picker.state.ready");
     case "indexing":
@@ -237,7 +253,7 @@ function SelectedBadge({
   return (
     <>
       <div className="connector-picker-selected" role="status" aria-live="polite">
-        <span aria-hidden="true">●</span>
+        <CheckIcon size={14} />
         <span>{label}</span>
         {guidance !== undefined && guidanceText !== undefined ? (
           <span className="connector-picker-guidance" data-tone={guidance.tone}>
@@ -256,6 +272,22 @@ function SelectedBadge({
 
 // Nothing is selectable, yet a selection that is listed (a pod that is indexing again, say) is still
 // named with its state, above the way to create or manage pods.
+function WithheldPods({ capsules }: { readonly capsules: readonly CapsuleListEntry[] }): ReactNode {
+  const t = useLocalKnowledgeTranslate();
+  const names = capsules.flatMap((pod) => {
+    const state = withheldStateLabel(pod, t);
+    return state === null
+      ? []
+      : [t("localKnowledge.picker.selectedWithState", { name: pod.displayName, state })];
+  });
+  if (names.length === 0) return null;
+  return (
+    <output className="connector-picker-notice" style={NATIVE_BLOCK_STYLE}>
+      {t("localKnowledge.picker.notReady", { names: names.join(", ") })}
+    </output>
+  );
+}
+
 function EmptyPicker({
   capsules,
   capsuleSets,
@@ -263,8 +295,11 @@ function EmptyPicker({
   selectedId,
   onManageConnectors,
 }: SelectedBadgeProps & { readonly onManageConnectors: () => void }): ReactNode {
-  const listed = selectedEntry(capsules, capsuleSets, selectedKind, selectedId) !== null;
-  if (!listed) return <EmptyState onManageConnectors={onManageConnectors} />;
+  if (
+    capsules.length === 0 &&
+    selectedEntry(capsules, capsuleSets, selectedKind, selectedId) === null
+  )
+    return <EmptyState onManageConnectors={onManageConnectors} />;
   return (
     <div className={`connector-picker ${styles.lazyWidgetScope}`}>
       <SelectedBadge
@@ -273,6 +308,7 @@ function EmptyPicker({
         selectedKind={selectedKind}
         selectedId={selectedId}
       />
+      <WithheldPods capsules={capsules} />
       <EmptyState onManageConnectors={onManageConnectors} />
     </div>
   );
@@ -296,12 +332,8 @@ const CONNECTOR_NODE_UNAVAILABLE = "unavailable";
 
 // The lifecycle states a connector node names; anything else reads as the unselected node.
 const CONNECTOR_NODE_STATE_KEYS: ReadonlyMap<string, LocalKnowledgeMessageKey> = new Map([
-  ["ready", STATUS_LABEL_KEYS.ready],
-  ["draft", STATUS_LABEL_KEYS.draft],
-  ["indexing", STATUS_LABEL_KEYS.indexing],
-  ["stale", STATUS_LABEL_KEYS.stale],
-  ["error", STATUS_LABEL_KEYS.error],
-  ["deleting", STATUS_LABEL_KEYS.deleting],
+  // Every state a pod is named with, so a new one is never read as an unselected node.
+  ...Object.entries(STATUS_LABEL_KEYS),
   [CONNECTOR_NODE_UNAVAILABLE, "localKnowledge.node.unavailable"],
 ]);
 
@@ -639,7 +671,7 @@ export function ConnectorPickerWidget({
                   label: lkT("localKnowledge.picker.sectionPods"),
                   options: capsules.map((cap) => ({
                     value: `capsule:${cap.id}`,
-                    label: `${cap.displayName} (${lifecycleLabel(lkT, cap.lifecycleState)})`,
+                    label: `${cap.displayName} (${lifecycleLabel(lkT, optionState(cap))})`,
                     ...pickerOptionGuidance(cap, lkT),
                   })),
                 },
@@ -651,7 +683,7 @@ export function ConnectorPickerWidget({
                   label: lkT("localKnowledge.picker.sectionSets"),
                   options: capsuleSets.map((set) => ({
                     value: `capsule-set:${set.id}`,
-                    label: lkT("localKnowledge.picker.setOption", {
+                    label: lkT(oneOr(set.capsuleCount, "localKnowledge.picker.setOption"), {
                       name: set.displayName,
                       count: String(set.capsuleCount),
                     }),
@@ -672,6 +704,7 @@ export function ConnectorPickerWidget({
         </output>
       ) : null}
 
+      <WithheldPods capsules={listedCapsules} />
       {withheldSetCount > 0 ? (
         <output className="connector-picker-notice" style={NATIVE_BLOCK_STYLE}>
           {t("connectorPicker.sets.notReadyNotice", { count: String(withheldSetCount) })}

@@ -6,6 +6,7 @@
 // "the first ones stored": before, a term that more passages hold than the read is bounded to lost
 // every passage of the documents whose names sort last, before anything was ranked (#4830).
 
+import { UNPUBLISHED_LEXICAL_DOCUMENTS_SQL } from "../capsule-answerability.js";
 import type { KnowledgeStore } from "../store.js";
 
 import { ftsPhrase, hasFtsToken, normaliseLexicalTerm } from "./lexical-normalization.js";
@@ -120,6 +121,7 @@ function scanSql(scope: ExactScanScope, statement: ScanStatement): string {
     `WHERE ${matched ? "chunk_lexical_fts MATCH :match" : "1"}`,
     podScopesClause(scope.pods, "li."),
     chunkFilterClause(scope.chunkFilter, "li."),
+    `AND (li.capsule_id, li.document_id) NOT IN (${UNPUBLISHED_LEXICAL_DOCUMENTS_SQL})`,
     guards.length === 0 ? "" : `AND (${guards.join(" OR ")})`,
     statement.ordered ? `ORDER BY ${byRank}li.chunk_id ASC` : "",
     "LIMIT :limit",

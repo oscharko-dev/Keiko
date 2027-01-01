@@ -27,6 +27,7 @@ import {
   seedThenPack,
   seedVendoredRegistry,
 } from "../installable-package-smoke.mjs";
+import { prepareRuntimeStagingPlan } from "../stage-publish-package.mjs";
 import { customerShapeRipgrepEnvironment } from "../lib/customer-shape-ripgrep.mjs";
 import { FIRST_WORKBENCH_WINDOW_ID } from "../lib/first-workbench-window-id.mjs";
 import { workspaceStorageArgs } from "../lib/workspace-storage-fixture.mjs";
@@ -43,6 +44,7 @@ import {
   assertCustomerShapeModelActivation,
   assertNpmReleaseTarball,
   assertNpmRuntimeAdmission,
+  closedNpmStartFailure,
   assertNpmRuntimeReadiness,
   assertNpmRuntimeRunStart,
   completedTurnEvidence,
@@ -91,7 +93,7 @@ function run(command, args, options) {
   });
 }
 
-async function reservePort() {
+export async function reservePort() {
   const server = createServer();
   await new Promise((resolve, reject) => {
     server.once("error", reject);
@@ -103,7 +105,7 @@ async function reservePort() {
   return address.port;
 }
 
-function createRepository(root, remote) {
+export function createRepository(root, remote) {
   mkdirSync(root, { recursive: true });
   run("git", ["init", "-b", "main", root]);
   writeFileSync(join(root, "README.md"), "Synthetic release qualification repository.\n");
@@ -124,7 +126,7 @@ function createRepository(root, remote) {
   run("git", ["remote", "add", "origin", remote], { cwd: root });
 }
 
-function lifecycle(
+export function lifecycle(
   project,
   stateDir,
   port,
@@ -323,7 +325,7 @@ async function pairWorkbench(page, repository, pairingSecret) {
 // Workbench run under proof, and the activation's own requests never count as that run's evidence.
 const ACTIVATION_TIMEOUT_MS = 120_000;
 
-async function activateModel(page) {
+export async function activateModel(page) {
   const activated = await page.request.post("/api/gateway/readiness", {
     headers: CSRF,
     data: { modelId: CUSTOMER_SHAPE_MODEL },
@@ -769,7 +771,22 @@ function reportQualification(start) {
   );
 }
 
-async function main() {
+// The registry serves the reviewed root unchanged. Derive the descriptor checks
+// from this same tree without building a replacement package on the Mac.
+export function reviewedCustomerRoot(release) {
+  assertNpmReleaseTarball(release.tarballPath, release.sha256);
+  const plan = prepareRuntimeStagingPlan();
+  return {
+    tarballPath: release.tarballPath,
+    manifest: plan.rootManifest,
+    bundledManifests: plan.packages.map((entry) => entry.stagedManifest),
+    cleanup() {
+      /* The release operator owns this archive. */
+    },
+  };
+}
+
+async function main(release) {
   const start = performance.now();
   // Canonical, as Keiko registers a project: macOS's temporary directory is reached through the
   // `/var` alias of `/private/var`. The saved Workbench window below names this repository the way
@@ -789,10 +806,14 @@ async function main() {
     // The qualify script runs after an explicit build; stage exactly that built package without
     // invoking the full prepack chain again. Publish still runs prepack independently.
     process.env.KEIKO_SMOKE_PACK_IGNORE_SCRIPTS = "1";
-    const seeded = seedThenPack(vendorTmp);
+    const seeded = seedThenPack(
+      vendorTmp,
+      release && { packRoot: () => reviewedCustomerRoot(release) },
+    );
     artifact = seeded.artifact;
     seedVendoredRegistry(vendorTmp, undefined, artifact.manifest, seeded.vendored);
     await installIntoWithYarn(project, artifact, seeded.vendored);
+    if (release) assertNpmReleaseTarball(artifact.tarballPath, release.sha256);
     await qualifyPhases({ project, configPath, twin, repository, scpRepository });
     reportQualification(start);
   } finally {
@@ -802,7 +823,7 @@ async function main() {
   }
 }
 
-function installCandidateWithNpm(project, artifact, runtime) {
+export function installCandidateWithNpm(project, artifact, runtime) {
   const archive = readFileSync(artifact.tarballPath);
   const integrity = `sha512-${createHash("sha512").update(archive).digest("base64")}`;
   const npm = hostNpmInvocation(resolveHostExecutable("npm"));
@@ -837,7 +858,7 @@ function installCandidateWithNpm(project, artifact, runtime) {
   return sha256(archive);
 }
 
-function assertUniqueRuntimeLookup(project, productName, runtimeName, manifestPath) {
+export function assertUniqueRuntimeLookup(project, productName, runtimeName, manifestPath) {
   const require = createRequire(join(project, "node_modules", productName, "package.json"));
   const matches = new Set(
     (require.resolve.paths(runtimeName) ?? [])
@@ -952,7 +973,16 @@ async function qualifyNpmInstall(project, stateDir, target, runtime, progress, d
   deferCleanup("server-stop", () => {
     if (needsStop) cli("stop");
   });
-  cli("start");
+  const startedAt = performance.now();
+  try {
+    cli("start");
+  } catch (error) {
+    progress.startFailure = closedNpmStartFailure(error, performance.now() - startedAt, [
+      pairingSecret,
+      CUSTOMER_SHAPE_API_KEY,
+    ]);
+    throw error;
+  }
 
   const runId = await admitNpmRuntime(
     port,
@@ -1045,13 +1075,16 @@ if (isMainModule(import.meta.url)) {
       tarballPath: resolve(tarballPath),
       sha256: productSha256,
     });
+  } else if (mode === "--customer-shape-release" && process.argv.length === 5) {
+    customerShapeRipgrepEnvironment();
+    await main({ tarballPath: resolve(target), sha256: receiptPath });
   } else if (mode === undefined) {
     // Fail before packing when the earlier qualification's ripgrep is not provisioned.
     customerShapeRipgrepEnvironment();
     await main();
   } else {
     throw new Error(
-      "usage: qualify-coding-workbench-customer-shape [--npm-runtime-target TARGET FILE | --npm-runtime-release TARGET FILE TARBALL SHA256]",
+      "usage: qualify-coding-workbench-customer-shape [--customer-shape-release TARBALL SHA256 | --npm-runtime-target TARGET FILE | --npm-runtime-release TARGET FILE TARBALL SHA256]",
     );
   }
 }

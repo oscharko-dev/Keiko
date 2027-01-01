@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { join } from "node:path";
+import { configuredDirectory } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   activityLogEvent,
   classifyErrorKind,
@@ -375,6 +376,14 @@ export async function defaultResolveHelper(
 const HELPER_STATUS_TIMEOUT_MS = 30_000;
 const HELPER_CHANGE_TIMEOUT_MS = 15 * 60_000;
 
+function announceRemovalApproval(io: CliIo): void {
+  const minutes = HELPER_CHANGE_TIMEOUT_MS / 60_000;
+  io.out(
+    `Waiting for Windows for up to ${String(minutes)} minutes. Ctrl+C stops waiting. ` +
+      "If Windows asks for approval, choose No to keep the service installed.\n",
+  );
+}
+
 /** The verified helper did not run to an exit: a refused digest, a spawn failure or the timeout. */
 export class GatewayHelperNotRunError extends Error {
   override readonly name = "GatewayHelperNotRunError";
@@ -487,6 +496,7 @@ async function runAction(
     if (helper === undefined) {
       return reportFailure(run, missingHelperReason(run.lane), "NotQualified");
     }
+    if (run.action === "uninstall") announceRemovalApproval(run.io);
     const exitCode = await (deps.runHelper ?? defaultRunHelper)(
       helper,
       helperArguments(run.action, helper.helperSha256),
@@ -531,7 +541,8 @@ export async function runGatewayServiceCli(
 `);
     return 2;
   }
-  const stateDir = env.KEIKO_STATE_DIR ?? join(deps.cwd ?? process.cwd(), ".keiko");
+  const stateDir =
+    configuredDirectory(env.KEIKO_STATE_DIR) ?? join(deps.cwd ?? process.cwd(), ".keiko");
   const sink = createCliSecurityLogSink(stateDir, deps.securityLogSinkFactory, randomUUID());
   const run: GatewayServiceRun = { ...request, io, sink, startedAt: Date.now() };
   if ((deps.platform ?? process.platform) !== "win32") {

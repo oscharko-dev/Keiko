@@ -14,12 +14,15 @@ import type {
   WorkspaceSymbolSearchResponse,
   WorkspaceSymbolSearchResult,
 } from "@oscharko-dev/keiko-contracts";
+import { computeLineStarts, lineContentEnd } from "@oscharko-dev/keiko-contracts/line-offsets";
 import {
   compileSafeWorkspaceSearchRegex,
   validateWorkspaceReplaceApplyRequest,
   validateWorkspaceReplacePreviewRequest,
   validateWorkspaceSearchRequest,
   validateWorkspaceSymbolSearchRequest,
+  WORKSPACE_REPLACE_APPLY_MAX_BODY_BYTES,
+  WORKSPACE_REPLACE_MAX_RESULT_BYTES,
   WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-search";
 import {
@@ -48,7 +51,12 @@ import {
 // and the replace-preview response is browser-only round-trip data that must stay byte-exact — see
 // the boundary note above `handleEditorWorkspaceReplacePreview`.
 import { readWorkspaceFileForEditing } from "@oscharko-dev/keiko-workspace/internal/editor-read";
-import { applyPatch, validatePatch, type PatchLimits } from "@oscharko-dev/keiko-tools";
+import {
+  applyPatch,
+  PATCH_SOURCE_MAX_FILE_BYTES,
+  validatePatch,
+  type PatchLimits,
+} from "@oscharko-dev/keiko-tools";
 import {
   createContainedNodeWorkspaceWriter,
   type WorkspaceWriter,
@@ -68,22 +76,30 @@ import {
 import type { WorkspaceRootAccess } from "../task-workspace/workspace-root-access.js";
 import { DENIED_MESSAGE, pathIsDenied } from "../files-deny.js";
 import { clientAbortSignal } from "./languageRoutes.js";
+import {
+  recordWorkspaceReplaceApplied,
+  recordWorkspaceReplacePreviewed,
+} from "./workspaceReplaceEvidence.js";
 
 const MAX_WORKSPACE_SEARCH_BODY_BYTES = 64 * 1024;
-const MAX_WORKSPACE_REPLACE_APPLY_BODY_BYTES = 2 * 1024 * 1024;
+// A single valid result can take 24 MiB after JSON escaping. Leave room for its edit ranges
+// and bound the whole response, including dense deletions whose result text can be empty.
+const MAX_REPLACE_PREVIEW_BYTES = 32 * 1024 * 1024;
 const WORKSPACE_SEARCH_SCOPE_ID = "editor-workspace-search";
 const WORKSPACE_SEARCH_SNIPPET_BYTES = 8 * 1024;
 // `renderFullFileModifyDiff` renders the entire file as one modify hunk (every original line as
-// `-`, every new line as `+`), so the preflight diff is roughly 2x the size of a file up to
-// `DEFAULT_SEARCH_LIMITS.maxBytesPerFileScanned`. `keiko-tools`' DEFAULT_PATCH_LIMITS bounds a patch
-// to 2,000 changed lines (its byte bound is the shared governed patch cap) and would reject a real,
+// `-`, every new line as `+`), and `keiko-tools`' DEFAULT_PATCH_LIMITS would reject a real,
 // moderately-sized source file even for a single-word replacement. This override keeps the same
 // governed, bounded preflight (still fails closed, still routes through validatePatch/applyPatch)
-// but sizes the bound to the feature this route actually serves: replacing text in any file the
-// search/replace engine itself is willing to scan.
+// but sizes it to what a preview may propose, so neither bound below refuses a file `planReplace`
+// accepted: the largest file the search reads plus the largest result, each rendered line gaining a
+// marker and a line break (at most twice the bytes), and a header that names the path twice. A
+// changed line takes at least two bytes, so the line bound follows from the bytes.
+const REPLACE_PREFLIGHT_MAX_BYTES =
+  2 * (DEFAULT_SEARCH_LIMITS.maxBytesPerFileScanned + WORKSPACE_REPLACE_MAX_RESULT_BYTES) + 16_384;
 const REPLACE_APPLY_PREFLIGHT_LIMITS: PatchLimits = {
-  maxPatchBytes: DEFAULT_SEARCH_LIMITS.maxBytesPerFileScanned * 2 + 4_096,
-  maxChangedLines: 100_000,
+  maxPatchBytes: REPLACE_PREFLIGHT_MAX_BYTES,
+  maxChangedLines: REPLACE_PREFLIGHT_MAX_BYTES / 2,
   maxFilesChanged: 1,
 };
 // Every workspace read AND every match this route computes runs on the editor lane, so the line and
@@ -153,6 +169,9 @@ function assertAllowedSymbolScope(request: WorkspaceSymbolSearchRequest): void {
   }
 }
 
+type SearchTermsRequest =
+  WorkspaceSearchRequest | WorkspaceReplacePreviewRequest | WorkspaceReplaceApplyRequest;
+
 function escapeLiteralForRegex(value: string): string {
   let escaped = "";
   for (const ch of value) {
@@ -167,13 +186,9 @@ function escapeLiteralForRegex(value: string): string {
 // mode unusable for the common case of searching a multi-word string. A literal query with
 // embedded spaces (e.g. "parse Config") therefore matches the exact multi-word substring
 // unchanged, not just its first token.
-function patternForRequest(
-  request: WorkspaceSearchRequest | WorkspaceReplacePreviewRequest,
-): string {
+function patternForRequest(request: SearchTermsRequest): string {
   const pattern = request.mode === "literal" ? escapeLiteralForRegex(request.query) : request.query;
-  return "wholeWord" in request && request.wholeWord === true
-    ? String.raw`\b(?:${pattern})\b`
-    : pattern;
+  return request.wholeWord === true ? String.raw`\b(?:${pattern})\b` : pattern;
 }
 
 function queryForRequest(
@@ -218,7 +233,7 @@ function searchRouteErrorResult(error: unknown): RouteResult | undefined {
   return undefined;
 }
 
-function buildMatchRegex(request: WorkspaceSearchRequest | WorkspaceReplacePreviewRequest): RegExp {
+function buildMatchRegex(request: SearchTermsRequest): RegExp {
   return compileSafeWorkspaceSearchRegex(patternForRequest(request), request.caseSensitive);
 }
 
@@ -273,54 +288,71 @@ async function buildSearchResponse(
   };
 }
 
-function lineOffsets(text: string): readonly number[] {
-  const offsets = [0];
-  for (let index = 0; index < text.length; index += 1) {
-    if (text.charAt(index) === "\n") offsets.push(index + 1);
+function expandCaptureGroupReferences(
+  replacement: string,
+  match: RegExpExecArray,
+  remaining: number,
+): string | null {
+  const parts: string[] = [];
+  let end = 0;
+  for (const reference of replacement.matchAll(/\$([1-9]\d*)/gu)) {
+    const literal = replacement.slice(end, reference.index);
+    const text = match[Number.parseInt(reference[1] ?? "", 10)] ?? reference[0];
+    // UTF-8 needs at least one byte per UTF-16 code unit. Bound the join, then measure its bytes.
+    remaining -= literal.length + text.length;
+    if (remaining < 0) return null;
+    parts.push(literal, text);
+    end = reference.index + reference[0].length;
   }
-  return offsets;
+  const tail = replacement.slice(end);
+  if (tail.length > remaining) return null;
+  parts.push(tail);
+  return parts.join("");
 }
 
-function lineForOffset(offsets: readonly number[], offset: number): number {
-  let line = 0;
-  for (let index = 0; index < offsets.length; index += 1) {
-    const next = offsets[index + 1] ?? Number.POSITIVE_INFINITY;
-    if (offset < next) {
-      line = index;
-      break;
-    }
-  }
-  return line;
+/** How one replace request rewrites text. Preview and apply build it from the same request terms. */
+interface ReplaceRule {
+  readonly regex: RegExp;
+  readonly replacement: string;
+  readonly expandCaptures: boolean;
 }
 
-function expandCaptureGroupReferences(replacement: string, match: RegExpExecArray): string {
-  return replacement.replace(/\$([1-9]\d*)/gu, (reference, indexText: string) => {
-    return match[Number.parseInt(indexText, 10)] ?? reference;
-  });
+function replaceRuleFor(
+  request: WorkspaceReplacePreviewRequest | WorkspaceReplaceApplyRequest,
+): ReplaceRule {
+  return {
+    regex: buildMatchRegex(request),
+    replacement: request.replacement,
+    expandCaptures: request.mode === "regex",
+  };
+}
+
+interface PlannedEdit {
+  readonly offset: number;
+  readonly edit: WorkspaceReplacePreviewEdit;
 }
 
 function editForMatch(
-  offsets: readonly number[],
-  startOffset: number,
+  lineIndex: number,
   match: RegExpExecArray,
-  replacement: string,
-  expandCaptures: boolean,
-): WorkspaceReplacePreviewEdit {
+  rule: ReplaceRule,
+  remaining: number,
+): WorkspaceReplacePreviewEdit | null {
   const text = match[0];
-  const endOffset = startOffset + text.length;
-  const startLineIndex = lineForOffset(offsets, startOffset);
-  const endLineIndex = lineForOffset(offsets, endOffset);
-  const startLineOffset = offsets[startLineIndex] ?? 0;
-  const endLineOffset = offsets[endLineIndex] ?? startLineOffset;
+  const newText = rule.expandCaptures
+    ? expandCaptureGroupReferences(rule.replacement, match, remaining)
+    : rule.replacement;
+  if (newText === null) return null;
+  // Matching is per line, so a match starts and ends on the line it was found in.
   return {
     range: {
-      startLine: startLineIndex + 1,
-      startColumn: startOffset - startLineOffset + 1,
-      endLine: endLineIndex + 1,
-      endColumn: endOffset - endLineOffset + 1,
+      startLine: lineIndex + 1,
+      startColumn: match.index + 1,
+      endLine: lineIndex + 1,
+      endColumn: match.index + text.length + 1,
     },
     originalText: text,
-    newText: expandCaptures ? expandCaptureGroupReferences(replacement, match) : replacement,
+    newText,
   };
 }
 
@@ -331,42 +363,94 @@ function editForMatch(
 // evidence — it is not fit to decide which lines a human-confirmed replace is allowed to touch,
 // and using it here silently dropped edits. `content` is already bounded by the caller's
 // `maxBytesPerFileScanned` read, so an exhaustive re-scan stays within the same governed limits.
-function editsForContent(
+function* replaceMatches(
   content: string,
   regex: RegExp,
-  replacement: string,
-  expandCaptures: boolean,
-): readonly WorkspaceReplacePreviewEdit[] {
-  const offsets = lineOffsets(content);
-  const edits: WorkspaceReplacePreviewEdit[] = [];
-  const lines = content.split("\n");
-  for (const [lineIndex, line] of lines.entries()) {
-    const lineStart = offsets[lineIndex] ?? 0;
-    regex.lastIndex = 0;
-    let match: RegExpExecArray | null;
-    while ((match = regex.exec(line)) !== null) {
-      edits.push(
-        editForMatch(offsets, lineStart + match.index, match, replacement, expandCaptures),
-      );
-      if (match[0].length === 0) regex.lastIndex += 1;
+): Generator<{
+  readonly offset: number;
+  readonly lineIndex: number;
+  readonly match: RegExpExecArray;
+}> {
+  const lineStarts = computeLineStarts(content);
+  for (const [lineIndex, lineStart] of lineStarts.entries()) {
+    // Match in the same logical line that the browser uses to apply a reviewed range.
+    const line = content.slice(lineStart, lineContentEnd(content, lineStarts, lineIndex));
+    // matchAll advances empty Unicode matches by a code point and keeps UTF-16 edit columns.
+    for (const match of line.matchAll(regex)) {
+      yield { offset: lineStart + match.index, lineIndex, match };
     }
   }
-  return edits;
+}
+
+/**
+ * The one place that decides what a replace does to a file, for the preview a person reviews and
+ * for the apply that follows. The edits follow from the text and the rule alone, so apply gets the
+ * reviewed edits back from content the base hash proves unchanged. Return null if either the
+ * original exceeds the patch source limit or the result exceeds the replacement limit.
+ */
+function planReplace(
+  content: string,
+  rule: ReplaceRule,
+  preview?: PreviewBudget,
+): readonly PlannedEdit[] | null {
+  const planned: PlannedEdit[] = [];
+  let insertedBytes = 0;
+  let resultBytes = Buffer.byteLength(content, "utf8");
+  if (resultBytes > PATCH_SOURCE_MAX_FILE_BYTES) return null;
+  for (const { offset, lineIndex, match } of replaceMatches(content, rule.regex)) {
+    const remaining = WORKSPACE_REPLACE_MAX_RESULT_BYTES - insertedBytes;
+    const edit = editForMatch(lineIndex, match, rule, remaining);
+    if (edit === null) return null;
+    const newBytes = Buffer.byteLength(edit.newText, "utf8");
+    insertedBytes += newBytes;
+    resultBytes += newBytes - Buffer.byteLength(edit.originalText, "utf8");
+    // The inserted text alone is already part of the result: stop before more of it is collected.
+    if (insertedBytes > WORKSPACE_REPLACE_MAX_RESULT_BYTES) return null;
+    if (preview !== undefined && !reservePreviewBytes(preview, edit)) return null;
+    planned.push({ offset, edit });
+  }
+  return resultBytes > WORKSPACE_REPLACE_MAX_RESULT_BYTES ? null : planned;
+}
+
+function replacedText(content: string, planned: readonly PlannedEdit[]): string {
+  const parts: string[] = [];
+  let end = 0;
+  for (const { offset, edit } of planned) {
+    parts.push(content.slice(end, offset), edit.newText);
+    end = offset + edit.originalText.length;
+  }
+  parts.push(content.slice(end));
+  return parts.join("");
+}
+
+interface PreviewBudget {
+  remaining: number;
+}
+
+// Charge the exact encoded entry and a comma before retaining it. Measuring each edit here
+// avoids allocating a huge array just to decide whether it can be serialized.
+function reservePreviewBytes(budget: PreviewBudget, entry: object): boolean {
+  budget.remaining -= Buffer.byteLength(JSON.stringify(entry)) + 1;
+  return budget.remaining >= 0;
 }
 
 function buildReplaceFileEdit(
   scope: SearchScope,
   fs: WorkspaceFs,
   path: string,
-  regex: RegExp,
-  replacement: string,
-  expandCaptures: boolean,
-): WorkspaceReplacePreviewFileEdit | undefined {
+  rule: ReplaceRule,
+  budget: PreviewBudget,
+): WorkspaceReplacePreviewFileEdit | "oversized" | undefined {
   const content = readWorkspaceFileForEditing(scope.workspace, path, EDITOR_READ_OPTIONS, fs);
-  const edits = editsForContent(content.rawText, regex, replacement, expandCaptures);
-  return edits.length === 0
-    ? undefined
-    : { path, baseContentHash: contentHash(content.rawText), edits };
+  const planned = planReplace(content.rawText, rule, budget);
+  if (planned === null) return "oversized";
+  if (planned.length === 0) return undefined;
+  const edits = planned.map(({ edit }) => edit);
+  // The renderer and live buffer use the same exact base for zero-width edits that the
+  // closed-file apply checks before recomputing the edits.
+  const baseContentHash = contentHash(content.rawText);
+  reservePreviewBytes(budget, { path, baseContentHash, edits: [] });
+  return { path, baseContentHash, edits };
 }
 
 // Returns the distinct file paths `searchText` found at least one match in, in ranked order.
@@ -387,27 +471,39 @@ function collectMatchedPaths(
   return paths;
 }
 
+interface ReplacePreviewFiles {
+  readonly files: readonly WorkspaceReplacePreviewFileEdit[];
+  readonly oversizedFileCount: number;
+}
+
 function buildReplacePreviewFiles(
   scope: SearchScope,
   fs: WorkspaceFs,
   request: WorkspaceReplacePreviewRequest,
   paths: readonly string[],
-): readonly WorkspaceReplacePreviewFileEdit[] {
-  const regex = buildMatchRegex(request);
+): ReplacePreviewFiles {
+  const rule = replaceRuleFor(request);
   const files: WorkspaceReplacePreviewFileEdit[] = [];
+  let oversizedFileCount = 0;
+  // The envelope holds just counts, a boolean and the closed search coverage reasons.
+  let remaining = MAX_REPLACE_PREVIEW_BYTES - 1024;
   for (const path of paths) {
     if (files.length >= request.maxFiles) break;
-    const file = buildReplaceFileEdit(
-      scope,
-      fs,
-      path,
-      regex,
-      request.replacement,
-      request.mode === "regex",
-    );
-    if (file !== undefined) files.push(file);
+    const budget = { remaining };
+    const file = buildReplaceFileEdit(scope, fs, path, rule, budget);
+    if (budget.remaining < 0) break;
+    if (file === "oversized") oversizedFileCount += 1;
+    else if (file !== undefined) {
+      files.push(file);
+      remaining = budget.remaining;
+    }
   }
-  return files;
+  return { files, oversizedFileCount };
+}
+
+interface ReplacePreview {
+  readonly response: WorkspaceReplacePreviewResponse;
+  readonly oversizedFileCount: number;
 }
 
 async function buildReplacePreviewResponse(
@@ -415,7 +511,7 @@ async function buildReplacePreviewResponse(
   fs: WorkspaceFs,
   request: WorkspaceReplacePreviewRequest,
   signal: AbortSignal,
-): Promise<WorkspaceReplacePreviewResponse> {
+): Promise<ReplacePreview> {
   const query = queryForRequest(request, DEFAULT_SEARCH_LIMITS.maxMatchesReturned);
   const result = await searchText(scope, query, DEFAULT_SEARCH_LIMITS, {
     signal,
@@ -424,10 +520,10 @@ async function buildReplacePreviewResponse(
     ...EDITOR_SEARCH_LANE,
   });
   const paths = collectMatchedPaths(result.atoms);
-  const files = buildReplacePreviewFiles(scope, fs, request, paths);
+  const { files, oversizedFileCount } = buildReplacePreviewFiles(scope, fs, request, paths);
   const editCount = files.reduce((total, file) => total + file.edits.length, 0);
   const omittedFileCount = Math.max(0, paths.length - files.length);
-  return {
+  const response: WorkspaceReplacePreviewResponse = {
     files,
     fileCount: files.length,
     editCount,
@@ -440,6 +536,7 @@ async function buildReplacePreviewResponse(
     omittedFileCount,
     searchTruncationReasons: result.coverage.reasons,
   };
+  return { response, oversizedFileCount };
 }
 
 function parseWorkspaceSearchRequest(body: Record<string, unknown>): WorkspaceSearchRequest {
@@ -519,6 +616,7 @@ function parseWorkspaceReplacePreviewRequest(
     query: body.query as string,
     mode: body.mode as WorkspaceReplacePreviewRequest["mode"],
     caseSensitive: body.caseSensitive as boolean,
+    wholeWord: body.wholeWord as boolean | undefined,
     includeGlobs: body.includeGlobs as readonly string[],
     excludeGlobs: body.excludeGlobs as readonly string[],
     replacement: body.replacement as string,
@@ -531,57 +629,17 @@ function parseWorkspaceReplaceApplyRequest(
 ): WorkspaceReplaceApplyRequest {
   return {
     root: rootFieldOf(body) ?? "",
+    query: body.query as string,
+    mode: body.mode as WorkspaceReplaceApplyRequest["mode"],
+    caseSensitive: body.caseSensitive as boolean,
+    wholeWord: body.wholeWord as boolean | undefined,
+    replacement: body.replacement as string,
     files: body.files as readonly WorkspaceReplaceApplyFile[],
   };
 }
 
 function contentHash(content: string): string {
   return createHash("sha256").update(content, "utf8").digest("hex");
-}
-
-function offsetForPosition(content: string, line: number, column: number): number | null {
-  let currentLine = 1;
-  let lineStart = 0;
-  for (let index = 0; index < content.length && currentLine < line; index += 1) {
-    if (content[index] === "\n") {
-      currentLine += 1;
-      lineStart = index + 1;
-    }
-  }
-  if (currentLine !== line) return null;
-  const offset = lineStart + column - 1;
-  return offset <= content.length ? offset : null;
-}
-
-function applyReplaceEditsToText(
-  content: string,
-  edits: readonly WorkspaceReplacePreviewEdit[],
-): string | null {
-  const ranges = edits
-    .map((edit) => {
-      const start = offsetForPosition(content, edit.range.startLine, edit.range.startColumn);
-      const end = offsetForPosition(content, edit.range.endLine, edit.range.endColumn);
-      return start === null || end === null ? null : { edit, start, end };
-    })
-    .filter(
-      (entry): entry is { edit: WorkspaceReplacePreviewEdit; start: number; end: number } =>
-        entry !== null,
-    )
-    .sort((a, b) => b.start - a.start);
-  if (ranges.length !== edits.length) return null;
-  let next = content;
-  let previousStart = Number.POSITIVE_INFINITY;
-  for (const range of ranges) {
-    if (
-      range.end > previousStart ||
-      content.slice(range.start, range.end) !== range.edit.originalText
-    ) {
-      return null;
-    }
-    next = `${next.slice(0, range.start)}${range.edit.newText}${next.slice(range.end)}`;
-    previousStart = range.start;
-  }
-  return next;
 }
 
 function conflictFor(
@@ -639,10 +697,14 @@ function validateReplacePatchPreflight(
   // text below so no-final-newline files are not normalized by the hunk applier. The limits
   // override is required — see REPLACE_APPLY_PREFLIGHT_LIMITS.
   const diff = renderFullFileModifyDiff(file.path, original, next);
-  const validation = validatePatch(scope.workspace, diff, {
+  // Only this renderer supplies the diff markers. A literal backslash-n in the reviewed text
+  // belongs to the file, including when a plus, minus or space follows it.
+  const preflight = {
     fs,
     limits: REPLACE_APPLY_PREFLIGHT_LIMITS,
-  });
+    lineBreakMarkers: "verbatim",
+  } as const;
+  const validation = validatePatch(scope.workspace, diff, preflight);
   if (!validation.ok) {
     return {
       path: file.path,
@@ -652,10 +714,9 @@ function validateReplacePatchPreflight(
   }
   try {
     applyPatch(scope.workspace, diff, {
+      ...preflight,
       applyEnabled: true,
       signal,
-      limits: REPLACE_APPLY_PREFLIGHT_LIMITS,
-      fs,
       writer: PREFLIGHT_WRITER,
     });
     return null;
@@ -688,6 +749,7 @@ function applyReplaceFile(
   scope: SearchScope,
   fs: WorkspaceFs,
   file: WorkspaceReplaceApplyFile,
+  rule: ReplaceRule,
   signal: AbortSignal,
   resolveAccess: () => WorkspaceRootAccess | undefined,
 ): WorkspaceReplaceApplyConflict | null {
@@ -695,8 +757,12 @@ function applyReplaceFile(
   if (contentHash(content.rawText) !== file.baseContentHash) {
     return conflictFor(file, "file changed since preview");
   }
-  const next = applyReplaceEditsToText(content.rawText, file.edits);
-  if (next === null) return conflictFor(file, "preview edits no longer match current content");
+  const planned = planReplace(content.rawText, rule);
+  if (planned === null) {
+    return { path: file.path, reason: "invalid-patch", detail: "replaced file would be too large" };
+  }
+  if (planned.length === 0) return conflictFor(file, "replace no longer matches current content");
+  const next = replacedText(content.rawText, planned);
   const patchConflict = validateReplacePatchPreflight(
     scope,
     fs,
@@ -717,11 +783,12 @@ function buildReplaceApplyResponse(
   signal: AbortSignal,
   resolveAccess: () => WorkspaceRootAccess | undefined,
 ): WorkspaceReplaceApplyResponse {
+  const rule = replaceRuleFor(request);
   let appliedCount = 0;
   const conflicts: WorkspaceReplaceApplyConflict[] = [];
   for (const file of request.files) {
     try {
-      const conflict = applyReplaceFile(scope, fs, file, signal, resolveAccess);
+      const conflict = applyReplaceFile(scope, fs, file, rule, signal, resolveAccess);
       if (conflict === null) appliedCount += 1;
       else conflicts.push(conflict);
     } catch (error) {
@@ -820,15 +887,14 @@ export function handleEditorWorkspaceSymbols(
 // The replace PREVIEW response is the one payload on this route that is deliberately NOT
 // re-serialized through the live-payload redactor, and this is the reasoning, boundary by boundary.
 //
-//   * WHAT IT CARRIES. Every string leaf of `WorkspaceReplacePreviewResponse` is round-trip control
-//     data the caller must hand back unchanged: `originalText` is a byte-exact slice of the file
-//     that `applyReplaceEditsToText` compares against the raw bytes, `newText` is the replacement
-//     this same browser just typed and is what apply WRITES, `baseContentHash` is a sha256 the
-//     apply route matches, `path` is workspace-relative. `deepRedactStrings` rewrites each leaf
-//     independently, so a leaf that is ITSELF secret-shaped came back masked — and redacting a
-//     value the caller must echo back does not hide it, it corrupts the exchange. A masked
-//     `originalText` made a secret-shaped string unreplaceable ("preview edits no longer match
-//     current content"); a masked `newText` wrote "[REDACTED]" into the user's source under a 200.
+//   * WHAT IT CARRIES. Every string leaf of `WorkspaceReplacePreviewResponse` is control data the
+//     browser must use unchanged: `originalText` is a byte-exact slice of the file that an open
+//     Editor buffer compares against its own text, `newText` is the replacement this same browser
+//     just typed and is what that buffer WRITES, `baseContentHash` is a sha256 the apply route
+//     matches, `path` is workspace-relative. `deepRedactStrings` rewrites each leaf independently,
+//     so a leaf that is ITSELF secret-shaped came back masked — and redacting a value the caller
+//     must use does not hide it, it corrupts the exchange. A masked `originalText` made a
+//     secret-shaped string unreplaceable; a masked `newText` wrote "[REDACTED]" into the source.
 //
 //   * WHO READS IT. Browser only. `/api/editor/workspace-search/replace-preview` and
 //     `.../replace-apply` are registered for the UI alone; the editor agent bridge
@@ -865,7 +931,9 @@ export function handleEditorWorkspaceReplacePreview(
     assertAllowedGlobScopes(request);
     const scope = buildSearchScope(canonicalRoot, fs);
     const signal = clientAbortSignal(ctx);
-    return { status: 200, body: await buildReplacePreviewResponse(scope, fs, request, signal) };
+    const preview = await buildReplacePreviewResponse(scope, fs, request, signal);
+    recordWorkspaceReplacePreviewed(deps, ctx.correlationId, preview);
+    return { status: 200, body: preview.response };
   });
 }
 
@@ -874,7 +942,7 @@ export function handleEditorWorkspaceReplaceApply(
   deps: UiHandlerDeps,
 ): Promise<RouteResult> {
   const route = {
-    maxBytes: MAX_WORKSPACE_REPLACE_APPLY_BODY_BYTES,
+    maxBytes: WORKSPACE_REPLACE_APPLY_MAX_BODY_BYTES,
     parse: parseWorkspaceReplaceApplyRequest,
     validate: validateWorkspaceReplaceApplyRequest,
   };
@@ -892,6 +960,7 @@ export function handleEditorWorkspaceReplaceApply(
         ),
       ctx.correlationId,
     );
+    recordWorkspaceReplaceApplied(deps, ctx.correlationId, response);
     return { status: 200, body: deps.redactor(response) };
   });
 }

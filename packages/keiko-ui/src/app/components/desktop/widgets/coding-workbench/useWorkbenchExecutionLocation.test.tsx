@@ -5,7 +5,7 @@ import { ApiError } from "@/lib/api";
 import { notifyCodingAppSessionChanged } from "@/lib/coding-app-session-client";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { WorkbenchSlotProvider } from "@/lib/workbench-slot";
-import { useState, type ReactNode } from "react";
+import { useLayoutEffect, useState, type ReactNode } from "react";
 
 import {
   useRecordedWorkPlace,
@@ -13,7 +13,9 @@ import {
   type WorkbenchExecutionLocationState,
 } from "./useWorkbenchExecutionLocation";
 import {
+  lastWorktreeOf,
   startPlaceOf,
+  workPlacesAfter,
   workPlacesRefused,
   type StartPlaceQuestion,
   type WorkPlaceRecord,
@@ -106,6 +108,8 @@ interface FollowingWindow {
   readonly folder?: boolean;
   /** The person answered: the host writes their choice into the record. */
   readonly answered?: boolean;
+  /** The whole record, for a window that also knows which worktree it was. */
+  readonly record?: WorkPlaceRecord;
 }
 
 // The window's own composition: what it remembers, which location follows from it, what is bound.
@@ -120,12 +124,17 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
     ...NEW_WINDOW,
     complete: window.older !== true,
     worktreeRoots: window.saved ?? [],
+    ...window.record,
   });
-  const { location, question } = startPlaceOf({
+  const { location, question, resumes } = startPlaceOf({
     root,
+    branch: window.branch,
     folder: window.folder === true,
     // As the window host does: a refusal ends the saved choice as well.
-    selected: record.openRoots.includes(root) && window.answered !== true ? undefined : selected,
+    selected:
+      record.openRoots.includes(root) && selected === "local" && window.answered !== true
+        ? undefined
+        : selected,
     instance,
     offered: undefined,
     record,
@@ -139,10 +148,12 @@ function useFollowingWindow(window: FollowingWindow): ReturnType<
     folderMode: window.folder === true,
     activeInstance: instance,
     question,
+    resumes,
+    lastWorktree: lastWorktreeOf(record, root),
     workspaceLoading: loading,
     branchError,
-    onOwnFolderRefused: (refused) => {
-      setRecord((current) => workPlacesRefused(current, refused));
+    onPlaceRefused: (refused, place) => {
+      setRecord((current) => workPlacesRefused(current, refused, place));
     },
   });
   return { ...state, location, record };
@@ -373,6 +384,135 @@ describe("a window whose worktree is gone", () => {
       expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
     });
 
+    // The lists take a choice at any time, also while the read after a bind still runs. What that
+    // read brings is the answer to the older request, never the person's newer choice.
+    it.each([
+      ["a branch", "feature"],
+      ["Local", undefined],
+    ] as const)("keeps %s chosen while another workspace was being read", async (_what, branch) => {
+      const props: FollowingWindow = { instance: worktreeOfTheWindow, selected: "worktree" };
+      const { result, rerender } = renderHook(useFollowingWindow, {
+        initialProps: { ...props, loading: true } as FollowingWindow,
+      });
+      await settle();
+      const picked: FollowingWindow = {
+        ...props,
+        selected: "local",
+        ...(branch === undefined ? {} : { branch }),
+      };
+      act(() => {
+        result.current.requestSelection(
+          branch === undefined
+            ? { kind: "location", root: "/repo", location: "local" }
+            : { kind: "branch", root: "/repo", branch },
+        );
+        rerender({ ...picked, loading: true });
+      });
+      const other = { ...worktreeOfTheWindow, workspaceId: "workspace-read" };
+      rerender({ ...picked, instance: other });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+      const sent: unknown = mocks.selectLocalCheckout.mock.calls[0]?.[0];
+      expect(sent).not.toHaveProperty("preserveCheckout");
+      if (branch === undefined) expect(sent).toMatchObject({ placeChosen: true });
+      else expect(sent).toMatchObject({ branch });
+      // Its own workspace opened: the choice is used up and moves on no further.
+      const own = { ...heldCheckout.activeInstance, taskBranch: branch ?? "main" };
+      rerender({ ...picked, instance: own });
+      await settle();
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "later" });
+        rerender({ ...picked, branch: "later", instance: own });
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
+    });
+
+    // The read ended and brought nothing, and the choice still waits. A workspace opened after that
+    // is a newer act, so the waiting branch is sent as the window's own and never switches a folder.
+    it.each([
+      ["the branch read failed", { branchError: true }],
+      ["a run was active", { runIsActive: true }],
+      ["the place question was open", { question: "lost" as const }],
+    ])("ends a choice that could not be sent because %s", async (_why, blocked) => {
+      const initial = { ...heldCheckout, workspaceLoading: true, ...blocked };
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial as Parameters<typeof useWorkbenchExecutionLocation>[0],
+      });
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "feature" });
+        rerender({ ...initial, branch: "feature" });
+      });
+      rerender({ ...initial, branch: "feature", workspaceLoading: false });
+      await settle();
+      rerender({ ...heldCheckout, branch: "feature", activeInstance: worktreeOfTheWindow });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+      expect(mocks.selectLocalCheckout.mock.calls[0]?.[0]).toMatchObject({
+        branch: "feature",
+        preserveCheckout: true,
+      });
+    });
+
+    it("uses a choice of Local up once its folder opened, also with a branch picked since", async () => {
+      let endRead: (read: boolean) => void = () => undefined;
+      refresh.mockImplementationOnce(() => new Promise((resolve) => (endRead = resolve)));
+      const initial = {
+        ...heldCheckout,
+        location: "worktree" as "local" | "worktree",
+        activeInstance: worktreeOfTheWindow,
+      };
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+      });
+      await settle();
+      const local = { ...initial, location: "local" as const };
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "local" });
+        rerender(local);
+      });
+      await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).toMatchObject({ placeChosen: true });
+      const opened = { ...local, branch: "feature", activeInstance: heldCheckout.activeInstance };
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "feature" });
+        rerender({ ...local, branch: "feature" });
+      });
+      await act(async () => {
+        rerender(opened);
+        endRead(true);
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).toMatchObject({ branch: "feature" });
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
+    });
+
+    // The reported order: the move to Local is bound, its read still runs, the person picks a branch.
+    it("sends a branch picked during the read after a bind as the person's choice", async () => {
+      let endRead: (read: boolean) => void = () => undefined;
+      refresh.mockImplementationOnce(() => new Promise((resolve) => (endRead = resolve)));
+      const initial = { ...heldCheckout, activeInstance: worktreeOfTheWindow, branch: "main" };
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+      });
+      await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "feature" });
+        rerender({ ...initial, branch: "feature" });
+      });
+      await act(async () => {
+        rerender({
+          ...initial,
+          branch: "feature",
+          activeInstance: heldCheckout.activeInstance,
+        });
+        endRead(true);
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).toMatchObject({ branch: "feature" });
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("preserveCheckout");
+    });
+
     it("does not call a repository or a branch the person picked a choice of Local", async () => {
       const props: FollowingWindow = { instance: heldCheckout.activeInstance };
       const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
@@ -543,6 +683,241 @@ describe("a window whose worktree is gone", () => {
     await settle();
     expectNothingBound();
     expect(result.current).toMatchObject({ location: "worktree", question: "lost" });
+  });
+
+  // The way back to the repository goes on in the worktree of before. The window cannot see whether
+  // it is still there while another repository's workspace is active, so the server answers.
+  describe("on the way back from another repository", () => {
+    const elsewhere = { ...worktreeOfTheWindow, repositoryRoot: "/other" } as WorkspaceInstance;
+    const back: FollowingWindow = { instance: elsewhere, saved: ["/repo"], branch: "main" };
+    const gone = { ok: false, stage: "provision", code: "PLACE_CHOICE_REQUIRED" } as const;
+
+    it.each([undefined, "worktree"] as const)(
+      "asks instead of making the gone worktree again, chosen before: %s",
+      async (selected) => {
+        mocks.bindVerifiedTaskWorkspace.mockResolvedValueOnce(gone);
+        const props = selected === undefined ? back : { ...back, selected };
+        const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });
+        await waitFor(() => expect(result.current.question).toBe("lost"));
+        await settle();
+        expect(result.current).toMatchObject({ error: false, ready: false, pending: false });
+        expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledExactlyOnceWith(
+          expect.objectContaining({ taskId: "coding-workbench-main", resumeOnly: true }),
+        );
+        expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+
+        act(() => result.current.requestFreshWorktree());
+        await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledTimes(2));
+        const answer = mocks.bindVerifiedTaskWorkspace.mock.lastCall?.[0] as object;
+        expect(answer).toMatchObject({
+          taskId: expect.stringMatching(/^coding-workbench-main-./u) as string,
+        });
+        expect(answer).not.toHaveProperty("resumeOnly");
+        rerender({ ...props, instance: worktreeOfTheWindow });
+        await settle();
+        expect(result.current).toMatchObject({ ready: true, question: undefined });
+        expect(result.current.record).toMatchObject({ worktreeRoots: ["/repo"], openRoots: [] });
+      },
+    );
+
+    // The branch of a cleaned-up worktree stays. A further worktree beside it is one nobody asked for.
+    it("asks instead of making a further worktree when the task branch is taken", async () => {
+      mocks.bindVerifiedTaskWorkspace.mockResolvedValue({ ...gone, code: "BRANCH_CONFLICT" });
+      const { result } = renderHook(useFollowingWindow, { initialProps: back });
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalled());
+      await settle();
+      expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({ taskId: "coding-workbench-main", resumeOnly: true }),
+      );
+      expect(result.current).toMatchObject({ question: "lost", error: false, ready: false });
+      expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
+    });
+
+    it("goes on without a question in a worktree that is still there", async () => {
+      const { result, rerender } = renderHook(useFollowingWindow, { initialProps: back });
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      rerender({ ...back, instance: worktreeOfTheWindow });
+      await settle();
+      expect(result.current).toMatchObject({ ready: true, question: undefined });
+      expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce();
+    });
+
+    it("lets a worktree the person just chose be made", async () => {
+      const first: FollowingWindow = { instance: elsewhere, saved: ["/repo"], selected: "local" };
+      mocks.selectLocalCheckout.mockReturnValue(new Promise(() => undefined));
+      const { result, rerender } = renderHook(useFollowingWindow, {
+        initialProps: { ...first, loading: true } as FollowingWindow,
+      });
+      await settle();
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "worktree" });
+        rerender({ ...first, selected: "worktree" });
+      });
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      expect(mocks.bindVerifiedTaskWorkspace.mock.calls[0]?.[0]).not.toHaveProperty("resumeOnly");
+    });
+  });
+
+  // The record named the repository only, so every way back asked for the branch's own task. After "New
+  // worktree", a taken task branch or a task from Coding History that task is not the window's: the
+  // window said that its worktree was gone and offered to make one more on every return.
+  describe("on the way back to a worktree that is not the branch's own", () => {
+    const elsewhere = { ...worktreeOfTheWindow, repositoryRoot: "/other" } as WorkspaceInstance;
+    const gone = { ok: false, stage: "provision", code: "PLACE_CHOICE_REQUIRED" } as const;
+    const worktree = (taskId: string, baseBranch = "main"): WorkspaceInstance =>
+      ({ ...worktreeOfTheWindow, taskId, baseBranch }) as WorkspaceInstance;
+    /** The person shows another repository's worktree, then picks this repository again. */
+    async function comeBack(rerender: (props: FollowingWindow) => void): Promise<void> {
+      rerender({ instance: elsewhere, root: "/other" });
+      await settle();
+      rerender({ instance: elsewhere });
+    }
+    const requested = (): object => mocks.bindVerifiedTaskWorkspace.mock.lastCall?.[0] as object;
+
+    // As the server answers: it goes on in the tasks it has, and makes none for `resumeOnly`.
+    function serverWith(...tasks: readonly string[]): void {
+      mocks.bindVerifiedTaskWorkspace.mockImplementation(
+        ({ taskId, resumeOnly }: { readonly taskId: string; readonly resumeOnly?: true }) =>
+          Promise.resolve(resumeOnly !== true || tasks.includes(taskId) ? { ok: true } : gone),
+      );
+    }
+
+    it.each([
+      ["made beside a gone one", "coding-workbench-main-1a2b3c4d"],
+      ["opened from Coding History", "PROJ-7 fix the login"],
+    ])("goes on in the worktree it worked in: %s", async (_what, taskId) => {
+      serverWith(taskId);
+      const here: FollowingWindow = { instance: worktree(taskId) };
+      const { result, rerender } = renderHook(useFollowingWindow, { initialProps: here });
+      await settle();
+      for (let visit = 1; visit <= 2; visit += 1) {
+        await comeBack(rerender);
+        await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledTimes(visit));
+        await settle();
+        expect(requested()).toMatchObject({ taskId, baseBranch: "main", resumeOnly: true });
+        expect(result.current.question).toBeUndefined();
+        rerender(here);
+        await settle();
+        expect(result.current).toMatchObject({ ready: true, question: undefined });
+      }
+    });
+
+    it("follows the window to a new worktree of the same repository", async () => {
+      serverWith("coding-workbench-main-new");
+      const { rerender } = renderHook(useFollowingWindow, {
+        initialProps: { instance: worktree("coding-workbench-main") } as FollowingWindow,
+      });
+      await settle();
+      rerender({ instance: worktree("coding-workbench-main-new") });
+      await settle();
+      await comeBack(rerender);
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      expect(requested()).toMatchObject({ taskId: "coding-workbench-main-new" });
+    });
+
+    // The repository moved on to another branch, or to none. The worktree keeps its own.
+    it.each([
+      { available: true, branch: "release" },
+      { available: true, detached: true },
+    ])("needs no branch of the repository to go on: %j", async (status) => {
+      mocks.fetchGitStatus.mockResolvedValue(status);
+      serverWith("coding-workbench-main-new");
+      const { result, rerender } = renderHook(useFollowingWindow, {
+        initialProps: { instance: worktree("coding-workbench-main-new") } as FollowingWindow,
+      });
+      await settle();
+      await comeBack(rerender);
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      await settle();
+      expect(requested()).toMatchObject({
+        taskId: "coding-workbench-main-new",
+        baseBranch: "main",
+      });
+      expect(result.current).toMatchObject({ question: undefined });
+      expect(mocks.fetchGitStatus).not.toHaveBeenCalled();
+    });
+
+    it("says that it is gone once the server does, and forgets it", async () => {
+      serverWith("coding-workbench-main");
+      const { result, rerender } = renderHook(useFollowingWindow, {
+        initialProps: { instance: worktree("coding-workbench-main-new") } as FollowingWindow,
+      });
+      await settle();
+      await comeBack(rerender);
+      await waitFor(() => expect(result.current.question).toBe("lost"));
+      await settle();
+      expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce();
+      expect(result.current.record).toMatchObject({ openRoots: ["/repo"], worktreeTasks: [] });
+      act(() => result.current.requestFreshWorktree());
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledTimes(2));
+      expect(requested()).toMatchObject({
+        taskId: expect.stringMatching(/^coding-workbench-main-.{8}$/u) as string,
+      });
+      expect(requested()).not.toHaveProperty("resumeOnly");
+    });
+
+    it.each(["main", "release"])("returns to the %s worktree after Local", async (baseBranch) => {
+      serverWith();
+      const taskId = `coding-workbench-${baseBranch}-new`;
+      const worked = workPlacesAfter(NEW_WINDOW, "/repo", "worktree", {
+        root: "/repo",
+        taskId,
+        baseBranch,
+      });
+      const local: FollowingWindow = {
+        instance: heldCheckout.activeInstance,
+        selected: "local",
+        record: workPlacesAfter(worked, "/repo", "local"),
+      };
+      const { result, rerender } = renderHook(useFollowingWindow, { initialProps: local });
+      await settle();
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "worktree" });
+        rerender({ ...local, selected: "worktree" });
+      });
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      expect(requested()).toMatchObject({ taskId, baseBranch });
+      expect(requested()).not.toHaveProperty("resumeOnly");
+    });
+
+    it("takes the branch's own worktree when the person chooses one of another branch", async () => {
+      serverWith();
+      const { result, rerender } = renderHook(useFollowingWindow, {
+        initialProps: { instance: worktree("coding-workbench-main-new") } as FollowingWindow,
+      });
+      await settle();
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "release" });
+        rerender({ instance: worktree("coding-workbench-main-new"), branch: "release" });
+      });
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      expect(requested()).toMatchObject({
+        taskId: "coding-workbench-release",
+        baseBranch: "release",
+      });
+    });
+
+    it("asks where to work on another branch, and binds nothing for it", async () => {
+      serverWith("coding-workbench-main-new");
+      const record = workPlacesAfter(NEW_WINDOW, "/repo", "worktree", {
+        root: "/repo",
+        taskId: "coding-workbench-main-new",
+        baseBranch: "main",
+      });
+      const { result, rerender } = renderHook(useFollowingWindow, {
+        initialProps: { instance: elsewhere, branch: "release", record } as FollowingWindow,
+      });
+      await settle();
+      expect(result.current.question).toBe("unknown");
+      expectNothingBound();
+      // Nothing was said about the window's own worktree: its branch leads back to it.
+      rerender({ instance: elsewhere, branch: "main", record });
+      await waitFor(() => expect(mocks.bindVerifiedTaskWorkspace).toHaveBeenCalledOnce());
+      expect(requested()).toMatchObject({
+        taskId: "coding-workbench-main-new",
+        resumeOnly: true,
+      });
+    });
   });
 
   // Without the branch no worktree can be made, so the choice would do nothing. The read is named
@@ -1137,12 +1512,22 @@ describe("workbench execution location restoration", () => {
       folderMode: false,
       refresh,
     };
-    const { rerender } = renderHook(useWorkbenchExecutionLocation, { initialProps: initial });
+    const observed = vi.fn<(pending: boolean) => void>();
+    const { rerender } = renderHook(
+      (input) => {
+        const { pending } = useWorkbenchExecutionLocation(input);
+        useLayoutEffect(() => {
+          if (!input.branchLoading && !input.branchError) observed(pending);
+        }, [input.branchLoading, input.branchError, pending]);
+      },
+      { initialProps: initial },
+    );
     await act(async () => {});
     expect(mocks.selectLocalCheckout).not.toHaveBeenCalled();
     mocks.selectLocalCheckout.mockResolvedValue({});
     rerender({ ...initial, branchLoading: false, branchError: false });
     await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+    expect(observed).toHaveBeenNthCalledWith(1, true);
   });
 
   // #4404: a Windows checkout failed with "choose a branch in Git" while Git itself could not run.
@@ -1322,6 +1707,7 @@ describe("workbench execution location restoration", () => {
     expect(mocks.selectLocalCheckout).toHaveBeenCalledWith({
       root: "/repo",
       branch: "main",
+      preserveCheckout: true,
       requestedBy: "studio-operator",
       correlationId,
     });
@@ -1586,7 +1972,13 @@ describe("workbench execution location in an ordinary folder", () => {
     });
     const fetchImpl = vi.fn<typeof fetch>(() => issuance);
     vi.stubGlobal("fetch", fetchImpl);
-    const { rerender } = renderHook(useWorkbenchExecutionLocation, { initialProps: initial });
+    const automaticBinding: NonNullable<
+      Parameters<typeof useWorkbenchExecutionLocation>[0]["automaticBinding"]
+    > = {
+      current: undefined,
+    };
+    const props = { ...initial, automaticBinding };
+    const { rerender } = renderHook(useWorkbenchExecutionLocation, { initialProps: props });
 
     await waitFor(() => {
       expect(fetchImpl).toHaveBeenCalledWith(
@@ -1594,7 +1986,7 @@ describe("workbench execution location in an ordinary folder", () => {
         expect.objectContaining({ method: "POST" }),
       );
     });
-    rerender({ ...initial, workspaceLoading: true });
+    rerender({ ...props, workspaceLoading: true });
     act(() => notifyCodingAppSessionChanged());
     await act(async () => {
       issue(Response.json({ attemptToken: "test-folder-attempt" }));
@@ -1602,6 +1994,7 @@ describe("workbench execution location in an ordinary folder", () => {
 
     expect(fetchImpl).toHaveBeenCalledOnce();
     expect(refresh).not.toHaveBeenCalled();
+    expect(automaticBinding.current).toBeUndefined();
   });
 
   it("is not ready through a repository binding of the same root, and binds the folder", async () => {

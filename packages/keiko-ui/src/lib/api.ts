@@ -7,6 +7,11 @@
 import { trackSourceWrite } from "./pending-source-writes";
 import { codingAppSessionPairingSettled } from "./coding-app-session-client";
 import type { GitEditorParseResult } from "@oscharko-dev/keiko-contracts/git-editor";
+import type {
+  GitPersonPullRequestReview,
+  GitPersonPushReview,
+  GitPersonSendRefused,
+} from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type { GitMergeConfirmation } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
 import type { GitSyncExecuteRequest } from "@oscharko-dev/keiko-contracts/runtime/git-sync";
 import { reinspectSessionAfterMutationRefusal } from "./bff-session-reinspection";
@@ -19,6 +24,7 @@ import type {
   ChatLocalKnowledgeScope,
   ChatResponse,
   ChatsResponse,
+  ChatHistoryPage,
   ConversationMemoryRequestWire,
   ChatStatus,
   ChatRole,
@@ -239,6 +245,7 @@ import {
 } from "./api-shared-primitives";
 import { withWorkbenchSlot } from "./workbench-slot";
 import { secureRandomId } from "./secure-random";
+import { sendOnce } from "./unanswered-send";
 
 export { ApiError, GITHUB_ISSUE_BINDING_ID_MAX_CHARS, isBoundedText, isRecordValue };
 export { SHA256_HEX } from "./api-shared-primitives";
@@ -1386,7 +1393,7 @@ async function walkChatHistory(folder: string, correlationId?: string): Promise<
   let cursor: string | undefined;
   for (;;) {
     const continuation = cursor === undefined ? "" : `&cursor=${cursor}`;
-    const page = await fetchJson<ChatsResponse & { readonly nextCursor?: string }>(
+    const page = await fetchJson<ChatHistoryPage>(
       `/api/chats?${folder}history=1&limit=100${continuation}`,
       undefined,
       undefined,
@@ -1775,8 +1782,7 @@ export async function regenerateDesktopChat(
 }
 
 /**
- * Whether the buffered Chat request with this status key waits through an overloaded gateway
- * (Codex review 2026-12-12). Read while that request is open; anything but `retrying` is waiting.
+ * The buffered request's gateway and Pod search state. Older servers omit the search signal.
  */
 export async function readDesktopChatModelStatus(
   statusKey: string,
@@ -1786,9 +1792,11 @@ export async function readDesktopChatModelStatus(
     `/api/desktop/chat/model-status?statusKey=${encodeURIComponent(statusKey)}`,
     { signal: signal ?? null },
   );
-  const state =
-    typeof value === "object" && value !== null ? (value as { state?: unknown }).state : undefined;
-  return { state: state === "retrying" ? "retrying" : "waiting" };
+  if (typeof value !== "object" || value === null) return { state: "waiting" };
+  return {
+    state: "state" in value && value.state === "retrying" ? "retrying" : "waiting",
+    ...("searchingAgain" in value && value.searchingAgain === true ? { searchingAgain: true } : {}),
+  };
 }
 
 // ---------------------------------------------------------------------------
@@ -2061,16 +2069,22 @@ export interface EditorHotExitReadResponse {
 export async function writeEditorHotExitContent(
   snapshot: EditorHotExitSnapshotV1,
 ): Promise<EditorHotExitWriteResponse> {
+  const body = JSON.stringify({ snapshot });
   return fetchJson("/api/editor/hot-exit/write", {
     method: "POST",
-    body: JSON.stringify({ snapshot }),
+    body,
+    // Lets the text arrive after the page has ended; a larger body exceeds what a browser accepts
+    // for that and goes as an ordinary request.
+    keepalive: new Blob([body]).size <= 60 * 1024,
   });
 }
 
+// Without a reference the server takes the file's own: a page that ended before the answer to its
+// write arrived never learned it.
 export async function readEditorHotExitContent(input: {
   readonly workspaceRoot: string;
   readonly relativePath: string;
-  readonly snapshotRef: string;
+  readonly snapshotRef?: string;
 }): Promise<EditorHotExitReadResponse> {
   return fetchJson("/api/editor/hot-exit/read", {
     method: "POST",
@@ -2081,7 +2095,7 @@ export async function readEditorHotExitContent(input: {
 export async function deleteEditorHotExitContent(input: {
   readonly workspaceRoot: string;
   readonly relativePath: string;
-  readonly snapshotRef: string;
+  readonly snapshotRef?: string;
 }): Promise<void> {
   await fetchJson<void>("/api/editor/hot-exit/delete", {
     method: "POST",
@@ -2136,7 +2150,10 @@ interface GitReadRequestOptions {
 
 export async function fetchGitStatus(
   root: string,
-  options?: GitReadRequestOptions & { readonly includeIgnored?: boolean },
+  options?: GitReadRequestOptions & {
+    readonly includeIgnored?: boolean;
+    readonly hideKeikoFiles?: boolean;
+  },
 ): Promise<GitRepositoryStatusResponse> {
   const api = await loadGitWorkbenchApi("git-read", options?.correlationId);
   return api.fetchGitStatus(fetchJson, root, options);
@@ -3270,6 +3287,10 @@ export interface GitDeliveryPushInput {
   // `runPushSync`) — never re-derived at click time.
   readonly verifiedCommitSha?: string;
   readonly approval?: GitDeliveryApprovalClaim;
+  /** The person's own confirmed send from the Git window, not an accepted run's request. */
+  readonly userInitiated?: true | undefined;
+  /** The digest of the review the person confirmed. */
+  readonly reviewDigest?: string | undefined;
 }
 
 export interface GitDeliveryPushPreviewResponse {
@@ -3289,6 +3310,8 @@ export interface GitDeliveryPushPreviewResponse {
   readonly preflightAdvisoryCodes: readonly string[];
   readonly policyOutcome: string;
   readonly policyBlockReason?: string;
+  /** Only for the person's own push: what they confirm, and why it can't go out. */
+  readonly review?: GitPersonPushReview;
 }
 
 export interface GitDeliveryPushExecuteResponse extends GitDeliveryMutationResponse {
@@ -3333,23 +3356,29 @@ type DeferredGitDelivery =
 
 type DeferredFn<K extends DeferredGitDelivery> = (
   input: Parameters<GitWorkbenchApi[K]>[1],
-  signal?: AbortSignal,
+  signal?: Parameters<GitWorkbenchApi[K]>[2],
+  correlationId?: Parameters<GitWorkbenchApi[K]>[3],
 ) => ReturnType<GitWorkbenchApi[K]>;
 
 // Delivery bodies share the lazy Git owner. The command is snapshotted before the asynchronous
 // module load so caller changes cannot alter the reviewed command, and an aborted load is refused
 // before the HTTP port is invoked.
 function deferGitDelivery<K extends DeferredGitDelivery>(name: K): DeferredFn<K> {
-  return (async (input: Parameters<GitWorkbenchApi[K]>[1], signal?: AbortSignal) => {
+  return (async (
+    input: Parameters<GitWorkbenchApi[K]>[1],
+    signal?: AbortSignal,
+    correlationId?: string,
+  ) => {
     const command = structuredClone(input);
-    const api = await loadGitWorkbenchApi();
+    const api = await loadGitWorkbenchApi("git-sync", correlationId);
     signal?.throwIfAborted();
     const call = api[name] as (
       fetchJson: Parameters<GitWorkbenchApi[K]>[0],
       command: unknown,
       signal?: AbortSignal,
+      correlationId?: string,
     ) => unknown;
-    return call(fetchJson, command, signal);
+    return call(fetchJson, command, signal, correlationId);
   }) as DeferredFn<K>;
 }
 
@@ -3445,6 +3474,10 @@ export interface GitDeliveryPrInput {
   // `headCommitSha` (see GovernedPullRequestCard.tsx) — never re-derived at click time.
   readonly verifiedCommitSha?: string;
   readonly approval?: GitDeliveryApprovalClaim;
+  /** The person's own confirmed send from the Git window, not an accepted run's request. */
+  readonly userInitiated?: true | undefined;
+  /** The digest of the review the person confirmed. */
+  readonly reviewDigest?: string | undefined;
 }
 
 export interface GitDeliveryPrReadiness {
@@ -3475,6 +3508,8 @@ export interface GitDeliveryPrPreviewResponse {
   readonly suggestedIssueRefs: readonly string[];
   readonly titleByteLength: number;
   readonly bodyByteLength: number;
+  /** Only for the person's own new pull request: what they confirm. */
+  readonly review?: GitPersonPullRequestReview;
 }
 
 export interface GitDeliveryPrExecuteResponse extends GitDeliveryMutationResponse {
@@ -3503,6 +3538,7 @@ export interface GitDeliveryMergeInput {
   readonly mergeStrategy: GitDeliveryMergeStrategy;
   readonly deleteBranchAfterMerge: boolean;
   readonly expectedHeadRefHash?: string;
+  readonly expectedRepositoryDigest?: string;
   readonly approval?: GitDeliveryApprovalClaim;
 }
 
@@ -3524,6 +3560,10 @@ export interface GitDeliveryMergeReadiness {
 export interface GitDeliveryMergePreviewResponse {
   readonly schemaVersion: "1";
   readonly actionKind: "merge";
+  readonly repositoryDigest?: string;
+  readonly server?: string;
+  // Read-only observation. Approve and execute each still check the live authority.
+  readonly mergeAuthority?: "available" | "no-code-task" | "unavailable";
   readonly baseBranchName: string;
   readonly headBranchName: string;
   readonly prExternalId: string;
@@ -3534,7 +3574,8 @@ export interface GitDeliveryMergePreviewResponse {
   // default; it defaults the selection to selectedDefaultStrategy (AC2).
   readonly eligibleStrategies: readonly GitDeliveryMergeStrategy[];
   readonly selectedDefaultStrategy?: GitDeliveryMergeStrategy;
-  readonly requestedStrategyEligible: boolean;
+  // Null when GitHub’s repository settings or branch rules could not be verified.
+  readonly requestedStrategyEligible: boolean | null;
   readonly policyOutcome: string;
   readonly policyBlockReason?: string;
   readonly requiresApproval: boolean;
@@ -3857,19 +3898,29 @@ export async function proposeCommit(
   return fetchGitDeliveryCommitExecute({ ...localUserInput, approval: minted.approval }, signal);
 }
 
+/** The server refused the person's own send; nothing left the computer. */
+export function isGitPersonSendRefused(answer: object): answer is GitPersonSendRefused {
+  return "refusal" in answer;
+}
+
 /**
- * Mints then immediately redeems the one-use push approval — the mint/execute pair a single
- * "Push" action performs as one governed action (epic #3384 correction 5: an unconditional
- * approval requirement, never mode-denied). Mirrors `proposePrMarkReady`, with the same mint-
- * hard-denial behavior as `proposeCommit`: a refused mint propagates to the caller, while the
- * execute route remains the sole owner of an explicit `approval-required` outcome.
+ * Sends the push the person confirmed: mints the one-use approval for exactly the reviewed facts
+ * (`reviewDigest`) and redeems it. The server derives the facts again both times, and a refusal
+ * comes back as a value the window has words for. Never repeated automatically: a send without an
+ * answer is an `UnansweredSendError`.
  */
 export async function proposePush(
-  input: Omit<GitDeliveryPushInput, "approval">,
+  input: Omit<GitDeliveryPushInput, "approval" | "userInitiated">,
   signal?: AbortSignal,
-): Promise<GitDeliveryPushExecuteResponse> {
-  const minted = await fetchGitDeliveryPushApprove(input, signal);
-  return fetchGitDeliveryPushExecute({ ...input, approval: minted.approval }, signal);
+): Promise<GitDeliveryPushExecuteResponse | GitPersonSendRefused> {
+  const own = { ...input, userInitiated: true as const };
+  const minted = await fetchGitDeliveryPushApprove(own, signal);
+  if (isGitPersonSendRefused(minted)) return minted;
+  const api = await loadGitWorkbenchApi();
+  signal?.throwIfAborted();
+  return sendOnce(() =>
+    api.fetchGitDeliveryPushExecute(fetchJson, { ...own, approval: minted.approval }, signal),
+  );
 }
 
 // ─── Governed PR-description application (#3399, epic #3384 correction 4, ADR-0086) ───────────────

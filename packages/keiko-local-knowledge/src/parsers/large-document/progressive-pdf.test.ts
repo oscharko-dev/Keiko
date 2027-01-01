@@ -1,6 +1,6 @@
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import type { DocumentId, LargeDocumentResourcePolicy } from "@oscharko-dev/keiko-contracts";
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 
 import type { KnowledgeLogEvent } from "../../knowledge-log.js";
 import { buildParserOptions } from "../registry.js";
@@ -144,6 +144,49 @@ describe("createProgressivePdfExtractor", () => {
     expect(summary.stopReason).toBe("completed");
     expect(summary.coverage).toBe("complete");
     expect(sink.text()).toBe(pages.join("\n\n"));
+  });
+
+  it("drops a delayed page before OCR when its read deadline has passed", async () => {
+    vi.useFakeTimers();
+    let release: (() => void) | undefined;
+    const doc = fakePdf([""]);
+    const recognize = vi.fn((): Promise<OcrPageResult> =>
+      Promise.resolve({ ok: false, reason: "timeout" }),
+    );
+    const extractor = createProgressivePdfExtractor({
+      loadDocument: () =>
+        Promise.resolve({
+          ...doc,
+          getPage: async (pageNumber) => {
+            await new Promise<void>((resolve) => {
+              release = resolve;
+            });
+            return doc.getPage(pageNumber);
+          },
+        }),
+      ocr: { status: "available", ocrPage: recognize },
+    });
+    try {
+      const sink = collectingSink();
+      const run = runProgressiveExtraction(
+        extractor,
+        SOURCE,
+        options(1, {
+          signal: new AbortController().signal,
+          policy: { ...policy(1), maxWallClockMs: 100 },
+        }),
+        sink,
+      );
+      await vi.advanceTimersByTimeAsync(100);
+      expect(release).toBeDefined();
+      release?.();
+      await vi.advanceTimersByTimeAsync(0);
+      expect((await run).stopReason).toBe("timeout");
+      expect(recognize).not.toHaveBeenCalled();
+      expect(sink.windows).toHaveLength(0);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("indexes a no-text-layer page through an injected OCR capability with page provenance", async () => {
@@ -691,6 +734,7 @@ describe("a resumed progressive extraction", () => {
 describe("a page that cannot be read", () => {
   const DIGEST = "0123456789abcdef";
   const JOB = "page-read-proof-job";
+  const FRAME = "packages/keiko-local-knowledge/dist/parsers/marker.js:1:1";
 
   function capture(): {
     readonly events: KnowledgeLogEvent[];
@@ -700,7 +744,10 @@ describe("a page that cannot be read", () => {
     return {
       events,
       log: {
-        sink: { write: (event): void => void events.push(event) },
+        sink: {
+          errorEvidence: (error) => ({ frames: [FRAME], causeChain: [(error as Error).name] }),
+          write: (event): void => void events.push(event),
+        },
         context: { jobId: JOB, capsuleIdDigest: DIGEST, documentIdDigest: DIGEST },
       },
     };
@@ -725,7 +772,13 @@ describe("a page that cannot be read", () => {
       op: "indexing.document.page-read-failed",
       level: "warn",
       correlationId: JOB,
-      extra: { stage: "window", pageNumber: 2, failureKind: "PDF_BROKEN" },
+      extra: {
+        stage: "window",
+        pageNumber: 2,
+        failureKind: "PDF_BROKEN",
+        frames: [FRAME],
+        causeChain: ["Error"],
+      },
     });
     expect(JSON.stringify(events)).not.toContain("secret");
     const reported = windows.flatMap((window) => window.diagnostics);
@@ -742,7 +795,13 @@ describe("a page that cannot be read", () => {
     expect(events[0]).toMatchObject({
       op: "indexing.document.page-read-failed",
       correlationId: JOB,
-      extra: { stage: "resume", pageNumber: 2, failureKind: "PDF_BROKEN" },
+      extra: {
+        stage: "resume",
+        pageNumber: 2,
+        failureKind: "PDF_BROKEN",
+        frames: [FRAME],
+        causeChain: ["Error"],
+      },
     });
     expect(JSON.stringify(events)).not.toContain("secret");
     const notice = next?.diagnostics.find((diagnostic) => diagnostic.pageNumber === 2);

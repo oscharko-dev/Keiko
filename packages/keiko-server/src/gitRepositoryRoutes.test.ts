@@ -8,6 +8,7 @@ import {
   mkdtempSync,
   readFileSync,
   rmSync,
+  symlinkSync,
   writeFileSync,
 } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
@@ -15,7 +16,7 @@ import { tmpdir } from "node:os";
 import { delimiter, join } from "node:path";
 import { EventEmitter } from "node:events";
 import { Readable } from "node:stream";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from "vitest";
 import type { GitProcessResult } from "@oscharko-dev/keiko-git";
 import { GIT_CLIENT_CLONE_REFUSAL_BY_CODE } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import {
@@ -545,6 +546,41 @@ describe("git repository routes", () => {
     expect(result).toMatchObject({ status: 400, body: { error: { code: "DESTINATION_INVALID" } } });
     expect(cloneRunner).not.toHaveBeenCalled();
   });
+
+  it.each([".keiko", "state"])(
+    "admits a clone beside %s through the project and its alias, but refuses the data itself",
+    async (folder) => {
+      const project = join(tmp, "project");
+      const data = join(project, folder);
+      mkdirSync(data, { recursive: true });
+      vi.stubEnv("KEIKO_STATE_DIR", data);
+      onTestFinished(() => {
+        vi.unstubAllEnvs();
+      });
+      const alias = join(tmp, "alias");
+      symlinkSync(project, alias, "junction");
+      const runner = vi.fn<CloneRepositoryRunner>().mockResolvedValue({ status: 202, body: {} });
+      const handler = createCloneRepositoryHandler(runner);
+      const handlerDeps = deps();
+      const clone = (parent: string): Promise<RouteResult> =>
+        handler(
+          ctx({
+            repositoryUrl: "git@example.test:acme/app.git",
+            destinationPath: join(parent, "repo"),
+          }),
+          handlerDeps,
+        );
+
+      for (const parent of [project, alias]) {
+        await expect(clone(parent)).resolves.toMatchObject({ status: 202 });
+        await expect(clone(join(parent, folder))).resolves.toMatchObject({
+          status: 403,
+          body: { error: { code: "DESTINATION_DENIED" } },
+        });
+      }
+      expect(runner).toHaveBeenCalledTimes(2);
+    },
+  );
 
   it("refuses a denied destination as DESTINATION_DENIED before invoking git", async () => {
     const cloneRunner = vi.fn(() => Promise.resolve(null));

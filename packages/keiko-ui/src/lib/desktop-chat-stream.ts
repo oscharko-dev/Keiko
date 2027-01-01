@@ -175,6 +175,16 @@ function stalledDesktopChatStreamError(correlationId: string): ApiError {
   return error;
 }
 
+function interruptedDesktopChatStreamError(correlationId: string): ApiError {
+  const error = new ApiError(
+    "GATEWAY_TRANSPORT",
+    "The connection to Keiko ended before the answer finished.",
+    502,
+  );
+  error.correlationId = correlationId;
+  return error;
+}
+
 // Races `work` against the idle limit. A stall rejects with the stalled-stream error and runs
 // `onStall`, which closes the half-open connection so the server observes the disconnect and
 // settles the turn.
@@ -307,10 +317,12 @@ async function consumeSseStream(
     // naturally (EOF). A proxy or buffer that drops the terminal \n\n would
     // otherwise silently lose the final SSE frame. Skipped on abort because
     // the contract is "stop reading without dispatching further events".
+    if (!terminated) signal.throwIfAborted();
     if (reachedEof && lineBuffer !== "") {
       processSseLines([lineBuffer], pendingEvent, handlers, isStreamEvent);
     }
-    if (terminated && !reachedEof) void reader.cancel();
+    if (!terminated) throw interruptedDesktopChatStreamError(correlationId);
+    if (!reachedEof) void reader.cancel();
   } finally {
     reader.releaseLock();
   }

@@ -10,7 +10,10 @@ import {
   gitDeliveryExitFailure,
   gitDeliveryInvocationFailure,
 } from "./git-delivery-command-context.js";
-import type { GitPullRequestIdentity } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
+import type {
+  GitPullRequestIdentity,
+  GitPullRequestRejectionReason,
+} from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { PR_DESCRIPTION_ATTRIBUTION } from "@oscharko-dev/keiko-contracts/runtime/pr-description-region";
 import {
   assertPrCreateRequest,
@@ -20,6 +23,7 @@ import {
   classifyGitPullRequestRejection,
   gitPrRejectionToErrorCode,
   isGithubNodeId,
+  isPrNumber,
   type GitPrCreateExecRequest,
   type GitPrExecResult,
   type GitPrMarkReadyExecRequest,
@@ -156,8 +160,8 @@ async function runPullRequestOperation(
 
 // A noncanonical create returns the provider's numeric pull request ID.
 function parsePrNumber(stdout: string): string | undefined {
-  const match = /^\s*(\d{1,10})\s*$/.exec(stdout);
-  return match?.[1];
+  const number = stdout.trim();
+  return isPrNumber(number) ? number : undefined;
 }
 
 function parseNodeId(stdout: string): string | undefined {
@@ -175,6 +179,13 @@ function parseNodeId(stdout: string): string | undefined {
 interface LiveHeadCheck {
   readonly matches: boolean;
   readonly observedHeadSha: string | undefined;
+  /** Why the head could not be read, as the provider reports it: nothing is known of the branch. */
+  readonly unread?: GitPullRequestRejectionReason | "invalid-response";
+}
+
+function unreadHead(observed: GitPrInspectionResult<string>): Pick<LiveHeadCheck, "unread"> {
+  if (observed.ok) return {};
+  return { unread: observed.reason === "unknown" ? "invalid-response" : observed.reason };
 }
 
 async function checkLiveHead(
@@ -186,13 +197,19 @@ async function checkLiveHead(
   return {
     matches: observed.ok && observed.value === verifiedCommitSha,
     observedHeadSha: observed.ok ? observed.value : undefined,
+    ...unreadHead(observed),
   };
 }
 
 function preconditionFailedResult(check: LiveHeadCheck): GitPrExecResult {
+  const { unread, observedHeadSha } = check;
+  const invalidResponse = unread === "invalid-response";
+  const rejectionReason = invalidResponse ? undefined : unread;
   return executionResult("failed", 0, {
     errorCode: "precondition-failed",
-    ...(check.observedHeadSha === undefined ? {} : { observedHeadSha: check.observedHeadSha }),
+    ...(invalidResponse ? { headInspection: "unreadable" } : {}),
+    ...(rejectionReason === undefined ? {} : { rejectionReason }),
+    ...(observedHeadSha === undefined ? {} : { observedHeadSha }),
   });
 }
 
@@ -504,11 +521,12 @@ async function finishPullRequestUpdate(
   req: GitPrUpdateExecRequest,
   durationMs: number,
 ): Promise<GitPrExecResult> {
-  const transition = await runDraftTransition(ctx, req, durationMs);
-  return (
-    transition ??
-    executionResult("succeeded", durationMs, { createdPrExternalId: req.prExternalId })
-  );
+  // Title, body and base are already changed, whatever becomes of the draft state.
+  const changed = { createdPrExternalId: req.prExternalId };
+  const failure = await runDraftTransition(ctx, req, durationMs);
+  return failure === undefined
+    ? executionResult("succeeded", durationMs, changed)
+    : { ...failure, ...changed };
 }
 
 export function createGitPullRequestAdapter(

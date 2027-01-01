@@ -27,15 +27,23 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { newClientCorrelationId, responseCorrelationIdOf } from "@/lib/bff-correlation";
-import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
+import {
+  subscribeToAppSessionRedemptions,
+  useCodingAppSessionRedemptions,
+} from "@/lib/coding-app-session-client";
 import { bffRequestErrorKind } from "@/lib/http";
-import { onEarlierSearchModel, shownLifecycleState } from "@/app/local-knowledge/failure-cause";
+import {
+  onEarlierSearchModel,
+  type RunNamedState,
+  shownLifecycleState,
+} from "@/app/local-knowledge/failure-cause";
 
 import {
   capsulesForKnowledgePodUi,
   capsuleSetsForKnowledgePodUi,
   fetchCapsules,
   fetchCapsuleSets,
+  KNOWLEDGE_SOURCE_REMOVED_EVENT,
   type CapsuleListEntry,
   type CapsuleSetListEntry,
 } from "@/lib/local-knowledge-api";
@@ -134,6 +142,7 @@ let pendingLoad:
   { readonly promise: Promise<KnowledgeCatalogSnapshot>; readonly startedAt: number } | undefined;
 // A cleared cache must not be repopulated by a request that started before the clear.
 let cacheEpoch = 0;
+let stopSessionWatch: (() => void) | undefined;
 const selectionListeners = new Set<() => void>();
 let selectionRead = EMPTY_SELECTION_READ;
 
@@ -285,6 +294,9 @@ function cacheSnapshot(snapshot: KnowledgeCatalogSnapshot): void {
 export function loadKnowledgeCatalog(
   maxAgeMs: number = KNOWLEDGE_CATALOG_TTL_MS,
 ): Promise<KnowledgeCatalogSnapshot> {
+  // The cache outlives its last mounted reader, including during a session change.
+  if (typeof window !== "undefined" && stopSessionWatch === undefined)
+    stopSessionWatch = subscribeToAppSessionRedemptions(discardKnowledgeCatalogCache);
   const cached = reusableSnapshot(Date.now(), maxAgeMs);
   if (cached !== undefined) return Promise.resolve(cached);
   if (
@@ -292,6 +304,11 @@ export function loadKnowledgeCatalog(
     Date.now() - pendingLoad.startedAt < KNOWLEDGE_CATALOG_REQUEST_TIMEOUT_MS
   ) {
     return pendingLoad.promise;
+  }
+  // The cache outlives its readers. The same listener registers once across overlapping loads.
+  // Removing it before dispatch lets the replacement load arm it for the next deletion.
+  if (typeof window !== "undefined") {
+    window.addEventListener(KNOWLEDGE_SOURCE_REMOVED_EVENT, refreshAfterRemoval, { once: true });
   }
   const epoch = cacheEpoch;
   const promise: Promise<KnowledgeCatalogSnapshot> = boundedCatalogLoad().then((snapshot) => {
@@ -313,6 +330,14 @@ export function loadKnowledgeCatalog(
 // share the in-flight request.
 function reloadKnowledgeCatalog(): Promise<KnowledgeCatalogSnapshot> {
   return loadKnowledgeCatalog(0);
+}
+
+const openCatalogs = new Set<() => void>();
+
+function refreshAfterRemoval(): void {
+  discardKnowledgeCatalogCache();
+  for (const refresh of openCatalogs) refresh();
+  if (selectionListeners.size > 0) void loadKnowledgeCatalog();
 }
 
 // The previous server's pods must not be offered to a person on a new session or a new server
@@ -342,6 +367,8 @@ export function markKnowledgeCatalogStale(): void {
 }
 
 export function clearKnowledgeCatalogCacheForTests(): void {
+  stopSessionWatch?.();
+  stopSessionWatch = undefined;
   discardKnowledgeCatalogCache();
 }
 
@@ -350,7 +377,9 @@ export function clearKnowledgeCatalogCacheForTests(): void {
  * previous index while it is processed again. A pod on an earlier search model answers neither way.
  */
 export function isReadyCapsule(capsule: CapsuleListEntry): boolean {
-  if (onEarlierSearchModel(capsule)) return false;
+  if (onEarlierSearchModel(capsule) || capsule.knowledgePod?.counts?.documentCount === 0)
+    return false;
+  if (capsule.sourceCount === 0) return false;
   return capsule.lifecycleState === "ready" || capsule.knowledgePod?.answersWhileIndexing === true;
 }
 
@@ -384,10 +413,12 @@ export function modelMayReadKnowledgePod(entry: CapsuleListEntry | CapsuleSetLis
 
 // A ready pod is named bare, so it has no state label.
 const CAPSULE_STATE_LABEL_KEYS: Readonly<
-  Record<Exclude<CapsuleLifecycleState, "ready">, MessageKey>
+  Record<Exclude<CapsuleLifecycleState, "ready"> | RunNamedState, MessageKey>
 > = {
   draft: "chat.grounding.state.draft",
   indexing: "chat.grounding.state.indexing",
+  interrupted: "chat.grounding.state.interrupted",
+  paused: "chat.grounding.state.paused",
   stale: "chat.grounding.state.stale",
   deleting: "chat.grounding.state.deleting",
   error: "chat.grounding.state.error",
@@ -588,8 +619,7 @@ function settleForegroundRefresh(
 
 // A pairing, a restore or a re-inspection of the app session (the page's own signal for a lost or
 // replaced session, and so for a restarted server) drops what the previous server answered. Every
-// window reacts to the same change, but only the first one drops and re-reads.
-let discardedForRedemption = 0;
+// window reacts to the same change, and they share one new read.
 function useDiscardOnSessionChange(
   applyForeground: (load: () => Promise<KnowledgeCatalogSnapshot>) => void,
   setSnapshot: (snapshot: KnowledgeCatalogSnapshot) => void,
@@ -599,13 +629,25 @@ function useDiscardOnSessionChange(
   useEffect(() => {
     if (seenRef.current === redemptions) return;
     seenRef.current = redemptions;
-    if (discardedForRedemption !== redemptions) {
-      discardedForRedemption = redemptions;
-      discardKnowledgeCatalogCache();
-    }
     setSnapshot(EMPTY_KNOWLEDGE_CATALOG);
     applyForeground(loadKnowledgeCatalog);
   }, [redemptions, applyForeground, setSnapshot]);
+}
+
+function useRefreshOnRemoval(
+  applyForeground: (load: () => Promise<KnowledgeCatalogSnapshot>) => void,
+  setSnapshot: (snapshot: KnowledgeCatalogSnapshot) => void,
+): void {
+  useEffect(() => {
+    const readAfterRemoval = (): void => {
+      setSnapshot(EMPTY_KNOWLEDGE_CATALOG);
+      applyForeground(loadKnowledgeCatalog);
+    };
+    openCatalogs.add(readAfterRemoval);
+    return (): void => {
+      openCatalogs.delete(readAfterRemoval);
+    };
+  }, [applyForeground, setSnapshot]);
 }
 
 function useCatalogSnapshotState(): CatalogSnapshotState {
@@ -645,6 +687,7 @@ function useCatalogSnapshotState(): CatalogSnapshotState {
   }, [applyForeground, refreshInBackground, seed]);
 
   useDiscardOnSessionChange(applyForeground, setSnapshot);
+  useRefreshOnRemoval(applyForeground, setSnapshot);
 
   useEffect(() => {
     mountedRef.current = true;

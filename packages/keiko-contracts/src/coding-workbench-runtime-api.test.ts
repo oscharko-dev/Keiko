@@ -751,15 +751,21 @@ describe("Coding Workbench runtime API contracts", () => {
       processGuardUnavailable: true,
       windowsProcessTracking: true,
     };
-    expect(validateCodingWorkbenchRuntimeSnapshot(snapshot).ok).toBe(true);
-    expect(
-      validateCodingWorkbenchRuntimeSnapshot({ ...snapshot, processGuardUnanswered: true }).ok,
-    ).toBe(true);
+    const chosen = { ...snapshot, windowsProcessTracking: undefined, windowsSandboxDeclined: true };
+    for (const valid of [
+      snapshot,
+      chosen,
+      { ...snapshot, windowsSandboxDeclined: true },
+      { ...snapshot, processGuardUnanswered: true },
+    ])
+      expect(validateCodingWorkbenchRuntimeSnapshot(valid).ok).toBe(true);
     for (const invalid of [
       { state: "idle" },
       { processGuardUnavailable: undefined },
       { windowsProcessTracking: false },
       { windowsProcessTracking: 1 },
+      { windowsSandboxDeclined: false },
+      { ...chosen, processGuardUnavailable: undefined },
       { processGuardUnanswered: false },
       { processGuardUnanswered: true, processGuardUnavailable: undefined },
     ]) {
@@ -855,6 +861,20 @@ describe("Coding Workbench runtime API contracts", () => {
     expect(
       validateCodingWorkbenchRuntimeReadiness({ ...readiness, toolProfile: "direct" }),
     ).toMatchObject({ ok: false });
+    for (const [toolProfile, windowsNativeCommands, ok] of [
+      ["native", true, true],
+      ["native", false, false],
+      ["mapped", true, false],
+      [undefined, true, false],
+    ] as const) {
+      expect(
+        validateCodingWorkbenchRuntimeReadiness({
+          ...readiness,
+          toolProfile,
+          windowsNativeCommands,
+        }),
+      ).toMatchObject({ ok });
+    }
     for (const knowledgePodTools of [true, false]) {
       expect(
         validateCodingWorkbenchRuntimeReadiness({ ...readiness, knowledgePodTools }),
@@ -2107,7 +2127,17 @@ describe("body-free Workbench verifier metadata", () => {
     expect(validateCodingWorkbenchRuntimeSseEvent(enriched)).toMatchObject({ ok: false });
   });
 
+  it("accepts a changed check script only as the plain fact", () => {
+    const enriched = {
+      ...event,
+      verificationSummary: { ...verificationSummary, scriptChanged: true },
+    };
+    expect(validateCodingWorkbenchRuntimeSseEvent(enriched)).toEqual({ ok: true, value: enriched });
+  });
+
   it.each([
+    { scriptChanged: false },
+    { scriptChanged: "npm test" },
     { stdout: "private verifier output" },
     { path: "/private/workspace/test.ts" },
     { verifierId: "unimplemented" },

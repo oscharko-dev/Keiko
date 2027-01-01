@@ -40,7 +40,14 @@ async function registerProject(request: APIRequestContext, name: string): Promis
   return projectPath;
 }
 
-async function openChat(page: Page, request: APIRequestContext, title: string): Promise<Locator> {
+const CHAT_GEOMETRY = { x: 64, y: 40, w: 900, h: 640 };
+
+async function openChat(
+  page: Page,
+  request: APIRequestContext,
+  title: string,
+  geometry = CHAT_GEOMETRY,
+): Promise<Locator> {
   const projectPath = await registerProject(request, "Slow gateway E2E");
   const created = await request.post("/api/chats", {
     headers: MUTATION_HEADERS,
@@ -49,17 +56,14 @@ async function openChat(page: Page, request: APIRequestContext, title: string): 
   expect(created.status()).toBe(201);
   const { chat } = (await created.json()) as { readonly chat: { id: string; title: string } };
   await page.addInitScript(
-    ({ argument: { chatId, chatTitle }, storageKeys }) => {
+    ({ argument: { chatId, chatTitle, box }, storageKeys }) => {
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
           {
             id: "e2e-slow-gateway-chat",
             type: "chat",
-            x: 64,
-            y: 40,
-            w: 900,
-            h: 640,
+            ...box,
             z: 10,
             cfg: { chatId, title: chatTitle },
             max: false,
@@ -67,7 +71,7 @@ async function openChat(page: Page, request: APIRequestContext, title: string): 
         ]),
       );
     },
-    await workspaceStorageArgs(page, { chatId: chat.id, chatTitle: chat.title }),
+    await workspaceStorageArgs(page, { chatId: chat.id, chatTitle: chat.title, box: geometry }),
   );
   await page.goto("/");
   return page.getByRole("region", { name: `Chat — ${title}` });
@@ -104,6 +108,67 @@ async function keepHoverScreenshot(chat: Locator, name: string): Promise<void> {
   await chat.page().mouse.move(0, 0);
 }
 
+test("keeps an accepted question only in the conversation after Stop and immediate reload", async ({
+  page,
+  request,
+}) => {
+  const chat = await openChat(page, request, "Stopped chat reload");
+  const composer = chat.getByRole("textbox", { name: "Chat message" });
+  const text = "KEIKO_E2E_PACED delay=14000 cps=12 chars=360 Keep this accepted question.";
+  const saved = page.waitForResponse(
+    (response) =>
+      response.url().endsWith("/draft") && response.request().method() === "PUT" && response.ok(),
+  );
+  await composer.fill(text);
+  await saved;
+  const sent = page.waitForRequest((outgoing) =>
+    outgoing.url().endsWith("/api/desktop/chat/stream"),
+  );
+  await chat.getByRole("button", { name: "Send message" }).click();
+  const { chatId, projectPath } = (await sent).postDataJSON() as {
+    chatId: string;
+    projectPath: string;
+  };
+  const messages = `/api/chats/messages?${new URLSearchParams({ chatId, projectPath }).toString()}`;
+  await expect
+    .poll(async () => {
+      const response = await request.get(messages);
+      const payload = (await response.json()) as { messages?: { role: string; content: string }[] };
+      return payload.messages?.filter(
+        (message) => message.role === "user" && message.content === text,
+      ).length;
+    })
+    .toBe(1);
+  await chat.getByRole("button", { name: "Cancel response", exact: true }).click();
+  await page.reload();
+  await expect(chat.getByRole("log").getByText(text, { exact: true })).toBeVisible();
+  await expect(composer).toHaveText("");
+  const draft = await request.get(`/api/chats/${chatId}/draft`);
+  expect(await draft.json()).toMatchObject({ text: "" });
+});
+
+// Readiness can change after the composer loaded. Exercise the error notice's own
+// Settings event through the application shell, including the person's explicit click.
+test("opens Models from a refused Chat turn only on request @smoke", async ({ page, request }) => {
+  const chat = await openChat(page, request, "Model check needed");
+  const refusal = {
+    status: 400,
+    json: { error: { code: "CONVERSATION_MODEL_NOT_READY", message: "Model check required" } },
+  };
+  await page.route("**/api/desktop/chat/stream", (route) => route.fulfill(refusal));
+  await page.route("**/api/desktop/chat", (route) =>
+    route.request().method() === "POST" ? route.fulfill(refusal) : route.continue(),
+  );
+  await send(chat, "Check the selected model.");
+  const verify = chat.getByRole("button", { name: "Open model verification", exact: true });
+  await expect(verify).toBeVisible();
+  const settings = page.getByRole("region", { name: /^Settings/u });
+  await expect(settings).toBeHidden();
+  await verify.click();
+  await expect(settings.getByRole("heading", { name: "Models" })).toBeVisible();
+  await expect(settings.locator(`li[data-model-row="${E2E_CHAT_MODEL_ID}"]`)).toBeVisible();
+});
+
 test("waits calmly for a slow first token, then shows the slow model's speed", async ({
   page,
   request,
@@ -125,7 +190,7 @@ test("waits calmly for a slow first token, then shows the slow model's speed", a
   await expect(gauge).toHaveAttribute("data-level", "slow", { timeout: 15_000 });
   await expect(speedButton(chat)).toHaveAttribute(
     "aria-label",
-    /Slow, about (2\.[7-9]|3(\.[0-3])?) tokens per second\. First output after 1[45](\.\d)? s/u,
+    /Slow, about (2\.[7-9]|3(\.[0-3])?) tokens per second\. First output of the measured step after 1[45](\.\d)? s/u,
   );
   await keepHoverScreenshot(chat, "chat-gauge-slow");
   await expect(notice).toBeHidden();
@@ -186,7 +251,7 @@ test("shows the model's speed while one long paragraph is still held back", asyn
   await expect(gauge).not.toHaveAttribute("data-level", { timeout: 30_000 });
 });
 
-test("says at once that Keiko keeps trying while the gateway is overloaded", async ({
+test("says at once that Keiko keeps trying while the gateway is overloaded @smoke", async ({
   page,
   request,
 }) => {
@@ -205,6 +270,11 @@ test("says at once that Keiko keeps trying while the gateway is overloaded", asy
     timeout: 20_000,
   });
   await expect(notice).toBeHidden();
+  // The two busy answers count against the model. Only a finished answer clears them, and the next
+  // spec shares this server and its breaker.
+  await expect(chat.getByRole("button", { name: "Cancel response" })).toBeHidden({
+    timeout: 20_000,
+  });
 });
 
 // The Coding Workbench composer carries the same quiet gauge right of its model chip, grey at rest,
@@ -237,4 +307,88 @@ test("shows the same speed gauge at rest in the Coding Workbench composer", asyn
   await expect(rest).toBeVisible();
   await rest.hover();
   await expect(page.getByRole("tooltip")).toBeVisible();
+});
+
+// The gauge is a button that only shows its details. These are the ways to open and close it that
+// hover and focus above do not cover.
+test("closes the gauge details with Escape and keeps the focus on the gauge", async ({
+  page,
+  request,
+}) => {
+  const chat = await openChat(page, request, "Gauge keys");
+  const button = speedButton(chat);
+  const tip = page.getByRole("tooltip");
+  await chat.getByRole("textbox", { name: "Chat message" }).focus();
+  // A real key press, so the browser shows the gauge as keyboard focused.
+  for (let step = 0; step < 30; step += 1) {
+    if (await button.evaluate((node) => node === document.activeElement)) break;
+    await page.keyboard.press("Tab");
+  }
+  await expect(button).toBeFocused();
+  await expect(tip).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(tip).toBeHidden();
+  await expect(button).toBeFocused();
+});
+
+test.describe("on a touch screen", () => {
+  test.use({ hasTouch: true });
+
+  test("opens the gauge details with a tap and closes them with a second tap", async ({
+    page,
+    request,
+  }) => {
+    const chat = await openChat(page, request, "Gauge touch");
+    const tip = page.getByRole("tooltip");
+    await speedButton(chat).tap();
+    await expect(tip).toBeVisible();
+    await speedButton(chat).tap();
+    await expect(tip).toBeHidden();
+  });
+
+  test.describe("at phone width", () => {
+    test.use({ viewport: { width: 390, height: 700 }, isMobile: true });
+
+    // Emulated touch only; iOS Safari and Android devices are not covered by this journey.
+    test("keeps the gauge details unclipped and closes them with a tap elsewhere", async ({
+      page,
+      request,
+    }) => {
+      const chat = await openChat(page, request, "Gauge phone", { x: 0, y: 0, w: 320, h: 480 });
+      const tip = page.getByRole("tooltip");
+      await speedButton(chat).tap();
+      await expect(tip).toBeVisible();
+      // Nothing covers or cuts the details: every corner of the box hits the tooltip itself.
+      await expect
+        .poll(() =>
+          tip.evaluate((element) => {
+            const box = element.getBoundingClientRect();
+            return [
+              [box.left + 6, box.top + 6],
+              [box.right - 6, box.top + 6],
+              [box.left + 6, box.bottom - 6],
+              [box.right - 6, box.bottom - 6],
+            ].every(([x = 0, y = 0]) => element.contains(document.elementFromPoint(x, y)));
+          }),
+        )
+        .toBe(true);
+      // The details may lie over the composer; the top bar is outside the gauge and its details.
+      await page.getByRole("banner").tap({ position: { x: 4, y: 4 } });
+      await expect(tip).toBeHidden();
+    });
+  });
+});
+
+test("keeps the gauge's needle apart from its track in forced colours", async ({
+  page,
+  request,
+}) => {
+  await page.emulateMedia({ forcedColors: "active" });
+  const chat = await openChat(page, request, "Gauge forced colours");
+  await expect(speedGauge(chat)).toBeVisible();
+  const [track, , needle] = await speedGauge(chat)
+    .locator("svg path")
+    .evaluateAll((paths) => paths.map((path) => getComputedStyle(path).stroke));
+  expect(needle).not.toBe("none");
+  expect(needle).not.toBe(track);
 });

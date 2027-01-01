@@ -23,11 +23,14 @@ import {
   reportCodingWorkbenchInteraction,
 } from "@/lib/coding-workbench-interaction";
 import { ApiError, fetchGitStatus, fetchProjects } from "@/lib/api";
-import { selectLocalCheckout } from "@/lib/task-workspace-api";
+import { selectLocalCheckout, type ActiveWorkspaceView } from "@/lib/task-workspace-api";
 import {
   VERIFIED_TASK_WORKSPACE_BIND_RETIRED,
   bindVerifiedTaskWorkspace,
+  confirmedWorkspaceSelectionRefusal,
   selectFolderWorkspace,
+  type VerifiedTaskWorkspaceBindFailure,
+  type VerifiedTaskWorkspaceBindInput,
 } from "@/lib/verified-task-workspace-binding";
 import { PRIMARY_WORKBENCH_SLOT, useWorkbenchSlot } from "@/lib/workbench-slot";
 import { useCodingAppSessionRedemptions } from "@/lib/coding-app-session-client";
@@ -41,13 +44,16 @@ import {
   reconcileSlotAfterRetiredWorkspaceWrite,
   reconcileSlotFolderSelection,
 } from "../../hooks/useActiveWorkspaceState";
+import type { FollowedWorktree } from "../../hooks/codingWorkbenchSlots";
 import { codingWorkbenchSetupTaskId } from "./CodingWorkbenchSetup";
 import type { GitRefusal } from "../../hooks/useRepositoryBranchState";
+import type { AutomaticBindingCandidate, AutomaticWorkspaceBinding } from "./useNewTaskPlace";
 import type { WorkbenchExecutionLocation } from "./CodingWorkbenchRepositorySelector";
-import { locallyAvailable } from "./codingWorkbenchRepositoryAvailability";
+import { locallyAvailable, repositoryRegistration } from "./codingWorkbenchRepositoryAvailability";
 import {
   UNKNOWN_WORK_PLACES,
   asksForPlace,
+  followedWorktree,
   workPlacesAfter,
   type StartPlaceQuestion,
   type WorkPlaceRecord,
@@ -72,17 +78,19 @@ export function useRecordedWorkPlace(
   // A workspace of a repository this window does not show is another window's.
   const root = instance?.repositoryRoot === shownRoot ? instance?.repositoryRoot : undefined;
   const place = instance?.executionLocation === "local" ? "local" : "worktree";
+  const worktree = followedWorktree(instance);
   const known = JSON.stringify(record);
   const remember = useEffectEvent((): void => {
     if (root === undefined || (selected ?? place) !== place) return;
     // An older window only repeats what the person answered here before.
     if (place === "local" && !record.complete && !record.localRoots.includes(root)) return;
-    const next = workPlacesAfter(record, root, place);
+    const next = workPlacesAfter(record, root, place, worktree);
     if (next !== record) onRecord?.(next);
   });
   useEffect(() => {
     remember();
-  }, [root, place, known]);
+    // The next worktree of the same repository is another place to come back to.
+  }, [root, place, known, worktree?.taskId, worktree?.baseBranch]);
 }
 
 function bindingReady(
@@ -141,30 +149,70 @@ function furtherTaskId(taskId: string): string {
   return `${taskId.slice(0, 80)}-${secureRandomId("task").slice(0, 8)}`;
 }
 
+/**
+ * "fresh": a new worktree beside a gone one. "chosen": the window's own, made when it is not there.
+ * "resumed": the window's own, and none is made when it is gone, neither that one nor a further one.
+ * The window's own is the one it worked in last on this branch, otherwise the branch's.
+ */
+type WorktreeRequest = "fresh" | "chosen" | "resumed";
+
+// Only a click on a place asks for a worktree. Picking a repository or a branch does not.
+function worktreeRequestOf({ selectionIntent, resumes }: LocationInput): WorktreeRequest {
+  const asked = selectionIntent?.target.kind;
+  if (asked === "fresh-worktree") return "fresh";
+  return resumes === true && asked !== "location" ? "resumed" : "chosen";
+}
+
+// Another branch than the last worktree's has its own.
+function lastTaskOn({ lastWorktree }: LocationInput, branch: string): string | undefined {
+  return lastWorktree?.baseBranch === branch ? lastWorktree.taskId : undefined;
+}
+
+/** The branch of the worktree the window comes back to; the repository's own may be another by now. */
+function pickedBranch({
+  branch,
+  resumes,
+  lastWorktree,
+  selectionIntent,
+}: LocationInput): string | undefined {
+  const target = selectionIntent?.target;
+  const returning =
+    resumes === true || (target?.kind === "location" && target.location === "worktree");
+  return branch ?? (returning ? lastWorktree?.baseBranch : undefined);
+}
+
+type WorktreeBinding = Omit<
+  Extract<VerifiedTaskWorkspaceBindInput, { readonly baseBranch: string }>,
+  "taskId" | "requestedBy" | "resumeOnly"
+>;
+
 async function bindWorktree(
-  root: string,
-  branch: string,
-  correlationId: string,
-  workbenchSlot: number | undefined,
-  isCurrent: () => boolean,
-  fresh: boolean,
+  binding: WorktreeBinding,
+  request: WorktreeRequest,
+  lastTaskId: string | undefined,
 ): Promise<CheckoutWriteResult> {
-  const taskId = codingWorkbenchSetupTaskId(branch, workbenchSlot);
+  const taskId = codingWorkbenchSetupTaskId(binding.baseBranch, binding.workbenchSlot);
   const input = {
-    root,
-    baseBranch: branch,
-    // The branch's own task id names the worktree that is gone; a new one never touches it.
-    taskId: fresh ? furtherTaskId(taskId) : taskId,
+    ...binding,
+    // The branch's own task id may name the worktree that is gone; a new one never touches it.
+    taskId: request === "fresh" ? furtherTaskId(taskId) : (lastTaskId ?? taskId),
+    ...(request === "resumed" ? { resumeOnly: true as const } : {}),
     requestedBy: OPERATOR,
-    correlationId,
-    workbenchSlot,
-    isCurrent,
   };
   let result = await bindVerifiedTaskWorkspace(input);
   if (!result.ok && result.stage === "provision" && result.code === "BRANCH_CONFLICT") {
+    // The task branch is left and its worktree is not. Only the person asks for a further one.
+    if (request === "resumed") throw worktreeGone();
     result = await bindVerifiedTaskWorkspace({ ...input, taskId: furtherTaskId(taskId) });
   }
-  if (result.ok) return "applied";
+  return result.ok ? "applied" : refusedWorktree(result);
+}
+
+function worktreeGone(): ApiError {
+  return new ApiError(PLACE_CHOICE_REQUIRED, "The worktree is gone.", 409);
+}
+
+function refusedWorktree(result: VerifiedTaskWorkspaceBindFailure): CheckoutWriteResult {
   if (result.code === VERIFIED_TASK_WORKSPACE_BIND_RETIRED)
     return result.stage === "provision" ? "retired-before-write" : "retired-after-write";
   // The server's own refusal keeps its code: a running or unconfirmed-recovery run is a different
@@ -173,6 +221,7 @@ async function bindWorktree(
     if (result.stage === "activate") throw new WorktreeActivationRefused();
     throw new ApiError("RUN_ACTIVE", "A coding run is still active.", 409);
   }
+  if (result.code === PLACE_CHOICE_REQUIRED) throw worktreeGone();
   throw new Error(`WORKTREE_BIND_${result.stage}`);
 }
 
@@ -242,12 +291,13 @@ function locationFailureReason(error: unknown): LocationFailureReason | undefine
   return error instanceof ApiError ? LOCATION_FAILURE_REASONS[error.code] : undefined;
 }
 
-function ownFolderRefused(error: unknown): boolean {
+function placeRefused(error: unknown): boolean {
   return error instanceof ApiError && error.code === PLACE_CHOICE_REQUIRED;
 }
 
 interface LocationInput {
   readonly root: string | null;
+  readonly registeredRepository?: string | undefined;
   readonly branch: string | undefined;
   readonly location: WorkbenchExecutionLocation;
   /** The root is an ordinary folder (not a Git repository): bound in place, without a branch. */
@@ -255,6 +305,10 @@ interface LocationInput {
   readonly activeInstance: WorkspaceInstance | null;
   /** What the person answers before anything is bound, from the one rule (`startPlaceOf`). */
   readonly question?: StartPlaceQuestion | undefined;
+  /** The window comes back to its worktree here, from the same rule. */
+  readonly resumes?: boolean | undefined;
+  /** The worktree this window worked in last in the root, whatever is active now. */
+  readonly lastWorktree?: FollowedWorktree | undefined;
   readonly branchLoading: boolean;
   /** The branch read has not answered once for this root. */
   readonly branchUnread?: boolean | undefined;
@@ -267,6 +321,9 @@ interface LocationInput {
   readonly workspaceLoading: boolean;
   readonly workspaceError: boolean;
   readonly workspaceHold?: RestoredWorkspaceRunHold | undefined;
+  /** A task already owns the location choice until the person answers or its binding succeeds. */
+  readonly automaticBindingHeld?: boolean | undefined;
+  readonly automaticBinding?: AutomaticWorkspaceBinding | undefined;
   readonly selectionIntent?: WorkspaceSelectionIntent | undefined;
   readonly runIsActive: boolean;
   /**
@@ -278,8 +335,11 @@ interface LocationInput {
   readonly activationTrigger?: ClientCodingWorkbenchActivationTrigger | undefined;
   /** The Workbench this window owns: every binding request moves only that slot's pointer. */
   readonly workbenchSlot?: number | undefined;
-  /** The server knows that this Workbench worked in a worktree of this root: the window asks (#4931). */
-  readonly onOwnFolderRefused?: ((root: string) => void) | undefined;
+  /**
+   * The server does not go on at this place of the root unasked: this Workbench worked in a worktree
+   * and not in the person's own folder, or that worktree is gone. The window asks (#4931).
+   */
+  readonly onPlaceRefused?: ((root: string, place: WorkbenchExecutionLocation) => void) | undefined;
   readonly refresh: () => Promise<boolean>;
 }
 
@@ -315,10 +375,10 @@ function matchesWorkspaceSelection(
   target: WorkspaceSelectionTarget,
   current: LocationInput,
 ): boolean {
+  if (target.kind === "repository")
+    return target.root === current.root || target.root === current.registeredRepository;
   if (target.root !== current.root) return false;
   switch (target.kind) {
-    case "repository":
-      return true;
     case "branch":
       return target.branch === current.branch;
     case "location":
@@ -347,20 +407,68 @@ function ownFolderAfter(target: WorkspaceSelectionTarget, chosen: string | null)
 function useSelectionIntents(
   owner: WorkspaceSelectionScope,
   key: string,
+  carried: WorkspaceSelectionIntent | undefined,
 ): (target: WorkspaceSelectionTarget) => WorkspaceSelectionIntent {
   const ownFolder = useRef<string | null>(null);
-  // Another workspace opened: the choice was used, or the person went on from there.
-  useLayoutEffect(
-    () => (): void => {
-      ownFolder.current = null;
-    },
-    [owner],
-  );
+  const scope = useRef(owner);
+  // Another workspace opened: the choice was used, or the person went on from there. Only a choice
+  // that moved on to this workspace still waits.
+  useLayoutEffect(() => {
+    if (scope.current === owner) return;
+    scope.current = owner;
+    const waits = carried?.owner === owner && carried.ownFolder;
+    ownFolder.current = waits ? carried.target.root : null;
+  }, [owner, carried]);
   return (target) => {
     ownFolder.current = ownFolderAfter(target, ownFolder.current);
     const chosen = target.root !== null && ownFolder.current === target.root;
     return { owner, target, previousKey: key, ownFolder: chosen };
   };
+}
+
+/**
+ * A read that was already running when the person chose may bring another workspace. It answers an
+ * older request, so a choice that is not placed yet moves on to that workspace. A workspace that
+ * opens without such a read is somebody's newer act, and ends the choice.
+ */
+function movesOn(intent: WorkspaceSelectionIntent, owner: WorkspaceSelectionScope): boolean {
+  return (
+    intent.owner !== owner &&
+    intent.owner.workbenchSlot === owner.workbenchSlot &&
+    intent.owner.redemptions === owner.redemptions
+  );
+}
+
+/** The folder a choice of Local asked for is open already: that choice is answered. */
+function opensOwnFolder({ activeInstance }: LocationInput, root: string | null): boolean {
+  return activeInstance?.repositoryRoot === root && activeInstance?.executionLocation === "local";
+}
+
+/** The person's choice, kept while the window still shows it. */
+function useChosenIntent(
+  input: LocationInput,
+  owner: WorkspaceSelectionScope,
+): {
+  readonly intent: WorkspaceSelectionIntent | undefined;
+  readonly matched: boolean;
+  readonly setIntent: Dispatch<SetStateAction<WorkspaceSelectionIntent | undefined>>;
+  readonly placed: WorkspaceSelectionChoice["placed"];
+} {
+  const [intent, setIntent] = useState<WorkspaceSelectionIntent | undefined>(undefined);
+  // The choice that belongs to the workspace it stands in: a request carries it, or no read is left.
+  const [placed, setPlaced] = useState<WorkspaceSelectionIntent | undefined>(undefined);
+  const key = locationSelectionKey(input);
+  const matched = intent !== undefined && matchesWorkspaceSelection(intent.target, input);
+  const shown = matched || intent?.previousKey === key;
+  // Moved on while rendering: an effect would let the window bind once without the choice.
+  if (intent !== undefined && intent !== placed && shown && movesOn(intent, owner)) {
+    const ownFolder = intent.ownFolder && !opensOwnFolder(input, intent.target.root);
+    setIntent({ ...intent, owner, ownFolder });
+  }
+  useLayoutEffect(() => {
+    if (intent !== undefined && (intent.owner !== owner || !shown)) setIntent(undefined);
+  }, [intent, owner, shown]);
+  return { intent, matched, setIntent, placed: setPlaced };
 }
 
 interface WorkspaceSelectionChoice {
@@ -370,6 +478,20 @@ interface WorkspaceSelectionChoice {
   readonly requestRetry: (failedIntent: WorkspaceSelectionIntent | undefined) => boolean;
   readonly requestFreshWorktree: () => void;
   readonly settled: (intent: WorkspaceSelectionIntent) => void;
+  readonly placed: (intent: WorkspaceSelectionIntent | undefined) => void;
+}
+
+// Once no older request or read runs, nothing can bring the workspace such a choice has to follow.
+function useEndOfReads(
+  choice: WorkspaceSelectionChoice,
+  sending: boolean,
+  workspaceLoading: boolean,
+): void {
+  const reading = sending || workspaceLoading;
+  const { selectionIntent, placed } = choice;
+  useLayoutEffect(() => {
+    if (!reading) placed(selectionIntent);
+  }, [placed, reading, selectionIntent]);
 }
 
 function useWorkspaceSelectionIntent(
@@ -383,30 +505,24 @@ function useWorkspaceSelectionIntent(
     [workbenchSlot, redemptions, workspaceId],
   );
   const currentOwner = useRef<WorkspaceSelectionScope | null>(null);
-  const [intent, setIntent] = useState<WorkspaceSelectionIntent | undefined>(undefined);
+  const { intent, matched, setIntent, placed } = useChosenIntent(input, owner);
   const key = locationSelectionKey(input);
-  const matched = intent !== undefined && matchesWorkspaceSelection(intent.target, input);
   useLayoutEffect(() => {
     currentOwner.current = owner;
     return (): void => {
       currentOwner.current = null;
     };
   }, [owner]);
-  const intentFor = useSelectionIntents(owner, key);
-  useLayoutEffect(() => {
-    if (
-      intent !== undefined &&
-      (intent.owner !== owner || (!matched && intent.previousKey !== key))
-    )
-      setIntent(undefined);
-  }, [intent, key, matched, owner]);
-
-  const settled = useCallback((finished: WorkspaceSelectionIntent): void => {
-    setIntent((current) => (current === finished ? undefined : current));
-  }, []);
+  const intentFor = useSelectionIntents(owner, key, intent);
+  const settled = useCallback(
+    (finished: WorkspaceSelectionIntent): void => {
+      setIntent((current) => (current === finished ? undefined : current));
+    },
+    [setIntent],
+  );
   return {
     owner,
-    selectionIntent: matched && intent.owner === owner ? intent : undefined,
+    selectionIntent: matched && intent?.owner === owner ? intent : undefined,
     requestSelection: (target): void => {
       if (currentOwner.current === owner && !matchesWorkspaceSelection(target, input))
         setIntent(intentFor(target));
@@ -421,15 +537,57 @@ function useWorkspaceSelectionIntent(
       setIntent(intentFor({ kind: "fresh-worktree", root: input.root, key }));
     },
     settled,
+    placed,
   };
 }
 
 function useStableLocationInput(input: LocationInput): LocationInput {
   const fields = useStableLocationFields(input);
-  const { workbenchSlot, workspaceHold, selectionIntent, question } = input;
+  const {
+    workbenchSlot,
+    workspaceHold,
+    automaticBindingHeld,
+    automaticBinding,
+    selectionIntent,
+    question,
+    resumes,
+  } = input;
+  const lastWorktree = useStableWorktree(input.lastWorktree);
   return useMemo(
-    () => ({ ...fields, workbenchSlot, workspaceHold, selectionIntent, question }),
-    [fields, question, selectionIntent, workbenchSlot, workspaceHold],
+    () => ({
+      ...fields,
+      workbenchSlot,
+      workspaceHold,
+      automaticBindingHeld,
+      automaticBinding,
+      selectionIntent,
+      question,
+      resumes,
+      lastWorktree,
+    }),
+    [
+      automaticBinding,
+      fields,
+      lastWorktree,
+      automaticBindingHeld,
+      question,
+      resumes,
+      selectionIntent,
+      workbenchSlot,
+      workspaceHold,
+    ],
+  );
+}
+
+// The record is read from the configuration on every render; the same worktree is one value here.
+function useStableWorktree(worktree: FollowedWorktree | undefined): FollowedWorktree | undefined {
+  const { root, taskId, baseBranch } = worktree ?? {};
+  return useMemo(
+    () =>
+      root === undefined || taskId === undefined || baseBranch === undefined
+        ? undefined
+        : { root, taskId, baseBranch },
+    [root, taskId, baseBranch],
   );
 }
 
@@ -508,6 +666,7 @@ function selectedBindingReady(input: LocationInput): boolean {
 function mayBind(input: LocationInput): boolean {
   const asked = input.selectionIntent?.target.kind;
   if (input.folderMode && input.location !== "local") return false;
+  if (input.automaticBindingHeld === true && asked === undefined) return false;
   if (input.question !== undefined)
     return asked !== undefined && asked !== "repository" && asked !== "branch";
   return input.workspaceHold === undefined || asked !== undefined;
@@ -580,7 +739,7 @@ interface LocationSelection {
 
 /** The selection on screen, which a request that comes back compares itself with. */
 interface ShownSelection extends LocationSelection {
-  readonly onOwnFolderRefused: LocationInput["onOwnFolderRefused"];
+  readonly onPlaceRefused: LocationInput["onPlaceRefused"];
 }
 
 interface BindingAttempt extends LocationSelection {
@@ -592,6 +751,75 @@ interface BindingAttempt extends LocationSelection {
   readonly activationTrigger: ClientCodingWorkbenchActivationTrigger | undefined;
 }
 
+function trackActivation(
+  input: LocationInput,
+  candidate: AutomaticBindingCandidate,
+): (() => void) | undefined {
+  const { automaticBinding } = input;
+  if (automaticBinding === undefined) return undefined;
+  if (input.selectionIntent !== undefined) {
+    automaticBinding.current = undefined;
+    return undefined;
+  }
+  automaticBinding.current = candidate;
+  return (): void => {
+    if (automaticBinding.current === candidate) automaticBinding.current = undefined;
+  };
+}
+
+function exactActivation(workspaceId: string): AutomaticBindingCandidate {
+  return { workspaceId, matches: (active): boolean => active.workspaceId === workspaceId };
+}
+
+function confirmedInPlaceBinding(
+  selected: ActiveWorkspaceView | null,
+  automaticBinding: AutomaticWorkspaceBinding | undefined,
+  candidate: AutomaticBindingCandidate,
+): CheckoutWriteResult {
+  // The slot owns any unsettled attempt. This action has no confirmed write to publish.
+  if (selected === null) return "folder-not-confirmed";
+  if (automaticBinding?.current === candidate)
+    automaticBinding.current = exactActivation(selected.instance.workspaceId);
+  return "applied";
+}
+
+async function bindInPlace(
+  input: LocationInput,
+  root: string,
+  branch: string,
+  correlationId: string,
+  isCurrent: () => boolean,
+): Promise<CheckoutWriteResult> {
+  const { workbenchSlot, location, folderMode } = input;
+  const chosen = choosesOwnFolder(input.selectionIntent) ? { placeChosen: true as const } : {};
+  const request = { root, requestedBy: OPERATOR, correlationId, workbenchSlot, ...chosen };
+  const { automaticBinding } = input;
+  const candidate: AutomaticBindingCandidate = {
+    matches: (active) => bindingReady(active, root, branch, location, folderMode),
+  };
+  let withdraw: (() => void) | undefined;
+  const onDispatch = (): void => {
+    withdraw = trackActivation(input, candidate);
+  };
+  const dispatch = automaticBinding === undefined ? undefined : onDispatch;
+  const folderDispatch = dispatch === undefined ? {} : { onDispatch: dispatch };
+  const localDispatch: [onDispatch?: () => void] = dispatch === undefined ? [] : [dispatch];
+  const preserve = input.selectionIntent === undefined ? { preserveCheckout: true as const } : {};
+  try {
+    const selected = folderMode
+      ? await selectFolderWorkspace(request, {
+          isCurrent,
+          onUnsettled: (settle) => reconcileSlotFolderSelection(workbenchSlot, settle),
+          ...folderDispatch,
+        })
+      : await selectLocalCheckout({ ...request, branch, ...preserve }, ...localDispatch);
+    return confirmedInPlaceBinding(selected, automaticBinding, candidate);
+  } catch (error) {
+    if (confirmedWorkspaceSelectionRefusal(error)) withdraw?.();
+    throw error;
+  }
+}
+
 async function bindSelectedWorkspace(
   input: LocationInput,
   root: string,
@@ -599,32 +827,25 @@ async function bindSelectedWorkspace(
   correlationId: string,
   isCurrent: () => boolean,
 ): Promise<CheckoutWriteResult> {
-  const { workbenchSlot } = input;
-  const chosen = choosesOwnFolder(input.selectionIntent) ? { placeChosen: true as const } : {};
-  if (input.folderMode) {
-    const selected = await selectFolderWorkspace(
-      { root, requestedBy: OPERATOR, correlationId, workbenchSlot, ...chosen },
-      {
-        isCurrent,
-        onUnsettled: (settle) => reconcileSlotFolderSelection(workbenchSlot, settle),
-      },
-    );
-    // The slot owns any unsettled attempt. This action has no confirmed write to publish.
-    if (selected === null) return "folder-not-confirmed";
-  } else if (input.location === "local") {
-    await selectLocalCheckout({
-      root,
-      branch,
-      requestedBy: OPERATOR,
-      correlationId,
-      workbenchSlot,
-      ...chosen,
+  if (input.folderMode || input.location === "local")
+    return bindInPlace(input, root, branch, correlationId, isCurrent);
+  const onActivating = (workspaceId: string): (() => void) | undefined =>
+    trackActivation(input, {
+      workspaceId,
+      matches: (active) => active.workspaceId === workspaceId,
     });
-  } else {
-    const fresh = input.selectionIntent?.target.kind === "fresh-worktree";
-    return bindWorktree(root, branch, correlationId, workbenchSlot, isCurrent, fresh);
-  }
-  return "applied";
+  return bindWorktree(
+    {
+      root,
+      baseBranch: branch,
+      correlationId,
+      workbenchSlot: input.workbenchSlot,
+      isCurrent,
+      ...(input.automaticBinding === undefined ? {} : { onActivating }),
+    },
+    worktreeRequestOf(input),
+    lastTaskOn(input, branch),
+  );
 }
 
 function ownsBindingAttempt(attempt: BindingAttempt): boolean {
@@ -681,11 +902,11 @@ function reportBindingAttemptFailure(
     reportSupersededAttempt(attempt, phase, error, correlationId);
     return undefined;
   }
-  const onOwnFolderRefused = attempt.latest.current?.onOwnFolderRefused;
-  const { root } = attempt.input;
-  if (root !== null && onOwnFolderRefused !== undefined && ownFolderRefused(error)) {
+  const onPlaceRefused = attempt.latest.current?.onPlaceRefused;
+  const { root, location } = attempt.input;
+  if (root !== null && onPlaceRefused !== undefined && placeRefused(error)) {
     // No failure: the server recorded the refusal, and the window asks its question now.
-    onOwnFolderRefused(root);
+    onPlaceRefused(root, location);
     return undefined;
   }
   reportBindingFailure(error, correlationId);
@@ -712,7 +933,12 @@ async function refreshAppliedBinding(
 }
 
 function waitingForSelectionRead(input: LocationInput): boolean {
-  return input.branchLoading || input.workspaceLoading || input.locationsPending === true;
+  return (
+    input.branchLoading ||
+    input.workspaceLoading ||
+    input.locationsPending === true ||
+    (input.automaticBindingHeld === true && input.selectionIntent === undefined)
+  );
 }
 
 async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise<void> {
@@ -723,7 +949,9 @@ async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise
   let awaitingRead = false;
   try {
     // A folder has no branch to resolve: it is bound in place as it is.
-    const branch = input.folderMode ? "" : await targetBranch(root, input.branch, correlationId);
+    const branch = input.folderMode
+      ? ""
+      : await targetBranch(root, pickedBranch(input), correlationId);
     const current = latest.current;
     if (current?.owner !== owner || !selectionNeedsBinding(input, current.input)) {
       // The write has not started. A same-selection readiness read can still re-open the attempt
@@ -739,8 +967,11 @@ async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise
       input.selectionIntent === undefined ? attempt.activationTrigger : "window-selection";
     reportCodingWorkbenchActivationRequested(trigger, correlationId);
     phase = "write";
-    const isCurrent = (): boolean => ownsBindingAttempt(attempt);
+    const waitsForNewTask = (): boolean =>
+      input.selectionIntent === undefined && latest.current?.input.automaticBindingHeld === true;
+    const isCurrent = (): boolean => ownsBindingAttempt(attempt) && !waitsForNewTask();
     const result = await bindSelectedWorkspace(input, root, branch, correlationId, isCurrent);
+    awaitingRead = waitsForNewTask();
     phase = "refresh";
     if (await refreshAppliedBinding(attempt, result)) failure = null;
   } catch (error) {
@@ -752,6 +983,8 @@ async function runBindingAttempt(attempt: BindingAttempt, root: string): Promise
 
 interface BindingAttemptState {
   readonly pending: boolean;
+  /** A request is under way, also one for a selection the person has left since. */
+  readonly sending: boolean;
   readonly failure: BindingFailure | null;
   readonly handled: boolean;
   readonly isCurrent: () => boolean;
@@ -794,6 +1027,7 @@ interface BindingAttemptStepState {
   readonly latest: BindingAttempt["latest"];
   readonly previouslyObserved: RefObject<BindingAttemptOwner | null>;
   readonly settleIntent: BindingAttempt["settleIntent"];
+  readonly placeIntent: WorkspaceSelectionChoice["placed"];
   readonly activationTrigger: BindingAttempt["activationTrigger"];
 }
 
@@ -804,8 +1038,8 @@ function useRunBindingAttempt(
 ): void {
   const { owner, input } = selection;
   const { observed, ready } = readiness;
-  const { attempt, setAttempt, latest, previouslyObserved, settleIntent, activationTrigger } =
-    state;
+  const { attempt, setAttempt, latest, previouslyObserved, activationTrigger } = state;
+  const { settleIntent, placeIntent } = state;
   const inFlight = useRef(false);
   useEffect(() => {
     if (observed) {
@@ -819,6 +1053,7 @@ function useRunBindingAttempt(
     const wasObserved = matchesObservedBinding(previouslyObserved.current, owner);
     if (!selectionStillNeedsAttempt(progress, input, wasObserved)) return;
     inFlight.current = true;
+    placeIntent(input.selectionIntent);
     setAttempt({
       ...progress,
       owner,
@@ -840,6 +1075,7 @@ function useRunBindingAttempt(
     latest,
     previouslyObserved,
     settleIntent,
+    placeIntent,
     activationTrigger,
   ]);
 }
@@ -848,27 +1084,27 @@ function useBindingAttempt(
   input: LocationInput,
   readiness: BindingReadiness,
   owner: BindingAttemptOwner,
-  settleIntent: BindingAttempt["settleIntent"],
+  choice: Pick<WorkspaceSelectionChoice, "settled" | "placed">,
 ): BindingAttemptState {
   const stableInput = useStableLocationInput(input);
   const [attempt, setAttempt] = useState(IDLE_BINDING_ATTEMPT);
   const previouslyObserved = useRef<BindingAttemptOwner | null>(null);
   const latest = useRef<ShownSelection | null>(null);
-  const { onOwnFolderRefused } = input;
+  const { refresh, workspaceError, branchError, activationTrigger, onPlaceRefused } = input;
   useLayoutEffect(() => {
-    latest.current = { owner, input: stableInput, onOwnFolderRefused };
+    latest.current = { owner, input: stableInput, onPlaceRefused };
     return (): void => {
       latest.current = null;
     };
-  }, [owner, stableInput, onOwnFolderRefused]);
+  }, [owner, stableInput, onPlaceRefused]);
   const progress = attempt.owner === owner ? attempt : IDLE_BINDING_ATTEMPT;
-  const { refresh, workspaceError, branchError, activationTrigger } = input;
   useRunBindingAttempt({ owner, input: stableInput }, readiness, {
     attempt,
     setAttempt,
     latest,
     previouslyObserved,
-    settleIntent,
+    settleIntent: choice.settled,
+    placeIntent: choice.placed,
     activationTrigger,
   });
   const isCurrent = useCallback((): boolean => latest.current?.owner === owner, [owner]);
@@ -881,10 +1117,14 @@ function useBindingAttempt(
   const retryRefresh = useCallback((): void => {
     if (isCurrent()) void refresh();
   }, [isCurrent, refresh]);
+  const wasObserved = matchesObservedBinding(previouslyObserved.current, owner);
   return {
-    pending: progress.pending,
+    pending:
+      progress.pending ||
+      (!readiness.observed && selectionStillNeedsAttempt(progress, stableInput, wasObserved)),
+    sending: attempt.pending,
     failure: currentBindingFailure(progress.failure, stableInput),
-    handled: progress.handled || matchesObservedBinding(previouslyObserved.current, owner),
+    handled: progress.handled || wasObserved,
     isCurrent,
     retry,
     retryRefresh,
@@ -962,7 +1202,7 @@ function useUnboundSelection(root: string | null): {
       const { projects } = await fetchProjects();
       // Only the newest read for the still-selected root may answer; an older one is stale.
       if (read !== latestRead.current || selected.current !== at) return;
-      const project = projects.find((entry) => entry.path === at);
+      const project = repositoryRegistration(projects, at);
       setState({ root: at, unbound: project !== undefined && !locallyAvailable(project) });
     } catch (error) {
       reportClientDiagnostic("[keiko] coding workbench repository availability read failed", {
@@ -1133,7 +1373,8 @@ export function useWorkbenchExecutionLocation(
   );
   const readiness = bindingReadiness(input);
   const { ready } = readiness;
-  const attempt = useBindingAttempt(input, readiness, owner, choice.settled);
+  const attempt = useBindingAttempt(input, readiness, owner, choice);
+  useEndOfReads(choice, attempt.sending, rawInput.workspaceLoading);
   const pending =
     attempt.pending ||
     input.locationsPending === true ||

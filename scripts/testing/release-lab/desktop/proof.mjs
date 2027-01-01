@@ -3,7 +3,12 @@ import { isDeepStrictEqual } from "node:util";
 import { gzipSync } from "node:zlib";
 import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
-class LabCheckError extends Error {}
+class LabCheckError extends Error {
+  constructor(code, options) {
+    super(code, options);
+    this.facts = options?.facts;
+  }
+}
 
 class LabCleanupError extends AggregateError {
   constructor(failure, cleanup) {
@@ -36,6 +41,17 @@ export function failureCode(failure) {
   return error instanceof LabCheckError && /^[a-z][a-z0-9-]{1,63}$/u.test(error.message)
     ? error.message
     : "case-exception";
+}
+
+const FACT = /^[A-Za-z0-9_.-]{1,64}$/u;
+
+/** What a failed check measured, for its report line: ` name=value` for each fact, or nothing. */
+export function failureFacts(failure) {
+  const error = primaryCaseError(failure);
+  if (!(error instanceof LabCheckError) || error.facts === undefined) return "";
+  return Object.entries(error.facts)
+    .map(([name, value]) => " " + name + "=" + (FACT.test(String(value)) ? value : "unreadable"))
+    .join("");
 }
 
 export async function mustReject(code, operation) {

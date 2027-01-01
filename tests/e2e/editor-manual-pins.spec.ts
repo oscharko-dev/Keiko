@@ -1,6 +1,6 @@
 /** Normal Editor keeps manual editing and split panes without agent control or subscriptions. */
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { editorModifier } from "./support/editor-chord.js";
+import { editorModifier, focusMonacoInput, selectAllInEditor } from "./support/editor-chord.js";
 import {
   EDITOR_SELECTORS,
   cleanupEditorWorkspaces,
@@ -76,12 +76,15 @@ test("normal Editor keeps manual undo and redo without an agent channel", async 
   const workspace = await openManualEditor(page, request);
   await expect.poll(() => readEditorBuffer(workspace)).toBe(INITIAL_CONTENT.trimEnd());
   const modifier = await editorModifier(page);
-  const input = workspace.locator(".monaco-editor .native-edit-context").first();
-  await input.focus();
-  await page.keyboard.press(`${modifier}+Home`);
-  await page.keyboard.press("End");
+  await focusMonacoInput(workspace);
+  // Start at the model's first character. End can land on the empty last line in
+  // WebKit. Typing just the digit makes one undo unit on every input surface.
+  await selectAllInEditor(page, workspace);
   await page.keyboard.press("ArrowLeft");
-  await page.keyboard.press("Shift+ArrowLeft");
+  const prefix = INITIAL_CONTENT.indexOf("1;");
+  expect(prefix).toBeGreaterThan(0);
+  for (let column = 0; column < prefix; column += 1) await page.keyboard.press("ArrowRight");
+  await page.keyboard.press("Shift+ArrowRight");
   await page.keyboard.type("2");
   await expect.poll(() => readEditorBuffer(workspace)).toBe(EDITED_CONTENT.trimEnd());
   await page.keyboard.press(`${modifier}+KeyZ`);

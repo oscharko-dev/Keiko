@@ -11,8 +11,10 @@ export const COPY_TEXT_DE: Readonly<Record<CopyTextKey, string>> = {
   diff: "Änderungen als Patch kopieren",
   shownDiff: "Angezeigten Teil kopieren",
   task: "Auftrag kopieren",
+  source: "Quelle kopieren",
   message: "Meldung kopieren",
   table: "Tabelle kopieren",
+  location: "Speicherort kopieren",
   copied: "Kopiert",
   failed: "Nicht kopiert. Markiere den Text und kopiere ihn.",
 };

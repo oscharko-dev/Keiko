@@ -3,13 +3,14 @@
 // this module never restates it. Lines that are not JSON are skipped, never repaired.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { resolveDevBffStateDir } from "../../lib/dev-bff-env.mjs";
 import { importBuilt } from "./lab-common.mjs";
 
 /** --log-dir, KEIKO_LAB_LOG_DIR, or <KEIKO_STATE_DIR or ./.keiko/dev>/logs (the dev server's default). */
 export function resolveLogDirectory(explicit, env = process.env) {
   if (explicit !== undefined) return resolve(explicit);
   if (env.KEIKO_LAB_LOG_DIR) return resolve(env.KEIKO_LAB_LOG_DIR);
-  return join(resolve(env.KEIKO_STATE_DIR ?? join(process.cwd(), ".keiko", "dev")), "logs");
+  return join(resolveDevBffStateDir({ repoRoot: process.cwd(), processEnv: env }), "logs");
 }
 
 function parseLine(line) {

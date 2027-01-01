@@ -7,10 +7,10 @@
 // block the release when `prepack` stages the tarball, and 1.5.19 showed what that costs: a stale
 // digest surfaced only after the tag was set (owner decision 2026-12-18).
 //
-// So the pull request that changes the root package version (the release pull request) runs every
-// check that otherwise first runs in the release path, and fails on the same checks the release runs. Any
-// other pull request runs the same checks for information only and gets a warning annotation that
-// names the regeneration commands, so the evidence can be renewed before the release pull request.
+// A release pull request must pass all prepack checks. On an ordinary change the
+// performance checks emit regeneration instructions for drift.
+// Changing the approved OpenCode version or the selected runtime packages requires current
+// coding evidence on the approving pull request as well. A missing comparison blocks it.
 // Nothing is measured here; each check is deterministic and reads committed files.
 
 import { execFileSync, spawnSync } from "node:child_process";
@@ -18,6 +18,7 @@ import { readFileSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
+import { selectedRuntimePins } from "./lib/performance-pins.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
@@ -55,11 +56,54 @@ export function isReleasePullRequest(baseManifestText, headManifestText) {
   return manifestVersion(baseManifestText) !== head;
 }
 
-function defaultReadBaseManifest(baseSha) {
-  return execFileSync(resolveHostExecutable("git"), ["show", `${baseSha}:package.json`], {
+function baseDocument(baseSha, path) {
+  return execFileSync(resolveHostExecutable("git"), ["show", `${baseSha}:${path}`], {
     cwd: repoRoot,
     encoding: "utf8",
   });
+}
+
+const runtimeReceipt = "docs/release/2952-coding-runtime-perf-evidence.json";
+function runtimePin(input) {
+  const selected = JSON.parse(input).sidecarRuntimes.filter(
+    (entry) => entry.name === "opencode-compatible",
+  );
+  const version = selected[0]?.upstream?.version;
+  if (selected.length !== 1 || typeof version !== "string" || !version.trim())
+    throw new TypeError("expected one approved OpenCode version");
+  return { version, approval: selected[0] };
+}
+
+const approvals = "portable-runtime-approvals.json";
+const RUNTIME_CHECK = "check:perf-evidence:coding-runtime";
+function evidencePolicy(baseSha, io, manifestChanged) {
+  const current = runtimePin(io.readHeadApproval());
+  if (
+    JSON.stringify(current.approval) ===
+      JSON.stringify(runtimePin(io.readBaseApproval(baseSha)).approval) &&
+    !manifestChanged
+  )
+    return { changed: false, stale: false };
+  const receipt = io.readRuntimeEvidence();
+  return {
+    changed: true,
+    stale:
+      receipt.environment?.runtimeVersion !== current.version ||
+      !receipt.documentSha256 ||
+      receipt.documentSha256 === io.readBaseEvidenceDigest(baseSha),
+  };
+}
+
+function runtimePolicy(baseSha, io, previous, current) {
+  try {
+    return evidencePolicy(
+      baseSha,
+      io,
+      selectedRuntimePins(JSON.parse(previous)) !== selectedRuntimePins(JSON.parse(current)),
+    );
+  } catch {
+    return { changed: true, stale: true };
+  }
 }
 
 function hostNpm() {
@@ -68,12 +112,16 @@ function hostNpm() {
 }
 
 /** Whether the npm script passes. Windows cannot spawn npm.cmd, so npm is started as the host does. */
-export function runNpmCheck(name, { spawn = spawnSync, npm = hostNpm } = {}) {
+export function runNpmCheck(name, { spawn = spawnSync, npm = hostNpm, strict = false } = {}) {
   const { command, args } = npm();
-  const result = spawn(command, [...args, "run", "--silent", name], {
-    cwd: repoRoot,
-    stdio: "inherit",
-  });
+  const result = spawn(
+    command,
+    [...args, "run", "--silent", name, ...(strict ? ["--", "--enforce-source-freshness"] : [])],
+    {
+      cwd: repoRoot,
+      stdio: "inherit",
+    },
+  );
   return result.status === 0;
 }
 
@@ -89,10 +137,19 @@ function runSearchCheck(spawn = spawnSync) {
 function resolveIo(io) {
   return {
     log: io.log ?? console.log,
-    readBaseManifest: io.readBaseManifest ?? defaultReadBaseManifest,
+    readBaseManifest: io.readBaseManifest ?? ((base) => baseDocument(base, "package.json")),
+    readBaseApproval: io.readBaseApproval ?? ((base) => baseDocument(base, approvals)),
+    readHeadApproval:
+      io.readHeadApproval ?? (() => readFileSync(join(repoRoot, approvals), "utf8")),
+    readBaseEvidenceDigest:
+      io.readBaseEvidenceDigest ??
+      ((base) => JSON.parse(baseDocument(base, runtimeReceipt)).documentSha256),
+    readRuntimeEvidence:
+      io.readRuntimeEvidence ??
+      (() => JSON.parse(readFileSync(join(repoRoot, runtimeReceipt), "utf8"))),
     readHeadManifest:
       io.readHeadManifest ?? (() => readFileSync(join(repoRoot, "package.json"), "utf8")),
-    runCheck: io.runCheck ?? ((name) => runNpmCheck(name, { spawn: io.spawn })),
+    runCheck: io.runCheck ?? ((name, strict) => runNpmCheck(name, { spawn: io.spawn, strict })),
     runSearch: io.runSearch ?? (() => runSearchCheck(io.spawn)),
   };
 }
@@ -102,19 +159,27 @@ function resolveIo(io) {
  * are proven without running the real checks.
  */
 export function runReleasePrEvidence(env = process.env, io = {}) {
-  const { log, readBaseManifest, readHeadManifest, runCheck, runSearch } = resolveIo(io);
+  const resolved = resolveIo(io);
+  const { log, readBaseManifest, readHeadManifest, runCheck, runSearch } = resolved;
   const baseSha = env.KEIKO_PR_BASE_SHA ?? "";
   if (!/^[0-9a-f]{40}$/u.test(baseSha)) {
     log("::error::release-pr-evidence: KEIKO_PR_BASE_SHA must be the 40-hex base commit");
     return 2;
   }
-  const release = isReleasePullRequest(readBaseManifest(baseSha), readHeadManifest());
-  const failed = RELEASE_PR_CHECKS.filter((name) => !runCheck(name));
+  const baseManifest = readBaseManifest(baseSha);
+  const headManifest = readHeadManifest();
+  const release = isReleasePullRequest(baseManifest, headManifest);
+  const runtime = runtimePolicy(baseSha, resolved, baseManifest, headManifest);
+  const failed = checkReleaseReaders(runtime, runCheck, log);
   const unsearched = release && !runSearch();
   if (unsearched) {
     log(
       "::error::release-pr-evidence: the release has no passing search-quality result or waiver.",
     );
+  }
+  if (!release && runtime.changed && failed.includes(RUNTIME_CHECK)) {
+    log("::error::release-pr-evidence: OpenCode changed and the coding performance check failed.");
+    return 1;
   }
   return reportChecks({ log, release, failed, unsearched });
 }
@@ -140,3 +205,17 @@ function reportChecks({ log, release, failed, unsearched }) {
 }
 
 if (isMainModule(import.meta.url)) process.exitCode = runReleasePrEvidence();
+
+function checkReleaseReaders(runtime, runCheck, log) {
+  const failed = RELEASE_PR_CHECKS.filter(
+    (name) => !runCheck(name, runtime.changed && name === RUNTIME_CHECK),
+  );
+  if (runtime.stale) {
+    log(
+      "::error::release-pr-evidence: the approved OpenCode version requires current coding performance evidence for the new selection. " +
+        REGENERATION_HINT,
+    );
+    if (!failed.includes(RUNTIME_CHECK)) failed.push(RUNTIME_CHECK);
+  }
+  return failed;
+}

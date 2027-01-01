@@ -323,3 +323,9 @@
   background: var(--inset);
   color: var(--text-secondary);
 }
+
+/* The shared button style keeps focus and marks a busy action. Hold the ghost surface on hover. */
+button.cmpResultContinuation[aria-disabled="true"]:hover {
+  background: var(--button-secondary-surface);
+  color: var(--text-secondary);
+}

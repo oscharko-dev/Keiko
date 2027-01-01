@@ -413,10 +413,22 @@ execute inside the lifetime owner. The native owner is an MCP host-process lifet
 Coding sandbox or a grant of Coding authority. BFF startup, connection inspection and remote
 transports leave this owner unprobed. The first admitted local attach waits for a shared Windows
 artifact and capability check outside the BFF event loop. Cold admission has a five-minute
-bound. The helper capability probe requests process cancellation after 15 seconds. A refusal or
-timeout leaves local MCP unsupported for that service lifetime. A canceled or late check cannot
-admit an owner. Each local launch still verifies and executes a fresh private copy of the admitted
-owner. Daemonized provider services should use remote MCP. The POSIX process group is not a
+bound. The helper capability probe requests process cancellation after 15 seconds.
+On Windows a verified copy that cannot start under application control, answers incorrectly,
+exits without replying or stays silent through the probe deadline selects the ordinary Node
+worker with Coding's Windows tree tracking (ADR-0043 D21, 1.26). A successful probe keeps the
+Job Object and each connection still acquires a fresh verified copy. Only a proven refusal
+before the new helper process exists permits switching at launch. Never retry a created server.
+Missing assets, changed bytes, copy failures, cancellation, admission expiry and resource
+exhaustion cannot select the worker. Command admission, working directory, environment encoding,
+tool checks and approvals precede or apply to both choices.
+
+The disposable protocol probe and the real session each own their process tree. Failed setup,
+disconnect, stop and orderly host shutdown reconcile it. The root handle and fresh process
+observations with creation times authorize cleanup. A reused id or ambiguous descendant is
+left alone. The Activity Log records the closed helper verdict and Coding's tree evidence.
+This path lacks the Job Object's automatic cleanup on host crashes. The first connected tracked
+server seen in Settings or a connector list shares Coding's installation notice marker. Daemonized provider services should use remote MCP. The POSIX process group is not a
 sandbox against deliberately escaping operator-trusted code.
 
 Legacy resource URLs containing access_token are normalized by Settings into the existing
@@ -492,6 +504,19 @@ members: a membership change during an operation refuses its result as `source-c
 source-page cursors cannot continue against the changed membership. This dynamic-set contract does
 not permit reads outside the currently resolved selection or transfer its authority to another set.
 Authority previews do not open another Knowledge database or retain a membership cache.
+
+A Pod that is processed changes its document list all the time, so the final check of a result asks
+only what that result stands on (FU-1223-04.3): the attached selection with its resolved members,
+and the documents the result was made from. A `read` or `review` stands on its one document, down to
+the text; a `search` or `retrieve` on the documents its items name, each in the same revision and in
+a Pod whose policy and sources still permit it. The `inventory` stands on the whole list. A Pod that
+only pauses new questions while a run rebuilds one of its documents does not refuse a result already
+made. A search served although the list changed no longer claims `searchComplete`, carries no cursor
+into the old list and says how to search again. A `retrieve` reads the live index, which may miss a
+document while a run rebuilds it, so over a changed list it reports `searchComplete: false`, never
+`evidence: "none-found"`, asks for the search to be repeated and does not count as a search without
+new passages. A view that does not state what it claims over a changed list is refused.
+`knowledge.documents.operation` records `listingChanged`.
 
 Known source/cursor refusals from the versioned document and review tools retain their rejection
 while Chat presents a localized explanation and recovery from the current document inventory

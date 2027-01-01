@@ -1,5 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
+  gitPullRequestApiUrl,
+  gitPullRequestWebUrl,
   isGitPullRequestIdentity,
   type GitPullRequestIdentity,
 } from "./git-pull-request-identity.js";
@@ -31,7 +33,15 @@ describe("remote pull request identity admission", () => {
 
   it.each([
     "http://github.com/owner/repository/pull/3387",
-    "https://github.com.attacker.test/owner/repository/pull/3387",
+    "https://www.github.com@attacker.test/owner/repository/pull/3387",
+    "https://api.github.com/owner/repository/pull/3387",
+    "https://github.com/mirror/owner/repository/pull/3387",
+    "https://github.com:8443/owner/repository/pull/3387",
+    "http://ghe.example.test/owner/repository/pull/3387",
+    "https://ghe.example.test/a/../owner/repository/pull/3387",
+    "https://ghe.example.test//owner/repository/pull/3387",
+    "https://GHE.example.test/owner/repository/pull/3387",
+    "/owner/repository/pull/3387",
     "https://github.com@attacker.test/owner/repository/pull/3387",
     "https://user:password@github.com/owner/repository/pull/3387",
     "https://github.com/other/repository/pull/3387",
@@ -45,6 +55,22 @@ describe("remote pull request identity admission", () => {
     "https://github.com/owner/repository/pull/3387\n",
   ])("rejects a noncanonical UI destination %s", (url) => {
     expect(isGitPullRequestIdentity({ ...IDENTITY, url })).toBe(false);
+  });
+
+  // A well-formed address on another server is a different server, not a malformed address. Whether
+  // it is the connected one is decided against the bound connection (githubPullProvider,
+  // githubObservationProvider and draftDeliveryFacts in keiko-server), which this form cannot know.
+  it.each([
+    ["https://github.com", "https://api.github.com"],
+    ["https://ghe.example.test", "https://ghe.example.test/api/v3"],
+    ["https://ghe.example.test:8443/git", "https://ghe.example.test:8443/git/api/v3"],
+    ["https://tenant.ghe.com", "https://api.tenant.ghe.com"],
+    ["https://github.com.attacker.test", "https://github.com.attacker.test/api/v3"],
+  ])("names the server %s of a pull request exactly", (webUrl, apiUrl) => {
+    const url = `${webUrl}/owner/repository/pull/3387`;
+    expect(isGitPullRequestIdentity({ ...IDENTITY, url })).toBe(true);
+    expect(gitPullRequestWebUrl(url, "owner/repository", 3387)).toBe(webUrl);
+    expect(gitPullRequestApiUrl({ ...IDENTITY, url })).toBe(apiUrl);
   });
 
   it.each([

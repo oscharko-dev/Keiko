@@ -13,8 +13,8 @@ import {
 import { correlationIdOrUnknown } from "./correlation.js";
 import type { ServerLogSink } from "./observability/index.js";
 import type {
+  ReleaseFetchFailureReason,
   PortableAssetRedirectFailureReason,
-  PortableFetchFailureReason,
 } from "./update-preflight-portable-shared.js";
 import type { RegistryCheckFailure, RegistryOutcome } from "./update-preflight-registry.js";
 
@@ -95,13 +95,25 @@ const PORTABLE_FETCH_FAILED_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["deadline-exceeded", "request-aborted", "network-unavailable", "unexpected-failure"],
+      values: [
+        "deadline-exceeded",
+        "request-aborted",
+        "network-unavailable",
+        "mirror-setting-invalid",
+        "unexpected-failure",
+      ],
     },
     target: {
       type: "string",
       dataClass: "safe-platform-class",
       required: true,
       values: PORTABLE_TARGET_FIELD_VALUES,
+    },
+    releaseOrigin: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["mirror"],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -161,7 +173,7 @@ const RELEASE_TRUST_VERIFY_OPERATION = defineActivityLogOperation({
   releaseImpact: "patch",
 });
 
-function portableFetchErrorKind(reason: PortableFetchFailureReason): ActivityLogErrorKind {
+function portableFetchErrorKind(reason: ReleaseFetchFailureReason): ActivityLogErrorKind {
   switch (reason) {
     case "deadline-exceeded":
       return "timeout";
@@ -169,6 +181,8 @@ function portableFetchErrorKind(reason: PortableFetchFailureReason): ActivityLog
       return "cancelled";
     case "network-unavailable":
       return "unavailable";
+    case "mirror-setting-invalid":
+      return "validation-failed";
     case "unexpected-failure":
       return "internal";
   }
@@ -214,8 +228,9 @@ export function recordPortableFetchFailure(
   sink: ServerLogSink | undefined,
   target: UpdatePortableTarget,
   assetKind: PortableFetchAssetKind,
-  reason: PortableFetchFailureReason,
+  reason: ReleaseFetchFailureReason,
   correlationId?: string,
+  releaseOrigin?: "mirror",
 ): void {
   sink?.write(
     activityLogEvent(
@@ -225,7 +240,14 @@ export function recordPortableFetchFailure(
         correlationId: correlationIdOrUnknown(correlationId),
         errorKind: portableFetchErrorKind(reason),
       },
-      { assetKind, reason, target, completeness: "complete", loss: "none" },
+      {
+        assetKind,
+        reason,
+        target,
+        ...(releaseOrigin === undefined ? {} : { releaseOrigin }),
+        completeness: "complete",
+        loss: "none",
+      },
     ),
   );
 }
@@ -434,6 +456,8 @@ const UPDATE_REGISTRY_CHECKED_OPERATION = defineActivityLogOperation({
       ],
     },
     updateAvailable: { type: "boolean", dataClass: "closed-enum", required: true },
+    proxyConfigured: { type: "boolean", dataClass: "closed-enum", required: false },
+    customCaConfigured: { type: "boolean", dataClass: "closed-enum", required: false },
     durationMs: { type: "integer", dataClass: "count", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -489,6 +513,12 @@ export function recordRegistryCheck(
         ...(registry.source === undefined ? {} : { registrySource: registry.source }),
         ...(registry.httpStatus === undefined ? {} : { httpStatus: registry.httpStatus }),
         ...(registry.sourceCause === undefined ? {} : { sourceCause: registry.sourceCause }),
+        ...(registry.proxyConfigured === undefined
+          ? {}
+          : { proxyConfigured: registry.proxyConfigured }),
+        ...(registry.customCaConfigured === undefined
+          ? {}
+          : { customCaConfigured: registry.customCaConfigured }),
         updateAvailable,
         durationMs,
         completeness: "complete",

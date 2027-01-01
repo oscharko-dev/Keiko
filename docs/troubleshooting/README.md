@@ -40,6 +40,10 @@ and if no window appears at all, see
 A command that stops at a `.keiko` folder is covered in
 [A command stops at a `.keiko` folder Keiko does not recognise yet](state-folder-not-created-by-keiko.md).
 
+A start that ends because the data folder is in use, full, locked, from a newer version or holds a
+damaged update record is covered in
+[Keiko does not start and names its data folder](data-folder-blocks-the-start.md).
+
 A window that shows “Part of Keiko could not be loaded” in a tab that stayed open across an update
 is covered in [Reload a tab that still runs the previous Keiko version](window-not-loaded-after-update.md).
 
@@ -204,46 +208,51 @@ project content.
 
 **Symptom**
 
-`keiko start` (or `npm run keiko:start`) prints
-`keiko start: UI did not become healthy (process-exited)` or
-`(health-timeout)`, followed by the Activity Log location, and exits with
-code `1`. The pid file under `.keiko/ui.pid` is removed by the
-lifecycle command before exit. Subsequent calls to `keiko status` report
-that Keiko UI is not running.
+A slow launch prints `Keiko is still starting.` once. Run `keiko status`
+with the same state folder. A tracked process can be loading before it can
+answer its health check. A second ordinary start waits for the current
+command and reuses the same launch. A stop waits its turn and rechecks the
+launch before acting. A command waiting on one launch cannot stop its replacement.
 
 **Root Cause**
 
-The lifecycle command spawns the UI process and polls
-`http://127.0.0.1:<port>/api/health` until the child process answers, exits,
-or shows no sign of life for the start window (default 20 seconds via
-`KEIKO_START_TIMEOUT_SECS`). The window bounds silence, not the whole start:
-while the UI process loads its code and initialises it records that it is
-working, and every record restarts the window. A first start after an
-installation or update can therefore take minutes (code loading under a virus
-scanner) and still succeed; `keiko start` then prints
-`Keiko is still starting.` once. On Windows a process that has not recorded
-anything yet is waited for up to five minutes, because a busy computer can
-take longer than 20 seconds before the first record.
+An installation can load thousands of files and then spend time checking
+its runtime without loading another module. A fixed window after the last
+load can expire while the main thread is still working. On macOS, Windows
+and Linux a detached launcher follows startup steps associated with the
+current launch. A new counter value restarts the silence window (default
+20 seconds via `KEIKO_START_TIMEOUT_SECS`). Each observed change adds 250 ms
+to the silence allowance, up to two extra minutes. A blocking step can
+also announce a bound of up to two minutes. Before the first record the
+launcher allows five minutes. A shorter explicit window below 20 seconds
+also shortens this initial wait. The overall ceiling is fifteen minutes
+or an explicitly longer window. An installed native supervisor admits
+the process within the start window and then holds it for the same
+ceiling; at the ceiling it ends a start that was never confirmed.
 
-A UI process that is alive but did not answer in time is never ended
-(`still-starting`): `keiko start` names its process id and the address, leaves
-it running and exits with code `1`. Run `keiko start` again in a few minutes;
-it recognises that process and opens Keiko. If that does not help, run
-`keiko stop` first. During an npm update such a start does not take the new
-version back: the update stays open, and the first start after that Keiko ended finishes it.
-If the new version never answers, run `keiko stop` and install the version you
-had with `npm install -g @oscharko-dev/keiko@<version>`; the next start ends the
-open update. An older version does not open a store a newer one already converted.
-This also applies to a start that still shows life after
-fifteen minutes. Fifteen minutes is four
-times the slowest start measured (239 seconds, x64 Node under emulation on
-Windows on ARM); a first start on native x64 hardware has not been measured.
+An upgrade of stored data, or the check of a store above 64 MiB, blocks
+the main thread. A second thread then records a step each second in which
+the process used the processor or the disk, and each record allows two
+minutes of silence. During an upgrade the launcher says that Keiko brings
+the saved data up to date, and `cli.lifecycle.health` carries
+`dataUpgrade`. An upgrade that is ended is undone completely and begins
+again at the next start.
 
-The error is emitted when the child process exited (`process-exited`,
-recorded in the Activity Log as `process.fatal`) or went quiet for a whole
-window (`health-timeout`, only when `keiko portable launch` owns the start). The `cli.lifecycle.health` line carries `lifeSigns`,
-the number of times a sign of life restarted the window: `0` means the UI
-process never reported, a larger number that it worked and then stopped.
+A matching health reply confirms readiness. A process exit is reported
+immediately as `process-exited`. When progress stops and health stays
+unreachable, the launcher rechecks ownership, health and progress before
+stopping its verified detached child. It removes the PID record only after
+confirmed exit. Check `cli.lifecycle.health` for `health-timeout` and the stop
+events. The `lifeSigns` count records observed progress, including the first
+record. `unreadableSigns` counts failed reads.
+
+If readiness or ownership remains uncertain, the launcher names the
+tracked process and gives recovery steps (`still-starting`). This includes
+a launch still advancing at the overall ceiling. Run `keiko status` to check
+readiness, `keiko start` to open an instance once it answers, or `keiko stop`
+to stop it. An npm update stays pending while its UI may still be alive.
+If the new version never answers, stop it before reinstalling the previous
+version. An older version cannot open a store a newer one already converted.
 
 **Diagnostic Steps**
 
@@ -284,10 +293,8 @@ than a process crash.
   `startupSign: record-unavailable` or `write-failed` (the state directory was
   not writable for it), or the launcher's line counts `unreadableSigns` (a link
   or a non-regular file at `ui.starting`). Raise the window for that host by exporting
-  `KEIKO_START_TIMEOUT_SECS=60` before invoking `keiko start` or
+  `KEIKO_START_TIMEOUT_SECS=360` before invoking `keiko start` or
   `npm run keiko:start`, and check the state directory's permissions.
-- The waiting described above applies to Windows; on macOS and Linux the start
-  window is the fixed 20 seconds it always was.
 - `keiko start: cannot create the Keiko state directory in the current working
 directory` means Keiko was started from a folder the account cannot write to,
   for example `C:\Windows\System32` from a scheduled task or a shortcut
@@ -796,6 +803,13 @@ Knowledge corpus appear empty after a restart, and a sibling file named
 `<db>.corrupt.<timestamp>` plus `<db>.corrupt.<timestamp>.diagnostic.json`
 has appeared next to the database file (for example under `~/.keiko/`).
 
+For each of these stores Keiko also says so in the app, for example “Your chats and projects could not
+be read”, with
+the place of the original file and a button for the error report. The notice stays until a person
+closes it; closing it leaves a `<db>.corrupt.<timestamp>.acknowledged` file beside the original and
+deletes nothing. The Activity Log records `store.quarantined` for the UI database, and `store.damaged-notice-closed`
+once the notice was closed.
+
 **Root Cause**
 
 Each store opens its SQLite database behind a shared corruption classifier
@@ -825,6 +839,7 @@ store was **not** quarantined and the empty state has a different cause
 
 **Resolution**
 
+- A backup of the data folder exists: stop Keiko, put the backup in place and start again.
 - Corruption confirmed (`errcode` 11/26): the quarantined
   `*.corrupt.<timestamp>` file is preserved for forensics; you may attempt
   recovery with `sqlite3 <quarantined> ".recover"` into a new file, then
@@ -1201,8 +1216,8 @@ A repository that cannot be opened because it holds a large untracked tree (an u
 
 ---
 
-A verification run whose packages could not be installed (`registry-*` or
-`lockfile-registry-mismatch`) is covered in
+A verification run whose packages could not be installed or used (`registry-*`,
+`lockfile-registry-mismatch` or `installed-platform-foreign`) is covered in
 [A governed check cannot install the project's packages](./governed-check-package-registry.md).
 
 ---
@@ -1223,5 +1238,30 @@ A verification run whose packages could not be installed (`registry-*` or
 - [Task workspace identity rule retired](./task-workspace-identity-rule-retired.md) — the Coding Workbench refuses to bind a previously bound repository because its managed workspace was registered under a retired identity rule; re-register it through the operator-approved repair.
 - [Start a coding run on an npm installation](./coding-workbench-npm-installation-runtime.md) — "Starting a coding run stays unavailable until this installation's coding runtime is confirmed active" on an npm-installed Keiko: install `@oscharko-dev/keiko-coding-runtime-darwin-arm64` or `-darwin-x64` next to Keiko (1.1.2).
 - [Coding Workbench run blocked inside a task workspace](./coding-workbench-task-workspace-run-blocked.md) — every edit refused as out of scope, or every verification failing as `WORKSPACE_TRUST_REQUIRED`/`PROJECT_NOT_FOUND`, inside a managed task worktree; the 2026-09-03 repair and the gateway readiness step. Also: binding a trusted repository failing `PROVISIONING_FAILED` after the worktree was created (script-trust derivation refused the managed root, 2026-09-10), and a run failing `runtime-failed` on its first large edit because the durable history gate refused the sidecar's record of a legitimate changeset (2026-09-10); every `keiko_verification` failing with `PathDeniedError` because the raw status reader's filesystem helpers asked the plain port for a managed worktree below `.keiko` (2026-09-10); every verification failing with a bare `Error` because the repository tracks `.idea/` and the raw status reader treated a deny-listed path as an incomplete snapshot (2026-09-10); a run failing on its first turn after three `invalid-shape` rejections of one tool call because the gateway's correction never named the missing required properties (2026-09-10); and a run ending as `cancelled` that nobody stopped, because the server process shut down under it and the activity log recorded only the shapes that left behind (2026-09-10); and a run ending as failed with `edits-blocked` or `edit-retries-exhausted` after its governed edits were refused with the same reason several times in a row (#3873).
+- [Coding Workbench cannot undo because the data folder path is too long](./coding-workbench-undo-path-too-long.md) — a finished Windows task shows "You can’t undo these changes"; move the data folder to a shorter path without losing it.
 
 For new entries, follow the [troubleshooting entry template](./_template.md).
+
+### Knowledge Pods take longer to open after an update
+
+**Symptom**
+
+The first start after an update takes longer on a computer with many indexed passages.
+
+**Root Cause**
+
+Upgrading a store older than schema 36 builds a lookup index over the stored vectors. The time
+depends on the number of passages and disk speed. Keiko 1.7.2 and earlier refuse the upgraded
+store. Each later schema upgrade also requires a binary that understands that version.
+
+**Diagnostic Steps**
+
+Look for `knowledge.store.migrated` in the Activity Log. `vectorIndexBuilt` identifies an upgrade
+that included this index and `durationMs` measures the entire upgrade through commit.
+A second normal open skips that work.
+
+**Resolution**
+
+Allow the first open to finish. Before updating, stop Keiko and back up the complete data
+directory. To roll back, stop Keiko and restore that pre-update copy and its matching key
+material before starting the matching older version. Keep the upgraded copy separate.

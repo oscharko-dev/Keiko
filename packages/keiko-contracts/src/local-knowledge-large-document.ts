@@ -30,6 +30,8 @@ export interface LargeDocumentResourcePolicy {
   readonly maxParserUnits: number;
   readonly maxParserObjects: number;
   readonly maxChunkCount: number;
+  // Planned batches of missing passages per document per run, before deduplication,
+  // transport splitting and retries. A new run gets a fresh allowance.
   readonly maxEmbeddingBatchCount: number;
   // Longest time one unit of work may run without finishing: a whole standard-path document, or
   // one page window of a progressive document. It catches a stalled parser; it never ends a
@@ -230,7 +232,8 @@ export interface ExtractionCheckpointRecord {
   // What the windows so far proved to be repeated page furniture, as digests in the order they
   // were learned. A resumed run needs it: a header missing from the last window is not learned
   // back by reading that window again. Absent when the stored value cannot be read, which makes the
-  // checkpoint unusable for a resume, never a run that knows nothing.
+  // checkpoint unusable for a resume, never a run that knows nothing. A writer that leaves it out keeps
+  // what the row holds; only a new row starts with nothing learned.
   readonly learnedFurniture?: readonly string[] | undefined;
   // The document's real page count once the progressive parser has opened it. Body-free: a count.
   // Absent on rows written before it was stored and on strategies that do not know it up front.

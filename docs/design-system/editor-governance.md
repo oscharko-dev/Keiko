@@ -66,7 +66,7 @@ The following are **not** acceptable substitutes for the 0.4.0 references and mu
   purely from `--ed-*` tokens through `packages/keiko-editor/src/monaco/theme.ts`. Falling back to a built-in theme,
   even temporarily, breaks the syntax-palette and chrome contract proven in `editor-theme.html`.
 - **A second set of file icons, or a blank glyph.** Wherever a file name carries an icon, it is the one its type has in
-  `files.html`. A list that shows whole paths, such as the Workbench's changes or the search results, may do without. A
+  `files.html`, and `files.html#named` says where a name carries one. A
   new format is added there first and generated into the product; the plain file icon stands only for a type
   Keiko does not know.
 - **Bespoke editor-only CSS** invented to approximate a reference instead of consuming the `--ed-*` families and `.ev-*`

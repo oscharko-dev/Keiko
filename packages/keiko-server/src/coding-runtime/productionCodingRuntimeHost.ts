@@ -133,6 +133,7 @@ export interface CodingRuntimeTaskDispatchRequest extends CodingRuntimeRunOperat
 /** One undo or restore of the run's newest turn, admitted like any other operator operation. */
 export interface CodingRuntimeRevertRequest extends CodingRuntimeRunOperation {
   readonly action: CodingWorkbenchRuntimeRevertAction;
+  readonly includePaths?: readonly string[] | undefined;
   /** Request-scoped diagnostic join; never persisted or forwarded to the model. */
   readonly correlationId?: string | undefined;
 }
@@ -303,6 +304,7 @@ const OPTIONAL_RUNTIME_CAPABILITY_KEYS = [
   "runEffort",
   "envelopeDurationExhausted",
   "taskHasShellTool",
+  "runShellWithheld",
   "toolBudgetExhausted",
   "sweepOrphanedRunState",
   "confirmRunProtection",

@@ -1,4 +1,4 @@
-// How the release lab runs npm and npx. On Windows both are .cmd files, which only run through
+// How the release lab runs host commands such as npm. On Windows .cmd files run through
 // cmd.exe, and Node joins a shell command's arguments with spaces without quoting them. Every
 // argument is therefore quoted for cmd.exe, and a value whose characters a quoted cmd.exe argument
 // cannot carry literally is refused before any command runs (#4857).

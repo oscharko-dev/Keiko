@@ -56,6 +56,14 @@
   --ed-indent-guide-active: var(--line-strong);
   --ed-whitespace: color-mix(in oklch, var(--fg) 22%, transparent);
 
+  /* Colours a Windows contrast theme has to replace (see the forced-colors block below). */
+  --ed-selection-fg: var(--ed-fg);
+  --ed-suggest-sel-fg: var(--ed-fg);
+  --ed-suggest-sel-match: var(--ed-suggest-match);
+  --ed-line-active-border: transparent;
+  --ed-find-match-border: transparent;
+  --ed-bracket-match-bg: #0064001a;
+
   /* ---- focus ring / keyboard-visible chrome ---- *
      Two-tone ring (matches the base :focus-visible model): an inner separator
      in the editor well + the accent ring outside it, so it stays ≥3:1 visible
@@ -222,6 +230,8 @@
   }
 }
 [data-hc="more"] {
+  --ed-find-match-border: var(--ed-focus);
+  --ed-line-active-border: var(--line-strong);
   --ed-bg: oklch(0.07 0.004 160);
   --ed-bg-gutter: oklch(0.07 0.004 160);
   --ed-fg: #ffffff;
@@ -259,4 +269,77 @@
   --ed-syn-punct: #0a5e75;
   --ed-syn-regexp: #8a2020;
   --ed-ghost: oklch(0.42 0.01 160);
+}
+/* Marks get a visible edge here, in both themes. */
+@media (prefers-contrast: more) {
+  :root {
+    --ed-find-match-border: var(--ed-focus);
+    --ed-line-active-border: var(--line-strong);
+  }
+}
+
+/* ===== WINDOWS CONTRAST THEMES (forced colors). The editor switches forced
+   recolouring off, so Keiko's editor colours are system colours of the person's
+   theme here; Monaco's other parts come from its own high-contrast theme. A
+   mark that lies behind text is a border or the Highlight / HighlightText pair,
+   never a tint. ===== */
+@media (forced-colors: active) {
+  :root,
+  :root[data-theme] {
+    --ed-syn-comment: var(--ed-fg);
+    --ed-syn-string: var(--ed-fg);
+    --ed-syn-number: var(--ed-fg);
+    --ed-syn-constant: var(--ed-fg);
+    --ed-syn-keyword: var(--ed-fg);
+    --ed-syn-type: var(--ed-fg);
+    --ed-syn-function: var(--ed-fg);
+    --ed-syn-property: var(--ed-fg);
+    --ed-syn-variable: var(--ed-fg);
+    --ed-syn-operator: var(--ed-fg);
+    --ed-syn-punct: var(--ed-fg);
+    --ed-syn-regexp: var(--ed-fg);
+    --ed-bg: Canvas;
+    --ed-bg-gutter: Canvas;
+    --ed-fg: CanvasText;
+    --ed-gutter-fg: CanvasText;
+    --ed-gutter-fg-active: CanvasText;
+    --ed-cursor: CanvasText;
+    --ed-selection: Highlight;
+    --ed-selection-blur: Highlight;
+    --ed-selection-fg: HighlightText;
+    --ed-line-active: transparent;
+    --ed-line-active-border: GrayText;
+    --ed-find-match: transparent;
+    --ed-find-match-active: transparent;
+    --ed-find-match-border: Highlight;
+    --ed-focus: Highlight;
+    --ed-focus-inner: Canvas;
+    --ed-bracket-match: CanvasText;
+    --ed-bracket-match-bg: transparent;
+    --ed-indent-guide: GrayText;
+    --ed-indent-guide-active: CanvasText;
+    --ed-whitespace: GrayText;
+    --ed-diff-ins-line: transparent;
+    --ed-diff-ins-text: transparent;
+    --ed-diff-rem-line: transparent;
+    --ed-diff-rem-text: transparent;
+    --ed-diff-ins-gutter: CanvasText;
+    --ed-diff-rem-gutter: CanvasText;
+    --ed-diff-chg-gutter: CanvasText;
+    --ed-error: CanvasText;
+    --ed-warn: CanvasText;
+    --ed-info: CanvasText;
+    --ed-hint: CanvasText;
+    --ed-agent-ghost: GrayText;
+    --ed-ghost: GrayText;
+    --ed-inlay-fg: GrayText;
+    --ed-inlay-bg: transparent;
+    --ed-suggest-bg: Canvas;
+    --ed-suggest-sel: Highlight;
+    --ed-suggest-sel-fg: HighlightText;
+    --ed-suggest-match: CanvasText;
+    --ed-suggest-sel-match: HighlightText;
+    --ed-minimap-bg: Canvas;
+    --ed-minimap-slider: transparent;
+  }
 }

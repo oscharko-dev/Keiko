@@ -1,0 +1,18 @@
+#history-rows [data-history-row].history-selected {
+  background: var(--control-selected);
+}
+
+#history-rows [data-history-action="read"] {
+  white-space: normal;
+  text-align: start;
+  font-weight: var(--weight-semibold);
+}
+
+#history-rows [data-history-row] > .stack {
+  min-inline-size: 0;
+}
+
+/* Keep the live region mounted when there is no announcement to show. */
+.history-feedback:empty {
+  position: absolute;
+}

@@ -1,8 +1,5 @@
-// Prepared-statement helpers for the `chunks` table (Epic #189, Issue #195). Every helper
-// wraps a single statement so the runner can compose them inside a transaction in
-// `chunker-runner.ts`. The runner is the only module that issues transactions for chunks —
-// mirrors the `discovery/persist.ts` boundary convention so a per-document failure rolls
-// back exactly the rows from that document.
+// Prepared-statement helpers for the `chunks` table (Epic #189, Issue #195). Callers own the transaction
+// so chunk deletion and vector index invalidation roll back together.
 
 import type {
   ChunkId,
@@ -12,6 +9,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import type { DatabaseSync } from "node:sqlite";
 
+import { invalidateVectorIndexStateForCapsule } from "../indexing/vector-index-state.js";
 import { DEFAULT_CHUNKING_STRATEGY_KEY } from "./types.js";
 
 const INSERT_CHUNK_SQL = [
@@ -101,7 +99,11 @@ export function deleteChunksForDocument(
   capsuleId: KnowledgeCapsuleId,
   documentId: DocumentId,
 ): void {
-  db.prepare(DELETE_CHUNKS_FOR_DOCUMENT_SQL).run({ c: capsuleId, d: documentId });
+  const { changes } = db
+    .prepare(DELETE_CHUNKS_FOR_DOCUMENT_SQL)
+    .run({ c: capsuleId, d: documentId });
+  // Deleting chunks cascades to vectors. Most extraction windows have no early chunks.
+  if (changes > 0) invalidateVectorIndexStateForCapsule(db, capsuleId);
 }
 
 interface CountRow {

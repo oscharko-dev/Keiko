@@ -112,6 +112,12 @@ describe("bound GitHub Pod in the native Coding MCP relay", () => {
     await relay.connect?.("wiki", RUN);
     await relay.connect?.(CODING_GITHUB_SERVER_NAME, RUN);
     expect(base.connect).toHaveBeenCalledExactlyOnceWith("wiki", RUN);
+    // The run's catalogue pin reaches the connection that serves the configured server.
+    const request = new Request("https://relay.example.test/mcp");
+    const context = {} as ManagedMcpInvocationContext;
+    const checkCatalog = vi.fn();
+    await relay.serve("wiki", request, context, checkCatalog);
+    expect(base.serve).toHaveBeenCalledExactlyOnceWith("wiki", request, context, checkCatalog);
   });
 
   it("keeps malformed JSON with the SDK and records the relay refusal without its body", async ({

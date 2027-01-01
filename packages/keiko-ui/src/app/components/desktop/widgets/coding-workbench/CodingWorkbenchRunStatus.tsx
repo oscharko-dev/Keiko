@@ -45,7 +45,7 @@ import {
   type OnUnprotectedAnswered,
   CodingWorkbenchUnprotectedChoice,
 } from "./CodingWorkbenchUnprotectedChoice";
-import { useProtectionNotice } from "./protectionNoticeState";
+import { useProtectionNotice, useWindowsCommandsNotice } from "./protectionNoticeState";
 import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchRunStatus.module.css";
 import { useSecondClock } from "./useSecondClock";
@@ -388,7 +388,9 @@ export function runProtection(
   // While a new Start is pending the displayed run is not the one being reported, so its notice
   // waits until the Start settles and that run is shown again.
   const run = state.run.value;
-  if (starting || run?.processGuardUnavailable !== true) return undefined;
+  if (starting || run?.processGuardUnavailable !== true)
+    return state.runtime.value?.windowsNativeCommands === true ? "windows-chosen" : undefined;
+  if (run.windowsSandboxDeclined === true) return "windows-chosen";
   if (run.windowsProcessTracking !== true) return "macos";
   return run.processGuardUnanswered === true ? "windows-unanswered" : "windows";
 }
@@ -456,6 +458,19 @@ function UnprotectedAnswer({
   );
 }
 
+// A restored Windows run can predate standalone execution. Keep its guard facts in the
+// run details, but wait for current readiness before announcing how new commands run.
+function protectionNotice(
+  state: CodingWorkbenchRuntimeState,
+  protection: RunProtection | undefined,
+): RunProtection | undefined {
+  if (protection !== "windows" && protection !== "windows-unanswered") return protection;
+  if (activeRunState(state.run.value?.state)) return protection;
+  const runtime = state.runtime.value;
+  if (runtime === null) return undefined;
+  return runtime.windowsNativeCommands === true ? "windows-chosen" : protection;
+}
+
 // The notice and the details that keep its words after it is closed. Where the information panel
 // holds the details, the focus goes to the status line of the run the notice was about.
 function ProtectionAndReadiness({
@@ -474,14 +489,20 @@ function ProtectionAndReadiness({
   readonly children: ReactNode;
 }): ReactNode {
   const details = useRef<HTMLElement>(null);
-  const notice = useProtectionNotice(protection === undefined ? undefined : state.run.value?.runId);
+  const message = protectionNotice(state, protection);
+  const nativeWindows = message === "windows-chosen";
+  const fallback = useProtectionNotice(
+    message === undefined || nativeWindows ? undefined : state.run.value?.runId,
+  );
+  const installation = useWindowsCommandsNotice(nativeWindows);
+  const notice = nativeWindows ? installation : fallback;
   const question = openUnprotectedQuestion(state);
   return (
     <>
       <UnprotectedAnswer question={question} run={state.run.value} statusRef={statusRef} />
-      {protection !== undefined && notice.open && question === undefined ? (
+      {message !== undefined && notice.open && question === undefined ? (
         <CodingWorkbenchProtectionNotice
-          protection={protection}
+          protection={message}
           focusAfter={showReadiness ? details : statusRef}
           onClose={notice.close}
         />
@@ -508,8 +529,8 @@ function ProtectionAndReadiness({
  * outside the region, so a screen reader announced "Running" for the whole outage. The other
  * phases change with every tool call and would make the region chatter.
  */
-// The live run status sentence, which is also the line's visible text. While the model still needs
-// setting up it leaves that to the setup hint (#4848).
+// Keep the idle sentence in the live region when a run ends. Setup hints and any
+// additional readiness problems still have their own visible text.
 function RunStatusSummary({
   state,
   researchGrant,
@@ -525,6 +546,16 @@ function RunStatusSummary({
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const setupStep = useWorkbenchModelSetupStep();
+  const sentence = runStatusAnnouncement(
+    state,
+    t,
+    researchGrant,
+    phase,
+    awaits,
+    setupStep,
+    missedStepCount,
+  );
+  const idle = t("codingWorkbench.announcement.noActiveRun");
   return (
     <span
       className={styles.cmpRunStatusSummary}
@@ -533,7 +564,14 @@ function RunStatusSummary({
       aria-live="polite"
       aria-atomic="true"
     >
-      {runStatusAnnouncement(state, t, researchGrant, phase, awaits, setupStep, missedStepCount)}
+      {sentence.startsWith(idle) ? (
+        <>
+          <span className="sr-only">{idle}</span>
+          {sentence.slice(idle.length)}
+        </>
+      ) : (
+        sentence
+      )}
     </span>
   );
 }

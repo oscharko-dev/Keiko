@@ -4,7 +4,7 @@
 //       facts and builds the pre-merge context: the readiness summary (mergeable + severity-ranked
 //       blockers), the eligible merge strategies (policy ∩ provider capability — never a hard-coded UI
 //       default), the recommendation, the effective policy decision, and whether final approval is
-//       required. Never mutates, never records evidence.
+//       required. Records the observed availability without issuing a claim or mutating the repository.
 //   * POST /api/git-delivery/merge/approve  — Mints the server-issued approval claim the default
 //       approval-gated merge policy pack (KEIKO_DEFAULT_MERGE_POLICY_PACK) requires before execute may
 //       proceed. Before this route existed, no HTTP path anywhere could produce a
@@ -31,11 +31,11 @@ import type {
   GitDeliveryApprovalRequirement,
 } from "@oscharko-dev/keiko-contracts";
 import { isGitDeliveryMergeStrategyHint } from "@oscharko-dev/keiko-contracts/runtime/git-delivery";
-import type { GitMergeCommand } from "@oscharko-dev/keiko-tools";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
+import type { GitMergeCommand, GitMergeProviderReadiness } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
@@ -51,18 +51,25 @@ import {
   KEIKO_DEFAULT_MERGE_POLICY_PACK,
   readMergeProviderReadiness,
   type GitDeliveryMergeSeams,
+  type MergeAvailability,
 } from "./mergeExecution.js";
-import { isOwnerAndRepo, isPrNumberString, isSafeGitRef } from "./requestGuards.js";
+import { isPlainObject, isOwnerAndRepo, isPrNumberString, isSafeGitRef } from "./requestGuards.js";
 import {
+  approvedRepositoryDigest,
   createGitDeliveryMutationValidator,
   createGitDeliveryWorktreeRequestErrors,
   gitDeliveryAuthorityContinuityGuard,
   gitDeliveryAuthorityGate,
-  prepareGitDeliveryRequest,
+  inspectGitDeliveryAuthority,
+  logGitDeliveryRepositoryMismatch,
+  prepareGitHubDeliveryRequest,
+  type GitDeliveryAuthorityAuditSeams,
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryWorktreeErrorCode,
+  type GitDeliveryValidation,
 } from "./requestPreparation.js";
+import { githubOriginDigest, type GitHubRepositoryOrigin } from "../github/repositoryOrigin.js";
 import type { GitDeliveryDeliveredPullRequestAdmission } from "./runBoundAuthority.js";
 
 // ─── Error envelope ───────────────────────────────────────────────────────────────────────────
@@ -72,7 +79,7 @@ export type GitDeliveryMergeErrorCode = GitDeliveryWorktreeErrorCode<"MERGE">;
 const MERGE_REQUEST_ERRORS = createGitDeliveryWorktreeRequestErrors("MERGE");
 
 // #3384 B5-8: the ONE place this route group names its request's GitHub mutation target for
-// `prepareGitDeliveryRequest`'s repository-binding check.
+// `prepareGitHubDeliveryRequest`'s repository-binding check.
 function mergeOwnerAndRepoOf(value: ValidatedRequest): string {
   return value.command.ownerAndRepo;
 }
@@ -96,6 +103,7 @@ const ALLOWED_KEYS: ReadonlySet<string> = new Set([
   "mergeStrategy",
   "deleteBranchAfterMerge",
   "expectedHeadRefHash",
+  "expectedRepositoryDigest",
   "approval",
 ]);
 
@@ -103,6 +111,7 @@ interface ValidatedRequest {
   readonly projectId: string;
   readonly command: GitMergeCommand;
   readonly approval: ParsedGitDeliveryApprovalRequest;
+  readonly expectedRepositoryDigest?: string;
 }
 
 function optionalBool(value: unknown): boolean | undefined {
@@ -144,20 +153,44 @@ function buildMergeCommand(parsed: Record<string, unknown>): GitMergeCommand | u
   };
 }
 
-const validate = createGitDeliveryMutationValidator({
+const validateCommand = createGitDeliveryMutationValidator({
   allowedKeys: ALLOWED_KEYS,
   errors: MERGE_REQUEST_ERRORS,
   buildCommand: buildMergeCommand,
 });
 
+function validate(parsed: unknown): GitDeliveryValidation<ValidatedRequest> {
+  const result = validateCommand(parsed);
+  if (result.kind === "err" || !isPlainObject(parsed)) return result;
+  const digest = parsed.expectedRepositoryDigest;
+  if (digest === undefined) return result;
+  if (typeof digest !== "string" || !/^[0-9a-f]{64}$/u.test(digest))
+    return { kind: "err", result: MERGE_REQUEST_ERRORS.badRequest } as const;
+  return { kind: "ok", value: { ...result.value, expectedRepositoryDigest: digest } } as const;
+}
+
 // Shared by preview/approve/execute — the identical read/validate/resolve-workspace prologue plus
 // the #3384 B5-8 repository-binding check against `mergeOwnerAndRepoOf`. Extracted purely to keep
 // each call site under the repo's max-lines-per-function bar — no behavioral seam of its own.
-function prepareMergeRequest(
+async function prepareMergeRequest(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-): ReturnType<typeof prepareGitDeliveryRequest<ValidatedRequest>> {
-  return prepareGitDeliveryRequest(ctx, deps, MERGE_REQUEST_ERRORS, validate, mergeOwnerAndRepoOf);
+): ReturnType<typeof prepareGitHubDeliveryRequest<ValidatedRequest>> {
+  const prepared = await prepareGitHubDeliveryRequest<ValidatedRequest>(
+    ctx,
+    deps,
+    MERGE_REQUEST_ERRORS,
+    validate,
+    mergeOwnerAndRepoOf,
+  );
+  if (!prepared.ok) return prepared;
+  const expected = prepared.value.expectedRepositoryDigest;
+  if (expected === undefined || expected === githubOriginDigest(prepared.origin)) return prepared;
+  logGitDeliveryRepositoryMismatch(ctx, processServerLogSink());
+  return {
+    ok: false,
+    result: MERGE_REQUEST_ERRORS.repositoryMismatch ?? MERGE_REQUEST_ERRORS.badRequest,
+  };
 }
 
 // ─── Preview handler (read-only) ────────────────────────────────────────────────────────────────
@@ -170,8 +203,9 @@ export const createHandleMergePreview = (
     const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
     const prepared = await prepareMergeRequest(ctx, deps);
     if (!prepared.ok) return prepared.result;
-    const { workspace } = prepared;
+    const { workspace, origin } = prepared;
     const { command } = prepared.value;
+    const repositoryDigest = githubOriginDigest(origin);
     const packs = seams.policyPacks ?? defaultMintableRepoPack(KEIKO_DEFAULT_MERGE_POLICY_PACK);
     const strategyPolicy = seams.strategyPolicy ?? {
       allowedStrategies: ["squash", "rebase", "merge-commit", "provider-default"],
@@ -179,13 +213,23 @@ export const createHandleMergePreview = (
     const provider = await readMergeProviderReadiness(
       command,
       workspace,
-      seams,
+      {
+        ...seams,
+        repositoryDigest,
+        inspectAuthority: (observed) =>
+          previewAuthority(deps, prepared.value, workspace, origin, observed),
+      },
       correlationId,
       deps,
     );
     return {
       status: 200,
-      body: deps.redactor(buildGitDeliveryMergePreview(command, provider, packs, strategyPolicy)),
+      body: deps.redactor({
+        ...buildGitDeliveryMergePreview(command, provider, packs, strategyPolicy),
+        mergeAuthority: provider.mergeAuthority,
+        repositoryDigest,
+        server: origin.webUrl,
+      }),
     };
   };
 };
@@ -207,17 +251,58 @@ export interface GitDeliveryMergeApproveResponseBody {
 function deliveredPullRequestAdmission(
   deps: Pick<UiHandlerDeps, "codingRuntimeSnapshotStore">,
   command: GitMergeCommand,
+  origin: GitHubRepositoryOrigin,
 ): GitDeliveryDeliveredPullRequestAdmission | undefined {
   const port = deps.codingRuntimeSnapshotStore?.deliveredPullRequests;
   if (port === undefined) return undefined;
   return {
     port,
     scope: {
-      remoteDigest: codingWorkbenchRemoteDigest(command.ownerAndRepo),
+      remoteDigest: githubOriginDigest(origin),
       prNumber: Number(command.prExternalId),
     },
     headSha: command.expectedHeadRefHash,
   };
+}
+
+function mergeAuthorityAudit(
+  deps: Pick<UiHandlerDeps, "codingRuntimeSnapshotStore">,
+  command: GitMergeCommand,
+  origin: GitHubRepositoryOrigin,
+  logSink: GitDeliveryMergeSeams["activityLog"],
+): GitDeliveryAuthorityAuditSeams {
+  return {
+    logSink,
+    // Approve and execute enforce the merge's mode-independent final approval on this command.
+    deliveryApprovalDeferred: true,
+    deliveredPullRequest: deliveredPullRequestAdmission(deps, command, origin),
+  };
+}
+
+function previewAuthority(
+  deps: UiHandlerDeps,
+  { command, projectId }: ValidatedRequest,
+  workspace: WorkspaceInfo,
+  origin: GitHubRepositoryOrigin,
+  provider: GitMergeProviderReadiness,
+): MergeAvailability {
+  if (
+    provider.providerError === true ||
+    provider.pullRequest === undefined ||
+    provider.headRefHash === undefined
+  )
+    return "unavailable";
+  const observed = { ...command, expectedHeadRefHash: provider.headRefHash };
+  const authority = inspectGitDeliveryAuthority(
+    deps,
+    projectId,
+    workspace,
+    "merge",
+    mergeAuthorityTarget(observed, origin),
+    mergeAuthorityAudit(deps, observed, origin, undefined),
+  );
+  if (authority.allowed) return "available";
+  return authority.reason === "accepted-run-unavailable" ? "no-code-task" : "unavailable";
 }
 
 export const createHandleMergeApprove = (
@@ -230,7 +315,7 @@ export const createHandleMergeApprove = (
     // body — the binding-hash consume() already enforces then matches by construction.
     const prepared = await prepareMergeRequest(ctx, deps);
     if (!prepared.ok) return prepared.result;
-    const { workspace } = prepared;
+    const { workspace, origin } = prepared;
     const { projectId, command } = prepared.value;
     const authority = gitDeliveryAuthorityGate(
       ctx,
@@ -238,18 +323,8 @@ export const createHandleMergeApprove = (
       projectId,
       workspace,
       "merge",
-      {
-        headBranchName: command.headBranchName,
-        baseBranchName: command.baseBranchName,
-      },
-      {
-        logSink: seams.activityLog,
-        // Final-audit F2/#3390 (ADR-0138 D2): merge's own execute path already enforces a
-        // mandatory, mode-independent consumed approval below, so this coarse admission layer
-        // defers to it instead of demanding a second claim.
-        deliveryApprovalDeferred: true,
-        deliveredPullRequest: deliveredPullRequestAdmission(deps, command),
-      },
+      mergeAuthorityTarget(command, origin),
+      mergeAuthorityAudit(deps, command, origin, seams.activityLog),
     );
     if (!authority.allowed) return authority.result;
     const store = seams.approvalStore ?? DEFAULT_GIT_DELIVERY_APPROVAL_STORE;
@@ -260,6 +335,7 @@ export const createHandleMergeApprove = (
         command,
         runId: authority.runId,
         envelopeDigest: authority.envelopeDigest,
+        ...approvedRepositoryDigest(origin),
       },
       approvedByUserId: GIT_DELIVERY_LOCAL_OPERATOR_ID,
       nowMs: (seams.now ?? Date.now)(),
@@ -275,11 +351,19 @@ export const createHandleMergeApprove = (
 
 // ─── Execute handler (governed) ───────────────────────────────────────────────────────────────
 
-function mergeAuthorityTarget(command: GitMergeCommand): {
+function mergeAuthorityTarget(
+  command: GitMergeCommand,
+  origin: GitHubRepositoryOrigin,
+): {
   readonly headBranchName: string;
   readonly baseBranchName: string;
+  readonly repositoryDigest: string;
 } {
-  return { headBranchName: command.headBranchName, baseBranchName: command.baseBranchName };
+  return {
+    headBranchName: command.headBranchName,
+    baseBranchName: command.baseBranchName,
+    repositoryDigest: githubOriginDigest(origin),
+  };
 }
 
 type MergeAuthorityTarget = ReturnType<typeof mergeAuthorityTarget>;
@@ -289,6 +373,7 @@ interface GovernedMergeDispatch {
   readonly deps: UiHandlerDeps;
   readonly seams: GitDeliveryMergeSeams;
   readonly command: GitMergeCommand;
+  readonly origin: GitHubRepositoryOrigin;
   readonly verifiedApproval: GitDeliveryApprovalRequirement;
   readonly workspace: WorkspaceInfo;
   readonly projectId: string;
@@ -306,6 +391,7 @@ function mergeContinuityGuards({
   authority,
   seams,
   command,
+  origin,
 }: GovernedMergeDispatch): Pick<
   GitDeliveryMergeSeams,
   "beforeRemoteDispatch" | "beforeMergeFollowUp"
@@ -323,7 +409,7 @@ function mergeContinuityGuards({
     audit: {
       logSink: seams.activityLog,
       deliveryApprovalDeferred: true,
-      deliveredPullRequest: deliveredPullRequestAdmission(deps, command),
+      deliveredPullRequest: deliveredPullRequestAdmission(deps, command, origin),
     },
   };
   return {
@@ -350,7 +436,7 @@ async function dispatchGovernedMerge(input: GovernedMergeDispatch): Promise<Rout
       verifiedApproval,
       workspace,
       deps,
-      { ...seams, ...guards },
+      { ...seams, ...guards, repositoryDigest: input.target.repositoryDigest },
       correlationId,
     );
     // The continuity guard denied mid-flight (revoked/replaced authority): nothing was dispatched, and
@@ -372,14 +458,18 @@ async function handleMergeExecute(
   const correlationId = ctx.correlationId ?? UNKNOWN_CORRELATION_ID;
   const prepared = await prepareMergeRequest(ctx, deps);
   if (!prepared.ok) return prepared.result;
-  const { workspace } = prepared;
+  const { workspace, origin } = prepared;
   const { projectId, command, approval } = prepared.value;
-  const target = mergeAuthorityTarget(command);
-  const authority = gitDeliveryAuthorityGate(ctx, deps, projectId, workspace, "merge", target, {
-    logSink: seams.activityLog,
-    deliveryApprovalDeferred: true,
-    deliveredPullRequest: deliveredPullRequestAdmission(deps, command),
-  });
+  const target = mergeAuthorityTarget(command, origin);
+  const authority = gitDeliveryAuthorityGate(
+    ctx,
+    deps,
+    projectId,
+    workspace,
+    "merge",
+    target,
+    mergeAuthorityAudit(deps, command, origin, seams.activityLog),
+  );
   if (!authority.allowed) return authority.result;
   const verifiedApproval = resolveGitDeliveryApprovalRequirement(approval, {
     store: seams.approvalStore,
@@ -389,6 +479,7 @@ async function handleMergeExecute(
       command,
       runId: authority.runId,
       envelopeDigest: authority.envelopeDigest,
+      ...approvedRepositoryDigest(origin),
     },
     nowMs: (seams.now ?? Date.now)(),
   });
@@ -398,6 +489,7 @@ async function handleMergeExecute(
     deps,
     seams,
     command,
+    origin,
     verifiedApproval,
     workspace,
     projectId,

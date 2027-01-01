@@ -16,6 +16,7 @@ vi.mock("@/lib/api", () => ({
     }
   },
   setupGateway: vi.fn(),
+  fetchModels: vi.fn().mockResolvedValue({ models: [] }),
 }));
 
 const SUCCESS: GatewaySetupResponse = {
@@ -106,7 +107,9 @@ describe("GatewaySetupDialog explicit submission", () => {
       expect(setupGateway).toHaveBeenCalledOnce();
       await act(async () => response.resolve(SUCCESS));
       expect(token).toHaveValue("");
-      expect(screen.getByRole("button", { name: /test & save/i })).toBeDisabled();
+      // First setup waits for the person: Continue takes the place of Test & save.
+      expect(screen.getByRole("button", { name: /^continue$/i })).toBeVisible();
+      expect(screen.queryByRole("button", { name: /test & save/i })).toBeNull();
     },
   );
 
@@ -237,7 +240,7 @@ describe("GatewaySetupDialog explicit submission", () => {
       await user.click(screen.getByRole("button", { name: /test & save/i }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Synthetic gateway refused");
       expect(token).toHaveValue(SYNTHETIC_TOKEN);
-      expect(screen.getByLabelText(/^base url/i)).toHaveFocus();
+      await waitFor(() => expect(screen.getByLabelText(/^base url/i)).toHaveFocus());
       expect(listener).not.toHaveBeenCalled();
       fireEvent.keyDown(screen.getByLabelText(/^base url/i), { key: "Enter" });
       await waitFor(() => expect(token).toHaveValue(""));
@@ -273,6 +276,23 @@ describe("GatewaySetupDialog explicit submission", () => {
     fireEvent.change(token, { target: { value: "synthetic-repopulated-token" } });
     fireEvent.keyDown(token, { key: "Enter" });
     expect(setupGateway).toHaveBeenCalledOnce();
-    expect(screen.getByRole("button", { name: /test & save/i })).toBeDisabled();
+    expect(screen.getByRole("button", { name: /^continue$/i })).toBeVisible();
+  });
+
+  // FU-1220-11.17: a slow gateway check ran for a minute behind one unchanging line.
+  it("counts the waiting time of a slow connection check from ten seconds on", () => {
+    vi.useFakeTimers();
+    try {
+      vi.mocked(setupGateway).mockReturnValue(deferred<GatewaySetupResponse>().promise);
+      render(<GatewaySetupDialog />);
+      fillCredentials();
+      fireEvent.click(screen.getByRole("button", { name: /test & save/i }));
+      act(() => vi.advanceTimersByTime(9_000));
+      expect(screen.queryByText(/waiting/i)).toBeNull();
+      act(() => vi.advanceTimersByTime(2_000));
+      expect(screen.getByText(/waiting/i)).toHaveTextContent(/1[01] ?s/);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 });

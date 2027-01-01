@@ -8,6 +8,20 @@ import { AnnouncerProvider } from "./context/AnnouncerContext";
 import { SetupHint } from "./SetupHint";
 
 describe("SetupHint (#4848)", () => {
+  it("keeps keyboard focus on the same step across a translation change", () => {
+    const hint = (label: string): ReactNode => (
+      <SetupHint
+        mark="model"
+        title="Choose a model"
+        body="Open the settings."
+        actions={[{ label, onSelect: vi.fn(), primary: true }]}
+      />
+    );
+    const { rerender } = render(hint("Choose a model"));
+    screen.getByRole("button").focus();
+    rerender(hint("Modell wählen"));
+    expect(screen.getByRole("button", { name: "Modell wählen" })).toHaveFocus();
+  });
   it("announces the step through the live region that was there before it (FU-1218-28.2)", () => {
     const hint = (title: string): ReactNode => (
       <SetupHint mark="model" title={title} body="Your models are set up." actions={[]} />
@@ -49,7 +63,9 @@ describe("SetupHint (#4848)", () => {
     expect(within(text as HTMLElement).queryByRole("button")).toBeNull();
     const user = userEvent.setup();
     await user.tab();
-    expect(screen.getByRole("button", { name: "Activate a model" })).toHaveFocus();
+    const action = screen.getByRole("button", { name: "Activate a model" });
+    expect(action).toHaveAttribute("data-variant", "primary");
+    expect(action).toHaveFocus();
     await user.keyboard("{Enter}");
     expect(primary).toHaveBeenCalledOnce();
     await user.tab();

@@ -1,9 +1,15 @@
 import type { PrivateDraftSurface } from "@/lib/chat-draft-api";
 import type { CodingWorkbenchHandoffResolution } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { dirty, newEntry, type DraftEntry } from "./chat-draft-state";
+import { dirty, newEntry, type DraftEntry, type DraftPhase } from "./chat-draft-state";
 import type { ChatDraftActions } from "./chat-draft-runtime";
 export type { DraftPhase } from "./chat-draft-state";
+
+const DRAFT_FAILURE_PHASES: ReadonlySet<DraftPhase> = new Set([
+  "failed",
+  "unavailable",
+  "load-failed",
+]);
 
 /** Immediate per-window editing state; private persistence loads on first use. */
 export class ChatDraftController {
@@ -11,7 +17,7 @@ export class ChatDraftController {
   private actions: Promise<ChatDraftActions> | undefined;
   constructor(
     private readonly changed: () => void,
-    private readonly replaced: () => void = () => {},
+    private readonly replaced: (key: string) => void = () => {},
     private readonly surface: PrivateDraftSurface = "chat",
   ) {}
   entry(chatId: string): DraftEntry {
@@ -23,8 +29,8 @@ export class ChatDraftController {
     return entry;
   }
 
-  setText(chatId: string, text: string): void {
-    this.noteText(chatId, text);
+  setText(chatId: string, text: string, replacesSubmitted = false): void {
+    this.noteText(chatId, text, replacesSubmitted);
     const entry = this.entry(chatId);
     if (!entry.unannounced) return;
     entry.unannounced = false;
@@ -36,17 +42,39 @@ export class ChatDraftController {
    * frames calls this for every edit, so no saved draft that arrives between two frames can take the
    * place of what the person just typed.
    */
-  noteText(chatId: string, text: string): void {
+  noteText(chatId: string, text: string, replacesSubmitted = false): void {
     const entry = this.entry(chatId);
-    if (entry.text === text) return;
+    if (entry.text === text && (!replacesSubmitted || text === "")) return;
     entry.text = text;
+    entry.arrived = false;
     entry.edited = true;
     entry.editVersion += 1;
-    const failed =
-      entry.phase === "failed" || entry.phase === "unavailable" || entry.phase === "load-failed";
-    if (!failed) entry.phase = entry.conflict ? "conflict" : "unsaved";
+    this.noteComposerWrite(entry, replacesSubmitted);
+    if (!DRAFT_FAILURE_PHASES.has(entry.phase))
+      entry.phase = entry.conflict ? "conflict" : "unsaved";
     entry.unannounced = true;
     if (entry.phase === "unsaved") this.schedule(chatId, entry);
+  }
+
+  private noteComposerWrite(entry: DraftEntry, replacesSubmitted: boolean): void {
+    if (this.surface !== "chat") return;
+    entry.composerWriteId = crypto.randomUUID();
+    entry.composerWritePending =
+      entry.text !== "" && (replacesSubmitted || entry.composerWritePending === true);
+  }
+
+  /** A send took the shown text: until the release, no saved draft joins it (see `behind`). */
+  holdJoin(chatId: string, holder: string | number): void {
+    this.entry(chatId).holds.add(holder);
+  }
+
+  /** The holder, or without one every holder, can no longer take the text back. */
+  releaseJoin(chatId: string, holder?: string | number): void {
+    const entry = this.entries.get(chatId);
+    if (entry === undefined) return;
+    if (holder === undefined) entry.holds.clear();
+    else entry.holds.delete(holder);
+    if (entry.behind !== undefined && entry.phase === "unsaved") this.schedule(chatId, entry);
   }
 
   private schedule(chatId: string, entry: DraftEntry): void {
@@ -64,7 +92,10 @@ export class ChatDraftController {
           entries: this.entries,
           entry: (chatId): DraftEntry => this.entry(chatId),
           changed: this.changed,
-          replaced: this.replaced,
+          replaced: (chatId): void => {
+            this.entry(chatId).arrived = true;
+            this.replaced(chatId);
+          },
           schedule: (chatId, entry): void => this.schedule(chatId, entry),
           hasUnsaved: (): boolean => this.hasUnsaved(),
           surface: this.surface,
@@ -129,7 +160,7 @@ export class ChatDraftController {
     return this.run((actions) => actions.prepareClose(), false);
   }
 
-  /** Called only after the owning chat deletion has been confirmed. */
+  /** Release local state after confirmed deletion or explicit dismissal of a detached edit. */
   forget(chatId: string): void {
     const entry = this.entries.get(chatId);
     if (entry === undefined) return;
@@ -142,7 +173,22 @@ export class ChatDraftController {
   }
 
   hasUnsaved(): boolean {
-    return [...this.entries.values()].some((entry) => dirty(entry) || entry.phase === "saving");
+    return this.firstUnsavedKey() !== undefined;
+  }
+
+  private requiresAcknowledgement(entry: DraftEntry): boolean {
+    // Reverting to the observed base while a different write is pending still owes a second CAS.
+    return (
+      dirty(entry) ||
+      entry.phase === "saving" ||
+      (this.surface === "git-commit" && entry.pending && entry.edited)
+    );
+  }
+
+  firstUnsavedKey(matches: (key: string) => boolean = () => true): string | undefined {
+    return [...this.entries].find(
+      ([key, entry]) => matches(key) && this.requiresAcknowledgement(entry),
+    )?.[0];
   }
 
   flush(): void {

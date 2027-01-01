@@ -8,7 +8,7 @@
 // enumerated cannot be checked: glob syntax beyond `*` and `**`, a folder a symbolic link places
 // outside the workspace, and a search past its bounds resolve to no answer, which the bootstrap
 // refuses.
-import { join } from "node:path";
+import { join, posix } from "node:path";
 import {
   isWithinWorkspace,
   type WorkspaceDirEntry,
@@ -42,8 +42,15 @@ interface Search {
   readonly fs: WorkspaceFs;
   readonly root: string;
   readonly limits: WorkspaceMemberLimits;
-  readonly members: Set<string>;
+  readonly members: Map<string, WorkspaceMember>;
   folders: number;
+}
+
+export interface WorkspaceMember {
+  /** Canonical folder used for all manifest and install-script reads. */
+  readonly root: string;
+  /** Workspace-relative spelling used by npm in the lockfile. */
+  readonly location: string;
 }
 
 // Where a path leads: a folder to continue from, nothing npm would match, or a folder outside the
@@ -69,22 +76,59 @@ export function workspaceMemberRoots(
   patterns: readonly string[],
   fs: WorkspaceFs,
   limits: WorkspaceMemberLimits = WORKSPACE_MEMBER_LIMITS,
+  reportInspection?: (error: unknown) => void,
 ): readonly string[] | undefined {
+  const members = workspaceMemberCandidates(root, patterns, fs, reportInspection, limits);
+  return members === undefined ? undefined : [...new Set(members.map((member) => member.root))];
+}
+
+/**
+ * The canonical folders npm takes from the list: unlike above, the patterns are read in their order,
+ * so a negated one takes a folder out and a later one brings it back. Letter case is still ignored.
+ * Undefined when a pattern cannot be resolved.
+ */
+export function namedWorkspaceMembers(
+  root: string,
+  patterns: readonly string[],
+  fs: WorkspaceFs,
+): ReadonlySet<string> | undefined {
+  const named = new Set<string>();
+  for (const pattern of patterns) {
+    const folders = workspaceMemberRoots(root, [pattern.replace(NEGATION, "")], fs);
+    if (folders === undefined) return undefined;
+    const removes = parsePattern(pattern).kind === "removes";
+    for (const folder of folders) {
+      if (removes) named.delete(folder);
+      else named.add(folder);
+    }
+  }
+  return named;
+}
+
+export function workspaceMemberCandidates(
+  root: string,
+  patterns: readonly string[],
+  fs: WorkspaceFs,
+  reportInspection?: (error: unknown) => void,
+  limits: WorkspaceMemberLimits = WORKSPACE_MEMBER_LIMITS,
+): readonly WorkspaceMember[] | undefined {
   let canonicalRoot: string;
   try {
     canonicalRoot = fs.realPath(root);
-  } catch {
+  } catch (error) {
+    reportInspection?.(error);
     return undefined;
   }
-  const search: Search = { fs, root: canonicalRoot, limits, members: new Set(), folders: 0 };
+  const search: Search = { fs, root: canonicalRoot, limits, members: new Map(), folders: 0 };
+  const workspace = { root: canonicalRoot, location: "" };
   for (const pattern of patterns) {
     const parsed = parsePattern(pattern);
     if (parsed.kind === "removes") continue;
-    if (parsed.kind === "unresolved" || !expand(search, canonicalRoot, parsed.segments)) {
+    if (parsed.kind === "unresolved" || !expand(search, workspace, parsed.segments)) {
       return undefined;
     }
   }
-  return [...search.members];
+  return [...search.members.values()];
 }
 
 // As npm reads a pattern: an odd number of leading `!` removes members, and a leading `./` or `/`
@@ -94,29 +138,43 @@ function parsePattern(pattern: string): ParsedPattern {
   if (negations % 2 === 1) return { kind: "removes" };
   const body = pattern.slice(negations);
   if (UNRESOLVED_GLOB.test(body)) return { kind: "unresolved" };
-  return { kind: "adds", segments: body.split("/").filter((part) => part !== "" && part !== ".") };
+  const segments = body.split("/").filter((part) => part !== "" && part !== ".");
+  // The manifest check reads the pattern with its `!`, so a step out of the workspace ends here.
+  return segments.includes("..") ? { kind: "unresolved" } : { kind: "adds", segments };
 }
 
 // Walks a pattern's remaining segments from `folder`; false when the walk cannot be completed.
-function expand(search: Search, folder: string, segments: readonly string[]): boolean {
+function expand(search: Search, folder: WorkspaceMember, segments: readonly string[]): boolean {
   search.folders += 1;
   if (search.folders > search.limits.maxFolders) return false;
   const [head, ...rest] = segments;
   if (head === undefined) {
-    search.members.add(folder);
+    search.members.set(folder.location, folder);
     return true;
   }
   // npm ignores every match inside a node_modules folder.
   if (head === "node_modules") return true;
   if (head === "**") return expandGlobstar(search, folder, rest);
   if (head.includes("*")) return expandWildcard(search, folder, head, rest);
-  return follow(search, destinationOf(search, join(folder, head)), rest);
+  return follow(
+    search,
+    destinationOf(search, join(folder.root, head)),
+    posix.join(folder.location, head),
+    rest,
+  );
 }
 
 // Nothing to match adds no member; a folder outside the workspace ends the walk.
-function follow(search: Search, destination: Destination, rest: readonly string[]): boolean {
+function follow(
+  search: Search,
+  destination: Destination,
+  location: string,
+  rest: readonly string[],
+): boolean {
   if (destination.kind === "outside") return false;
-  return destination.kind === "absent" || expand(search, destination.path, rest);
+  return (
+    destination.kind === "absent" || expand(search, { root: destination.path, location }, rest)
+  );
 }
 
 function destinationOf(search: Search, path: string): Destination {
@@ -151,15 +209,16 @@ function entryDestination(search: Search, folder: string, entry: WorkspaceDirEnt
 
 function expandWildcard(
   search: Search,
-  folder: string,
+  folder: WorkspaceMember,
   segment: string,
   rest: readonly string[],
 ): boolean {
-  const entries = listed(search, folder);
+  const entries = listed(search, folder.root);
   if (entries === undefined) return false;
   for (const entry of entries) {
     if (!wildcardAdmits(segment, entry.name)) continue;
-    if (!follow(search, entryDestination(search, folder, entry), rest)) return false;
+    const location = posix.join(folder.location, entry.name);
+    if (!follow(search, entryDestination(search, folder.root, entry), location, rest)) return false;
   }
   return true;
 }
@@ -167,16 +226,17 @@ function expandWildcard(
 // `**` stands for the folder itself and every folder below it. Like npm's glob it never descends
 // into a symbolic link, a dot-folder or node_modules; a linked folder can still be where the rest of
 // the pattern starts.
-function expandGlobstar(search: Search, folder: string, rest: readonly string[]): boolean {
+function expandGlobstar(search: Search, folder: WorkspaceMember, rest: readonly string[]): boolean {
   if (!expand(search, folder, rest)) return false;
-  const entries = listed(search, folder);
+  const entries = listed(search, folder.root);
   if (entries === undefined) return false;
   for (const entry of entries) {
     if (entry.name === "node_modules" || entry.name.startsWith(".")) continue;
-    const path = join(folder, entry.name);
+    const root = join(folder.root, entry.name);
+    const location = posix.join(folder.location, entry.name);
     const walked = entry.isSymbolicLink
-      ? follow(search, linkedDestination(search, path), rest)
-      : !entry.isDirectory || expand(search, path, ["**", ...rest]);
+      ? follow(search, linkedDestination(search, root), location, rest)
+      : !entry.isDirectory || expand(search, { root, location }, ["**", ...rest]);
     if (!walked) return false;
   }
   return true;

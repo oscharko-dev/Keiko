@@ -19,7 +19,6 @@ export function requireObservation(
   attempts: number,
 ): void;
 export function requireLegs(jobs: readonly object[], runId: number, skipped: boolean): void;
-export function requireProofLoss(before: ReadonlySet<string>, after: ReadonlySet<string>): void;
 export function assertDesktopPlatformEvidence(capture: object): string;
 export function rejectDesktopPlatformMutations(capture: object): Promise<void>;
 export function desktopPlatformEvidence(options: { evidence?: string }): Promise<{

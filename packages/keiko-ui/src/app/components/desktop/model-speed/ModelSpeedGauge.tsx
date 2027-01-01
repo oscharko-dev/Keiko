@@ -29,6 +29,8 @@ import { useModelSpeedGaugeSnapshot } from "./ModelSpeedReadingContext";
 import { useModelSpeedThresholds } from "./ModelSpeedThresholdsContext";
 import type { ModelSpeedGaugeSnapshot, ModelSpeedReading } from "./modelSpeedReading";
 import { viewportOverlayPosition, type OverlayPosition } from "../viewport-overlay";
+import { COMPOSER_ICON_WIDTH } from "../composer/composerBarPlan";
+import { useComposerControl } from "../composer/ComposerBar";
 import styles from "./ModelSpeedGauge.module.css";
 
 // The dial is the Lift `gauge` glyph (design-system/lift-icons.jsx): an open arc from 150° to 390°
@@ -64,6 +66,7 @@ function Dial(): ReactNode {
 
 interface GaugeFoot {
   readonly bounds: string;
+  readonly thresholds: ModelSpeedThresholds;
   readonly footId: string;
 }
 
@@ -83,22 +86,28 @@ function boundsLine(
   });
 }
 
+function gaugeRate(t: OptionalWidgetTranslate, rate: string, spoken = false): string {
+  const unit = t(spoken ? "modelSpeed.gauge.spokenUnit" : "modelSpeed.gauge.unit");
+  return t("modelSpeed.gauge.rate", { rate, unit });
+}
+
 function liveCopy(
   reading: ModelSpeedReading,
-  { bounds, footId }: GaugeFoot,
+  { bounds, footId, thresholds }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
-  const rate = formatTokensPerSecond(reading.tokensPerSecond, locale);
+  const rate = formatTokensPerSecond(reading.tokensPerSecond, locale, thresholds);
   const level = t(LEVEL_KEYS[reading.level]);
   const first =
     reading.firstTokenMs === undefined
       ? undefined
       : formatFirstTokenTime(reading.firstTokenMs, locale);
+  const spokenRate = gaugeRate(t, rate, true);
   const label =
     first === undefined
-      ? t("modelSpeed.details", { level, rate })
-      : t("modelSpeed.detailsWithFirst", { level, rate, firstToken: first });
+      ? t("modelSpeed.details", { level, rate: spokenRate })
+      : t("modelSpeed.detailsWithFirst", { level, rate: spokenRate, firstToken: first });
   return {
     label,
     details: (
@@ -107,7 +116,7 @@ function liveCopy(
           <span className={styles.cmpSpeedTipDot} aria-hidden="true" />
           {t("modelSpeed.gauge.title")} · {level}
         </span>
-        <span className={styles.cmpSpeedTipRate}>{t("modelSpeed.gauge.rate", { rate })}</span>
+        <span className={styles.cmpSpeedTipRate}>{gaugeRate(t, rate)}</span>
         {first === undefined ? null : (
           <span className={styles.cmpSpeedTipLine}>
             {t("modelSpeed.gauge.firstText", { time: first })}
@@ -123,22 +132,30 @@ function liveCopy(
 
 function restCopy(
   { last, outputSeen }: ModelSpeedGaugeSnapshot,
-  { bounds, footId }: GaugeFoot,
+  { bounds, footId, thresholds }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
-  const rate = last === undefined ? undefined : formatTokensPerSecond(last.tokensPerSecond, locale);
+  const rate =
+    last === undefined
+      ? undefined
+      : formatTokensPerSecond(last.tokensPerSecond, locale, thresholds);
   const unavailable = outputSeen ? "modelSpeed.gauge.unrated" : "modelSpeed.gauge.none";
   const unavailableLabel = outputSeen
     ? "modelSpeed.gauge.unratedLabel"
     : "modelSpeed.gauge.noneLabel";
   return {
-    label: rate === undefined ? t(unavailableLabel) : t("modelSpeed.gauge.restLabel", { rate }),
+    label:
+      rate === undefined
+        ? t(unavailableLabel)
+        : t("modelSpeed.gauge.restLabel", { rate: gaugeRate(t, rate, true) }),
     details: (
       <>
         <span className={styles.cmpSpeedTipTitle}>{t("modelSpeed.gauge.title")}</span>
         <span className={styles.cmpSpeedTipLine}>
-          {rate === undefined ? t(unavailable) : t("modelSpeed.gauge.last", { rate })}
+          {rate === undefined
+            ? t(unavailable)
+            : t("modelSpeed.gauge.last", { rate: gaugeRate(t, rate) })}
         </span>
         <span id={footId} className={styles.cmpSpeedTipFoot}>
           {t("modelSpeed.gauge.live")} {bounds}
@@ -252,6 +269,9 @@ function useGaugeTipPosition(
   return position;
 }
 
+// Escape on these surfaces stops a run. While the tooltip covers them it only closes the tooltip.
+const STOP_SURFACES = 'textarea, [role="log"]';
+
 function useGaugeTipDismissal(
   trigger: RefObject<HTMLButtonElement | null>,
   panel: RefObject<HTMLSpanElement | null>,
@@ -260,8 +280,12 @@ function useGaugeTipDismissal(
   useEffect(() => {
     const onKeyDown = (event: globalThis.KeyboardEvent): void => {
       if (event.key !== "Escape") return;
-      event.preventDefault();
-      event.stopPropagation();
+      if (event.target === trigger.current) {
+        event.preventDefault();
+        event.stopPropagation();
+      } else if (event.target instanceof Element && event.target.matches(STOP_SURFACES)) {
+        event.preventDefault();
+      }
       dismiss();
     };
     const onPointerDown = (event: globalThis.PointerEvent): void => {
@@ -319,6 +343,35 @@ function GaugeTip({
   );
 }
 
+/** The gauge's place in the row; in the plus menu it is one line that says the same. */
+function useGaugePlace(
+  snapshot: ReturnType<typeof useModelSpeedGaugeSnapshot>,
+  thresholds: ReturnType<typeof useModelSpeedThresholds>,
+): boolean {
+  const t = useOptionalWidgetTranslate();
+  const locale = useLocale();
+  const reading = snapshot.live ?? snapshot.last;
+  const level = snapshot.live?.level;
+  const withoutReading = snapshot.outputSeen
+    ? "modelSpeed.gauge.unratedShort"
+    : "modelSpeed.gauge.noneShort";
+  const detail = [
+    ...(level === undefined ? [] : [t(LEVEL_KEYS[level])]),
+    ...(reading === undefined
+      ? []
+      : [gaugeRate(t, formatTokensPerSecond(reading.tokensPerSecond, locale, thresholds))]),
+  ].join(" · ");
+  return useComposerControl({
+    id: "speed",
+    width: COMPOSER_ICON_WIDTH,
+    menu: {
+      label: t("modelSpeed.gauge.title"),
+      icon: <Dial />,
+      detail: detail === "" ? t(withoutReading) : detail,
+    },
+  }).reduced;
+}
+
 /**
  * The composer's model speed gauge (owner decision 2026-12-18): always present right of the model
  * chip, coloured while the window's model answers, grey at rest. It is a button that only reveals
@@ -335,12 +388,13 @@ export function ModelSpeedGauge(): ReactNode {
   const bounds = boundsLine(thresholds, locale, t);
   // The name already says the reading, so the description adds only what it leaves out.
   const footId = `${tipId}-foot`;
-  const foot = { bounds, footId };
+  const foot = { bounds, footId, thresholds };
   const copy =
     live === undefined ? restCopy(snapshot, foot, locale, t) : liveCopy(live, foot, locale, t);
   const level: ModelSpeedLevel | undefined = live?.level;
   const disclosure = useSpeedDisclosure();
   const trigger = useRef<HTMLButtonElement>(null);
+  if (useGaugePlace(snapshot, thresholds)) return null;
   return (
     <span
       className={styles.cmpSpeed}

@@ -7,8 +7,10 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   api,
   candidateProvedEveryReusedJob,
+  runProvedHotfixLane,
   MAC_PROOF_JOB,
   MAC_SMOKE_JOB,
+  PLAN_CHECKS_JOB_NAME,
   MAC_PROOF_STEP,
   provenGates,
   provenLegs,
@@ -211,7 +213,6 @@ describe("candidateProvedEveryReusedJob", () => {
     "Portable secure-read smoke (linux-x64)",
     "Portable secure-read smoke (windows-x64)",
     "Portable secure-read smoke (macos-arm64)",
-    "Portable secure-read smoke (macos-x64)",
     "Firefox smoke (shard 1/2)",
     "Firefox smoke (shard 2/2)",
     "WebKit smoke (shard 1/2)",
@@ -223,6 +224,34 @@ describe("candidateProvedEveryReusedJob", () => {
     "Coverage shard (scripts 2/3)",
     "Coverage shard (scripts 3/3)",
   ].map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS }));
+
+  // A planned run reduces steps and matrix legs inside jobs that still conclude `success`.
+  it("lends nothing from a run that had a base plan", async () => {
+    const planned = [...everyJob, { name: PLAN_CHECKS_JOB_NAME, conclusion: "success" }];
+    stubFetch({ "/jobs": { body: { jobs: planned } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(false);
+    const proof = proofOf(new Map(planned.map(({ name, conclusion }) => [name, conclusion])));
+    expect(proof.gates).toEqual([]);
+    expect(proof.legs).toEqual({});
+    const workflow = parse(readFileSync(".github/workflows/ci.yml", "utf8"));
+    expect(workflow.jobs["plan-checks"].name).toBe(PLAN_CHECKS_JOB_NAME);
+  });
+
+  it("still lends from a run whose plan job was skipped", async () => {
+    const unplanned = [...everyJob, { name: PLAN_CHECKS_JOB_NAME, conclusion: "skipped" }];
+    stubFetch({ "/jobs": { body: { jobs: unplanned } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(true);
+  });
+
+  it("accepts a regular PR with three hosted portable proofs and no Intel leg", async () => {
+    stubFetch({ "/jobs": { body: { jobs: everyJob } } });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN, true)).resolves.toBe(true);
+    const proof = proofOf(new Map(everyJob.map(({ name, conclusion }) => [name, conclusion])));
+    const lent = provenGates(proof, true);
+    expect(lent).toContain(",portable-secure-read,");
+    expect(lent).not.toContain("portable-secure-read/macos-x64");
+    expect(proof.unproven).toEqual([]);
+  });
 
   it("accepts a candidate that executed every reused job", async () => {
     stubFetch({ "/jobs": { body: { jobs: everyJob } } });
@@ -305,12 +334,29 @@ describe("candidateProvedEveryReusedJob", () => {
     }
   });
 
+  // GitHub gives up on large job pages, so the run is read in pages of 30 (#4969).
+  it("counts the jobs beyond the first page, for reuse and for the hotfix lane", async () => {
+    const filler = Array.from({ length: 30 }, (_, at) => ({
+      name: `Extra ${at}`,
+      conclusion: "success",
+    }));
+    const rest = [...everyJob, { name: HOTFIX_LANE_JOB_NAME, conclusion: "success" }];
+    const calls = stubFetch({
+      "&page=2": { body: { jobs: rest.slice(0, 30) } },
+      "&page=3": { body: { jobs: rest.slice(30) } },
+      "/jobs": { body: { jobs: filler } },
+    });
+    await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
+    await expect(runProvedHotfixLane(REPO, 1, TOKEN)).resolves.toBe(true);
+    expect(calls.every((url) => url.includes("per_page=30&page="))).toBe(true);
+  });
+
   it("refuses a malformed payload", async () => {
     stubFetch({ "/jobs": { body: {} } });
     await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(false);
   });
 
-  it.each(["linux-x64", "windows-x64", "macos-arm64", "macos-x64"])(
+  it.each(["linux-x64", "windows-x64", "macos-arm64"])(
     "refuses reuse when the portable secure-read proof for %s is absent or failed",
     async (target) => {
       const name = `Portable secure-read smoke (${target})`;
@@ -860,9 +906,8 @@ describe("a success that rests on a Mac proof", () => {
     });
 
     it("lends the leg a hosted Mac answered", async () => {
-      stubFetch({ "/jobs": { body: { jobs: smokeWith(asked("skipped")) } } });
-      await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
       stubFetch(paged(smokeWith(asked("skipped"))));
+      await expect(candidateProvedEveryReusedJob(REPO, 1, TOKEN)).resolves.toBe(true);
       expect(proofOf(await newestConclusions(REPO, 1, TOKEN)).unproven).toEqual([]);
     });
 
@@ -875,8 +920,12 @@ describe("a success that rests on a Mac proof", () => {
         .replace("${{ matrix.os }}", "macos-latest")
         .replace("${{ matrix.leg != 'full' && format(', {0}', matrix.leg) || '' }}", "");
       expect(name).toBe(MAC_SMOKE_JOB);
+      const deferred = smoke.steps.find((step) => step.name === "Mac measurement deferred");
+      expect(deferred.if).toContain("outputs.ours != 'true'");
+      const decision = proofOf(new Map([[name, "rests-on-mac-proof"]]));
+      expect(decision.gates).not.toContain("cross-platform-smoke");
       const step = smoke.steps.find((entry) => entry.name === MAC_PROOF_STEP);
-      expect(step?.if).toBe("env.OURS == 'true'");
+      expect(step?.if).toBe("env.OURS == 'true' && needs.mac-smoke-proof.outputs.ours == 'true'");
     });
   });
 
@@ -887,6 +936,6 @@ describe("a success that rests on a Mac proof", () => {
     const leg = ci.jobs["portable-secure-read"];
     expect(leg.name.replace("${{ matrix.platform_target }}", "macos-arm64")).toBe(MAC_PROOF_JOB);
     const step = leg.steps.find(({ name }) => name === MAC_PROOF_STEP);
-    expect(step?.if).toBe("env.OURS == 'true'");
+    expect(step?.if).toBe("env.OURS == 'true' && needs.mac-proof.outputs.ours == 'true'");
   });
 });

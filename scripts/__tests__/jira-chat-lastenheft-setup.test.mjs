@@ -124,11 +124,8 @@ function uiFixture(options = {}) {
   async function click(role, name) {
     state.actions.push({ role, name });
     const capsulePath = "/api/local-knowledge/capsules/private-capsule-1";
-    if (
-      name === "Create Knowledge Pod" &&
-      state.fields["Knowledge Pod display name"] !== undefined
-    ) {
-      state.name = state.fields["Knowledge Pod display name"];
+    if (name === "Create pod" && state.fields["Name"] !== undefined) {
+      state.name = state.fields["Name"];
       respond("POST", "/api/local-knowledge/capsules", { displayName: state.name }, 201, {
         capsule: capsuleDetail(state, options).capsule,
       });
@@ -141,7 +138,7 @@ function uiFixture(options = {}) {
       state.addOptionsOpen = true;
     } else if (name === "Add") {
       addSource(capsulePath);
-    } else if (name === "Process this Knowledge Pod now") {
+    } else if (name === "Process now: this Knowledge Pod") {
       startIndexing(capsulePath);
     } else if (role === "option") {
       state.grounding = name;

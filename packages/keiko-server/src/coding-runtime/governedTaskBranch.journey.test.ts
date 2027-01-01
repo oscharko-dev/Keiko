@@ -151,6 +151,7 @@ function workspaceInfo(workspaceRoot: string): WorkspaceInfo {
 
 function mutationDeps(): VerifiedCommitRuntimeDependencies["mutationDeps"] {
   return {
+    env: {},
     redactor: (value): unknown => value,
     evidenceStore: {
       put: (id): string => id,

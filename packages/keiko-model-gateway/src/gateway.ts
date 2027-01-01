@@ -1773,6 +1773,10 @@ export class Gateway {
     capability: ModelCapability,
   ): GatewayCallRequest {
     assertValidGatewaySamplingParameters(request);
+    const effort = request.reasoningEffort;
+    if (effort !== undefined && capability.reasoningEfforts?.includes(effort) !== true) {
+      request = { ...request, reasoningEffort: undefined };
+    }
     const provider = this.providers.get(request.modelId);
     if (provider !== undefined) {
       assertReasoningPolicyOwner(provider);
@@ -3375,6 +3379,7 @@ export class Gateway {
         requestId,
         costClass: route.capability.costClass,
         compatibilityMemoScope: route.compatibilityMemoScope,
+        declaredReasoningEfforts: route.capability.reasoningEfforts,
         compatibilityCallScope: {},
         now: this.wallNow,
         catalogNow: (): number => callClock.now(),

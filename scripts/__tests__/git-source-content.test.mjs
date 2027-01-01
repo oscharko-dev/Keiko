@@ -4,6 +4,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { gitFixtureEnv } from "../../tests/support/git-fixture-env.ts";
 import { readGitSourceContent } from "../lib/git-source-content.mjs";
 
 function blob(content) {
@@ -94,21 +95,26 @@ describe("Git source batch framing", () => {
   it("rejects a real historical Git symlink entry before reading its blob", () => {
     const root = mkdtempSync(join(tmpdir(), "keiko-h1-git-symlink-"));
     try {
-      execFileSync("git", ["init", "--quiet"], { cwd: root });
-      execFileSync("git", ["config", "user.email", "fixture@keiko.invalid"], { cwd: root });
-      execFileSync("git", ["config", "user.name", "Keiko Fixture"], { cwd: root });
+      const options = { cwd: root, env: gitFixtureEnv() };
+      execFileSync("git", ["init", "--quiet", "--template="], options);
+      execFileSync("git", ["config", "user.email", "fixture@keiko.invalid"], options);
+      execFileSync("git", ["config", "user.name", "Keiko Fixture"], options);
       const oid = execFileSync("git", ["hash-object", "-w", "--stdin"], {
-        cwd: root,
+        ...options,
         encoding: "utf8",
         input: "outside.ts",
       }).trim();
-      execFileSync("git", ["update-index", "--add", "--cacheinfo", "120000", oid, "src/a.ts"], {
-        cwd: root,
-      });
-      execFileSync("git", ["commit", "--quiet", "-m", "symlink source"], { cwd: root });
-      expect(() => readGitSourceContent("HEAD", ["src/a.ts"], root, execFileSync)).toThrow(
-        TypeError,
+      execFileSync(
+        "git",
+        ["update-index", "--add", "--cacheinfo", "120000", oid, "src/a.ts"],
+        options,
       );
+      execFileSync("git", ["commit", "--quiet", "-m", "symlink source"], options);
+      expect(() =>
+        readGitSourceContent("HEAD", ["src/a.ts"], root, (git, args, opts) =>
+          execFileSync(git, args, { ...opts, env: options.env }),
+        ),
+      ).toThrow(TypeError);
     } finally {
       rmSync(root, { recursive: true, force: true });
     }

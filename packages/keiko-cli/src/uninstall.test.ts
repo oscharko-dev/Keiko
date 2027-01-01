@@ -26,11 +26,12 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { writeBrowserHandoffPage, type SecurityLogEvent } from "@oscharko-dev/keiko-security";
-import { writeLauncherSecretFile } from "./launcher-secret-file.js";
+import { writeLauncherSecretFile } from "./launcher-handoff-file.js";
 import { runUninstallCli, type UninstallCliDeps } from "./uninstall.js";
 import { runLauncherCli } from "./launcher.js";
 import { runPortableCli } from "./portable.js";
 import { KEIKO_START_SCRIPT, KEIKO_STOP_SCRIPT } from "./init.js";
+import * as undoMaintenance from "./undo-maintenance.js";
 import { ATLASSIAN_CREDENTIAL_ARTIFACTS, defaultUiDataDir } from "./state-paths.js";
 import { makeCapturedIo } from "./test-support/cli-io.js";
 import { writePortableRuntimePayload } from "./test-support/portable-runtime-payload.js";
@@ -105,7 +106,7 @@ function readScripts(path: string): Record<string, string> {
   return parsed.scripts ?? {};
 }
 
-function installLauncher(root: string): { stateDir: string; shortcut: string } {
+async function installLauncher(root: string): Promise<{ stateDir: string; shortcut: string }> {
   const stateDir = join(root, ".keiko");
   const deps = {
     cwd: root,
@@ -115,7 +116,7 @@ function installLauncher(root: string): { stateDir: string; shortcut: string } {
     stateDir,
   };
   const c = makeIo();
-  const code = runLauncherCli(["install"], c.io, {}, deps);
+  const code = await runLauncherCli(["install"], c.io, {}, deps);
   expect(code).toBe(0);
   return { stateDir, shortcut: join(root, ".local", "share", "applications", "keiko.desktop") };
 }
@@ -703,6 +704,18 @@ describe("runUninstallCli — apply", () => {
     expect(readScripts(pkg)["keiko:start"]).toBe(KEIKO_START_SCRIPT);
   });
 
+  it("prunes the scripts of a manifest with a byte order mark and keeps the mark", async () => {
+    const root = makeRoot();
+    const pkg = seedPackageJson(root);
+    writeFileSync(pkg, `\uFEFF${readFileSync(pkg, "utf8")}`, "utf8");
+    await expect(
+      runUninstallCli(["--scripts"], makeIo().io, {}, { cwd: root, homedir: () => root }),
+    ).resolves.toBe(0);
+    const written = readFileSync(pkg, "utf8");
+    expect(written.startsWith("\uFEFF{")).toBe(true);
+    expect(written).not.toContain("keiko:start");
+  });
+
   it("keeps a customized keiko:start script", async () => {
     const root = makeRoot();
     const pkg = seedPackageJson(root, { "keiko:start": "my custom start" });
@@ -845,7 +858,7 @@ describe("runUninstallCli — scripts edge cases", () => {
 
   it("validates scripts before a forced stop or launcher removal", async () => {
     const root = makeRoot();
-    const { stateDir, shortcut } = installLauncher(root);
+    const { stateDir, shortcut } = await installLauncher(root);
     writeFileSync(join(stateDir, "ui.pid"), `555\n${STOP_LAUNCH_ID}\n`, "utf8");
     writeFileSync(join(root, "package.json"), "{not json", "utf8");
     let livenessChecks = 0;
@@ -1108,6 +1121,51 @@ describe("runUninstallCli — what stays", () => {
   });
 });
 
+describe("runUninstallCli — Windows Undo scope", () => {
+  it("goes on when Undo data stays and names each remaining place", async () => {
+    const root = makeRoot();
+    const state = join(root, ".keiko");
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue("left");
+    const own = vi.spyOn(undoMaintenance, "windowsUndoOfOwnFolder").mockResolvedValue(true);
+    const io = makeIo();
+    try {
+      const code = await runUninstallCli(
+        ["--state"],
+        io.io,
+        {},
+        { cwd: root, homedir: () => root },
+      );
+      expect(code).toBe(0);
+      expect(existsSync(state)).toBe(false);
+      const folder = undoMaintenance.WINDOWS_UNDO_FOLDER;
+      expect(io.out()).toContain(`Workbench Undo data in ${folder} that could not be removed`);
+      expect(io.out()).toContain(`in ${folder} for the data folder you set with KEIKO_UI_DATA_DIR`);
+    } finally {
+      sweep.mockRestore();
+      own.mockRestore();
+    }
+  });
+
+  it("includes the selected state after the server guard and respects dry-run", async () => {
+    const root = makeRoot();
+    const state = join(root, ".keiko");
+    mkdirSync(state, { recursive: true, mode: 0o700 });
+    const sweep = vi.spyOn(undoMaintenance, "maintainWindowsUndo").mockResolvedValue("cleaned");
+    const deps = { cwd: root, homedir: (): string => root };
+    try {
+      await runUninstallCli(["--launchers", "--dry-run"], makeIo().io, {}, deps);
+      expect(sweep).not.toHaveBeenCalled();
+      await runUninstallCli(["--state", "--dry-run"], makeIo().io, {}, deps);
+      expect(sweep.mock.lastCall?.slice(0, 2)).toEqual([state, true]);
+      await runUninstallCli(["--state"], makeIo().io, {}, deps);
+      expect(sweep.mock.lastCall?.slice(0, 2)).toEqual([state, false]);
+    } finally {
+      sweep.mockRestore();
+    }
+  });
+});
+
 describe("runUninstallCli — running server guard", () => {
   it("refuses to remove state while the UI is running", async () => {
     const root = makeRoot();
@@ -1150,6 +1208,61 @@ describe("runUninstallCli — running server guard", () => {
     await expect(runUninstallCli(["--state", "--force"], c.io, {}, deps)).resolves.toBe(0);
     expect(killed).toEqual([[555, "SIGTERM"]]);
     expect(existsSync(stateDir)).toBe(false);
+  });
+
+  it("refuses damaged launcher records before a forced uninstall checks the running UI", async () => {
+    const root = makeRoot();
+    const stateDir = seedState(root, "555");
+    const record = join(stateDir, "launcher-state.json");
+    const original = '{"version":1,"entries":[';
+    writeFileSync(record, original);
+    const isProcessAlive = vi.fn(() => true);
+    const killProcess = vi.fn();
+    const io = makeIo();
+    await expect(
+      runUninstallCli(
+        ["--force"],
+        io.io,
+        {},
+        {
+          cwd: root,
+          homedir: () => root,
+          isProcessAlive,
+          killProcess,
+        },
+      ),
+    ).resolves.toBe(1);
+    expect(io.err()).toContain("launcher-state.json is damaged");
+    expect(isProcessAlive).not.toHaveBeenCalled();
+    expect(killProcess).not.toHaveBeenCalled();
+    expect(readFileSync(record, "utf8")).toBe(original);
+  });
+
+  it("rechecks the launcher records after the UI probe before removing shortcuts", async () => {
+    const root = makeRoot();
+    const { stateDir, shortcut } = await installLauncher(root);
+    seedState(root, "555");
+    const record = join(stateDir, "launcher-state.json");
+    const damaged = '{"version":1,"entries":[';
+    const io = makeIo();
+    await expect(
+      runUninstallCli(
+        ["--force"],
+        io.io,
+        {},
+        {
+          cwd: root,
+          homedir: () => root,
+          isProcessAlive: () => {
+            writeFileSync(record, damaged);
+            return false;
+          },
+        },
+      ),
+    ).resolves.toBe(1);
+    expect(io.err()).toContain("launcher-state.json is damaged");
+    expect(readFileSync(record, "utf8")).toBe(damaged);
+    expect(existsSync(shortcut)).toBe(true);
   });
 
   it("persists forced-stop evidence outside state that the uninstall removes", async () => {
@@ -1449,7 +1562,7 @@ describe("runUninstallCli — running server guard", () => {
 describe("runUninstallCli — launcher integration", () => {
   it("removes a recorded launcher shortcut", async () => {
     const root = makeRoot();
-    const { shortcut } = installLauncher(root);
+    const { shortcut } = await installLauncher(root);
     expect(existsSync(shortcut)).toBe(true);
     const c = makeIo();
     await expect(
@@ -1460,7 +1573,7 @@ describe("runUninstallCli — launcher integration", () => {
 
   it("refuses to delete a modified shortcut and exits 1", async () => {
     const root = makeRoot();
-    const { shortcut } = installLauncher(root);
+    const { shortcut } = await installLauncher(root);
     writeFileSync(shortcut, "tampered content\n", "utf8");
     const c = makeIo();
     await expect(
@@ -1481,7 +1594,7 @@ describe("runUninstallCli — launcher integration", () => {
 
   it("surfaces a LauncherError (symlinked state file) as exit 1", async () => {
     const root = makeRoot();
-    installLauncher(root);
+    await installLauncher(root);
     const stateFile = join(root, ".keiko", "launcher-state.json");
     rmSync(stateFile, { force: true });
     symlinkSync(join(root, "elsewhere.json"), stateFile);
@@ -2650,8 +2763,6 @@ describe("runUninstallCli — package guidance", () => {
   });
 });
 
-// One-step Windows uninstall: a full uninstall removes the gateway service in the same command
-// (the relocated pin of the former notice lives in uninstall-gateway-service.test.ts).
 describe("runUninstallCli — Windows gateway service", () => {
   function programFilesWithService(root: string): string {
     const programFiles = join(root, "ProgramFiles");
@@ -2659,73 +2770,61 @@ describe("runUninstallCli — Windows gateway service", () => {
     return programFiles;
   }
 
-  it("removes the service through keiko gateway-service uninstall on a full uninstall", async () => {
-    const root = makeRoot();
-    const calls: (readonly string[])[] = [];
-    const c = makeIo();
-    const code = await runUninstallCli(
-      [],
-      c.io,
-      { ProgramFiles: programFilesWithService(root) },
-      {
-        cwd: root,
-        homedir: () => root,
-        platform: () => "win32",
-        gatewayServiceRemoval: (args) => {
-          calls.push(args);
-          return Promise.resolve(0);
+  it.each([{ args: [] }, { args: ["--dry-run"] }])(
+    "keeps a machine service with only a shared installation marker ($args)",
+    async ({ args }) => {
+      const root = makeRoot();
+      const programFiles = programFilesWithService(root);
+      const c = makeIo();
+      const events: SecurityLogEvent[] = [];
+      const code = await runUninstallCli(
+        args,
+        c.io,
+        { ProgramFiles: programFiles },
+        {
+          cwd: root,
+          homedir: () => root,
+          platform: () => "win32",
+          securityLogSinkFactory: () => ({ write: (event): void => void events.push(event) }),
         },
-      },
-    );
-    expect(code).toBe(0);
-    expect(calls).toEqual([["uninstall"]]);
-    expect(c.out()).toContain("Windows asks for approval once");
-    expect(c.out()).not.toContain("stays installed");
-  });
+      );
+      expect(code).toBe(0);
+      expect(existsSync(join(programFiles, "KeikoRuntimeGateway"))).toBe(true);
+      expect(
+        c
+          .out()
+          .split("\n")
+          .filter((line) => line.includes("Windows runtime gateway")),
+      ).toEqual([
+        "keiko uninstall: this Keiko cannot verify ownership of the Windows runtime gateway. Any installed gateway service stays in place.",
+      ]);
+      expect(events.find(({ op }) => op === "cli.uninstall.completed")).toMatchObject({
+        extra: { gatewayServiceRetention: "ownership-unverified" },
+      });
+    },
+  );
 
-  it("keeps the uninstall going and names the command when the approval is declined", async () => {
+  it("leaves the service outside the scripts-only scope", async () => {
     const root = makeRoot();
     const c = makeIo();
-    const code = await runUninstallCli(
-      [],
-      c.io,
-      { ProgramFiles: programFilesWithService(root) },
-      {
-        cwd: root,
-        homedir: () => root,
-        platform: () => "win32",
-        gatewayServiceRemoval: () => Promise.resolve(1),
-      },
-    );
-    expect(code).toBe(0);
-    expect(c.out()).toContain(
-      "stays installed. Remove it later with: keiko gateway-service uninstall",
-    );
+    await expect(
+      runUninstallCli(
+        ["--scripts"],
+        c.io,
+        { ProgramFiles: programFilesWithService(root) },
+        {
+          cwd: root,
+          homedir: () => root,
+          platform: () => "win32",
+        },
+      ),
+    ).resolves.toBe(0);
+    expect(c.out()).not.toContain("Windows runtime gateway");
   });
 
-  it("leaves the service alone for a scripts-only uninstall and in a dry run", async () => {
-    const root = makeRoot();
-    const programFiles = programFilesWithService(root);
-    const removal = vi.fn(() => Promise.resolve(0));
-    const deps: UninstallCliDeps = {
-      cwd: root,
-      homedir: () => root,
-      platform: () => "win32",
-      gatewayServiceRemoval: removal,
-    };
-    await runUninstallCli(["--scripts"], makeIo().io, { ProgramFiles: programFiles }, deps);
-    const dry = makeIo();
-    await runUninstallCli(["--dry-run"], dry.io, { ProgramFiles: programFiles }, deps);
-    expect(removal).not.toHaveBeenCalled();
-    expect(dry.out()).toContain("would-remove: the Windows runtime gateway service");
-  });
-
-  it("leaves the service installed when the uninstall is refused because the UI is running", async () => {
-    // Pre-fix the service was removed before any guard ran, so a refused uninstall had already
-    // taken away the machine-wide service of a Keiko that stays installed and running.
+  it("does not reach the service decision when the UI is still running", async () => {
     const root = makeRoot();
     const stateDir = seedState(root, "555");
-    const removal = vi.fn(() => Promise.resolve(0));
     const c = makeIo();
     const code = await runUninstallCli(
       [],
@@ -2736,12 +2835,11 @@ describe("runUninstallCli — Windows gateway service", () => {
         homedir: () => root,
         platform: () => "win32",
         isProcessAlive: () => true,
-        gatewayServiceRemoval: removal,
       },
     );
     expect(code).toBe(1);
     expect(c.err()).toContain("is running");
-    expect(removal).not.toHaveBeenCalled();
+    expect(c.out()).not.toContain("Windows runtime gateway");
     expect(existsSync(join(stateDir, "ui.pid"))).toBe(true);
   });
 });

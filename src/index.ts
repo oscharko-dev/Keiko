@@ -10,14 +10,84 @@ export {
 export * from "@oscharko-dev/keiko-harness";
 export * from "@oscharko-dev/keiko-model-gateway";
 export * from "@oscharko-dev/keiko-workspace";
-export * from "@oscharko-dev/keiko-verification";
-// Both the workspace and verification barrels expose a `summarizeForAudit`. An explicit re-export
-// takes precedence over the two star exports and resolves the ambiguity at the package root: the
-// canonical root `summarizeForAudit` is the workspace one (established by ADR-0005), and the
-// verification audit projection is additionally surfaced under an unambiguous alias. Inside
-// ./verification/index.js the function keeps its layer-local name `summarizeForAudit` (ADR-0007).
+// Publish only the verification API that belongs to the root SDK contract.
+// The workspace owns the canonical summarizeForAudit name.
 export { summarizeForAudit } from "@oscharko-dev/keiko-workspace";
-export { summarizeForAudit as summarizeVerificationForAudit } from "@oscharko-dev/keiko-verification";
+export {
+  DEFAULT_VERIFICATION_LIMITS,
+  EmptyPlanError,
+  ISOLATION_UNAVAILABLE_DENIAL_PREFIX,
+  NATIVE_SHELL_SKIP_PREFIX,
+  SCRIPTS_CHANGED_DENIAL_PREFIX,
+  SCRIPTS_UNBOUND_DENIAL_PREFIX,
+  SCRIPT_BINDING_OUTCOMES,
+  UNUSABLE_SCOPE_REGISTRY,
+  VERIFICATION_CODES,
+  VerificationError,
+  buildAppliedLimits,
+  buildVerificationPlan,
+  buildVerificationSummary,
+  classifyOutcome,
+  classifyScripts,
+  detectPackageManager,
+  detectScripts,
+  isMavenProject,
+  isPythonProject,
+  mavenTestArguments,
+  nodeResourceMonitor,
+  npmTrustEnvironment,
+  npmTrustedCertificates,
+  planDirectTargetedTests,
+  planMavenSteps,
+  planPackageTargetedTests,
+  planPythonSteps,
+  previewLifecycleScripts,
+  readProcessTreeRssBytes,
+  renderMarkdownSummary,
+  resolveStepNetwork,
+  resolveTargetedTests,
+  resolveVerificationPackage,
+  runVerification,
+  scriptTableDigest,
+  summarizeForAudit as summarizeVerificationForAudit,
+  verificationVerdictText,
+  type AbortReason,
+  type AuditResultEntry,
+  type BoundScriptRefusal,
+  type BreachedDimension,
+  type DependencyRegistry,
+  type MavenStepHost,
+  type NetworkEnforcementMode,
+  type OutcomeInput,
+  type PackageRefusalReason,
+  type PackageRequest,
+  type PackageResolution,
+  type PlanOptions,
+  type PreviewLifecycleScripts,
+  type PythonPackageSource,
+  type ResourceDimension,
+  type ResourceLimitDecision,
+  type ResourceMonitor,
+  type ScopedDependencyRegistry,
+  type ScriptBindingOutcome,
+  type ScriptCatalog,
+  type ScriptMapping,
+  type VerificationAuditSummary,
+  type VerificationCode,
+  type VerificationDeps,
+  type VerificationKind,
+  type VerificationPackage,
+  type VerificationPackageManager,
+  type VerificationPlan,
+  type VerificationReport,
+  type VerificationResourceLimits,
+  type VerificationResult,
+  type VerificationResultSummary,
+  type VerificationStatus,
+  type VerificationStep,
+  type VerificationStepOutput,
+  type VerificationSummary,
+} from "@oscharko-dev/keiko-verification";
 
 // Reviewable developer-assist workflows (ADR-0008). Exported explicitly rather than via `export *`
 // because the workflow event family reuses the harness event-type NAMES (ModelCallStartedEvent,

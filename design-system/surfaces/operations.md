@@ -19,6 +19,8 @@ Operational screens lack shared rules for scope, pending decisions, provenance a
 - [UpdateStartupNoticeContent.tsx](../../packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNoticeContent.tsx)
 - [UpdateWindow.module.css](../../packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css)
 - [UpdateWindow.tsx](../../packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.tsx)
+- [PackageSourceNotice.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/PackageSourceNotice.module.css)
+- [PackageSourceNotice.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/PackageSourceNotice.tsx)
 - [InspectorPanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/InspectorPanel.tsx)
 - [TimelinePanel.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/TimelinePanel.module.css)
 - [TimelinePanel.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/panels/TimelinePanel.tsx)

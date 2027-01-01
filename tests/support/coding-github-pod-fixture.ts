@@ -17,6 +17,7 @@ import {
   type GitHubPodRuntime,
 } from "../../packages/keiko-server/src/github/podRuntime.js";
 import { createGitHubConnectionRuntime } from "../../packages/keiko-server/src/github/wiring.js";
+import type { CodingRuntimeSnapshotStore } from "../../packages/keiko-server/src/coding-runtime/codingRuntimeSnapshotStore.js";
 import type { UiStore } from "../../packages/keiko-server/src/store/index.js";
 import { createBufferedServerLogSink } from "./buffered-server-log.js";
 
@@ -78,6 +79,20 @@ async function seedFixturePod(
   return created.pod;
 }
 
+function fixtureContext(
+  serverPrincipal: () => string,
+  correlationId: string,
+): CodingGitHubPodFixture["context"] {
+  const ownerDigest = jiraChatActorDigest({ serverPrincipal });
+  if (ownerDigest === undefined) throw new Error("Missing fixture principal.");
+  return {
+    ownerDigest,
+    correlationId,
+    signal: new AbortController().signal,
+    current: (): boolean => true,
+  };
+}
+
 type FixtureCleanupRegistrar = (cleanup: () => void | Promise<void>) => void;
 
 function createFixtureStateDirectory(registerCleanup: FixtureCleanupRegistrar): string {
@@ -92,6 +107,7 @@ export async function createCodingGitHubPodFixture(
   correlationId: string,
   registerCleanup: FixtureCleanupRegistrar,
   store?: UiStore,
+  codingRuntimeSnapshotStore?: CodingRuntimeSnapshotStore,
 ): Promise<CodingGitHubPodFixture> {
   const stateDir = createFixtureStateDirectory(registerCleanup);
   const sink = createBufferedServerLogSink();
@@ -106,14 +122,7 @@ export async function createCodingGitHubPodFixture(
     fetchImpl,
   });
   const serverPrincipal = (): string => "coding-fixture-operator";
-  const ownerDigest = jiraChatActorDigest({ serverPrincipal });
-  if (ownerDigest === undefined) throw new Error("Missing fixture principal.");
-  const context = {
-    ownerDigest,
-    correlationId,
-    signal: new AbortController().signal,
-    current: (): boolean => true,
-  };
+  const context = fixtureContext(serverPrincipal, correlationId);
   const connection = await connections.custody.save(
     "https://github.com",
     CODING_GITHUB_POD_FIXTURE_CREDENTIAL,
@@ -124,8 +133,9 @@ export async function createCodingGitHubPodFixture(
   const { id, generation } = connection.connection;
   const pods = createGitHubPodRuntime({ configPath, connections });
   const view = await seedFixturePod(pods, { id, generation }, context);
+  const deps = { githubPods: pods, githubConnections: connections, serverPrincipal };
   const native = createCodingGitHubPods(sink);
-  native.attach({ githubPods: pods, githubConnections: connections, serverPrincipal, store });
+  native.attach({ ...deps, store, codingRuntimeSnapshotStore });
   registerCleanup(() => native.close());
   fetchImpl.mockClear();
   return {

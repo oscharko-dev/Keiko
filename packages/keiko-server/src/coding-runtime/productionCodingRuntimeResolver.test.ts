@@ -1,4 +1,5 @@
 import type { ProductionManagedWorktreeToolInput } from "./productionManagedWorktreeTools.js";
+import { holdWorkbenchCheckout, workbenchCheckoutHeld } from "../workbench-checkout.js";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
 import {
   jiraPrivateSessionReference,
@@ -24,6 +25,7 @@ import { tmpdir } from "node:os";
 import { join, dirname } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { createPairingHold } from "../coding-app-session/pairingHold.js";
 import { validateCodingWorkbenchRuntimeEvent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import type { CodingWorkbenchRuntimeEvent, WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
@@ -94,6 +96,7 @@ import {
   type ProductionCodingRuntimeResolverInput,
   type ProductionRuntimeBackendInput,
   type ProductionRuntimeBackendResolver,
+  type QualifiedProductionRuntimeRun,
 } from "./productionCodingRuntimeResolver.js";
 import type { ProductionWorkspaceAuthorityInput } from "./productionRuntimeWorkspaceAuthority.js";
 import { readProductionWorkspaceHead } from "./productionWorkspaceHeadReader.js";
@@ -134,6 +137,7 @@ const editOutcomeCapture = vi.hoisted(() => ({
 // PR #3876 review: the registry of rendered diffs the resolver hands each run's managed tool facade,
 // captured at the same composition site.
 const materializedPatchesCapture = vi.hoisted(() => ({ registries: [] as unknown[] }));
+const isolationCapture = vi.hoisted(() => ({ facades: [] as unknown[] }));
 
 vi.mock("./productionManagedWorktreeTools.js", async (importOriginal) => {
   const original = await importOriginal<typeof import("./productionManagedWorktreeTools.js")>();
@@ -151,6 +155,7 @@ vi.mock("./productionManagedWorktreeTools.js", async (importOriginal) => {
       if (args[0].verificationAdmitted !== undefined)
         editOutcomeCapture.admitted.push(args[0].verificationAdmitted);
       materializedPatchesCapture.registries.push(args[0].materializedPatches);
+      isolationCapture.facades.push(args[0].toolIsolation);
       return original.createProductionManagedWorktreeToolFacade(...args);
     },
   };
@@ -687,6 +692,67 @@ describe("production coding runtime resolver", () => {
   // facade, so eleven NO_ACTIVE_SESSION refusals reached nothing that could stop the run. The
   // facade the resolver composes per run reports each outcome, with the run's own id, through the
   // slot the control plane fills with the orchestrator's refusal bound.
+  it("claims the checkout for a settled run's undo, so no commit of the person overlaps it", async () => {
+    const fixture = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const applied = { ok: true, fileCount: 1, additions: 1, deletions: 0 } as const;
+    const held: boolean[] = [];
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) => {
+      const run = backendRun(input.request.runId);
+      return {
+        ...run,
+        manager: {
+          ...run.manager,
+          hold: () => Promise.resolve({ ok: true as const, status: "held" as const }),
+        },
+        turnPort: {
+          ...run.turnPort,
+          revertState: () => Promise.resolve({ staged: false }),
+          revertTurn: () => {
+            held.push(workbenchCheckoutHeld(fixture.workspace));
+            return Promise.resolve(applied);
+          },
+        },
+      };
+    });
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(fixture, createRun as never, confirmations.consumer),
+    );
+    if (host === undefined) throw new Error("expected qualified host");
+    const request = launchRequest(fixture.workspace);
+    confirmations.issue(resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request));
+    const launch = host.launchResolver.resolve(request);
+    const manager = host.createManager(() => undefined);
+    await manager.start({
+      ...launch,
+      runId: request.runId,
+      workspaceRoot: fixture.workspace,
+      requestedMode: request.requestedMode,
+    });
+    await expect(manager.hold?.(request.runId, "succeeded")).resolves.toMatchObject({
+      status: "held",
+    });
+    const undo = (requestId: string): ReturnType<NonNullable<typeof host.taskDispatcher.revert>> =>
+      host.taskDispatcher.revert?.({
+        runId: request.runId,
+        requestId,
+        expectedRevision: 7,
+        action: "undo",
+      }) ?? Promise.reject(new Error("expected an undo port"));
+
+    const commit = holdWorkbenchCheckout(fixture.workspace);
+    await expect(undo("undo-1")).resolves.toEqual({ ok: false, reason: "checkout-busy" });
+    commit?.();
+    // Keiko recorded the person's commit for the workspace; a head it does not know stays refused.
+    fixture.setHead("2".repeat(40));
+    await expect(undo("undo-2")).resolves.toEqual({ ok: false, reason: "not-admitted" });
+    fixture.recordHead("2".repeat(40));
+    await expect(undo("undo-3")).resolves.toEqual(applied);
+
+    expect(held).toEqual([true]);
+    expect(workbenchCheckoutHeld(fixture.workspace)).toBe(false);
+  });
+
   it("routes a run's edit outcomes through the latest attached observer with the run's id", () => {
     const fixture = workspaceFixture();
     const confirmations = confirmationFixture();
@@ -1046,6 +1112,111 @@ describe("production coding runtime resolver", () => {
     ] as const)("reports whether the %s profile hands the model a shell tool", (profile, shell) => {
       expect(agentHost(profile).host.taskHasShellTool).toBe(shell);
     });
+
+    it("reads a run's isolation once and gives the backend the same value", () => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const runIsolation = vi.fn(() => "sandbox" as const);
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", runIsolation },
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const request = launchRequest(fixture.workspace);
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+      );
+      expect(host.runShellWithheld?.(request.runId)).toBe(false);
+      host.launchResolver.resolve(request);
+      expect(runIsolation).toHaveBeenCalledTimes(1);
+      expect(runIsolation).toHaveBeenCalledWith(createRun.mock.calls[0]?.[0].context);
+      expect(createRun.mock.calls[0]?.[0].toolIsolation).toBe("sandbox");
+      expect(isolationCapture.facades.at(-1)).toBe("sandbox");
+      expect(host.runShellWithheld?.(request.runId)).toBe(true);
+    });
+
+    // ADR-0141 D2: no new browser is paired from the launch of a run without a sandbox until the run
+    // is released.
+    it.each([
+      ["standalone", true],
+      ["sandbox", false],
+    ] as const)("holds pairing while a %s run lives: %s", async (isolation, held) => {
+      const fixture = workspaceFixture();
+      const confirmations = confirmationFixture();
+      const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+        backendRun(input.request.runId),
+      );
+      const pairingHold = createPairingHold();
+      const host = createProductionCodingRuntimeHost(
+        resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+          backend: { createRun, toolProfile: "native", runIsolation: () => isolation },
+          pairingHold,
+        }),
+      );
+      if (host === undefined) throw new Error("expected qualified host");
+      const manager = host.createManager(vi.fn());
+      const request = launchRequest(fixture.workspace);
+      confirmations.issue(
+        resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+      );
+      expect(pairingHold.held()).toBe(false);
+      const launch = host.launchResolver.resolve(request);
+      expect(pairingHold.held()).toBe(held);
+      await manager.start({ ...launch, ...request });
+      await manager.stop(request.runId);
+      expect(pairingHold.held()).toBe(false);
+    });
+
+    it.each(["standalone", "sandbox"] as const)(
+      "tells the launch only of a choice against the sandbox (%s)",
+      (isolation) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const createRun = (input: ProductionRuntimeBackendInput): QualifiedProductionRuntimeRun =>
+          backendRun(input.request.runId);
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: { createRun, toolProfile: "native", runIsolation: () => isolation },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = launchRequest(fixture.workspace);
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+        );
+        const launch = host.launchResolver.resolve(request);
+        expect(launch.windowsSandboxDeclined).toBe(isolation === "standalone" ? true : undefined);
+      },
+    );
+
+    it.each(["direct", "code-mode"] as const)(
+      "reads no isolation for the governed %s profile",
+      (toolProfile) => {
+        const fixture = workspaceFixture();
+        const confirmations = confirmationFixture();
+        const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+          backendRun(input.request.runId),
+        );
+        const runIsolation = vi.fn(() => "sandbox" as const);
+        const host = createProductionCodingRuntimeHost(
+          resolverFor(fixture, createRun, confirmations.consumer, undefined, {
+            backend: { createRun, toolProfile, runIsolation },
+          }),
+        );
+        if (host === undefined) throw new Error("expected qualified host");
+        const request = launchRequest(fixture.workspace);
+        confirmations.issue(
+          resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request),
+        );
+        host.launchResolver.resolve(request);
+        expect(runIsolation).not.toHaveBeenCalled();
+        expect(createRun.mock.calls[0]?.[0].toolIsolation).toBeUndefined();
+      },
+    );
 
     it("sends a Windows repair back to governed checks even with a stale shell capability", () => {
       expect(agentHost("direct", undefined, "windows-x64", true).host.taskHasShellTool).toBe(false);
@@ -2548,6 +2719,37 @@ describe("production coding runtime resolver", () => {
   // F9 (#3873): the composed host answers whether a run's Authority Envelope ran out of time, on the
   // composition's own clock, so a run that reached its envelope's end (run
   // `run-272120967981827964065820685403290179367`) settles under that cause, not an internal error.
+  it("parks only Workbench execution time while the issued action authority continues to age", () => {
+    const fixture = workspaceFixture();
+    const confirmations = confirmationFixture();
+    const createRun = vi.fn((input: ProductionRuntimeBackendInput) =>
+      backendRun(input.request.runId),
+    );
+    const host = createProductionCodingRuntimeHost(
+      resolverFor(fixture, createRun, confirmations.consumer),
+    );
+    if (host === undefined) throw new Error("expected qualified host");
+    const request = launchRequest(fixture.workspace);
+    confirmations.issue(resolveProductionRuntimeStartConfirmationClaim(fixture.authority, request));
+    host.launchResolver.resolve(request);
+
+    const options = createRun.mock.calls[0]?.[0];
+    if (!options?.awaitAskHuman || !options.pausedMs) throw new Error("Missing information clock.");
+    fixture.advanceNow(25);
+    const expiresAt = options.context.expiresAt;
+    const left = Date.parse(expiresAt) - fixture.nowMs();
+    options.awaitAskHuman.begin("pending-information");
+    fixture.advanceNow(left - 1);
+    expect(options.pausedMs()).toBe(left - 1);
+    expect(host.envelopeDurationExhausted?.(request.runId)).toBe(false);
+    fixture.advanceNow(1);
+    expect(host.envelopeDurationExhausted?.(request.runId)).toBe(true);
+    options.awaitAskHuman.finish("pending-information");
+    expect(options.pausedMs()).toBe(left);
+    expect(host.envelopeDurationExhausted?.(request.runId)).toBe(true);
+    expect(options.context.expiresAt).toBe(expiresAt);
+  });
+
   it("answers a run's envelope end from its minted authority on the composition clock", () => {
     const fixture = workspaceFixture();
     const confirmations = confirmationFixture();
@@ -2900,6 +3102,9 @@ function workspaceFixture(maxDurationMinutes?: number) {
     },
     setHead: (value: string): void => {
       head = value;
+    },
+    recordHead: (value: string): void => {
+      instance.lastVerifiedHead = value;
     },
     workspaceAccessAvailable: (): boolean => workspaceAccessAvailable,
     revokeWorkspaceAccess: (): void => {

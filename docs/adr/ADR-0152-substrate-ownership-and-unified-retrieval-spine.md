@@ -655,6 +655,19 @@ The sibling decision map is normative:
 Operational details and the file-by-file HS-6 checklist live in
 [`docs/qa/knowledge-m2-wave.md`](../qa/knowledge-m2-wave.md).
 
+### D11 — Preserve indexing progress and confirm the extent of new folder sources
+
+Knowledge schema 36 (#4899) adds a nullable page count to extraction checkpoints. A reader
+shows a total only when the parser knows it. Older checkpoints keep their progress and have
+an unknown total. The index on `vectors(capsule_id, chunk_id)` supports chunk lookups during
+batched indexing and deletion without rebuilding the embeddings.
+
+Both connect and rebind check the proposed folder before storing it. A broad folder can include
+unrelated private files. The [request contract](../feature-contracts.md#local-development) therefore
+returns `confirmationRequired` with HTTP 200 and leaves the binding untouched. A client presents
+the count and whether it was capped and sends `confirmBroadFolder: true` only after consent.
+The schema migration itself grants no access to additional files.
+
 ## Consequences
 
 - The three retrieval pillars gain one candidate-generation port while retaining their owning

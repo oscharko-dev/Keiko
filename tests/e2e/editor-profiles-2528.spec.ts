@@ -2,6 +2,7 @@ import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type APIRequestContext, type Page } from "@playwright/test";
 
 import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
+import { chooseKeikoOption } from "./support/keiko-select.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };
 const SETTINGS_WINDOW = '.window[data-window-id="issue-2528-settings"]';
@@ -147,11 +148,11 @@ test("named profile settings and shortcuts switch live and persist", async ({ pa
     { path: "profile.ts", content: "export const profile = true;\n" },
   ]);
   await registerProject(request, workspace.root);
-  const created = await createConfiguredProfile(request, workspace.root);
+  await createConfiguredProfile(request, workspace.root);
 
   await seedSettingsWindow(page);
   const window = await openEditorSettings(page);
-  await window.getByRole("combobox", { name: "Profile" }).selectOption(created.profileRef);
+  await chooseKeikoOption(window.getByRole("combobox", { name: "Profile" }), "Focus");
   await window.getByRole("button", { name: "Switch" }).click();
   await expect(window.getByText("Current profile: Focus")).toBeVisible();
   await expect(window.getByRole("spinbutton", { name: "Font size" })).toHaveValue("18");
@@ -168,22 +169,22 @@ test("named profile settings and shortcuts switch live and persist", async ({ pa
   // scope asserted a button the layer gate correctly disables — the suite was red on it (#2768).
   // Selecting the profile scope is what the assertion was always about: the profile owns this
   // binding in its own right, which is exactly what makes it removable here and not at user scope.
-  await window.getByRole("combobox", { name: "Scope" }).selectOption("profile");
+  await chooseKeikoOption(window.getByRole("combobox", { name: "Scope" }), "Active profile");
   await expect(window.getByRole("button", { name: "Remove" })).toBeEnabled();
   // The gate is a real gate, not an always-on button: the same row at user scope, where no user
   // override exists, must stay disabled.
-  await window.getByRole("combobox", { name: "Scope" }).selectOption("user");
+  await chooseKeikoOption(window.getByRole("combobox", { name: "Scope" }), "User");
   await expect(window.getByRole("button", { name: "Remove" })).toBeDisabled();
-  await window.getByRole("combobox", { name: "Scope" }).selectOption("profile");
+  await chooseKeikoOption(window.getByRole("combobox", { name: "Scope" }), "Active profile");
 
   await mutateUserFont(request, workspace.root, "set");
   await expect(window.getByRole("spinbutton", { name: "Font size" })).toHaveValue("20");
   await expect(window.getByText("Source: user").first()).toBeVisible();
-  await window.getByRole("combobox", { name: "Profile" }).selectOption("profile-default");
+  await chooseKeikoOption(window.getByRole("combobox", { name: "Profile" }), "Default");
   await window.getByRole("button", { name: "Switch" }).click();
   await expect(window.getByText("Current profile: Default")).toBeVisible();
   await mutateUserFont(request, workspace.root, "reset");
-  await window.getByRole("combobox", { name: "Profile" }).selectOption(created.profileRef);
+  await chooseKeikoOption(window.getByRole("combobox", { name: "Profile" }), "Focus");
   await window.getByRole("button", { name: "Switch" }).click();
   await expect(window.getByRole("spinbutton", { name: "Font size" })).toHaveValue("18");
 

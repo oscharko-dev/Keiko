@@ -62,7 +62,7 @@
   width: 100%;
   border-collapse: collapse;
   color: var(--text-primary);
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
 .previewTable th,
@@ -83,11 +83,10 @@
   display: grid;
   gap: 4px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
-.input,
-.select {
+.input {
   min-height: 32px;
   border: 1px solid var(--border-default);
   border-radius: 7px;
@@ -98,8 +97,6 @@
 }
 
 .input:focus-visible,
-.select:focus-visible,
-.button:focus-visible,
 .checkbox:focus-visible {
   outline: 2px solid var(--accent);
   outline-offset: 2px;
@@ -111,47 +108,16 @@
   gap: 7px;
   min-height: 32px;
   color: var(--text-secondary);
-  font-size: 10px;
+  font-size: var(--text-caption);
 }
 
 .checkbox {
   accent-color: var(--accent);
 }
 
-.button {
-  min-height: 32px;
-  border: 1px solid var(--border-subtle);
-  border-radius: 7px;
-  background: var(--surface-overlay);
-  color: var(--text-primary);
-  padding: 5px 9px;
-  font: inherit;
-  font-size: 10px;
-  cursor: pointer;
-}
-
-.button:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-.button:disabled,
-.input:disabled,
-.select:disabled {
+.input:disabled {
   cursor: not-allowed;
   opacity: 0.58;
-}
-
-.alert {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 8px;
-  border: 1px solid var(--warn);
-  border-radius: 8px;
-  background: var(--surface-elevated);
-  color: var(--text-primary);
-  padding: 8px;
-  font-size: 11px;
 }
 
 .list {
@@ -191,7 +157,7 @@
   border: 1px solid var(--border-subtle);
   border-radius: 999px;
   color: var(--text-secondary);
-  font-size: 9px;
+  font-size: var(--text-caption);
   padding: 2px 6px;
 }
 
@@ -209,7 +175,7 @@
   background: var(--surface-inset);
   color: var(--text-primary);
   font-family: var(--font-mono);
-  font-size: 10px;
+  font-size: var(--text-caption);
   padding: 1px 5px;
 }
 
@@ -265,6 +231,7 @@
 }
 
 .confirmTitle {
+  margin: 0;
   font-size: 13px;
   font-weight: 700;
 }
@@ -273,6 +240,14 @@
   color: var(--text-secondary);
   font-size: 11px;
   line-height: 1.5;
+}
+
+.confirmBody > :first-child {
+  margin-block-start: 0;
+}
+
+.confirmBody > :last-child {
+  margin-block-end: 0;
 }
 
 .confirmActions {

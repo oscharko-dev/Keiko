@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { ChatMessage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import * as api from "./api";
@@ -50,6 +51,28 @@ afterEach(() => {
   vi.useRealTimers();
   vi.restoreAllMocks();
 });
+function loadsAtRuntime(source: string, name: string): boolean {
+  const file = ts.createSourceFile("session.ts", source, ts.ScriptTarget.Latest);
+  function visitsLoader(node: ts.Node): boolean | undefined {
+    if (ts.isCallExpression(node) && node.expression.kind === ts.SyntaxKind.ImportKeyword) {
+      const path = node.arguments[0];
+      return path !== undefined && ts.isStringLiteral(path) && path.text === `@/lib/${name}`
+        ? true
+        : undefined;
+    }
+    return ts.forEachChild(node, visitsLoader);
+  }
+  return visitsLoader(file) === true;
+}
+
+it("does not mistake an erased type query for a consent loader", () => {
+  const query = 'type Events = typeof import("@/lib/chat-tool-events");';
+  expect(loadsAtRuntime(query, "chat-tool-events")).toBe(false);
+  expect(
+    loadsAtRuntime("const events = import('@/lib/chat-tool-events')", "chat-tool-events"),
+  ).toBe(true);
+});
+
 it("keeps consent polling and streamed tool projections off the initial desktop path", () => {
   const hook = resolve(
     dirname(fileURLToPath(import.meta.url)),
@@ -58,7 +81,7 @@ it("keeps consent polling and streamed tool projections off the initial desktop 
   const source = readFileSync(hook, "utf8");
   for (const name of ["chat-tool-consent", "chat-tool-events"]) {
     expect(source.includes(`from "@/lib/${name}"`)).toBe(false);
-    expect(source.includes(`import("@/lib/${name}")`)).toBe(true);
+    expect(loadsAtRuntime(source, name)).toBe(true);
   }
 });
 

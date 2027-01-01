@@ -18,7 +18,7 @@ import { validateChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import { contentFreeWorkspaceFor } from "../coding-context/githubIssueReaderAuthorization.js";
-import { buildUiHandlerDeps } from "../deps.js";
+import { buildUiHandlerDeps, type UiHandlerDeps } from "../deps.js";
 import {
   isChatGitWriteRefusal,
   planChatGitWrite,
@@ -85,6 +85,26 @@ function commitFile(root: string, file: string, content: string, message: string
 
 type Operation = "git.pr-checkout" | "git.pull" | "git.branch-create";
 
+const running = new Map<string, UiHandlerDeps>();
+
+/** The one Keiko that works on the data of a fixture; a second one on the same data is refused. */
+function keikoOf(state: string): UiHandlerDeps {
+  const known = running.get(state);
+  if (known !== undefined) return known;
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: join(state, "evidence"),
+    uiDbPath: join(state, "ui.db"),
+    env: { KEIKO_MEMORY_DIR: join(state, "memory"), KEIKO_OS_KEYCHAIN: "off" },
+  });
+  running.set(state, deps);
+  cleanup.unshift(async () => {
+    running.delete(state);
+    await deps.dispose?.();
+  });
+  return deps;
+}
+
 async function plan(
   fixture: Repositories,
   operation: Operation,
@@ -92,15 +112,7 @@ async function plan(
   capture = captureActivityLog(),
 ): Promise<ChatGitWritePlan> {
   const { state, root } = fixture;
-  const deps = buildUiHandlerDeps({
-    configPath: undefined,
-    evidenceDir: join(state, "evidence"),
-    uiDbPath: join(state, "ui.db"),
-    env: { KEIKO_MEMORY_DIR: join(state, "memory"), KEIKO_OS_KEYCHAIN: "off" },
-  });
-  cleanup.unshift(async () => {
-    await deps.dispose?.();
-  });
+  const deps = keikoOf(state);
   const planned = await planChatGitWrite(
     {
       deps: { ...deps, activityLog: capture.sink },

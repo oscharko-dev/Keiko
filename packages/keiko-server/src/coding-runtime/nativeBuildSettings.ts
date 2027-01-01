@@ -1,4 +1,4 @@
-import { lstatSync, mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -36,6 +36,7 @@ import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
 import { mergedNpmConfig } from "../repository-relay/npmPackageSource.js";
 import {
   packageSourceFileReader,
+  readPackageSettings,
   readNpmConfigFiles,
   REFUSED_PACKAGE_SOURCE_FILE,
   readPythonConfigFiles,
@@ -43,7 +44,9 @@ import {
   type PackageSourceLocation,
 } from "../repository-relay/packageSourceFiles.js";
 import {
+  PYTHON_INDEX_OWNERS,
   resolvePythonIndexes,
+  type PythonIndexOwner,
   type PythonIndexResolution,
 } from "../repository-relay/pythonPackageSources.js";
 
@@ -53,9 +56,6 @@ import {
 // allow-listed network-routing settings and drops everything that can carry a credential. The
 // real files stay unreadable to the run (`.npmrc` is a kernel credential deny), nothing is
 // written back, and the admission is recorded body-free on the Activity Log.
-
-/** Largest settings file read; a larger one is refused rather than truncated. */
-const SETTINGS_BYTES_MAX = 262_144;
 
 export const NATIVE_BUILD_MODES = [
   "governed-assist",
@@ -349,6 +349,13 @@ const NATIVE_BUILD_SETTINGS_OPERATION = defineActivityLogOperation({
     relayNpmBoundCount: { type: "integer", dataClass: "count", required: false },
     // Python indexes of the person's pip and uv configuration on the relay (#4877).
     relayPypiBoundCount: { type: "integer", dataClass: "count", required: false },
+    // Whose configuration named them: a tool without one borrows the other's (#4885).
+    relayPythonIndexOwner: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: [...PYTHON_INDEX_OWNERS],
+    },
     // How the run's npm reaches its registries' tarballs (#4491): npm moves them onto the relay
     // (always, for the default registry's host, or by its own default), or the relay rewrites them.
     relayNpmTarballRouting: {
@@ -421,6 +428,8 @@ export interface NativeRelayBindingSummary {
   readonly mavenBoundCount: number;
   readonly npmBoundCount: number;
   readonly pypiBoundCount: number;
+  /** Which Python tool's own configuration named the indexes. */
+  readonly pythonIndexOwner?: PythonIndexOwner;
   readonly npmTarballRouting: NpmTarballRouting;
   readonly npmRegistryEnvironment: NpmRegistryEnvironment;
   readonly refusals: readonly string[];
@@ -446,18 +455,20 @@ export interface NativeBuildSettingsResult {
 type Source =
   { readonly state: "absent" | "refused" } | { readonly state: "read"; readonly text: string };
 
-function readSettingsFile(path: string, runId: string): Source {
-  try {
-    const stat = lstatSync(path);
-    if (!stat.isFile() || stat.size > SETTINGS_BYTES_MAX) return { state: "refused" };
-    return { state: "read", text: readFileSync(path, "utf8") };
-  } catch (error) {
-    if (error instanceof Error && "code" in error && error.code === "ENOENT") {
-      return { state: "absent" };
-    }
-    emitSettingsReadFailure(runId, error);
-    return { state: "refused" };
-  }
+function readSettingsFile(
+  path: string,
+  runId: string,
+  purpose: "settings" | "master" = "settings",
+): Source {
+  const source = readPackageSettings(
+    path,
+    (error) => {
+      emitSettingsReadFailure(runId, error);
+    },
+    purpose,
+  );
+  if (source === undefined) return { state: "absent" };
+  return typeof source === "string" ? { state: "read", text: source } : { state: "refused" };
 }
 
 /** An unreadable settings source is refused, never copied; the failure is reported with the run's id. */
@@ -546,7 +557,7 @@ export function prepareNativeBuildSettings(
     npmConfig: npm.disposition,
     gradleProperties: gradle.disposition,
     ...droppedCounts(maven, npm, gradle),
-    ...(bound === undefined ? {} : { relay: relaySummary(bound, input) }),
+    ...(bound === undefined ? {} : { relay: relaySummary(bound, input, python?.configuredBy) }),
   };
   recordNativeBuildSettingsAdmitted(input, result);
   return result;
@@ -610,7 +621,11 @@ function boundRelays(
   const securitySource =
     mavenSettings === undefined
       ? undefined
-      : readSettingsFile(join(input.realHome, ".m2", "settings-security.xml"), input.runId);
+      : readSettingsFile(
+          join(input.realHome, ".m2", "settings-security.xml"),
+          input.runId,
+          "master",
+        );
   return bindRepositoryRelays(relay, {
     runId: input.runId,
     mavenSettings,
@@ -833,12 +848,14 @@ function compareCodeUnits(left: string, right: string): number {
 function relaySummary(
   bound: BoundRepositories,
   input: NativeBuildSettingsInput,
+  pythonIndexOwner: PythonIndexOwner | undefined,
 ): NativeRelayBindingSummary {
   const lockfileHost = npmLockfileRegistryHost(bound.npm, nativeBuildCacheAdmitted(input.mode));
   return {
     mavenBoundCount: bound.maven.length,
     npmBoundCount: bound.npm.length,
     pypiBoundCount: bound.pypi.length,
+    ...(pythonIndexOwner === undefined ? {} : { pythonIndexOwner }),
     npmTarballRouting: npmTarballRouting(bound.npm, lockfileHost),
     npmRegistryEnvironment: npmRegistryEnvironmentKind(
       bound.npm,
@@ -854,6 +871,9 @@ function relayCounts(relay: NativeRelayBindingSummary | undefined): Record<strin
     relayMavenBoundCount: relay.mavenBoundCount,
     relayNpmBoundCount: relay.npmBoundCount,
     relayPypiBoundCount: relay.pypiBoundCount,
+    ...(relay.pythonIndexOwner === undefined
+      ? {}
+      : { relayPythonIndexOwner: relay.pythonIndexOwner }),
     relayNpmTarballRouting: relay.npmTarballRouting,
     relayNpmRegistryEnvironment: relay.npmRegistryEnvironment,
     relayRefusedCount: relay.refusals.length,
@@ -909,22 +929,9 @@ function pythonIndexResolution(input: NativeBuildSettingsInput): PythonIndexReso
 }
 
 /**
- * Where the run's uv finds its user configuration: `$XDG_CONFIG_HOME/uv/uv.toml` under the run's
- * private config root, and on Windows also the roaming folder of the run's private profile, which
- * uv derives from `USERPROFILE` there. Both lie inside the run's own state root.
- */
-function uvRelayConfigPaths(input: NativeBuildSettingsInput): readonly string[] {
-  const xdg = join(input.stateRoot, "config", "uv", "uv.toml");
-  if ((input.platform ?? process.platform) !== "win32") return [xdg];
-  return [xdg, join(input.stateRoot, "home", "AppData", "Roaming", "uv", "uv.toml")];
-}
-
-/**
- * pip's and uv's configuration for a run whose Python indexes are on the relay: pip reads the file
- * `PIP_CONFIG_FILE` names after every other one, uv reads its user file under the run's private
- * `XDG_CONFIG_HOME` and still merges a project's own `[tool.uv]` settings. A run whose person
- * configured no index gets neither, and its tools keep their own defaults; a configured default
- * that is not on the relay becomes the closed index (relayPipConfig), never the public one.
+ * An admitted Python source selects the run's private files. uv treats UV_CONFIG_FILE as
+ * --config-file, so discovered project indexes cannot take priority over a bound or closed
+ * default. Leave each tool's normal discovery alone when it has no relay settings.
  */
 function writePythonRelayConfig(
   input: NativeBuildSettingsInput,
@@ -937,6 +944,16 @@ function writePythonRelayConfig(
   const uv = relayUvConfig(python, bound.pypi, relay.origin);
   const pipPath = join(input.stateRoot, "config", "pip", "pip.conf");
   if (pip !== undefined) writePrivate(pipPath, pip);
-  if (uv !== undefined) for (const path of uvRelayConfigPaths(input)) writePrivate(path, uv);
-  return pip === undefined ? {} : { PIP_CONFIG_FILE: pipPath };
+  const uvPath = join(input.stateRoot, "config", "uv", "uv.toml");
+  if (uv !== undefined) {
+    writePrivate(uvPath, uv);
+    if ((input.platform ?? process.platform) === "win32") {
+      const roaming = join(input.stateRoot, "home", "AppData", "Roaming", "uv", "uv.toml");
+      writePrivate(roaming, uv);
+    }
+  }
+  return {
+    ...(pip === undefined ? {} : { PIP_CONFIG_FILE: pipPath }),
+    ...(uv === undefined ? {} : { UV_CONFIG_FILE: uvPath }),
+  };
 }

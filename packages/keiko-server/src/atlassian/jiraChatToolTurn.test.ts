@@ -1,4 +1,5 @@
 import { jiraDeclarationForTool, jiraOperationForTool } from "./jiraProviderComposition.js";
+import { createJiraChatTurnReviewPorts } from "./jiraChatToolTurn.js";
 import { largestBindingSelection } from "../../../../tests/support/jira-binding-probe.js";
 import { TOOL_CATALOG_LIMITS } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -27,6 +28,7 @@ import { createJiraDraftBatchExecutor, type JiraDraftBatchContext } from "./jira
 import { draftTool } from "./jiraChatCatalogRuntime.js";
 import {
   chatTurnEndAnswerFingerprint,
+  chatCutAnswerReason,
   type ChatToolBatchProgress,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { ChatReadGrantEntry } from "./chatReadGrantState.js";
@@ -474,6 +476,11 @@ function syntheticModel(
   bodies?: readonly string[],
 ): ModelPort {
   let operationRound = 0;
+  function nextOperation(): string {
+    return bodies?.[0] === "report-first" && operationRound === 0
+      ? "keiko.jira.report"
+      : offeredTool(mutation, draft);
+  }
   const respond = (request: GatewayCallRequest): NormalizedResponse => {
     calls.push(request);
     const reservation = request.attemptAdmission?.({
@@ -497,11 +504,11 @@ function syntheticModel(
     reservation?.settle(base.usage, true, "observed");
     if (request.toolCatalog?.kind !== "bound") return answerWithoutCatalog(request, base);
     expect(reservation).toBeDefined();
+    const target = nextOperation();
     const tool = request.toolCatalog.projection.tools.find(
-      (entry) => entry.toolRef.canonicalId === offeredTool(mutation, draft),
+      (entry) => entry.toolRef.canonicalId === target,
     );
-    if (tool === undefined)
-      return describeFixtureOperation(request, base, offeredTool(mutation, draft));
+    if (tool === undefined) return describeFixtureOperation(request, base, target);
     operationRound++;
     if (endsTurn(repeatTools, operationRound)) return finalAnswer(base);
     const bridge = createGatewayToolCatalogBridge({ ...request, stream: false }, Date.now);
@@ -514,12 +521,15 @@ function syntheticModel(
         bridge.bind({
           id: `call-${String(calls.length)}`,
           name: tool.alias,
-          arguments: toolArguments(
-            mutation,
-            draft,
-            bodies?.[operationRound - 1],
-            commentKeysByRound[operationRound - 1],
-          ),
+          arguments:
+            target === "keiko.jira.report"
+              ? { projectKey: "SYN" }
+              : toolArguments(
+                  mutation,
+                  draft,
+                  bodies?.[operationRound - 1],
+                  commentKeysByRound[operationRound - 1],
+                ),
         }),
       ],
     };
@@ -1576,6 +1586,32 @@ describe("normal buffered Chat through the owned Jira catalog", () => {
     expect((await send(f, "human-turn-two")).status).toBe(200);
     expect(f.requests()).toBe(2);
   });
+  it("blocks invented report figures in Full access before sending a comment", async () => {
+    const f = fixture(
+      true,
+      undefined,
+      true,
+      2,
+      false,
+      {
+        bodies: ["report-first", "Progress: 99 issues done"],
+        refusal: { status: 201, bodyText: '{"id":"10001","body":"Progress: 99 issues done"}' },
+      },
+      true,
+    );
+    await send(f, "report-write");
+    const exchanges = f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges;
+    const [report, comment] = exchanges ?? [];
+    expect(report?.result?.data).toHaveProperty("reportId");
+    expect(comment?.approval).toBeUndefined();
+    expect(f.writes()).toBe(0);
+    expect(comment?.mutationOutcome).toBe("rejected");
+    expect(comment?.result?.data).toMatchObject({
+      outcome: "rejected",
+      reason: "field-validation",
+    });
+  });
+
   it("resolves Full access for a Chat without a mode and writes without an approval", async () => {
     const f = fixture(true, undefined, true, false, false, undefined, true);
     expect(f.deps.store.findChatById(f.chatId)?.toolMode).toBe("autonomous-delivery");
@@ -2411,6 +2447,39 @@ describe.each([false, true])("a claim in a turn cut at the length limit (stream=
   );
 });
 
+// A cut answer after reads only is kept and named unfinished; after a write the receipts answer.
+describe.each([false, true])("an answer cut after settled calls (stream=%s)", (stream) => {
+  it("keeps the unfinished text of a turn that only read", async () => {
+    const f = await sendCutClaim(stream, 1, true);
+    const [user, assistant] = f.deps.store.listMessages(f.chatId);
+    expect(assistant?.content).toBe("I created the Epic REQ-1 for you.");
+    expect(user?.toolTranscript?.cutAnswers ?? []).toHaveLength(1);
+    expect(user?.toolTranscript?.claimNotice).toBe("no-jira-create");
+    expect(user?.toolTranscript?.turnEnd).toBeUndefined();
+  });
+
+  it("answers a turn that wrote from its receipts, never from the cut text", async () => {
+    scriptedFinalAnswer.next = "I created the Epic SYN-1 and";
+    scriptedFinalAnswer.cutAnswer = 1;
+    try {
+      const f = fixture(true);
+      const send = stream ? handleSendDesktopChatStream : handleSendDesktopChat;
+      const pending = send(sendContext(f, `cut-write-${String(stream)}`), f.deps);
+      void pending.catch(() => undefined);
+      await awaitReadGrantedForWrite(f);
+      await decidePendingWrite(f, "approve");
+      await pending;
+      const [user, assistant] = f.deps.store.listMessages(f.chatId);
+      expect(assistant?.content).toContain("Completed in this turn:");
+      expect(user?.toolTranscript?.turnEnd?.reason).toBe("output-exhausted");
+      expect(user?.toolTranscript?.cutAnswers).toBeUndefined();
+    } finally {
+      scriptedFinalAnswer.next = undefined;
+      scriptedFinalAnswer.cutAnswer = 0;
+    }
+  });
+});
+
 // #4355 AC4: the marker describes the turn's FINAL answer. A marker an earlier leg of the same turn
 // stored never outlives a final answer that no longer claims the effect, the claim check reads the
 // text the first detection saw, and a marker that cannot be stored never changes the answer.
@@ -2863,6 +2932,58 @@ describe("normal Chat write approval and durable outcome", () => {
     await pending;
     expect(f.writes()).toBe(1);
   }, 60_000);
+
+  it.each(["approve", "reject"] as const)(
+    "asks before creating beside an equally titled issue even where the mode sends without asking (%s)",
+    async (decision) => {
+      const items = [
+        {
+          ref: "a",
+          projectId: "10000",
+          issueTypeId: "10001",
+          fields: { summary: "Export the report" },
+          distinctFrom: ["SYN-999"],
+        },
+      ];
+      const f = fixture(false, undefined, true, false, () => ({ items }), undefined, true);
+      const pending = send(f, `create-anyway-${decision}`);
+      void pending.catch(() => undefined);
+      const approval = await pendingWriteApproval(f);
+      expect(f.jira.issues).toHaveLength(0);
+      expect(await postWriteDecision(f, approval, decision)).toBe(200);
+      await pending;
+      expect(f.jira.issues).toHaveLength(decision === "approve" ? 1 : 0);
+    },
+    60_000,
+  );
+
+  // distinctFrom only ever asks for more consent, so a stored call that no longer matches its
+  // approval digest must not be read as "nothing to ask".
+  it("asks about distinctFrom even when the stored call no longer matches its digest", () => {
+    const args = { projectId: "10000", summary: "Export the report", distinctFrom: ["SYN-1"] };
+    const f = fixture(false);
+    const ports = createJiraChatTurnReviewPorts(
+      { deps: f.deps, message: { chatId: f.chatId } } as never,
+      { writeExchange: () => ({ call: { arguments: args } }) } as never,
+    );
+
+    expect(ports.createsAnyway({ actionId: "a", argumentsDigest: "stale" } as never)).toBe(true);
+  });
+
+  // Every request of a draft run asks again; reading a 1,200 item draft each time made the run
+  // quadratic.
+  it("reads the arguments of one action for distinctFrom only once", () => {
+    const f = fixture(false);
+    const writeExchange = vi.fn(() => ({ call: { arguments: { issueKey: "SYN-1" } } }));
+    const ports = createJiraChatTurnReviewPorts(
+      { deps: f.deps, message: { chatId: f.chatId } } as never,
+      { writeExchange } as never,
+    );
+    const action = { actionId: "a", argumentsDigest: "stale" } as never;
+
+    expect([ports.createsAnyway(action), ports.createsAnyway(action)]).toEqual([false, false]);
+    expect(writeExchange).toHaveBeenCalledOnce();
+  });
 
   it("shows the exact comment target and text in Ask for approval before the first native write", async () => {
     const f = fixture(true);
@@ -5628,7 +5749,7 @@ function unofferedAfterReadModel(calls: GatewayCallRequest[]): ModelPort {
 }
 
 it.each([false, true])(
-  "recovers a settled read when the final synthesis is truncated (stream=%s)",
+  "keeps the unfinished synthesis of a settled read (stream=%s)",
   async (stream) => {
     vi.mocked(recordChatToolTurnEnded).mockClear();
     const f = fixture();
@@ -5647,16 +5768,13 @@ it.each([false, true])(
       : await handleSendDesktopChat(ctx, deps);
     expect(f.requests()).toBe(1);
     const [user, assistant] = f.deps.store.listMessages(f.chatId);
-    expect(user?.toolTranscript?.turnEnd).toMatchObject({
-      reason: "output-exhausted",
-      readCount: 1,
-      answer: chatTurnEndAnswerFingerprint(assistant?.content ?? ""),
-    });
-    expect(assistant?.content).toContain("Reads completed: 1.");
-    expect(assistant?.content).not.toContain("Incomplete synthesis");
-    expect(vi.mocked(recordChatToolTurnEnded).mock.calls.map(([, input]) => input.reason)).toEqual([
-      "output-exhausted",
-    ]);
+    // FU-1225-04.11: the partial text is the better answer, named unfinished, not the receipts.
+    expect(assistant?.content).toBe("Incomplete synthesis");
+    expect(chatCutAnswerReason(user?.toolTranscript?.cutAnswers, assistant?.content ?? "")).toBe(
+      "length",
+    );
+    expect(user?.toolTranscript?.turnEnd).toBeUndefined();
+    expect(vi.mocked(recordChatToolTurnEnded)).not.toHaveBeenCalled();
     if (stream) expect(response.body()).toContain("event: done");
     else expect(result).toMatchObject({ status: 200 });
   },

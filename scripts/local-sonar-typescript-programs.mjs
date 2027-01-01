@@ -2,7 +2,7 @@
 
 // Changed-file TypeScript programs for the local pre-push Sonar scan (docker/gates/run-sonar.sh).
 //
-// `sonar.typescript.tsconfigPaths` names the root tsconfig, whose program holds about 6,400 files.
+// `sonar.typescript.tsconfigPaths` names the root tsconfig, whose program holds over 7,800 files.
 // SonarJS builds the whole program of every tsconfig that owns an analysed file, so one changed file
 // under `src/`, `tests/` or `packages/*/src` made the local scan load all of it and run out of the
 // bridge heap (4608 MiB) on a machine whose Docker VM cannot give it ten gigabytes. A program rooted
@@ -71,22 +71,46 @@ export function planChangedTypeScriptPrograms({ changedPaths, owners, checkoutId
     if (ownFiles.length === 0) continue;
     for (const path of ownFiles) assigned.add(path);
     const path = generatedTsconfigPath(owner.configPath, checkoutId);
-    const directory = dirname(path);
-    const declarations = owner.fileNames.filter(
-      (file) => DECLARATION_FILE.test(file) && !ownFiles.includes(file),
-    );
-    plans.push({
-      path,
-      config: {
-        extends: relativeFrom(directory, owner.configPath),
-        // TypeScript 6 defaults rootDir to the tsconfig's own directory; keep the owner's.
-        compilerOptions: { rootDir: relativeFrom(directory, owner.rootDir) },
-        include: [],
-        files: [...ownFiles, ...declarations]
-          .sort(byPath)
-          .map((file) => relativeFrom(directory, file)),
-      },
-    });
+    plans.push(programPlan(owner, path, ownFiles));
+  }
+  return plans;
+}
+
+function programPlan(owner, path, roots) {
+  const directory = dirname(path);
+  const files = new Set(roots);
+  for (const file of owner.fileNames) {
+    if (DECLARATION_FILE.test(file)) files.add(file);
+  }
+  return {
+    path,
+    config: {
+      extends: relativeFrom(directory, owner.configPath),
+      // TypeScript 6 defaults rootDir to the tsconfig's own directory; keep the owner's.
+      compilerOptions: { rootDir: relativeFrom(directory, owner.rootDir) },
+      include: [],
+      files: [...files].sort(byPath).map((file) => relativeFrom(directory, file)),
+    },
+  };
+}
+
+// A full scan still follows imports and analyses every file. Bound the number of explicit
+// roots that share one type checker, keeping neighbouring modules together in path order.
+const FULL_PROGRAM_ROOTS = 2_000;
+
+export function planFullTypeScriptPrograms(owners) {
+  const plans = [];
+  for (const owner of owners) {
+    const roots = owner.fileNames.filter((file) => !DECLARATION_FILE.test(file));
+    if (owner.fileNames.length === 0) throw new TypeError(`${owner.configPath} has no roots`);
+    for (let index = 0; index < Math.max(1, roots.length); index += FULL_PROGRAM_ROOTS) {
+      const path = join(
+        dirname(owner.configPath),
+        ".keiko",
+        `sonar-full-${String(plans.length)}.json`,
+      );
+      plans.push(programPlan(owner, toPosix(path), roots.slice(index, index + FULL_PROGRAM_ROOTS)));
+    }
   }
   return plans;
 }
@@ -109,13 +133,21 @@ function readOwner(ts, repoRoot, configPath) {
   };
 }
 
-export async function writeChangedTypeScriptPrograms({ repoRoot, changedPaths, checkoutId }) {
+async function programOwners(repoRoot) {
   const ts = await loadTypeScript(repoRoot);
   const properties = readFileSync(join(repoRoot, "sonar-project.properties"), "utf8");
-  const owners = readTsconfigPaths(properties).map((configPath) =>
-    readOwner(ts, repoRoot, configPath),
+  return readTsconfigPaths(properties).map((configPath) => readOwner(ts, repoRoot, configPath));
+}
+
+export async function writeChangedTypeScriptPrograms({ repoRoot, changedPaths, checkoutId }) {
+  const owners = await programOwners(repoRoot);
+  return writePrograms(
+    repoRoot,
+    planChangedTypeScriptPrograms({ changedPaths, owners, checkoutId }),
   );
-  const plans = planChangedTypeScriptPrograms({ changedPaths, owners, checkoutId });
+}
+
+function writePrograms(repoRoot, plans) {
   for (const plan of plans) {
     const target = join(repoRoot, plan.path);
     mkdirSync(dirname(target), { recursive: true });
@@ -134,11 +166,18 @@ export function removeChangedTypeScriptPrograms({ repoRoot, checkoutId }) {
 export async function runCli({ argv, repoRoot, stdin, stdout, stderr }) {
   const [mode, checkoutId = ""] = argv;
   try {
+    if (mode === "--full") {
+      const plans = planFullTypeScriptPrograms(await programOwners(repoRoot));
+      if (plans.length === 0) throw new TypeError("no TypeScript programs for full analysis");
+      stdout(writePrograms(repoRoot, plans).join(","));
+      return 0;
+    }
     if (mode === "--remove") {
       removeChangedTypeScriptPrograms({ repoRoot, checkoutId });
       return 0;
     }
-    if (mode !== "--write") throw new TypeError("usage: --write <checkout id> | --remove <id>");
+    if (mode !== "--write")
+      throw new TypeError("usage: --write <checkout id> | --remove <id> | --full");
     const changedPaths = JSON.parse(stdin());
     if (!Array.isArray(changedPaths) || changedPaths.some((path) => typeof path !== "string")) {
       throw new TypeError("the changed-path inventory must be a JSON array of strings");
@@ -155,7 +194,11 @@ export async function runCli({ argv, repoRoot, stdin, stdout, stderr }) {
 if (import.meta.url === pathToFileURL(process.argv[1] ?? "").href) {
   process.exitCode = await runCli({
     argv: process.argv.slice(2),
-    repoRoot: resolve(dirname(fileURLToPath(import.meta.url)), ".."),
+    // The nightly workflow runs its planner from runner temp against the measured checkout.
+    repoRoot:
+      process.argv[2] === "--full"
+        ? process.cwd()
+        : resolve(dirname(fileURLToPath(import.meta.url)), ".."),
     stdin: () => readFileSync(0, "utf8"),
     stdout: (text) => process.stdout.write(text),
     stderr: (text) => process.stderr.write(`${text}\n`),

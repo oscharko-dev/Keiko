@@ -15,7 +15,11 @@ export interface ChatDraftPersistence {
   readonly awaitsBrowser?: boolean;
   /** The last read or save was refused for a lost browser connection and has not been repeated. */
   readonly lostSession?: boolean;
+  /** The save failed because this computer's disk is full. */
+  readonly diskFull?: boolean;
   readonly hasUnsavedChanges: boolean;
+  /** The shown text last changed because a saved draft arrived, not through the person here. */
+  readonly arrived?: boolean;
   readonly retry: () => Promise<void>;
   readonly prepareClose: () => Promise<boolean>;
   readonly isCloseReady: () => boolean;
@@ -24,9 +28,11 @@ export interface ChatDraftPersistence {
 }
 interface ChatDraftState {
   readonly text: string;
-  readonly setText: (text: string) => void;
+  readonly setText: (text: string, replacesSubmitted?: boolean) => void;
+  /** No send can take this draft's text back any more: a saved draft read late may join it. */
+  readonly releaseJoin: () => void;
   /** Records typing at once, without drawing the window; `setText` or any other change draws it. */
-  readonly noteText: (text: string) => void;
+  readonly noteText: (text: string, replacesSubmitted?: boolean) => void;
   readonly persistence: ChatDraftPersistence;
   readonly controller: ChatDraftController;
 }
@@ -49,39 +55,44 @@ function useRereadAfterRefusal(retry: () => Promise<void>, resumed: boolean): vo
 }
 
 function useDraftController(
+  key: string,
   onReplace: (() => void) | undefined,
   surface: PrivateDraftSurface,
+  shared: ChatDraftController | undefined,
 ): ChatDraftController {
-  const replacement = useRef(onReplace);
-  replacement.current = onReplace;
+  const replacement = useRef({ key, onReplace });
+  replacement.current = { key, onReplace };
   const [, update] = useReducer((revision: number): number => revision + 1, 0);
   const mounted = useRef(false);
   const replacing = useRef(false);
   const controllerRef = useRef<ChatDraftController | null>(null);
-  controllerRef.current ??= new ChatDraftController(
-    () => {
-      const replaced = replacing.current;
-      replacing.current = false;
-      if (!mounted.current) return;
-      // Saved text that takes the input over is drawn before the next key can be pressed. A key
-      // pressed on an input that still looks empty would otherwise overwrite the saved text.
-      if (replaced) flushSync(update);
-      else update();
-    },
-    () => {
-      replacing.current = true;
-      replacement.current?.();
-    },
-    surface,
-  );
+  controllerRef.current ??=
+    shared ??
+    new ChatDraftController(
+      () => {
+        const replaced = replacing.current;
+        replacing.current = false;
+        if (!mounted.current) return;
+        // Saved text that takes the input over is drawn before the next key can be pressed. A key
+        // pressed on an input that still looks empty would otherwise overwrite the saved text.
+        if (replaced) flushSync(update);
+        else update();
+      },
+      (owner): void => {
+        replacing.current = true;
+        if (replacement.current.key === owner) replacement.current.onReplace?.();
+      },
+      surface,
+    );
   const controller = controllerRef.current;
   useEffect(() => {
+    if (shared !== undefined) return;
     mounted.current = true;
     return (): void => {
       mounted.current = false;
       controller.flush();
     };
-  }, [controller]);
+  }, [controller, shared]);
   return controller;
 }
 
@@ -112,6 +123,24 @@ export function useChatDraft(chatId: string | undefined, onReplace?: () => void)
   return usePrivateDraft(chatId, "chat", onReplace);
 }
 
+function useDraftEditor(
+  controller: ChatDraftController,
+  key: string,
+): Pick<ChatDraftState, "setText" | "noteText" | "releaseJoin"> {
+  const setText = useCallback(
+    (text: string, replacesSubmitted?: boolean): void =>
+      controller.setText(key, text, replacesSubmitted),
+    [controller, key],
+  );
+  const noteText = useCallback(
+    (text: string, replacesSubmitted?: boolean): void =>
+      controller.noteText(key, text, replacesSubmitted),
+    [controller, key],
+  );
+  const releaseJoin = useCallback((): void => controller.releaseJoin(key), [controller, key]);
+  return { setText, noteText, releaseJoin };
+}
+
 /**
  * One owner's private, revision-checked draft (ADR-0114 D1): a chat's unsent message, or a Coding
  * Workbench window's unsent task or follow-up text, so a reload restores what was typed.
@@ -120,20 +149,14 @@ export function usePrivateDraft(
   chatId: string | undefined,
   surface: PrivateDraftSurface,
   onReplace?: () => void,
+  sharedController?: ChatDraftController,
 ): ChatDraftState {
-  const controller = useDraftController(onReplace, surface);
   const key = chatId ?? "";
+  const controller = useDraftController(key, onReplace, surface, sharedController);
   const entry = controller.entry(key);
   // The notice describes local content; an unknown saved base still retains its CAS intent.
   const hasUnsavedChanges = dirty(entry) && (entry.text !== "" || entry.base !== undefined);
-  const setText = useCallback(
-    (text: string): void => controller.setText(key, text),
-    [controller, key],
-  );
-  const noteText = useCallback(
-    (text: string): void => controller.noteText(key, text),
-    [controller, key],
-  );
+  const editor = useDraftEditor(controller, key);
   const { retry, keepLocal, restoreSaved } = useDraftRecovery(controller, chatId);
   const prepareClose = useCallback((): Promise<boolean> => controller.prepareClose(), [controller]);
   const isCloseReady = useCallback((): boolean => !controller.hasUnsaved(), [controller]);
@@ -144,8 +167,10 @@ export function usePrivateDraft(
       phase: entry.phase,
       awaitsBrowser,
       lostSession,
+      diskFull: entry.diskFull === true,
       pending: entry.pending,
       hasUnsavedChanges,
+      arrived: entry.arrived,
       retry,
       keepLocal,
       restoreSaved,
@@ -156,8 +181,10 @@ export function usePrivateDraft(
       entry.phase,
       awaitsBrowser,
       lostSession,
+      entry.diskFull,
       entry.pending,
       hasUnsavedChanges,
+      entry.arrived,
       retry,
       keepLocal,
       restoreSaved,
@@ -165,7 +192,7 @@ export function usePrivateDraft(
       isCloseReady,
     ],
   );
-  return { text: entry.text, setText, noteText, persistence, controller };
+  return { text: entry.text, ...editor, persistence, controller };
 }
 
 /** Registers the native navigation warning for an unacknowledged private draft. */

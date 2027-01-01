@@ -12,7 +12,6 @@ import {
   DIGEST,
 } from "../gitDelivery/ciObservationTest/_support.js";
 import { CHECK, failureFacts } from "../gitDelivery/ciObservationTest/_providerFacts.js";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import type { DraftDeliveryDependencies } from "../gitDelivery/draftDeliveryTypes.js";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { CodingRuntimeSnapshotStore } from "./codingRuntimeSnapshotStore.js";
@@ -23,6 +22,7 @@ import type {
   VerifiedCommitRuntimeBinding,
   VerifiedCommitRuntimeDependencies,
 } from "./productionVerifiedCommitRuntime.js";
+import { githubComOrigin, githubOriginDigest } from "../github/repositoryOrigin.js";
 import {
   createProductionCiObservationService,
   publishCiObservation,
@@ -94,12 +94,12 @@ describe("production CI observation service repair-budget wiring (#3384 wave-3 W
         // closed with "remote-drift" before the CI reader is ever consulted.
         repositoryIdentity: {
           kind: "local",
-          digest: codingWorkbenchRemoteDigest("owner/repository"),
+          digest: githubOriginDigest(githubComOrigin("owner/repository")),
         },
         issueBinding: {
           schemaVersion: "1",
           repositoryId: "repository-1",
-          remoteDigest: codingWorkbenchRemoteDigest("owner/repository"),
+          remoteDigest: githubOriginDigest(githubComOrigin("owner/repository")),
           issueNumber: 1,
           issueIdDigest: DIGEST,
           defaultBaseRef: "dev",
@@ -168,6 +168,7 @@ describe("production CI observation service repair-budget wiring (#3384 wave-3 W
     const shared = {
       snapshots: readinessSnapshots,
       mutationDeps: {
+        env: {},
         redactor: (value: unknown): unknown => value,
         evidenceStore: {
           put: (): string => "evidence",
@@ -182,7 +183,11 @@ describe("production CI observation service repair-budget wiring (#3384 wave-3 W
       deps: {
         ...shared,
         ciReader: () => ({ readFacts }),
-        resolveTarget: () => Promise.resolve({ ok: true, repository: "owner/repository" }),
+        resolveTarget: () =>
+          Promise.resolve({
+            ok: true,
+            origin: { webUrl: "https://github.com", ownerAndRepo: "owner/repository" },
+          }),
         inspectionAdapter: () => undefined,
         publishSeams: () => ({}),
         pullRequestSeams: () => ({}),

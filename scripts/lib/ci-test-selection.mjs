@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { matchesGlob } from "node:path";
+import { matchesGlob, posix } from "node:path";
 import { isBrowserEngineRelevantChange } from "./browser-engine-relevant-change.mjs";
 import { isDocumentationOnlyChange } from "./documentation-only-change.mjs";
 import { compareStrings } from "./compare-strings.mjs";
@@ -44,7 +44,68 @@ const SCOPABLE_SOURCES = new Map([
   ],
 ]);
 
-export function workspaceGraph(workspaces) {
+// Give the consumer guard a snapshot. Mutating it must never change the selector.
+export function scopedSourcePaths() {
+  return [...SCOPABLE_SOURCES].flatMap(([directory, paths]) =>
+    [...paths].map((path) => `packages/${directory}/src/${path}`),
+  );
+}
+
+// The same immutable-base plan decides which producers an undeclared edge could affect.
+export function isScopableWorkspace(directory) {
+  return SCOPABLE_SOURCES.has(directory);
+}
+
+const VITEST_CONFIG = /^packages\/[^/]+\/vitest(?:\.[\w-]+)*\.config\.[cm]?[jt]s$/u;
+
+// Tests, their folders, and helper files named for test support or test fixtures.
+const TEST_CODE = [
+  VITEST_CONFIG,
+  /\/vitest\.setup\.[cm]?[jt]sx?$/u,
+  /\.test\.|\/(?:tests?|__tests__|test-support|testing)\//u,
+  /(?:\/|[.-])test-(?:support|fixtures|helpers?)\.|\/(?:_support|testing)\./u,
+];
+
+export function isTestCode(path) {
+  return TEST_CODE.some((kind) => kind.test(path));
+}
+
+// A test can load a package by its public name or walk to a sibling source file.
+// Keep these edges out of the production manifests and in the same transitive closure.
+const TEST_IMPORT =
+  /\b(?:from|import|require)\s*(?:\(\s*)?(?:\/\*[^]*?\*\/\s*)?["'`]([^"'`\s]+)["'`]/gu;
+
+function importedWorkspace(path, specifier, names) {
+  if (specifier.startsWith(".")) {
+    const target = posix.join(posix.dirname(path), specifier);
+    return /^packages\/([^/]+)(?:\/|$)/u.exec(target)?.[1];
+  }
+  const parts = specifier.split("/");
+  return names.get(specifier.startsWith("@") ? parts.slice(0, 2).join("/") : parts[0]);
+}
+
+// A Vitest alias may use a path constant instead of an import. Read the config as
+// data so dependency discovery never executes plugins.
+function addAliasConsumers(consumers, reader, code) {
+  for (const [target] of code.matchAll(/\bkeiko-[a-z][a-z0-9-]*\b/gu)) {
+    if (target !== reader) consumers.get(target)?.add(reader);
+  }
+}
+
+function addTestConsumers(consumers, names, files) {
+  for (const { path, source } of files) {
+    const reader = path.split("/")[1];
+    if (!consumers.has(reader) || !isTestCode(path)) continue;
+    const code = source();
+    if (VITEST_CONFIG.test(path)) addAliasConsumers(consumers, reader, code);
+    for (const [, specifier] of code.matchAll(TEST_IMPORT)) {
+      const dependency = importedWorkspace(path, specifier, names);
+      if (dependency !== reader) consumers.get(dependency)?.add(reader);
+    }
+  }
+}
+
+export function workspaceGraph(workspaces, files = []) {
   const names = new Map();
   for (const [directory, manifest] of workspaces) {
     if (
@@ -58,7 +119,9 @@ export function workspaceGraph(workspaces) {
     names.set(manifest.name, directory);
   }
   if (names.size === 0) throw new Error("No workspaces found");
-  return reverseDependencies(workspaces, names);
+  const consumers = reverseDependencies(workspaces, names);
+  addTestConsumers(consumers, names, files);
+  return consumers;
 }
 
 function reverseDependencies(workspaces, names) {
@@ -66,9 +129,6 @@ function reverseDependencies(workspaces, names) {
   for (const [directory, { internalDeps }] of workspaces) {
     for (const dependency of internalDeps) consumers.get(names.get(dependency))?.add(directory);
   }
-  // The server's editor integration tests import the editor barrel. The architecture
-  // intentionally has no server-to-editor runtime package reference.
-  if (consumers.has("keiko-server")) consumers.get("keiko-editor")?.add("keiko-server");
   return consumers;
 }
 
@@ -141,6 +201,18 @@ export const UI_TEST_GLOBS = [
   "packages/keiko-ui/__tests__/**/*.test.ts",
 ];
 
+// Full plans and coverage supplements have a dedicated scripts lane. A scoped PR
+// still needs the conformance suites that inspect sources across workspace boundaries.
+const SCOPED_GUARDS = [
+  "scripts/__tests__/check-activity-log.test.mjs",
+  "scripts/__tests__/op-catalog-drift.test.mjs",
+  "scripts/__tests__/tool-catalog-conformance.test.mjs",
+];
+
+export function scopedScriptGuards(selection, complement = null) {
+  return selection !== null && complement === null ? SCOPED_GUARDS : [];
+}
+
 export function workspaceTestGlobs(selection) {
   const directories = selection === null ? ["*"] : selection.filter((name) => name !== "keiko-ui");
   const editor = selection === null || selection.includes("keiko-editor");
@@ -153,6 +225,7 @@ export function workspaceTestGlobs(selection) {
 export function skippedTestPaths(paths, selected) {
   const selectedGlobs = [
     ...workspaceTestGlobs(selected),
+    ...scopedScriptGuards(selected),
     ...(selected.includes("keiko-ui") ? UI_TEST_GLOBS : []),
   ];
   const fullGlobs = [...workspaceTestGlobs(null), ...UI_TEST_GLOBS, SCRIPT_TEST_GLOB];

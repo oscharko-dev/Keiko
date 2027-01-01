@@ -15,22 +15,29 @@ import {
 // the real exported adapter composer and asserts on a line emitted by the package UNDER the
 // wiring, so removing the wiring makes them fail.
 
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, truncateSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
 
 import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-contracts";
+import { DEFAULT_ATLASSIAN_SYNC_BOUNDS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import { activityLogEventRegistration } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   addSourceToCapsule,
+  applyConnectorSyncRun,
+  createDefaultParserRegistry,
   getCapsule,
   holdPodForIndexing,
   listCapsuleSources,
   openKnowledgeStore,
+  persistConnectorSourceMetadata,
+  refreshRepositoryPod,
   resolveKnowledgeStorePath,
   startEmbeddingMigration,
+  updateSourceScopeInCapsule,
   type OcrPageResult,
 } from "@oscharko-dev/keiko-local-knowledge";
 import type {
@@ -47,6 +54,8 @@ import {
   handleCancelLocalKnowledgeCapsuleIndexing,
   handleConnectLocalKnowledgeCapsule,
   handleCreateLocalKnowledgeCapsule,
+  handleGetLocalKnowledgeCapsule,
+  handleUpdateLocalKnowledgeCapsule,
   handleRebindLocalKnowledgeCapsuleSource,
   handleReindexLocalKnowledgeCapsule,
   handleStartLocalKnowledgeCapsuleIndexing,
@@ -191,6 +200,70 @@ async function createIndexableCapsule(
   return capsuleId;
 }
 
+async function syncConnectorFixture(
+  deps: UiHandlerDeps,
+  tmp: string,
+  capsuleId: KnowledgeCapsuleId,
+): Promise<void> {
+  const store = openKnowledgeStore({ dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }) });
+  const sourceId = "src-connector-fixture" as KnowledgeSourceId;
+  const provider = deps.config?.providers[0];
+  if (provider === undefined) throw new Error("Missing fixture provider");
+  try {
+    persistConnectorSourceMetadata(store, capsuleId, sourceId, {
+      provider: "confluence",
+      connectorId: "cred-fixture",
+      baseUrl: "https://fixture.atlassian.net",
+      scopeKeys: ["ENG"],
+      bounds: DEFAULT_ATLASSIAN_SYNC_BOUNDS,
+    });
+    const itemKey = "confluence:cred-fixture:101";
+    const text =
+      "<html><body><h1>Fixture wiki page</h1><p>The retention period is twenty years.</p></body></html>";
+    const applied = await applyConnectorSyncRun(
+      {
+        store,
+        capsuleId,
+        sourceId,
+        parserRegistry: createDefaultParserRegistry(),
+        embeddingAdapter: localKnowledgeEmbeddingAdapterForProvider(deps, provider),
+      },
+      {
+        items: [
+          {
+            itemKey,
+            relativePath: "pages/101.html",
+            title: "Fixture wiki page",
+            bytes: new TextEncoder().encode(text),
+          },
+        ],
+        enumeratedItemKeys: [itemKey],
+        deniedItemKeys: [],
+        failedItemKeys: [],
+      },
+    );
+    expect(applied.indexing).toMatchObject({ status: "succeeded", processedDocuments: 1 });
+  } finally {
+    store.close();
+  }
+}
+
+function representMissingMountItemsAsAnEmptyFolder(
+  tmp: string,
+  capsuleId: KnowledgeCapsuleId,
+): void {
+  const rootPath = join(tmp, "empty-mount");
+  mkdirSync(rootPath);
+  const store = openKnowledgeStore({ dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }) });
+  try {
+    const source = listCapsuleSources(store, capsuleId)[0];
+    if (source?.scope.kind !== "files") throw new Error("Missing mounted source");
+    updateSourceScopeInCapsule(store, capsuleId, source.id, { ...source.scope, rootPath });
+  } finally {
+    store.close();
+  }
+}
+
 async function startIndexing(
   deps: UiHandlerDeps,
   capsuleId: string,
@@ -236,6 +309,7 @@ const CANCEL_REQUESTED = "indexing.cancel.requested";
 const CANCEL_REFUSED = "indexing.cancel.refused";
 const CANCEL_ACCEPTED = "indexing.cancel.accepted";
 const SOURCE_CONFIRMATION = "local-knowledge.source.confirmation-required";
+const SOURCE_CONNECT = "local-knowledge.source.connect";
 const ROUTE_OPERATIONS: ReadonlySet<string> = new Set([
   START_ACCEPTED,
   START_REFUSED,
@@ -245,6 +319,7 @@ const ROUTE_OPERATIONS: ReadonlySet<string> = new Set([
   CANCEL_REFUSED,
   CANCEL_ACCEPTED,
   SOURCE_CONFIRMATION,
+  SOURCE_CONNECT,
 ]);
 
 function lineFor(sink: BufferedServerLogSink, op: string): ServerLogEvent {
@@ -353,6 +428,29 @@ describe("indexing options carry the process activity log", () => {
       (event) => event.category === "embedding" && event.op.startsWith("embedding.batch."),
     );
     expect(batchLines.length).toBeGreaterThan(0);
+  });
+
+  it("names where a run that failed was thrown, without what it said", async () => {
+    const tmp = tempWorkspace();
+    const secret = "/Users/someone/private/customer.txt";
+    const deps: UiHandlerDeps = {
+      ...depsFor(tmp),
+      localKnowledgeEmbeddingRequest: () =>
+        Promise.reject(new TypeError(secret, { cause: new RangeError(secret) })),
+    };
+    const sink = capture();
+
+    await indexOneDocument(deps, tmp);
+
+    const finished = lineFor(sink, "indexing.job.finished");
+    expect(finished.extra).toMatchObject({
+      jobStatus: "failed",
+      frames: expect.arrayContaining([
+        expect.stringMatching(/^packages\/keiko-[a-z-]+\/(?:src|dist)\//u),
+      ]) as unknown,
+      causeChain: ["RangeError"],
+    });
+    expect(sink.lines().join("")).not.toContain(secret);
   });
 });
 
@@ -586,15 +684,20 @@ describe("every refusal of a start names which refusal it was", () => {
         providers: gatewayConfig().providers.map((entry) => ({ ...entry, modelId: MOVED_MODEL })),
       },
     };
-    const refusal = async (processed: UiHandlerDeps): Promise<ServerLogEvent> => {
+    // The interface shows an open change as a wait, so its answer carries a code of its own.
+    const refusal = async (processed: UiHandlerDeps, code: string): Promise<ServerLogEvent> => {
       const sink = capture();
-      expect((await processPod(processed, capsuleId)).status).toBe(409);
+      expect(await processPod(processed, capsuleId)).toMatchObject({
+        status: 409,
+        body: { error: { code } },
+      });
       return lineFor(sink, START_REFUSED);
     };
 
     const unanswered = (): Promise<OpenAIEmbeddingOutcome> =>
       Promise.resolve({ ok: false as const, kind: "transport" as const });
-    expect(await refusal({ ...moved, localKnowledgeEmbeddingRequest: unanswered })).toMatchObject({
+    const silent = { ...moved, localKnowledgeEmbeddingRequest: unanswered };
+    expect(await refusal(silent, "LOCAL_KNOWLEDGE_CONFLICT")).toMatchObject({
       errorKind: "unavailable",
       extra: { reason: "embedding-preflight-failed" },
     });
@@ -619,10 +722,145 @@ describe("every refusal of a start names which refusal it was", () => {
           },
         }),
     };
-    expect(await refusal(answers)).toMatchObject({
+    expect(await refusal(answers, "search-model-change-open")).toMatchObject({
       errorKind: "conflict",
       extra: { reason: "search-model-change-open" },
     });
+  });
+
+  it("declines contextual retrieval changes on a sync-only pod before saving any field", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    await syncConnectorFixture(deps, tmp, capsuleId);
+    const params = { capsuleId };
+    const patch = { displayName: "Unapplied", contextualRetrieval: { enabled: true } };
+    const result = await handleUpdateLocalKnowledgeCapsule(
+      { ...ctx("PATCH", patch), params },
+      deps,
+    );
+    expect(result).toMatchObject({
+      status: 409,
+      body: { error: { code: "connector-sync-required" } },
+    });
+    const detail = await handleGetLocalKnowledgeCapsule({ ...ctx("GET"), params }, deps);
+    expect(detail.body).toMatchObject({ connectorOnly: true });
+    expect(detail.body).not.toHaveProperty("health.contextualRetrieval");
+    expect(detail.body).not.toHaveProperty("capsule.contextualRetrieval");
+    expect(detail.body).toHaveProperty("capsule.displayName", "Logged Pod");
+    const renamed = await handleUpdateLocalKnowledgeCapsule(
+      { ...ctx("PATCH", { displayName: "Team wiki" }), params },
+      deps,
+    );
+    expect(renamed).toMatchObject({ status: 200, body: { capsule: { displayName: "Team wiki" } } });
+  });
+
+  it("names a start refused because a source moved into a denied location (FU-1223-04.19)", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const denied = join(tmp, ".aws");
+    mkdirSync(denied, { recursive: true });
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    addSourceToCapsule(store, capsuleId, {
+      id: "src-denied" as KnowledgeSourceId,
+      displayName: "denied",
+      tags: [],
+      scope: { kind: "folder", rootPath: denied, recursive: true },
+    });
+    store.close();
+    const sink = capture();
+
+    const result = await handleStartLocalKnowledgeCapsuleIndexing(
+      { ...ctx("POST"), params: { capsuleId } },
+      deps,
+    );
+
+    expect(result.status).toBe(400);
+    expect(
+      expectActivityLogProof(
+        "indexing.start.refused.line",
+        formatActivityLogProofLine(lineFor(sink, START_REFUSED)),
+      ),
+    ).toMatchObject({ reason: "source-location-denied", errorKind: "authority-denied" });
+  });
+
+  it.each([
+    ["full-rebuild", false],
+    ["full-rebuild", true],
+    ["full-reembed", true],
+  ] as const)(
+    "directs connector-only %s to Sync when a host folder exists: %s",
+    async (mode, hostFolderExists) => {
+      const tmp = tempWorkspace();
+      const deps = scalarEmbeddingDeps(tmp);
+      const capsuleId = await createCapsule(deps);
+      await syncConnectorFixture(deps, tmp, capsuleId);
+      if (hostFolderExists) representMissingMountItemsAsAnEmptyFolder(tmp, capsuleId);
+      const provider = deps.localKnowledgeEmbeddingRequest;
+      if (provider === undefined) throw new Error("Missing fixture provider");
+      vi.mocked(provider).mockClear();
+      const sink = capture();
+
+      const result = await refreshIndex(deps, capsuleId, { mode });
+
+      expect(result).toMatchObject({
+        status: 409,
+        body: {
+          error: { code: "connector-sync-required" },
+        },
+      });
+      expect(result.body).toHaveProperty("error.message", expect.stringContaining("Sync"));
+      expect(deps.localKnowledgeEmbeddingRequest).not.toHaveBeenCalled();
+      expect(sink.events.some((event) => event.op === "indexing.job.received")).toBe(false);
+      const refusal = lineFor(sink, START_REFUSED);
+      expect(refusal.correlationId).toBe("corr-refresh");
+      expect(refusal.errorKind).toBe("conflict");
+      expect(
+        expectActivityLogProof("indexing.start.refused.line", formatActivityLogProofLine(refusal)),
+      ).toMatchObject({ reason: "connector-sync-required" });
+      const store = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+      });
+      try {
+        expect(
+          store._internal.db
+            .prepare("SELECT COUNT(*) AS n FROM documents WHERE capsule_id = ?")
+            .get(capsuleId),
+        ).toEqual({ n: 1 });
+      } finally {
+        store.close();
+      }
+    },
+  );
+
+  it("retains the connector rebuild fence when its approved scope cannot be decoded", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    await syncConnectorFixture(deps, tmp, capsuleId);
+    representMissingMountItemsAsAnEmptyFolder(tmp, capsuleId);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    try {
+      store._internal.db
+        .prepare("UPDATE connector_sources SET scope_keys_json = '{}' WHERE capsule_id = ?")
+        .run(capsuleId);
+      const result = await refreshIndex(deps, capsuleId, { mode: "full-rebuild" });
+
+      const documents = store._internal.db
+        .prepare("SELECT COUNT(*) AS n FROM documents WHERE capsule_id = ?")
+        .get(capsuleId);
+      expect({ result, documents }).toMatchObject({
+        result: { status: 409, body: { error: { code: "connector-sync-required" } } },
+        documents: { n: 1 },
+      });
+    } finally {
+      store.close();
+    }
   });
 
   it("records why a refresh was refused before any model was asked", async () => {
@@ -714,6 +952,183 @@ describe("every refusal of a start names which refusal it was", () => {
   });
 });
 
+// FU-1223-04.5: every way into a run goes through one admission, so two runs of a pod never overlap
+// and the accepted one keeps the controller that a cancellation aborts.
+describe("one index run per pod", () => {
+  const rebuildIndex = (deps: UiHandlerDeps, capsuleId: string): Promise<RouteResult> =>
+    refreshIndex(deps, capsuleId, { mode: "full-rebuild", force: true });
+
+  function receivedRuns(sink: BufferedServerLogSink): number {
+    return sink.events.filter((event) => event.op === "indexing.job.received").length;
+  }
+
+  // Both requests have asked the registry: from here on only the gates decide what happens next.
+  async function untilBothAsked(asked: { readonly mock: { calls: unknown[] } }): Promise<void> {
+    await vi.waitFor(() => {
+      expect(asked.mock.calls).toHaveLength(2);
+    });
+  }
+
+  function insertInterruptedJob(tmp: string, capsuleId: string, jobId: string): void {
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, finished_at, status, total_documents, processed_documents, failed_documents, skipped_documents, last_error_code, last_error_message, resume_token, cancellation_requested) VALUES (:id, :c, '[\"src-logged\"]', 10, NULL, 'running', 1, 0, 0, 0, NULL, NULL, 'doc-1#u0#c0', 0)",
+      )
+      .run({ id: jobId, c: capsuleId });
+    store.close();
+  }
+
+  it.each([
+    ["a refresh after a start", startIndexing, refreshIndex],
+    ["a refresh after a refresh", refreshIndex, refreshIndex],
+    ["a start after a refresh", refreshIndex, startIndexing],
+    ["a rebuild after a start", startIndexing, rebuildIndex],
+  ] as const)("refuses %s that has no job row yet", async (_name, first, second) => {
+    const tmp = tempWorkspace();
+    const gate = createGate<OcrPageResult>();
+    const capsuleId = String(await createIndexableCapsule(scalarEmbeddingDeps(tmp), tmp));
+    const deps = ocrGatedDeps(tmp, gate);
+    const sink = capture();
+    const asked = vi.spyOn(localKnowledgeIndexingRegistry, "start");
+
+    const running = first(deps, capsuleId);
+    await gate.reached;
+    const later = second(deps, capsuleId);
+    await untilBothAsked(asked);
+    gate.release({ ok: false, reason: "ocr-not-configured" });
+    await running;
+    const refused = await later;
+    await awaitDetachedCapsuleIndexing(capsuleId);
+
+    expect(refused.status).toBe(409);
+    expect(lineFor(sink, START_REFUSED)).toMatchObject({
+      status: 409,
+      errorKind: "conflict",
+      extra: { reason: "run-already-starting" },
+    });
+    expect(receivedRuns(sink)).toBe(1);
+  });
+
+  it("refuses a second rebuild while the first one still checks its model", async () => {
+    const tmp = tempWorkspace();
+    const gate = createGate<OpenAIEmbeddingOutcome>();
+    const scalar = scalarEmbeddingDeps(tmp);
+    const capsuleId = String(await createIndexableCapsule(scalar, tmp));
+    const deps = embeddingGatedDeps(tmp, gate);
+    const sink = capture();
+
+    const first = rebuildIndex(deps, capsuleId);
+    await gate.reached;
+    expect(receivedRuns(sink)).toBe(0);
+    const second = rebuildIndex(deps, capsuleId);
+    await vi.waitFor(() => lineFor(sink, START_REFUSED));
+    gate.release({ ok: false, kind: "transport" });
+
+    expect((await second).status).toBe(409);
+    // The model did not answer, so the first request ends without a run and gives the pod back.
+    expect((await first).status).toBe(409);
+    expect(
+      sink.events
+        .filter((event) => event.op === START_REFUSED)
+        .map((event) => event.extra?.reason)
+        .sort(),
+    ).toEqual(["embedding-preflight-failed", "run-already-starting"]);
+    expect((await refreshIndex(scalar, capsuleId)).status).toBe(200);
+    expect(receivedRuns(sink)).toBe(1);
+  });
+
+  it("continues an interrupted job once when Continue arrives twice", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = String(await createIndexableCapsule(deps, tmp));
+    insertInterruptedJob(tmp, capsuleId, "job-interrupted");
+    const sink = capture();
+    const resume = (): Promise<RouteResult> =>
+      refreshIndex(deps, capsuleId, { mode: "resume", resumeJobId: "job-interrupted" });
+
+    const answers = await Promise.all([resume(), resume()]);
+
+    expect(answers.map((answer) => answer.status)).toEqual([200, 409]);
+    expect(lineFor(sink, START_REFUSED).extra).toMatchObject({ reason: "resume-job-unavailable" });
+    expect(receivedRuns(sink)).toBe(1);
+  });
+
+  it("aborts the run that is embedding although another request came after it", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = String(await createIndexableCapsule(scalarEmbeddingDeps(tmp), tmp));
+    const ocr = createGate<OcrPageResult>();
+    const embedding = createGate<OpenAIEmbeddingOutcome>();
+    const signals: (AbortSignal | undefined)[] = [];
+    const deps: UiHandlerDeps = {
+      ...ocrGatedDeps(tmp, ocr),
+      localKnowledgeEmbeddingRequest: (request) => {
+        signals.push(request.signal);
+        return embedding.hold();
+      },
+    };
+
+    const asked = vi.spyOn(localKnowledgeIndexingRegistry, "start");
+
+    await startIndexing(deps, capsuleId);
+    await ocr.reached;
+    const later = refreshIndex(deps, capsuleId);
+    await untilBothAsked(asked);
+    ocr.release({ ok: false, reason: "ocr-not-configured" });
+    await embedding.reached;
+    expect((await cancelIndexing(deps, capsuleId)).status).toBe(200);
+    const aborted = signals.map((signal) => signal?.aborted);
+    embedding.release(SCALAR_EMBEDDING);
+    await later;
+    await awaitDetachedCapsuleIndexing(capsuleId);
+
+    expect(aborted).toEqual([true]);
+  });
+
+  it("names the job of a run that has closed its row but not ended", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = String(await createIndexableCapsule(deps, tmp));
+    localKnowledgeIndexingRegistry.start(capsuleId);
+    localKnowledgeIndexingRegistry.attachJobId(capsuleId, "job-ending");
+    const sink = capture();
+
+    const refused = await refreshIndex(deps, capsuleId);
+
+    expect(refused).toMatchObject({
+      status: 409,
+      body: { error: { code: "indexing-already-running" }, jobId: "job-ending" },
+    });
+    expect(lineFor(sink, START_REFUSED)).toMatchObject({
+      correlationId: "job-ending",
+      extra: { reason: "job-already-running" },
+    });
+  });
+
+  it("gives the pod back when a start is refused for its folder", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const denied = join(tmp, ".ssh");
+    mkdirSync(denied);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    addSourceToCapsule(store, capsuleId, {
+      id: "src-denied" as KnowledgeSourceId,
+      displayName: "Denied",
+      tags: [],
+      scope: { kind: "folder", rootPath: denied, recursive: true },
+    });
+    store.close();
+
+    expect((await startIndexing(deps, String(capsuleId))).status).toBe(400);
+    expect(localKnowledgeIndexingRegistry.isActiveCapsule(String(capsuleId))).toBe(false);
+  });
+});
+
 // The customer in the field incident cancelled after six minutes, and the log would not have shown
 // it. `indexing.job.finished` with status cancelled is written by the run when it OBSERVES the
 // flag — a run wedged before that observation never writes one, which is exactly the case under
@@ -758,6 +1173,24 @@ describe("cancelling an indexing run is on the record", () => {
       correlationId: jobIdOf(started),
       cancellationRequested: true,
     });
+  });
+
+  // The reindex request answers only when its run ends. This code is the only thing that tells the
+  // interface "paused" from "failed", so the pod page shows every other answer as an error.
+  it("ends the reindex request of a cancelled run with indexing-cancelled", async () => {
+    const tmp = tempWorkspace();
+    const gate = createGate<OpenAIEmbeddingOutcome>();
+    const deps = embeddingGatedDeps(tmp, gate);
+    const capsuleId = await createIndexableCapsule(deps, tmp);
+
+    const refresh = refreshIndex(deps, String(capsuleId));
+    await gate.reached;
+    const cancelled = await cancelIndexing(deps, String(capsuleId));
+    gate.release(SCALAR_EMBEDDING);
+    const ended = await refresh;
+
+    expect(cancelled.status).toBe(200);
+    expect(ended).toMatchObject({ status: 409, body: { error: { code: "indexing-cancelled" } } });
   });
 
   it("records a cancellation request even when the capsule does not exist", async () => {
@@ -867,10 +1300,55 @@ describe("a broad folder is added only after the person confirmed its file count
     const deps = scalarEmbeddingDeps(tmp);
     const capsuleId = await createCapsule(deps);
 
+    const sink = capture();
+
     const result = await connect(deps, capsuleId, broadFolder(tmp), true);
 
     expect(result.status, JSON.stringify(result.body)).toBe(201);
+    expect(lineFor(sink, SOURCE_CONNECT)).toMatchObject({
+      extra: { route: "connect", outcome: "connected", confirmed: true },
+    });
     expect(result.body).toMatchObject({ sources: [{ scope: { kind: "folder" } }] });
+  });
+
+  // FU-1219-27.7: the question ran before the idempotency check, so connecting the same broad
+  // folder a second time asked for a confirmation that changes nothing.
+  it("answers a broad folder that is already connected without asking again", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const root = broadFolder(tmp);
+    await connect(deps, capsuleId, root, true);
+    const sink = capture();
+
+    const result = await connect(deps, capsuleId, root);
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toMatchObject({ sources: [{ scope: { kind: "folder" } }] });
+    expect(result.body).toHaveProperty("sources.length", 1);
+    expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+    expect(lineFor(sink, SOURCE_CONNECT)).toMatchObject({
+      extra: { outcome: "already-connected" },
+    });
+  });
+
+  // The already-connected answer rests on the whole scope: anything wider still asks.
+  it("asks again when the same folder comes with another scope", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const root = broadFolder(tmp);
+    await connect(deps, capsuleId, root, true);
+
+    const result = await handleConnectLocalKnowledgeCapsule(
+      {
+        ...ctx("POST", { scope: { kind: "folder", rootPath: root, recursive: false } }),
+        params: { capsuleId },
+      },
+      deps,
+    );
+
+    expect(result.body).toHaveProperty("confirmationRequired");
   });
 
   it("adds an ordinary folder without asking", async () => {
@@ -886,6 +1364,7 @@ describe("a broad folder is added only after the person confirmed its file count
 
     expect(result.status).toBe(201);
     expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+    expect(lineFor(sink, SOURCE_CONNECT)).toMatchObject({ extra: { confirmed: false } });
   });
 
   it("asks the same question when a source is moved to a broad folder", async () => {
@@ -911,6 +1390,308 @@ describe("a broad folder is added only after the person confirmed its file count
     const moved = await rebind(true);
     expect(moved.status, JSON.stringify(moved.body)).toBe(200);
     expect(JSON.stringify(moved.body)).toContain("everything");
+    const added = sink.events.filter(
+      (event) => event.op === SOURCE_CONNECT && event.extra?.outcome === "connected",
+    );
+    expect(added).toHaveLength(1);
+    expect(added[0]).toMatchObject({ extra: { route: "rebind", confirmed: true } });
+  });
+
+  it("saves a source with its current broad folder without asking again", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const rootPath = broadFolder(tmp);
+    await connect(deps, capsuleId, rootPath, true);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const [source] = listCapsuleSources(store, capsuleId);
+    store.close();
+    const sink = capture();
+
+    const result = await handleRebindLocalKnowledgeCapsuleSource(
+      { ...ctx("POST", { rootPath }), params: { capsuleId, sourceId: String(source?.id) } },
+      deps,
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+    expect(result.body).toHaveProperty("sources.length", 1);
+    expect(sink.events.some((event) => event.op === SOURCE_CONFIRMATION)).toBe(false);
+  });
+
+  it("refuses a duplicate broad folder without first asking for it", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createIndexableCapsule(deps, tmp);
+    const rootPath = broadFolder(tmp);
+    await connect(deps, capsuleId, rootPath, true);
+
+    const result = await handleRebindLocalKnowledgeCapsuleSource(
+      { ...ctx("POST", { rootPath }), params: { capsuleId, sourceId: "src-logged" } },
+      deps,
+    );
+
+    expect(result.status, JSON.stringify(result.body)).toBe(409);
+  });
+});
+
+// FU-1219-44.1: a connect left no line of its own, so a refused one was only a 400 in the request log.
+describe("every connect and reconnect of a source writes one line with its outcome", () => {
+  interface Pod {
+    readonly tmp: string;
+    readonly docs: string;
+    readonly deps: UiHandlerDeps;
+    readonly capsuleId: KnowledgeCapsuleId;
+  }
+
+  // The pod already holds the folder "docs" as "src-logged".
+  async function pod(deps?: (tmp: string) => UiHandlerDeps): Promise<Pod> {
+    const tmp = tempWorkspace();
+    const podDeps = (deps ?? scalarEmbeddingDeps)(tmp);
+    const capsuleId = await createIndexableCapsule(podDeps, tmp);
+    return { tmp, docs: join(tmp, "docs"), deps: podDeps, capsuleId };
+  }
+
+  function connect(
+    { deps, capsuleId }: Pod,
+    body: Record<string, unknown>,
+    target: string = capsuleId,
+  ): Promise<RouteResult> {
+    return handleConnectLocalKnowledgeCapsule(
+      { ...ctx("POST", body), correlationId: "corr-connect", params: { capsuleId: target } },
+      deps,
+    );
+  }
+
+  function rebind(
+    { deps, capsuleId }: Pod,
+    rootPath: string,
+    sourceId = "src-logged",
+  ): Promise<RouteResult> {
+    return handleRebindLocalKnowledgeCapsuleSource(
+      {
+        ...ctx("PATCH", { rootPath }),
+        correlationId: "corr-connect",
+        params: { capsuleId, sourceId },
+      },
+      deps,
+    );
+  }
+
+  const folder = (rootPath: string): Record<string, unknown> => ({
+    scope: { kind: "folder", rootPath, recursive: true },
+  });
+  const files = (rootPath: string, ...names: string[]): Record<string, unknown> => ({
+    scope: { kind: "files", rootPath, files: names },
+  });
+
+  // Exactly one line per attempt, under the request's id, with neither a path nor the raw pod id.
+  async function connectLine(
+    subject: Pod,
+    act: () => Promise<RouteResult>,
+  ): Promise<{ readonly status: number; readonly line: ServerLogEvent }> {
+    const sink = capture();
+    const { status } = await act();
+    expect(sink.events.filter((event) => event.op === SOURCE_CONNECT)).toHaveLength(1);
+    const line = lineFor(sink, SOURCE_CONNECT);
+    expect(line.correlationId).toBe("corr-connect");
+    const persisted = formatActivityLogProofLine(line);
+    const proof = expectActivityLogProof("local-knowledge.source.connect.line", persisted);
+    expect(proof.capsuleIdDigest).toMatch(/^[0-9a-f]{16}$/u);
+    expect(persisted).not.toContain(subject.tmp);
+    expect(persisted).not.toContain(subject.capsuleId);
+    expect(persisted).not.toMatch(/note\.md|\.env/u);
+    return { status, line };
+  }
+
+  it("tells a typed file from a picked one and a new source from one that was there", async () => {
+    const subject = await pod();
+    const { docs } = subject;
+    writeFileSync(join(docs, "other.md"), "# Other\n", "utf8");
+    const repository = { scope: { kind: "repository", repositoryRoot: docs } };
+    const cases = [
+      [folder(join(docs, "note.md")), 201, "files", true, "connected"],
+      [files(docs, "note.md"), 200, "files", false, "already-connected"],
+      [files(docs, "other.md"), 201, "files", false, "connected"],
+      [folder(docs), 200, "folder", false, "already-connected"],
+      [repository, 201, "repository", false, "connected"],
+    ] as const;
+    for (const [body, status, scopeKind, typedFile, outcome] of cases) {
+      const answer = await connectLine(subject, () => connect(subject, body));
+      expect(answer.status).toBe(status);
+      expect(answer.line).toMatchObject({
+        level: "info",
+        extra: { route: "connect", scopeKind, typedFile, outcome },
+      });
+      expect(answer.line.errorKind).toBeUndefined();
+      expect(answer.line.extra).not.toHaveProperty("reason");
+    }
+  });
+
+  it("names why a connect was refused", async () => {
+    const subject = await pod();
+    const { tmp, docs } = subject;
+    writeFileSync(join(docs, ".env"), "TOKEN=x\n", "utf8");
+    mkdirSync(join(tmp, ".ssh"));
+    const oversized = join(docs, "huge.md");
+    writeFileSync(oversized, "x", "utf8");
+    truncateSync(oversized, DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY.maxRawFileBytes + 1);
+    const link = join(tmp, "link-to-note");
+    symlinkSync(join(docs, "note.md"), link);
+    const cases = [
+      [folder(join(docs, ".env")), "files", true, "denied-file", "authority-denied"],
+      [files(docs, "note.md", ".env"), "files", false, "denied-file", "authority-denied"],
+      [folder(join(tmp, ".ssh")), "folder", false, "denied-location", "authority-denied"],
+      [folder(join(tmp, "gone")), "folder", false, "path-unavailable", "invalid-request"],
+      [files(docs, "gone.md"), "files", false, "path-unavailable", "invalid-request"],
+      [folder(link), "folder", false, "not-a-folder", "invalid-request"],
+      [folder(oversized), "files", true, "file-too-large", "invalid-request"],
+      [{ scope: "docs" }, "unknown", false, "invalid-request", "invalid-request"],
+    ] as const;
+    for (const [body, scopeKind, typedFile, reason, errorKind] of cases) {
+      const { status, line } = await connectLine(subject, () => connect(subject, body));
+      expect(status, reason).toBe(400);
+      expect(line).toMatchObject({
+        level: "warn",
+        errorKind,
+        extra: { route: "connect", scopeKind, typedFile, outcome: "refused", reason },
+      });
+    }
+  });
+
+  it("names a missing pod, a request that is too large and a broad folder", async () => {
+    const subject = await pod();
+    const { tmp, docs } = subject;
+    const gone = await connectLine(subject, () => connect(subject, folder(docs), "no-such-pod"));
+    expect(gone.status).toBe(404);
+    expect(gone.line).toMatchObject({
+      level: "warn",
+      errorKind: "invalid-request",
+      extra: { scopeKind: "folder", outcome: "refused", reason: "capsule-not-found" },
+    });
+
+    const large = await connectLine(subject, () =>
+      connect(subject, { displayName: "x".repeat(40_000) }),
+    );
+    expect(large.status).toBe(413);
+    expect(large.line).toMatchObject({
+      level: "warn",
+      extra: { scopeKind: "unknown", outcome: "refused", reason: "body-too-large" },
+    });
+
+    const broad = join(tmp, "everything");
+    mkdirSync(broad);
+    for (let index = 0; index <= 500; index += 1) {
+      writeFileSync(join(broad, `n-${String(index)}.md`), "# N\n", "utf8");
+    }
+    const asked = await connectLine(subject, () => connect(subject, folder(broad)));
+    expect(asked.status).toBe(200);
+    expect(asked.line).toMatchObject({
+      level: "info",
+      extra: { scopeKind: "folder", outcome: "confirmation-required" },
+    });
+  });
+
+  it("records a store that cannot be read as a failure with its class and frames", async () => {
+    const subject = await pod();
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: subject.tmp }),
+    });
+    store._internal.db.prepare("UPDATE knowledge_sources SET scope_json = 'null'").run();
+    store.close();
+    const { status, line } = await connectLine(subject, () =>
+      connect(subject, folder(subject.docs)),
+    );
+    expect(status).toBe(503);
+    expect(line).toMatchObject({
+      level: "error",
+      errorKind: "unavailable",
+      extra: {
+        scopeKind: "folder",
+        outcome: "failed",
+        reason: "store-failed",
+        failureKind: "KnowledgeStoreError",
+      },
+    });
+    expect(line.extra?.frames).not.toHaveLength(0);
+  });
+
+  it("records an unexpected error as a failure and still lets it through", async () => {
+    const subject = await pod();
+    // A folder where the store file belongs is refused before it is opened.
+    const dbPath = resolveKnowledgeStorePath({ runtimeStateDir: subject.tmp });
+    rmSync(dbPath);
+    mkdirSync(dbPath);
+    const { line } = await connectLine(subject, async () => {
+      await expect(connect(subject, folder(subject.docs))).rejects.toThrow("state path refused");
+      return { status: 500, body: {} };
+    });
+    expect(line).toMatchObject({
+      level: "error",
+      errorKind: "internal",
+      extra: { outcome: "failed", reason: "internal" },
+    });
+    expect(line.extra?.frames).not.toHaveLength(0);
+  });
+
+  it("keeps a source connected when only the answer could not be built", async () => {
+    const subject = await pod();
+    const deps: UiHandlerDeps = {
+      ...subject.deps,
+      get localKnowledgeOcrAdapter(): never {
+        throw new TypeError("no adapter");
+      },
+    };
+    const { line } = await connectLine(subject, async () => {
+      const answer = connect({ ...subject, deps }, folder(join(subject.docs, "note.md")));
+      await expect(answer).rejects.toThrow("no adapter");
+      return { status: 500, body: {} };
+    });
+    expect(line).toMatchObject({ level: "info", extra: { outcome: "connected" } });
+  });
+
+  it("writes the same line when a source is reconnected", async () => {
+    const subject = await pod();
+    const { tmp, docs } = subject;
+    const moved = join(tmp, "moved");
+    mkdirSync(moved);
+    const taken = join(tmp, "taken");
+    mkdirSync(taken);
+    expect((await connect(subject, folder(taken))).status).toBe(201);
+    const refused = (reason: string): Record<string, string> => ({ outcome: "refused", reason });
+    const cases = [
+      [docs, "src-logged", 200, "folder", { outcome: "already-connected" }],
+      [moved, "src-logged", 200, "folder", { outcome: "connected" }],
+      [taken, "src-logged", 409, "folder", refused("duplicate-source")],
+      [moved, "src-gone", 404, "unknown", refused("source-not-found")],
+      [" ", "src-logged", 400, "unknown", refused("invalid-request")],
+      [join(tmp, "gone"), "src-logged", 400, "folder", refused("path-unavailable")],
+    ] as const;
+    for (const [root, sourceId, status, scopeKind, extra] of cases) {
+      const answer = await connectLine(subject, () => rebind(subject, root, sourceId));
+      expect(answer.status).toBe(status);
+      expect(answer.line).toMatchObject({
+        extra: { route: "rebind", scopeKind, typedFile: false, ...extra },
+      });
+    }
+  });
+
+  it("names a running indexing job as the reason a source is not reconnected", async () => {
+    const gate = createGate<OpenAIEmbeddingOutcome>();
+    const subject = await pod((tmp) => embeddingGatedDeps(tmp, gate));
+    await startIndexing(subject.deps, subject.capsuleId);
+    await gate.reached;
+
+    const { status, line } = await connectLine(subject, () => rebind(subject, subject.docs));
+
+    gate.release(SCALAR_EMBEDDING);
+    await awaitDetachedCapsuleIndexing(subject.capsuleId);
+    expect(status).toBe(409);
+    expect(line).toMatchObject({
+      errorKind: "conflict",
+      extra: { route: "rebind", outcome: "refused", reason: "indexing-running" },
+    });
   });
 });
 
@@ -933,6 +1714,34 @@ describe("a repository pod refresh that waits for its turn", () => {
     return capsuleId;
   }
 
+  // The routes refuse a second run of a pod, so the refresh in front comes from outside of them. It
+  // has the turn as soon as this returns and keeps it until the pod is free.
+  function refreshInFront(tmp: string, capsuleId: KnowledgeCapsuleId): Promise<void> {
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    const running = refreshRepositoryPod({
+      store,
+      capsuleId,
+      sourceId: "src-repository" as KnowledgeSourceId,
+      parserRegistry: createDefaultParserRegistry(),
+      embeddingAdapter: localKnowledgeEmbeddingAdapterForProvider(
+        scalarEmbeddingDeps(tmp),
+        embeddingProvider(),
+      ),
+      workspaceFs: nodeWorkspaceFs,
+    });
+    return running.then(
+      () => {
+        store.close();
+      },
+      (error: unknown) => {
+        store.close();
+        throw error;
+      },
+    );
+  }
+
   async function queuedLine(sink: BufferedServerLogSink): Promise<ServerLogEvent> {
     await vi.waitFor(() => {
       expect(sink.events.some((event) => event.op === "indexing.source.refresh-turn")).toBe(true);
@@ -945,9 +1754,8 @@ describe("a repository pod refresh that waits for its turn", () => {
     const deps = scalarEmbeddingDeps(tmp);
     const capsuleId = await repositoryPod(deps, tmp);
     const sink = capture();
-    // The first run holds the turn until the pod is free.
     const release = holdPodForIndexing(capsuleId);
-    await startIndexing(deps, capsuleId);
+    const first = refreshInFront(tmp, capsuleId);
     const waiting = refreshIndex(deps, capsuleId);
 
     expect(await queuedLine(sink)).toMatchObject({
@@ -955,8 +1763,8 @@ describe("a repository pod refresh that waits for its turn", () => {
       extra: { phase: "queued" },
     });
     release();
-    await waiting;
-    await awaitDetachedCapsuleIndexing(capsuleId);
+    await first;
+    expect((await waiting).status).toBe(200);
   });
 
   it("writes the wait of a detached start under its launch id", async () => {
@@ -965,12 +1773,7 @@ describe("a repository pod refresh that waits for its turn", () => {
     const capsuleId = await repositoryPod(deps, tmp);
     const sink = capture();
     const release = holdPodForIndexing(capsuleId);
-    // The first refresh holds the turn once its repository scan has started.
-    const scan = vi.spyOn(nodeWorkspaceFs, "readDir");
-    const first = refreshIndex(deps, capsuleId);
-    await vi.waitFor(() => {
-      expect(scan).toHaveBeenCalled();
-    });
+    const first = refreshInFront(tmp, capsuleId);
     const accepted = await startIndexing(deps, capsuleId, "corr-start");
     expect(accepted.status, JSON.stringify(accepted.body)).toBe(202);
 
@@ -980,5 +1783,52 @@ describe("a repository pod refresh that waits for its turn", () => {
     release();
     await first;
     await awaitDetachedCapsuleIndexing(capsuleId);
+  });
+});
+
+describe("a damaged job history entry", () => {
+  it("is named once, under the request, without its content", async () => {
+    const tmp = tempWorkspace();
+    const deps = scalarEmbeddingDeps(tmp);
+    const capsuleId = await createCapsule(deps);
+    const store = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    store._internal.db
+      .prepare(
+        "INSERT INTO indexing_jobs (id, capsule_id, source_ids_json, started_at, status, total_documents, processed_documents, failed_documents, skipped_documents, cancellation_requested) VALUES ('job-damaged', :c, '{broken', 1, 'failed', 0, 0, 0, 0, 0)",
+      )
+      .run({ c: capsuleId });
+    store.close();
+    const record = vi.fn();
+
+    const result = await handleGetLocalKnowledgeCapsule(
+      { ...ctx("GET"), correlationId: "corr-detail", params: { capsuleId } },
+      { ...deps, diagnostics: { record } },
+    );
+
+    expect(result.status).toBe(200);
+    expect(record).toHaveBeenCalledOnce();
+    expect(record.mock.calls[0]?.[0]).toMatchObject({
+      correlationId: "corr-detail",
+      operation: "local-knowledge.job-history",
+      source: "local-knowledge.damaged-job-entry",
+    });
+    expect(JSON.stringify(record.mock.calls)).not.toContain("{broken");
+
+    // Healthy entries, also an empty source list, are not reported.
+    record.mockClear();
+    const reopened = openKnowledgeStore({
+      dbPath: resolveKnowledgeStorePath({ runtimeStateDir: tmp }),
+    });
+    reopened._internal.db
+      .prepare("UPDATE indexing_jobs SET source_ids_json = '[]', status = 'queued'")
+      .run();
+    reopened.close();
+    await handleGetLocalKnowledgeCapsule(
+      { ...ctx("GET"), params: { capsuleId } },
+      { ...deps, diagnostics: { record } },
+    );
+    expect(record).not.toHaveBeenCalled();
   });
 });

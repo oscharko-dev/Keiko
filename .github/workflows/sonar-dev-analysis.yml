@@ -143,6 +143,13 @@ jobs:
       # declarations, so the pull request and dev are measured alike.
       - name: Build the packages for the SonarCloud scanner
         run: npm run build:packages
+      # Coverage may predate the workflow. Use this workflow revision's planner with the
+      # measured checkout's exact tsconfigs, project properties and TypeScript installation.
+      - name: Partition the full TypeScript inventory for the scanner
+        run: |
+          set -euo pipefail
+          git show "$GITHUB_SHA:scripts/local-sonar-typescript-programs.mjs" > "$RUNNER_TEMP/sonar-programs.mjs"
+          node "$RUNNER_TEMP/sonar-programs.mjs" --full > "$RUNNER_TEMP/sonar-programs.txt"
       - name: SonarCloud whole-project analysis (ADR-0131 / ADR-0134)
         id: sonar-scan
         env:
@@ -159,6 +166,8 @@ jobs:
           sudo mkswap /sonar-extra.swap >/dev/null
           sudo swapon /sonar-extra.swap
           free -m
+          programs="$(cat "$RUNNER_TEMP/sonar-programs.txt")"
+          test -n "$programs"
           scanner_home="$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64"
           # ADR-0139 D6: transient SonarCloud-side provisioning or network failures retry with
           # backoff; genuine quality-gate failures are never retried.
@@ -168,6 +177,8 @@ jobs:
               -Dsonar.projectBaseDir="$GITHUB_WORKSPACE" \
               -Dsonar.projectVersion="${STEPS_SONAR_VERSION_OUTPUTS_VERSION}" \
               -Dsonar.scm.revision="${SONAR_HEAD_SHA}" \
+              -Dsonar.typescript.tsconfigPaths="${programs}" \
+              -Dsonar.javascript.node.debugMemory=true \
               -Dsonar.analysisCache.enabled=false \
               -Dsonar.sensor.cache.enable=false \
               -Dsonar.qualitygate.wait=true \

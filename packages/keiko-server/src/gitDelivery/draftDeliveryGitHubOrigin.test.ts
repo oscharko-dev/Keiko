@@ -1,7 +1,10 @@
 import { writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
+import {
+  isCodingRuntimeDeliveryReview,
+  type CodingRuntimeDeliveryResult,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import {
   isDraftDeliveryRepositoryBinding,
   isDraftDeliveryRecord,
@@ -132,6 +135,38 @@ describe("an issue-free run on a verified github.com origin opens a draft pull r
       expect(isDraftDeliveryRecord(created.record)).toBe(true);
       expect(isPullRequestDraftDeliveryRecord(created.record)).toBe(true);
       expect(isIssueBoundDraftDeliveryRecord(created.record)).toBe(false);
+    },
+    GIT_FIXTURE_TIMEOUT_MS,
+  );
+
+  it(
+    "can review and deliver a later commit on a retained legacy branch-only binding",
+    async () => {
+      const subject = await githubFixture();
+      const { repositoryKind, ...legacyContext } = subject.context;
+      expect(repositoryKind).toBe("github-origin");
+      const legacy = new DraftDeliveryController({
+        ...subject.options,
+        context: (): DraftDeliveryRunContext => legacyContext,
+      });
+      const first = await legacy.proposePush();
+      expect(first).toMatchObject({ record: { binding: { kind: "branch-push" } } });
+      const firstId = recordedId(subject, first);
+      expect(legacy.issueApproval(firstId)).toBeDefined();
+      const lease = legacy.consumeApproval(firstId);
+      if (lease === undefined) throw new Error("missing legacy approval");
+      expect(await legacy.executeApproved(firstId, lease, { check: () => true })).toMatchObject({
+        record: { phase: "pushed" },
+      });
+
+      const head = await subject.recordLaterCommit();
+      const next = await subject.service.proposePush();
+      const review = subject.service.review(recordedId(subject, next))?.review;
+      expect(isCodingRuntimeDeliveryReview(review)).toBe(true);
+      expect(review).not.toHaveProperty("server");
+      expect(await approveAndExecute(subject, next)).toMatchObject({
+        record: { phase: "pushed", binding: { kind: "branch-push", headSha: head } },
+      });
     },
     GIT_FIXTURE_TIMEOUT_MS,
   );

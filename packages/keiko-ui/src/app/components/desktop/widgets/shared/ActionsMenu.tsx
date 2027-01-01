@@ -8,11 +8,9 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type Dispatch,
   type KeyboardEvent,
   type ReactNode,
   type RefObject,
-  type SetStateAction,
 } from "react";
 import { Icons } from "../../Icons";
 import { Button, type ButtonProps } from "./Button";
@@ -47,6 +45,14 @@ function nextIndex(key: string, current: number, count: number): number | undefi
   return undefined;
 }
 
+/** The room inside a window's border, in measured pixels, and the workspace zoom behind them. */
+function innerRoom(frame: HTMLElement): { left: number; width: number; zoom: number } {
+  const bounds = frame.getBoundingClientRect();
+  const zoom = frame.offsetWidth > 0 ? bounds.width / frame.offsetWidth : 1;
+  const width = frame.clientWidth > 0 ? frame.clientWidth * zoom : bounds.width;
+  return { left: bounds.left + frame.clientLeft * zoom, width, zoom };
+}
+
 /**
  * The list hangs from the trigger's end. A header that wraps on a narrow window can leave the trigger
  * near the start edge, where the list would reach past the window and lie under the left rail: it
@@ -56,9 +62,29 @@ function useListSide(menu: RefObject<HTMLDivElement | null>): "start" | "end" {
   const [side, setSide] = useState<"start" | "end">("end");
   useLayoutEffect(() => {
     const list = menu.current;
-    if (list === null) return;
-    const frame = list.closest(".window")?.getBoundingClientRect().left ?? 0;
-    if (list.getBoundingClientRect().left < frame) setSide("start");
+    const frame = list?.closest<HTMLElement>(".window");
+    const anchor = list?.parentElement;
+    if (!list || !anchor || !frame) return;
+    const fit = (): void => {
+      const room = innerRoom(frame);
+      if (room.width <= 0) return;
+      const end = room.left + room.width;
+      list.style.setProperty("--actions-frame", `${room.width / room.zoom}px`);
+      const trigger = anchor.getBoundingClientRect();
+      const width = list.getBoundingClientRect().width;
+      const start = trigger.right - width < room.left && trigger.left + width <= end;
+      setSide(start ? "start" : "end");
+      // A wrapped trigger can leave too little room on either side. Slide only the excess.
+      const left = start ? trigger.left : trigger.right - width;
+      const clamped = Math.max(room.left, Math.min(left, end - width));
+      list.style.translate = `${(clamped - left) / room.zoom}px`;
+    };
+    fit();
+    if (typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(frame);
+    observer.observe(list);
+    return (): void => observer.disconnect();
   }, [menu]);
   return side;
 }
@@ -187,7 +213,7 @@ function MenuList({
 function useActionsMenuState(): {
   readonly id: string;
   readonly open: boolean;
-  readonly setOpen: Dispatch<SetStateAction<boolean>>;
+  readonly show: (index: number) => void;
   readonly root: RefObject<HTMLDivElement | null>;
   readonly trigger: RefObject<HTMLButtonElement | null>;
   readonly menu: RefObject<HTMLDivElement | null>;
@@ -195,17 +221,19 @@ function useActionsMenuState(): {
   readonly onKeyDown: (event: KeyboardEvent<HTMLDivElement>) => void;
 } {
   const id = useId();
-  const [open, setOpen] = useState(false);
+  const [initialIndex, setInitialIndex] = useState<number | null>(null);
+  const show = setInitialIndex;
+  const open = initialIndex !== null;
   const root = useRef<HTMLDivElement | null>(null);
   const trigger = useRef<HTMLButtonElement | null>(null);
   const menu = useRef<HTMLDivElement | null>(null);
-  const close = useRef((): void => setOpen(false)).current;
+  const close = useRef((): void => show(null)).current;
   useOutsideClose(open, root, close);
   useEffect(() => {
-    if (open) menuItems(menu.current)[0]?.focus();
-  }, [open]);
+    if (initialIndex !== null) menuItems(menu.current).at(initialIndex)?.focus();
+  }, [initialIndex]);
   const onKeyDown = useMenuKeys(menu, trigger, close);
-  return { id, open, setOpen, root, trigger, menu, close, onKeyDown };
+  return { id, open, show, root, trigger, menu, close, onKeyDown };
 }
 
 export interface ActionsMenuCount {
@@ -235,20 +263,12 @@ function menuBadge(
   };
 }
 
-/** The row menu. It has one size, the small control, so it never makes its row taller. */
-export function ActionsMenu({
-  label,
-  items,
-  disabled,
-  testId,
-  trigger: triggerContent,
-  triggerClassName,
-  triggerVariant,
-  count,
-}: {
+interface ActionsMenuProps {
   readonly label: string;
   readonly items: readonly ActionsMenuItem[];
   readonly disabled: boolean;
+  /** What was chosen here is under way: the trigger opens nothing and keeps the focus (Button). */
+  readonly working?: boolean;
   readonly testId?: string;
   /** Visible trigger content (the "Add documents" menu); the default is the quiet "⋯" button. */
   readonly trigger?: ReactNode;
@@ -257,8 +277,27 @@ export function ActionsMenu({
   readonly triggerVariant?: ButtonProps["variant"];
   /** How much waits behind the menu, shown on the "⋯" trigger; the description says what. */
   readonly count?: ActionsMenuCount | undefined;
-}): ReactNode {
-  const { id, open, setOpen, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
+}
+
+/** The row menu. It has one size, the small control, so it never makes its row taller. */
+export function ActionsMenu({
+  label,
+  items,
+  disabled,
+  working = false,
+  testId,
+  trigger: triggerContent,
+  triggerClassName,
+  triggerVariant,
+  count,
+}: ActionsMenuProps): ReactNode {
+  const { id, open, show, root, trigger, menu, close, onKeyDown } = useActionsMenuState();
+  const openWithArrow = (event: KeyboardEvent<HTMLButtonElement>): void => {
+    if (disabled || working || open) return;
+    if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;
+    event.preventDefault();
+    show(event.key === "ArrowUp" ? -1 : 0);
+  };
   const badge = menuBadge(id, count);
   const list = open ? (
     <MenuList {...{ id, label, items, menu, onKeyDown, close, trigger }} />
@@ -274,8 +313,10 @@ export function ActionsMenu({
         open={open}
         controls={open ? id : undefined}
         disabled={disabled}
+        working={working}
         testId={testId}
-        onToggle={() => setOpen((value) => !value)}
+        onKeyDown={openWithArrow}
+        onToggle={() => (open || working ? close() : show(0))}
         describedBy={badge.describedBy}
       />
       {badge.mark}
@@ -290,8 +331,10 @@ interface TriggerProps {
   readonly open: boolean;
   readonly controls: string | undefined;
   readonly disabled: boolean;
+  readonly working: boolean;
   readonly testId: string | undefined;
   readonly onToggle: () => void;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLButtonElement>) => void;
   readonly describedBy?: string | undefined;
 }
 
@@ -316,8 +359,11 @@ function MenuTrigger({
     "aria-expanded": props.open,
     "aria-controls": props.controls,
     "data-testid": props.testId,
+    "aria-disabled": props.working || undefined,
+    "aria-busy": props.working || undefined,
     disabled: props.disabled,
     onClick: props.onToggle,
+    onKeyDown: props.onKeyDown,
   } as const;
   return variant === undefined ? (
     <button {...button}>{content}</button>
@@ -334,8 +380,10 @@ function DotsTrigger({
   open,
   controls,
   disabled,
+  working,
   testId,
   onToggle,
+  onKeyDown,
   describedBy,
 }: TriggerProps): ReactNode {
   return (
@@ -350,8 +398,10 @@ function DotsTrigger({
       aria-expanded={open}
       aria-controls={controls}
       disabled={disabled}
+      working={working}
       data-testid={testId}
       onClick={onToggle}
+      onKeyDown={onKeyDown}
     >
       <DotsIcon size={16} />
     </Button>

@@ -2250,6 +2250,19 @@ describe("what a forget covers (#4223)", () => {
     },
   );
 
+  it("prefers the named statement over a sibling sharing its evidence", async () => {
+    const vault = makeVault();
+    const ctx = context();
+    const words = "I use Vim and I live in Berlin.";
+    await say(vault, ctx, words, [{ body: "I use Vim", evidence: words }]);
+    const [editor] = recordsWith(vault, ctx, "accepted");
+    if (editor === undefined) throw new Error("expected the editor preference");
+    vault.insertMemory({ ...editor, id: "city" as MemoryId, body: "I live in Berlin" });
+    expect(liveBodies(vault, ctx)).toHaveLength(2);
+    await forgetByWords(vault, ctx, "Forget Vim.");
+    expect(liveBodies(vault, ctx)).toEqual(["I live in Berlin"]);
+  });
+
   it("forgets only the old value when the person's words name only the old value", async () => {
     const vault = makeVault();
     const ctx = context();

@@ -81,5 +81,20 @@ it("keeps the reason of a failed check visible beside the chip", () => {
   rerender(embeddedHeader({ kind: "failed", status: "auth-failed" }));
   // design-system/knowledge-pods.html: an expired or withdrawn token is a to-do, not a failure.
   expect(screen.getByTestId("acx-pod-state")).toHaveTextContent("Renew access");
-  expect(document.querySelector(".acx-hint")).toHaveTextContent(/The token was rejected/u);
+  const hint = document.querySelector('section[data-tone="warn"][data-compact]');
+  expect(hint).toHaveAttribute("aria-hidden", "true");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(hint).toHaveTextContent(/The token was rejected/u);
+});
+
+it("marks a failed certificate check once and keeps setup calm", () => {
+  const { rerender } = render(embeddedHeader({ kind: "verifying" }));
+  rerender(embeddedHeader({ kind: "failed", status: "tls-failed" }));
+  const guidance = document.querySelector('section[data-tone="danger"][data-compact]');
+  expect(guidance).toHaveAttribute("aria-hidden", "true");
+  expect(screen.queryByRole("alert")).toBeNull();
+  const status = screen.getByTestId("acx-verify-status");
+  expect(status.textContent).toContain(guidance?.textContent);
+  rerender(embeddedHeader({ kind: "unverified" }));
+  expect(document.querySelector('section[data-tone="hint"][data-compact]')).toBeVisible();
 });

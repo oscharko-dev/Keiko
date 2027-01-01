@@ -23,3 +23,14 @@ export class KnowledgePathError extends KnowledgeStoreError {
 export class KnowledgeNotFoundError extends KnowledgeStoreError {
   public override readonly name: string = "KnowledgeNotFoundError";
 }
+
+// Why a new row was refused: its id is taken, or the store could not write it. The SQLite error stays
+// the cause either way.
+export function refusedInsertError(
+  cause: unknown,
+  messages: { readonly exists: string; readonly failed: string },
+): KnowledgeStoreError {
+  const text = cause instanceof Error ? cause.message : String(cause);
+  const taken = /UNIQUE|PRIMARY KEY/i.test(text);
+  return new KnowledgeStoreError(taken ? messages.exists : messages.failed, { cause });
+}

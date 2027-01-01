@@ -118,6 +118,7 @@ import {
   scanForbiddenStrings,
   scanUnsafeFormatChars,
   type GitDeliveryParsedBody,
+  isValidUserInitiatedMarker,
 } from "./requestGuards.js";
 import { resolveGovernedCommitMessagePolicy } from "./commitPolicySettings.js";
 import { defaultMintableRepoPack } from "./policyPackMintability.js";
@@ -1591,10 +1592,6 @@ interface ExecuteRequest {
   readonly allowEmpty: boolean;
   readonly approval: ParsedGitDeliveryApprovalRequest;
   readonly userInitiated: boolean;
-}
-
-function isValidUserInitiatedMarker(value: unknown): boolean {
-  return value === undefined || value === true;
 }
 
 function validateExecute(obj: Record<string, unknown>): ExecuteRequest | undefined {

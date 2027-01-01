@@ -797,6 +797,7 @@ describe("GroundedAnswer", () => {
       </ConnectorWindowsProvider>,
     );
     const notice = screen.getByRole("note");
+    expect(notice).not.toHaveClass("grounded-meta");
     expect(notice).toHaveTextContent(
       "Field Manual needs to be processed again with the current search model before it can answer.",
     );
@@ -1905,6 +1906,19 @@ describe("GroundedAnswer", () => {
     expect(checkHtmlManualCitation).toHaveBeenCalledWith(target);
     expect(await screen.findByText("Source verified")).toBeInTheDocument();
     expect(citation.htmlManual?.pageTitle).toBe("device\u202e.html");
+    // A page of a manual is no file, whatever its title ends in.
+    expect(document.querySelector("[data-file-type]")).toBeNull();
+  });
+
+  it.each([
+    ["a document", { label: "report.pdf · page 3" }, "pdf"],
+    ["a name of an unknown type", { label: "notes.zzz" }, undefined],
+  ])("draws the type of %s a Pod citation names", (_what, overrides, type) => {
+    const { container } = render(
+      <GroundedAnswer answer={localKnowledgeAnswer([knowledgeCitation(overrides)])} busy={false} />,
+    );
+    const icon = container.querySelector("[data-file-type]");
+    expect(icon?.getAttribute("data-file-type")).toBe(type);
   });
 
   it("opens a recoverable PDF citation chip through active authorization", () => {
@@ -2143,7 +2157,13 @@ describe("GroundedAnswer", () => {
     );
 
     expect(container.textContent).toContain(hostile);
-    expect(container.querySelector("img, script, svg, [onerror], [onload]")).toBeNull();
+    // The only drawing is Keiko's own file icon, which takes a type's key from the name, no more.
+    expect(
+      container.querySelector("img, script, svg:not(.fi-img), [onerror], [onload]"),
+    ).toBeNull();
+    for (const use of container.querySelectorAll("use")) {
+      expect(use.getAttribute("href")).toMatch(/^\/assets\/file-types\.svg#[a-z0-9-]+$/u);
+    }
   });
 
   it("RB-4 (GEN-AI-GROUNDING-007): surfaces a summary-level warning on empty evidence, not hidden in the disclosure", () => {
@@ -2168,6 +2188,36 @@ describe("GroundedAnswer", () => {
     const warning = container.querySelector(".grounded-uncertainty[role='alert']");
     expect(warning?.textContent?.toLowerCase()).toContain("not grounded");
     expect(container.querySelectorAll(".grounded-citation")).toHaveLength(0);
+  });
+
+  it("announces the passage limit politely on a refusal", () => {
+    const shortened = {
+      ...localKnowledgeAnswer([]),
+      content: "I found no evidence in the shortened passages.",
+      noEvidence: true,
+      noEvidenceReason: "passages-shortened",
+      uncertainty: [{ kind: "passages-shortened", claim: "…" }],
+    };
+    const { container } = render(<GroundedAnswer answer={shortened} busy={false} />);
+    expect(container.querySelector(".grounded-meta[role='status']")?.textContent).toContain(
+      "Some passages were shortened.",
+    );
+    expect(container.querySelector(".grounded-uncertainty[role='alert']")).toBeNull();
+    expect(container.textContent).not.toContain("No supporting evidence");
+    expect(container.textContent).not.toContain("passages-shortened");
+  });
+
+  it("shows a polite passage limit alongside a successfully cited answer", () => {
+    const shortened = {
+      ...localKnowledgeAnswer(),
+      content: "The product supports manual checks [1].",
+      uncertainty: [{ kind: "passages-shortened", claim: "…" }],
+    };
+    const { container } = render(<GroundedAnswer answer={shortened} busy={false} />);
+    expect(container.querySelector(".grounded-meta[role='status']")?.textContent).toContain(
+      "Some passages were shortened.",
+    );
+    expect(container.querySelector(".grounded-citation")).toHaveTextContent("alpha.md");
   });
 
   it("RB-4 (GEN-AI-GROUNDING-007): flags unsupported (fabricated) citations at the summary level", () => {

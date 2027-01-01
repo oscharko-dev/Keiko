@@ -9,6 +9,7 @@ import {
   useConversationTurnWindow,
   type ConversationTurn,
 } from "./conversationTurnWindow";
+import { AnnouncerProvider } from "./context/AnnouncerContext";
 import { EarlierMessages, HiddenTurns } from "./EarlierMessages";
 
 function turn(index: number): ConversationTurn {
@@ -162,7 +163,25 @@ describe("reaching the start of a long conversation", () => {
     button.focus();
     fireEvent.click(button);
     expect(await screen.findByText("q0")).toBeInTheDocument();
-    expect(screen.getByRole("log")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("log")).toHaveFocus());
+  });
+
+  // FU-1222-12.13: nothing was spoken once the rows had arrived.
+  it("says that earlier messages arrived, and nothing after a read that failed", async () => {
+    const onLoad = vi.fn(() => false);
+    render(
+      <AnnouncerProvider>
+        <Transcript total={110} onLoad={onLoad} />
+      </AnnouncerProvider>,
+    );
+    const spoken = screen.getByTestId("app-announcer-polite");
+    fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
+    const again = await screen.findByRole("button", { name: "Show earlier messages" });
+    expect(spoken).toBeEmptyDOMElement();
+    onLoad.mockReturnValue(true);
+    fireEvent.click(again);
+    expect(await screen.findByText("q0")).toBeInTheDocument();
+    expect(spoken).toHaveTextContent("Earlier messages loaded.");
   });
 
   it("asks once per press, and again after a read that failed", async () => {
@@ -189,7 +208,7 @@ describe("reaching the start of a long conversation", () => {
     fireEvent.click(screen.getByRole("button", { name: "Show earlier messages" }));
     screen.getByRole("textbox").focus();
     expect(await screen.findByText("q0")).toBeInTheDocument();
-    expect(screen.getByRole("textbox")).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("textbox")).toHaveFocus());
   });
 
   let grown = 0;

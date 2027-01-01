@@ -131,7 +131,7 @@ import type { WorkspaceUiAction, WorkspaceUndoStackApi } from "@oscharko-dev/kei
 import { resolveWorkspaceFileIdentifier } from "@oscharko-dev/keiko-contracts/runtime/editor-workspace-path";
 import { applyShellUndoAction, shellPanelIsOpen } from "./shell-undo-bindings";
 import type { ShellShortcutState } from "./shellShortcutState";
-import { WORKSPACE_SEARCH_FOCUS_EVENT } from "./widgets/panels/searchPanelEvents";
+import { requestWorkspaceSearchFocus } from "./widgets/panels/searchPanelEvents";
 import { EditorPaletteHostRegistryProvider } from "./EditorPaletteHostRegistryContext";
 import { EditorShellActionsProvider } from "./EditorShellActionsContext";
 import { WorkspaceReplaceBufferProvider } from "./WorkspaceReplaceBufferContext";
@@ -140,9 +140,10 @@ import {
   OPEN_MODEL_SETTINGS_EVENT,
   openEditorSettingsPanel,
 } from "./widgets/panels/settingsPanelEvents";
-import { leaveOutPart } from "./optionalPart";
+import { loadMissingNotice, loadMissingSetup, useMissingPartAtHand } from "./MissingPartFallback";
+import { askedPart, leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
-import { useWorkspaceConnectorWindows } from "./connector-windows-context";
+import { POD_LIST_VIEW, useWorkspaceConnectorWindows } from "./connector-windows-context";
 import "./widgets";
 import { WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
 import type { AppWindow, Connection } from "./windows/types";
@@ -315,13 +316,22 @@ export function GatewaySetupLoading({
   );
 }
 
-const GatewaySetupDialog = dynamic(
-  () => import("./modals/GatewaySetupDialog").then((mod) => mod.GatewaySetupDialog),
+export const GatewaySetupDialog = dynamic(
+  () =>
+    import("./modals/GatewaySetupDialog")
+      .then((mod) => mod.GatewaySetupDialog)
+      .catch(loadMissingSetup),
   { ssr: false, loading: GatewaySetupLoading },
 );
 
-const CommandPalette = dynamic(
-  () => import("./AppShellCommandPalette").then((mod) => mod.AppShellCommandPalette),
+export const CommandPalette = dynamic(
+  () =>
+    askedPart(
+      import("./AppShellCommandPalette").then((mod) => mod.AppShellCommandPalette),
+      (props) => {
+        props.onClose();
+      },
+    ),
   { ssr: false, loading: () => null },
 );
 
@@ -332,7 +342,7 @@ function FooterLoading(): ReactNode {
 // The status footer is not required to make the initial workspace interactive. Keep its stable
 // layout slot in the shell while loading its health probe and window-palette implementation in a
 // separate chunk, just like the other non-critical desktop controls below.
-const Footer = dynamic(() => import("./Footer").then((mod) => mod.Footer), {
+export const Footer = dynamic(() => askedPart(import("./Footer").then((mod) => mod.Footer)), {
   ssr: false,
   loading: FooterLoading,
 });
@@ -344,14 +354,19 @@ export function LeftRailLoading({ error }: Readonly<DynamicOptionsLoadingProps>)
 
 // Owner decision 2026-12-12: the type-limit notice is reached only once a limit refused a window,
 // so it stays out of the first-load chunk like the dialogs above (Issue #1207 initial-page budget).
-const WindowTypeLimitNotice = dynamic(
-  () => import("./WindowTypeLimitNoticeView").then((mod) => mod.WindowTypeLimitNotice),
+export const WindowTypeLimitNotice = dynamic(
+  () =>
+    askedPart(
+      import("./WindowTypeLimitNoticeView").then((mod) => mod.WindowTypeLimitNotice),
+      (props) => {
+        props.state.dismiss();
+      },
+    ),
   { ssr: false },
 );
 
 // Preserve the navigation's layout slot while the client shell loads its existing controls.
-// A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
-const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail), {
+export const LeftRail = dynamic(() => askedPart(import("./LeftRail").then((mod) => mod.LeftRail)), {
   ssr: false,
   loading: LeftRailLoading,
 });
@@ -361,8 +376,14 @@ const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail),
 // it must not sit in the first-load chunk. Its subtree includes the native file-dialog client. Loading it behind the same
 // `next/dynamic(..., { ssr: false })` boundary keeps the initial
 // desktop paint under the committed initialPageChunkGzipBytesCeiling.
-const NewWindowDialog = dynamic(
-  () => import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
+export const NewWindowDialog = dynamic(
+  () =>
+    askedPart(
+      import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
+      (props) => {
+        props.onClose();
+      },
+    ),
   { ssr: false, loading: () => null },
 );
 
@@ -381,16 +402,23 @@ function answering<A extends unknown[], R>(
     return result;
   };
 }
-const SourceConnectionNotice = dynamic(
-  () => import("./SourceConnectionNotice").then((mod) => mod.SourceConnectionNotice),
+export const SourceConnectionNotice = dynamic(
+  () =>
+    askedPart(
+      import("./SourceConnectionNotice").then((mod) => mod.SourceConnectionNotice),
+      (props) => {
+        props.onDismiss();
+      },
+    ),
   { ssr: false },
 );
 
 // The readiness notice and the global failure's report action speak only once something failed, so
 // they and their Support report code load after the first page (Issue #1207 initial-page budget).
-// A failed chunk reaches the shell's diagnostic/recovery boundary, like other shell failures.
-const ShellFailureNotices = dynamic(
-  () => import("./ShellFailureNotices").then((mod) => mod.ShellFailureNotices),
+// Keep the shared reload notice available even if the rest of the notice row went with the update.
+export const ShellFailureNotices = dynamic(
+  () =>
+    import("./ShellFailureNotices").then((mod) => mod.ShellFailureNotices).catch(loadMissingNotice),
   { ssr: false },
 );
 
@@ -464,10 +492,6 @@ function railOpenCounts(
   return { chat: { open: chat, limit }, coding: { open: coding, limit } };
 }
 
-function dispatchWorkspaceSearchFocus(): void {
-  window.requestAnimationFrame(() => window.dispatchEvent(new Event(WORKSPACE_SEARCH_FOCUS_EVENT)));
-}
-
 function nonEmptyRoot(value: AppWindow["cfg"][string] | string | null): string | undefined {
   return typeof value === "string" && value.trim().length > 0 ? value : undefined;
 }
@@ -526,7 +550,7 @@ export function openOrFocusSearchWindow(
   // clears a stale persisted root, so an unowned or ambiguous Search fails visibly before routing.
   // It answers null when the window limit refused the window: nothing opened, nothing to focus.
   const id = api.add("search", { root });
-  if (id !== null) dispatchWorkspaceSearchFocus();
+  if (id !== null) requestWorkspaceSearchFocus();
   return id;
 }
 
@@ -3077,7 +3101,8 @@ function AppShellInner(): ReactNode {
     // eslint-disable-next-line react-hooks/exhaustive-deps -- the signature covers id/type/minimized/max/z and workspaceLinkRevision covers cfg — every field Footer renders; geometry-only frames must keep the array identity
     [chromeWindowsSignature, workspaceLinkRevision],
   );
-  const { workbenchAttention, registerWorkbenchAttention } = useWorkbenchAttentionRegistry();
+  const { workbenchAttention, registerWorkbenchAttention, waitingWorkbenchId, waitingWorkbenches } =
+    useWorkbenchAttentionRegistry(active?.id);
   const wsContextValue: WsContextValue = useMemo(
     () => ({ active, winCount, registerWorkbenchAttention }),
     [active, winCount, registerWorkbenchAttention],
@@ -3310,6 +3335,9 @@ function AppShellInner(): ReactNode {
     [viewZoom, canFitView, ws.api],
   );
   const onOpenFiles = useCallback((): void => pick("files"), [pick]);
+  const onWaitingWorkbench = useCallback((): void => {
+    if (waitingWorkbenchId !== undefined) selectFooterWindow(waitingWorkbenchId);
+  }, [selectFooterWindow, waitingWorkbenchId]);
   // The rail's Workbench launcher opens one more Workbench per click, like New chat: the first in
   // slot 0, each further one in the lowest free slot, and past the limit the type-limit notice.
   const onNewWorkbench = useCallback((): void => {
@@ -3324,7 +3352,8 @@ function AppShellInner(): ReactNode {
 
   // uiux-fix F008 C220 — some tool surfaces used to be full pages. Once the workspace is hydrated,
   // open their singleton window via the existing tool seam (idempotent: only when not already open)
-  // and normalize the URL back to "/".
+  // and normalize the URL back to "/". A /local-knowledge link asks for the pod list, so it leaves a
+  // pod page the saved layout still holds.
   const deepLinkHandled = useRef(false);
   useEffect(() => {
     if (deepLinkHandled.current || ws.wins === null) return;
@@ -3332,9 +3361,13 @@ function AppShellInner(): ReactNode {
     const path = stripTrailingSlashRun(window.location.pathname);
     const deepLinkTool = deepLinkToolFor(path);
     if (deepLinkTool === null) return;
-    if (!ws.wins.some((w) => w.type === deepLinkTool)) onTool(deepLinkTool);
+    const open = ws.wins.find((w) => w.type === deepLinkTool);
+    if (open === undefined) onTool(deepLinkTool);
+    else if (deepLinkTool === "localKnowledge") {
+      ws.api.update(open.id, { cfg: { ...open.cfg, ...POD_LIST_VIEW } });
+    }
     window.history.replaceState(null, "", "/");
-  }, [ws.wins, onTool]);
+  }, [ws.api, ws.wins, onTool]);
 
   // Epic #518 / ADR-0028 — shell chords route through useKeyboardShortcuts so conflict detection
   // and editable-target guards apply to the command palette.
@@ -3446,6 +3479,9 @@ function AppShellInner(): ReactNode {
                             chatCount={railCounts.chat}
                             workbenchCount={railCounts.coding}
                             workbenchAttention={workbenchAttention}
+                            onWaitingWorkbench={
+                              waitingWorkbenchId === undefined ? undefined : onWaitingWorkbench
+                            }
                             theme={theme}
                             onToggleTheme={toggleTheme}
                           />
@@ -3486,6 +3522,7 @@ function AppShellInner(): ReactNode {
                       <Footer
                         winCount={winCount}
                         windows={footerWindows}
+                        waitingWorkbenches={waitingWorkbenches}
                         windowPaletteOpen={windowPaletteOpen}
                         onToggleWindowPalette={toggleWindowPalette}
                         onSelectWindow={selectFooterWindow}
@@ -3584,6 +3621,7 @@ export function AppShell(): ReactNode {
  * the boundary's position in this exact tree is asserted rather than assumed.
  */
 export function AppShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
+  useMissingPartAtHand();
   return (
     <I18nProvider>
       <AppShellBoundary>{children}</AppShellBoundary>

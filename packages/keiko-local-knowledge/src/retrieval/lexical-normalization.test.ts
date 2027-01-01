@@ -5,6 +5,7 @@ import { describe, expect, it } from "vitest";
 import {
   LEXICAL_ANALYZER_KEY,
   analyzeLexicalText,
+  ftsPhrase,
   lexicalExactTerms,
   lexicalExactText,
   lexicalGroupCoverage,
@@ -156,12 +157,45 @@ describe("lexicalGroupCoverage", () => {
 
   // CodeRabbit on #4831: the keyword index folds Greek final sigma, so `μαιοσ` matched `ΜΑΙΟΣ`
   // there while coverage compared `μαιοσ` with JavaScript's `μαιος` and counted nothing.
+  it.each([
+    ["ΜΑΙΟΣ network", "μαιοσ cost"],
+    ["Straße 23", "Strasse Berlin"],
+    ["Toleranz 5 µm", "μm tolerance"],
+    ["rollout.config", "config missing"],
+  ])("credits the groups FTS holds in %j for %j", (passage, question) => {
+    const db = new DatabaseSync(":memory:");
+    try {
+      db.exec(
+        "CREATE VIRTUAL TABLE passages USING fts5(t, tokenize='unicode61 remove_diacritics 0')",
+      );
+      db.prepare("INSERT INTO passages(t) VALUES (?)").run(lexicalIndexedText(passage));
+      const match = db.prepare("SELECT rowid FROM passages WHERE passages MATCH ?");
+      const groups = lexicalQueryTermGroups(lexicalTextTokens(question));
+      const held = groups.filter((group) => match.get(group.terms.map(ftsPhrase).join(" OR ")));
+      expect(held.length).toBeGreaterThan(0);
+      expect(held.length).toBeLessThan(groups.length);
+      expect(lexicalGroupCoverage(passage, groups)).toBe(held.length / groups.length);
+    } finally {
+      db.close();
+    }
+  });
+
   it("counts a word the keyword index matched across Greek final sigma", () => {
     for (const spelling of ["μαιος", "μαιοσ", "ΜΑΙΟΣ"]) {
       const groups = lexicalQueryTermGroups(lexicalTextTokens(spelling));
       expect(lexicalGroupCoverage("Ο ΜΑΙΟΣ ήρθε.", groups)).toBe(1);
       expect(lexicalGroupCoverage("ο μαιοσ ήρθε", groups)).toBe(1);
     }
+  });
+
+  it("reports an impossible hit count once while keeping the bounded weight", () => {
+    const evidence = { excessiveGroupCounts: 0 };
+    const weight = lexicalGroupWeight(11, 10, evidence);
+    expect(weight).toBe(lexicalGroupWeight(10, 10));
+    expect(evidence.excessiveGroupCounts).toBe(1);
+    lexicalGroupWeight(10, 10, evidence);
+    lexicalGroupWeight(0, 0, evidence);
+    expect(evidence.excessiveGroupCounts).toBe(1);
   });
 
   it("weighs a group by how few passages of the scope hold it", () => {
@@ -178,6 +212,36 @@ describe("lexicalGroupCoverage", () => {
     for (let held = 1; held < rows; held += 37) {
       expect(lexicalGroupWeight(held, rows)).toBeGreaterThan(lexicalGroupWeight(held + 1, rows));
     }
+  });
+
+  it.each([
+    [4, 2],
+    [81, 20],
+  ])("keeps repeated topical groups below a unique identifier in %i passages", (rows, copies) => {
+    const topics = ["release", "checklist", "deployment", "review", "approval"];
+    const groups = lexicalQueryTermGroups([...topics, "QX7731"]);
+    const weights = {
+      groups: [...topics.map(() => lexicalGroupWeight(copies, rows)), lexicalGroupWeight(1, rows)],
+      identifying: lexicalGroupWeight(1, rows),
+      absent: 0,
+      jointWeight: (): number => lexicalGroupWeight(copies, rows),
+    };
+    const target = lexicalGroupCoverage("QX7731", groups, weights);
+    expect(target).toBe(1);
+    const repeated = lexicalGroupCoverage(topics.join(" "), groups, weights);
+    expect(repeated).toBeLessThan(target);
+    expect(
+      lexicalGroupCoverage(topics.join(" "), groups, {
+        ...weights,
+        jointWeight: (): undefined => undefined,
+      }),
+    ).toBe(repeated);
+    expect(
+      lexicalGroupCoverage(topics.join(" "), groups, {
+        ...weights,
+        jointWeight: (): number => lexicalGroupWeight(1, rows),
+      }),
+    ).toBe(1);
   });
 
   it("lets a rare identifier carry most of a question's coverage", () => {

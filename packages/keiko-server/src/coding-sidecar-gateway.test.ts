@@ -1,3 +1,12 @@
+import { ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
+import * as askHumanProduct from "./ask-human/product.js";
+import { createUiAskHumanStore } from "./ask-human/store.js";
+import { openNodeUiDatabase } from "./store/db.js";
+import {
+  WORKBENCH_ASK_HUMAN_ACTION,
+  createWorkbenchAskHumanRun,
+} from "./ask-human/workbench-run.js";
+import * as askHumanGateway from "./ask-human/workbench-gateway.js";
 import { MODEL_MISTAKE_ROUND_BOUND } from "./coding-sidecar-model-mistakes.js";
 import {
   boundGatewayToolCatalog,
@@ -110,6 +119,7 @@ import {
   type CodingRunPauseEnter,
 } from "./coding-runtime/codingRunPauseHold.js";
 import {
+  deferred,
   mockRequest,
   mockResponse,
   probeVerifiedGatewayConfig,
@@ -1451,6 +1461,147 @@ describe("coding-sidecar gateway", () => {
     expect(run.gate.places).toBe(0);
   });
 
+  it.each([false, true])(
+    "holds a local Ask Human reply at a late Pause (SSE %s)",
+    async (stream) => {
+      const run = controllablePauseGate();
+      run.resume();
+      const reached = deferred<"held">();
+      const authenticate = vi.fn(() => ({
+        ok: true,
+        binding: { runId: "run-paused", modelProfileId: "coding" },
+      }));
+      const provider = vi.fn(() => Promise.reject(new Error("Unexpected productive call.")));
+      const base = runtimeGatewayDeps(authenticate, () => provider);
+      const enterPause: CodingRunPauseEnter = (...args) => {
+        const pass = run.enterPause(...args);
+        if (pass === undefined) return undefined;
+        return {
+          ...pass,
+          waitSend: (signal): ReturnType<typeof pass.waitSend> => {
+            reached.resolve("held");
+            return pass.waitSend(signal);
+          },
+        };
+      };
+      const deps = {
+        ...base,
+        runtimeCapabilityAuthenticator: { ...base.runtimeCapabilityAuthenticator, enterPause },
+      } as unknown as UiHandlerDeps;
+      vi.spyOn(askHumanGateway, "workbenchAskHumanGateway").mockImplementationOnce(
+        async (
+          _product,
+          _runId,
+          _messages,
+          current,
+          afterRead,
+        ): Promise<askHumanGateway.WorkbenchGatewayDisposition> => {
+          expect(await afterRead?.()).toBe(true);
+          run.pause();
+          return { kind: "stop-step", current: current ?? ((): boolean => false) };
+        },
+      );
+      const response = mockResponse({ captureBody: true });
+      const request = authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "Check the handbook." }],
+        tools: modelVisibleTools(),
+        stream,
+      });
+      const task = handleCodingSidecarGatewayChatCompletions(
+        { ...request, res: response.res },
+        deps,
+      );
+      try {
+        const boundary = await Promise.race([reached.promise, task.then(() => "replied")]);
+        expect(boundary).toBe("held");
+        expect(response.body()).toBe("");
+      } finally {
+        run.resume();
+        await task;
+      }
+      expect(response.statusCode()).toBe(200);
+      expect(response.body()).toContain('"finish_reason":"stop"');
+      expect(response.body()).toContain('"content":"Ask Human"');
+      expect(response.body()).toContain('"completion_tokens":0');
+      expect(provider).not.toHaveBeenCalled();
+    },
+  );
+
+  it("writes a large local status reply before releasing its guarded route", async () => {
+    const model = "\u6f22".repeat(200);
+    const authenticate = vi.fn(() => ({
+      ok: true,
+      binding: { runId: "run-ask-human", modelProfileId: "coding" },
+    }));
+    const providerCall = vi.fn(() => Promise.reject(new Error("Unexpected productive call.")));
+    const base = runtimeGatewayDeps(authenticate, () => providerCall);
+    const config = configValue(provider({ modelId: model }), capability({ id: model }));
+    const deps = { ...base, config, gatewayConfig: freshServingHolder(config) };
+    vi.spyOn(askHumanGateway, "workbenchAskHumanGateway").mockResolvedValueOnce({
+      kind: "status-step",
+      current: () => true,
+      call: {
+        id: `call_msg_${"1".repeat(26)}`,
+        name: "keiko_ask_human_ask_human_status",
+        arguments: { requestId: "00000000-0000-0000-0000-000000000000" },
+      },
+    });
+    const response = mockResponse({ captureBody: true });
+    const request = authenticatedContext({
+      model: "coding",
+      messages: [{ role: "user", content: "Check the handbook." }],
+      tools: modelVisibleTools(),
+    });
+    request.req.headers["accept-encoding"] = "gzip";
+    await handleCodingSidecarGatewayChatCompletions({ ...request, res: response.res }, deps);
+    expect(response.headers.has("content-encoding")).toBe(false);
+    expect(response.res.writableEnded).toBe(true);
+    expect(Buffer.byteLength(response.body())).toBeGreaterThan(1024);
+    expect(JSON.parse(response.body())).toMatchObject({
+      model,
+      choices: [{ finish_reason: "tool_calls" }],
+    });
+    expect(providerCall).not.toHaveBeenCalled();
+  });
+
+  it.each(["hold", "aborted"] as const)(
+    "keeps an unconfirmed Ask Human %s response from ending the native step successfully",
+    async (state) => {
+      const authenticate = vi.fn(() => ({
+        ok: true,
+        binding: { runId: "run-ask-human", modelProfileId: "coding" },
+      }));
+      const providerCall = vi.fn(() => Promise.reject(new Error("Unexpected productive call.")));
+      const deps = runtimeGatewayDeps(authenticate, () => providerCall);
+      const response = mockResponse({ captureBody: true });
+      const context = authenticatedContext({
+        model: "coding",
+        messages: [{ role: "user", content: "Check the handbook." }],
+        tools: modelVisibleTools(),
+      });
+      vi.spyOn(askHumanGateway, "workbenchAskHumanGateway").mockImplementationOnce(
+        (
+          _product,
+          _runId,
+          _messages,
+          current,
+        ): Promise<askHumanGateway.WorkbenchGatewayDisposition> => {
+          if (state === "hold") return Promise.resolve({ kind: "hold" });
+          context.req.emit("aborted");
+          return Promise.resolve({ kind: "stop-step", current: current ?? ((): boolean => false) });
+        },
+      );
+      const result = await handleCodingSidecarGatewayChatCompletions(
+        { ...context, res: response.res },
+        deps,
+      );
+      expect(result).toMatchObject({ status: state === "hold" ? 409 : 403 });
+      expect(response.body()).toBe("");
+      expect(providerCall).not.toHaveBeenCalled();
+    },
+  );
+
   // #4698 review: a call that waited for its gate place met the pause, so after Resume it is
   // admitted afresh (its run, live profile and route), never on what it read before the pause.
   it("admits afresh a call that waited for its place at a full paused gate", async () => {
@@ -2062,7 +2213,12 @@ describe("coding-sidecar gateway", () => {
         readiness,
       ),
     );
-    expect(exact).toMatchObject({ status: 200 });
+    expect(exact).toMatchObject({
+      status: 200,
+      body: {
+        choices: [{ message: { content: "Ready." }, finish_reason: "stop" }],
+      },
+    });
     await expect(observed).resolves.toBe(true);
     expect(chat).not.toHaveBeenCalled();
 
@@ -6592,7 +6748,10 @@ describe("coding sidecar gateway turn failure projection", () => {
     // A turn the model ended without a usable answer is its answer, not a server fault: no
     // error-level diagnostic, so no support incident for it. Every other cause keeps the diagnostic.
     const modelAnswer =
-      code === "empty-answer" || code === "output-exhausted" || code === "invalid-tool-call";
+      code === "empty-answer" ||
+      code === "output-exhausted" ||
+      code === "invalid-tool-call" ||
+      code === "context-overflow";
     expect(diagnostics.record).toHaveBeenCalledTimes(modelAnswer ? 0 : 1);
   });
 
@@ -11586,6 +11745,152 @@ describe("mapped OpenCode MCP offers", () => {
     expect(request).not.toHaveProperty("tools");
     expect(catalog?.projection.profile.id).toBe("opencode");
     expect(catalog?.runtimeMcpTools?.tools.map(({ name }) => name)).toEqual([ALIAS]);
+  });
+
+  it("guides only a live native Workbench run offering its own Ask Human action", async () => {
+    const sink = captureServerLog("info");
+    onTestFinished(resetServerLogger);
+    const db = openNodeUiDatabase(":memory:");
+    onTestFinished(() => {
+      db.close();
+    });
+    const product = askHumanProduct.createProductAskHuman({
+      store: createUiAskHumanStore(db),
+      log: createBufferedServerLogSink(),
+      secrets: () => [],
+    });
+    const lookup = vi.spyOn(askHumanProduct, "productAskHuman").mockReturnValue(product);
+    onTestFinished(() => {
+      lookup.mockRestore();
+    });
+    const run = createWorkbenchAskHumanRun(
+      product,
+      { surface: "workbench", runId: RUN, scopeId: RUN, correlationId: RUN },
+      { runId: RUN, currentScopes: () => [] },
+    );
+    onTestFinished(() => run.close());
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      createOpenCodeGatewayReadinessRegistry("native"),
+    );
+    const send = async (name: string, expected = "Rules", system = true): Promise<void> => {
+      const before = chat.mock.calls.length;
+      const request = authenticatedContext({
+        model: "coding",
+        messages: [
+          ...(system
+            ? [
+                { role: "system", content: "Agent" },
+                { role: "system", content: "Rules" },
+              ]
+            : []),
+          { role: "user", content: "continue" },
+        ],
+        tools: modelVisibleTools([{ ...DEFINITION, name }]),
+      });
+      expect(await handleCodingSidecarGatewayChatCompletions(request, deps)).toMatchObject({
+        status: 200,
+      });
+      expect(chat).toHaveBeenCalledTimes(before + 1);
+      expect(chat.mock.calls[before]?.[0].messages).toEqual([
+        ...(system ? [{ role: "system", content: "Agent" }] : []),
+        { role: "system", content: expected },
+        { role: "user", content: "continue" },
+      ]);
+    };
+    const ask = WORKBENCH_ASK_HUMAN_ACTION;
+    await send(ask);
+    let current = true;
+    run.bind({
+      sessionId: "ses_fixture",
+      current: () => current,
+      client: {
+        recentMessages: () => Promise.resolve({ messages: [], truncated: false }),
+        active: () => Promise.resolve({}),
+      },
+    });
+    const instruction =
+      "After checking the available sources, if a required fact can only be obtained from a source you cannot access, call ask_human before giving a partial answer or declaring missing evidence. Ask only for that fact. Never use ask_human for clarification, choices, approval or secrets.";
+    await send(ask, `Rules ${instruction}`);
+    await send(ask, `Rules ${instruction}`);
+    const rounds = sink.events.filter(
+      (event) => event.op === "coding-sidecar.gateway.request-validated",
+    );
+    expect(rounds.at(-1)?.extra).toMatchObject({ inputMessageCount: 3, offeredToolCount: 1 });
+    expect(JSON.stringify(rounds)).not.toContain(ASK_HUMAN_GUIDANCE);
+    await send(ask, instruction, false);
+    await send(ask + "_status");
+    current = false;
+    await send(ask);
+    current = true;
+    expect(product.setEnabled(false, RUN, () => true)).toBe(true);
+    await send(ask);
+  });
+
+  it("guides the Workbench only in a round offering the bound Ask Human action", async () => {
+    const readiness = createOpenCodeGatewayReadinessRegistry();
+    const ask = WORKBENCH_ASK_HUMAN_ACTION;
+    const status = ask + "_status";
+    readiness.bindMappedMcpTools?.(RUN, [[ask, status]]);
+    const chat = vi.fn((request: GatewayRequest) =>
+      Promise.resolve(assistantResponse(request.modelId)),
+    );
+    const deps = runtimeGatewayDeps(
+      () => ({ ok: true, binding: { runId: RUN } }),
+      () => chat,
+      readiness,
+    );
+    const tools = (names: string[]): ModelVisibleRequestTool[] => [
+      ...modelVisibleTools(),
+      ...modelVisibleTools(names.map((name) => ({ ...DEFINITION, name }))),
+    ];
+    const send = (names: string[], content = "continue"): Promise<RouteResult | typeof STREAMING> =>
+      handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({
+          model: "coding",
+          messages: [
+            { role: "system", content: "Agent rules." },
+            { role: "user", content },
+          ],
+          tools: tools(names),
+        }),
+        deps,
+      );
+    const ready = readiness.waitForObservedRequest(RUN, new AbortController().signal);
+    expect(await send([ask, status], OPENCODE_RUNTIME_READINESS_PROMPT)).toMatchObject({
+      status: 200,
+    });
+    expect(await ready).toBe(true);
+    expect(chat).not.toHaveBeenCalled();
+    expect(await send([ask, status])).toMatchObject({ status: 200 });
+    expect(await send([status])).toMatchObject({ status: 200 });
+    expect(await send([])).toMatchObject({ status: 200 });
+    expect(
+      await handleCodingSidecarGatewayChatCompletions(
+        authenticatedContext({
+          model: "coding",
+          messages: [{ role: "user", content: "No initial system message." }],
+          tools: tools([ask]),
+        }),
+        deps,
+      ),
+    ).toMatchObject({ status: 200 });
+    const system = (index: number): string[] =>
+      (chat.mock.calls[index]?.[0].messages ?? [])
+        .filter(({ role }) => role === "system")
+        .map(({ content }) => content);
+    expect(system(0)).toEqual([`Agent rules. ${ASK_HUMAN_GUIDANCE}`]);
+    expect(system(1)).toEqual(["Agent rules."]);
+    expect(system(2)).toEqual(["Agent rules."]);
+    expect(system(3)).toEqual([ASK_HUMAN_GUIDANCE]);
+    expect(chat.mock.calls[0]?.[0].messages.at(-1)).toMatchObject({
+      role: "user",
+      content: "continue",
+    });
   });
 
   it("requires a real readiness offer from each selected server before admitting a normal turn", async () => {

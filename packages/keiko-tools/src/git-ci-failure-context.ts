@@ -1,4 +1,5 @@
 import { canonicalise } from "@oscharko-dev/keiko-security/hashing";
+import { gitPullRequestApiUrl } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import {
   boundGitCiFailureContext,
   createGitCiFailureCollection,
@@ -42,7 +43,10 @@ function validateJob(
   input: GitCiFailureContextInput,
 ): Record<string, unknown> {
   if (!ciFailureObject(raw) || !ciFailurePositive(raw.id)) failure("malformed-response");
-  const url = `https://api.github.com/repos/${input.facts.identity.repository}/actions/jobs/${String(raw.id)}`;
+  const { identity } = input.facts;
+  const api = gitPullRequestApiUrl(identity);
+  if (api === undefined) failure("malformed-response");
+  const url = `${api}/repos/${identity.repository}/actions/jobs/${String(raw.id)}`;
   if (raw.runId !== source.id || raw.headSha !== input.facts.identity.headSha || raw.url !== url)
     failure("revision-changed");
   return raw;

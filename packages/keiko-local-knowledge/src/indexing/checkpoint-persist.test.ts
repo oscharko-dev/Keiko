@@ -28,6 +28,7 @@ import {
   isResumableCheckpoint,
   listLargeDocumentCheckpoints,
   listResumableDocuments,
+  podReadingCounters,
   resolveExtractionResume,
 } from "./checkpoint-resume.js";
 
@@ -247,9 +248,21 @@ describe("resume projections", () => {
         checkpoint(fixture.capsuleId, "d" as DocumentId, { phase: "complete" }),
       ),
     ).toBe(false);
+    // A document that failed on its pages has no passages to go on from.
     expect(
-      isResumableCheckpoint(checkpoint(fixture.capsuleId, "d" as DocumentId, { phase: "failed" })),
+      isResumableCheckpoint(
+        checkpoint(fixture.capsuleId, "d" as DocumentId, { phase: "failed", chunkCursor: 0 }),
+      ),
     ).toBe(false);
+    // One that a model's failure ended keeps its passages, with or without vectors so far.
+    expect(
+      isResumableCheckpoint(
+        checkpoint(fixture.capsuleId, "d" as DocumentId, {
+          phase: "failed",
+          embeddedChunkCursor: 0,
+        }),
+      ),
+    ).toBe(true);
   });
 
   it("lists only resumable documents and maps progress", () => {
@@ -299,6 +312,8 @@ describe("resume projections", () => {
       checkpoint(fixture.capsuleId, "huge" as DocumentId, {
         phase: "failed",
         strategy: "oversized",
+        chunkCursor: 0,
+        embeddedChunkCursor: 0,
       }),
     );
     expect(listResumableDocuments(fixture.store, fixture.capsuleId)).toEqual(["large"]);
@@ -316,8 +331,8 @@ describe("learned page furniture in a checkpoint", () => {
   const DIGEST_B = "b_b-b_b-b_b-b_b-b_b-bb";
   let fx: Fixture;
   const write = (learnedFurniture?: readonly string[]): void => {
-    const extra = learnedFurniture === undefined ? {} : { learnedFurniture };
-    upsertExtractionCheckpoint(fx.store._internal.db, checkpoint(fx.capsuleId, DOC_A, extra));
+    const record = checkpoint(fx.capsuleId, DOC_A, { learnedFurniture });
+    upsertExtractionCheckpoint(fx.store._internal.db, record);
   };
   const read = (): readonly string[] | undefined =>
     selectExtractionCheckpoint(fx.store._internal.db, fx.capsuleId, DOC_A)?.learnedFurniture;
@@ -335,8 +350,22 @@ describe("learned page furniture in a checkpoint", () => {
     expect(read()).toEqual([DIGEST_B, DIGEST_A]);
   });
 
-  it("stores an empty list for a writer that learned nothing", () => {
+  it("starts a new row with nothing learned", () => {
     write();
+
+    expect(read()).toEqual([]);
+  });
+
+  it("keeps them for a writer that says nothing about them", () => {
+    write([DIGEST_B, DIGEST_A]);
+    write();
+
+    expect(read()).toEqual([DIGEST_B, DIGEST_A]);
+  });
+
+  it("forgets them for a writer that says nothing was learned", () => {
+    write([DIGEST_A]);
+    write([]);
 
     expect(read()).toEqual([]);
   });
@@ -356,6 +385,8 @@ describe("learned page furniture in a checkpoint", () => {
       .prepare("UPDATE extraction_checkpoints SET learned_furniture_json = :j")
       .run({ j: json });
 
+    expect(read()).toBeUndefined();
+    write();
     expect(read()).toBeUndefined();
   });
 
@@ -426,5 +457,40 @@ describe("total page count in a checkpoint", () => {
       .prepare("UPDATE extraction_checkpoints SET total_pages = :v")
       .run({ v: value });
     expect(readRecord()?.totalPages).toBeUndefined();
+  });
+});
+
+describe("reading counters of the Pod list", () => {
+  let fixture: Fixture;
+  beforeEach(() => {
+    fixture = buildFixture();
+  });
+  afterEach(() => {
+    fixture.cleanup();
+  });
+
+  it("counts resumable documents and keeps the newest live cursor of each Pod", () => {
+    const db = fixture.store._internal.db;
+    const rows: readonly [string, Partial<ExtractionCheckpointRecord>][] = [
+      ["older", { phase: "extracting", updatedAt: 100, totalPages: 90 }],
+      ["newest", { phase: "extracting", updatedAt: 400, totalPages: 50, pageCursor: 7 }],
+      ["stored-failure", { phase: "failed", chunkCursor: 0, updatedAt: 300 }],
+      ["finished", { phase: "complete", updatedAt: 500 }],
+      ["whole", { strategy: "standard-buffer", updatedAt: 600 }],
+    ];
+    for (const [id, overrides] of rows) {
+      upsertExtractionCheckpoint(db, checkpoint(fixture.capsuleId, id as DocumentId, overrides));
+    }
+
+    const counts = podReadingCounters(fixture.store).get(fixture.capsuleId);
+
+    expect(counts?.resumableDocuments).toBe(
+      listResumableDocuments(fixture.store, fixture.capsuleId).length,
+    );
+    expect(counts?.largeDocument).toMatchObject({
+      documentId: "newest",
+      processedPages: 7,
+      totalPages: 50,
+    });
   });
 });

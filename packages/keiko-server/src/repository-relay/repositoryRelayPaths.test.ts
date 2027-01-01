@@ -50,6 +50,11 @@ describe("admitRepositoryPath (maven)", () => {
 });
 
 describe("admitRepositoryPath (npm)", () => {
+  it("checks the path length before decoding a scoped name", () => {
+    const path = `@scope%2F${"a".repeat(REPOSITORY_PATH_MAX_CHARS)}`;
+    expect(admitRepositoryPath("npm", path)).toEqual({ ok: false, reason: "path-too-long" });
+  });
+
   it.each([
     ["left-pad", "left-pad"],
     ["@scope/name", "@scope%2Fname"],
@@ -190,6 +195,13 @@ describe("admitRepositoryPath (pypi, #4877)", () => {
     ["", "path-invalid"],
   ] as const)("refuses %s as %s", (path, reason) => {
     expect(admit(path)).toEqual({ ok: false, reason });
+  });
+
+  it("counts the trailing index slash against the raw path limit", () => {
+    const prefix = "packages/".concat(`${"a".repeat(180)}/`.repeat(5));
+    const file = `${prefix}${"b".repeat(REPOSITORY_PATH_MAX_CHARS - prefix.length - 4)}.whl`;
+    expect(admit(file)).toEqual({ ok: true, kind: "pypi-file", upstreamPath: file });
+    expect(admit(`${file}/`)).toEqual({ ok: false, reason: "path-too-long" });
   });
 
   it("refuses an oversized path before it reads it", () => {

@@ -310,10 +310,14 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     await user.type(field, "only-an-owner");
     await user.click(screen.getByRole("button", { name: labels.add }));
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.invalidName);
+    expect(field).toHaveAttribute("aria-invalid", "true");
+    expect(field).toHaveAccessibleDescription(labels.invalidName);
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "warn");
     expect(lookup).not.toHaveBeenCalled();
     await user.clear(field);
     await user.type(field, "fixture/hidden{Enter}");
     expect(await screen.findByRole("alert")).toHaveTextContent(labels.unavailable);
+    expect(field).not.toHaveAttribute("aria-invalid", "true");
     expect(field).toHaveValue("fixture/hidden");
     expect(await axe(container)).toHaveNoViolations();
     await user.click(screen.getByRole("button", { name: labels.add }));
@@ -344,9 +348,12 @@ describe.each(["en", "de"] as const)("GitHub repository picker in %s", (locale) 
     const one = await screen.findByRole("checkbox", { name: "fixture/one" });
     const two = screen.getByRole("checkbox", { name: "fixture/two" });
     await user.click(one);
-    expect(
-      screen.getByText(new RegExp(`${labels.limit}.*${String(MAX_GITHUB_POD_REPOSITORIES)}`, "u")),
-    ).toBeVisible();
+    const limit = screen.getByText(
+      new RegExp(`${labels.limit}.*${String(MAX_GITHUB_POD_REPOSITORIES)}`, "u"),
+    );
+    expect(limit).toBeVisible();
+    expect(limit.closest("output")).toHaveRole("status");
+    expect(limit.closest("section")).toHaveAttribute("data-tone", "warn");
     expect(two).toBeDisabled();
     expect(one).toBeEnabled();
     expect(await axe(container)).toHaveNoViolations();

@@ -10,7 +10,7 @@ import {
   statSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   plantDirectoryRedirect,
@@ -918,6 +918,94 @@ describe("applyPatch — fail-closed", () => {
     expect(read("src/x.txt")).toBe("one\ntwo\n");
   });
 
+  it.each(["before publication", "after publication"] as const)(
+    "removes only newly made parent folders when cancelled %s",
+    (when) => {
+      mkdirSync(join(root, "keep"));
+      const target = join(root, "keep", "new", "nested", "created.txt");
+      const diff = CREATE_DIFF.replaceAll("src/new.txt", "keep/new/nested/created.txt");
+      const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+      const beforeEffect = (): boolean =>
+        !existsSync(when === "before publication" ? dirname(target) : target);
+
+      expect(() =>
+        applyPatch(info, diff, {
+          applyEnabled: true,
+          signal: liveSignal(),
+          beforeEffect,
+          onRollback,
+        }),
+      ).toThrow(CommandCancelledError);
+      expect(existsSync(target)).toBe(false);
+      expect(existsSync(join(root, "keep", "new"))).toBe(false);
+      expect(existsSync(join(root, "keep"))).toBe(true);
+      expect(onRollback).toHaveBeenCalledExactlyOnceWith(
+        when === "before publication" ? "not-written" : "restored",
+      );
+    },
+  );
+
+  it("removes a nested directory tree when its creation aborts the caller signal", () => {
+    const controller = new AbortController();
+    const parent = join(root, "first", "second");
+    const patch = CREATE_DIFF.replaceAll("src/new.txt", "first/second/new.txt");
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    expect(() =>
+      applyPatch(info, patch, {
+        applyEnabled: true,
+        signal: controller.signal,
+        beforeEffect: () => {
+          if (existsSync(parent)) controller.abort();
+          return true;
+        },
+        onRollback,
+      }),
+    ).toThrow(CommandCancelledError);
+    expect(controller.signal.aborted).toBe(true);
+    expect(existsSync(join(root, "first"))).toBe(false);
+    expect(onRollback).toHaveBeenCalledOnce();
+  });
+
+  it("keeps a newly made directory someone populated before cancellation", () => {
+    const target = join(root, "src", "new.txt");
+    const external = join(root, "src", "saved-by-person.txt");
+    const beforeEffect = (): boolean => {
+      if (!existsSync(dirname(target))) return true;
+      writeFileSync(external, "keep this\n");
+      return false;
+    };
+
+    expect(() =>
+      applyPatch(info, CREATE_DIFF, { applyEnabled: true, signal: liveSignal(), beforeEffect }),
+    ).toThrow(CommandCancelledError);
+    expect(existsSync(target)).toBe(false);
+    expect(readFileSync(external, "utf8")).toBe("keep this\n");
+  });
+
+  it("reports incomplete rollback if the newly made directory was replaced", () => {
+    const dir = join(root, "src");
+    const moved = join(root, "moved");
+    const onRollback = vi.fn<NonNullable<ApplyDeps["onRollback"]>>();
+    const beforeEffect = (): boolean => {
+      if (!existsSync(dir)) return true;
+      renameSync(dir, moved);
+      mkdirSync(dir);
+      return false;
+    };
+
+    expect(() =>
+      applyPatch(info, CREATE_DIFF, {
+        applyEnabled: true,
+        signal: liveSignal(),
+        beforeEffect,
+        onRollback,
+      }),
+    ).toThrow("apply failed, rollback incomplete");
+    expect(existsSync(dir)).toBe(true);
+    expect(existsSync(moved)).toBe(true);
+    expect(onRollback).toHaveBeenCalledExactlyOnceWith("incomplete", expect.any(Error));
+  });
+
   it("rolls back already-written files when the signal aborts mid-apply", () => {
     write("src/a.txt", "A0\n");
     write("src/b.txt", "B0\n");
@@ -1068,7 +1156,8 @@ describe("applyPatch — multi-file atomicity (rollback)", () => {
         expect(nodeWorkspaceFs.stat(target).fileIdentity).toBe(original?.fileIdentity);
         expect(statSync(target).nlink).toBe(1);
       }
-      expect(readdirSync(join(root, "src"))).toHaveLength(before === undefined ? 0 : 1);
+      if (before === undefined) expect(existsSync(join(root, "src"))).toBe(false);
+      else expect(readdirSync(join(root, "src"))).toHaveLength(1);
     },
   );
 

@@ -125,11 +125,11 @@ const STEP_NODE_WINDOWS_X64: NpmLaneStepNodeApproval = Object.freeze({
 
 const SHARED = {
   ...HELPER,
-  upstreamVersion: "2.5.1",
+  upstreamVersion: "2.6.7",
   adapterName: "keiko-coding-sidecar",
   adapterVersion: "2",
   licenseSha256: "625f0f619133f89bbbb2abe37369613dfa1885eba1e50d02170deb62bb42cb6b",
-  protocolSchemaSha256: "c0cdde374b805791d9bedb8308b7874c12063a13f3225f94fcb07eb2dd4d6b24",
+  protocolSchemaSha256: "f0d02ab75d577579af5a3311ca7770df27b24939174509d291845501af306856",
 } as const;
 
 export const NPM_LANE_RUNTIME_APPROVALS: Readonly<
@@ -139,22 +139,22 @@ export const NPM_LANE_RUNTIME_APPROVALS: Readonly<
     ...SHARED,
     ...HELPER_MACOS_ARM64,
     packageName: "@oscharko-dev/keiko-coding-runtime-darwin-arm64",
-    executableTreeSha256: "8673736514bc856e25325ab6119c99a39985a8596dd5e4b6a994ed355f5c5995",
-    sbomSha256: "db314d45772a8112bd5cc2c8e586aff41bcea24dc5b1f1a689dafdca66bbe5bf",
+    executableTreeSha256: "0106a9e8b34e676cc416d9102dfff51d8a3b404dc2ae8416f9cfce357d4a0575",
+    sbomSha256: "5de24b19ad9ba96ebeaaab06130d06034578d46fe3d9f2f6ecb65e47470048cf",
   }),
   "macos-x64": Object.freeze({
     ...SHARED,
     ...HELPER_MACOS_X64,
     packageName: "@oscharko-dev/keiko-coding-runtime-darwin-x64",
-    executableTreeSha256: "e27395aaa485a8d89dcdb94436a99e1adc0bc6212b85b3a7e9d6ccd77cec92e4",
-    sbomSha256: "1ca952702ae90df0a58915a829e0ede962a3e2427df4f544ba627933214a5785",
+    executableTreeSha256: "754652b49181436fbd3ea3f5e42046200f717cd4d636b80de91ac4c9c5bf46ba",
+    sbomSha256: "2bc61e15a09b439aeb47c13886dc7c2c349036eaf8be3d05ea783e5e04af93dd",
   }),
   "windows-x64": Object.freeze({
     ...SHARED,
     ...HELPER_WINDOWS_X64,
     packageName: "@oscharko-dev/keiko-coding-runtime-win32-x64",
-    executableTreeSha256: "4f8e0165ede8643abbe8e5f4b7d8b941399433bc38312bcdb1750af1eb3b3e23",
-    sbomSha256: "228cfd49631dcc99d270ca27a809ceb767f12d71ec4ae34ff40546ed6e539a28",
+    executableTreeSha256: "9dd6b3c827dc8685597678b3809e45bdee9e3efa1c98bd159f8637a744ef1387",
+    sbomSha256: "48804115106d9e70440127dcea5c5222b92f311897e4adb577e8f61a8025bf69",
     runtimeSupervisor: RUNTIME_SUPERVISOR_WINDOWS_X64,
     stepNode: STEP_NODE_WINDOWS_X64,
   }),
@@ -179,7 +179,7 @@ export const WINDOWS_PORTABLE_RUNTIME_APPROVAL: CodingRuntimeArtifactApproval = 
 
 /**
  * The executable-tree digests of retired runtime packages: 1.1.4 (OpenCode 2.1.4) and the packages
- * that carry OpenCode 2.2.5 (darwin 1.1.5, win32 1.1.7), 2.4.1 and 2.4.2. They approve nothing: Keiko runs exactly
+ * that carry OpenCode 2.2.5 (darwin 1.1.5, win32 1.1.7), 2.4.1, 2.4.2 and 2.5.1. They approve nothing: Keiko runs exactly
  * one OpenCode, the current pin, so these packages are refused. The digests only let discovery tell
  * an installation that still holds one of them ("update Keiko") from a payload that was tampered
  * with (#4359, #4546).
@@ -199,4 +199,8 @@ export const NPM_LANE_RETIRED_EXECUTABLE_TREES: ReadonlySet<string> = new Set([
   "aefa2a550f7468a18e5abad1b90a2b5aba33703e126870272425dfcf808626df",
   "803605436afeb74d8d42109b1471922077d1b150c687865347c73e19005c7330",
   "d340f0ec1e6a40325355aede405fd77577f2589d82d06dd40dadd4bd54e1c4b5",
+  // OpenCode 2.5.1: macos-arm64, macos-x64, windows-x64.
+  "8673736514bc856e25325ab6119c99a39985a8596dd5e4b6a994ed355f5c5995",
+  "e27395aaa485a8d89dcdb94436a99e1adc0bc6212b85b3a7e9d6ccd77cec92e4",
+  "4f8e0165ede8643abbe8e5f4b7d8b941399433bc38312bcdb1750af1eb3b3e23",
 ]);

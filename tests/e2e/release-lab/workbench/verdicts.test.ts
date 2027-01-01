@@ -16,6 +16,8 @@ import { describe, expect, it } from "vitest";
 import { checkProperty } from "../../../support/property-testing.js";
 // Load the drivers with the suite. A first import inside a case would count against its time limit.
 import "../../../../scripts/testing/release-lab/workbench/actions.mjs";
+// jsdom takes seconds to load; the cases below only read it from the module cache.
+import "jsdom";
 import {
   approval,
   assertWorkbenchMcpWait,

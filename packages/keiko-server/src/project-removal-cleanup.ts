@@ -10,13 +10,18 @@ import { isCleanupEligibleLifecycleState } from "@oscharko-dev/keiko-contracts/r
 
 import { githubIssueReaderRepositoryId } from "./coding-context/githubIssueReaderAuthorization.js";
 import type { UiHandlerDeps } from "./deps.js";
-import { isSameDirectory } from "./task-workspace/canonical-root.js";
+import { isSameDirectory, presentRepositoryId } from "./task-workspace/canonical-root.js";
 import { deriveRepositoryId } from "./task-workspace/naming.js";
 import { parseWorkspaceManifestRecord, WorkspaceManifestError } from "./workspace-manifests.js";
 
 /** Where a cleanup step failed; each is reported once, body-free, and never fails the removal. */
 export type RemovalCleanupSource =
-  "attachment-purge" | "binding-detach" | "binding-read" | "workspace-cleanup" | "session-prune";
+  | "attachment-purge"
+  | "binding-detach"
+  | "binding-read"
+  | "workspace-cleanup"
+  | "session-prune"
+  | "open-revert-prune";
 
 export type RemovalCleanupReporter = (error: unknown, source: RemovalCleanupSource) => void;
 
@@ -93,11 +98,11 @@ export function removedRepository(
 }
 
 /**
- * A grant is keyed by the root's canonical path, so the root the registration recorded names it,
- * not whatever the spelling resolves to now: a link that broke or was repointed would revoke
- * nothing, or another folder's grant. The spelling's current target is added only while it is still
- * that same directory (it may differ in letter case on a case-insensitive disk) and no other
- * registration names it. Without a recorded root the spelling's resolution is all there is, unless
+ * Every id a decision about this repository may be stored under. A grant is keyed by the root's
+ * canonical path, so the root the registration recorded names it, not whatever the spelling resolves
+ * to now: a link that broke or was repointed would revoke nothing, or another folder's grant. The
+ * spelling's current target, as resolved and as the operating system has it on record, is added only while it is still that same directory (it may differ in
+ * letter case on a case-insensitive disk) and no other registration names it. Without a recorded root the spelling's resolution is all there is, unless
  * another registration names that directory: its grant is that registration's, and only the
  * spelling itself is left to name this one's (#4667).
  */
@@ -107,11 +112,14 @@ function grantRepositoryIds(
   shared: boolean,
 ): readonly string[] {
   if (recorded === undefined && shared) return [deriveRepositoryId(projectPath)];
-  const current = githubIssueReaderRepositoryId(projectPath);
-  if (recorded === undefined) return [current ?? deriveRepositoryId(projectPath)];
-  const ids = new Set([deriveRepositoryId(recorded)]);
-  if (current !== undefined && !shared && isSameDirectory(projectPath, recorded)) ids.add(current);
-  return [...ids];
+  const current = [
+    githubIssueReaderRepositoryId(projectPath),
+    presentRepositoryId(projectPath),
+  ].filter((id) => id !== undefined);
+  if (recorded === undefined)
+    return current.length === 0 ? [deriveRepositoryId(projectPath)] : [...new Set(current)];
+  const own = !shared && isSameDirectory(projectPath, recorded) ? current : [];
+  return [...new Set([deriveRepositoryId(recorded), ...own])];
 }
 
 /** The Keiko-owned workspaces bound to this repository, read while the repository is registered. */
@@ -227,5 +235,17 @@ export function pruneRetainedSessions(
   } catch (error) {
     reportFailure(error, "session-prune");
     return 0;
+  }
+}
+
+/** An undo that a crash cut off keeps paths and contents: what is left of it goes with its task. */
+export function pruneOpenReverts(
+  deps: Pick<UiHandlerDeps, "pruneOpenReverts">,
+  reportFailure: RemovalCleanupReporter,
+): void {
+  try {
+    deps.pruneOpenReverts?.();
+  } catch (error) {
+    reportFailure(error, "open-revert-prune");
   }
 }

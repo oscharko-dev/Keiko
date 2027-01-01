@@ -3,7 +3,7 @@
 // writer ever appears) — no network, no ports, no sleeps racing real work.
 
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
-import { execFile, execFileSync } from "node:child_process";
+import { execFile, execFileSync, type ChildProcess } from "node:child_process";
 import {
   chmodSync,
   existsSync,
@@ -19,12 +19,17 @@ import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyGitRemoteFailure } from "./classify.js";
+import { networkGitEnv } from "./env.js";
+import type { GitProcessRunner } from "./types.js";
 import {
   createGitConnectorFetchRunner,
   createGitProcessRunner,
   defaultGitNetworkProcessRunner,
   defaultGitProcessRunner,
+  endGitProcessTreesWith,
+  endRunningGitGroups,
   gitSubcommand,
+  signalGitTree,
   GIT_BASE_ARGS,
 } from "./runner.js";
 
@@ -89,6 +94,107 @@ describe("connector credential fetch runner", () => {
     });
     expect(result).toMatchObject({ exitCode: 128, refusal: "config-override" });
     expect(dispatches).toBe(0);
+  });
+});
+
+describe("ending a transfer", () => {
+  // The server hands the runner its verified tree kill; here Windows' own command stands in for it.
+  beforeEach(() => {
+    if (process.platform !== "win32") return;
+    endGitProcessTreesWith((pid) => {
+      execFileSync("taskkill", ["/pid", String(pid), "/t", "/f"], { stdio: "ignore" });
+      return true;
+    });
+  });
+  afterEach(() => {
+    endGitProcessTreesWith(undefined);
+  });
+
+  // A server that takes the request and never answers: the helper Git started waits in it.
+  const machine = (): GitProcessRunner =>
+    createGitProcessRunner(() => ({
+      ...networkGitEnv(),
+      NO_PROXY: "127.0.0.1",
+      no_proxy: "127.0.0.1",
+    }));
+  const atExit = (): GitProcessRunner => {
+    const run = machine();
+    return (args, options) => {
+      const { abortSignal, ...rest } = options;
+      abortSignal?.addEventListener("abort", endRunningGitGroups);
+      return run(args, rest);
+    };
+  };
+
+  it.each([
+    ["a cancelled run", machine, true],
+    ...(process.platform === "win32" ? [] : ([["Keiko's own end", atExit, undefined]] as const)),
+  ] as const)(
+    "ends the helper that talks to the server after %s",
+    async (_name, runner, aborted) => {
+      const connections = new Set<object>();
+      const controller = new AbortController();
+      let released: () => void = () => undefined;
+      const helperGone = new Promise<void>((resolve) => {
+        released = resolve;
+      });
+      const server = createServer(() => {
+        controller.abort();
+      });
+      server.on("connection", (socket) => {
+        connections.add(socket);
+        socket.on("close", () => {
+          connections.delete(socket);
+          if (connections.size === 0) released();
+        });
+      });
+      await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+      const address = server.address();
+      if (address === null || typeof address === "string")
+        throw new TypeError("expected TCP server");
+      const run = runner();
+      const target = join(root, "cloned");
+      const url = `http://127.0.0.1:${String(address.port)}/slow.git`;
+      const result = await run([...GIT_BASE_ARGS, "clone", url, target], {
+        cwd: root,
+        maxBytes: 1024,
+        timeoutMs: 60_000,
+        abortSignal: controller.signal,
+      });
+      expect(result.aborted === true).toBe(aborted === true);
+      await helperGone;
+      expect(existsSync(target)).toBe(false);
+      await closeServer(server);
+    },
+  );
+
+  it("ends the whole tree on Windows, and the child itself when that is not possible", () => {
+    const signals: unknown[] = [];
+    const child = {
+      pid: 4242,
+      kill: (signal: unknown) => {
+        signals.push(signal);
+        return true;
+      },
+    } as unknown as ChildProcess;
+    const ended: number[] = [];
+    let possible = true;
+    endGitProcessTreesWith((pid) => {
+      ended.push(pid);
+      return possible;
+    });
+    try {
+      signalGitTree(child, "SIGTERM", "abort", "win32");
+      expect([ended, signals]).toEqual([[4242], []]);
+      possible = false;
+      signalGitTree(child, "SIGKILL", "abort", "win32");
+      expect([ended, signals]).toEqual([[4242, 4242], ["SIGKILL"]]);
+    } finally {
+      endGitProcessTreesWith(undefined);
+    }
+    signalGitTree(child, "SIGTERM", "abort", "win32");
+    signalGitTree(child, "SIGTERM", "abort", "linux");
+    expect(signals).toEqual(["SIGKILL", "SIGTERM", "SIGTERM"]);
   });
 });
 

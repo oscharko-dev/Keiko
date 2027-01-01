@@ -181,6 +181,23 @@ function captureServerLog(): BufferedServerLogSink {
 }
 
 describe("managed task-workspace Files authorization", (): void => {
+  it("refuses a registered Files root that became a data folder", async (): Promise<void> => {
+    const state = join(fixtureRoot, "state");
+    await mkdir(state);
+    dependencies.store.createProject(state, "files-root");
+    const sink = captureServerLog();
+    vi.stubEnv("KEIKO_STATE_DIR", state);
+    try {
+      const result = await handleFilesTree(route(treePath(state)), dependencies);
+      expect(result).toMatchObject({ status: 403, body: { error: { code: "DENIED" } } });
+      const denial = sink.events.find((event) => event.op === "workspace.root.denied");
+      expect(denial).toMatchObject({ extra: { reason: "keiko-data-folder" } });
+      expect(JSON.stringify(denial)).not.toContain(fixtureRoot);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("denies existing and absent managed roots identically before consulting persistence", async (): Promise<void> => {
     const getInstance = vi.fn<WorkspaceProvisioningService["getInstance"]>();
     dependencies.store.close();

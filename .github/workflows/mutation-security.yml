@@ -26,7 +26,18 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [gateway-1, gateway-2, stores-1, stores-2, authority, debug-launch-1, debug-launch-2, debug-launch-3]
+        part:
+          - gateway-1
+          - gateway-2
+          - stores-1
+          - stores-2
+          - stores-3
+          - authority
+          - debug-launch-1
+          - debug-launch-2
+          - debug-launch-3
+          - debug-launch-4
+          - debug-launch-5
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

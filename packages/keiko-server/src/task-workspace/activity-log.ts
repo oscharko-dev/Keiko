@@ -137,6 +137,7 @@ const TASK_WORKSPACE_LIFECYCLE_OPERATION = defineActivityLogOperation({
     eventId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 256 },
     attempt: { type: "integer", dataClass: "count", required: false },
     worktreeCount: { type: "integer", dataClass: "count", required: false },
+    reboundTaskCount: { type: "integer", dataClass: "count", required: false },
     // The branch a provisioned workspace was cut from, as a domain-separated digest: the Workbench's
     // repository and branch choice takes effect here, so support can check it without the name
     // (PR #3625 review).
@@ -159,7 +160,7 @@ const TASK_WORKSPACE_LIFECYCLE_OPERATION = defineActivityLogOperation({
       values: ["unborn"],
     },
     // Present only when the request said that the person chose their own folder for this Workbench
-    // (#4931). A refusal without it is PLACE_CHOICE_REQUIRED.
+    // (#4931). A refused selection without it is PLACE_CHOICE_REQUIRED.
     placeChoice: {
       type: "string",
       dataClass: "closed-enum",
@@ -299,6 +300,7 @@ export interface WorkspaceLifecycleLogInput {
   readonly attempt: number;
   readonly durationMs: number;
   readonly worktreeCount: number;
+  readonly reboundTaskCount?: number | undefined;
   // A finer-grained closed-vocabulary classification than `outcome` alone, when the caller already has
   // one in scope — a `TaskWorkspaceError.code` (e.g. `"LOCK_CONTENTION"`, `"POINTER_DRIFT"`) or
   // reconciliation's own `WorkspaceReconciliationStatus` (e.g. `"stale-pointer"`, `"unmanaged-path"`).
@@ -398,6 +400,7 @@ const TASK_WORKSPACE_ERROR_KINDS = {
   INVALID_BASE_BRANCH: "validation-failed",
   UNSAFE_PATH: "unsafe-target",
   BRANCH_CONFLICT: "conflict",
+  ACTIVE_SCHEDULES: "authority-denied",
   EXISTING_UNMANAGED_PATH: "target-exists",
   LOCK_CONTENTION: "conflict",
   RUN_ACTIVE: "conflict",
@@ -494,6 +497,7 @@ export function logWorkspaceLifecycle(
       workspaceId: input.workspaceId,
       attempt: input.attempt,
       worktreeCount: input.worktreeCount,
+      ...(input.reboundTaskCount === undefined ? {} : { reboundTaskCount: input.reboundTaskCount }),
       ...(input.driftMarker === undefined ? {} : { driftMarker: input.driftMarker }),
       ...(input.baseBranch === undefined
         ? {}

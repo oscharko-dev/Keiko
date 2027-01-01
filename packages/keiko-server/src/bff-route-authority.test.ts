@@ -16,6 +16,12 @@ import { createRunRegistry } from "./runs.js";
 import { UI_HOST } from "./server.js";
 import { createInMemoryUiStore } from "./store/index.js";
 import { closeUiTestServer, startUiTestServer } from "./ui-test-server/_support.js";
+import { API_ROUTES } from "./routes.js";
+import {
+  isRequestAuthorityEnded,
+  requestAuthorityRanOut,
+  shareRequestStreamAuthority,
+} from "./sse-write.js";
 
 const CORRELATION_ID = "bff-session-refusal";
 
@@ -125,6 +131,29 @@ describe("BFF route authority", () => {
     expect(checkBffRouteAuthority(deps, req, route)).toBe(false);
   });
 
+  it.each(["its time ran out", "a sign-out"])(
+    "lets an admitted request, and its double, know when %s ended its session",
+    (end) => {
+      let now = 1_000;
+      const { channel, cookie } = createPairedBrowserFixture({ now: () => now, idleTtlMs: 1_000 });
+      const deps = { codingAppSessionChannel: channel, activityLog: createBufferedServerLogSink() };
+      const req = new IncomingMessage(new Socket());
+      req.headers = { cookie };
+      const double = new IncomingMessage(new Socket());
+      expect(checkBffRouteAuthority(deps, req, { authority: "human", pattern: "/api/test" })).toBe(
+        true,
+      );
+      shareRequestStreamAuthority(req, double);
+      expect(requestAuthorityRanOut(double)).toBe(false);
+      if (end === "a sign-out") channel.signOut(cookie.split("=")[1]);
+      else now = 2_000;
+      for (const request of [req, double]) {
+        expect(isRequestAuthorityEnded(request)).toBe(true);
+        expect(requestAuthorityRanOut(request)).toBe(end !== "a sign-out");
+      }
+    },
+  );
+
   it.each([
     { authority: "human", reason: "authorization-header-on-human-route" },
     { authority: undefined, reason: "unclassified-route" },
@@ -152,6 +181,39 @@ describe("BFF route authority", () => {
         extra: { routeTemplate: pattern, reason, completeness: "complete", loss: "none" },
       }),
     );
+  });
+
+  // A run holds only its capabilities. None of them answers an approval or changes a mode: every
+  // route of that kind is a human route, and a human route refuses any Authorization header.
+  it("admits no run capability on any route a person decides, paired or not", () => {
+    const { channel, cookie } = createPairedBrowserFixture();
+    const deps = { codingAppSessionChannel: channel, activityLog: createBufferedServerLogSink() };
+    const admits = (
+      route: (typeof API_ROUTES)[number],
+      headers: Readonly<Record<string, string>>,
+    ): boolean => {
+      const req = new IncomingMessage(new Socket());
+      req.method = route.method;
+      req.headers = { ...headers };
+      return checkBffRouteAuthority(deps, req, route);
+    };
+    const human = API_ROUTES.filter((route) => route.authority === "human");
+    const decisions = human.filter((route) =>
+      /\/(approvals?|approve|reject|approval-review|autonomy-policy|resume|follow-up)\b/u.test(
+        route.pattern,
+      ),
+    );
+    expect(decisions.length).toBeGreaterThanOrEqual(8);
+    for (const route of human) {
+      const capability = { authorization: "Bearer run-capability" };
+      expect([route.pattern, admits(route, capability)]).toEqual([route.pattern, false]);
+      expect([route.pattern, admits(route, { ...capability, cookie })]).toEqual([
+        route.pattern,
+        false,
+      ]);
+    }
+    // Negative control: the same routes answer the paired window.
+    for (const route of decisions) expect(admits(route, { cookie })).toBe(true);
   });
 });
 

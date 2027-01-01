@@ -54,6 +54,7 @@ import {
   RELEASE_PIPELINE_TEST_TIMEOUT_MS,
   passthroughViewBody,
   prepublishedEvaluationState,
+  registryVersionBody,
   runPublish,
   npmStub,
   npmPackStubLines,
@@ -78,6 +79,415 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
     afterEach(() => {
       lastRun = undefined;
     });
+
+    function reservePhase(change = {}) {
+      return runPublish({
+        npmBody: npmStub(passthroughViewBody(), { recordPublishedArchive: true }),
+        initState: { published: false, tagged: true, previousLatest: "v0.0.1" },
+        qualificationEnv: ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+        npmQualificationOptions: { run: { status: "in_progress", conclusion: null }, oidc: {} },
+        extraArgs: ["--reserve-draft"],
+        portableAssets: false,
+        ...change,
+      });
+    }
+
+    it("refuses to reserve over a foreign draft before the first write", () => {
+      lastRun = reservePhase({ initState: { resumableDraft: true } });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("needs explicit completion recovery");
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it.each([
+      [
+        "another npm root",
+        { releaseProofDamage: { productSha256: "f".repeat(64) } },
+        "package digest",
+      ],
+      [
+        "another signing key",
+        {
+          qualificationEnv: {
+            ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+            KEIKO_PORTABLE_RELEASE_SIGNING_KEY: "invalid",
+          },
+        },
+        "not a usable",
+      ],
+    ])("reserves no draft on %s", (_label, damage, reason) => {
+      lastRun = reservePhase(damage);
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(reason);
+      expect(lastRun.state.publisherDraft).toBeUndefined();
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("refuses an already served version before reserving another GitHub draft", () => {
+      lastRun = reservePhase({
+        initState: { published: true, tagged: true, previousLatest: "v0.0.1" },
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain("already published version");
+      expect(lastRun.state.publisherDraft).toBeUndefined();
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    describe("the publication side-effect check", () => {
+      it("sees a release created over the REST API", () => {
+        const call = 'gh ["api","--method","POST","repos/owner/repo/releases","-F","draft=true"]';
+        expect(() => expectNoPublicationSideEffect([call])).toThrow();
+        expect(() =>
+          expectNoPublicationSideEffect(['gh ["api","repos/owner/repo/releases/1"]']),
+        ).not.toThrow();
+      });
+    });
+
+    describe("protected draft ownership before the first irreversible change", () => {
+      const signingKeyPair = generateKeyPairSync("ed25519");
+      const ownership = new Map();
+      function protectedDraft(channel = "latest") {
+        if (ownership.has(channel)) return ownership.get(channel);
+        const reserved = reservePhase({
+          signingKeyPair,
+          channel,
+          extraArgs: ["--tag", channel, "--reserve-draft"],
+          initState: {
+            published: false,
+            tagged: true,
+            previousLatest: "v0.0.1",
+            publicationObservedLatest: channel === "next" ? "0.0.1" : undefined,
+          },
+        });
+        expect(reserved.status, reserved.stderr).toBe(0);
+        expect(reserved.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
+        expect(reserved.draftOwnership.release.releaseId).toBeGreaterThan(0);
+        ownership.set(channel, reserved);
+        return reserved;
+      }
+
+      function registryPhase(change = {}, channel = "latest") {
+        const reserved = protectedDraft(channel);
+        return reservePhase({
+          signingKeyPair,
+          initState: { ...reserved.state, resumableDraft: true },
+          draftOwnership: reserved.draftOwnership,
+          channel,
+          extraArgs: ["--tag", channel, "--npm-first"],
+          ...change,
+        });
+      }
+      it.each([
+        [
+          "another npm root",
+          { releaseProofDamage: { productSha256: "f".repeat(64) } },
+          "package digest",
+        ],
+        [
+          "another signing key",
+          {
+            qualificationEnv: {
+              ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+              KEIKO_PORTABLE_RELEASE_SIGNING_KEY: "invalid",
+            },
+          },
+          "not a usable",
+        ],
+      ])("refuses npm-first on %s before the first write", (_label, damage, reason) => {
+        lastRun = registryPhase(damage);
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain(reason);
+        expectNoPublicationSideEffect(lastRun.calls);
+      });
+
+      it("refuses a replaced ownership statement before the registry write", () => {
+        const reserved = protectedDraft();
+        lastRun = registryPhase({
+          draftOwnership: { ...reserved.draftOwnership, commit: "b".repeat(40) },
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain("signing");
+        expectNoPublicationSideEffect(lastRun.calls);
+      });
+      it("recovers a registry write with the original sealed draft and no post-smoke receipt", () => {
+        const reserved = protectedDraft();
+        lastRun = registryPhase({
+          initState: { ...reserved.state, resumableDraft: true, published: true, tagged: true },
+          npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+          npmQualificationOptions: {
+            run: {
+              status: "in_progress",
+              conclusion: null,
+              run_attempt: reserved.draftOwnership.attempt + 1,
+            },
+            oidc: {},
+          },
+        });
+        expect(lastRun.status, lastRun.stderr).toBe(0);
+        expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
+        expect(lastRun.calls.some((line) => line.includes("smoke:registry-install"))).toBe(true);
+        expect(lastRun.draftReceipt.release).toEqual(reserved.draftOwnership.release);
+        expect(lastRun.draftReceipt.attempt).toBe(reserved.draftOwnership.attempt);
+        expect(lastRun.draftReceipt.waitUntil).toBeUndefined();
+      });
+
+      it("publishes the proven root with the Mac builders queued and retains an unpublished GitHub draft", () => {
+        lastRun = registryPhase();
+        expect(lastRun.status, lastRun.stderr).toBe(0);
+        expect(lastRun.stdout).toContain(`PUBLISH ${RELEASE_SPEC}`);
+        expect(lastRun.state.publisherDraft).toBe(true);
+        expect(lastRun.calls.some((line) => line.startsWith('gh ["release","edit"'))).toBe(false);
+        expect(lastRun.calls.some((line) => line.includes("draft=false"))).toBe(false);
+        expect(lastRun.calls.some((line) => line.startsWith('gh ["attestation"'))).toBe(false);
+      });
+
+      describe("private completion of the original draft", () => {
+        const measured = new Map();
+        function registryEvidence(channel = "latest") {
+          if (measured.has(channel)) return measured.get(channel);
+          const registry = registryPhase(
+            {
+              qualificationEnv: {
+                ...ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+                KEIKO_RELEASE_SKIP_ALIGNMENT_PROOF: undefined,
+              },
+            },
+            channel,
+          );
+          expect(registry.status, registry.stderr).toBe(0);
+          expect(registry.draftReceipt.integrity).toMatch(/^sha512-/u);
+          const completion = {
+            npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+            qualificationEnv: ACTIVE_NPM_PUBLISHER_OIDC_ENV,
+            npmQualificationOptions: { run: { status: "in_progress", conclusion: null }, oidc: {} },
+            signingKeyPair,
+            initState: { ...registry.state, resumableDraft: true, published: true, tagged: true },
+            channel,
+            extraArgs: ["--tag", channel, "--complete-portable"],
+            draftReceipt: registry.draftReceipt,
+          };
+          measured.set(channel, { registry, completion });
+          return measured.get(channel);
+        }
+        it("rejects a tampered receipt before uploading", () => {
+          const { registry, completion } = registryEvidence();
+          lastRun = runPublish({
+            ...completion,
+            draftReceipt: { ...registry.draftReceipt, commit: "b".repeat(40) },
+          });
+          expect(lastRun.status).toBe(1);
+          expect(lastRun.stderr).toContain("signing evidence");
+          expectNoPublicationSideEffect(lastRun.calls);
+        });
+        it("refuses a swapped draft after the upload", () => {
+          const { completion } = registryEvidence();
+          lastRun = runPublish({
+            ...completion,
+            initState: { ...completion.initState, swappedAfterUpload: true },
+          });
+          expect(lastRun.status).toBe(1);
+          expect(lastRun.stderr).toContain("changed before promotion");
+          expect(lastRun.calls.some((line) => line.includes("draft=false"))).toBe(false);
+        });
+        // A check after the promotion failed, so the release is public and the job runs again.
+        const promoted = new Map();
+        function promotedRelease(channel = "latest") {
+          if (promoted.has(channel)) return promoted.get(channel);
+          const { registry, completion } = registryEvidence(channel);
+          const first = runPublish(completion);
+          expect(first.status, first.stderr).toBe(0);
+          const rerun = (attempt, state = {}) => ({
+            ...completion,
+            npmQualificationOptions: {
+              ...completion.npmQualificationOptions,
+              run: {
+                ...completion.npmQualificationOptions.run,
+                run_attempt: registry.draftReceipt.attempt + attempt,
+              },
+            },
+            // A next release leaves its predecessor on the Latest badge.
+            initState: {
+              ...first.state,
+              previousLatest: channel === "next" ? first.state.previousLatest : undefined,
+              resumableDraft: false,
+              ...state,
+            },
+          });
+          promoted.set(channel, { registry, rerun });
+          return promoted.get(channel);
+        }
+        it("repeats the verification of its own public release on a retry, writing nothing", () => {
+          lastRun = runPublish(promotedRelease().rerun(1));
+          expect(lastRun.status, lastRun.stderr).toBe(0);
+          expectNoPublicationSideEffect(lastRun.calls);
+          expect(lastRun.stdout).toContain("verified and downloaded on published");
+        });
+        it("records the next deployment before portable completion without requiring a public release", () => {
+          const { registry } = registryEvidence("next");
+          expect(registry.state.publisherDraft).toBe(true);
+          expect(registry.state.publishedTag).toBe("next");
+          expect(registry.stdout).toContain("npm-publish-deployment:");
+          expect(registry.calls.some((line) => line.includes("/releases/tags/"))).toBe(false);
+          expect(registry.draftReceipt.integrity).toBe(registry.qualifiedArchiveIntegrity);
+        });
+        it("refuses latest reservation and delivery evidence on next", () => {
+          const { registry, completion } = registryEvidence();
+          const next = {
+            channel: "next",
+            initState: {
+              ...completion.initState,
+              publicationObservedLatest: "0.0.1",
+            },
+          };
+          const reservation = registryPhase({
+            ...next,
+            initState: {
+              ...protectedDraft().state,
+              resumableDraft: true,
+              publicationObservedLatest: "0.0.1",
+            },
+            extraArgs: ["--tag", "next", "--npm-first"],
+          });
+          const delivery = runPublish({
+            ...completion,
+            ...next,
+            extraArgs: ["--tag", "next", "--complete-portable"],
+          });
+          expect(registry.state.publishedTag).toBe("latest");
+          for (const result of [reservation, delivery]) {
+            expect(result.status, result.stderr).toBe(1);
+            expect(result.stderr).toContain("portable handoff differs");
+            expectNoPublicationSideEffect(result.calls);
+          }
+        });
+        it("only verifies a public next release on retry while Latest stays behind", () => {
+          const retry = promotedRelease("next").rerun(1);
+          lastRun = runPublish(retry);
+          expect(lastRun.status, lastRun.stderr).toBe(0);
+          expectNoPublicationSideEffect(lastRun.calls);
+          expect(lastRun.stdout).toContain("verified and downloaded on published");
+        });
+        it("passes the registry phase of that retry and signs its receipt again", () => {
+          const { registry, rerun } = promotedRelease();
+          const { initState, npmQualificationOptions } = rerun(1);
+          lastRun = reservePhase({
+            signingKeyPair,
+            initState,
+            npmQualificationOptions,
+            draftOwnership: registry.draftOwnership,
+            extraArgs: ["--npm-first"],
+          });
+          expect(lastRun.status, lastRun.stderr).toBe(0);
+          expectNoPublicationSideEffect(lastRun.calls);
+          expect(lastRun.draftReceipt.release).toEqual(registry.draftReceipt.release);
+        });
+        it("refuses the public release in the attempt that signed it", () => {
+          lastRun = runPublish(promotedRelease().rerun(0));
+          expect(lastRun.status).toBe(1);
+          expect(lastRun.stderr).toContain("original signed draft is missing or changed");
+          expectNoPublicationSideEffect(lastRun.calls);
+        });
+        it("recovers a complete verified draft on an authorized retry", () => {
+          const { registry, completion } = registryEvidence();
+          const recovery = {
+            ...completion,
+            npmQualificationOptions: {
+              ...completion.npmQualificationOptions,
+              run: {
+                ...completion.npmQualificationOptions.run,
+                run_attempt: registry.draftReceipt.attempt + 1,
+              },
+            },
+            initState: { ...completion.initState, uploadedAssets: [] },
+          };
+          lastRun = runPublish(recovery);
+          expect(lastRun.status, lastRun.stderr).toBe(0);
+          expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
+          expect(lastRun.state.releasePublished).toBe(true);
+        });
+        it("promotes a complete verified draft only after npm", () => {
+          const { completion } = registryEvidence();
+          lastRun = runPublish(completion);
+          expect(lastRun.status, lastRun.stderr).toBe(0);
+          expect(lastRun.calls.some((line) => line.startsWith('npm ["publish"'))).toBe(false);
+          expect(lastRun.state.releasePublished).toBe(true);
+          const finalEdit = lastRun.calls.findLastIndex((line) => line.includes("draft=false"));
+          const attestation = lastRun.calls.findIndex((line) => line.includes("attestation"));
+          expect(attestation).toBeGreaterThan(0);
+          expect(finalEdit).toBeGreaterThan(attestation);
+        });
+      });
+    });
+    describe("on the hosted route of Mac evidence", () => {
+      // No statement exists on this route: a publisher that still asked for one would refuse.
+      const hosted = (change = {}) =>
+        runPublish({
+          npmBody: npmStub("", { failOnPublish: true }),
+          initState: { published: false },
+          qualificationEnv: { KEIKO_RELEASE_MAC_EVIDENCE: "hosted" },
+          npmQualificationOptions: { macEvidence: "hosted", ...change },
+          releaseProofDamage: "missing",
+        });
+      const wroteToNpm = (calls) => calls.some((call) => call.startsWith('npm ["publish"'));
+
+      it("reaches npm on every target's own receipt and no signed statement", () => {
+        lastRun = hosted();
+        expect(wroteToNpm(lastRun.calls), lastRun.stderr).toBe(true);
+      });
+
+      it.each([
+        ["a red Mac check", { jobs: { shape: { conclusion: "failure" } } }, "customer shape"],
+        [
+          "a signed admission beside it",
+          { jobs: { signedMac: { conclusion: "success" } } },
+          "mixes both",
+        ],
+      ])("stops before npm on %s", (_name, change, message) => {
+        lastRun = hosted(change);
+        expect(lastRun.stderr).toContain(message);
+        expect(wroteToNpm(lastRun.calls)).toBe(false);
+        expectNoPublicationSideEffect(lastRun.calls);
+      });
+    });
+
+    it.each([
+      ["missing fresh receipt", { receipt: null }, "missing Apple silicon runtime receipt"],
+      ["clock far ahead", { at: "2099-01-01T00:00:00.000Z" }, "invalid proof date"],
+      ["wrong package", { productSha256: "f".repeat(64) }, "package digest"],
+      ["wrong tree", { tree: "e".repeat(40) }, "another tree"],
+      ["expired proof", { at: "2020-01-01T00:00:00.000Z" }, "too old"],
+      ["wrong key", { foreignKey: true }, "registered key"],
+      ["missing statement", { omitted: true }, "missing signed proof"],
+      [
+        "translated architecture",
+        { guest: { arch: "x64", platform: "darwin", macos: "27.3" } },
+        "Apple silicon",
+      ],
+      ["wrong purpose", { check: "release-mac-customer-shape" }, "wrong release purpose"],
+      ["unmeasured steps", { steps: [] }, "did not run"],
+      ["failed local run", { result: "failure" }, "failed qualification"],
+      [
+        "other macOS",
+        { guest: { arch: "arm64", platform: "darwin", macos: "15.9" } },
+        "wrong macOS",
+      ],
+      ["changed workflow inputs", { definition: "0".repeat(64) }, "definition"],
+    ])(
+      "stops the real publisher before mutation on a signed Mac refusal: %s",
+      (_, damage, reason) => {
+        lastRun = runPublish({
+          npmBody: npmStub("", { failOnPublish: true }),
+          initState: { published: false },
+          releaseProofDamage: damage,
+        });
+        expect(lastRun.stderr).toContain("release-mac-runtime-arm64");
+        expect(lastRun.stderr).toContain(reason);
+        expect(lastRun.status).toBe(1);
+        expectNoPublicationSideEffect(lastRun.calls);
+        expect(lastRun.calls.join(" ")).not.toContain("npm-publication-locks/");
+        expect(lastRun.calls.join(" ")).not.toContain("/deployments");
+      },
+    );
 
     // #4931: the stage job's digest reaches the publisher only through the native receipts.
     it("refuses a staged root digest that disagrees with the verified artifact", () => {
@@ -306,14 +716,14 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         "no unique successful native receipt for windows-x64",
       ],
       [
-        "failed customer-shape job",
-        { jobs: { customerShape: { conclusion: "failure" } } },
-        "qualification did not succeed for Qualify staged Coding Workbench on customer shape",
+        "failed signed admission",
+        { jobs: { signedMac: { conclusion: "failure" } } },
+        "qualification did not succeed for Verify the three signed Mac release checks",
       ],
       [
-        "failed macOS native boundary",
-        { jobs: { nativeBoundary: { conclusion: "failure" } } },
-        "qualification did not succeed for Prove the macOS native boundary",
+        "skipped signed admission",
+        { jobs: { signedMac: { conclusion: "skipped" } } },
+        "qualification did not succeed for Verify the three signed Mac release checks",
       ],
       [
         "tampered archive",
@@ -563,30 +973,37 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.calls.some((l) => l.startsWith("npm "))).toBe(false);
     });
 
-    it("previews a stable latest plan without the workflow-only qualification environment", () => {
-      // A local `release:plan` has no KEIKO_PORTABLE_ASSETS_* environment — that exists only
-      // inside the release workflow. Demanding it here made a preview fail before rendering its
-      // notes even with a valid manifest, which is not what a preview is for (Codex finding on
-      // #3054). The structural manifest validation still runs.
-      lastRun = runPublish({
-        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
-        initState: { published: true, tagged: true },
-        extraArgs: ["--plan-only"],
-        qualificationEnv: {
-          KEIKO_PORTABLE_ASSETS_ARTIFACT_NAME: undefined,
-          KEIKO_PORTABLE_ASSETS_REPOSITORY: undefined,
-          KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT: undefined,
-          KEIKO_PORTABLE_ASSETS_RUN_ID: undefined,
-          KEIKO_PORTABLE_ASSETS_SOURCE_SHA: undefined,
-          KEIKO_PORTABLE_ASSETS_TAG: undefined,
-          KEIKO_PORTABLE_ASSETS_WORKFLOW_PATH: undefined,
-        },
-      });
+    it.each(["latest", "next"])(
+      "previews a stable %s plan without the workflow-only qualification environment",
+      (channel) => {
+        // A local `release:plan` has no KEIKO_PORTABLE_ASSETS_* environment — that exists only
+        // inside the release workflow. Demanding it here made a preview fail before rendering its
+        // notes even with a valid manifest, which is not what a preview is for (Codex finding on
+        // #3054). The structural manifest validation still runs.
+        lastRun = runPublish({
+          npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+          initState: { published: true, tagged: true },
+          extraArgs: ["--plan-only", "--tag", channel],
+          channel,
+          qualificationEnv: {
+            KEIKO_PORTABLE_ASSETS_ARTIFACT_NAME: undefined,
+            KEIKO_PORTABLE_ASSETS_REPOSITORY: undefined,
+            KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT: undefined,
+            KEIKO_PORTABLE_ASSETS_RUN_ID: undefined,
+            KEIKO_PORTABLE_ASSETS_SOURCE_SHA: undefined,
+            KEIKO_PORTABLE_ASSETS_TAG: undefined,
+            KEIKO_PORTABLE_ASSETS_WORKFLOW_PATH: undefined,
+          },
+        });
 
-      expect(lastRun.status, lastRun.stderr).toBe(0);
-      expect(lastRun.stdout, lastRun.stderr).toContain("PLAN-ONLY complete");
-      expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
-    });
+        expect(lastRun.status, lastRun.stderr).toBe(0);
+        expect(lastRun.stdout, lastRun.stderr).toContain("PLAN-ONLY complete");
+        expect(lastRun.stdout).toContain(
+          changelogSection(readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8"), RELEASE_VERSION),
+        );
+        expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
+      },
+    );
 
     it("publishes the changelog entry of the version as the release text, and nothing else", () => {
       const changelog = readFileSync(join(REPO_ROOT, "CHANGELOG.md"), "utf8");
@@ -668,6 +1085,67 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
     });
 
+    it.each(["latest", "beta"])(
+      "rejects a conflicting %s before invoking any release tool",
+      (tag) => {
+        lastRun = runPublish({
+          initState: { published: false, tagged: false },
+          channel: "next",
+          extraArgs: ["--tag", tag],
+          npmBody: npmStub(passthroughViewBody()),
+        });
+        expect(lastRun.status).toBe(1);
+        expect(lastRun.stderr).toContain("publication channel next");
+        expectNoPublicationSideEffect(lastRun.calls);
+      },
+    );
+
+    it.each([
+      ["another npm latest", { publicationObservedLatest: "0.3.15" }, "matching npm and GitHub"],
+      ["Latest already moved", { previousLatest: "v" + RELEASE_VERSION }, "previous"],
+    ])("stops next before a write for %s", (_reason, change, message) => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
+        initState: {
+          published: false,
+          tagged: true,
+          previousLatest: "v1.13.0",
+          publicationObservedLatest: "1.13.0",
+          ...change,
+        },
+        channel: "next",
+        extraArgs: ["--tag", "next"],
+      });
+      expect(lastRun.status).toBe(1);
+      expect(lastRun.stderr).toContain(message);
+      expectNoPublicationSideEffect(lastRun.calls);
+    });
+
+    it("keeps qualified bytes and both Latest pointers isolated on next", () => {
+      lastRun = runPublish({
+        npmBody: npmStub(registryVersionBody(), { recordPublishedArchive: true }),
+        initState: {
+          published: false,
+          tagged: true,
+          previousLatest: "v1.13.0",
+          publicationObservedLatest: "1.13.0",
+        },
+        channel: "next",
+        extraArgs: ["--tag", "next"],
+      });
+      expect(lastRun.status, lastRun.stderr).toBe(0);
+      const writes = lastRun.calls.filter((call) => /^npm \["(?:publish|dist-tag)"/u.test(call));
+      expect(writes.join(" ")).toContain('"--tag","next"');
+      expect(writes.join(" ")).not.toContain('"latest"');
+      expect(writes.some((line) => line.includes('"dist-tag","add"'))).toBe(false);
+      expect(lastRun.qualifiedArchiveIntegrity).toMatch(/^sha512-/u);
+      expect(lastRun.state.publishedArchiveIntegrity).toBe(lastRun.qualifiedArchiveIntegrity);
+      const edit = lastRun.calls.find((line) => line.startsWith('gh ["release","edit"'));
+      expect(edit).toContain('"--latest=false"');
+      expect(edit).not.toContain('"--latest"');
+      expect(lastRun.calls.join(" ")).toContain("prerelease=false");
+    });
+
     it("refuses a published release with another text before anything reaches npm", () => {
       lastRun = runPublish({
         npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
@@ -678,7 +1156,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           releaseBody: "an older text",
         },
         portableAssets: false,
-        extraArgs: ["--tag", "next"],
+        prereleaseFixture: true,
+        extraArgs: ["--tag", "beta"],
       });
 
       expect(lastRun.status).toBe(1);
@@ -700,7 +1179,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           releaseBody: currentEntry(),
         },
         portableAssets: false,
-        extraArgs: ["--tag", "next"],
+        prereleaseFixture: true,
+        extraArgs: ["--tag", "beta"],
       });
 
       expect(lastRun.status).toBe(1);
@@ -735,12 +1215,29 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
         npmBody: npmStub(passthroughViewBody(), { failOnPublish: true }),
         initState: { published: false, tagged: true, ...initState },
         portableAssets: false,
-        extraArgs: ["--tag", "next"],
+        prereleaseFixture: true,
+        extraArgs: ["--tag", "beta"],
       });
 
       expect(lastRun.status).toBe(1);
       expect(lastRun.stderr).toContain(message);
       expect(lastRun.calls.some((l) => l.startsWith('npm ["publish"'))).toBe(false);
+    });
+
+    it.each(["latest", "next"])("previews stable %s without portable downloads", (channel) => {
+      lastRun = runPublish({
+        npmBody: npmStub(passthroughViewBody()),
+        initState: { published: false, tagged: true },
+        portableAssets: false,
+        channel,
+        extraArgs: ["--tag", channel, "--dry-run"],
+      });
+      expect(lastRun.status, lastRun.stderr).toBe(0);
+      expect(lastRun.stdout).toContain("DRY-RUN " + RELEASE_SPEC);
+      const writes = lastRun.calls.filter((call) => call.startsWith('npm ["publish"'));
+      expect(writes.length).toBeGreaterThan(0);
+      for (const call of writes) expect(call).toContain('"--dry-run"');
+      expectNoPublicationSideEffect(lastRun.calls.filter((call) => !writes.includes(call)));
     });
 
     it.each(["--skip-github-release", "--dry-run"])(
@@ -750,7 +1247,8 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
           npmBody: npmStub(passthroughViewBody()),
           initState: { published: false, tagged: true, releaseViewUnreadable: true },
           portableAssets: false,
-          extraArgs: ["--tag", "next", flag],
+          prereleaseFixture: true,
+          extraArgs: ["--tag", "beta", flag],
         });
 
         expect(lastRun.stderr).not.toContain("could not read GitHub release");
@@ -1560,7 +2058,27 @@ describe.skipIf(RELEASE_VERSION_IS_PRERELEASE)(
       expect(publishLine).toMatch(/npm \["publish","[^"]*keiko-root\.tgz",/u);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["run","prepack"'))).toBe(false);
       expect(lastRun.calls.some((line) => line.startsWith('npm ["pack"'))).toBe(false);
-      expect(lastRun.calls.filter((line) => line.includes('"--config","-"'))).toHaveLength(6);
+      // Linux fetches the exact reviewed root and Windows receipt. The Apple
+      // receipt now rides inside the signer statement. Both archive requests
+      // still keep the bearer header and the redirect URL off the command line.
+      const credentials = lastRun.calls.filter((line) => line.includes('"--config","-"'));
+      const redirects = lastRun.calls.filter(
+        (line) =>
+          line.includes("/actions/artifacts/") &&
+          line.includes("/zip") &&
+          line.includes('"--header","@-"'),
+      );
+      expect(redirects).toHaveLength(2);
+      expect(credentials).toHaveLength(4);
+      expect(
+        credentials.every(
+          (line) =>
+            line.startsWith("curl [") && !line.includes("https://") && !line.includes("--location"),
+        ),
+      ).toBe(true);
+      expect([...credentials, ...redirects]).toHaveLength(6);
+      expect(lastRun.calls.join("\n")).not.toContain("synthetic-npm-qualification-token");
+
       expect(lastRun.calls.join("\n")).not.toContain("actions-store.example.invalid");
       expect(lastRun.calls.join("\n")).not.toContain("synthetic-publisher-request");
       // Where the OIDC endpoint exists, the publish attests provenance — and only there.

@@ -137,6 +137,9 @@ function entryLines(
     // A record kind shows a version only when it names one; another install says it is missing.
     lines.push("    version: (not readable)");
   }
+  if (entry.installedVersion !== undefined) {
+    lines.push(`    installed version: ${printableText(entry.installedVersion)}`);
+  }
   if (entry.location !== undefined) {
     lines.push(`    location: ${displayLocation(entry.location, context.home, context.platform)}`);
   }
@@ -207,6 +210,18 @@ export function renderInstallInventory(
     `  ${NOT_COUNTED} Keiko does not check for newer releases here.`,
     "",
   ];
+  if (
+    context.platform === "win32" &&
+    inventory.entries.some(
+      (entry) => entry.sources.includes("project-package") || entry.sources.includes("path-shim"),
+    )
+  ) {
+    lines.push(
+      "  Doctor checks npm installs against the Node.js running doctor.",
+      "  A Windows npm command can use its own adjacent node.exe.",
+      "",
+    );
+  }
   if (inventory.entries.length === 0) lines.push("  No Keiko install found in the places checked.");
   for (const entry of inventory.entries) lines.push(...entryLines(entry, inventory, context));
   if (inventory.skipped.length > 0) {

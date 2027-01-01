@@ -224,6 +224,7 @@ vi.mock("./cards/FilesWidget", () => ({
     ) : (
       <button
         type="button"
+        data-file={activeFilePath}
         data-directory={navigation.path}
         onClick={() => onRootChange(filesRootSelectionTarget.current)}
       >
@@ -633,9 +634,10 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
   });
 
   it("reports no replaced selection while there is nothing to compare it with", async () => {
-    const cfg = { resolvedRoot: "/repo", activeDirectoryPath: "docs" };
+    const cfg = { resolvedRoot: "/repo", activeDirectoryPath: "docs", activeFilePath: "docs/a.ts" };
     const rootless = render(filesHost(cfg, context()));
     await screen.findByRole("button", { name: "go up" });
+    expect(screen.getByRole("button", { name: "go up" })).toHaveAttribute("data-file", "docs/a.ts");
     rootless.unmount();
 
     manifestLoadingRef.current = true;
@@ -646,6 +648,15 @@ describe("FilesWindowSessionHost managed task workspace access (F-08)", () => {
       ),
     );
     await screen.findByTestId("files-without-root-bar");
+    expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
+  });
+
+  it("reports no replaced selection for a window that stored no folder at all", async () => {
+    render(filesHost({ activeDirectoryPath: "docs" }, context(), "/repo"));
+    expect(await screen.findByTestId("files-without-root-bar")).toHaveAttribute(
+      "data-directory",
+      "docs",
+    );
     expect(reportFilesScopeDecisionMock).not.toHaveBeenCalled();
   });
 
@@ -1773,7 +1784,7 @@ describe("ChatWindowSessionHost target missing", () => {
         "request-1",
       );
     });
-    expect(screen.getByText("Opening chat...")).toBeInTheDocument();
+    expect(await screen.findByText("Opening chat...")).toBeInTheDocument();
     expect(screen.queryByTestId("chat-window")).not.toBeInTheDocument();
     view.rerender(
       <I18nProvider>
@@ -3023,7 +3034,7 @@ describe("ChatWindowSessionHost target missing", () => {
       ),
     );
     expect(lookupLoadId()).toEqual(expect.any(String));
-    expect(screen.getByText("Opening chat...")).toBeInTheDocument();
+    expect(await screen.findByText("Opening chat...")).toBeInTheDocument();
     expect(screen.queryByText("Chat not found")).toBeNull();
     expect(ctx.updateCfg).not.toHaveBeenCalledWith({ chatId: flaggedId });
   });
@@ -3286,24 +3297,24 @@ describe("ChatWindowSessionHost target missing", () => {
     );
 
     await waitFor((): void => expect(chatSessionState.openProject).toHaveBeenCalledTimes(3));
-    await act(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-    });
-    expect(chatSessionState.openProject).toHaveBeenCalledTimes(3);
     // #4126 review: the exhausted window stops waiting, shows that the chat could not be opened and
     // records the closed failure outcome with the attempts it made.
     expect(await screen.findByText("Could not open chat.")).toBeInTheDocument();
+    expect(chatSessionState.openProject).toHaveBeenCalledTimes(3);
     expect(screen.queryByText("Opening chat...")).not.toBeInTheDocument();
     expect(screen.queryByText("Chat not found")).not.toBeInTheDocument();
-    expect(reportClientDiagnosticMock).toHaveBeenCalledWith(
-      expect.any(String),
-      expect.objectContaining({
-        bindingReport: expect.objectContaining({
-          outcome: "project-open-exhausted",
-          projectOpenAttemptCount: 3,
-        }) as unknown,
-      }),
-    );
+    await waitFor(() => {
+      expect(reportClientDiagnosticMock).toHaveBeenCalledWith(
+        expect.any(String),
+        expect.objectContaining({
+          bindingReport: expect.objectContaining({
+            outcome: "project-open-exhausted",
+            projectOpenAttemptCount: 3,
+          }) as unknown,
+        }),
+      );
+    });
+    expect(chatSessionState.openProject).toHaveBeenCalledTimes(3);
   });
 
   // #4126 review: a routing episode that ended (the project held) must not leave its attempts

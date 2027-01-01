@@ -297,6 +297,7 @@ describe("rendering the Checks section (F57)", () => {
     expect(markdown).toContain("| `packages/web` |");
     // Every row has the added column, the one of the install and of a check without a folder too.
     const mixed = renderDraftDeliveryChecks(listed([...RECORDS, ...records])).markdown;
+    expect(mixed).toContain("| type check | not named |");
     const rows = mixed.split("\n").filter((line) => line.startsWith("| "));
     expect(rows.some((row) => row.startsWith("| dependency install | "))).toBe(true);
     expect(new Set(rows.map((row) => row.split(" | ").length))).toEqual(new Set([6]));

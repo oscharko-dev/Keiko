@@ -55,7 +55,7 @@ export interface LocalChatSourceTurnBinding {
   readonly context?: Partial<JiraChatCatalogContext>;
   readonly turn?: Pick<
     ChatToolTurnOptions<JiraChatCatalogContext>,
-    "guidance" | "finalizeTurn" | "setLocalWriteConsent"
+    "guidance" | "finalizeTurn" | "setLocalWriteConsent" | "askHumanOwner"
   >;
 }
 

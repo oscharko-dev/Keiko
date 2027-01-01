@@ -159,15 +159,21 @@ function ancestorPathStat(
   }
 }
 
+// macOS owns the fixed root aliases. Descendants are still checked individually;
+// repository-created links (including links below the system temporary root) are refused.
+function isLinkedAncestor(ancestor: string, stat: BigIntStats | undefined): boolean {
+  if (isMacSystemAlias(ancestor, stat)) return false;
+  return stat !== undefined && (!stat.isDirectory() || stat.isSymbolicLink());
+}
+
+function ancestorFailure(kind: AncestorFailure): Error {
+  return safeFileError("manifest", kind);
+}
+
 function verifyAncestors(path: string, failure: (kind: AncestorFailure) => Error): void {
   for (const ancestor of directoryChain(dirname(resolve(path)))) {
-    const stat = ancestorPathStat(ancestor, failure);
-    // macOS owns these fixed root aliases. Descendants are still checked individually;
-    // repository-created links (including links below the system temporary root) are refused.
-    if (isMacSystemAlias(ancestor, stat)) continue;
-    if (stat !== undefined && (!stat.isDirectory() || stat.isSymbolicLink())) {
+    if (isLinkedAncestor(ancestor, ancestorPathStat(ancestor, failure)))
       throw failure("unsafe-ancestor");
-    }
   }
 }
 
@@ -178,6 +184,33 @@ function verifySqliteAncestors(path: string): void {
 /** Read-only ancestor preflight for an absent artifact; existing opens still bind their guards. */
 export function assertSafeArtifactAncestors(path: string, artifactClass: SafeArtifactClass): void {
   verifyAncestors(path, (kind): Error => safeFileError(artifactClass, kind));
+}
+
+/**
+ * Whether a path leads somewhere else than it says. Windows writes one folder in more than one way
+ * (8.3 names such as RUNNER~1, letter case), and another spelling is no redirection. So every folder
+ * has to stay inside the real path of its parent, which also shows a volume mounted into a folder,
+ * and the last step has to keep its name. Linked ancestors are refused with
+ * `assertSafeArtifactAncestors`.
+ */
+export function isRedirectedEntry(path: string): boolean {
+  const [top, ...steps] = directoryChain(resolve(path));
+  if (top === undefined) return false;
+  let parent = realpathSync.native(top);
+  for (const step of steps) {
+    const real = realpathSync.native(step);
+    if (relative(dirname(real), parent) !== "") return true;
+    parent = real;
+  }
+  const named = join(realpathSync.native(dirname(path)), basename(path));
+  return relative(realpathSync.native(path), named) !== "";
+}
+
+/** The same ancestor rule as `assertSafeArtifactAncestors`, asked as a question. */
+export function hasLinkedAncestor(path: string): boolean {
+  return directoryChain(dirname(resolve(path))).some((ancestor) =>
+    isLinkedAncestor(ancestor, ancestorPathStat(ancestor, ancestorFailure)),
+  );
 }
 
 function isMacSystemAlias(path: string, stat: BigIntStats | undefined): boolean {

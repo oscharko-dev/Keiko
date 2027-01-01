@@ -1,12 +1,10 @@
 /* ── Composer control: the Skills button and the chip of the chosen skill ─────────────── */
 .cmpControls {
   display: flex;
-  /* Never narrower than its content (at most 220px): the model select absorbs a narrow composer
-     row instead, so the Skills button cannot slide under its neighbours. */
-  flex: 0 0 auto;
+  /* The row planner reserves the chip's minimum. Let the name use any spare room. */
+  flex: 0 1 auto;
   align-items: center;
   min-width: 0;
-  max-width: 220px;
   gap: 4px;
   font-size: 12.5px;
 }
@@ -38,7 +36,6 @@
   display: inline-flex;
   align-items: center;
   min-width: 0;
-  max-width: 160px;
   min-height: 34px;
   border-radius: 10px;
   border: 1px solid var(--accent);
@@ -57,10 +54,13 @@
 .cmpChip button:first-child {
   display: inline-flex;
   align-items: center;
-  flex: 1;
+  flex: 1 1 auto;
 }
+/* A width, not only a flex basis: Firefox and WebKit size the chip from the content of each
+   button, and the 24px of the icon and its padding took the missing 4px from the name. */
 .cmpChip button:last-child {
-  flex: 0 0 28px;
+  flex: 0 0 auto;
+  width: 28px;
   padding: 5px;
 }
 .cmpChipName {
@@ -493,7 +493,19 @@
   color: var(--feedback-warning);
 }
 .cmpDirty::before {
-  content: "● ";
+  content: "";
+  display: inline-block;
+  width: 6px;
+  height: 6px;
+  margin-right: 6px;
+  border-radius: var(--radius-pill);
+  background: currentColor;
+  vertical-align: middle;
+}
+@media (forced-colors: active) {
+  .cmpDirty::before {
+    background: CanvasText;
+  }
 }
 .cmpTemplateLine {
   padding: 8px 12px;
@@ -610,4 +622,7 @@
   .cmpDot {
     forced-color-adjust: none;
   }
+}
+.cmpControls[hidden] {
+  display: none;
 }

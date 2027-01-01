@@ -1,3 +1,4 @@
+import { gitHubPodReadRule, withGitHubPodNotice } from "./github/chatSourceNotice.js";
 import { contextWithMessageSurface, requestMemorySurface } from "./memory-source-surface.js";
 import { withCutNotes } from "./chat-cut-answers.js";
 import { githubChatReviewRequest } from "./github/reviewIntent.js";
@@ -9,11 +10,7 @@ import {
   standingProfileWire,
 } from "./memory-profile.js";
 import { MAX_DOCUMENT_CONTEXT_ENTRIES, parseDocumentContext } from "./chat-document-context.js";
-import {
-  createChatToolTurn,
-  scopeChatToolTurn,
-  type ChatToolTurnPort,
-} from "./chat-tool-runtime.js";
+import { prepareScopedChatToolTurn, type ChatToolTurnPort } from "./chat-tool-runtime.js";
 import { CatalogDispatchFault } from "./tool-catalog/catalogToolErrors.js";
 import {
   deploymentContentPolicy,
@@ -24,6 +21,7 @@ import { withChatOutageWindow, type ChatModelWaitPolicy } from "./chat-model-wai
 import { bufferedChatRequestDeps, bufferedChatWaitPolicy } from "./chat-buffered-model-status.js";
 import { raceAbort } from "./abort-race.js";
 import {
+  invalidConversationModelResult,
   mappedConversationReadinessError,
   conversationModelNotReadyResult,
 } from "./conversation-readiness-admission.js";
@@ -195,7 +193,7 @@ import type { PrDescriptionApplicationResult } from "./gitDelivery/prDescription
 // independently-composed service surface (AGENTS.md §5).
 import {
   resolvePrDescriptionApplicationServiceForRequest,
-  type BaseFields as PrDescriptionBaseFields,
+  type BoundBaseFields as PrDescriptionBaseFields,
   type PrDescriptionRouteOptions,
 } from "./gitDelivery/prDescriptionRoutes.js";
 // Re-derives the SAME trusted repository root the connect flow resolved, through the SAME
@@ -204,7 +202,7 @@ import { resolveChatRepository } from "./gitChangeRepository.js";
 import { observedGitRunner } from "./gitProcessActivity.js";
 import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
 import {
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
   isGitHubIssueReaderAuthorized,
 } from "./coding-context/githubIssueReaderAuthorization.js";
 import { hasOnlyAllowedKeys } from "./gitDelivery/requestGuards.js";
@@ -328,6 +326,7 @@ import {
   regeneratedTurnAttachments,
   retainDeliveredTurnImages,
 } from "./chat-turn-images.js";
+import { githubOriginDigest } from "./github/repositoryOrigin.js";
 import { JIRA_POD_REFUSALS, JiraPodRefusalFault } from "./chat-jira-pod-refusal.js";
 export {
   MAX_CONTEXT_MESSAGES,
@@ -405,23 +404,18 @@ function explicitChatModelId(body: Record<string, unknown>): string | undefined 
   return typeof body.modelId === "string" && body.modelId.length > 0 ? body.modelId : undefined;
 }
 
-function modelFromBody(
-  body: Record<string, unknown>,
-  deps: UiHandlerDeps,
-  correlationId: string | undefined,
-): string | RouteResult {
-  const modelId = explicitChatModelId(body) ?? defaultChatModelId(deps, correlationId);
+function validateChatModelId(modelId: string, deps: UiHandlerDeps): RouteResult | undefined {
   const capability = chatCapability(deps, modelId);
   if (
     capability?.kind !== "chat" ||
     (deps.gatewayConfig !== undefined && currentGatewayConfig(deps) === undefined)
   ) {
-    return asParsedOrRouteResult<string>({
+    return {
       status: 400,
       body: errorBody("BAD_REQUEST", "modelId must be a configured chat model id."),
-    });
+    };
   }
-  return asParsedOrRouteResult<string>(modelId);
+  return undefined;
 }
 
 async function pickProjectPath(
@@ -627,7 +621,7 @@ export function desktopChatErrorResult(
       status: 409,
       body: errorBody(
         "CONVERSATION_IMAGE_UNAVAILABLE",
-        "Keiko keeps an attached image for a short time only, and this one is no longer available. Attach it again and ask once more.",
+        "Keiko keeps an attached image for a short time and for the current browser connection only, and this one is no longer available. Attach it again and ask once more.",
       ),
     };
   }
@@ -903,6 +897,56 @@ export function parseClientTurnId(value: unknown): string | RouteResult | undefi
   return asParsedOrRouteResult<string>(value);
 }
 
+function validDraftSubmissionRevision(value: unknown): value is number | undefined {
+  return (
+    value === undefined || (typeof value === "number" && Number.isSafeInteger(value) && value > 0)
+  );
+}
+
+function validDraftSubmissionWriteId(value: unknown): value is string | undefined {
+  return (
+    value === undefined ||
+    (typeof value === "string" && /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/u.test(value))
+  );
+}
+
+function validDraftSubmission(
+  value: Record<string, unknown>,
+): DesktopChatSendRequestWire["draftSubmission"] {
+  const { revision, writeId } = value;
+  if (
+    (revision === undefined && writeId === undefined) ||
+    !validDraftSubmissionRevision(revision) ||
+    !validDraftSubmissionWriteId(writeId)
+  )
+    return undefined;
+  return {
+    ...(revision === undefined ? {} : { revision }),
+    ...(writeId === undefined ? {} : { writeId }),
+  };
+}
+
+function parseChatDraftSubmission(
+  value: unknown,
+): DesktopChatSendRequestWire["draftSubmission"] | RouteResult {
+  if (value === undefined) return undefined;
+  if (typeof value === "object" && value !== null && !Array.isArray(value)) {
+    const submission = validDraftSubmission(value as Record<string, unknown>);
+    if (submission !== undefined) return submission;
+  }
+  return { status: 400, body: errorBody("BAD_REQUEST", "Invalid Chat draft submission.") };
+}
+
+export function parseChatTurnAdmission(
+  body: Record<string, unknown>,
+): Pick<DesktopChatSendRequestWire, "clientTurnId" | "draftSubmission"> | RouteResult {
+  const clientTurnId = parseClientTurnId(body.clientTurnId);
+  if (isRouteResult(clientTurnId)) return clientTurnId;
+  const draftSubmission = parseChatDraftSubmission(body.draftSubmission);
+  if (isRouteResult(draftSubmission)) return draftSubmission;
+  return clientTurnId === undefined ? {} : { clientTurnId, draftSubmission };
+}
+
 function sendRequestExtras(
   body: Record<string, unknown>,
 ):
@@ -912,6 +956,7 @@ function sendRequestExtras(
       | "expectedSkillSelectionRevision"
       | "expectedGroundingScopeIdentity"
       | "clientTurnId"
+      | "draftSubmission"
       | "uiLanguage"
       | "githubReviewPublication"
     >
@@ -925,8 +970,8 @@ function sendRequestExtras(
   if (isRouteResult(expectedSkillSelectionRevision)) return expectedSkillSelectionRevision;
   const memory = parseMemoryRequest(body.memory);
   if (isRouteResult(memory)) return memory;
-  const clientTurnId = parseClientTurnId(body.clientTurnId);
-  if (isRouteResult(clientTurnId)) return clientTurnId;
+  const admission = parseChatTurnAdmission(body);
+  if (isRouteResult(admission)) return admission;
   const expectedGroundingScopeIdentity = parseExpectedGroundingScopeIdentity(
     body.expectedGroundingScopeIdentity,
   );
@@ -935,7 +980,7 @@ function sendRequestExtras(
     ...review,
     memory,
     ...(expectedSkillSelectionRevision === undefined ? {} : { expectedSkillSelectionRevision }),
-    ...(clientTurnId === undefined ? {} : { clientTurnId }),
+    ...admission,
     ...(expectedGroundingScopeIdentity === undefined ? {} : { expectedGroundingScopeIdentity }),
   };
 }
@@ -1038,10 +1083,7 @@ function invalidChatModelResult(modelId: string, deps: UiHandlerDeps): RouteResu
       ? undefined
       : unreadyChatModelResult();
   }
-  return {
-    status: 400,
-    body: errorBody("BAD_REQUEST", "modelId must be a configured chat model id."),
-  };
+  return invalidConversationModelResult(capability !== undefined);
 }
 
 function unreadyChatModelResult(): RouteResult {
@@ -1105,6 +1147,7 @@ function routeErrorFields(
 function chatExecutionRejectionReason(result: RouteResult): ChatRejectionReason | undefined {
   const actual = routeErrorFields(result);
   if (actual?.code === "GROUNDING_SCOPE_CHANGED") return "grounding-scope";
+  if (actual?.code === "NO_MODEL") return "readiness";
   const expected = routeErrorFields(conversationModelNotReadyResult());
   if (actual === undefined || expected === undefined) return undefined;
   return result.status === 400 &&
@@ -1182,16 +1225,18 @@ function desktopChatTurnIdentityContent(
   });
 }
 
-function turnConflictResult(
-  code: "CHAT_TURN_IDEMPOTENCY_CONFLICT" | "CHAT_TURN_IN_PROGRESS",
-): RouteResult {
+const TURN_CONFLICT_MESSAGES = {
+  conflict: "The canonical chat turn identity conflicts with this request.",
+  "in-progress": "The canonical chat turn is still in progress.",
+  interrupted: "This chat turn was interrupted. Its partial answer is saved in the chat.",
+} as const;
+
+function turnConflictResult(kind: keyof typeof TURN_CONFLICT_MESSAGES): RouteResult {
   return {
     status: 409,
     body: errorBody(
-      code,
-      code === "CHAT_TURN_IN_PROGRESS"
-        ? "The canonical chat turn is still in progress."
-        : "The canonical chat turn identity conflicts with this request.",
+      kind === "in-progress" ? "CHAT_TURN_IN_PROGRESS" : "CHAT_TURN_IDEMPOTENCY_CONFLICT",
+      TURN_CONFLICT_MESSAGES[kind],
     ),
   };
 }
@@ -1239,14 +1284,7 @@ export function inspectDesktopChatTurn(
   if (inspection.kind === "replay") {
     return { kind: "replay", response: desktopChatReplayResponse(deps, chat, inspection) };
   }
-  return {
-    kind: "rejected",
-    result: turnConflictResult(
-      inspection.kind === "in-progress"
-        ? "CHAT_TURN_IN_PROGRESS"
-        : "CHAT_TURN_IDEMPOTENCY_CONFLICT",
-    ),
-  };
+  return { kind: "rejected", result: turnConflictResult(inspection.kind) };
 }
 
 /** The question is kept with all it carried, so a turn that fails later still shows its pictures. */
@@ -1255,7 +1293,7 @@ export function admitDesktopChatTurn(
   prepared: PreparedDesktopChatSend,
   correlationId: string | undefined,
 ): DesktopChatTurnAdmission {
-  const admission = admitQuestion(deps, prepared);
+  const admission = admitQuestion(deps, prepared, correlationId);
   if (admission.kind !== "admitted") return admission;
   try {
     recordAskedTurnImages(deps, prepared.request, admission.userMessage.id, correlationId);
@@ -1270,6 +1308,7 @@ export function admitDesktopChatTurn(
 function admitQuestion(
   deps: UiHandlerDeps,
   prepared: PreparedDesktopChatSend,
+  correlationId: string | undefined,
 ): DesktopChatTurnAdmission {
   const { request, chat, turnIdentityContent } = prepared;
   if (request.clientTurnId === undefined) {
@@ -1294,18 +1333,17 @@ function admitQuestion(
       shortResult: undefined,
       taskType: undefined,
     },
-    { identityContent: turnIdentityContent },
+    {
+      identityContent: turnIdentityContent,
+      draftSubmission: request.draftSubmission,
+      correlationId,
+    },
   );
   if (admission.kind === "admitted") return admission;
   if (admission.kind === "replay") {
     return { kind: "replay", response: desktopChatReplayResponse(deps, chat, admission) };
   }
-  return {
-    kind: "rejected",
-    result: turnConflictResult(
-      admission.kind === "in-progress" ? "CHAT_TURN_IN_PROGRESS" : "CHAT_TURN_IDEMPOTENCY_CONFLICT",
-    ),
-  };
+  return { kind: "rejected", result: turnConflictResult(admission.kind) };
 }
 
 export function completeDesktopChatTurn(
@@ -1427,8 +1465,9 @@ export function createKeptAssistantMessage(
   userMessage: ChatMessage,
   correlationId: string,
 ): ChatMessage {
-  markCutAnswer(deps, userMessage.id, answer, correlationId);
-  return createAssistantMessage(deps, request, answer.content, modelId, userMessage);
+  const content = withGitHubPodNotice(deps.chatGitHubUnavailableNotice, answer.content);
+  markCutAnswer(deps, userMessage.id, { ...answer, content }, correlationId);
+  return createAssistantMessage(deps, request, content, modelId, userMessage);
 }
 
 export function createAssistantMessage(
@@ -1504,6 +1543,9 @@ function toMemoryResult(
       ...(profileRetrievedCount > 0 ? { profileRetrievedCount } : {}),
       ...(semanticFloor !== undefined ? { semanticFloor } : {}),
       // A fact the profile supplies anyway was not held back from the answer.
+      ...(retrieval.lexicalEvidence === undefined
+        ? {}
+        : { lexicalEvidence: retrieval.lexicalEvidence }),
       belowFloorCount: retrieval.omitted.filter(
         (entry) =>
           entry.reason === "below-threshold" &&
@@ -1636,6 +1678,8 @@ async function retrieveChatMemory(
       // #4228: only memories the question is about. A profile fact the question names is
       // retrieved too and then leaves the profile for this answer (standingProfileWithout).
       strictRelevanceFloor: true,
+      strictRelevanceProfile: "chat",
+      wordBackground: deps.store.messageWordCounts(),
       maxIncluded: CHAT_MAX_RETRIEVED_MEMORIES,
       ...(profile.entries.length > 0
         ? { standingProfileIds: new Set(profile.entries.map((entry) => entry.id)) }
@@ -2207,6 +2251,7 @@ function systemContextForTurn(
 ): string | undefined {
   const profileFacts = memory.context.profile?.entries.map((entry) => entry.text) ?? [];
   return joinSystemContext(
+    gitHubPodReadRule(deps.chatGitHubUnavailableNotice),
     renderStandingProfileBlock(profileFacts),
     rememberNoticeForTurn(deps, request),
     snapshot.rehydratedContext,
@@ -3024,9 +3069,9 @@ async function prepareBufferedToolTurn(
   admitted: AdmittedTurnHandle,
   signal: AbortSignal,
   correlationId: string | undefined,
-): Promise<ChatToolTurnPort | undefined> {
+): ReturnType<typeof prepareScopedChatToolTurn> {
   try {
-    return await createChatToolTurn(
+    return await prepareScopedChatToolTurn(
       deps,
       prepared.modelId,
       admitted.userMessage,
@@ -3072,14 +3117,13 @@ async function executeBufferedModelTurn(
   if (isRouteResult(outcome)) return outcome;
   session.onAdmitted(outcome.admitted.userMessage);
   const { admitted } = outcome;
-  const toolTurn = await prepareBufferedToolTurn(
+  const { toolTurn, deps: turnDeps } = await prepareBufferedToolTurn(
     deps,
     prepared,
     admitted,
     abortSignal,
     correlationId,
   );
-  const turnDeps = scopeChatToolTurn(deps, toolTurn);
   const snapshot = captureAdmittedSnapshot(
     turnDeps,
     prepared,
@@ -3416,6 +3460,7 @@ async function holdChatDescriptionProposal(
     {
       projectId: chat.projectPath,
       ownerAndRepo: repository.ownerAndRepo,
+      remoteDigest: repository.remoteDigest,
       prNumber: scope.pullRequestNumber,
       snapshotDigest: scope.snapshotDigest,
     },
@@ -3683,15 +3728,11 @@ export async function handleCreateDesktopChat(
   const explicitModelId = explicitChatModelId(body);
   const replay = await replayDesktopChat(ctx, deps, body, explicitModelId);
   if (replay !== undefined) return replay;
-  const modelId = modelFromBody(body, deps, ctx.correlationId);
-  if (isRouteResult(modelId)) {
-    logChatCreationRejection(
-      ctx,
-      deps,
-      explicitModelId ?? defaultChatModelId(deps, ctx.correlationId),
-      modelId.status,
-    );
-    return modelId;
+  const modelId = explicitModelId ?? defaultChatModelId(deps, ctx.correlationId);
+  const rejection = validateChatModelId(modelId, deps);
+  if (rejection !== undefined) {
+    logChatCreationRejection(ctx, deps, modelId, rejection.status);
+    return rejection;
   }
   return persistDesktopChat(ctx, deps, body, modelId);
 }
@@ -4259,7 +4300,7 @@ function findConnectedGitChangeScope(
 // flow performs for pull-request mode, so a live apply always checks the repository's CURRENT
 // GitHub-reader grant rather than trusting one observed at connect time.
 type GitChangeRepositoryResolution =
-  | { readonly ok: true; readonly ownerAndRepo: string }
+  | { readonly ok: true; readonly ownerAndRepo: string; readonly remoteDigest: string }
   | {
       readonly ok: false;
       readonly reason: GitChangeDescriptionTargetDenial;
@@ -4280,15 +4321,16 @@ async function resolveGitChangeApplyOwnerAndRepo(
   if (!isGitHubIssueReaderAuthorized(deps, repository.repositoryRoot, { correlationId })) {
     return { ok: false, reason: "reader-unauthorized" };
   }
-  const ownerAndRepo = await githubRemoteOwnerAndRepoFor(
-    repository.repositoryRoot,
-    deps.env,
-    undefined,
-    { correlationId },
-  );
-  return ownerAndRepo === undefined
+  const origin = await githubRemoteOriginFor(repository.repositoryRoot, deps, undefined, {
+    correlationId,
+  });
+  return origin === undefined
     ? { ok: false, reason: "remote-unresolved" }
-    : { ok: true, ownerAndRepo };
+    : {
+        ok: true,
+        ownerAndRepo: origin.ownerAndRepo,
+        remoteDigest: githubOriginDigest(origin),
+      };
 }
 
 function gitChangeApplyUnavailableResult(): RouteResult {
@@ -4355,6 +4397,7 @@ async function resolveGitChangeApplyTarget(
     baseFields: {
       projectId: found.chat.projectPath,
       ownerAndRepo: repository.ownerAndRepo,
+      remoteDigest: repository.remoteDigest,
       prNumber: found.scope.pullRequestNumber,
       snapshotDigest: found.scope.snapshotDigest,
     },

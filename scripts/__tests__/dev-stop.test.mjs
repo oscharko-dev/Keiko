@@ -1,3 +1,15 @@
+import { spawnSync } from "node:child_process";
+import {
+  copyFileSync,
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -331,4 +343,38 @@ describe("checkPortReleased input validation (KEIKO-0734)", () => {
     });
     await expect(checkPortReleased(port)).resolves.toBe(true);
   });
+});
+
+it("leaves the launch folder PID file alone when KEIKO_STATE_DIR is empty", () => {
+  // Node canonicalizes the module URL, while argv retains the macOS temp folder alias.
+  const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-dev-stop-")));
+  try {
+    const checkout = join(root, "checkout");
+    const start = join(root, "start");
+    const state = join(checkout, ".keiko", "dev");
+    for (const file of [
+      "scripts/dev-stop.mjs",
+      "scripts/lib/dev-bff-env.mjs",
+      "scripts/lib/port-probe.mjs",
+      "packages/keiko-contracts/src/configured-directory.ts",
+    ]) {
+      const copy = join(checkout, file);
+      mkdirSync(dirname(copy), { recursive: true });
+      copyFileSync(resolve(import.meta.dirname, "../..", file), copy);
+    }
+    for (const folder of [start, state]) {
+      mkdirSync(folder, { recursive: true });
+      writeFileSync(join(folder, "dev-ui.pid.json"), '{"runnerPid":0}');
+    }
+    const result = spawnSync(process.execPath, [join(checkout, "scripts", "dev-stop.mjs")], {
+      cwd: start,
+      env: { KEIKO_STATE_DIR: "" },
+      encoding: "utf8",
+    });
+    expect(result.status, result.stderr).toBe(0);
+    expect(existsSync(join(start, "dev-ui.pid.json"))).toBe(true);
+    expect(existsSync(join(state, "dev-ui.pid.json"))).toBe(false);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
 });

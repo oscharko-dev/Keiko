@@ -152,12 +152,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-cli/src/launcher.ts",
-      "owner": "writeAtomicExcl",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-cli/src/lifecycle.ts",
       "owner": "clearStaleShutdownRequest",
       "kind": "unregistered-catch",
@@ -364,12 +358,6 @@
     {
       "path": "packages/keiko-cli/src/portable.ts",
       "owner": "resolvePortableManagedRoot",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-cli/src/portable.ts",
-      "owner": "upgradeManagedFromClickedPackage",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -1191,19 +1179,7 @@
     },
     {
       "path": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts",
-      "owner": "finalize",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts",
       "owner": "persistDiscoveryLimitWarning",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-local-knowledge/src/indexing/orchestrator.ts",
-      "owner": "persistStartedJob",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -1750,12 +1726,6 @@
     {
       "path": "packages/keiko-sandbox/src/runtime.ts",
       "owner": "captureLinuxGatewayRun",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-sandbox/src/runtime.ts",
-      "owner": "cleanupFailure",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -4034,12 +4004,6 @@
       "count": 1
     },
     {
-      "path": "packages/keiko-server/src/gitDelivery/mergeExecution.ts",
-      "owner": "readMergeProviderReadiness",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
       "path": "packages/keiko-server/src/gitDelivery/mergeRoutes.ts",
       "owner": "dispatchGovernedMerge",
       "kind": "unregistered-catch",
@@ -4134,12 +4098,6 @@
       "owner": "readParsedGitDeliveryBody",
       "kind": "unregistered-catch",
       "count": 2
-    },
-    {
-      "path": "packages/keiko-server/src/gitDelivery/requestPreparation.ts",
-      "owner": "gitDeliveryRepositoryBindingMismatch",
-      "kind": "unregistered-catch",
-      "count": 1
     },
     {
       "path": "packages/keiko-server/src/gitDelivery/runtimeGitService.ts",
@@ -4546,12 +4504,6 @@
     {
       "path": "packages/keiko-server/src/local-knowledge-remediation.ts",
       "owner": "probeProvider",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/local-knowledge-store-open.ts",
-      "owner": "recoverAbandonedIndexingJobs",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -5241,7 +5193,7 @@
     },
     {
       "path": "packages/keiko-server/src/store/db.ts",
-      "owner": "emitUiStoreOpenedEvent",
+      "owner": "emitUiStoreEvent",
       "kind": "unregistered-catch",
       "count": 2
     },
@@ -5517,7 +5469,7 @@
     },
     {
       "path": "packages/keiko-server/src/update-local-state.ts",
-      "owner": "inspectRuntimeState",
+      "owner": "inspectStoredRuntimeState",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -6094,12 +6046,6 @@
     {
       "path": "packages/keiko-server/src/workspace-root-membership.ts",
       "owner": "hasCurrentWorkspaceRootMembership",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-server/src/workspace-root-membership.ts",
-      "owner": "hasMembershipInSnapshot",
       "kind": "unregistered-catch",
       "count": 1
     },
@@ -7137,12 +7083,6 @@
     },
     {
       "path": "packages/keiko-ui/src/lib/useCodingWorkbenchQuestions.ts",
-      "owner": "runQuestionListing",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-ui/src/lib/useCodingWorkbenchQuestions.ts",
       "owner": "useQuestionMutation",
       "kind": "unregistered-catch",
       "count": 1
@@ -7169,7 +7109,7 @@
       "path": "packages/keiko-ui/src/lib/verified-task-workspace-binding.ts",
       "owner": "verifyAndActivate",
       "kind": "unregistered-catch",
-      "count": 2
+      "count": 1
     },
     {
       "path": "packages/keiko-verification/src/dependencies.ts",
@@ -7222,12 +7162,6 @@
     {
       "path": "packages/keiko-verification/src/workspaceMembers.ts",
       "owner": "listed",
-      "kind": "unregistered-catch",
-      "count": 1
-    },
-    {
-      "path": "packages/keiko-verification/src/workspaceMembers.ts",
-      "owner": "workspaceMemberRoots",
       "kind": "unregistered-catch",
       "count": 1
     },

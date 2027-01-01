@@ -26,6 +26,13 @@ connector-local autonomy vocabulary. It extends
 and extends [ADR-0038](ADR-0038-outbound-egress.md)'s shared proxy/CA-aware egress transport to a
 new connector family, in both cases by composition, not by re-implementation.
 
+## Confluence creation receipts (#2953)
+
+A 2xx acknowledgement with an interrupted or unusable receipt for a page or comment creation
+settles as `succeeded-unconfirmed`. The route and activity record carry that outcome. Keiko asks
+the person to check the page before trying again. Only the closed outcome and ordinary body-free
+metadata reach the log. The transport sends a mutation once.
+
 ## Context
 
 Epic #2238 adds a governed Atlassian connector lane: explicit, user-triggered synchronization of
@@ -191,7 +198,8 @@ checkout filters convert files exactly as their ordinary pull does.
 **Governed proxy and CA for connected transfers.** A connected clone, fetch and push run with no
 global Git configuration, so the person's own `http.proxy` and `http.sslCAInfo` never reach them.
 Keiko hands them the same egress configuration its GitHub API calls use (ADR-0038) as explicit
-`-c http.proxy` and `-c http.sslCAInfo` values and a pinned `NO_PROXY`. Git's `http.sslCAInfo`
+`-c http.proxy` and `-c http.sslCAInfo` values; for a host the configuration exempts, Git gets no
+proxy and `NO_PROXY=*` instead of the rules. Git's `http.sslCAInfo`
 replaces Git's own roots, while the gateway adds a configured bundle to Node's roots, so Keiko writes
 one combined bundle to `<stateDir>/git-trust/ca-<sha256>.pem` (mode 0600, written atomically and
 reused). A value Git cannot be given safely (a CA bundle that cannot be written, a control character)
@@ -397,6 +405,11 @@ address a person types is kept with `https://` added when no scheme was typed, t
 case and its default port dropped; another scheme, user information, a query, a fragment and an
 ambiguous path are still refused. An on-premises network's NO_PROXY may name address ranges
 (`10.0.0.0/8`); a range bypasses the proxy for a target written as an address in it.
+
+**The connection also names the server for code delivery (2026-12-24).** The Coding Workbench and the
+Git Client have no list of GitHub servers, no client and no token of their own. A checkout belongs to
+an Enterprise server only while a current GitHub Pod holds its repository, and every read and write
+goes through that Pod's connection (ADR-0086 D13).
 
 **A failed job's log follows one redirect (owner decision 2026-12-08).** GitHub answers
 `GET /repositories/{id}/actions/jobs/{job_id}/logs` with a redirect to its log storage. Only that
@@ -902,8 +915,8 @@ server error, a redirect, non-JSON data, an inactive identity, a caller cancella
 observation (the credential changed meanwhile) and any exception thrown out of the probe port. An
 inconclusive 401 is returned as `authentication: "unconfirmed"`, the request is refused with the
 closed write-failure reason `auth-unverified`, the credential is kept and the Hub still shows its
-verified state. The person reads that Jira could not be verified right now and to try again; it
-never claims an expired token and carries no host or identity. A probe exception is reported once
+verified state. The next step depends on the operation. The message carries no host or identity
+and makes no claim about token expiry. A probe exception is reported once
 through the diagnostic port with its class and frames. A positive identity read is reused for the
 same credential generation and verification revision for a fixed ten seconds
 (`JIRA_IDENTITY_PROBE_WINDOW_MS`), which bounds a tool loop of permission 401s to one identity read
@@ -965,6 +978,12 @@ given up. A waiter's `probe-shared` line carries the cause the shared read ended
 parent correlation to the caller that started it. In the Confluence comment lane an unconfirmed
 401 stops the run like the item path; a confirmed one is a missing permission and degrades to a
 page without comments, exactly like a 403.
+
+For a Jira read with `auth-unverified`, Chat and Coding Workbench ask the person to verify the Jira
+connection in Knowledge Pods. The model receives the same next step. The warning makes no inference
+about whether the call was sent or whether a token expired. The existing `atlassian.connection.checked`
+line carries the probe outcome. Only the closed failure reason drives the notice. Incomplete reports
+retain their progress, and the Workbench keeps the original message in Technical details.
 
 The decision reaches every read, not only the write executor. The single status-to-reason owner for
 reads (`failureReasonForResponse`, used by the live search, the sync adapters and the report read)
@@ -1814,6 +1833,17 @@ marked identity, a confirmed difference in description or resolved parent, or a 
 label verified against a different stored link scope identifies other work. For a
 linked request, a version marker verified against the complete unlinked approval
 can establish a distinct original scope even when Jira omits the live link field.
+When two old approvals share a summary and a single historical label, the operator
+can reconcile them in Jira. Check both issue keys against the approved work, the issue
+history, parent and links. Ask the Jira administrator to restore read access to the
+description and labels for the connected account. If an accidental edit removed the
+description, the issue owner can restore the reviewed original from Jira history,
+including the source footer. Keep the historical labels intact. Retry the original
+approval after verifying that exactly one issue matches each item. Keiko reads both
+issues again and returns the existing keys without a create or update. If the history
+cannot establish the original scope or two issues still match, leave the draft paused
+for the project owner. Never copy a marker between issues or guess a blank description.
+
 An explicit null description is blank. Missing evidence cannot establish a difference. Reuse requires
 one issue key and numeric ID across the results. Reusing any match requires the same summary, description and resolved
 parent. Reconciliation applies the writer's trace replacement to the submitted description
@@ -2101,9 +2131,11 @@ note, the history sent to the model, recalled excerpts and the Git change descri
 the answer as cut off, neither the deterministic nor the model-written summary takes anything from
 it, and memory learning reads the person's words but not the unfinished text. A later run of the same turn that
 finishes the very same text withdraws the record (`answer-whole`). A cut answer gets no correction
-round: a claimed effect in it is only marked. After settled tool calls the turn still answers from
-their receipts (#4355), now with the true reason `output-exhausted`, and a cut correction round
-leaves the finished answer standing. A cut with no text is `GATEWAY_OUTPUT_EXHAUSTED`. Answers
+round: a claimed effect in it is only marked. A turn keeps its unfinished text like a turn without
+calls only when every call settled as a known read (FU-1225-04.11). Git, GitHub and MCP writes leave
+no mutation outcome, so the reads are a closed list of tool names; a write, a staged draft, an MCP
+or other unlisted tool, or an unsettled call makes the turn answer from its receipts (#4355), with the true reason `output-exhausted`. A cut correction
+round leaves the finished answer standing. A cut with no text is `GATEWAY_OUTPUT_EXHAUSTED`. Answers
 grounded in connected folders and Knowledge Pods carry no record; they state the cut as the
 `incomplete-answer` marker of their uncertainty list, which later turns read like a record.
 
@@ -2645,6 +2677,13 @@ list beyond 300 lines, or beyond what fits the tool result's 65,536-byte string 
 says how many it left out); the full lists are paged through `section` (`statuses`,
 `epics`, `deviations`, `orphans`, `uncovered`, `requirements`, `assignees`, `sprints`) and `section: "comment"` returns the
 exact numbers-and-keys text for `jira.comment`, so posting the report stays a normal approved write.
+In a report turn or Workbench run the connector checks a comment with figures against that computed
+text before dispatch, including edits and Full access (#4235). It renders the body again from the
+owner's complete report on the current connection. A mismatch is a local field refusal. The model
+can fetch the comment section and submit its exact text. This keeps the reviewed arguments, journal
+digest and dispatched body in agreement. The current report id stays private to the turn or run.
+Follow-up messages use the owner's newest retained report until another report is selected.
+The existing provider result and mutation journal record the refusal without the figures.
 A section page the model does not size is the largest one (100 entries), and every page is cut
 before the entry that would take its items past half of the tool's result bound; `nextStartAt`
 continues from there. Each further page is another model round over a growing context: in lab S12
@@ -2832,7 +2871,10 @@ without answer or tool-result bodies.
   call (the whole draft) with the closed reason and the offending references. Nothing is read from
   summaries, labels or descriptions. A valid reference adds the labels `keiko-requirement`,
   `keiko-doc-<scope>`, `keiko-req-<id>`, `keiko-rev-<12 hex of the content digest>` (and
-  `keiko-ac-<id>-AC<n>`) and a plain-text footer `----` / `Keiko traceability` with the source
+  `keiko-ac-<id>-AC<n>` for each criterion). When the same issue traces both a whole requirement
+  and one of its criteria, `keiko-ac-<id>-all` keeps both references recoverable from labels alone.
+  A legacy criterion label with its parent and no such marker keeps the narrower meaning.
+  Keiko also writes a plain-text footer `----` / `Keiko traceability` with the source
   location, the document and requirement digests and the closed finding codes, closed by the line
   `End of Keiko traceability`. The footer passes the Chat content redactor and is neutralized for
   Jira wiki markup. On create the connector applies them only where the create screen offers the
@@ -3065,9 +3107,17 @@ against the prior fingerprint set produces `addedItems | changedItems | removedI
 unchangedItems` counts plus `failedItems` and `deniedItems` — the same closed shape as
 `ManualRefreshChangeCounts` minus `movedPages`/`movedItems`, which does not apply: Atlassian item
 keys are stable identifiers assigned by the provider, not resolved paths, so there is no rename/move
-case to detect. A run that did not apply (cancelled, or failed before commit) reports zero for
-added/changed/removed, exactly as `computeManualRefreshChangeSummary` already does for the
-HTML-manual case, so a partial or aborted run can never be misread as "nothing changed upstream."
+case to detect. A temporary item fetch failure keeps its last indexed content, citation target and
+fingerprint. The sync reports that item as failed and clears the incremental cutoff so the next
+sync fetches it again. The provider also retries items outside the baseline on the next sync.
+A confirmed permission denial or departure from the approved enumeration
+withdraws the item. Removing the documents from a Pod keeps its approved connector scope so a
+later sync can refill it. Removing the connector source itself revokes that approval.
+A run that did not apply (cancelled, or failed before the sync baseline is published) reports zero for
+added/changed/removed in its sync summary. A complete enumeration still withdraws verified
+departures and denials before indexing. A failed replacement leaves those withdrawals in force.
+HTML manual refresh similarly withholds inferred changes from an unapplied crawl and reports
+independently confirmed and stored withdrawals.
 
 **Degradation states map onto the existing `KnowledgePodReadiness` vocabulary** rather than
 inventing a connector-local status set:
@@ -3081,12 +3131,15 @@ inventing a connector-local status set:
 | `failed` | `error` |
 | `cancelled` | unchanged (the pod keeps its pre-run readiness; a cancelled run neither advances nor downgrades it, mirroring the existing "not applied" handling in `computeManualRefreshChangeSummary`) |
 
-**Cancellation semantics:** an in-flight sync run is cancelled by aborting the underlying HTTP
-requests (the same `AbortSignal` composition `gatewayFetch` already supports for `timeoutMs`).
-Cancellation happens before the next page boundary; nothing is partially applied — the fingerprint
-replace and the Local Knowledge index update happen once, atomically, at the end of a completed
-run, so a cancelled run commits nothing and the pod's prior successful state remains fully intact
-and queryable throughout.
+**Cancellation semantics.** Pause names the admitted connector job and passes its abort signal
+through fetching and indexing. A cancelled fetch leaves the previous index usable. Once indexing
+starts, a complete replacement is published with its passages and vectors in one transaction per
+document. A document whose replacement was interrupted keeps its previous published content if
+the source still permits it. Cancellation leaves the previous sync baseline available for the
+next retry and reports the terminal job as cancelled.
+
+An open change of the central search model can prevent a sync from applying its fetched items.
+The sync reports this wait separately and keeps the previous index and the connector approval.
 
 ### D6 — Evidence and audit shape
 

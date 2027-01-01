@@ -1,3 +1,5 @@
+import { CHAT_ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
+import { ASK_HUMAN_CHAT_TOOL_ID } from "./ask-human/chat-catalog.js";
 import { currentOwnAssessmentPolicy, type UiHandlerDeps } from "./deps.js";
 import { connectedSearchNoEvidenceAnswer } from "./grounded-faithfulness.js";
 import { logGroundedToolRound } from "./chat-activity.js";
@@ -191,21 +193,34 @@ export async function callPluralGroundedSynthesis(
 
 /** Add only this turn's published observations before charging the complete repair prompt. */
 function pluralSynthesisRequest(input: PluralSynthesisCall): GatewayCallRequest {
-  const turn = input.deps?.chatToolTurn;
-  if (input.purpose !== "citation-repair" || turn === undefined) return input.request;
-  return turn.readOnlySynthesisRequest({
-    ...input.request,
-    toolCatalog: undefined,
-    messages: [
-      ...input.request.messages,
-      {
-        role: "system",
-        content:
-          groundedToolEvidenceGuidance(turn) +
-          " This is a citation-only repair. Preserve the original answer and its observed tool facts; add supported document markers only. No tools are offered and no operation may be repeated.",
-      },
-    ],
-  });
+  return input.purpose === "citation-repair"
+    ? projectGroundedCitationRepairRequest(input.request, input.deps?.chatToolTurn)
+    : input.request;
+}
+
+/** The same tool-free request is used to size, admit and dispatch a citation repair. */
+export function projectGroundedCitationRepairRequest(
+  request: GatewayCallRequest,
+  turn: ChatToolTurnPort | undefined,
+  publishElision = true,
+): GatewayCallRequest {
+  if (turn === undefined) return request;
+  return turn.readOnlySynthesisRequest(
+    {
+      ...request,
+      toolCatalog: undefined,
+      messages: [
+        ...request.messages,
+        {
+          role: "system",
+          content:
+            groundedToolEvidenceGuidance(turn) +
+            " This is a citation-only repair. Preserve the original answer and its observed tool facts; add supported document markers only. No tools are offered and no operation may be repeated.",
+        },
+      ],
+    },
+    publishElision,
+  );
 }
 
 /**
@@ -285,6 +300,30 @@ function bindSentEvidence(
   if (sources !== undefined) toolTurn.bindEvidenceSources(sources);
 }
 
+/** Only the bound offer for this round can authorize naming the information tool in guidance. */
+function groundedModel(
+  model: ModelPort,
+  guidance: GatewayCallRequest["messages"][number],
+): ModelPort {
+  return {
+    ...model,
+    call: (round, signal): Promise<NormalizedResponse> => {
+      const catalog = round.toolCatalog;
+      if (
+        catalog?.kind !== "bound" ||
+        !catalog.offered.toolRefs.some((ref) => ref.canonicalId === ASK_HUMAN_CHAT_TOOL_ID)
+      )
+        return model.call(round, signal);
+      const messages = round.messages.map((message) =>
+        message === guidance
+          ? { ...message, content: `${message.content} ${CHAT_ASK_HUMAN_GUIDANCE}` }
+          : message,
+      );
+      return model.call({ ...round, messages }, signal);
+    },
+  };
+}
+
 /** Productive answers offer tools; citation repair only inserts markers through the same model port. */
 export async function callGroundedSynthesisModel(
   model: ModelPort,
@@ -313,15 +352,13 @@ export async function callGroundedSynthesisModel(
   }
   if (toolTurn === undefined) return model.call(request, signal);
   bindSentEvidence(toolTurn, options?.evidenceSources);
-  const messages = [
-    ...withFolderToolClause(request.messages, toolTurn),
-    {
-      role: "system" as const,
-      content: groundedToolTurnGuidance(toolTurn) + requirementCoverageNote(options?.coverage),
-    },
-  ];
+  const guidance = {
+    role: "system" as const,
+    content: groundedToolTurnGuidance(toolTurn) + requirementCoverageNote(options?.coverage),
+  };
+  const messages = [...withFolderToolClause(request.messages, toolTurn), guidance];
   const result = await toolTurn.call(
-    model,
+    groundedModel(model, guidance),
     { ...request, messages },
     signal,
     (response) => {

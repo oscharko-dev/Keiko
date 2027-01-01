@@ -32,9 +32,9 @@ export function isolateCodingHistory(store: UiStore, history: CodingHistoryStore
       requireOrdinary(id);
       return store.updateChat(id, patch, options);
     },
-    deleteChat: (id): void => {
+    deleteChat: (id, correlationId): void => {
       requireOrdinary(id);
-      store.deleteChat(id);
+      store.deleteChat(id, correlationId);
     },
     updateChatToolTranscript: ordinaryTranscriptUpdater(store, requireOrdinary),
     chatToolTranscriptSize: ordinaryTranscriptSize(store, requireOrdinary),

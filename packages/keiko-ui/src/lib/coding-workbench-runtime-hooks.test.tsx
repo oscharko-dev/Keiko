@@ -1316,7 +1316,10 @@ describe("useCodingWorkbenchRuntimeMutations", () => {
               : vi.mocked(startCodingWorkbenchRuntime).mock.calls[0]?.[0].requestId;
           expect(requestId).toEqual(expect.any(String));
           expect(reportClientDiagnostic).toHaveBeenCalledWith(expect.any(String), {
-            codingWorkbenchInteraction: { interaction: "start-cancelled" },
+            codingWorkbenchInteraction: {
+              interaction: "start-cancelled",
+              startCancelReason: "window-closed",
+            },
             correlationId: requestId,
             ...(kind === "retry" ? { parentCorrelationId: prior.runId } : {}),
           });

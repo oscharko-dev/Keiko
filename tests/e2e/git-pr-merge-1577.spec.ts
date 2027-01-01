@@ -1,3 +1,8 @@
+import { gitStatus } from "./support/git-status.js";
+import {
+  assertBlockedPullRequestPolicy,
+  assertPendingMergeChecks,
+} from "./support/git-delivery-readiness.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Page, type Route } from "@playwright/test";
 import { execFileSync } from "node:child_process";
@@ -77,26 +82,6 @@ function json(route: Route, body: unknown): Promise<void> {
   });
 }
 
-function statusBody(root: string): unknown {
-  return {
-    schemaVersion: "1",
-    root,
-    repositoryRoot: root,
-    state: "available",
-    available: true,
-    branch: "feat/issue-1577",
-    detached: false,
-    clean: true,
-    stagedCount: 0,
-    unstagedCount: 0,
-    untrackedCount: 0,
-    conflictedCount: 0,
-    changes: [],
-    truncated: false,
-    maxChanges: 500,
-  };
-}
-
 function summaryBody(root: string): unknown {
   return {
     schemaVersion: "1",
@@ -159,7 +144,13 @@ function remotesBody(root: string): unknown {
     repositoryRoot: root,
     state: "available",
     available: true,
-    remotes: [{ name: "origin", fetchUrl: "git@github.com:oscharko-dev/Keiko.git" }],
+    remotes: [
+      {
+        name: "origin",
+        fetchUrl: "git@github.com:oscharko-dev/Keiko.git",
+        github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+      },
+    ],
     truncated: false,
   };
 }
@@ -213,6 +204,7 @@ function mergePreviewBody(): unknown {
     riskSeverity: 4,
     requestedStrategy: "squash",
     requestedStrategyEligible: true,
+    mergeAuthority: "available",
     eligibleStrategies: ["squash", "provider-default"],
     selectedDefaultStrategy: "squash",
     recommendation: "blocked",
@@ -265,7 +257,9 @@ async function interceptProjectRoutes(page: Page, fixtureRoot: string): Promise<
 }
 
 async function interceptGitReadRoutes(page: Page, fixtureRoot: string): Promise<void> {
-  await page.route("**/api/git/status**", (route) => json(route, statusBody(fixtureRoot)));
+  await page.route("**/api/git/status**", (route) =>
+    json(route, gitStatus(fixtureRoot, "feat/issue-1577")),
+  );
   await page.route("**/api/git/summary**", (route) => json(route, summaryBody(fixtureRoot)));
   await page.route("**/api/git/branches**", (route) => json(route, branchListBody(fixtureRoot)));
   await page.route("**/api/git/history**", (route) => json(route, historyBody(fixtureRoot)));
@@ -409,20 +403,16 @@ test("Git window embeds Pull Request and Merge repository operations", async ({ 
   await page.getByRole("button", { name: "Create Pull Request" }).click();
   const prPanel = page.getByRole("region", { name: "Pull Request", exact: true });
   await expect(prPanel).toBeVisible();
-  // #3394 review: pre-existing gap, unrelated to this fix — confirmed still present at the freeze
-  // commit. `getByLabel` substring-matches by default, and the PR-description panel (#3399) added
-  // its own field whose aria-label ("Description repository (owner/repo)") contains this same text.
-  await expect(prPanel.getByLabel("Repository (owner/repo)", { exact: true })).toHaveValue(
-    "oscharko-dev/Keiko",
-  );
-  await expect(prPanel.getByLabel("Head branch")).toHaveValue("feat/issue-1577");
-  await expect(prPanel.getByLabel("Base branch")).toHaveValue("main");
+  // The repository and the branch in use are facts, not fields (design-system/git-window.html).
+  await expect(prPanel.getByTestId("gpr-facts")).toContainText("oscharko-dev/Keiko");
+  await expect(prPanel.getByTestId("gpr-facts")).toContainText("feat/issue-1577");
+  await expect(prPanel.getByLabel("Into", { exact: true })).toHaveValue("main");
   await expect(page.getByText("git@github.com:oscharko-dev/Keiko.git")).toHaveCount(0);
   // #3394 review: pre-existing gap, unrelated to this fix — confirmed still present at the freeze
   // commit. The PR-description panel (#3399) added its own "Preview description" button, whose
   // accessible name contains "Preview" as a substring, so the unqualified locator became ambiguous.
   await prPanel.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(prPanel.locator('[data-field="policy"]')).toContainText("policy-pack-blocked");
+  await assertBlockedPullRequestPolicy(prPanel);
   expect(ledger.prPreviews).toHaveLength(1);
 
   // #2955: the control is labelled "Back to changes" (gitClientWindow.action.backToDiff); the old
@@ -440,8 +430,7 @@ test("Git window embeds Pull Request and Merge repository operations", async ({ 
   await expect(mergePanel.getByLabel("Repository (owner/repo)")).toHaveValue("oscharko-dev/Keiko");
   await mergePanel.getByLabel("Pull Request number").fill("1577");
   await mergePanel.getByRole("button", { name: "Preview", exact: true }).click();
-  await expect(mergePanel.getByText("required-checks-pending")).toBeVisible();
-  await expect(mergePanel.getByText("refresh-merge-readiness")).toBeVisible();
+  await assertPendingMergeChecks(mergePanel);
   expect(ledger.mergePreviews).toHaveLength(1);
 
   await page.locator('[data-window-id="issue-1577-git-pr-merge"]').screenshot({

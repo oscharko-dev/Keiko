@@ -485,6 +485,16 @@ describe("a turn carried on the page's stream", () => {
     expect(carriedTurnRequests(answer)).toBe(2);
   });
 
+  it("counts a direct retry only on the accepted route of that name", async () => {
+    const { page } = await openedPage();
+    const answer = await answerToChatTurn(sendTurn(page, "shared-key", "stream").request);
+    const headers = { [CORRELATION]: "shared-key", "x-play": "refuse" };
+    await page.send("POST", "/api/chats", headers, {}).request.response();
+    expect(carriedTurnRequests(answer)).toBe(1);
+    await page.send("POST", TURN_PATH, headers, {}).request.response();
+    expect(carriedTurnRequests(answer)).toBe(2);
+  });
+
   it("does not count the direct send that follows a refusal to carry", async () => {
     const page = observedPage();
     const first = sendTurn(page, "resent-after-refusal", "stream").request;

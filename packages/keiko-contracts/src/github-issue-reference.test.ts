@@ -231,3 +231,32 @@ describe("findGitHubIssueReferences", () => {
     ).toEqual([]);
   });
 });
+
+describe("an issue URL of a connected server", () => {
+  const webUrl = "https://git.example.test/github";
+
+  it.each([`${webUrl}/acme/app/issues/7`, "https://GIT.example.test/github/acme/app/issues/7"])(
+    "reads %s below the web address of its server",
+    (input) => {
+      expect(parseGitHubIssueReference(input, { webUrl })).toMatchObject({
+        ok: true,
+        reference: { ownerAndRepo: "acme/app", issueNumber: 7 },
+      });
+    },
+  );
+
+  it.each([
+    ["github.com", "https://github.com/acme/app/issues/7"],
+    ["another path of the server", "https://git.example.test/acme/app/issues/7"],
+    ["a longer host", "https://git.example.test.attacker.test/github/acme/app/issues/7"],
+    ["a longer path", "https://git.example.test/github-2/acme/app/issues/7"],
+    ["plain http", "http://git.example.test/github/acme/app/issues/7"],
+    ["the server as the user", "https://git.example.test@attacker.test/github/acme/app/issues/7"],
+  ])("refuses an address on %s", (_case, input) => {
+    expect(parseGitHubIssueReference(input, { webUrl })).toMatchObject({ ok: false });
+  });
+
+  it("refuses the server's address where only github.com is known", () => {
+    expect(parseGitHubIssueReference(`${webUrl}/acme/app/issues/7`)).toMatchObject({ ok: false });
+  });
+});

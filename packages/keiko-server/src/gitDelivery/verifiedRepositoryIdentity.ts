@@ -4,32 +4,60 @@ import {
   type NodeGitWorktreeReaderDeps,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
 import type { CodingRuntimeTrustedContext } from "../coding-runtime/runtimeAuthorityService.js";
-import { githubOwnerAndRepoFromRemoteUrl } from "./branchProtectionPreflight.js";
+import {
+  githubComRepositoryOrigin,
+  githubOriginDigest,
+  remoteNamesGitHubDigest,
+  type GitHubRepositoryOrigin,
+  type GitHubRepositoryOriginResolver,
+} from "../github/repositoryOrigin.js";
 
 export type VerifiedRepositoryIdentity = NonNullable<
   CodingRuntimeTrustedContext["repositoryIdentity"]
 >;
 
+export interface VerifiedRepositoryIdentityOptions {
+  readonly aliases?: readonly string[] | undefined;
+  /** Which GitHub server and repository a remote is. Absent, only github.com is recognised. */
+  readonly resolveOrigin?: GitHubRepositoryOriginResolver | undefined;
+  /**
+   * The digest the run was admitted with, for every read after admission. While the remote still
+   * names it, the run keeps the kind it started with: connecting a GitHub server does not promote a
+   * running task, and removing the connection does not read as a replaced repository.
+   */
+  readonly admittedDigest?: string | undefined;
+}
+
+function admittedIdentity(
+  remoteUrl: string,
+  digest: string,
+): VerifiedRepositoryIdentity | undefined {
+  if (remoteNamesGitHubDigest(remoteUrl, digest)) return { kind: "github-origin", digest };
+  return foreignOriginDigest(remoteUrl) === digest ? { kind: "foreign-origin", digest } : undefined;
+}
+
 /** One origin identity producer for both admission and every subsequent live Git boundary. */
 export async function readVerifiedRepositoryIdentity(
   deps: NodeGitWorktreeReaderDeps,
   localDigest: string,
-  aliases?: readonly string[],
+  options: VerifiedRepositoryIdentityOptions = {},
 ): Promise<VerifiedRepositoryIdentity> {
-  const configured = aliases ?? (await readGitRemoteAliases(deps));
+  const configured = options.aliases ?? (await readGitRemoteAliases(deps));
   if (!configured.includes("origin")) return { kind: "local", digest: localDigest };
   const remoteUrl = await readGitRemoteUrl(deps, "origin");
-  const remote = githubOwnerAndRepoFromRemoteUrl(remoteUrl);
-  if (remote !== undefined) {
-    return { kind: "github-origin", digest: codingWorkbenchRemoteDigest(remote) };
-  }
-  // #3565 Observation 18: an `origin` on any other host — a customer's own Git server — is a
-  // repository the Workbench can run in. It carries no GitHub identity, so issue binding and
-  // GitHub delivery stay unavailable, but a local coding run must start. This used to throw
-  // `verified-commit-remote-unsupported`, and every customer whose code is not on github.com saw
-  // the generic authority failure on their first run.
+  const admitted =
+    options.admittedDigest === undefined
+      ? undefined
+      : admittedIdentity(remoteUrl, options.admittedDigest);
+  if (admitted !== undefined) return admitted;
+  const origin = (options.resolveOrigin ?? githubComRepositoryOrigin)(remoteUrl);
+  if (origin !== undefined) return { kind: "github-origin", digest: githubOriginDigest(origin) };
+  // #3565 Observation 18: an `origin` on any other host — a customer's own Git server that no
+  // GitHub Pod holds — is a repository the Workbench can run in. It carries no GitHub identity, so
+  // issue binding and GitHub delivery stay unavailable, but a local coding run must start. This
+  // used to throw `verified-commit-remote-unsupported`, and every customer whose code is not on
+  // github.com saw the generic authority failure on their first run.
   return { kind: "foreign-origin", digest: foreignOriginDigest(remoteUrl) };
 }
 
@@ -71,17 +99,18 @@ function withoutCredentialsQueryAndFragment(remote: string): string {
 }
 
 /**
- * Resolves the workspace's own live `owner/repo` from its `origin` remote, or `undefined` when no
- * GitHub-shaped origin is configured. Read-only, and — unlike `readVerifiedRepositoryIdentity`
- * above — never falls back to a caller-supplied identity: a Git-delivery mutation route binding a
- * client-supplied `ownerAndRepo` to the workspace's real remote (#3384 B5-8) has nothing legitimate
- * to bind to when the workspace carries no verifiable GitHub origin, so that case must read as "no
- * match", never as an accepted local identity.
+ * Resolves the workspace's own live GitHub repository from its `origin` remote, or `undefined` when
+ * that remote is neither on github.com nor held by a connected GitHub Pod. Read-only, and — unlike
+ * `readVerifiedRepositoryIdentity` above — never falls back to a caller-supplied identity: a
+ * Git-delivery mutation route binding a client-supplied `ownerAndRepo` to the workspace's real
+ * remote (#3384 B5-8) has nothing legitimate to bind to when the workspace carries no verifiable
+ * GitHub origin, so that case must read as "no match", never as an accepted local identity.
  */
-export async function readVerifiedGitHubOwnerAndRepo(
+export async function readVerifiedGitHubOrigin(
   deps: NodeGitWorktreeReaderDeps,
-): Promise<string | undefined> {
+  resolveOrigin: GitHubRepositoryOriginResolver,
+): Promise<GitHubRepositoryOrigin | undefined> {
   const aliases = await readGitRemoteAliases(deps);
   if (!aliases.includes("origin")) return undefined;
-  return githubOwnerAndRepoFromRemoteUrl(await readGitRemoteUrl(deps, "origin"));
+  return resolveOrigin(await readGitRemoteUrl(deps, "origin"));
 }

@@ -11,6 +11,7 @@ import {
   expectFormatActionAvailability,
 } from "./support/editor-document-actions.js";
 import { clickWindowChromeButton } from "./support/window-chrome.js";
+import { isBenignWebKitResizeObserverDelivery } from "./support/editorWorkspace.js";
 import { isBenignMonacoCancellation } from "./support/monaco-cancellation.js";
 
 // Issue #1380 (Epic #1491), ADR-0068 D8 item 4 — packaged-app browser e2e for the built-in editor
@@ -117,12 +118,14 @@ function formattingSource(file: FixtureFile): EditorBuiltinFormattingSource {
 
 function collectPageErrors(page: Page): () => void {
   const errors: string[] = [];
+  const browserName = page.context().browser()?.browserType().name();
   page.on("pageerror", (error) => {
     // Monaco can surface a benign cancellation as an unhandled page error when a language-feature
     // request (formatting, completion, …) is superseded mid-flight. Keep the guard strict for every
     // real app error, but do not fail on that editor-internal cancellation noise (same filter the
     // release-smoke suite uses).
     if (isBenignMonacoCancellation(error)) return;
+    if (isBenignWebKitResizeObserverDelivery(browserName, error)) return;
     errors.push(error.message);
   });
   return () => {
@@ -374,20 +377,36 @@ test(`AC2 theme and tokenisation stay stable across a page reload ${TAG}`, async
     const editorWindow = await openInEditor(page, SCSS_FILE);
     const monaco = editorWindow.locator(".monaco-editor").first();
     await expect(monaco).toBeVisible();
-    const tokenSpan = editorWindow.locator(".monaco-editor .view-line span[class*='mtk']").first();
-    await expect(tokenSpan).toBeVisible({ timeout: 20_000 });
-    // Monaco paints the themed editor surface on `.monaco-editor-background`; reading the computed
-    // colour there (not the `.monaco-editor` shell, which is often transparent) is the stable theme
-    // signal. The `data-theme` document attribute corroborates which theme is active.
-    const editorBackground = await editorWindow
-      .locator(".monaco-editor .monaco-editor-background")
-      .first()
-      .evaluate((node) => getComputedStyle(node).backgroundColor);
-    const tokenColour = await tokenSpan.evaluate((node) => getComputedStyle(node).color);
-    const documentTheme = await page.evaluate(
-      () => document.documentElement.getAttribute("data-theme") ?? "",
-    );
-    return { editorBackground, tokenColour, documentTheme };
+    // Monaco replaces the visible lines during tokenisation. A handle resolved
+    // before that paint can be detached by the time getComputedStyle runs.
+    const sample = { editorBackground: "", tokenColour: "", documentTheme: "" };
+    await expect
+      .poll(
+        async () => {
+          const current = await monaco.evaluate((editor) => {
+            const surface = editor.querySelector(".monaco-editor-background");
+            const token = editor.querySelector(".view-line span[class*='mtk']");
+            if (
+              !surface ||
+              !token?.isConnected ||
+              !token.checkVisibility({ visibilityProperty: true })
+            )
+              return null;
+            const box = token.getBoundingClientRect();
+            if (!box.width || !box.height) return null;
+            return {
+              tokenColour: getComputedStyle(token).color,
+              editorBackground: getComputedStyle(surface).backgroundColor,
+              documentTheme: document.documentElement.getAttribute("data-theme") ?? "",
+            };
+          });
+          if (current) Object.assign(sample, current);
+          return current?.tokenColour;
+        },
+        { timeout: 20_000 },
+      )
+      .toBeTruthy();
+    return sample;
   };
 
   const before = await captureThemeAndToken();

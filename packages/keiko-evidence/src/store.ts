@@ -21,9 +21,12 @@ import {
   rmSync,
   writeSync,
   type Stats,
+  constants,
+  utimesSync,
 } from "node:fs";
-import { randomUUID } from "node:crypto";
-import { join, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { dirname, join, resolve } from "node:path";
+import { configuredDirectory } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import type { DatabaseSync } from "node:sqlite";
 import { sortedStrings } from "@oscharko-dev/keiko-contracts/runtime/stable-order";
 import { assertSqliteStatePath } from "@oscharko-dev/keiko-security/fs-hardening";
@@ -49,6 +52,11 @@ const MANIFEST_SUFFIX = ".json";
 const MANIFEST_LOCK_SUFFIX = ".lock";
 const MANIFEST_LOCK_TIMEOUT_MS = 5_000;
 const MANIFEST_LOCK_POLL_MS = 25;
+// A waiter refreshes its mark at every poll. A new writer pauses long enough for one more poll of
+// every waiter, and a mark that was not refreshed belongs to a waiter that is gone.
+const MANIFEST_LOCK_YIELD_MS = 2 * MANIFEST_LOCK_POLL_MS;
+const MANIFEST_LOCK_MARK_FRESH_MS = 4 * MANIFEST_LOCK_POLL_MS;
+const MANIFEST_LOCK_YIELD_STEP_MS = 2;
 const MANIFEST_RECLAIM_GUARD = ".manifest-reclaim.sqlite";
 const RECLAIM_UNAVAILABLE = "evidence update lock recovery is unavailable";
 const SQLITE_LOCK_CONTENTION = new Set([5, 6]);
@@ -64,6 +72,8 @@ interface PendingManifestLockRelease {
 const pendingManifestLockReleases = new Map<string, PendingManifestLockRelease>();
 const queuedManifestLockReleases = new Set<string>();
 const MANIFEST_RELEASES_PER_TICK = 8;
+const MAX_DEFERRED_STAGES = 256;
+const deferredStages: { path: string; stamp: string }[] = [];
 let manifestReleaseTimer: NodeJS.Timeout | undefined;
 
 // POSIX limits filenames to 255 bytes. Exceeding this causes an ENAMETOOLONG error whose message
@@ -94,7 +104,7 @@ export function resolveEvidenceDir(
   explicit: string | undefined,
   env: Readonly<Record<string, string | undefined>> | undefined,
 ): string {
-  return explicit ?? env?.KEIKO_EVIDENCE_DIR ?? DEFAULT_EVIDENCE_DIR;
+  return explicit ?? configuredDirectory(env?.KEIKO_EVIDENCE_DIR) ?? DEFAULT_EVIDENCE_DIR;
 }
 
 // Re-export shim: EvidenceStore port interface lives in @oscharko-dev/keiko-contracts (issue #158).
@@ -378,33 +388,100 @@ function tryPublishManifestLock(realBase: string, lockPath: string): string | un
   }
 }
 
+// The lock itself has no queue: a writer that releases and comes straight back takes it again
+// while every waiter sleeps, until a waiter reaches its deadline and its record is lost. The mark
+// is advice only. It orders writers, never grants the lock, so no failure here may fail an update.
+function waiterMarkPath(realBase: string, runId: string): string {
+  const digest = createHash("sha256").update(runId).digest("hex").slice(0, 32);
+  return resolveWithinWorkspace(realBase, `wait-${digest}${MANIFEST_LOCK_SUFFIX}`);
+}
+
+// A mark that cannot be read or written only costs the ordering: the lock itself decides who
+// writes, and a folder that is really unusable fails there with its own error.
+function adviseOrder(step: () => void): void {
+  try {
+    step();
+  } catch {
+    return;
+  }
+}
+
+function markWaiting(markPath: string): void {
+  adviseOrder(() => {
+    // Windows has no O_NOFOLLOW, so a link at the mark's path is refused before it is opened.
+    if (lstatSync(markPath, { throwIfNoEntry: false })?.isSymbolicLink() === true) return;
+    const noFollow = typeof constants.O_NOFOLLOW === "number" ? constants.O_NOFOLLOW : 0;
+    closeSync(openSync(markPath, constants.O_WRONLY | constants.O_CREAT | noFollow, 0o600));
+    const now = new Date();
+    utimesSync(markPath, now, now);
+  });
+}
+
+function clearWaitingMark(markPath: string): void {
+  adviseOrder(() => {
+    rmSync(markPath, { force: true });
+  });
+}
+
+// The pause ends as soon as the waiter holds the lock, so it costs one hand-over, not a full pause.
+// It is bounded by elapsed time as well: a coarse timer stretches every short sleep.
+function pauseWhileFree(lockPath: string): void {
+  const until = performance.now() + MANIFEST_LOCK_YIELD_MS;
+  for (let paused = 0; paused < MANIFEST_LOCK_YIELD_MS; paused += MANIFEST_LOCK_YIELD_STEP_MS) {
+    if (lstatSync(lockPath, { throwIfNoEntry: false }) !== undefined) return;
+    if (performance.now() >= until) return;
+    sleepSync(MANIFEST_LOCK_YIELD_STEP_MS);
+  }
+}
+
+function yieldToWaiter(markPath: string, lockPath: string): void {
+  adviseOrder(() => {
+    const mark = lstatSync(markPath, { throwIfNoEntry: false });
+    if (mark === undefined) return;
+    if (Math.abs(Date.now() - mark.mtimeMs) < MANIFEST_LOCK_MARK_FRESH_MS) pauseWhileFree(lockPath);
+    else clearWaitingMark(markPath);
+  });
+}
+
 function acquireManifestLock(realBase: string, runId: string): () => void {
   assertValidRunId(runId);
   assertLockFilenameFits(runId);
   const lockPath = resolveWithinWorkspace(realBase, `${runId}${MANIFEST_LOCK_SUFFIX}`);
+  retryDeferredStage(realBase);
   const pendingReleaseFailure = retryOwnedManifestLockRelease(lockPath);
   if (pendingReleaseFailure !== undefined) throw pendingReleaseFailure;
-  const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
-  let stamp = tryPublishManifestLock(realBase, lockPath);
-  while (stamp === undefined) {
-    if (!reclaimDeadManifestLock(realBase, lockPath)) {
-      const remaining = deadline - performance.now();
-      if (remaining <= 0) break;
-      sleepSync(Math.min(remaining, MANIFEST_LOCK_POLL_MS));
-    }
-    stamp = tryPublishManifestLock(realBase, lockPath);
-    if (performance.now() >= deadline) break;
-  }
-  if (stamp === undefined) throw new EvidenceWriteError("evidence update lock is busy");
-  const ownedStamp = stamp;
+  const ownedStamp = takeManifestLock(realBase, runId, lockPath);
+  if (ownedStamp === undefined) throw new EvidenceWriteError("evidence update lock is busy");
   return (): void => {
     finishManifestLock(lockPath, ownedStamp);
   };
 }
 
+function takeManifestLock(realBase: string, runId: string, lockPath: string): string | undefined {
+  const deadline = performance.now() + MANIFEST_LOCK_TIMEOUT_MS;
+  const markPath = waiterMarkPath(realBase, runId);
+  yieldToWaiter(markPath, lockPath);
+  let stamp = tryPublishManifestLock(realBase, lockPath);
+  let waited = false;
+  while (stamp === undefined) {
+    if (!reclaimDeadManifestLock(realBase, lockPath)) {
+      const remaining = deadline - performance.now();
+      if (remaining <= 0) break;
+      waited = true;
+      markWaiting(markPath);
+      sleepSync(Math.min(remaining, MANIFEST_LOCK_POLL_MS));
+    }
+    stamp = tryPublishManifestLock(realBase, lockPath);
+    if (performance.now() >= deadline) break;
+  }
+  if (waited) clearWaitingMark(markPath);
+  return stamp;
+}
+
 function releaseManifestLock(lockPath: string, stamp: string): EvidenceWriteError | undefined {
   try {
     // A later acquisition, including in the same process, owns a different stamp.
+    if (lstatSync(lockPath, { throwIfNoEntry: false })?.isFile() !== true) return undefined;
     if (readLockStamp(lockPath) === stamp) rmSync(lockPath, { force: true });
     return undefined;
   } catch (error) {
@@ -481,8 +558,21 @@ function retryQueuedManifestLockRelease(lockPath: string): void {
   if (performance.now() < pending.retryUntil) {
     queuedManifestLockReleases.add(lockPath);
   } else if (pending.pathKind === "staged") {
-    // Each private link has a unique name. No future acquisition needs to recover it.
     pendingManifestLockReleases.delete(lockPath);
+    // Keep a bounded history during a persistent outage. Private names never recur.
+    if (deferredStages.length >= MAX_DEFERRED_STAGES) deferredStages.shift();
+    deferredStages.push({ path: lockPath, stamp: pending.stamp });
+  }
+}
+
+// Retry one exact generation on a later write in the same validated directory. Rotate failures
+// so one busy link cannot strand the rest, without keeping an idle timer alive.
+function retryDeferredStage(realBase: string): void {
+  const index = deferredStages.findIndex((entry) => dirname(entry.path) === realBase);
+  if (index < 0) return;
+  const [stage] = deferredStages.splice(index, 1);
+  if (stage !== undefined && releaseManifestLock(stage.path, stage.stamp) !== undefined) {
+    deferredStages.push(stage);
   }
 }
 

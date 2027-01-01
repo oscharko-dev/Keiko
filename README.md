@@ -24,13 +24,41 @@
 </p>
 
 <p align="center">
-  <a href="https://github.com/oscharko-dev/Keiko/releases/latest"><strong>Download</strong></a>
-  ·
   <a href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/trust/README.md">Trust overview</a>
   ·
   <a href="#feedback-and-help">Feedback and help</a>
   ·
   <a href="https://www.oscharko.dev">Product page</a>
+</p>
+
+<table>
+  <tr>
+    <th width="50%">Latest</th>
+    <th width="50%">Next</th>
+  </tr>
+  <tr>
+    <td align="center">
+      <a href="https://www.npmjs.com/package/@oscharko-dev/keiko"><img alt="Latest version on npm" src="https://img.shields.io/npm/v/%40oscharko-dev%2Fkeiko/latest?label=latest&amp;color=4EBA87"></a>
+    </td>
+    <td align="center">
+      <a href="https://www.npmjs.com/package/@oscharko-dev/keiko?activeTab=versions"><img alt="Next version on npm" src="https://img.shields.io/npm/v/%40oscharko-dev%2Fkeiko/next?label=next&amp;color=3B82C4"></a>
+    </td>
+  </tr>
+  <tr>
+    <td align="center">Recommended for everyday work. Gets fixes until a proven Next version takes its place.</td>
+    <td align="center">New functions first. Read <em>Before you update</em> before you switch.</td>
+  </tr>
+  <tr>
+    <td align="center"><a href="https://github.com/oscharko-dev/Keiko/releases/latest"><strong>Download Latest</strong></a></td>
+    <td align="center"><!-- next-release --><a href="https://github.com/oscharko-dev/Keiko/releases/tag/v1.15.0"><strong>Download Next</strong></a><!-- /next-release --></td>
+  </tr>
+</table>
+
+<p align="center">
+  With Node.js: <code>npm install -g @oscharko-dev/keiko</code> for Latest,<br />
+  add <code>@next</code> to the package name for Next.<br />
+  Start Keiko with <code>keiko start</code>. Always start it from the same folder so it finds your data.<br />
+  See <a href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md">Install with npm</a> for details.
 </p>
 
 ---
@@ -65,6 +93,18 @@ Keiko stores its data on your computer. Your model provider, the services you co
 Desktop downloads include Node.js. Keiko's own programs in them have no Apple notarization and no Windows code signature, so your computer or your IT department's rules may block the start. See [help with starting Keiko](https://github.com/oscharko-dev/Keiko/blob/dev/docs/troubleshooting/portable-launch-setup.md).
 
 For an unpacked installation, see the [standalone folder package](https://github.com/oscharko-dev/Keiko/blob/dev/docs/release/standalone-folder-package.md). With a supported Node.js installation you can also [install with npm](https://github.com/oscharko-dev/Keiko/blob/dev/docs/install-with-npm.md).
+
+## Set up helpers and models for the Coding Workbench
+
+The Coding Workbench reads your OpenCode settings from your user folder and from the project you work on. Neither is inside the Keiko installation, so an update or a new installation of Keiko does not touch them.
+
+| Applies to        | Windows                                               | Mac                                |
+| ----------------- | ----------------------------------------------------- | ---------------------------------- |
+| All your projects | `C:\Users\<your name>\.config\opencode\opencode.json` | `~/.config/opencode/opencode.json` |
+| One project       | `opencode.json` in the top folder of the project      | the same                           |
+| Your own helpers  | `.opencode\agents\<name>.md` in the project           | `.opencode/agents/<name>.md`       |
+
+If a folder does not exist yet, create it. See [examples and limits](https://github.com/oscharko-dev/Keiko/blob/dev/docs/coding-workbench-opencode-settings.md).
 
 ## For administrators
 

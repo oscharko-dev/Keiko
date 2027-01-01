@@ -15,13 +15,24 @@
 // not produce a trustworthy result (install, start or report missing).
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createRequire } from "node:module";
+import { tmpdir } from "node:os";
+import { playwrightEnvironment } from "./playwright-environment.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { isLabEntryPoint } from "./entry-point.mjs";
 import { namesConcreteTitle } from "./journey-match.mjs";
 import { parseArgs as parsePrepareArgs, prepareArtifact } from "./prepare-artifact.mjs";
-import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
+import { assertCmdQuotable } from "./windows-command.mjs";
 
 const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", "..");
 const CATALOGUE = join(repoRoot, "tests", "e2e", "journeys", "catalogue.json");
@@ -146,9 +157,10 @@ function summaryMarkdown(result) {
   return `${lines.join("\n")}\n`;
 }
 
-function runPlaywright(run, jsonPath) {
-  const npx = hostCommand("npx", [
-    "playwright",
+export function runPlaywright(run, jsonPath, spawn = spawnSync, host = process.env) {
+  // Invoke the installed runner directly so npm cannot add startup options.
+  const args = [
+    createRequire(import.meta.url).resolve("@playwright/test/cli"),
     "test",
     "--config",
     "tests/e2e/config/playwright.config.ts",
@@ -156,19 +168,18 @@ function runPlaywright(run, jsonPath) {
     "--grep",
     run.grep,
     "--reporter=line,json",
-  ]);
-  return spawnSync(npx.command, npx.args, {
-    cwd: repoRoot,
-    stdio: "inherit",
-    // SECURITY-SHELL-OK: true on win32 only, to run npx.cmd; hostCommand quotes every argument
-    // and refuses one that a quoted cmd.exe argument cannot carry literally.
-    shell: npx.shell,
-    env: {
-      ...process.env,
-      KEIKO_E2E_ARTIFACT: join(run.out, "artifact", "artifact.json"),
-      PLAYWRIGHT_JSON_OUTPUT_NAME: jsonPath,
-    },
-  });
+  ];
+  const root = mkdtempSync(join(realpathSync(tmpdir()), "keiko-release-"));
+  try {
+    const record = join(run.out, "artifact", "artifact.json");
+    return spawn(process.execPath, args, {
+      cwd: repoRoot,
+      stdio: "inherit",
+      env: playwrightEnvironment(root, record, jsonPath, host),
+    });
+  } finally {
+    rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+  }
 }
 
 function countStatuses(results) {
@@ -181,15 +192,15 @@ function countStatuses(results) {
   };
 }
 
-function main(argv) {
-  const { prepare, run } = splitArgs(argv);
+export function runReleaseLab(argv, { prepare = prepareArtifact, play = runPlaywright } = {}) {
+  const { prepare: args, run } = splitArgs(argv);
   mkdirSync(run.out, { recursive: true });
   // A report from an earlier run must never stand in for this one.
   for (const name of REPORT_FILES) rmSync(join(run.out, name), { force: true });
   const version = labVersion();
-  const artifact = prepareArtifact(parsePrepareArgs(prepare));
+  const artifact = prepare(parsePrepareArgs(args));
   const jsonPath = join(run.out, "playwright.json");
-  const playwright = runPlaywright(run, jsonPath);
+  const playwright = play(run, jsonPath);
   if (!existsSync(jsonPath)) {
     process.stderr.write("release-lab: Playwright wrote no report; see its output above.\n");
     return 2;
@@ -234,7 +245,7 @@ export function releaseLabExitCode(result, playwrightStatus) {
 
 if (isLabEntryPoint(import.meta.url)) {
   try {
-    process.exitCode = main(process.argv.slice(2));
+    process.exitCode = runReleaseLab(process.argv.slice(2));
   } catch (error) {
     process.stderr.write(
       `release-lab: ${error instanceof Error ? error.message : String(error)}\n`,

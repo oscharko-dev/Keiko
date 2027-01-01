@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import {
   isCodingRuntimeDeliveryResult,
   isCodingRuntimeDeliveryReview,
@@ -95,6 +95,50 @@ describe("authenticated transient draft delivery approval", () => {
       ).toBe(false);
     },
   );
+  it("validates the review server without URL.parse", () => {
+    const parse = Object.getOwnPropertyDescriptor(URL, "parse");
+    try {
+      expect(Reflect.deleteProperty(URL, "parse")).toBe(true);
+      const review = { record: proposed("pr-proposed"), title: "feat: change", body: "Closes #1" };
+      expect(
+        validPending(pending({ ...review, server: "https://git.example.test:8443/github" })),
+      ).toBe(true);
+      for (const server of [
+        "https://[::1",
+        "http://git.example.test/github",
+        "https://user@git.example.test/github",
+        "https://:password@git.example.test/github",
+        "https://git.example.test/github?base=main",
+        "https://git.example.test/github#refs",
+      ]) {
+        expect(validPending(pending({ ...review, server }))).toBe(false);
+      }
+    } finally {
+      if (parse !== undefined) Object.defineProperty(URL, "parse", parse);
+    }
+  });
+  it("propagates unexpected server URL constructor failures", () => {
+    const unexpected = new Error("URL constructor failed unexpectedly");
+    vi.stubGlobal(
+      "URL",
+      new Proxy(URL, {
+        construct(): never {
+          throw unexpected;
+        },
+      }),
+    );
+    try {
+      const review = {
+        record: proposed("pr-proposed"),
+        server: "https://git.example.test:8443/github",
+        title: "feat: change",
+        body: "Closes #1",
+      };
+      expect(() => validPending(pending(review))).toThrow(unexpected);
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
   it.each([
     { record: proposed(), body: "private" },
     { record: proposed("pr-proposed") },

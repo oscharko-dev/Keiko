@@ -10,7 +10,7 @@ import type { AnchorHTMLAttributes, ReactNode } from "react";
 import { ApiError } from "@/lib/api";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { CapsuleDetail, resumeButtonLabel, staleChunksTone } from "./capsule-detail";
-import { contextualStatusText, runErrorText } from "../run-reason-text";
+import { compatibilityReasonLabel, contextualStatusText, runErrorText } from "../run-reason-text";
 import type { CapsuleDetail as CapsuleDetailData } from "@/lib/local-knowledge-api";
 import type {
   CapsuleContextualRetrievalHealth,
@@ -268,6 +268,10 @@ describe("CapsuleDetail — overview section", () => {
     });
 
     expect(screen.getByRole("link", { name: /^All pods$/i })).toHaveAttribute(
+      "data-variant",
+      "ghost",
+    );
+    expect(screen.getByRole("link", { name: /^All pods$/i })).toHaveAttribute(
       "href",
       "/local-knowledge",
     );
@@ -461,6 +465,22 @@ describe("CapsuleDetail — index status section", () => {
       status.queryByText("Index and vectors are aligned for processed documents."),
     ).not.toBeInTheDocument();
   });
+
+  it.each([
+    [1, "warn"],
+    [2, "danger"],
+  ] as const)(
+    "marks %i unreadable of two according to remaining coverage",
+    async (failedDocuments, tone) => {
+      const detail = {
+        ...FULL_DETAIL,
+        health: { ...BASE_HEALTH, documentCount: 2, failedDocuments, skippedDocuments: 0 },
+      };
+      render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} />);
+      const label = await screen.findByText("Processed documents");
+      expect(label.closest(".lkd-metric-card")).toHaveAttribute("data-tone", tone);
+    },
+  );
 
   it("renders indexed documents as successful documents over discovered documents", async () => {
     const baseJob = FULL_DETAIL.indexingJobs[0];
@@ -715,7 +735,7 @@ describe("CapsuleDetail — partial source indexing", () => {
       />,
     );
     const title = englishT("localKnowledge.detail.partial.earlierModel.title");
-    expect(await screen.findByRole("region", { name: title })).toHaveTextContent(
+    expect(await screen.findByRole("note", { name: title })).toHaveTextContent(
       englishT("localKnowledge.compatibility.modelChanged"),
     );
     // One notice and one next step: the header's Process now, not a repair of single files.
@@ -736,7 +756,7 @@ describe("CapsuleDetail — partial source indexing", () => {
       />,
     );
     const title = englishT("localKnowledge.detail.partial.failed.title");
-    expect(await screen.findByRole("region", { name: title })).toHaveTextContent(
+    expect(await screen.findByRole("note", { name: title })).toHaveTextContent(
       runErrorText("MAJORITY_DOCUMENTS_FAILED", englishT),
     );
   });
@@ -826,7 +846,7 @@ describe("CapsuleDetail — partial source indexing", () => {
       /Embedding stopped early/u,
     ],
     [{ vectorCount: 2 }, {}, /2 chunks still need vectors/u],
-    [{ unsupportedDocuments: 1 }, {}, /1 documents need a different extraction path/u],
+    [{ unsupportedDocuments: 1 }, {}, /1 document needs/u],
   ] as const)(
     "retains the distinct indexing explanation alongside file failures: %j",
     async (health, job, explanation) => {
@@ -891,10 +911,137 @@ describe("CapsuleDetail — embedding compatibility section", () => {
 });
 
 // ---------------------------------------------------------------------------
+// The cards of Technical details say in words what the server names with a code (FU-1223-04.55)
+// ---------------------------------------------------------------------------
+
+/** The small line of the card with this label: the place that showed the server's code. */
+function cardMeta(section: HTMLElement, label: string): string {
+  const card = within(section).getByText(label).closest(".lkd-metric-card");
+  return card?.querySelector(".lkd-metric-meta")?.textContent ?? "";
+}
+
+async function renderTechnicalDetails(
+  health: CapsuleHealth,
+  locale: "en" | "de",
+  t: I18nTranslate,
+): Promise<void> {
+  window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+  await loadLocaleMessages(locale);
+  render(
+    <I18nProvider>
+      <CapsuleDetail fetchDetailImpl={resolveDetail({ ...FULL_DETAIL, health })} />
+    </I18nProvider>,
+  );
+  await openAdvanced(userEvent.setup(), t);
+}
+
+describe.each([
+  ["en", englishT],
+  ["de", germanT],
+] as const)("CapsuleDetail — technical detail cards in words (%s)", (locale, t) => {
+  it.each([
+    ["compatible", "current-model-matches-pinned"],
+    ["unknown", "gateway-config-missing"],
+    ["unknown", "no-current-embedding-model"],
+    ["incompatible", "pinned-model-not-configured"],
+    ["incompatible", "configured-model-not-embedding"],
+    ["incompatible", "gateway-provider-mismatch"],
+    ["incompatible", "pinned-model-not-central"],
+  ] as const)("names the cause of %s without the code %s", async (status, reason) => {
+    const embeddingCompatibility: CapsuleHealth["embeddingCompatibility"] = {
+      status,
+      reason,
+      pinnedModelId: "old",
+      pinnedProvider: "openai",
+      pinnedVectorDimensions: 8,
+      pinnedVectorMetric: "cosine",
+      message: "server sentence",
+    };
+    await renderTechnicalDetails({ ...BASE_HEALTH, embeddingCompatibility }, locale, t);
+    const section = await screen.findByRole("region", {
+      name: t("localKnowledge.detail.compatibility.title"),
+    });
+    expect(section).not.toHaveTextContent(reason);
+    expect(cardMeta(section, t("localKnowledge.detail.compatibility.metric"))).toBe(
+      compatibilityReasonLabel(reason, t),
+    );
+  });
+
+  it("shows no code when the server names no cause", async () => {
+    const { embeddingCompatibility: _named, ...unnamed } = BASE_HEALTH;
+    void _named;
+    await renderTechnicalDetails(unnamed, locale, t);
+    const section = await screen.findByRole("region", {
+      name: t("localKnowledge.detail.compatibility.title"),
+    });
+    expect(section).not.toHaveTextContent(/legacy-health/iu);
+    expect(cardMeta(section, t("localKnowledge.detail.compatibility.metric"))).toBe(
+      compatibilityReasonLabel(undefined, t),
+    );
+  });
+
+  it.each(["capsule", "env", "default"] as const)(
+    "says in words where the %s retrieval settings come from",
+    async (source) => {
+      const contextualRetrieval: CapsuleContextualRetrievalHealth = {
+        enabled: false,
+        source,
+        status: "disabled",
+        strict: false,
+        rebuildRequired: false,
+        staleChunkCount: 0,
+        degradedChunkCount: 0,
+        message: "server sentence",
+      };
+      await renderTechnicalDetails({ ...BASE_HEALTH, contextualRetrieval }, locale, t);
+      const section = await screen.findByRole("region", {
+        name: t("localKnowledge.detail.context.title"),
+      });
+      const words = {
+        en: { capsule: "this pod", env: "environment variable", default: "default" },
+        de: { capsule: "dieser Pod", env: "Umgebungsvariable", default: "Standard" },
+      };
+      expect(cardMeta(section, t("localKnowledge.detail.context.retrievalContext"))).toBe(
+        t("localKnowledge.detail.context.settingsSource", { source: words[locale][source] }),
+      );
+    },
+  );
+});
+
+// ---------------------------------------------------------------------------
 // Contextual retrieval section
 // ---------------------------------------------------------------------------
 
 describe("CapsuleDetail — contextual retrieval section", () => {
+  it.each([
+    ["en", englishT, { connectorAuthRef: "approved-connector" }],
+    ["de", germanT, { connectorOnly: true }],
+  ] as const)(
+    "explains why a connected pod cannot save retrieval settings in %s",
+    async (locale, t, binding) => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      await loadLocaleMessages(locale);
+      render(
+        <I18nProvider>
+          <CapsuleDetail fetchDetailImpl={resolveDetail({ ...FULL_DETAIL, ...binding })} />
+        </I18nProvider>,
+      );
+      const user = userEvent.setup();
+      await openAdvanced(user, t);
+      await openTechRow(user, "context");
+      const row = await screen.findByTestId("pod-tech-context");
+      await waitFor(() => {
+        expect(row).toHaveTextContent(t("localKnowledge.detail.context.connector"));
+        expect(row).toHaveTextContent(t("localKnowledge.detail.context.status.unavailable"));
+        expect(row).not.toHaveTextContent(t("localKnowledge.detail.context.description"));
+      });
+      expect(within(row).queryByRole("checkbox")).toBeNull();
+      expect(
+        within(row).queryByRole("button", { name: t("localKnowledge.detail.context.save") }),
+      ).toBeNull();
+    },
+  );
+
   it("renders disabled contextual retrieval controls and the re-index cost hint by default", async () => {
     const user = userEvent.setup();
     render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
@@ -947,7 +1094,7 @@ describe("CapsuleDetail — contextual retrieval section", () => {
       });
     });
     expect(
-      screen.getByText(
+      await screen.findByText(
         "Run Full rebuild / rechunk on this pod to apply the retrieval text changes.",
       ),
     ).toBeInTheDocument();
@@ -1012,10 +1159,9 @@ describe("CapsuleDetail — contextual retrieval section", () => {
     });
     expect(screen.getByText("7")).toBeInTheDocument();
     expect(screen.getByText(/1 degraded/i)).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /full rebuild Knowledge Pod/i })).toHaveAttribute(
-      "data-recommended",
-      "true",
-    );
+    expect(
+      screen.getByRole("button", { name: /full rebuild \/ rechunk: Knowledge Pod/i }),
+    ).toHaveAttribute("data-recommended", "true");
   });
 });
 
@@ -1045,13 +1191,17 @@ describe("CapsuleDetail — sources section", () => {
     };
     const { unmount } = render(<CapsuleDetail fetchDetailImpl={resolveDetail(clean)} />);
     const ok = await screen.findByTestId("pod-source-state");
-    expect(ok).toHaveTextContent(/^Processed$/u);
+    await waitFor(() => {
+      expect(screen.getByTestId("pod-source-state")).toHaveTextContent(/^Processed$/u);
+    });
     expect(ok).toHaveAttribute("data-tone", "ok");
     unmount();
 
     render(<CapsuleDetail fetchDetailImpl={resolveDetail()} />);
     const failed = await screen.findByTestId("pod-source-state");
-    expect(failed).toHaveTextContent(/^1 document unreadable$/u);
+    await waitFor(() => {
+      expect(screen.getByTestId("pod-source-state")).toHaveTextContent(/^1 document unreadable$/u);
+    });
     expect(failed).toHaveAttribute("data-tone", "warn");
   });
 
@@ -1128,12 +1278,12 @@ describe("CapsuleDetail — sources section", () => {
 
     await waitFor(() => expect(fetchDetail).toHaveBeenCalledTimes(2));
     expect(fetchMock).toHaveBeenCalledWith(
-      "/api/local-knowledge/capsules/cap-test-1/connection",
+      "/api/local-knowledge/capsules/cap-test-1/sources/src-1",
       expect.objectContaining({ method: "DELETE" }),
     );
   });
 
-  it("offers no removal for one of several document rows", async () => {
+  it("offers removal for one of several document rows", async () => {
     const user = userEvent.setup();
     const twoSources: CapsuleDetailData = {
       ...FULL_DETAIL,
@@ -1146,7 +1296,7 @@ describe("CapsuleDetail — sources section", () => {
 
     await user.click(await screen.findByRole("button", { name: "More actions for Project Docs" }));
     expect(screen.getByRole("menuitem", { name: /Choose folder again/u })).toBeInTheDocument();
-    expect(screen.queryByRole("menuitem", { name: "Remove from pod" })).toBeNull();
+    expect(screen.getByRole("menuitem", { name: "Remove from pod" })).toBeInTheDocument();
   });
 });
 
@@ -1167,20 +1317,20 @@ describe("CapsuleDetail — health diagnostics section", () => {
     expect(screen.getByTestId("diag-empty").textContent).toContain("No parser diagnostics");
   });
 
-  it("renders diagnostics with severity, code, and message — never raw text content", async () => {
+  it("shows translated diagnostic guidance in both lists without raw details", async () => {
     const user = userEvent.setup();
     const withDiag: CapsuleDetailData = {
       ...FULL_DETAIL,
       parserDiagnostics: [
         {
           severity: "warning",
-          code: "PARSE_WARN_001",
+          code: "PAGE_PARSE_FAILED",
           message: "Page layout could not be determined",
           pageNumber: 3,
         },
         {
           severity: "error",
-          code: "PARSE_ERR_002",
+          code: "ENOSPC",
           message: "Unsupported media type detected",
         },
       ],
@@ -1190,12 +1340,12 @@ describe("CapsuleDetail — health diagnostics section", () => {
     await openAdvanced(user);
 
     await waitFor(() => {
-      expect(screen.getAllByText("PARSE_WARN_001").length).toBeGreaterThan(0);
+      expect(screen.getAllByText(/could not read this page/u)).toHaveLength(2);
     });
 
-    expect(screen.getAllByText("PARSE_ERR_002").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Page layout could not be determined").length).toBeGreaterThan(0);
-    expect(screen.getAllByText("Unsupported media type detected").length).toBeGreaterThan(0);
+    expect(screen.getAllByText(/Free up disk space/u)).toHaveLength(2);
+    expect(screen.queryByText("Page layout could not be determined")).toBeNull();
+    expect(screen.queryByText("Unsupported media type detected")).toBeNull();
     // Page number rendered
     expect(screen.getByText("p.3")).toBeInTheDocument();
   });
@@ -1245,12 +1395,12 @@ describe("CapsuleDetail — health diagnostics section", () => {
     await openAdvanced(user);
 
     await waitFor(() => {
-      expect(screen.getAllByText("Diagnostic 24").length).toBeGreaterThan(0);
+      expect(screen.getAllByText("WARN_24").length).toBeGreaterThan(0);
     });
 
-    expect(screen.queryByText("Diagnostic 29")).toBeNull();
+    expect(screen.queryByText("WARN_29")).toBeNull();
     await user.click(screen.getByRole("button", { name: /show 5 more diagnostics/i }));
-    expect(screen.getByText("Diagnostic 29")).toBeInTheDocument();
+    expect(screen.getByText("WARN_29")).toBeInTheDocument();
   });
 });
 
@@ -1420,7 +1570,9 @@ describe("CapsuleDetail — vectorCompatible=false", () => {
     await waitFor(() => {
       expect(screen.getAllByText(/Incompatible/i).length).toBeGreaterThan(0);
     });
-    expect(screen.getByRole("button", { name: /current embedding model/i })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: /full re-embed current model/i }),
+    ).toBeInTheDocument();
   });
 
   it("renders stale-reason list items when staleReasons is non-empty", async () => {
@@ -1545,6 +1697,20 @@ function detailWithLargeDocs(health: CapsuleLargeDocumentHealth): CapsuleDetailD
 }
 
 describe("CapsuleDetail — large-document progress", () => {
+  it("shows a PDF read as text only calmly and in plain words", async () => {
+    const health = largeDocumentHealth();
+    const progress = health.progress.map((entry) => ({ ...entry, coverage: "text-only" as const }));
+    render(
+      <CapsuleDetail
+        fetchDetailImpl={resolveDetail(detailWithLargeDocs({ ...health, progress }))}
+      />,
+    );
+
+    const label = await screen.findByText("All text covered");
+    expect(label).toHaveAttribute("data-tone", "ok");
+    expect(screen.queryByText("text-only coverage")).toBeNull();
+  });
+
   it("renders per-document phase progress, partial-coverage badge, and quality warnings", async () => {
     render(
       <CapsuleDetail fetchDetailImpl={resolveDetail(detailWithLargeDocs(largeDocumentHealth()))} />,
@@ -1570,10 +1736,13 @@ describe("CapsuleDetail — large-document progress", () => {
     expect(screen.queryByRole("heading", { name: "Large documents" })).not.toBeInTheDocument();
   });
 
-  it("invokes the resume seam when the Resume control is clicked", async () => {
-    const resumeImpl = vi.fn((id: KnowledgeCapsuleId) =>
-      Promise.resolve({ ok: true as const, capsuleId: id }),
-    );
+  it("keeps the large-document Resume button focused and admits just one request", async () => {
+    const user = userEvent.setup();
+    let release!: (value: { ok: true; capsuleId: KnowledgeCapsuleId }) => void;
+    const promise = new Promise<{ ok: true; capsuleId: KnowledgeCapsuleId }>((resolve) => {
+      release = resolve;
+    });
+    const resumeImpl = vi.fn(() => promise);
     render(
       <CapsuleDetail
         fetchDetailImpl={resolveDetail(detailWithLargeDocs(largeDocumentHealth()))}
@@ -1583,10 +1752,16 @@ describe("CapsuleDetail — large-document progress", () => {
     const button = await screen.findByRole("button", {
       name: "Resume interrupted large-document processing",
     });
-    await userEvent.click(button);
-    await waitFor(() => {
-      expect(resumeImpl).toHaveBeenCalledTimes(1);
-    });
+    await user.click(button);
+    expect(button).toHaveFocus();
+    expect(button).toBeEnabled();
+    expect(button).toHaveAttribute("aria-disabled", "true");
+    await user.keyboard("{Enter}");
+    await user.click(button);
+    expect(resumeImpl).toHaveBeenCalledExactlyOnceWith(FULL_DETAIL.capsule.id);
+    release({ ok: true, capsuleId: FULL_DETAIL.capsule.id });
+    await waitFor(() => expect(button).not.toHaveAttribute("aria-disabled"));
+    expect(button).toHaveFocus();
   });
 
   it("has no accessibility violations with the large-document section", async () => {
@@ -1629,7 +1804,10 @@ describe("CapsuleDetail — abandoned indexing recovery", () => {
     });
   });
 
-  it("shows no error when the person pauses the resumed run", async () => {
+  it.each([
+    ["the person pauses the resumed run", "indexing-cancelled"],
+    ["the search model changed under the resumed run", "SEARCH_MODEL_CHANGED"],
+  ])("shows no error when %s", async (_name, code) => {
     const detail: CapsuleDetailData = {
       ...FULL_DETAIL,
       health: {
@@ -1642,9 +1820,7 @@ describe("CapsuleDetail — abandoned indexing recovery", () => {
         },
       },
     };
-    const resumeImpl = vi
-      .fn()
-      .mockRejectedValue(new ApiError("indexing-cancelled", "Indexing job was cancelled.", 409));
+    const resumeImpl = vi.fn().mockRejectedValue(new ApiError(code, "Indexing job ended.", 409));
     render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} resumeImpl={resumeImpl} />);
 
     await userEvent.click(
@@ -1655,7 +1831,39 @@ describe("CapsuleDetail — abandoned indexing recovery", () => {
     });
     await (resumeImpl.mock.results[0]?.value as Promise<unknown>).catch(() => undefined);
     await screen.findByRole("button", { name: "Resume interrupted processing" });
-    expect(screen.queryByText(/Indexing job was cancelled/u)).toBeNull();
+    expect(screen.queryByText(/Indexing job ended/u)).toBeNull();
+  });
+
+  it("asks to wait when an open search model change refuses Continue", async () => {
+    const detail: CapsuleDetailData = {
+      ...FULL_DETAIL,
+      health: {
+        ...FULL_DETAIL.health,
+        indexingRecovery: {
+          jobId: "job-kept",
+          state: "resumable",
+          sourceCount: 1,
+          processedDocuments: 0,
+        },
+      },
+    };
+    const resumeImpl = vi
+      .fn()
+      .mockRejectedValue(new ApiError("search-model-change-open", "Being changed.", 409));
+    render(<CapsuleDetail fetchDetailImpl={resolveDetail(detail)} resumeImpl={resumeImpl} />);
+
+    await userEvent.click(
+      await screen.findByRole("button", { name: "Resume interrupted processing" }),
+    );
+
+    const notice = await screen.findByRole("region", {
+      name: "The search model was being changed",
+    });
+    expect(notice).toHaveAttribute("data-tone", "warn");
+    expect(notice).toHaveTextContent(
+      "Finish or repeat it in the Knowledge Pods hub, or discard it there.",
+    );
+    expect(screen.queryByRole("alert")).toBeNull();
   });
 });
 

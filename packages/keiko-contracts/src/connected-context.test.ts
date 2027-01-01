@@ -745,6 +745,17 @@ describe("validateEvidenceAtom", () => {
     expectInvalidWithReason(validateEvidenceAtom(atom), "tool");
   });
 
+  it("rejects an invalid shared semantic context marker", () => {
+    const atom = {
+      ...happyAtom(),
+      provenance: {
+        ...happyAtom().provenance,
+        includesSemanticContext: "yes",
+      } as unknown as EvidenceAtom["provenance"],
+    };
+    expectInvalidWithReason(validateEvidenceAtom(atom), "includesSemanticContext");
+  });
+
   it("rejects empty provenance.queryFingerprint", () => {
     const atom: EvidenceAtom = {
       ...happyAtom(),

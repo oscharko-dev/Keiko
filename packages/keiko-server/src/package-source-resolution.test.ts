@@ -1,7 +1,8 @@
 import { mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve, win32 } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, expectTypeOf, it } from "vitest";
+import type { DependencyRegistryResolution } from "@oscharko-dev/keiko-verification";
 import {
   registryAuthorization,
   registryEgress,
@@ -28,6 +29,12 @@ const LOCATION = {
   execPath: "/opt/node/bin/node",
   read: reader({}),
 } as const;
+
+it("returns the verifier's registry decision contract", () => {
+  expectTypeOf(verifierDependencyRegistry).returns.toEqualTypeOf<
+    DependencyRegistryResolution | undefined
+  >();
+});
 
 describe("updateEgress (#4877)", () => {
   it("pins a proxied host to its vetted address unless the administrator acknowledged the proxy", () => {
@@ -993,6 +1000,19 @@ describe("the Python check's source (#4931)", () => {
     expect(source(`[global]\nindex-url = https://${login}@nexus.example/simple\n`).indexUrl).toBe(
       `https://${login}@nexus.example/simple/`,
     );
+  });
+
+  // FU-1219-61.11: pip follows uv's index here, and its login was lost on the way.
+  it("carries the login of a uv index named like a model provider", () => {
+    const named = {
+      UV_INDEX: "aws=https://nexus.example/simple/",
+      UV_INDEX_AWS_USERNAME: "reader",
+      UV_INDEX_AWS_PASSWORD: TOKEN,
+    };
+
+    expect(verifierPythonSource(named, undefined, { read: () => undefined })).toMatchObject({
+      extraIndexUrls: [`https://${["reader", TOKEN].join(":")}@nexus.example/simple/`],
+    });
   });
 
   it("is pip's own default when nothing is configured", () => {

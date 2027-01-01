@@ -164,6 +164,15 @@ interface MemoryLaneReceipt {
   >;
 }
 
+export function pressureWorkerControl(
+  child: object,
+  maximumCount: number,
+): {
+  alive(): boolean;
+  change(action: "grow" | "trim" | "recover"): Promise<{ accepted: boolean; count: number }>;
+  stop(): Promise<void>;
+};
+
 export function installedWorkbenchMemoryAdmission(options: {
   root: string;
   theme: "light" | "dark";

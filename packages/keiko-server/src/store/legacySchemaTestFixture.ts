@@ -37,6 +37,38 @@ interface VersionRollback {
 // `coding_runtime_snapshots` (no column added), so there is nothing to structurally undo at fixture
 // granularity.
 const ROLLBACKS: readonly VersionRollback[] = [
+  {
+    version: 120,
+    sql: `DROP INDEX idx_coding_history_bindings_message;
+      ALTER TABLE coding_native_checks DROP COLUMN owner_unique;
+      ALTER TABLE coding_native_checks DROP COLUMN owner_started;
+      ALTER TABLE coding_native_checks DROP COLUMN owner_pid;`,
+  },
+  { version: 119, sql: "DROP TABLE coding_native_checks;" },
+  {
+    version: 118,
+    sql: `DROP TABLE ask_human_workbench;
+      DROP TABLE ask_human_restart;
+      DROP TABLE ask_human_context;
+      DROP TABLE ask_human_requests;
+      DROP TABLE ask_human_runs;
+      DROP TABLE ask_human_settings;`,
+  },
+  {
+    version: 117,
+    sql: `DROP TABLE chat_draft_fallbacks;
+      DROP INDEX chat_messages_composer_revision;
+      DROP INDEX chat_messages_composer_write;
+      ALTER TABLE chat_messages DROP COLUMN composer_revision;
+      ALTER TABLE chat_messages DROP COLUMN composer_write_id;
+      ALTER TABLE chat_drafts DROP COLUMN retained_chars;
+      ALTER TABLE chat_drafts DROP COLUMN composer_write_id;`,
+  },
+  {
+    version: 116,
+    sql: `ALTER TABLE coding_runtime_snapshots DROP COLUMN windows_sandbox_declined;
+          DROP TABLE windows_run_choice;`,
+  },
   { version: 115, sql: "ALTER TABLE coding_runtime_snapshots DROP COLUMN no_tools_used;" },
   { version: 114, sql: "ALTER TABLE chat_messages DROP COLUMN turn_images_json;" },
   { version: 113, sql: "DROP TABLE task_workspace_slot_place;" },

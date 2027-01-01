@@ -8,6 +8,7 @@ import type {
 import { LOCAL_KNOWLEDGE_PDF_FILE_EXTENSIONS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 
+import { withFailureCause } from "../failure-cause.js";
 import {
   diagnostic,
   emptyResult,
@@ -504,9 +505,9 @@ function pageFailureDiagnostic(
 }
 
 // How the engine refuses a protection it cannot open at all: a certificate, or a method it does not
-// know. It has no class of its own for that, so its two exact messages decide.
+// know. It has no class of its own for that, so its exact messages decide.
 const UNKNOWN_PROTECTION =
-  /^(?:\w+: )?(?:unknown encryption method|unsupported encryption algorithm)$/u;
+  /^(?:\w+: )?(?:unknown encryption method|unsupported encryption algorithm|Unknown crypto method)$/u;
 
 /**
  * Whether the PDF engine refused the file because its owner protected it. Read from the engine's own
@@ -516,6 +517,15 @@ export function isPdfProtectionFailure(cause: unknown): boolean {
   if (!(cause instanceof Error)) return false;
   if (cause.name === "PasswordException") return true;
   return cause.name === "UnknownErrorException" && UNKNOWN_PROTECTION.test(cause.message);
+}
+
+/**
+ * Ends the document when a page read failed on the owner's protection. The engine decrypts only what
+ * it reads, so a method it does not know can surface at a page of a file that loaded. Any other
+ * failure stays that page's own.
+ */
+export function rethrowPdfProtectionFailure(cause: unknown): void {
+  if (isPdfProtectionFailure(cause)) throw cause;
 }
 
 export function encryptedPdfDiagnostic(
@@ -599,7 +609,8 @@ async function readPdfPageTextStep(
       scannedObjects: result.scannedObjects,
       stopAfterPage: result.diagnostic !== undefined,
     };
-  } catch {
+  } catch (cause) {
+    rethrowPdfProtectionFailure(cause);
     addEmptyPdfPage(
       args,
       "PAGE_TEXT_UNREADABLE",
@@ -613,7 +624,8 @@ async function extractPdfPageStep(args: PdfPageStepArgs): Promise<PageExtraction
   let page: PdfPageLike;
   try {
     page = await args.doc.getPage(args.pageNumber);
-  } catch {
+  } catch (cause) {
+    rethrowPdfProtectionFailure(cause);
     addEmptyPdfPage(
       args,
       "PAGE_PARSE_FAILED",
@@ -773,7 +785,7 @@ async function asyncParse(
     } satisfies InternalParserResult;
   } catch (cause) {
     return emptyResult(capability, input.documentId, options, [
-      pdfLoadFailureDiagnostic(input, cause),
+      withFailureCause(pdfLoadFailureDiagnostic(input, cause), cause),
     ]);
   }
 }

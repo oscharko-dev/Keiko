@@ -21,9 +21,12 @@ interface KeyedConnectorMetadataFileOptions<File, Row> {
   readonly storage: <T>(phase: "read" | "write", operation: () => T) => T;
 }
 
-function readJson(path: string, onFailure: ((error: unknown) => never) | undefined): unknown {
+function readText(
+  path: string,
+  onFailure: ((error: unknown) => never) | undefined,
+): string | undefined {
   try {
-    return JSON.parse(readFileSync(path, "utf8")) as unknown;
+    return readFileSync(path, "utf8");
   } catch (error) {
     if (errorKindOf(error) === "ENOENT") return undefined;
     if (onFailure !== undefined) return onFailure(error);
@@ -31,16 +34,40 @@ function readJson(path: string, onFailure: ((error: unknown) => never) | undefin
   }
 }
 
+// The file is read for every answer, so a change by any writer counts at once. Validation depends
+// on the bytes alone, and a full store's repository proofs ask for it hundreds of times, so bytes
+// that already passed are not validated again. Every reader gets its own copy.
+function validatedReader<File>(
+  validate: (candidate: unknown) => File,
+  onFailure: ((error: unknown) => never) | undefined,
+): (text: string) => File {
+  let last: { readonly text: string; readonly file: File } | undefined;
+  return (text) => {
+    if (last?.text !== text) {
+      let raw: unknown;
+      try {
+        raw = JSON.parse(text) as unknown;
+      } catch (error) {
+        if (onFailure !== undefined) return onFailure(error);
+        throw error;
+      }
+      last = { text, file: validate(raw) };
+    }
+    return structuredClone(last.file);
+  };
+}
+
 /** Use a validated snapshot for a destructive decision. An absent file cannot attest to a row. */
 export function createKeyedConnectorMetadataFile<File extends object, Row>(
   options: KeyedConnectorMetadataFileOptions<File, Row>,
 ): KeyedConnectorMetadataFile<File, Row> {
   const { path, empty, validate, entries, secretReference, storage } = options;
+  const validated = validatedReader(validate, options.onReadFailure);
   const snapshot = (): File | undefined =>
     storage("read", () => {
       options.beforeRead?.();
-      const raw = readJson(path, options.onReadFailure);
-      return raw === undefined ? undefined : validate(raw);
+      const text = readText(path, options.onReadFailure);
+      return text === undefined ? undefined : validated(text);
     });
   const read = (): File => snapshot() ?? empty();
   return {

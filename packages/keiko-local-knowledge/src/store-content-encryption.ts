@@ -19,6 +19,7 @@
 // only rows that do not authenticate with the current key, and sets the marker only after plaintext
 // has been checkpointed and vacuumed away.
 
+import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import type { DatabaseSync } from "node:sqlite";
 
 import {
@@ -35,6 +36,7 @@ import {
 } from "./knowledge-log.js";
 import { sectionPathHashFromJson } from "./section-path-hash.js";
 import type { StoreContentCipher } from "./store-content-cipher.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 // Sentinel `fromScope` reported on a store that had never been encrypted before this migration —
 // there is no prior `content_encryption_scope` value to report, and this reads clearly next to
@@ -519,7 +521,7 @@ function migrateToEncrypted(
     writeSchemaMeta(db, ENCRYPTION_PROBE_KEY, cipher.sealText(ENCRYPTION_PROBE_PLAINTEXT));
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw new KnowledgeStoreError(
       "failed to migrate Local Knowledge store content to encrypted storage",
       { cause },
@@ -556,7 +558,7 @@ function upgradeEncryptedScope(
     assertBlobColumnSealed(db, cipher);
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw new KnowledgeStoreError("failed to upgrade Local Knowledge encrypted-content coverage", {
       cause,
     });
@@ -629,7 +631,9 @@ export function applyStoreContentEncryption(
     verifyProbe(db, cipher);
     assertSupportedEncryptionScope(scope);
     if (scope !== ENCRYPTION_SCOPE_VALUE) {
-      upgradeEncryptedScope(db, cipher, scope ?? UNSCOPED_ENCRYPTED_SCOPE_LABEL, logSink);
+      duringDataUpgrade(() => {
+        upgradeEncryptedScope(db, cipher, scope ?? UNSCOPED_ENCRYPTED_SCOPE_LABEL, logSink);
+      });
     }
     return;
   }
@@ -641,14 +645,18 @@ export function applyStoreContentEncryption(
       );
     }
     verifyProbe(db, cipher);
-    migrateToEncrypted(db, cipher, logSink);
+    duringDataUpgrade(() => {
+      migrateToEncrypted(db, cipher, logSink);
+    });
     return;
   }
   if (!cipher.isEncrypted) {
     ensureSectionPathHashes(db, cipher);
     return;
   }
-  migrateToEncrypted(db, cipher, logSink);
+  duringDataUpgrade(() => {
+    migrateToEncrypted(db, cipher, logSink);
+  });
 }
 
 export const STORE_CONTENT_ENCRYPTION_TEST_CONSTANTS = {

@@ -1181,6 +1181,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
   it.each([
     ["files-changed", "can't be sure", "nicht sicher weiß"],
     ["index-changed", "Git index", "Git-Index"],
+    ["checkout-busy", "for example your commit or push", "zum Beispiel dein Commit oder Push"],
     ["nothing-left", "no longer applies", "passt nicht mehr"],
     ["not-possible", "can't undo", "nicht zurücknehmen"],
     [undefined, "changed in the meantime", "inzwischen geändert"],
@@ -1406,6 +1407,7 @@ describe("visibleAlert mutation failures (F-09a)", () => {
     ["action-finishing", "still finishing in this folder", "läuft in diesem Ordner noch aus"],
     ["run-executing", "still active", "noch aktiv"],
     ["run-starting", "starting", "startet"],
+    ["undo-open", "Undo or Restore", "Vorgang"],
     ["task-held-elsewhere", "in use elsewhere", "anderweitig"],
     ["checkout-switching", "checkout switch", "Checkout-Wechsel"],
   ] as const)("names %s on Start and Retry in both languages", (slotHold, english, german) => {
@@ -2191,34 +2193,29 @@ describe("the items of a project a run takes nothing from", () => {
   it.each([
     [
       "en",
-      "Not offered in this run. Agents: reviewer, helper. Commands: ship. Skills: demo. So",
-      "only on macOS",
-      "into your task",
+      "Not offered in this run. Agents: reviewer, helper. Commands: ship. Skills: demo.",
+      "You can include the instructions you need in the task.",
     ],
     [
       "de",
-      "nicht angeboten. Agenten: reviewer, helper. Befehle: ship. Skills: demo. Eigene",
-      "nur auf macOS",
-      "deine Aufgabe",
+      "In diesem Lauf nicht angeboten. Agenten: reviewer, helper. Befehle: ship. Skills: demo.",
+      "Du kannst benötigte Anweisungen direkt in die Aufgabe schreiben.",
     ],
-  ] as const)(
-    "names them all in one text, why and the next step in %s",
-    (language, ...expected) => {
-      const detail = eventDetail(
-        runtimeEvent({
-          eventKind: "native-project-agents-refused",
-          refusedProjectAgents: [
-            { name: "reviewer", reason: "unsupported" },
-            { name: "demo", reason: "unsupported", kind: "skill" },
-            { name: "ship", reason: "unsupported", kind: "command" },
-            { name: "helper", reason: "unsupported" },
-          ],
-        }),
-        (key, values) => translateCodingWorkbench(language, key, values),
-      );
-      for (const part of expected) expect(detail).toContain(part);
-    },
-  );
+  ] as const)("names them all and gives the next step in %s", (language, ...expected) => {
+    const detail = eventDetail(
+      runtimeEvent({
+        eventKind: "native-project-agents-refused",
+        refusedProjectAgents: [
+          { name: "reviewer", reason: "unsupported" },
+          { name: "demo", reason: "unsupported", kind: "skill" },
+          { name: "ship", reason: "unsupported", kind: "command" },
+          { name: "helper", reason: "unsupported" },
+        ],
+      }),
+      (key, values) => translateCodingWorkbench(language, key, values),
+    );
+    for (const part of expected) expect(detail).toContain(part);
+  });
 });
 
 describe("a project agent the run does not offer", () => {
@@ -2327,6 +2324,25 @@ describe("a model that still needs setting up (#4848)", () => {
       },
     } satisfies CodingWorkbenchRuntimeState;
   }
+
+  it("names an unqualified runtime when the source already verifies the model", () => {
+    const state: CodingWorkbenchRuntimeState = {
+      ...firstStart("runtime-unqualified"),
+      source: ready({
+        runtimePreference: "managed-gateway" as const,
+        modelSource: "keiko-model-gateway" as const,
+        runtimeSource: "keiko-sidecar" as const,
+        available: true,
+        verification: "verified" as const,
+      }),
+    };
+    expect(visibleAlert(state, t, false, null, null, null, ACTIVATE)).toBe(
+      "codingWorkbench.alert.runtimeUnqualified",
+    );
+    expect(readinessAttentionFacts(state, t, "activate-model")).toContain(
+      "codingWorkbench.announcement.runtime.unavailable",
+    );
+  });
 
   it("raises no alert and blocks Start with the setup step's own sentence", () => {
     const state = firstStart("runtime-unqualified");

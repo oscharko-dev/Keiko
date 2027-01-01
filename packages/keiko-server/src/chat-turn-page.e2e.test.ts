@@ -341,6 +341,12 @@ describe("one page stream for every Chat turn", () => {
       await readAll(response);
     }
     await vi.waitFor(() => {
+      for (const turn of turns) {
+        const receipt = harness.sink.events.find(
+          (event) => event.op === "request" && event.correlationId === turn,
+        );
+        expect(receipt).toMatchObject({ status: 202, extra: { chatTurnCarried: true } });
+      }
       expect(held.signals).toHaveLength(5);
     });
     const health = await send(harness, agent, "/api/health", {});
@@ -360,6 +366,53 @@ describe("one page stream for every Chat turn", () => {
     expect(
       expectActivityLogProof("chat.turn.carried.line", formatActivityLogProofLine(line)),
     ).toMatchObject({ correlationId: "turn-one", ending: "answered", status: 200 });
+  });
+
+  it("replaces a departing fifth turn while four peers keep running", async () => {
+    const held = heldModel();
+    const harness = await boot(held.model);
+    const agent = connections(2);
+    const page = await openPage(harness, agent);
+    const peers = ["peer-one", "peer-two", "peer-three", "peer-four"];
+    for (const turn of peers) await readAll(await sendTurn(harness, agent, turn));
+    await vi.waitFor(() => {
+      expect(held.signals).toHaveLength(peers.length);
+    });
+    await readAll(await sendTurn(harness, agent, "turn-five"));
+    await vi.waitFor(() => {
+      expect(held.signals).toHaveLength(5);
+    });
+    await readAll(
+      await send(harness, agent, CHAT_TURN_PAGE_LEAVE_PATH, {
+        method: "POST",
+        headers: { [CHAT_TURN_PAGE_HEADER]: PAGE },
+        body: { turn: "turn-five" },
+      }),
+    );
+    await vi.waitFor(() => {
+      expect(held.signals[4]?.aborted).toBe(true);
+    });
+    expect((await carriedLine(harness, "turn-five")).extra).toMatchObject({
+      ending: "reader-left",
+      openTurns: 4,
+    });
+    const replacement = await sendTurn(harness, agent, "replacement-turn");
+    expect(replacement.statusCode).toBe(202);
+    await readAll(replacement);
+    await vi.waitFor(() => {
+      expect(held.signals.filter((signal) => !signal.aborted)).toHaveLength(5);
+    });
+    const active = [...peers, "replacement-turn"];
+
+    held.release();
+    await vi.waitFor(() => {
+      for (const turn of active) expect(page.of(turn).ended).toBe(true);
+    });
+    for (const turn of active) {
+      expect(page.of(turn)).toMatchObject({ status: 200 });
+      expect(page.of(turn).type).toContain("text/event-stream");
+      expect(page.of(turn).text).toContain("A finished answer.");
+    }
   });
 
   it("carries a large answer as text to a browser that accepts compressed ones", async () => {

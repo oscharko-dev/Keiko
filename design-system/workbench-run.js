@@ -336,7 +336,7 @@ AssertionError: expected 1190.01 to be 1190
         <span class="wf-chip">${icon("plus", 13)}<span class="wf-name">${esc(["Attach", "Anhängen"])}</span></span>
         <span class="wf-chip mono">deepseek-4.1-flash</span>
         <span class="wf-chip wf-xs">${icon("gauge", 13)}<span class="wf-name">${esc(["Model speed", "Modellgeschwindigkeit"])}</span></span>
-        <span class="wf-chip wr-mode">${icon("shield", 13)}<span class="wf-lb">${esc(["Supervised", "Beaufsichtigt"])}</span></span>
+        <span class="wf-chip wr-mode">${icon("eye", 13)}<span class="wf-lb">${esc(["Build · Supervised workspace", "Bauen · Überwachter Workspace"])}</span></span>
         <span class="wf-send idle" role="img" aria-label="${esc(["Send", "Senden"])}">${icon("send", 15)}</span>
       </div>
     </div>`;

@@ -156,13 +156,27 @@ and exact-head technical-readiness projection are the further #3388 work on this
 
 `GitMergeStrategyPolicy` (`allowedStrategies: GitDeliveryMergeStrategyHint[]`) expresses the deployment's permitted strategies; the provider repository advertises its capable strategies. `deriveEligibleMergeStrategies(requested, policy, providerCapable)` returns the eligible set (intersection), a deterministic default selection, and whether the requested strategy is eligible. A requested strategy outside the eligible set yields a `strategy-unavailable` block. The UI strategy selector is populated from the eligible set returned by the preview; it never defaults to a hard-coded strategy (AC2).
 
+Preview distinguishes a verified empty intersection from a read that could not verify the provider's
+capabilities or branch rules. An incomplete read reports unknown requested-strategy eligibility and
+offers no strategies. A new Preview retires the previous choices until its own response arrives.
+The correlated readiness observation records the provider strategy count only for a complete read.
+Preview and the live merge gate project these facts through the same provider readiness evaluation.
+
+
 ### D5 — Provider-failure normalization: neutral rejection enum in contracts, GitHub classifier in keiko-tools
 
 `GitMergeRejectionReason` is a closed union: `not-mergeable | checks-failing | approvals-missing | conflict | head-modified | strategy-unavailable | branch-protection | already-merged | not-found | permission-denied | rate-limited | provider-unavailable | unknown`. Exhaustive `GIT_MERGE_REJECTION_ERROR_CODE` and `GIT_MERGE_REJECTION_DISPOSITION` tables map each reason to a `GitDeliveryExecutionErrorCode` and a `GitDeliveryRecoveryDisposition` (both reused). `classifyGitMergeRejection` (keiko-tools) matches GitHub's English error tokens against an ordered phrase table; the neutral enum and tables (contracts) change slowly and are test-driven in isolation.
 
 ### D6 — Default merge policy pack: merge is approval-gated and bound to the active Authority Envelope
 
-`KEIKO_DEFAULT_MERGE_POLICY_PACK` (server) authorises `merge` as `approval-gated` (`requiredApprovers: []` — at least one approver of any identity), with `defaultRule: { decision: "blocked" }` so every other action kind is fail-closed. This is the explicit final-approval gate AC1 requires. Base-branch namespace and risk-ceiling enforcement happen in the readiness layer (which is where merge prerequisites live); the policy pack governs *authorization* (may this action proceed, and does it need approval). Governed merge additionally requires a current server-owned runtime Authority Envelope -- or, once the delivering Code task run has settled, that run's durable delivery record for exactly the pull request being merged (ADR-0086 D10, #3390), which binds the merge approval to the same `runId` and `envelopeDigest` the run delivered under; no environment switch grants delivery authority. A deployment may override with a stricter pack (e.g. naming specific `requiredApprovers`).
+`KEIKO_DEFAULT_MERGE_POLICY_PACK` (server) authorises `merge` as `approval-gated` (`requiredApprovers: []` — at least one approver of any identity), with `defaultRule: { decision: "blocked" }` so every other action kind is fail-closed. This is the explicit final-approval gate AC1 requires. Base-branch namespace and risk-ceiling enforcement happen in the readiness layer (which is where merge prerequisites live); the policy pack governs *authorization* (may this action proceed, and does it need approval). Governed merge additionally requires a current server-owned runtime Authority Envelope -- or, once the delivering Code task run has settled, that run's durable delivery record for exactly the pull request being merged (ADR-0086 D10, #3390), which binds the merge approval to the same `runId` and `envelopeDigest` the run delivered under; no environment switch grants delivery authority. The pack is built in; no setting replaces it.
+
+Preview checks the same admission using the observed pull request head and reports a read-only
+availability verdict. A missing accepted task or a delivery for a different revision leaves Merge
+disabled and links to the pull request on its repository's GitHub server. The Preview check issues
+no approval or execution claim. The correlated `git.delivery.readiness.observed` line carries a
+closed `mergeAuthority` value. If the local lookup fails, the preview keeps the repository link and
+records the failure on its readiness line.
 
 The Authority Envelope is re-checked immediately before provider dispatch. If continuity is lost
 before the write, the route returns the correlated 403 and records the `blocked`, `authority-denied`
@@ -174,7 +188,9 @@ The terminal activity log carries the body-free outcome for each governed merge.
 
 `GovernedMergeCard.tsx` is the Merge pane opened by the Git window's **Merge…** action. It owns
 strategy selection, readiness and blockers, final high-risk approval, and recovery. The Git window
-supplies the selected repository context. #4876 retires the standalone `governedMerge` window type.
+supplies the selected repository context. Submitting a merge retires the preview and passes the
+captured target and approval requirements to the route. A further attempt requires a fresh Preview.
+#4876 retires the standalone `governedMerge` window type.
 
 ### D8 — AC5 test strategy: fake-adapter unit/integration tests gate CI; Playwright e2e covers preview and blocked states
 
@@ -196,7 +212,7 @@ Contract tests prove the pure readiness/strategy/rejection derivations. keiko-to
 ### Neutral
 
 - `GIT_MERGE_COMMAND_RULES` is structurally independent of the mutation, publish, and PR allowlists. Adding a merge sub-path touches only the merge rules.
-- `KEIKO_DEFAULT_MERGE_POLICY_PACK` encodes the approval-gated default; deployments override via injected config. No default behaviour changes until governed git delivery is explicitly enabled.
+- `KEIKO_DEFAULT_MERGE_POLICY_PACK` encodes the approval-gated default; it is built in, and only tests inject another. No default behaviour changes until governed git delivery is explicitly enabled.
 - Branch deletion after merge is honoured as a guarded, non-fatal follow-up; deployments that prefer GitHub's own auto-delete-head-branch setting can pass `deleteBranchAfterMerge: false`.
 
 ## Alternatives Considered

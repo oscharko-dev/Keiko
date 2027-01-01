@@ -1,16 +1,28 @@
-import { act, cleanup, render, screen, waitFor, within } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { axe } from "jest-axe";
 import { createRef, type ReactElement } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 
+import { AnnouncerProvider } from "../../context/AnnouncerContext";
+import { I18N_STORAGE_KEY, I18nProvider, resetLoadedMessageCatalogs } from "@/lib/i18n";
 import type { UseCodingWorkbenchQuestionsResult } from "@/lib/useCodingWorkbenchQuestions";
 import {
   CodingWorkbenchQuestions,
   CodingWorkbenchQuestionsSurface,
 } from "./CodingWorkbenchQuestions";
 
+const UNCHECKED = {
+  en: "Keiko could not check whether this run has a question for you.",
+  de: "Keiko konnte nicht prüfen, ob dieser Lauf eine Frage an dich hat.",
+} as const;
+
 const questionsHookMock = vi.hoisted(() => vi.fn());
+const reportInteraction = vi.hoisted(() => vi.fn());
+
+vi.mock("@/lib/coding-workbench-interaction", () => ({
+  reportCodingWorkbenchInteraction: reportInteraction,
+}));
 
 vi.mock("@/lib/useCodingWorkbenchQuestions", () => ({
   useCodingWorkbenchQuestions: questionsHookMock,
@@ -77,19 +89,108 @@ function renderQuestions(result = hookResult()): UseCodingWorkbenchQuestionsResu
 }
 
 describe("CodingWorkbenchQuestions", () => {
-  afterEach(() => vi.clearAllMocks());
+  afterEach(() => {
+    cleanup();
+    vi.clearAllMocks();
+    window.localStorage.removeItem(I18N_STORAGE_KEY);
+    resetLoadedMessageCatalogs();
+  });
 
-  it("reports an inline read failure without claiming that the run is waiting for input", () => {
-    render(
-      <CodingWorkbenchQuestionsSurface
-        variant="inline"
-        result={hookResult({ status: "error", questions: [] })}
-      />,
+  it("names the digit that answers each direct choice, not only shows it", () => {
+    renderQuestions(
+      hookResult({ questions: [{ id: "que_1", questions: [requests[0].questions[0]] }] }),
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent("Questions could not be refreshed.");
-    expect(screen.getByRole("button", { name: "Check again" })).toBeVisible();
-    expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+    expect(screen.getByRole("button", { name: /Proceed/u })).toHaveAttribute(
+      "aria-keyshortcuts",
+      "1",
+    );
+    expect(screen.getByRole("button", { name: /Stop/u })).toHaveAttribute("aria-keyshortcuts", "2");
+  });
+
+  it("ties the message of an incomplete answer to the questions still open", async () => {
+    const user = userEvent.setup();
+    const result = renderQuestions();
+    const group = (name: string): HTMLElement => screen.getByRole("group", { name });
+    await user.click(screen.getByRole("radio", { name: "Proceed" }));
+    expect(group("Choose several")).not.toHaveAttribute("aria-invalid");
+    await user.click(screen.getByRole("button", { name: "Send answer" }));
+
+    const message = screen.getByRole("alert");
+    expect(message).toHaveTextContent("Answer every question before sending.");
+    for (const name of ["Choose several", "Custom response"]) {
+      expect(group(name)).toHaveAttribute("aria-invalid", "true");
+      expect(group(name)).toHaveAccessibleDescription("Answer every question before sending.");
+    }
+    expect(group("Choose one")).not.toHaveAttribute("aria-invalid");
+    expect(group("Choose one")).not.toHaveAttribute("aria-describedby");
+    expect(
+      await axe(document.body, { rules: { region: { enabled: false } } }),
+    ).toHaveNoViolations();
+    // The person is taken to the first question to correct.
+    expect(within(group("Choose several")).getAllByRole("checkbox")[0]).toHaveFocus();
+
+    await user.click(within(group("Choose several")).getAllByRole("checkbox")[0]!);
+    expect(group("Choose several")).not.toHaveAttribute("aria-invalid");
+    expect(group("Custom response")).toHaveAttribute("aria-invalid", "true");
+    await user.type(within(group("Custom response")).getByRole("textbox"), "Because");
+    expect(group("Custom response")).not.toHaveAttribute("aria-invalid");
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(result.answer).not.toHaveBeenCalled();
+  });
+
+  it("names no digit for a fifth choice, which no number key answers", () => {
+    const options = ["One", "Two", "Three", "Four", "Five"].map((label) => ({
+      label,
+      description: label,
+    }));
+    const question = { header: "Pick", question: "Which one?", options };
+    renderQuestions(hookResult({ questions: [{ id: "que_1", questions: [question] }] }));
+
+    expect(screen.getByRole("button", { name: /Five/u })).not.toHaveAttribute("aria-keyshortcuts");
+  });
+
+  // A failed read says nothing about the run: with no question known it is a calm fact with a way to
+  // read again, never an alert (FU-1220-11.8).
+  it.each([
+    ["en", "error", UNCHECKED.en, "Check again"],
+    ["en", "offline", UNCHECKED.en, "Check again"],
+    ["de", "error", UNCHECKED.de, "Erneut prüfen"],
+    ["de", "offline", UNCHECKED.de, "Erneut prüfen"],
+  ] as const)(
+    "says calmly that no question could be checked: %s, %s",
+    async (locale, status, sentence, retryLabel) => {
+      window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+      const retry = vi.fn();
+      render(
+        <I18nProvider>
+          <CodingWorkbenchQuestionsSurface
+            variant="inline"
+            result={hookResult({ status, questions: [], errorCode: "X", retry })}
+          />
+        </I18nProvider>,
+      );
+
+      const notice = await screen.findByText(sentence);
+      expect(notice).toHaveAttribute("role", "status");
+      expect(notice).toHaveAttribute("data-tone", "neutral");
+      expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+      expect(screen.queryByRole("heading")).not.toBeInTheDocument();
+      await userEvent.click(screen.getByRole("button", { name: retryLabel }));
+      expect(retry).toHaveBeenCalledOnce();
+    },
+  );
+
+  // A question on screen that may be out of date is the person's to know at once.
+  it.each([
+    ["error", "Questions could not be refreshed."],
+    ["offline", "Question service is offline."],
+  ] as const)("keeps the alert of a failed refresh beside a known question: %s", (status, text) => {
+    render(<CodingWorkbenchQuestionsSurface variant="inline" result={hookResult({ status })} />);
+
+    expect(screen.getByRole("alert")).toHaveTextContent(text);
+    expect(screen.getByRole("alert")).toHaveAttribute("data-tone", "danger");
+    expect(screen.getByRole("heading", { name: "Runtime needs your input" })).toBeVisible();
   });
 
   it("submits a single listed choice with its button", async () => {
@@ -179,6 +280,35 @@ describe("CodingWorkbenchQuestions", () => {
       expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
     });
 
+    // FU-1222-04.15: the accepted answer moved the focus on from the question that had just taken it,
+    // so a screen reader was cut off and never read the second question.
+    it("leaves focus with the next question the accepted answer brought up", async () => {
+      const user = userEvent.setup();
+      let accept: (accepted: boolean) => void = () => undefined;
+      const answer = vi.fn(() => new Promise<boolean>((resolve) => (accept = resolve)));
+      const frame = createRef<HTMLHeadingElement>();
+      const second = { ...first, question: "Which branch should be used?" };
+      const view = (questions: UseCodingWorkbenchQuestionsResult["questions"]): ReactElement => (
+        <section data-state="running">
+          <h2 ref={frame} tabIndex={-1}>
+            Activity
+          </h2>
+          <CodingWorkbenchQuestionsSurface
+            variant="inline"
+            result={hookResult({ questions, answer })}
+            restoreFocusRef={frame}
+          />
+        </section>
+      );
+      const queued = { id: "que_2", questions: [second] };
+      const { rerender } = render(view([{ id: "que_1", questions: [first] }, queued]));
+      await user.click(screen.getByRole("button", { name: /Proceed/u }));
+      rerender(view([queued]));
+      await act(async () => accept(true));
+
+      expect(screen.getByRole("heading", { name: second.question })).toHaveFocus();
+    });
+
     // Review of #4923: an empty search field gave its focus up, and the digit meant for it answered.
     it("leaves focus and digits with an empty field that is not the composer", async () => {
       const user = userEvent.setup();
@@ -202,6 +332,167 @@ describe("CodingWorkbenchQuestions", () => {
       await user.keyboard("2");
 
       expect(result.answer).toHaveBeenCalledExactlyOnceWith("que_1", [["Stop"]]);
+    });
+  });
+
+  // FU-1222-04.14: focus fell to the page with the field, so the next question took it and a digit
+  // meant for the first answer decided the second question.
+  describe("a question that leaves while the person types its free-text answer", () => {
+    const [first, , third] = requests[0].questions;
+    const asked = { id: "que_1", questions: [third] };
+    const next = { id: "que_2", questions: [first] };
+    type Requests = UseCodingWorkbenchQuestionsResult["questions"];
+    const workbench = (
+      questions: Requests,
+      overrides: Partial<UseCodingWorkbenchQuestionsResult> = {},
+    ): ReactElement => (
+      <>
+        <div role="textbox" aria-label="Code" tabIndex={0} />
+        <section data-state="running">
+          {questions.length > 0 ? (
+            <CodingWorkbenchQuestionsSurface
+              variant="inline"
+              result={hookResult({ questions, ...overrides })}
+            />
+          ) : null}
+          <textarea id="coding-workbench-task-intent" aria-label="Task" />
+        </section>
+      </>
+    );
+    const composer = (): HTMLElement => screen.getByRole("textbox", { name: "Task" });
+    const answerField = (): HTMLElement =>
+      screen.getByLabelText("Custom answer for Custom response");
+    const nextHeading = (): HTMLElement => screen.getByRole("heading", { name: first.question });
+
+    it.each<[string, readonly Requests[]]>([
+      ["the next one replaces it", [[next]]],
+      ["the next one comes later", [[], [next]]],
+    ])("keeps the following digits with the composer when %s", async (_name, steps) => {
+      const user = userEvent.setup();
+      const answer = vi.fn(() => Promise.resolve(true));
+      const { rerender } = render(workbench([asked], { answer }));
+      await user.type(answerField(), "use ");
+      for (const questions of steps) rerender(workbench(questions, { answer }));
+      await user.keyboard("2 spaces");
+
+      expect(answer).not.toHaveBeenCalled();
+      expect(nextHeading()).toBeVisible();
+      expect(composer()).toHaveFocus();
+      expect(composer()).toHaveValue("2 spaces");
+      expect(reportInteraction).toHaveBeenCalledExactlyOnceWith({
+        interaction: "question-focus-kept",
+      });
+    });
+
+    // A browser takes the focus from a field it disables; a list read again disables this one.
+    it("keeps them there when the field was disabled before the question left", async () => {
+      const user = userEvent.setup();
+      const answer = vi.fn(() => Promise.resolve(true));
+      const { rerender } = render(workbench([asked], { answer }));
+      await user.type(answerField(), "use ");
+      rerender(workbench([asked], { answer, status: "loading" }));
+      act(() => answerField().blur());
+      rerender(workbench([next], { answer }));
+      await user.keyboard("2");
+
+      expect(answer).not.toHaveBeenCalled();
+      expect(composer()).toHaveValue("2");
+    });
+
+    // Another program in front blurs the field, yet it stays the page's focused element.
+    it("keeps them there when the person was in another program meanwhile", async () => {
+      const user = userEvent.setup();
+      const answer = vi.fn(() => Promise.resolve(true));
+      const { rerender } = render(workbench([asked], { answer }));
+      await user.type(answerField(), "use ");
+      fireEvent.blur(answerField());
+      rerender(workbench([], { answer }));
+      expect(composer()).toHaveFocus();
+      fireEvent.blur(composer());
+      rerender(workbench([next], { answer }));
+      await user.keyboard("2");
+
+      expect(answer).not.toHaveBeenCalled();
+      expect(composer()).toHaveValue("2");
+    });
+
+    it("keeps them there when a refused answer was being corrected", async () => {
+      const user = userEvent.setup();
+      const answer = vi.fn(() => Promise.resolve(false));
+      const { rerender } = render(workbench([asked], { answer }));
+      await user.type(answerField(), "use{Enter} ");
+      rerender(workbench([next], { answer }));
+      await user.keyboard("2");
+
+      expect(composer()).toHaveValue("2");
+      expect(answer).toHaveBeenCalledOnce();
+    });
+
+    it("announces the next queued prompt without interrupting an editor", async () => {
+      const queued = (questions: Requests): ReactElement => (
+        <AnnouncerProvider>{workbench(questions)}</AnnouncerProvider>
+      );
+      const { rerender } = render(queued([asked, next]));
+      const editor = screen.getByRole("textbox", { name: "Code" });
+      editor.focus();
+      const announcements = screen.getByTestId("app-announcer-polite");
+      expect(announcements).toBeEmptyDOMElement();
+      rerender(queued([next]));
+      expect(editor).toHaveFocus();
+      expect(announcements).toHaveTextContent(first.question);
+      const content = announcements.textContent;
+      rerender(queued([next]));
+      expect(announcements.textContent).toBe(content);
+      rerender(queued([{ ...requests[0], id: "que_3" }]));
+      expect(announcements).toHaveTextContent(first.question);
+      expect(announcements.textContent).not.toBe(content);
+      expect(editor).toHaveFocus();
+    });
+
+    it("gives the next question focus once the person sent the answer", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(workbench([asked]));
+      await user.type(answerField(), "use 2{Enter}");
+      rerender(workbench([next]));
+
+      expect(nextHeading()).toHaveFocus();
+      expect(reportInteraction).not.toHaveBeenCalled();
+    });
+
+    it("leaves focus where the person went before the question left", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(workbench([asked]));
+      await user.type(answerField(), "use ");
+      await user.click(screen.getByRole("textbox", { name: "Code" }));
+      rerender(workbench([]));
+
+      expect(screen.getByRole("textbox", { name: "Code" })).toHaveFocus();
+      expect(reportInteraction).not.toHaveBeenCalled();
+    });
+
+    it("leaves focus on the page when the person had left the field", async () => {
+      const user = userEvent.setup();
+      const { rerender } = render(workbench([asked]));
+      await user.type(answerField(), "use ");
+      act(() => answerField().blur());
+      rerender(workbench([]));
+
+      expect(document.body).toHaveFocus();
+    });
+
+    it.each([
+      ["typed there and cleared it", "2{Backspace}"],
+      ["left it and came back", "{Tab}{Shift>}{Tab}{/Shift}"],
+    ])("lets the empty composer give focus up again once the person %s", async (_name, keys) => {
+      const user = userEvent.setup();
+      const { rerender } = render(workbench([asked]));
+      await user.type(answerField(), "use ");
+      rerender(workbench([]));
+      await user.keyboard(keys);
+      expect(composer()).toHaveFocus();
+      rerender(workbench([next]));
+
+      expect(nextHeading()).toHaveFocus();
     });
   });
 
@@ -251,8 +542,8 @@ describe("CodingWorkbenchQuestions", () => {
     const cases = [
       ["loading", "Checking for runtime questions…"],
       ["empty", "No pending runtime questions."],
-      ["offline", "Question service is offline."],
-      ["error", "Questions could not be refreshed."],
+      ["offline", UNCHECKED.en],
+      ["error", UNCHECKED.en],
       ["stale", "Question state changed. Check again to continue."],
       ["terminal", "The coding run has ended."],
       // #2478: the honest re-pair state — distinct from "empty", and not retryable in place

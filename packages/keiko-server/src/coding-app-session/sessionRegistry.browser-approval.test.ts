@@ -19,6 +19,20 @@ function fixture(): {
 }
 
 describe("approval-bound sessions", () => {
+  it("expires sessions in memory without touching a detached approval store", () => {
+    const observations: number[] = [];
+    const registry = createSessionRegistry({
+      now: () => 0,
+      observeApprovalExpiry: (time): void => {
+        observations.push(time);
+      },
+    });
+    registry.mintForApproval("browser", { approvalId: FIRST_APPROVAL, expiresAtMs: 100 });
+    registry.detachApprovalStore();
+    expect(registry.expireApprovalsAt(100)).toBe(1);
+    expect(observations).toEqual([]);
+  });
+
   it("counts bulk approval expiry exactly during capacity cleanup", () => {
     let now = 0;
     const registry = createSessionRegistry({ now: (): number => now, maxSessions: 3 });
@@ -197,6 +211,29 @@ describe("approval-bound sessions", () => {
     setTime(30);
     expect(registry.verify(first.cookieToken)).toBeUndefined();
   });
+
+  it.each(["approval", "session"])(
+    "ends authority on rollback and forgets the proof on %s revocation",
+    (revocation) => {
+      const { registry, setTime } = fixture();
+      const first = registry.mintForApproval("browser", {
+        approvalId: FIRST_APPROVAL,
+        expiresAtMs: 200,
+      });
+      const { sessionId } = first.session;
+      setTime(20);
+      const release = registry.beginOperation(first.cookieToken);
+      setTime(10);
+      expect(registry.inspect(first.cookieToken)).toBeUndefined();
+      expect(registry.ranOut(sessionId, 0)).toBe(true);
+      release?.();
+      setTime(30);
+      expect(registry.verify(first.cookieToken)).toBeUndefined();
+      if (revocation === "approval") registry.revokeApproval(FIRST_APPROVAL);
+      else registry.revoke(sessionId);
+      expect(registry.ranOut(sessionId, 0)).toBe(false);
+    },
+  );
 
   it("revokes every session of one approval while retaining other approval and launcher sessions", () => {
     const { registry } = fixture();

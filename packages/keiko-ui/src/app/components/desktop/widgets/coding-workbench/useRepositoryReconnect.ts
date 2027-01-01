@@ -30,7 +30,8 @@ export type ReconnectOrigin = "button" | "picker";
 
 // A reconnect that failed: a rejected request carries its error, a request that answered but left
 // the workspace unavailable carries none.
-type ReconnectFailure = { readonly error: unknown } | null;
+type ReconnectResult = { readonly error: unknown } | { readonly workspaceRoot: string | undefined };
+type ReconnectHandler = (path: string, workspaceRoot: string | undefined) => void;
 
 // Body-free: the class of failure and a correlation id, never the folder path. A rejected request
 // reports its own kind; a reconnect that answered but left the workspace unavailable is a `conflict`
@@ -92,9 +93,13 @@ function useMounted(): { readonly current: boolean } {
 
 // The caller's own handler (select, window rebind) must not turn a reconnect that worked into an
 // unhandled rejection: its throw is reported on its own, body-free, and never as a reconnect failure.
-function applyReconnected(apply: (path: string) => void, path: string): void {
+function applyReconnected(
+  apply: ReconnectHandler,
+  path: string,
+  workspaceRoot: string | undefined,
+): void {
   try {
-    apply(path);
+    apply(path, workspaceRoot);
   } catch (error) {
     reportClientDiagnostic("[keiko] coding workbench repository reconnect follow-up failed", {
       kind: "other",
@@ -137,52 +142,52 @@ function useReconnectStatus(): {
 }
 
 // One request per folder; where it settles follows the person's latest choice (see `settle`).
+function reconnectResultOf(project: ProjectWithAvailability, path: string): ReconnectResult {
+  return project.workspaceAvailable === true && project.path === path
+    ? { workspaceRoot: project.workspaceRoot }
+    : { error: undefined };
+}
+
 function useReconnectRequest(
   reload: () => void,
   latest: { readonly current: string | null },
   { inFlight, setFailure, setReconnecting }: ReturnType<typeof useReconnectStatus>,
-): (path: string, apply: (path: string) => void, origin: ReconnectOrigin) => void {
+): (path: string, apply: ReconnectHandler, origin: ReconnectOrigin) => void {
   const mounted = useMounted();
   const settle = useCallback(
     (
       path: string,
       request: symbol,
-      failure: ReconnectFailure,
-      apply: (path: string) => void,
+      result: ReconnectResult,
+      apply: ReconnectHandler,
       origin: ReconnectOrigin,
     ): void => {
       const current = inFlight.current.get(path) === request;
       if (current) inFlight.current.delete(path);
       if (mounted.current) setReconnecting(inFlight.current.size > 0);
       const outcome = reconnectOutcome(mounted.current, current && latest.current === path);
-      if (failure !== null) {
-        if (outcome !== "selector-gone") reportReconnectFailure(failure);
+      if ("error" in result) {
+        if (outcome !== "selector-gone") reportReconnectFailure(result);
         if (outcome === "selected") setFailure({ origin, path });
         return;
       }
       // The catalog is read again for every successful reconnect, even a superseded one, so the
       // folder stops reading as changed.
       if (outcome !== "selector-gone") reload();
-      if (outcome === "selected") applyReconnected(apply, path);
+      if (outcome === "selected") applyReconnected(apply, path, result.workspaceRoot);
       reportReconnected(outcome);
     },
     [inFlight, mounted, latest, reload, setFailure, setReconnecting],
   );
   return useCallback(
-    (path: string, apply: (path: string) => void, origin: ReconnectOrigin): void => {
+    (path: string, apply: ReconnectHandler, origin: ReconnectOrigin): void => {
       if (inFlight.current.has(path)) return;
       const request = Symbol();
       inFlight.current.set(path, request);
       setReconnecting(true);
       void withReconnectDeadline(DEFAULT_GIT_CLIENT.reconnectRepository(path)).then(
-        (response): void =>
-          settle(
-            path,
-            request,
-            response.project.workspaceAvailable === true ? null : { error: undefined },
-            apply,
-            origin,
-          ),
+        ({ project }): void =>
+          settle(path, request, reconnectResultOf(project, path), apply, origin),
         (error: unknown): void => settle(path, request, { error }, apply, origin),
       );
     },
@@ -200,7 +205,7 @@ export function useRepositoryReconnect(
   repositories: readonly ProjectWithAvailability[],
   reload: () => void,
   onSelect: (root: string) => void,
-  onReconnected?: (() => void) | undefined,
+  onReconnected?: ReconnectHandler | undefined,
 ): RepositoryReconnect {
   const status = useReconnectStatus();
   const { failedFrom, failedPath, setFailure, reconnecting } = status;
@@ -211,7 +216,8 @@ export function useRepositoryReconnect(
       latest.current = path;
       setFailure(null);
       const project = repositories.find((entry) => entry.path === path);
-      if (project !== undefined && needsReconnect(project)) reconnect(path, onSelect, "picker");
+      if (project !== undefined && needsReconnect(project))
+        reconnect(path, (selected) => onSelect(selected), "picker");
       else onSelect(path);
     },
     [onSelect, reconnect, repositories, setFailure],
@@ -220,7 +226,11 @@ export function useRepositoryReconnect(
     (path: string): void => {
       latest.current = path;
       setFailure(null);
-      reconnect(path, () => onReconnected?.(), "button");
+      reconnect(
+        path,
+        (selected, workspaceRoot) => onReconnected?.(selected, workspaceRoot),
+        "button",
+      );
     },
     [onReconnected, reconnect, setFailure],
   );

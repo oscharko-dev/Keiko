@@ -18,6 +18,8 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/managed-mcp";
 import { canonicalise } from "@oscharko-dev/keiko-security/hashing";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { isRelayedAskHuman } from "./ask-human-relay.js";
+import { ASK_HUMAN_MCP_TOOLS } from "./ask-human-wire.js";
 import { boundedDescription, ManagedMcpError, noEffectError } from "./definitions.js";
 
 interface RelayEndpoint {
@@ -404,6 +406,10 @@ function relayServer(
   active: () => boolean,
 ): McpServer {
   const server = createRelayProtocolServer(connection);
+  if (isRelayedAskHuman(connection)) {
+    registerOwnedAskHuman(server, allowed, { connection, context, active });
+    return server;
+  }
   const advertised = connection.tools;
   for (const tool of advertised.filter((tool) => allowed.has(tool.name))) {
     server.registerTool(
@@ -444,6 +450,43 @@ function relayServer(
     );
   }
   return server;
+}
+
+/** Ask Human's owner returns a structured refusal for arguments that miss its advertised schema. */
+function registerOwnedAskHuman(
+  server: McpServer,
+  allowed: ReadonlyMap<string, "read" | "write">,
+  request: Pick<RelayCall, "connection" | "context" | "active">,
+): void {
+  const tools = ASK_HUMAN_MCP_TOOLS.filter(({ name }) => allowed.get(name) === "read");
+  server.server.registerCapabilities({ tools: {} });
+  server.server.setRequestHandler("tools/list", () => ({ tools }));
+  server.server.setRequestHandler("tools/call", (call, sdk) => {
+    const { name, arguments: args } = call.params;
+    if (!tools.some((tool) => tool.name === name)) throw noEffectError("not-admitted");
+    return invokeRelayTool({
+      ...request,
+      name,
+      // The SDK received this object through the JSON-RPC transport. Its field schema belongs to
+      // Ask Human, so every JSON value reaches the owner intact.
+      argumentsValue: (args ?? {}) as CatalogJsonObject,
+      mutation: false,
+      localWrite: false,
+      signal: sdk.mcpReq.signal,
+      sessionId: undefined,
+    }).catch(ownedAskHumanToolError);
+  });
+}
+
+function ownedAskHumanToolError(error: unknown): CallToolResult {
+  if (error instanceof RelayToolFailure)
+    return { isError: true, content: [{ type: "text", text: error.message }] };
+  if (error instanceof ManagedMcpError)
+    return {
+      isError: true,
+      content: [{ type: "text", text: failureText(error.reason, error.effect, false) }],
+    };
+  throw error;
 }
 
 /** Protocol boundary for the existing authenticated native relay; it opens no listener. */

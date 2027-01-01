@@ -1,3 +1,7 @@
+import {
+  CHAT_REVIEW_AUTHORITY_LOST,
+  CHAT_REVIEW_LEASE_EXPIRED,
+} from "./chat-tool-turn-deadline.js";
 import type { ChatMessage, UiStore } from "./store/index.js";
 import type { AppSession } from "./coding-app-session/sessionRegistry.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
@@ -55,6 +59,7 @@ export interface ReviewDecider {
 export interface Continuation {
   observedApprovalIds?: Set<string>;
   expiresAt?: number;
+  informationDeadline?: DOMException;
   readonly message: ChatMessage;
   readonly controller: AbortController;
   readonly sessionId: string;
@@ -151,24 +156,27 @@ function sessionsLive(entry: Continuation): boolean {
   return entry.live() && [...(entry.deciders?.values() ?? [])].every((other) => other.live());
 }
 function validateEntry(entry: Continuation): boolean {
-  if (entry.expiresAt !== undefined && Date.now() >= entry.expiresAt) {
-    if (!entry.controller.signal.aborted) {
-      entry.controller.abort("approval continuation expired");
-      recordContinuation(entry, "expired");
-    }
-    return false;
-  }
-  let live = false;
+  if (entry.expiresAt === undefined || Date.now() < entry.expiresAt) return validateSessions(entry);
+  expireContinuation(entry);
+  return false;
+}
+
+// The timer may win the race with the session watchdog. Revocation still ends the review.
+export function expireContinuation(entry: Continuation): void {
+  if (!validateSessions(entry)) return;
+  entry.controller.abort(entry.informationDeadline ?? CHAT_REVIEW_LEASE_EXPIRED);
+  recordContinuation(entry, "expired");
+}
+
+function validateSessions(entry: Continuation): boolean {
+  if (entry.controller.signal.aborted) return false;
   try {
-    live = sessionsLive(entry);
+    if (sessionsLive(entry)) return true;
   } catch (error) {
     emitServerDiagnostic(undefined, continuationDiagnostic(entry.correlationId, error));
   }
-  if (live && !entry.controller.signal.aborted) return true;
-  if (!entry.controller.signal.aborted) {
-    entry.controller.abort("approval continuation authority lost");
-    recordContinuation(entry, "authority-lost");
-  }
+  entry.controller.abort(CHAT_REVIEW_AUTHORITY_LOST);
+  recordContinuation(entry, "authority-lost");
   return false;
 }
 type ReviewCaller = Pick<AppSession, "sessionId">;

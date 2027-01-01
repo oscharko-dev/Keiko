@@ -1,3 +1,4 @@
+import { WindowsStdioTransport } from "./windows-stdio-transport.js";
 import { AsyncLocalStorage } from "node:async_hooks";
 import { posix, win32 } from "node:path";
 import {
@@ -155,12 +156,16 @@ function connectTimeRemaining({ signal, deadline }: ConnectAttempt): number {
   return remaining;
 }
 
+interface TransportAttempt extends ConnectAttempt {
+  readonly reportFrameFailure: () => void;
+}
+
 function transportFor(
   options: ExternalMcpTransportOptions,
   contexts: AsyncLocalStorage<ManagedMcpInvocationContext>,
   callSignals: AsyncLocalStorage<AbortSignal>,
   stdio: OwnedStdioLaunch | undefined,
-  attempt: ConnectAttempt,
+  attempt: TransportAttempt,
 ): Transport {
   if (options.kind === "remote") {
     if (!URL.canParse(options.url)) throw new ManagedMcpError("not-admitted");
@@ -195,16 +200,27 @@ function transportFor(
 function guardedStdioTransport(
   stdio: OwnedStdioLaunch,
   cwd: string,
-  attempt: ConnectAttempt,
+  attempt: TransportAttempt,
 ): Transport {
-  const transport = new StdioClientTransport({
+  const parameters = {
     command: stdio.command,
     args: stdio.args,
     env: stdio.env,
     cwd,
-    stderr: "ignore",
+    stderr: "ignore" as const,
     maxBufferSize: STDIO_FRAME_MAX_BYTES,
-  });
+  };
+  if (stdio.startTree !== undefined) {
+    return new WindowsStdioTransport({
+      ...parameters,
+      launch: stdio,
+      reportFrameFailure: attempt.reportFrameFailure,
+      admit: (): void => {
+        connectTimeRemaining(attempt);
+      },
+    });
+  }
+  const transport = new StdioClientTransport(parameters);
   // Keep the SDK's base transport so negotiation still uses its disposable probe sibling. The
   // original transport starts later, after the probe, and must prove its admission again.
   const start = transport.start.bind(transport);
@@ -496,6 +512,9 @@ class ExternalClient implements ExternalMcpConnection {
     this.#transport = transportFor(options.transport, this.#contexts, this.#callSignals, stdio, {
       ...attempt,
       signal: this.attemptSignal,
+      reportFrameFailure: (): void => {
+        this.line("failed", "protocol-error");
+      },
     });
     this.#allowed = options.allowedTools === undefined ? undefined : new Set(options.allowedTools);
     installExternalMetadataAdmission(
@@ -561,6 +580,11 @@ class ExternalClient implements ExternalMcpConnection {
   }
   get tools(): readonly ExternalMcpTool[] {
     return this.#tools;
+  }
+  get windowsTracked(): true | undefined {
+    return this.#transport instanceof WindowsStdioTransport && this.#transport.tracked
+      ? true
+      : undefined;
   }
   get refusedTools(): readonly ExternalMcpRefusedTool[] {
     return this.#refused;
@@ -650,7 +674,10 @@ class ExternalClient implements ExternalMcpConnection {
     this.#install(catalog, listingFingerprint(listed.tools));
     const processOwner = process.platform === "win32" ? "windows-job" : "posix-process-group";
     this.line("listed", "none", {
-      ...(this.options.transport.kind === "local" ? { processOwner } : {}),
+      ...(this.options.transport.kind === "local" &&
+      !(this.#transport instanceof WindowsStdioTransport && this.#transport.tracked)
+        ? { processOwner }
+        : {}),
       omittedToolCount: catalog.omitted,
       refusedToolCount: this.#refused.length,
       truncatedDescriptionCount: catalog.truncated,
@@ -1008,9 +1035,10 @@ function recordConnectFailure(
 ): ManagedMcpError {
   const reason =
     failure === "deadline-exceeded" || failure === "aborted" ? failure : "protocol-error";
+  const cause = connectCause(error, signal);
   recordManagedMcp(options.log, options.correlationId, "failed", 0, sha256Hex("[]"), reason, {
-    connectCause: connectCause(error, signal),
+    connectCause: cause,
     ...(options.serverDigest === undefined ? {} : { serverDigest: options.serverDigest }),
   });
-  return new ManagedMcpError(reason);
+  return new ManagedMcpError(reason, undefined, "possible", cause);
 }

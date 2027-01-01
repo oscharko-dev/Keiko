@@ -55,6 +55,12 @@ export interface WorkspaceProvisionRequest {
    */
   readonly holdsWorkspaceKey?: true | undefined;
   /**
+   * The window comes back to the worktree it worked in, and nobody asked for a new one (#4931). Such a
+   * request never makes a worktree: when that one is gone, or the task has no row (any more), it is
+   * refused with `PLACE_CHOICE_REQUIRED` and changes nothing; the window then asks.
+   */
+  readonly resumeOnly?: boolean | undefined;
+  /**
    * The server's write guard for an existing row of this task: it runs inside the critical section
    * before the reuse or drift write, and again after the provisionability check's last await before
    * the row moves to `provisioning`. From then on the row is neither active nor free of its
@@ -250,6 +256,7 @@ export type WorkspaceWriteAdmission = (write: WorkspaceWrite) => void;
 export interface LocalWorkspaceSelection {
   readonly root: string;
   readonly branch: string;
+  readonly preserveCheckout?: boolean | undefined;
   readonly checkoutRelease?: (() => void) | undefined;
 }
 
@@ -258,6 +265,8 @@ export interface SetActiveWorkspaceRequest {
   readonly requestedBy: string;
   // When true, the activation acquires the workspace lock for the actor (cross-actor exclusivity).
   readonly acquireLock: boolean;
+  /** Opening History reads a local checkout without implicitly switching its branch. */
+  readonly preserveCheckout?: boolean | undefined;
   /** The person chose this workspace themselves; asked only when it is their own folder. */
   readonly placeChosen?: boolean | undefined;
   readonly checkoutRelease?: (() => void) | undefined;
@@ -302,6 +311,13 @@ export interface TaskBranchAdoption {
   readonly correlationId?: string | undefined;
 }
 
+export interface LocalCheckoutBranchFollow {
+  readonly root: string;
+  readonly branch: string;
+  readonly correlationId: string | undefined;
+  readonly followHistory: (previous: WorkspaceInstance, branch: string) => number;
+}
+
 export interface WorkspaceLifecycleService {
   // Whether the workspace is a Local checkout standing on its own base branch (task branch equal to
   // base branch) with no executable Git filters, so Keiko may create a task branch in it (#3907).
@@ -311,6 +327,9 @@ export interface WorkspaceLifecycleService {
   // the checkout and its record agree again. Fails closed unless the checkout really stands on that
   // branch, in the same repository (#3907).
   readonly adoptTaskBranch?: ((request: TaskBranchAdoption) => BoundWorkspaceView) | undefined;
+  /** Captures the same checkout before a person changes its branch through the Git window. */
+  readonly prepareLocalCheckoutBranchFollow?:
+    ((request: LocalCheckoutBranchFollow) => (() => void) | undefined) | undefined;
   // Ordinary checkout selection is available only when the production lifecycle composes the
   // registered-project Git validator. Test lifecycles and managed-only deployments omit it.
   // Awaited before a selection reserves anything: a slow first Git start must not block the server.
@@ -328,6 +347,7 @@ export interface WorkspaceLifecycleService {
           readonly requestedBy: string;
           readonly correlationId?: string;
           readonly placeChosen?: boolean | undefined;
+          readonly confirmTaskBranch?: ((workspace: BoundWorkspaceView) => void) | undefined;
         },
       ) => ActiveWorkspaceView)
     | undefined;

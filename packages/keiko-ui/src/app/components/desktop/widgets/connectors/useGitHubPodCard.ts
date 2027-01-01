@@ -52,6 +52,8 @@ export interface GitHubPodCardController {
   readonly problem: GitHubPodProblem | undefined;
   /** A check run in this view ended well; a state loaded with the card is not news. */
   readonly verified: boolean;
+  /** GitHub refused the stored token when this card last used it; the row asks to renew the access. */
+  readonly tokenRefused: boolean;
   readonly open: (panel: GitHubPodCardPanel) => void;
   readonly close: () => void;
   readonly verify: () => void;
@@ -94,6 +96,8 @@ interface CardState {
   readonly panel: GitHubPodCardPanel | undefined;
   readonly problem: GitHubPodProblem | undefined;
   readonly verified: boolean;
+  /** The connection whose stored token GitHub refused, kept while panels open and close. */
+  readonly refused: GitHubConnectionView | undefined;
 }
 
 const IDLE: CardState = {
@@ -101,9 +105,41 @@ const IDLE: CardState = {
   panel: undefined,
   problem: undefined,
   verified: false,
+  refused: undefined,
 };
 
-type Outcome = Partial<Pick<CardState, "problem" | "verified" | "panel">>;
+type Outcome = Partial<Pick<CardState, "problem" | "verified" | "panel" | "refused">>;
+
+/** The answers with which GitHub refuses the token itself, not one request or one moment. */
+const ACCESS_REFUSALS: ReadonlySet<GitHubConnectionFailure["reason"]> = new Set([
+  "access-forbidden",
+  "invalid-or-expired-token",
+  "missing-permission",
+  "sso-authorization-required",
+]);
+
+/** Whether a problem the card shows is GitHub's refusal of a token. */
+export function isAccessRefusal(problem: GitHubPodProblem | undefined): boolean {
+  return typeof problem === "object" && "reason" in problem && ACCESS_REFUSALS.has(problem.reason);
+}
+
+/**
+ * What a failed use of the stored token means for the card. A refused *new* token says nothing
+ * about the one in use, so a token replacement never comes through here.
+ */
+function storedTokenProblem(
+  connection: GitHubConnectionView,
+  problem: GitHubConnectionFailure,
+): Outcome {
+  return isAccessRefusal(problem) ? { problem, refused: connection } : { problem };
+}
+
+function isSameConnection(
+  one: GitHubConnectionView | undefined,
+  other: GitHubConnectionView | undefined,
+): boolean {
+  return one !== undefined && one.id === other?.id && one.generation === other.generation;
+}
 
 function useCardRunner(): {
   readonly state: CardState;
@@ -129,13 +165,16 @@ function useCardRunner(): {
   return {
     state,
     run,
-    setPanel: (panel): void => setState({ ...IDLE, panel }),
+    setPanel: (panel): void =>
+      setState((current) => ({ ...IDLE, refused: current.refused, panel })),
   };
 }
 
 async function verifyConnection(connection: GitHubConnectionView): Promise<Outcome> {
   const checked = await verifyGitHubConnection(connection);
-  return checked.status === "failed" ? { problem: checked } : { verified: true };
+  return checked.status === "failed"
+    ? storedTokenProblem(connection, checked)
+    : { verified: true, refused: undefined };
 }
 
 // A 32-bit mark of a token (FNV-1a): it tells two tokens apart and gives neither back.
@@ -277,8 +316,10 @@ export function useGitHubPodCard(
     const rotation = pod.rotation?.operation;
     if (rotation !== undefined) withConnection(operation, (current) => work(current, rotation));
   };
+  const { refused, ...shown } = state;
   return {
-    ...state,
+    ...shown,
+    tokenRefused: isSameConnection(refused, connection),
     busy: state.operation !== undefined,
     open: setPanel,
     close: (): void => setPanel(undefined),
@@ -286,7 +327,9 @@ export function useGitHubPodCard(
     rebind: (): void =>
       withConnection("rebind", async (current) => {
         const result = await rebindPod(pod, current);
-        return result.status === "failed" ? { problem: result } : {};
+        return result.status === "failed"
+          ? storedTokenProblem(current, result)
+          : { refused: undefined };
       }),
     rotate: (token): void =>
       withConnection("rotate", (current) =>

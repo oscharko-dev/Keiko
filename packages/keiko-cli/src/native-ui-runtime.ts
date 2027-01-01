@@ -113,8 +113,15 @@ interface NativeUiStartInput {
   readonly cwd: string;
   readonly env: Readonly<Record<string, string | undefined>>;
   readonly launchId: string;
-  readonly startTimeoutMs: number;
+  /** Until when each step of the hand-over between launcher and owner must have answered. */
   readonly deadline: number;
+  /**
+   * How long the owner keeps a UI process that nobody confirmed yet. The launcher watches the start
+   * meanwhile and ends one that stands still; an owner whose launcher is gone ends it at once.
+   */
+  readonly grantMs: number;
+  /** The end of that grant on the launcher's clock. */
+  readonly grantDeadline: number;
   readonly reserve: () => void;
   readonly spawnFn: (
     command: string,
@@ -127,7 +134,7 @@ function launchPacket(input: NativeUiStartInput): Buffer {
   const env = {
     KEIKO_UI_LAUNCH_ID: input.launchId,
     KEIKO_STATE_DIR: input.env.KEIKO_STATE_DIR ?? "",
-    KEIKO_START_TIMEOUT_SECS: String(input.startTimeoutMs / 1000),
+    KEIKO_START_TIMEOUT_SECS: String(input.grantMs / 1000),
   };
   return encodeLaunchPacket(
     { recoveryHandle: input.launchId, args: [...input.args, "--runtime-owner"], env },
@@ -216,7 +223,7 @@ function spawnNativeUiOwner(input: NativeUiStartInput): NativeUiOwner {
       launchPacket(input),
       encodeAppEnvironmentPacket({ ...input.env, KEIKO_UI_WORKING_DIRECTORY: input.cwd }),
     ]);
-    deadline = nativeUiStartDeadline(input.deadline);
+    deadline = nativeUiStartDeadline(input.grantDeadline);
     input.reserve();
     if (performance.now() >= input.deadline) throw new Error("native-ui-start-grant-expired");
   } catch {
@@ -232,7 +239,7 @@ function spawnNativeUiOwner(input: NativeUiStartInput): NativeUiOwner {
         env: {
           KEIKO_STATE_DIR: input.env.KEIKO_STATE_DIR,
           KEIKO_UI_LAUNCH_ID: input.launchId,
-          KEIKO_START_TIMEOUT_SECS: String(input.startTimeoutMs / 1000),
+          KEIKO_START_TIMEOUT_SECS: String(input.grantMs / 1000),
           KEIKO_UI_START_DEADLINE_MS: deadline,
         },
         stdio: ["ignore", "ignore", "ignore", "pipe", "pipe"],
@@ -272,9 +279,12 @@ export async function startNativeUiProcess(input: NativeUiStartInput): Promise<N
       release,
       abort,
       commit: async (): Promise<void> => {
-        const receipt = readNativeUiResponse(response, 5, 32, input.deadline);
+        const receipt = readNativeUiResponse(response, 5, 32, input.grantDeadline);
         control.write(nativeUiCommitPacket(input.launchId));
-        if ((await receipt).toString() !== input.launchId || performance.now() >= input.deadline)
+        if (
+          (await receipt).toString() !== input.launchId ||
+          performance.now() >= input.grantDeadline
+        )
           throw new Error("native-ui-owner-commit-invalid");
       },
     };

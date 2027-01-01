@@ -14,7 +14,6 @@ import { clipboardFiles } from "./clipboardFiles";
 import { Icons } from "../Icons";
 import styles from "./composerParts.module.css";
 
-export const COMPOSER_WRAP_CLASS = styles.cmpComposerWrap ?? "";
 export const COMPOSER_BOX_CLASS = styles.cmpComposerBox ?? "";
 export const COMPOSER_SEND_CLASS = styles.cmpComposerSend ?? "";
 export const COMPOSER_CANCEL_CLASS = styles.cmpComposerCancel ?? "";

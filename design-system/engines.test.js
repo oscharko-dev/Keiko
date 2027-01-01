@@ -1,7 +1,8 @@
 // Targeted engine checks. See AUDIT.md for prerequisites.
 import assert from "node:assert/strict";
 import { test } from "node:test";
-import { chromium, webkit } from "@playwright/test";
+import { engines } from "./test-engines.js";
+import { chooseReferenceOption } from "./select-test-support.js";
 
 /** @param {string} name */
 const url = (name) => new globalThis.URL(name + ".html", import.meta.url).href;
@@ -58,7 +59,7 @@ async function dictation(page) {
       await draft.press("ControlOrMeta+Shift+z");
       assert.equal(await draft.inputValue(), text + " " + sample);
     }
-    await page.locator("#simulation").selectOption("done");
+    await chooseReferenceOption(page.locator("#simulation"), "done");
     await draft.press("Enter");
     assert.equal(await draft.inputValue(), "");
     await dictate.click();
@@ -118,7 +119,7 @@ async function paletteFrames(page, name, selector) {
   }
 }
 
-for (const engine of [chromium, webkit]) {
+for (const engine of engines) {
   test(engine.name() + " browser editing and appearance", async (t) => {
     const browser = await engine.launch();
     t.after(() => browser.close());
@@ -191,7 +192,7 @@ for (const engine of [chromium, webkit]) {
   });
 }
 
-for (const engine of [chromium, webkit]) {
+for (const engine of engines) {
   test(engine.name() + " keeps contrast examples in sync with their actual colours", async (t) => {
     const browser = await engine.launch();
     t.after(() => browser.close());

@@ -14,6 +14,7 @@ import { afterAll, describe, expect, it, vi } from "vitest";
 import { validateCodingWorkbenchPermissionRequest } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-validation";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 
+import { callIdDigest } from "./codingSafeActivityToolFailures.js";
 import {
   openCodeNativeCheckDigest,
   decideOpenCodeNativePolicy,
@@ -24,6 +25,7 @@ import {
   type OpenCodeNativePolicyDecision,
   type OpenCodeNativePolicyRequest,
   openCodeNativeCreditedKinds,
+  openCodeNativeScriptRuns,
   openCodeNativeVerificationKind,
   openCodeExternalDirectoryAsk,
   openCodeExternalReadCovered,
@@ -610,6 +612,27 @@ describe("native policy evidence", () => {
     expect(JSON.stringify(captured.records)).not.toMatch(/echo push|g=git/u);
   });
 
+  // #4940: the policy plugin asks under this name before it refuses a nested direct call.
+  it("refuses and records a direct tool called from a Code Mode program", () => {
+    const captured = captureActivityLog();
+    const decision = decide("autonomous-delivery", "codemode_direct_tool", ["write"]);
+    expect(decision).toMatchObject({ effect: "deny", reason: "unsupported-action" });
+    recordOpenCodeNativePolicyDecision(captured.activityLog, "run-native-1", {
+      mode: "autonomous-delivery",
+      request: request("codemode_direct_tool", ["write"]),
+      decision,
+      outcome: "unsupported-action",
+    });
+    const [record] = captured.records;
+    if (record === undefined) throw new Error("log");
+    expect(
+      expectActivityLogProof(
+        "coding-runtime.native-policy.decided.emitted-line",
+        formatActivityLogProofLine(record),
+      ),
+    ).toMatchObject({ permission: "other", effect: "deny", outcome: "unsupported-action" });
+  });
+
   it("records every decision body-free with the closed action and outcome vocabulary", () => {
     const captured = captureActivityLog();
     const denied = decide("supervised-coding", "shell", ["git push origin HEAD"]);
@@ -643,19 +666,19 @@ describe("native policy evidence", () => {
     const [first, second, third, fourth] = captured.records;
     if (first === undefined || second === undefined || third === undefined || fourth === undefined)
       throw new Error("log");
+    const firstLine = formatActivityLogProofLine(first);
     expect(
-      expectActivityLogProof(
-        "coding-runtime.native-policy.decided.emitted-line",
-        formatActivityLogProofLine(first),
-      ),
+      expectActivityLogProof("coding-runtime.native-policy.decided.emitted-line", firstLine),
     ).toMatchObject({
       mode: "supervised-coding",
       permission: "shell",
       toolKind: "bash",
       effect: "deny",
       outcome: "delivery-reserved",
+      callIdSha256: callIdDigest("call_1"),
       resourceCount: 1,
     });
+    expect(firstLine).not.toContain("call_1");
     expect(first.level).toBe("warn");
     expect(
       expectActivityLogProof(
@@ -1414,6 +1437,38 @@ describe("checks a passing line also proves (Keiko 1.3.1 qualification)", () => 
     ]) {
       expect(openCodeNativeVerificationKind([command], true)).toBeUndefined();
     }
+  });
+
+  it.each([
+    ["npm test", ".", [["test", ""]]],
+    ["CI=1 npm t && yarn lint", ".", [["test", ""], ["lint", ""]]], // prettier-ignore
+    ["npm run test -- --prefix packages/b", "packages/a", [["test", "packages/a"]]],
+    ["cd packages && cd ./a && pnpm run test:unit", ".", [["test:unit", "packages/a"]]],
+    ["cd .. && npm test", "packages/a", [["test", "packages"]]],
+    ["cd .. && npm test", ".", [["test", undefined]]],
+    ["cd $PKG && npm test", ".", [["test", undefined]]],
+    [`cd "packages/a" && npm test`, ".", [["test", "packages/a"]]],
+    [`cd 'my packages/a' && npm test`, ".", [["test", "my packages/a"]]],
+    [`cd "$PKG" && npm test`, ".", [["test", undefined]]],
+    ["cd my\\ packages && npm test", ".", [["test", undefined]]],
+    [`cd "packages/a && npm test`, ".", [["test", undefined]]],
+    [`npm --prefix "packages/a" test`, ".", [["test", "packages/a"]]],
+    ["cd && npm test", ".", [["test", undefined]]],
+    ["npm --prefix=packages/a --silent test", ".", [["test", "packages/a"]]],
+    ["yarn --cwd packages/a test", ".", [["test", "packages/a"]]],
+    ["npm test --workspace=a", ".", [["test", undefined]]],
+    ["npm test", undefined, [["test", undefined]]],
+    ["bun test", ".", []],
+    ["npx vitest run", ".", []],
+  ] as const)("reads the script and the folder of %s from %s", (line, start, expected) => {
+    const root = join(tmpdir(), "keiko-script-runs");
+    expect(
+      openCodeNativeScriptRuns([line], root, start).map(({ script, folder }) => [script, folder]),
+    ).toEqual(expected);
+    if (start !== undefined)
+      expect(
+        openCodeNativeScriptRuns([line], root, join(root, start).replaceAll("\\", "/")),
+      ).toEqual(openCodeNativeScriptRuns([line], root, start));
   });
 
   it("credits every check the lab repository's `npm run check` chains", () => {

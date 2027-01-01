@@ -44,6 +44,7 @@ import {
   draftNow,
   retainedRemoteIdentity,
 } from "./draftDeliveryLedger.js";
+import { withDraftDispatchCheck } from "./draftDeliveryDispatch.js";
 import { executeGovernedPublish } from "./pushExecution.js";
 import { executeGovernedPullRequest } from "./prExecution.js";
 import { runtimeGitReadDeps } from "./runtimeGitRead.js";
@@ -74,12 +75,16 @@ function liveAttempt(effect: EffectContext): boolean {
   );
 }
 
+// What ends an attempt whose run keeps its authority.
+function attemptEndedBy(effect: EffectContext): "remote-drift" | "approval-invalid" | undefined {
+  if (!currentCheckout(effect)) return "remote-drift";
+  return liveAttempt(effect) ? undefined : "approval-invalid";
+}
+
 function assertCurrentAttempt(effect: EffectContext, cause?: unknown): void {
-  assertDraftAuthority(effect.context);
-  if (!currentCheckout(effect))
-    throw new DraftDeliveryFailure("remote-drift", undefined, { cause });
-  if (!liveAttempt(effect))
-    throw new DraftDeliveryFailure("approval-invalid", undefined, { cause });
+  assertDraftAuthority(effect.context, cause);
+  const ended = attemptEndedBy(effect);
+  if (ended !== undefined) throw new DraftDeliveryFailure(ended, undefined, { cause });
 }
 
 // The one context an effect checks and dispatches with. The push address is proven for this exact
@@ -87,19 +92,17 @@ function assertCurrentAttempt(effect: EffectContext, cause?: unknown): void {
 // same object must reach `assertBeforeEffect` and the seams.
 function dispatchContext(effect: EffectContext): DraftDeliveryRunContext {
   const { context } = effect;
+  const authorized = (): boolean => context.stillAuthorized() && context.signal?.aborted !== true;
   return {
     ...context,
-    stillAuthorized: () =>
-      context.stillAuthorized() &&
-      context.signal?.aborted !== true &&
-      currentCheckout(effect) &&
-      liveAttempt(effect),
+    stillAuthorized: () => authorized() && attemptEndedBy(effect) === undefined,
+    heldBackBy: () => (authorized() ? attemptEndedBy(effect) : undefined),
   };
 }
 // An issue-bound run re-reads the frozen issue, the canonical repository and the remote head. An
 // issue-free run's push has no such record: it re-verifies that `origin` is still the remote the run
 // was admitted with and that the local candidate is still the exact verified commit (ADR-0085 D1b).
-// Its pull request, on a verified github.com origin, re-reads the repository and the remote heads
+// Its pull request, on a verified GitHub origin, re-reads the repository and the remote heads
 // exactly like an issue-bound one, without an issue (ADR-0086 D13).
 async function assertBeforeBranchEffect(effect: EffectContext): Promise<void> {
   await assertDraftBranchTarget(effect.options, effect.context);
@@ -134,8 +137,8 @@ async function assertBeforeEffect(effect: EffectContext): Promise<void> {
     throw new DraftDeliveryFailure("remote-drift");
   assertCurrentAttempt(effect);
 }
-// The first check of an effect. `dispatch` folds the checkout and the attempt into one liveness
-// answer, so a change of either would read as lost authority. The refusal names which one changed.
+// Both checks use the original context to distinguish a changed checkout or expired approval
+// from lost authority. The dispatch context folds those three conditions into one answer.
 async function assertBeforeDispatch(effect: EffectContext, dispatch: EffectContext): Promise<void> {
   try {
     await assertBeforeEffect(dispatch);
@@ -189,34 +192,57 @@ export async function executeDraftDeliveryEffect(
     ? push(effect, dispatch)
     : createPullRequest(effect, dispatch);
 }
+// The remote send of either effect goes out only while this attempt is current and still admitted.
+function whileAttemptLasts<T>(
+  effect: EffectContext,
+  dispatch: EffectContext,
+  run: Parameters<typeof withDraftDispatchCheck<T>>[2],
+): Promise<T> {
+  return withDraftDispatchCheck(
+    () => {
+      assertCurrentAttempt(effect);
+    },
+    () => assertBeforeDispatch(effect, dispatch),
+    run,
+  );
+}
 // `dispatch` is live only while this attempt is; what follows the remote effect uses `effect`.
 async function push(effect: EffectContext, dispatch: EffectContext): Promise<DraftDeliveryRecord> {
-  const { options, context, record, proposal } = effect;
-  if (proposal.command.kind !== "push") throw new DraftDeliveryFailure("payload-changed");
+  const { options, context, proposal } = effect;
+  const { command } = proposal;
+  if (command.kind !== "push") throw new DraftDeliveryFailure("payload-changed");
   const seams = options.publishSeams(dispatch.context);
   const adapter = seams.publishAdapterFactory?.(context.workspace);
   if (adapter === undefined) throw new DraftDeliveryFailure("provider-failed");
-  const result = await executeGovernedPublish(
-    proposal.command,
-    effect.claim,
-    context.workspace,
-    options.mutationDeps,
-    {
-      ...seams,
-      snapshotReader: () => pushSnapshot(effect),
-      beforeRemoteDispatch: dispatch.context.stillAuthorized,
-      publishAdapterFactory: () => ({
-        publish: async (request): Promise<GitPublishExecResult> => {
-          await assertBeforeEffect(dispatch);
-          return adapter.publish(request);
-        },
-      }),
-    },
-    context.correlationId,
+  const result = await whileAttemptLasts(effect, dispatch, ({ current, beforeSend }) =>
+    executeGovernedPublish(
+      command,
+      effect.claim,
+      context.workspace,
+      options.mutationDeps,
+      {
+        ...seams,
+        authoritySource: "accepted-run",
+        snapshotReader: () => pushSnapshot(effect),
+        beforeRemoteDispatch: current,
+        publishAdapterFactory: () => ({
+          publish: async (request): Promise<GitPublishExecResult> => {
+            await beforeSend();
+            return adapter.publish(request);
+          },
+        }),
+      },
+      context.correlationId,
+    ),
   );
   assertDraftPushSucceeded(result);
+  return confirmPushed(effect);
+}
+
+async function confirmPushed(effect: EffectContext): Promise<DraftDeliveryRecord> {
+  const { options, context, record } = effect;
   // The pinned non-force push exiting 0 is the only remote evidence an issue-free push has, on a
-  // foreign remote and on a github.com origin alike.
+  // foreign remote and on a GitHub origin alike.
   if (!isDraftDeliveryIssueBinding(record.binding))
     return advanceDraft(options, context, record, "pushed", "completed");
   const remote = await readDraftRemoteState(options, context, record.binding);
@@ -256,32 +282,36 @@ async function createPullRequest(
   dispatch: EffectContext,
 ): Promise<DraftDeliveryRecord> {
   const { options, context, record, proposal } = effect;
-  if (proposal.command.kind !== "pr-create" || !isPullRequestDraftDeliveryRecord(record))
+  const { command } = proposal;
+  if (command.kind !== "pr-create" || !isPullRequestDraftDeliveryRecord(record))
     throw new DraftDeliveryFailure("payload-changed");
   const seams = options.pullRequestSeams(dispatch.context);
   const adapter = seams.prAdapterFactory?.(context.workspace);
   if (adapter === undefined) throw new DraftDeliveryFailure("provider-failed");
-  const result = await executeGovernedPullRequest(
-    proposal.command,
-    effect.claim,
-    context.workspace,
-    options.mutationDeps,
-    {
-      ...seams,
-      policyPacks:
-        seams.policyPacks ?? basePinnedPrPolicyPacks("pr-create", record.binding.baseRef),
-      snapshotReader: () => snapshot(effect),
-      beforeRemoteDispatch: dispatch.context.stillAuthorized,
-      prAdapterFactory: () => ({
-        updatePullRequest: (request): Promise<GitPrExecResult> =>
-          adapter.updatePullRequest(request),
-        createPullRequest: async (request): Promise<GitPrExecResult> => {
-          await assertBeforeEffect(dispatch);
-          return adapter.createPullRequest(request);
-        },
-      }),
-    },
-    context.correlationId,
+  const result = await whileAttemptLasts(effect, dispatch, ({ current, beforeSend }) =>
+    executeGovernedPullRequest(
+      command,
+      effect.claim,
+      context.workspace,
+      options.mutationDeps,
+      {
+        ...seams,
+        authoritySource: "accepted-run",
+        policyPacks:
+          seams.policyPacks ?? basePinnedPrPolicyPacks("pr-create", record.binding.baseRef),
+        snapshotReader: () => snapshot(effect),
+        beforeRemoteDispatch: current,
+        prAdapterFactory: () => ({
+          updatePullRequest: (request): Promise<GitPrExecResult> =>
+            adapter.updatePullRequest(request),
+          createPullRequest: async (request): Promise<GitPrExecResult> => {
+            await beforeSend();
+            return adapter.createPullRequest(request);
+          },
+        }),
+      },
+      context.correlationId,
+    ),
   );
   const identity = result.createdPrIdentity;
   if (identity === undefined)

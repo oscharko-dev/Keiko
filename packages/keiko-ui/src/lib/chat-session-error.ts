@@ -15,6 +15,16 @@ export const MODEL_CHECK_COOLDOWN_ERROR = "MODEL_CHECK_COOLDOWN";
 // A Send arrived while the first-use check of the same model is still running.
 export const MODEL_CHECKING_ERROR = "MODEL_CHECKING";
 
+// Setup states the session itself notices, in the "sentence (CODE)" form every chat error keeps
+// (`format-error.ts`): the code selects the words in the person's language and the level, and the
+// English sentence stays for a reader that knows neither.
+export const NO_CONVERSATION_MODEL_ERROR =
+  "No conversation-eligible model is configured. Connect a gateway in Settings. (NO_MODEL)";
+export const MODEL_SELECTION_HELD_ERROR =
+  "The selected model is temporarily unavailable. (MODEL_SELECTION_HELD)";
+export const MODEL_SELECTION_REMOVED_ERROR =
+  "The model chosen for this chat is no longer available. (MODEL_SELECTION_REMOVED)";
+
 export type ChatSessionErrorPresentation =
   | { readonly kind: "none" }
   | { readonly kind: "draft-attachments-unsaved" }

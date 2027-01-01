@@ -168,6 +168,7 @@ export type CodingRuntimeFailureCode =
   | "model-unavailable"
   | "mcp-server-unavailable"
   | "repository-unavailable"
+  | "git-unavailable"
   | "workspace-unqualified"
   // #4068: a confined Windows run outside a Keiko-managed worktree, or one on another volume.
   | "workspace-location-unsupported"
@@ -218,6 +219,7 @@ export interface CodingRuntimeStartupObservation {
 }
 
 export interface CodingRuntimeLaunchRequest {
+  readonly onVerificationRoot?: ((pid: number) => () => void) | undefined;
   readonly onWindowsRoot?: RuntimeSpawnAdmission["onWindowsRoot"];
   readonly runId: string;
   /** Opaque backend-owned 128-bit process-tree recovery identity (32 lowercase hex chars). */
@@ -243,6 +245,8 @@ export interface CodingRuntimeLaunchRequest {
   readonly signal?: AbortSignal | undefined;
   readonly startupAuthority?: CodingRuntimeAdmissionAuthority | undefined;
   readonly startupObservation?: CodingRuntimeStartupObservation | undefined;
+  /** The person chose for this project that its runs work like OpenCode alone on Windows. */
+  readonly windowsSandboxDeclined?: true | undefined;
   /** Record actual protection on the owned tree before startup can be interrupted. */
   readonly onProcessGuardUnavailable?: ((windowsProcessTracking?: true) => void) | undefined;
   /**
@@ -527,7 +531,10 @@ export interface OpenCodeLifecycleAdapter {
  * left mid-turn is never taken for a settled one.
  */
 export interface OpenCodeLifecycleSettlement {
+  /** A root-only Windows receipt cannot retire checks still owned by descendants. */
+  readonly rootOnly?: true | undefined;
   readonly terminalStatus: CodingRuntimeTerminalStatus;
+  readonly stopOrigin?: "app-shutdown" | undefined;
 }
 
 /**
@@ -698,7 +705,11 @@ export interface CodingRuntimeManager {
    * ends every call that entered until then. Absent, or `undefined`, for a run without a gate.
    */
   keepPauseHold?(runId: string): CodingRunPauseKeep | undefined;
-  stop(runId: string, resultStatus?: CodingRuntimeTerminalStatus): Promise<CodingRuntimeStopResult>;
+  stop(
+    runId: string,
+    resultStatus?: CodingRuntimeTerminalStatus,
+    origin?: OpenCodeLifecycleSettlement["stopOrigin"],
+  ): Promise<CodingRuntimeStopResult>;
   /**
    * Ends a settled healthy run without terminating its native runtime (#3904 AC3): every run
    * authority is revoked exactly as for a stop, and the process tree stays for the undo window until
@@ -789,7 +800,7 @@ interface ActiveRuntime {
   actionsHeld?: boolean;
   /**
    * The run's process has provably ended and its result stands, but a clean-up step is still owed
-   * (#4944). The folder stays taken until a repeated clean-up succeeds, for at most `FOLDER_HOLD_MS`.
+   * (#4944). The folder stays taken until a repeated clean-up succeeds, for at most `RUN_END_WAIT_MS`.
    */
   cleanup?: PendingCleanup | undefined;
   readonly holdFinishingWorkspace?: (() => () => void) | undefined;
@@ -797,6 +808,7 @@ interface ActiveRuntime {
   stopResultStatus: CodingRuntimeTerminalStatus;
   /** The first teardown was a `stop()` call, not an unexpected exit or a reconcile. */
   orderlyStop?: boolean;
+  stopOrigin?: OpenCodeLifecycleSettlement["stopOrigin"];
   stopRequested: boolean;
   /**
    * Set synchronously by the FIRST teardown initiator (stop/takeover/reconcile OR handleExit) so
@@ -828,8 +840,11 @@ interface PendingCleanup {
   readonly releases: CleanupRelease[];
 }
 
-/** An ended run keeps its folder at most this long for an action of Keiko that still ends there. */
-const FOLDER_HOLD_MS = 60_000;
+/**
+ * What waits for proof of a run's end waits at most this long: its folder, for an action of Keiko that
+ * still ends there, and new pairings, for the look after an interrupted run (ADR-0141 D2).
+ */
+export const RUN_END_WAIT_MS = 60_000;
 /** The pauses between repeated clean-ups; the last one repeats until the clean-up succeeds. */
 const CLEANUP_RETRY_MS = [1_000, 2_000, 5_000, 10_000, 30_000] as const;
 /** The pauses between new proofs of an unproven end. Each one can start a slow process query. */
@@ -1094,6 +1109,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   public stop(
     runId: string,
     resultStatus: CodingRuntimeTerminalStatus = "cancelled",
+    origin?: OpenCodeLifecycleSettlement["stopOrigin"],
   ): Promise<CodingRuntimeStopResult> {
     const active = this.active;
     if (this.pendingStart !== undefined && !this.hasActiveTree())
@@ -1115,6 +1131,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     // over a live one.
     if (active.stopPromise !== undefined) return active.stopPromise;
     active.orderlyStop = !active.tearingDown;
+    if (active.orderlyStop) active.stopOrigin = origin;
     active.tearingDown = true;
     const stopping = this.stopActive(active);
     active.stopPromise = stopping;
@@ -1557,7 +1574,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
       return this.failUnconfirmedStartup(request, active, deadline);
     const startupPaths =
       launched.sandboxAttestation.platform === "win32" ? windowsStartupPaths(launch) : undefined;
-    this.attachRuntime(active, startupPaths);
+    this.attachRuntime(active, startupPaths, request.onVerificationRoot);
     if (!observeSandboxAttestation(this.deps, request, launched)) {
       return this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
@@ -1788,7 +1805,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
     const active = createActiveRuntime(request, launched.tree, this.deps, undefined, adapter);
     this.active = active;
-    this.attachRuntime(active);
+    this.attachRuntime(active, undefined, request.onVerificationRoot);
     if (!observeSandboxAttestation(this.deps, request, launched)) {
       return await this.failCodexStart(request, active, "runtime-egress-unenforceable");
     }
@@ -2026,11 +2043,18 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     }
   }
 
-  private attachRuntime(active: ActiveRuntime, startupPaths?: WindowsStartupPaths): void {
+  private attachRuntime(
+    active: ActiveRuntime,
+    startupPaths?: WindowsStartupPaths,
+    track?: CodingRuntimeLaunchRequest["onVerificationRoot"],
+  ): void {
+    const pid = active.tree.verificationPid;
+    const forget = pid === undefined ? undefined : track?.(pid);
     if (active.openCodeLifecycleAdapter !== undefined) {
       active.startupStderr = createCodingRuntimeStartupStderr(startupPaths);
     }
     active.tree.onTreeExit((code) => {
+      forget?.();
       this.handleExit(active, code);
     });
     if (active.codexLifecycleAdapter === undefined) {
@@ -2143,7 +2167,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
   /**
    * The clean-up after a proven process end. A step that fails (an action of Keiko still
    * ending) says nothing about the run: its result stands, its folder stays taken for at most
-   * `FOLDER_HOLD_MS` and the clean-up is repeated in the background and before the next start (#4944).
+   * `RUN_END_WAIT_MS` and the clean-up is repeated in the background and before the next start (#4944).
    */
   private async cleanUpAfterExit(
     active: ActiveRuntime,
@@ -2218,7 +2242,7 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
     const expiry = setTimeout(() => {
       recordReapOf(this.deps, active, "folder-hold-expired", "unproven", since);
       release();
-    }, FOLDER_HOLD_MS).unref();
+    }, RUN_END_WAIT_MS).unref();
     return (): void => {
       clearTimeout(expiry);
       release();
@@ -2353,7 +2377,9 @@ class CodingRuntimeManagerImpl implements CodingRuntimeManager {
         !(await boundedLifecycleDisposal(
           (signal): boolean | Promise<boolean> =>
             active.openCodeLifecycleAdapter?.dispose?.(active.context.runId, signal, {
+              ...("rootOnly" in receipt ? { rootOnly: true as const } : {}),
               terminalStatus: active.orderlyStop === true ? active.stopResultStatus : "failed",
+              ...(active.stopOrigin === undefined ? {} : { stopOrigin: active.stopOrigin }),
             }) ?? false,
           active.shutdownTimeoutMs,
           (error): void => {

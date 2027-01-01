@@ -2,6 +2,7 @@
 
 import { describe, expect, it } from "vitest";
 
+import { runAtOnce } from "./stepped-work.js";
 import {
   applyMergedCells,
   type MergeCell,
@@ -30,7 +31,7 @@ describe("a hostile list of merged ranges", () => {
       ranges.push({ firstRow: 1, lastRow: 2 + (index % 2999), firstColumn: 0, lastColumn: 200 });
     }
     const startedAt = performance.now();
-    applyMergedCells(rows, ranges, makeCell);
+    runAtOnce(applyMergedCells(rows, ranges, makeCell));
     expect(performance.now() - startedAt).toBeLessThan(1500);
   });
 
@@ -40,7 +41,7 @@ describe("a hostile list of merged ranges", () => {
       { rowNumber: 2, cells: [makeCell(1, "y")], folded: false },
     ];
     const range: MergeRange = { firstRow: 1, lastRow: 2, firstColumn: 0, lastColumn: 0 };
-    applyMergedCells(rows, [range, { ...range }, { ...range }], makeCell);
+    runAtOnce(applyMergedCells(rows, [range, { ...range }, { ...range }], makeCell));
     expect(rows[1]?.cells.map((cell) => cell.value)).toEqual(["Kapitel", "y"]);
   });
 });

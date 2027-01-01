@@ -18,6 +18,7 @@ import { gitEnv } from "@oscharko-dev/keiko-git";
 import { PULL_CONFLICT_FILES_MAX } from "./gitDelivery/syncPullRecovery.js";
 import { CHAT_GIT_DESTINATION_MAX_CHARS } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import { CODING_RUNTIME_GIT_MAX_STAGE_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
+import * as chatGitWritePlans from "./gitDelivery/chatGitWritePlans.js";
 import * as gitDeliveryExecution from "./gitDelivery/execution.js";
 import type {
   ChatToolWriteApprovalView,
@@ -631,6 +632,61 @@ describe("turn selection for a Chat with a connected folder", () => {
     ).not.toMatch(/budget\.txt|plan\.md/u);
   });
 
+  it("takes a staged rename back whole when only its new name is asked for", async () => {
+    const f = nativeIndexFixture("Unstage docs/forecast.txt", "autonomous-delivery", true);
+    const git = { cwd: f.root, env: gitEnv() };
+    const author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"];
+    execFileSync("git", [...author, "commit", "--quiet", "--message=base"], git);
+    execFileSync("git", ["mv", "docs/budget.txt", "docs/forecast.txt"], git);
+    const turn = await f.createTurn("repository-index-proof");
+    if (turn === undefined) throw new Error("Expected a repository turn");
+    await turn.call(
+      turn.meter(gitIndexModel("git.unstage", ["docs/forecast.txt"])),
+      { modelId: MODEL, messages: [{ role: "user", content: "Unstage docs/forecast.txt" }] },
+      new AbortController().signal,
+    );
+    // A deletion left staged here is what the next commit would take (#3012).
+    expect(indexPaths(f.root)).toBe("");
+    expect(sink.events.find((event) => event.op === "chat.git.write")?.extra).toMatchObject({
+      outcome: "completed",
+      pathCount: 2,
+    });
+  });
+
+  // Git keeps no other copy of a staged file that is gone from disk.
+  it.each([
+    ["Unstage docs/forecast.txt", ["docs/forecast.txt"], "own.txt"],
+    ["Unstage docs/budget.txt", ["docs/budget.txt"], "own.txt"],
+    ["Unstage all", true, ".env"],
+  ] as const)(
+    "refuses to take back a rename over a folder: %s",
+    async (message, selection, name) => {
+      const f = nativeIndexFixture(message, "autonomous-delivery", true);
+      const git = { cwd: f.root, env: gitEnv() };
+      const author = ["-c", "user.name=Fixture", "-c", "user.email=fixture@example.com"];
+      execFileSync("git", [...author, "commit", "--quiet", "--message=base"], git);
+      execFileSync("git", ["mv", "docs/budget.txt", "docs/forecast.txt"], git);
+      mkdirSync(join(f.root, "docs/budget.txt"));
+      writeFileSync(join(f.root, "docs/budget.txt", name), "own work\n");
+      execFileSync("git", ["add", "--force", "docs/budget.txt"], git);
+      rmSync(join(f.root, "docs/budget.txt"), { recursive: true });
+      const before = indexPaths(f.root);
+      const turn = await f.createTurn("repository-index-proof");
+      if (turn === undefined) throw new Error("Expected a repository turn");
+      await turn.call(
+        turn.meter(gitIndexModel("git.unstage", selection)),
+        { modelId: MODEL, messages: [{ role: "user", content: message }] },
+        new AbortController().signal,
+      );
+      expect(before).toContain(`docs/budget.txt/${name}`);
+      expect(indexPaths(f.root)).toBe(before);
+      expect(sink.events.find((event) => event.op === "chat.git.write")?.extra).toMatchObject({
+        outcome: "blocked",
+        kernelReason: "takes-unnamed-changes",
+      });
+    },
+  );
+
   it("tells the model about a change to more files than one result can name", async () => {
     const f = nativeIndexFixture("Stage all", "autonomous-delivery", false);
     // Forty long names: more than one result can name, fewer than the card lists.
@@ -770,6 +826,15 @@ describe("turn selection for a Chat with a connected folder", () => {
     expectIndexLog("failed");
     expect(f.diagnostics).toHaveLength(1);
     expect(JSON.stringify(f.diagnostics)).not.toContain(hidden);
+  });
+
+  it("reads a failure before the approved change starts as refused, not as failed", async () => {
+    const message = "Stage docs/budget.txt";
+    const f = nativeIndexFixture(message, "autonomous-delivery", false);
+    vi.spyOn(chatGitWritePlans, "planChatGitWrite").mockRejectedValueOnce(new Error("no plan"));
+    await callIndex(f, message, "git.stage");
+    expect(indexPaths(f.root)).toBe("");
+    expect(lastWrite()).toMatchObject({ outcome: "refused", reason: "internal" });
   });
 
   // Git may already have made the change when the answer is stopped during the approved run, so the
@@ -1212,6 +1277,7 @@ describe("grounded guidance of a folder tool turn", () => {
       .filter((message) => message.role === "system")
       .map((message) => message.content);
     expect(system).toContain(GROUNDED_FOLDER_TOOL_TURN_GUIDANCE);
+    expect(system.join(" ")).not.toContain("ask_human");
     expect(system.join("\n")).not.toContain("label Jira tool results");
     // A Git result has no file reference: the shared rule asking for one on every repository claim
     // made the lab's local model cite Git answers with markers such as [git_write:stage] (#4615).

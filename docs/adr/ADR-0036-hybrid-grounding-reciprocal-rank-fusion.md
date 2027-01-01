@@ -46,12 +46,11 @@ Replace the two independent budgets with a single shared pool defined by a pair 
 
 - `hybridMaxCandidates` — maximum number of candidates (from either engine) that may enter the
   selection stage.
-- `hybridMaxExcerptBytes` — maximum total byte size of the final selected evidence set that is
-  forwarded to the prompt builder.
+- `hybridMaxExcerptBytes` (default 524,288) — maximum total UTF-8 bytes for the selected evidence.
+  The default gives a selection of 100 Knowledge Pod passages about 5,000 bytes per passage.
 
 Both limits are sourced from the `grounding` block of `keiko.config.json` (and the corresponding
-`KEIKO_GROUNDING_*` environment variables) so operators can tune them without code changes. The
-defaults reproduce the current per-engine ceilings at their combined upper bound.
+`KEIKO_GROUNDING_*` environment variables) so operators can tune them without code changes.
 
 ### 2. Fuse cross-engine candidates by Reciprocal Rank Fusion
 
@@ -345,11 +344,21 @@ staged answer and citations, even if a second cutover has returned to the origin
 Retrieval and model-use audit lines record work that already occurred. A new question starts with
 the current indexes.
 
-The central model is the store's **active** model, recorded when the store is first asked (its
-pods' most common model, or the configured one while it holds no pods). A changed configuration
-names only the target: the pods are re-embedded into a shadow table while the old index answers,
-and one transaction cuts every chosen pod over and makes the target active, so no question ever
-combines the two spaces (`embedding-migration.ts`, `local-knowledge-embedding-migration.ts`).
+The central model is the store's **active** model. Questions select it without writing to the
+store, including on first use. Pod management records the initial selection. Both use the most
+common model of the existing pods, or the configured one while the store has no pods and no
+change in progress. A changed configuration names only the target. The pods are re-embedded
+into a shadow table while the old index answers. One transaction moves all chosen pods and
+makes the target active, so no question ever combines the two spaces (`embedding-migration.ts`, `local-knowledge-embedding-migration.ts`).
+
+Before a cutover publishes the shadow rows it compares their whole embedding space with the target:
+provider, model, dimensions, metric, normalization (the writer's L2 default where the target names
+none), instruction, endpoint fingerprint and dimensions parameter. Foreign rows are discarded and the
+cutover waits for a retry, which embeds only those passages again. The model revision is not compared
+there, because replicas behind one route may name different ones. The guard on live vectors stays at
+provider, model and dimensions on purpose: a refresh that meets a new fingerprint keeps vectors of
+both states until no earlier one remains (`embedding-space-pin.ts`), and a failed document keeps its
+previous version.
 
 Every indexing run holds its pod from start to end (`indexing/active-runs.ts`), and a cutover never
 touches a held pod. Every change of the central model has its own identity, which a stop must name. The

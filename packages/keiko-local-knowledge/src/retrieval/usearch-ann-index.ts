@@ -88,6 +88,8 @@ export interface UsearchAnnPartition {
   readonly identity: EmbeddingModelIdentity;
   readonly rowCount: number;
   readonly loadEntries: () => readonly UsearchVectorEntry[];
+  /** A mutable backing store must verify the materialization before it enters the cache. */
+  readonly admitMaterialization?: () => boolean;
 }
 
 export interface UsearchAnnSearchRequest {
@@ -126,6 +128,7 @@ export type UsearchAnnSearchResult =
         | "unsupported-metric"
         | "index-bytes-over-bound"
         | "partition-load-failed"
+        | "partition-changed"
         | "runtime-unavailable"
         | "runtime-integrity-failed"
         | "index-build-failed"
@@ -751,6 +754,19 @@ function cacheIndex(partition: UsearchAnnPartition, index: SearchIndex): SearchI
   return index;
 }
 
+function cacheCurrentIndex(
+  partition: UsearchAnnPartition,
+  index: SearchIndex,
+): SearchIndex | UsearchAnnSearchResult {
+  let admitted = false;
+  try {
+    admitted = partition.admitMaterialization?.() ?? true;
+    return admitted ? cacheIndex(partition, index) : { ok: false, reason: "partition-changed" };
+  } finally {
+    if (!admitted) stopIndex(index);
+  }
+}
+
 async function buildSearchIndex(
   request: UsearchAnnSearchRequest,
   exact: boolean,
@@ -769,7 +785,7 @@ async function buildSearchIndex(
   if (vectors === "load-failed") return { ok: false, reason: "partition-load-failed" };
   if (vectors === "invalid") return { ok: false, reason: "invalid-partition-entry" };
   if (exact) {
-    return cacheIndex(request.partition, {
+    return cacheCurrentIndex(request.partition, {
       mode: "exact",
       vectors,
       byteSize: estimate,
@@ -787,7 +803,7 @@ async function buildSearchIndex(
   );
   return worker === undefined
     ? { ok: false, reason: "index-build-failed" }
-    : cacheIndex(request.partition, worker);
+    : cacheCurrentIndex(request.partition, worker);
 }
 
 function cachedIndex(

@@ -39,6 +39,8 @@ export interface ManualRefreshChangeInput {
   // Whether the refresh ran its index apply path (update scope + re-index). False when it failed
   // closed before applying (a limit-reached, empty, or cancelled crawl).
   readonly applied: boolean;
+  readonly confirmedWithdrawals?: readonly string[];
+  readonly failedRelativePaths?: ReadonlySet<string>;
   readonly refreshedAt: number;
 }
 
@@ -50,14 +52,16 @@ type PageDelta = FingerprintSetDelta;
 function diffPages(
   prior: ReadonlyMap<string, ManualPageFingerprint>,
   newPages: readonly ManualPageFingerprint[],
+  failed?: ReadonlySet<string>,
 ): PageDelta {
   const priorByPath = new Map<string, string>();
   for (const [path, fingerprint] of prior) {
-    priorByPath.set(path, fingerprint.contentFingerprint);
+    // A failed page has neither a published revision nor evidence of removal.
+    if (!failed?.has(path)) priorByPath.set(path, fingerprint.contentFingerprint);
   }
   const nextByPath = new Map<string, string>();
   for (const page of newPages) {
-    nextByPath.set(page.relativePath, page.contentFingerprint);
+    if (!failed?.has(page.relativePath)) nextByPath.set(page.relativePath, page.contentFingerprint);
   }
   return diffFingerprintSets(priorByPath, nextByPath, { detectMoves: true });
 }
@@ -73,13 +77,14 @@ const BUDGET_EXHAUSTION_DENY_REASONS: ReadonlySet<ManualCrawlDenyReason> = new S
   "time-limit",
 ]);
 
-function removalDetectionFor(applied: boolean): ManualRefreshRemovalDetection {
-  // Removal is only evaluable against a page set that was actually applied to the pod: a
-  // limit-reached crawl is truncated by a budget, and an empty or cancelled crawl was never applied
-  // at all (manual-pod-refresh.ts's `shouldApply` requires a completed, non-empty crawl) — in every
-  // one of those cases the crawl's page set does not represent the pod's current content, so a diff
-  // against it cannot tell "removed upstream" apart from "not part of this run".
-  return applied ? "evaluated" : "not-evaluated-page-limit";
+function removalDetectionFor(input: ManualRefreshChangeInput): ManualRefreshRemovalDetection {
+  // Only an applied and fully read page set proves every inferred removal. Explicit source
+  // withdrawals can be settled even when there was no replacement crawl to apply.
+  if (!input.applied)
+    return (input.confirmedWithdrawals?.length ?? 0) > 0 ? "partial" : "not-evaluated-page-limit";
+  if (input.indexing?.status !== "succeeded" || input.indexing.failedDocuments > 0)
+    return "partial";
+  return input.crawl.removalCoverageIncomplete ? "partial" : "evaluated";
 }
 
 function deniedLinkCount(crawl: ManualCrawlResult): number {
@@ -88,19 +93,22 @@ function deniedLinkCount(crawl: ManualCrawlResult): number {
     .reduce((total, tally) => total + tally.count, 0);
 }
 
-function countsFor(
-  delta: PageDelta,
-  crawl: ManualCrawlResult,
-  indexing: IndexingResult | undefined,
-  applied: boolean,
-): ManualRefreshChangeCounts {
-  // A refresh that never applied never touched the pod's indexed content: the crawl's page set is
-  // partial or absent, not the pod's new state, so an added/changed/removed diff against it would
-  // claim indexing or removal that did not happen. Report 0 for all three and let the outcome +
-  // reason codes carry the "not applied" signal instead of an inaccurate count.
-  const appliedDelta = applied
-    ? delta
-    : { added: 0, changed: 0, removed: 0, moved: 0, unchanged: delta.unchanged };
+function countsFor(delta: PageDelta, input: ManualRefreshChangeInput): ManualRefreshChangeCounts {
+  const { applied, crawl, indexing, priorFingerprints } = input;
+  const withdrawn = input.confirmedWithdrawals ?? [];
+  const outsideBaseline = withdrawn.filter((path) => !priorFingerprints.has(path)).length;
+  // A refresh that could not apply its crawl reports only removals confirmed and stored
+  // independently of the crawl. The incomplete diff cannot prove any other change.
+  const appliedDelta =
+    applied && indexing?.status === "succeeded"
+      ? { ...delta, removed: delta.removed + outsideBaseline }
+      : {
+          added: 0,
+          changed: 0,
+          removed: withdrawn.length,
+          moved: 0,
+          unchanged: delta.unchanged,
+        };
   return {
     addedPages: appliedDelta.added,
     changedPages: appliedDelta.changed,
@@ -117,10 +125,11 @@ function resolveOutcome(
   counts: ManualRefreshChangeCounts,
 ): ManualRefreshOutcome {
   const { crawl, indexing, applied } = input;
-  if (crawl.status === "cancelled" || indexing?.status === "cancelled") return "cancelled";
+  const indexingStatus = indexing?.status;
+  if (crawl.status === "cancelled" || indexingStatus === "cancelled") return "cancelled";
   if (!applied) return crawl.status === "limit-reached" ? "partial" : "failed";
-  if (indexing === undefined || indexing.status === "failed") return "failed";
-  if (counts.failedPages > 0) return "partial";
+  if (indexingStatus !== "succeeded") return "failed";
+  if (counts.failedPages > 0 || crawl.removalCoverageIncomplete) return "partial";
   if (counts.addedPages + counts.changedPages + counts.removedPages + counts.movedPages === 0) {
     return "unchanged";
   }
@@ -187,9 +196,9 @@ function collectReasonCodes(
 export function computeManualRefreshChangeSummary(
   input: ManualRefreshChangeInput,
 ): ManualRefreshChangeSummary {
-  const removalDetection = removalDetectionFor(input.applied);
-  const delta = diffPages(input.priorFingerprints, input.newPages);
-  const counts = countsFor(delta, input.crawl, input.indexing, input.applied);
+  const removalDetection = removalDetectionFor(input);
+  const delta = diffPages(input.priorFingerprints, input.newPages, input.failedRelativePaths);
+  const counts = countsFor(delta, input);
   return {
     schemaVersion: HTML_MANUAL_REFRESH_SCHEMA_VERSION,
     outcome: resolveOutcome(input, counts),

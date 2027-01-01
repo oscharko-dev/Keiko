@@ -10,11 +10,7 @@ import {
   validateCodingWorkbenchRuntimeCommandsChannelPayload,
   type CodingWorkbenchPromptMentions,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import {
-  buildRuntimeGatewaySeatbeltCommand,
-  createRuntimeGatewayConfinement,
-  resolveDarwinGitExecutable,
-} from "@oscharko-dev/keiko-sandbox";
+import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
 import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeLaunchProfile.js";
 import { createOpenCodeInboxRunPort } from "./opencodeInbox.js";
 import {
@@ -50,6 +46,12 @@ import {
 } from "./opencodeV2HttpClient.js";
 import type { CodingHistoryMessage } from "./codingRuntimeHistory.js";
 import { assertRealBinaryOpenCodeIdentity } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostEnvironment,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof of the prompt inputs a native run takes beyond its text (#3897, ADR-0137
@@ -209,7 +211,7 @@ function createFixture(): Fixture {
   mkdirSync(state, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, NOTES_FILE), `${NOTES_CANARY}\n`);
   writeFileSync(join(workspace, AWKWARD_FILE), `${AWKWARD_CANARY}\n`);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const initialized = spawnSync(git.path, ["init", "-q", workspace], {
     env: {
       HOME: state,
@@ -260,24 +262,28 @@ function launch(
   });
   if (!profile.ok) throw new Error("fixture-profile-invalid");
   materializePrivateConfiguration(fixture.state, profile.config);
-  const git = resolveDarwinGitExecutable();
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(ports.gateway)}/v1`,
-    runId: "run-prompt-inputs",
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const git = fixtureHostGit();
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(ports.gateway)}/v1`,
+        runId: "run-prompt-inputs",
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -286,7 +292,7 @@ function launch(
       cwd: fixture.workspace,
       env: {
         ...profile.env,
-        PATH: `${dirname(git.path)}:/usr/bin:/bin`,
+        ...fixtureHostEnvironment(git.path),
         KEIKO_MODEL_GATEWAY_URL: `http://127.0.0.1:${String(ports.gateway)}/v1`,
         KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
         KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(ports.facade)}/native-policy`,
@@ -362,7 +368,7 @@ async function withRun(
 ): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture();
   const [gateway, facade] = [await startGateway(), await startFacade()];
   gateway.script = script;

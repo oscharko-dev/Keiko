@@ -21,6 +21,9 @@ import type {
 import { parseLearnedFurniture } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import type { DatabaseSync } from "node:sqlite";
 
+// What the windows learned is written by the pass that reads pages. Every other writer leaves it out, and
+// the row then keeps what it holds, a value that cannot be read included: "[]" would claim that nothing
+// was learned, and the next run would go on from there and keep lines a continuous run removes.
 const UPSERT_SQL = [
   "INSERT INTO extraction_checkpoints (",
   "  capsule_id, document_id, job_id, strategy, phase, page_cursor, section_cursor,",
@@ -33,7 +36,8 @@ const UPSERT_SQL = [
   "  :object_cursor, :extracted_text_bytes, :chunk_cursor, :embedded_chunk_cursor,",
   "  :last_embedded_chunk_id, :retry_count, :coverage, :source_content_hash, :parser_version,",
   "  :policy_fingerprint, :chunking_strategy_version, :embedding_identity_json,",
-  "  :terminal_diagnostics_json, :learned_furniture_json, :total_pages, :created_at, :updated_at",
+  "  :terminal_diagnostics_json, COALESCE(:learned_furniture_json, '[]'), :total_pages,",
+  "  :created_at, :updated_at",
   ") ON CONFLICT(capsule_id, document_id) DO UPDATE SET",
   "  job_id = excluded.job_id,",
   "  strategy = excluded.strategy,",
@@ -53,7 +57,7 @@ const UPSERT_SQL = [
   "  chunking_strategy_version = excluded.chunking_strategy_version,",
   "  embedding_identity_json = excluded.embedding_identity_json,",
   "  terminal_diagnostics_json = excluded.terminal_diagnostics_json,",
-  "  learned_furniture_json = excluded.learned_furniture_json,",
+  "  learned_furniture_json = COALESCE(:learned_furniture_json, learned_furniture_json),",
   "  total_pages = excluded.total_pages,",
   "  updated_at = excluded.updated_at",
 ].join(" ");
@@ -109,7 +113,7 @@ function storedTotalPages(value: number | undefined): number | null {
   return isPageCount(value) ? value : null;
 }
 
-function totalPagesOf(value: number | null): { readonly totalPages?: number } {
+export function totalPagesOf(value: number | null): { readonly totalPages?: number } {
   return isPageCount(value) ? { totalPages: value } : {};
 }
 
@@ -117,10 +121,24 @@ function diagnosticsToJson(diagnostics: readonly ParserDiagnostic[]): string {
   return JSON.stringify(diagnostics);
 }
 
+// A document whose new version is built in a store of its own (`staged-version.ts`) shows its progress
+// in the pod's store so the pod page can show it. The mirrored rows cannot earn retry credit.
+const PROGRESS_SHOWN_IN = new WeakMap<DatabaseSync, DatabaseSync>();
+
+export function showProgressIn(staging: DatabaseSync, db: DatabaseSync): void {
+  PROGRESS_SHOWN_IN.set(staging, db);
+}
+
 export function upsertExtractionCheckpoint(
   db: DatabaseSync,
   checkpoint: ExtractionCheckpointRecord,
 ): void {
+  const shownIn = PROGRESS_SHOWN_IN.get(db);
+  // Only publication can replace the live checkpoint with the completed one. Until that commit,
+  // the live progress still describes an attempt whose replacement can be discarded.
+  if (shownIn !== undefined && checkpoint.phase !== "complete") {
+    upsertExtractionCheckpoint(shownIn, checkpoint);
+  }
   db.prepare(UPSERT_SQL).run({
     capsule_id: String(checkpoint.capsuleId),
     document_id: String(checkpoint.documentId),
@@ -143,14 +161,17 @@ export function upsertExtractionCheckpoint(
     chunking_strategy_version: checkpoint.fingerprint.chunkingStrategyVersion,
     embedding_identity_json: JSON.stringify(checkpoint.fingerprint.embeddingIdentity),
     terminal_diagnostics_json: diagnosticsToJson(checkpoint.terminalDiagnostics),
-    learned_furniture_json: JSON.stringify(checkpoint.learnedFurniture ?? []),
+    learned_furniture_json:
+      checkpoint.learnedFurniture === undefined
+        ? null
+        : JSON.stringify(checkpoint.learnedFurniture),
     total_pages: storedTotalPages(checkpoint.totalPages),
     created_at: checkpoint.createdAt,
     updated_at: checkpoint.updatedAt,
   });
 }
 
-function parseDiagnostics(json: string): readonly ParserDiagnostic[] {
+export function parseDiagnostics(json: string): readonly ParserDiagnostic[] {
   try {
     const parsed: unknown = JSON.parse(json);
     return Array.isArray(parsed) ? (parsed as readonly ParserDiagnostic[]) : [];

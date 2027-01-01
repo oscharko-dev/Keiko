@@ -83,6 +83,7 @@ import {
   CLIENT_CODING_WORKBENCH_INTERACTIONS,
   CLIENT_CODING_WORKBENCH_READINESS_RETRY_OUTCOMES,
   CLIENT_CODING_WORKBENCH_START_BLOCKERS,
+  CLIENT_CODING_WORKBENCH_START_CANCEL_REASONS,
   CLIENT_CODING_WORKBENCH_DELIVERY_STEPS,
   CLIENT_CODING_WORKBENCH_DELIVERY_STATES,
   CLIENT_CODING_WORKBENCH_PROGRESS_STATES,
@@ -562,6 +563,7 @@ const CLIENT_DIAGNOSTIC_OPERATION = defineActivityLogOperation({
         "unknown",
         "unsafe-repository",
         "git-error",
+        "timeout",
       ],
     },
     // Only ever alongside a failed repository addition: the closed refusal it met (#4616).
@@ -663,11 +665,20 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "files-source-reveal",
   "files-directory-navigation",
   "diff-viewport-focus",
+  "window-recovery-fit",
+  "window-recovery-unlock",
+  "window-recovery-full-screen",
+  "window-recovery-workspace-zoom",
   "files-project-selection",
+  "window-folder-suggestion",
   "editor-project-selection",
+  "debug-frame-navigation",
   "editor-watch-recovery",
+  "editor-replace-preview",
+  "editor-replace-buffer-check",
   "git-sync-outcome",
   "git-conflict-controls-blocked",
+  "git-repository-closed",
   "gateway-catalog-adoption",
   "gateway-profile-refresh",
   "model-selection-availability",
@@ -676,6 +687,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "modal-focus-restoration",
   "browser-approval",
   "knowledge-pod-selection",
+  "knowledge-pod-count-refresh",
   "jira-human-input",
   "jira-starter-draft",
   "chat-connector-selection",
@@ -683,6 +695,7 @@ const CLIENT_STAGE_ACTIVITY_LOG_IDS = [
   "chat-window-limit",
   "workbench-window-limit",
   "workbench-pane-resize",
+  "damaged-data-notice",
   "diagnostic-readiness-notice",
 ] as const;
 
@@ -909,57 +922,49 @@ const CLIENT_BINDING_RESOLVED_FIELDS = {
   targetFingerprint: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
 } as const;
 
-const CLIENT_BINDING_RESOLVED_OPERATION = defineActivityLogOperation({
+const CLIENT_BINDING_ACTIVITY_LOG_DEFAULTS = {
   contractKind: "activity-log-operation",
   schemaVersion: 1,
-  op: "client.binding.resolved",
   category: "diagnostic",
   owner: "keiko-server",
+  causal: "correlation",
+  failureClasses: ["client-binding"],
+  releaseImpact: "patch",
+} as const;
+
+const CLIENT_BINDING_RESOLVED_OPERATION = defineActivityLogOperation({
+  ...CLIENT_BINDING_ACTIVITY_LOG_DEFAULTS,
+  op: "client.binding.resolved",
   emitter: "client-diagnostics-routes.logClientBindingResolved",
   fields: CLIENT_BINDING_RESOLVED_FIELDS,
-  causal: "correlation",
   lifecycle: "end",
   analyzerProjection: "timeline",
-  failureClasses: ["client-binding"],
   proofIds: ["client.binding.resolved.line"],
-  releaseImpact: "patch",
 });
 
 const CLIENT_BINDING_TARGET_MISSING_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...CLIENT_BINDING_ACTIVITY_LOG_DEFAULTS,
   op: "client.binding.target-missing",
-  category: "diagnostic",
-  owner: "keiko-server",
   emitter: "client-diagnostics-routes.logClientBindingTargetMissing",
   fields: CLIENT_BINDING_TARGET_MISSING_FIELDS,
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
-  failureClasses: ["client-binding"],
   proofIds: ["client.binding.target-missing.line"],
-  releaseImpact: "patch",
 });
 
 // #4126 review: every bounded attempt to open the chat's project was overtaken by another update, so
 // the window stopped waiting and shows that the chat could not be opened. The line names the attempts.
 const CLIENT_BINDING_PROJECT_OPEN_EXHAUSTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...CLIENT_BINDING_ACTIVITY_LOG_DEFAULTS,
   op: "client.binding.project-open-exhausted",
-  category: "diagnostic",
-  owner: "keiko-server",
   emitter: "client-diagnostics-routes.logClientBindingProjectOpenExhausted",
   fields: {
     ...CLIENT_BINDING_FIELDS,
     projectOpenAttemptCount: { type: "integer", dataClass: "count", required: true },
   },
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
-  failureClasses: ["client-binding"],
   proofIds: ["client.binding.project-open-exhausted.line"],
-  releaseImpact: "patch",
 });
 
 // #3557 review: a window whose chat id persistence redacted without a fingerprint listed the chats
@@ -967,23 +972,17 @@ const CLIENT_BINDING_PROJECT_OPEN_EXHAUSTED_OPERATION = defineActivityLogOperati
 // many chats were offered and how many of those read alike and show a fingerprint reference, zero
 // included, so the recovery state the person saw is reconstructable.
 const CLIENT_BINDING_CANDIDATES_OFFERED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...CLIENT_BINDING_ACTIVITY_LOG_DEFAULTS,
   op: "client.binding.candidates-offered",
-  category: "diagnostic",
-  owner: "keiko-server",
   emitter: "client-diagnostics-routes.logClientBindingCandidatesOffered",
   fields: {
     ...CLIENT_BINDING_FIELDS,
     candidateCount: { type: "integer", dataClass: "count", required: true },
     disambiguatedCount: { type: "integer", dataClass: "count", required: true },
   },
-  causal: "correlation",
   lifecycle: "state",
   analyzerProjection: "timeline",
-  failureClasses: ["client-binding"],
   proofIds: ["client.binding.candidates-offered.line"],
-  releaseImpact: "patch",
 });
 
 const CLIENT_BINDING_CHOICE_FIELDS = {
@@ -996,35 +995,23 @@ const CLIENT_BINDING_CHOICE_FIELDS = {
 // can withdraw it and choose again. Each decision is a state on the binding's timeline and names the
 // chat it concerns, so which conversation the window ended with is reconstructable.
 const CLIENT_BINDING_CHOICE_KEPT_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...CLIENT_BINDING_ACTIVITY_LOG_DEFAULTS,
   op: "client.binding.choice-kept",
-  category: "diagnostic",
-  owner: "keiko-server",
   emitter: "client-diagnostics-routes.logClientBindingChoiceKept",
   fields: CLIENT_BINDING_CHOICE_FIELDS,
-  causal: "correlation",
   lifecycle: "state",
   analyzerProjection: "timeline",
-  failureClasses: ["client-binding"],
   proofIds: ["client.binding.choice-kept.line"],
-  releaseImpact: "patch",
 });
 
 const CLIENT_BINDING_CHOICE_WITHDRAWN_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...CLIENT_BINDING_ACTIVITY_LOG_DEFAULTS,
   op: "client.binding.choice-withdrawn",
-  category: "diagnostic",
-  owner: "keiko-server",
   emitter: "client-diagnostics-routes.logClientBindingChoiceWithdrawn",
   fields: CLIENT_BINDING_CHOICE_FIELDS,
-  causal: "correlation",
   lifecycle: "state",
   analyzerProjection: "timeline",
-  failureClasses: ["client-binding"],
   proofIds: ["client.binding.choice-withdrawn.line"],
-  releaseImpact: "patch",
 });
 
 // #3557 review: a read a restarted BFF denied is repaired and replayed once (keiko-ui http.ts). The
@@ -1570,6 +1557,12 @@ const CLIENT_CODING_WORKBENCH_INTERACTION_OPERATION = defineActivityLogOperation
       dataClass: "closed-enum",
       required: false,
       values: CLIENT_CODING_WORKBENCH_READINESS_RETRY_OUTCOMES,
+    },
+    startCancelReason: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: CLIENT_CODING_WORKBENCH_START_CANCEL_REASONS,
     },
     startBlocker: {
       type: "string",

@@ -101,6 +101,7 @@ const DARWIN_SUITES = [
   "opencodeNativeQualification.real.test.ts",
   "opencodeNativeRepositoryItems.real.test.ts",
   "opencodeNativeRevert.real.test.ts",
+  "opencodeNativeWorkspaceEdits.real.test.ts",
   "opencodeRipgrep.real.test.ts",
   "opencodeRuntime.real.test.ts",
 ].toSorted((left, right) => left.localeCompare(right, "en"));

@@ -124,10 +124,12 @@ type ParsedAce =
   | {
       readonly kind: "allow";
       readonly inheritOnly: boolean;
+      readonly type: number;
+      readonly flags: number;
       readonly mask: number;
       readonly sid: string;
     }
-  | { readonly kind: "deny"; readonly inheritOnly: boolean }
+  | { readonly kind: "deny"; readonly inheritOnly: boolean; readonly sid?: string | undefined }
   | { readonly kind: "unsupported"; readonly inheritOnly: boolean };
 
 interface ParsedDescriptor {
@@ -217,6 +219,8 @@ function parseAllowedAce(
   return {
     kind: "allow",
     inheritOnly,
+    type: ace[0] ?? 0,
+    flags: ace[1] ?? 0,
     mask: viewOf(ace).getUint32(ACE_HEADER_LENGTH, true),
     sid: sid.sid,
   };
@@ -236,7 +240,10 @@ function parseObjectAllowedAce(ace: Uint8Array, inheritOnly: boolean): ParsedAce
 
 function classifyAce(type: number, flags: number, ace: Uint8Array): ParsedAce | undefined {
   const inheritOnly = (flags & INHERIT_ONLY_ACE) !== 0;
-  if (ACCESS_DENIED_TYPES.has(type)) return { kind: "deny", inheritOnly };
+  if (ACCESS_DENIED_TYPES.has(type)) {
+    const sid = type === 0x01 ? parseSidBytes(ace, ACE_HEADER_LENGTH + 4)?.sid : undefined;
+    return { kind: "deny", inheritOnly, sid };
+  }
   if (ACCESS_ALLOWED_TYPES.has(type)) {
     return parseAllowedAce(ace, inheritOnly, ACE_HEADER_LENGTH + 4);
   }
@@ -395,6 +402,47 @@ export function evaluateWindowsDirectorySecurityDescriptor(
   foreignAccess: WindowsDirectoryForeignAccess,
 ): WindowsDescriptorVerdict {
   return evaluateDescriptor(descriptor, principal, foreignAccess);
+}
+
+const ALL_APPLICATION_PACKAGES = "S-1-15-2-1";
+// An AppContainer token carries Everyone too, so a refusal for it refuses the package as well.
+const EVERYONE = "S-1-1-0";
+const DIRECTORY_READ_EXECUTE = 0x001200a9;
+const GENERIC_READ_EXECUTE = 0xa0000000;
+const INHERIT_FILE_AND_DIRECTORY = 0x03;
+
+/** Prove an existing package ACE for the folder and for its immediate contents. */
+export function appContainerDirectoryReadGranted(descriptor: Uint8Array): boolean {
+  const dacl = parseDescriptor(descriptor)?.dacl;
+  if (!dacl || dacl.some(packageAccessRefused)) return false;
+  const allows = dacl.filter(
+    (ace): ace is Extract<ParsedAce, { kind: "allow" }> =>
+      ace.kind === "allow" && ace.sid === ALL_APPLICATION_PACKAGES && ace.type === 0x00,
+  );
+  return (
+    allows.some((ace) => !ace.inheritOnly && directoryReadExecute(ace.mask)) &&
+    allows.some((ace) => inheritedReadExecute(ace.flags, ace.mask))
+  );
+}
+
+function packageAccessRefused(ace: ParsedAce): boolean {
+  return (
+    ace.kind === "unsupported" ||
+    (ace.kind === "deny" &&
+      (ace.sid === undefined || ace.sid === ALL_APPLICATION_PACKAGES || ace.sid === EVERYONE))
+  );
+}
+
+function directoryReadExecute(mask: number): boolean {
+  return (mask & DIRECTORY_READ_EXECUTE) === DIRECTORY_READ_EXECUTE;
+}
+
+function inheritedReadExecute(flags: number, mask: number): boolean {
+  const genericRead = (mask & GENERIC_READ_EXECUTE) >>> 0 === GENERIC_READ_EXECUTE;
+  return (
+    (flags & INHERIT_FILE_AND_DIRECTORY) === INHERIT_FILE_AND_DIRECTORY &&
+    (directoryReadExecute(mask) || genericRead)
+  );
 }
 
 function evaluateDescriptor(

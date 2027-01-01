@@ -20,7 +20,10 @@ import type { OpenCodeNativeMcpGrants } from "./opencodeNativePolicy.js";
  *    gateway capability and the service password included. It therefore starts through
  *    `/usr/bin/env -i` with a fixed `PATH`, the run's private `HOME` and only the literal variables
  *    the registry names. It runs inside the run's native sandbox like every other descendant. A
- *    platform without that launcher (Windows today, #4068 W10) admits no local server at all.
+ *    platform without that launcher (Windows today, #4068 W10) admits no local server the runtime
+ *    would start itself.
+ *  - A local server the host runs behind Keiko's relay is a process outside the run's sandbox. On
+ *    Windows it stays available to a sandboxed run (ADR-0043 D21); elsewhere such a run drops it.
  *  - A remote server is internet use: it is written only for a Full access run. Without an
  *    operator-named issuer its OAuth stays off, so the runtime never starts an authorization flow
  *    of its own. With one (#3903 AC3) it is admitted only once that issuer validated
@@ -31,7 +34,8 @@ import type { OpenCodeNativeMcpGrants } from "./opencodeNativePolicy.js";
  *    (`mcpCredentialRelay.ts`): its binding names the relay's address with a capability for this
  *    run and this server, and Keiko adds the credential, which the run never holds. A server whose
  *    relay could not be bound (its secret unset or invalid) is left out with its tools.
- *  - Its tools reach the model through Code Mode (the runtime's default) and every call reaches the
+ *  - By default tools reach the model through Code Mode. The built-in Ask Human relay needs a
+ *    direct tool call so its native receipt identifies one question. Every call reaches the
  *    native policy as `<server>_<tool>`, which classifies exactly the tools the registry names.
  */
 export const OPENCODE_NATIVE_MCP_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
@@ -71,8 +75,10 @@ export interface OpenCodeNativeMcpAdmission {
   readonly grants: OpenCodeNativeMcpGrants;
   /** The admitted servers that authorize through OAuth, by name. */
   readonly oauth: ReadonlyMap<string, AdmittedMcpOAuthServer>;
-  /** Enabled local servers left out because the platform has no env-scrubbing launcher. */
+  /** Enabled local servers left out: no env-scrubbing launcher, or a sandboxed run. */
   readonly refusedLocalServerCount: number;
+  /** Relayed local servers a sandboxed Windows run uses although they run outside its sandbox. */
+  readonly unsandboxedLocalServerCount: number;
 }
 
 /** The registry's remote servers a run launched in `mode` would reach through the relay. */
@@ -167,11 +173,15 @@ function remoteOAuthConfig(admitted: AdmittedMcpOAuthServer | undefined): unknow
  */
 const MCP_SERVER_POOL = false;
 
-function relayedConfig(relay: OpenCodeNativeMcpRelayEndpoint): Readonly<Record<string, unknown>> {
+function relayedConfig(
+  relay: OpenCodeNativeMcpRelayEndpoint,
+  direct: boolean,
+): Readonly<Record<string, unknown>> {
   return {
     type: "remote",
     pool: MCP_SERVER_POOL,
     url: relay.url,
+    ...(direct ? { codemode: false } : {}),
     oauth: false,
     headers: {
       [OPENCODE_NATIVE_MCP_RELAY_HEADERS.csrf]: "1",
@@ -185,9 +195,10 @@ function serverConfig(
   home: string,
   admitted: AdmittedMcpOAuthServer | undefined,
   relay: OpenCodeNativeMcpRelayEndpoint | undefined,
+  direct: boolean,
 ): Readonly<Record<string, unknown>> {
   const transport = server.transport;
-  if (relay !== undefined) return relayedConfig(relay);
+  if (relay !== undefined) return relayedConfig(relay, direct);
   if (transport.kind === "remote")
     return {
       type: "remote",
@@ -227,6 +238,41 @@ export function sidecarExecutedMcpServers(input: {
   return input.servers.filter((server) => server.enabled && server.transport.kind === "local");
 }
 
+function localServerCount(servers: readonly McpServerDefinition[]): number {
+  return servers.filter((server) => server.transport.kind === "local").length;
+}
+
+/** Which local servers a run leaves out, with their tools and grants. */
+function localServerRefusal(
+  input: {
+    readonly platform?: NodeJS.Platform | undefined;
+    readonly sandboxed?: boolean | undefined;
+  },
+  relays: ReadonlyMap<string, OpenCodeNativeMcpRelayEndpoint>,
+): (server: McpServerDefinition) => boolean {
+  const platform = input.platform ?? process.platform;
+  const launcher = ENV_SCRUBBING_LAUNCHER_PLATFORMS.has(platform);
+  return (server) => {
+    if (server.transport.kind !== "local") return false;
+    const relayed = relays.has(server.name);
+    if (input.sandboxed === true) return !(platform === "win32" && relayed);
+    return !launcher && !relayed;
+  };
+}
+
+function grantedOAuthServers(
+  admitted: readonly McpServerDefinition[],
+  relays: ReadonlyMap<string, OpenCodeNativeMcpRelayEndpoint>,
+  validations: ReadonlyMap<string, McpOAuthIssuerValidation>,
+): ReadonlyMap<string, AdmittedMcpOAuthServer> {
+  return new Map(
+    admitted.flatMap((server) => {
+      const entry = relays.has(server.name) ? undefined : oauthServer(server, validations);
+      return entry === undefined ? [] : [[server.name, entry] as const];
+    }),
+  );
+}
+
 /** The binding and the policy grants for one native run, from the operator's registry. */
 export function openCodeNativeMcpAdmission(input: {
   readonly managed?: boolean | undefined;
@@ -242,14 +288,19 @@ export function openCodeNativeMcpAdmission(input: {
    * choice is the grant of their read tools. Absent, no server is granted anything.
    */
   readonly grantedServers?: ReadonlySet<string> | undefined;
+  /** Only the definition bound by this run's owner can use direct Ask Human receipts. */
+  readonly askHumanServer?: McpServerDefinition | undefined;
   /** The platform the runtime is launched on; absent, this process's. */
   readonly platform?: NodeJS.Platform | undefined;
+  /**
+   * A sandboxed run: a local server is a process outside the sandbox, so none is admitted, except on
+   * Windows one behind Keiko's relay (ADR-0043 D21).
+   */
+  readonly sandboxed?: boolean | undefined;
 }): OpenCodeNativeMcpAdmission {
   const validations = input.validations ?? new Map<string, McpOAuthIssuerValidation>();
   const relays = input.relays ?? new Map<string, OpenCodeNativeMcpRelayEndpoint>();
-  const launcher = ENV_SCRUBBING_LAUNCHER_PLATFORMS.has(input.platform ?? process.platform);
-  const refusesLocal = (server: McpServerDefinition): boolean =>
-    !launcher && server.transport.kind === "local" && !relays.has(server.name);
+  const refusesLocal = localServerRefusal(input, relays);
   const base =
     input.managed === true
       ? input.servers.filter((server) => relays.has(server.name))
@@ -259,23 +310,25 @@ export function openCodeNativeMcpAdmission(input: {
   ).length;
   const candidates = base.filter((server) => !refusesLocal(server));
   const admitted = admittedServers(candidates, input.mode, validations, relays, input.managed);
-  const oauth = new Map(
-    admitted.flatMap((server) => {
-      const entry = relays.has(server.name) ? undefined : oauthServer(server, validations);
-      return entry === undefined ? [] : [[server.name, entry] as const];
-    }),
-  );
+  const oauth = grantedOAuthServers(admitted, relays, validations);
   return {
     config: {
       servers: Object.fromEntries(
         admitted.map((server) => [
           server.name,
-          serverConfig(server, input.home, oauth.get(server.name), relays.get(server.name)),
+          serverConfig(
+            server,
+            input.home,
+            oauth.get(server.name),
+            relays.get(server.name),
+            input.managed === true && server === input.askHumanServer,
+          ),
         ]),
       ),
     },
     oauth,
     refusedLocalServerCount,
+    unsandboxedLocalServerCount: input.sandboxed === true ? localServerCount(admitted) : 0,
     grants: nativeGrants(
       admitted,
       input.managed === true ? new Set(relays.keys()) : new Set(),

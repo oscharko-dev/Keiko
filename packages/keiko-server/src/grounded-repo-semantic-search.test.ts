@@ -785,6 +785,27 @@ describe("configuredRepoSemanticSearchProviderFor", () => {
     deps.store.close();
   });
 
+  it("reports a closed repository store once under the lookup correlation", () => {
+    const deps = depsWith(config(true), vi.fn());
+    const record = vi.fn<(event: ServerDiagnosticRecord) => void>();
+    try {
+      const provider = configuredRepoSemanticSearchProviderFor(
+        { ...deps, diagnostics: { record } },
+        undefined,
+        { repositoryPod: unavailablePod("pod-unavailable"), correlationId: "corr-closed-pod" },
+      );
+      expect(provider).toBeUndefined();
+      expect(record).toHaveBeenCalledExactlyOnceWith(
+        expect.objectContaining({
+          correlationId: "corr-closed-pod",
+          source: "repository.semantic-search.pod-unavailable",
+        }),
+      );
+    } finally {
+      deps.store.close();
+    }
+  });
+
   it.each(["pod-absent", "pod-unavailable"])(
     "keeps full lexical search without a semantic session or document embedding: %s",
     async (mode) => {

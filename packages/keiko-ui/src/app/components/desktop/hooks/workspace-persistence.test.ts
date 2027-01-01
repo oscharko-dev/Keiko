@@ -38,11 +38,9 @@ import { workPlacesOf, workPlacesPatch } from "../widgets/coding-workbench/workb
 
 // These tests exercise a surface the interface hides (#4846). The feature stays in the product, so
 // it is tested as if offered; interfaceOffer.entry-paths.test.ts proves the hide itself.
-vi.mock("../windows/interfaceOffer", () => ({
-  INTERFACE_HIDDEN_WINDOW_TYPES: new Set(),
-  isWindowTypeOffered: (): boolean => true,
-  isFigmaSetupOffered: (): boolean => true,
-}));
+vi.mock("../windows/interfaceOffer", async (original) =>
+  (await import("../windows/__tests__/everythingOffered")).everythingOffered(original),
+);
 
 vi.mock("@/lib/atlassian-connectors-api", async (original) => ({
   ...(await original<typeof import("@/lib/atlassian-connectors-api")>()),
@@ -552,7 +550,7 @@ describe("workspace-persistence", () => {
         cfg: { workPlacesRecorded: true, followedWorktreeRoots: ["/repos/a", "/repos/.env"] },
       }),
     ]);
-    expect(damaged?.cfg).toEqual({ workPlacesRecorded: true });
+    expect(damaged?.cfg).toEqual({ followedWorktreeRoots: ["/repos/a"] });
   });
 
   // A field the record writes and the layout drops would answer the next start's question by itself.
@@ -569,8 +567,48 @@ describe("workspace-persistence", () => {
     const damaged = { ...record, openRoots: ["/repos/c", "/repos/.env"] };
     expect(workPlacesOf(reloaded(workPlacesPatch(damaged)))).toMatchObject({
       complete: false,
-      openRoots: [],
+      openRoots: ["/repos/c"],
     });
+  });
+
+  it.each(["openWorkRoots", "followedWorktreeRoots", "localWorkRoots"])(
+    "keeps valid roots in a damaged %s without inferring Local for an unknown folder",
+    (key) => {
+      const cfg = {
+        workPlacesRecorded: true,
+        openWorkRoots: [],
+        followedWorktreeRoots: [],
+        [key]: ["/repos/a", "/repos/.env", "/repos/b"],
+      };
+      const [saved] = sanitizePersistedWindows([win({ id: "coding", type: "coding", cfg })]);
+      expect(saved?.cfg[key]).toEqual(["/repos/a", "/repos/b"]);
+      expect(workPlacesOf(saved?.cfg ?? {}).complete).toBe(false);
+    },
+  );
+
+  // An unreadable modern record stays distinct from a layout that never recorded task identities.
+  it("retains which worktree a window worked in, and drops a hostile entry alone", () => {
+    const worktree = { root: "/repos/a", taskId: "PROJ-7 fix: login", baseBranch: "feature/x" };
+    const kept = JSON.stringify(worktree);
+    const restored = (entries: unknown): unknown =>
+      sanitizePersistedWindows([
+        { ...win({ id: "coding-1", type: "coding" }), cfg: { followedWorktreeTasks: entries } },
+      ])[0]?.cfg["followedWorktreeTasks"];
+    const credentialShapedTask = ["ghp", "A".repeat(36)].join("_");
+    const hostile = [
+      { ...worktree, root: "relative" },
+      { ...worktree, root: "/repos/.env" },
+      { ...worktree, taskId: credentialShapedTask },
+      { ...worktree, taskId: "two\nlines" },
+      { ...worktree, taskId: "x".repeat(513) },
+      { ...worktree, baseBranch: "--upload-pack" },
+    ].map((entry) => JSON.stringify(entry));
+    expect(restored([...hostile, "{", 7, kept])).toEqual([kept]);
+    expect(restored([JSON.stringify({ ...worktree, extra: "dropped" })])).toEqual([kept]);
+    expect(restored(Array.from({ length: 40 }, () => kept))).toHaveLength(32);
+    expect(restored([])).toEqual([]);
+    expect(restored(kept)).toEqual([]);
+    expect(restored(undefined)).toBeUndefined();
   });
 
   it("retains only the closed Coding Workbench Git binding marker", () => {
@@ -598,6 +636,16 @@ describe("workspace-persistence", () => {
       rootBinding: "coding-repository",
     });
     expect(rejected[0]?.cfg).toEqual({ projectPath: "/other" });
+  });
+
+  it("keeps a Git window on its start page across a reload, by the set marker only", () => {
+    // The workspace holds one Git window, so each saved state is read on its own.
+    const reloadedCfg = (repositoryClosed: boolean | string): unknown =>
+      sanitizePersistedWindows([
+        win({ id: "git-1", type: "governedGit", cfg: { repositoryClosed } }),
+      ])[0]?.cfg;
+    expect(reloadedCfg(true)).toEqual({ repositoryClosed: true });
+    expect(reloadedCfg("yes")).toEqual({});
   });
 
   // #3563 made the Coding Workbench remember the repository a person chose, so the window reopens

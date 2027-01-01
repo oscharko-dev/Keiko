@@ -1,4 +1,5 @@
 "use client";
+import { FileTypeIcon } from "./files/FileTypeIcon";
 import { formatCount } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import type { ReactNode } from "react";
@@ -22,7 +23,10 @@ export function JiraAttachmentReview({
   const { name, sizeBytes } = approval.attachment;
   return (
     <ul className={styles.cmpFacts} aria-label={t("chat.jira.writeApproval.preview")}>
-      <li>{name}</li>
+      <li>
+        <FileTypeIcon name={name} size={14} inline />
+        {name}
+      </li>
       <li>{`${formatCount(sizeBytes, locale)} B`}</li>
     </ul>
   );

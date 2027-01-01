@@ -115,5 +115,11 @@ describe("portable.launch.failed activity log proof", () => {
 
     expect(recorder.reason).toBe("pid-publication");
     expect(new LaunchFailureRecorder().reason).toBeUndefined();
+    // The folder's state explains the step that failed first, so it is the one that stays.
+    const blocked = new LaunchFailureRecorder();
+    blocked.record("pid-publication");
+    blocked.record("disk-full");
+    blocked.record("launch-error");
+    expect(blocked.reason).toBe("disk-full");
   });
 });

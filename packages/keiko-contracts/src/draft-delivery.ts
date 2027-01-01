@@ -36,7 +36,7 @@ export interface DraftDeliveryIssueBinding {
 
 /**
  * Durable intent of an issue-free run that pushes its verified commit to its own task branch on
- * `origin` when that remote is not a verified github.com repository — any other Git remote, so no
+ * `origin` when that remote is not a verified GitHub repository — any other Git remote, so no
  * repository, issue or pull request fact exists to bind. Only the push phases are admissible (see
  * `BRANCH_PHASES`); a pull request needs a forge, which a foreign remote does not offer.
  */
@@ -57,7 +57,7 @@ export interface DraftDeliveryBranchBinding {
 }
 
 /**
- * Durable intent of an issue-free run whose `origin` is a verified github.com repository: the same
+ * Durable intent of an issue-free run whose `origin` is a verified GitHub repository: the same
  * task-branch push as `DraftDeliveryBranchBinding`, plus the repository a draft pull request opens
  * in. No issue binds it; an accepted issue only ever LINKS a pull request and is never its
  * precondition (owner decision, 2026-10-30). The record is created with this kind from its first
@@ -342,7 +342,7 @@ export function isDraftDeliveryIssueBinding(
   return value.kind === undefined;
 }
 
-/** Whether a binding belongs to an issue-free run on a verified github.com origin. */
+/** Whether a binding belongs to an issue-free run on a verified GitHub origin. */
 export function isDraftDeliveryRepositoryBinding(
   value: DraftDeliveryBinding,
 ): value is DraftDeliveryRepositoryBinding {
@@ -351,7 +351,7 @@ export function isDraftDeliveryRepositoryBinding(
 
 /**
  * Whether a binding names a GitHub repository, so a draft pull request can be opened from it: an
- * issue-bound run or an issue-free run on a verified github.com origin. A branch-push binding names
+ * issue-bound run or an issue-free run on a verified GitHub origin. A branch-push binding names
  * no forge and never stands for a pull request.
  */
 export function isDraftDeliveryPullRequestBinding(

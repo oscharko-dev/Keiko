@@ -41,13 +41,24 @@ anyone tags it.
 
 ## Decision
 
-### D1 — Every dev push assigns one portable build owner
+### D1 — Each release candidate has one portable bundle owner
 
-The release-candidate planner is the single decision owner for both tag creation and dev rehearsal.
-It emits one of three portable build owners for the exact pushed SHA:
+**Owner amendment after run 52353587468.** Every push to `dev` requests the Windows x64 stage, native
+smokes, setup companion and adversarial harness. The catalog must have exactly one approved staging entry for the current version and target. Missing approval fails the build. Each run has its own concurrency group. Its summary
+says the Mac packages were not measured on that commit. The runner matrix excludes both Mac rows
+before scheduling. Skipping a step after assignment would still wait for a runner.
 
-- `stable-tag` when the version is approved and not yet published. The dev workflow does not stage
-  it; the exact tag push performs the one authoritative build of the released targets, or takes the
+Each night at 01:37 UTC, Portable assets measures the selected `dev` SHA on Windows and both hosted
+Mac architectures. The same staging and smoke steps serve all events. The schedule qualifies the
+tree at dispatch, so it cannot certify an earlier push. The independent Ubuntu observer reads the
+completed scheduled attempt even after a cancellation. Missing or unassigned jobs are reported as
+**not measured**. A failed stage stays red. The release still requires signed Mac admission for the exact reviewed tree and npm archive.
+
+The release-candidate planner is the single decision owner for tag creation and full rehearsal assembly.
+It emits one of three portable build owners for the exact candidate SHA:
+
+- `stable-tag` when the version is approved and not yet published. Only the exact tag push can
+  own the authoritative build of the released targets or take the
   files its release pull request built on the identical tree (ADR-0178 D10).
 - `dev-rehearsal` when the version is already published. This preserves full-chain regression
   coverage for ordinary post-release development without duplicating a release candidate build.
@@ -60,18 +71,18 @@ sealing and fresh-runner re-verification of the retired Linux jobs.) The release
 the assembly binds is derived from the committed version, `v<package.json version>`, never from the
 ref name.
 
-Dev pushes share one concurrency group, and a newer push cancels the older rehearsal. Every tag run
-and every manual dispatch gets a group of its own, because GitHub cancels a queued run in a shared
-group when a third one arrives, even without `cancel-in-progress`.
+Push, schedule, tag and manual dispatch each use a run-specific group. A newer pull request
+head replaces the preceding build of that same pull request.
 
 ### D2 — Build ownership is a named status, not an independent guess
 
 The read-only `rehearsal-readiness` job invokes `scripts/release-candidate.mjs --plan`, the same
 planner used by `release-candidate.yml`. Local readiness still comes from the committed
 `package.json` and `release-impact.catalog.json`; live reads establish the current `dev` head, tag,
-GitHub Release, npm version, and open publish state. The job outputs the portable build owner and
-stages only for `dev-rehearsal`. A normal `stable-tag` or `none` result skips the expensive jobs
-without failing. An unreadable or ambiguous input fails closed.
+GitHub Release, npm version, and open publish state. The job runs for nightly assembly. Only `dev-rehearsal` may assemble a
+rehearsal. A normal `stable-tag` or `none` leaves the native checks in place and skips assembly.
+An unreadable or ambiguous input fails closed. A re-run still measures the packages even when
+the release owner has changed.
 
 ### D3 — Only what needs a real tag is skipped
 
@@ -135,7 +146,7 @@ tip can already be a newer push, while every artifact is bound to `GITHUB_SHA`. 
 workflow passes a `ref`, so each binds the event commit, and the jobs that stage, sign, or requalify
 compare `git rev-parse HEAD` with `GITHUB_SHA` before any step uses it.
 
-`rehearsal-readiness` runs only on a `dev` push, so a tag push skips it. Every job downstream of it
+`rehearsal-readiness` runs only on the nightly schedule, so a tag push skips it. Every job downstream of it
 states its own status function (`!cancelled()` or `always()`): without one, GitHub's implicit
 `success()` counts the skipped readiness as an unsuccessful ancestor. The first v1.0.1 tag build
 staged every target and then skipped the Linux qualification, the assembly and the publish handoff
@@ -206,7 +217,7 @@ publishes; it only has to be verifiable by it.
   press moves the tag. A held tag can at most stop a tag move, never start a publish, so the planner
   needs no allowlist: a request run of any other account skips every job and concludes `skipped`.
 - **The event-driven start.** `release-advance.yml` runs on `workflow_run` completion of `Release`,
-  `Portable assets`, `CI`, `CodeQL` and `Workflow hygiene`, skipping every pull-request run. Each run
+  `npm qualification`, `CI`, `CodeQL` and `Workflow hygiene`, skipping every pull-request run. Each run
   reads every fact fresh: the newest successful owner request, whether its version is published,
   whether the tag still points at the requested commit, the newest stable tag build of that commit,
   and the release-required checks on it. Once the build succeeded and every check is green it
@@ -226,16 +237,19 @@ publishes; it only has to be verifiable by it.
 - **Proven macOS qualifications are reused.** The customer-shape journey and the macOS native
   boundary that the pull request passed on the tag's tree are not executed again; ADR-0178 D7
   defines the binding and its fail-closed fallback (#4804).
-- **The tag build qualifies the npm root (#4931).** The stable tag build stages the one npm root
-  tarball, or takes the one its release pull request built (ADR-0178 D10), and qualifies it on every native target in parallel with the portable assets, after its
-  `release-inputs` job validated the stable tag. The publish no longer stages and qualifies a copy
-  of its own after the tag build finished. The publisher binds the root and its receipts to the
-  successful tag build that `authorize` names, the run whose portable assets ship, and binds the
-  publish to the authorized release run and its active `npm-publish` job and to the tag build
-  attempt `authorize` named. The stage job's digest reaches the publisher through the receipts:
-  each native job admits the root only against that digest and records it, and the publisher
-  requires every receipt to name the digest of the bytes it downloaded. Signing and provenance are
-  unchanged.
+- **The two stable tag runs.** `npm-qualification.yml` authorizes the reviewed pull request
+  tarball independently of archive assembly. Linux checks its attestation and Windows measures
+  those bytes. The local Mac authority in ADR-0178 D7 signs the exact release tree and product.
+  The publisher binds both identities to the authorized attempt and its active publisher job.
+  The two native Mac archives keep their production signing jobs and attestations. A single
+  terminal workflow status would let a queued Intel runner hold the registry write indefinitely.
+- **The public boundary.** npm publishes first. The protected job keeps the GitHub Release
+  private until the complete signed portable set has passed verification. Only then can it
+  become public and Latest. This admits an interval in which the public channels differ. A
+  signed one-hour wait binds the exact registry bytes, private draft, public predecessor,
+  active attempt and tag commit. A private draft is inspected by an isolated metadata job.
+  Expiry and invalid or conflicting evidence alarm. A retry of that protected run can
+  finish its own authenticated draft without another registry write. It cannot reset the wait.
 - **A partial re-run publishes the staged tarball.** "Re-run failed jobs" copies every job that already
   succeeded into the new attempt with its original start and completion times, while the artifacts of
   that execution keep the earlier attempt in their names. The publisher therefore binds the staged
@@ -246,9 +260,9 @@ publishes; it only has to be verifiable by it.
 - **The authorization.** The dispatched run's `authorize` job decides who may publish in one tested
   place (`scripts/lib/release-automation.mjs`): an allowlisted owner who dispatched the tag directly,
   or `github-actions[bot]` for a commit an owner requested with the button. Every other actor, a
-  moved tag, or a missing or unsuccessful stable build fails it before the `npm-publish` job, which
+  moved tag, or a missing or unsuccessful npm qualification fails it before the `npm-publish` job, which
   holds the signing key and the npm Trusted Publisher identity, can start. `authorize` also names the
-  exact build run and attempt for the publish job, so `release.yml` has no inputs. The job condition
+  exact npm qualification run and attempt for the publish job, so `release.yml` has no inputs. The job condition
   compares no actor with a bot login, which zizmor's `bot-conditions` audit reports as spoofable.
 - **Why the publish stays a tag dispatch.** `workflow_run` executes on the default branch with its
   head as `GITHUB_SHA`, so npm provenance would name `dev`'s newest commit rather than the released
@@ -267,13 +281,21 @@ publishes; it only has to be verifiable by it.
   definition came from, runs only committed code, reads
   no value of the triggering run and holds no secret; its only write grant is `actions: write`.
 
+### Owner change, 2026-12-28 — qualification of a mechanical version cut
+
+The [version cut](../qa/test-concept.md) proves the previous content before
+rebuilding a different package. It runs the Windows installer and upgrade at
+the new identity. A runtime change needs the customer-shape qualification for
+the exact candidate before publication. Scheduled native Mac measurements and
+the project Mac own their respective receipts. Release authorization still
+binds the tagged tree, its published runtime choice and the actual bytes.
+
 ## Consequences
 
-- A release-only defect surfaces on the `dev` push that introduces it, not in a tagged release.
+- Every dev push measures Windows. Full native staging on hosted Macs runs at night and for the release lanes.
 - Each releasable SHA costs one tag build, which builds every released platform unless it takes the
   files of the release pull request (ADR-0178 D10). It no longer also
-  consumes a complete dev rehearsal. Already-published versions retain one cancellable dev rehearsal
-  per latest SHA.
+  consumes a complete dev rehearsal. Already-published versions retain the full nightly rehearsal on eligible dev trees.
 - Each rehearsal writes public Sigstore transparency-log entries for the GitHub Attestations (until
   #4851 also for the Linux receipt). They name the repository, `refs/heads/dev`, and the commit, which the public
   repository already discloses, and they cannot be removed.

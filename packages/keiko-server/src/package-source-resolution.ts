@@ -19,7 +19,7 @@ import {
 import {
   npmTrustEnvironment,
   type PythonPackageSource,
-  type ScopedDependencyRegistry,
+  type DependencyRegistryResolution,
 } from "@oscharko-dev/keiko-verification";
 import {
   resolvePythonIndexes,
@@ -27,24 +27,12 @@ import {
   type PythonToolIndexes,
 } from "./repository-relay/pythonPackageSources.js";
 import { npmEveryAuthorityFile, npmExtraCaFile, npmNamesAuthorities } from "./npm-extra-ca.js";
-import {
-  npmScopeRegistries,
-  registryRouteResolution,
-  type RegistryRouteResolution,
-} from "./npm-scope-registries.js";
+import { npmScopeRegistries, registryRouteResolution } from "./npm-scope-registries.js";
 import {
   namesUnknownNpmScope,
   npmConfigValue,
 } from "./repository-relay/npmRepositoryCredentials.js";
 import type { RepositoryCredential } from "./repository-relay/repositoryRelayTargets.js";
-
-/** The verifier's registry decision, as `@oscharko-dev/keiko-verification` takes it. */
-export type DependencyRegistryResolution =
-  | (RegistryRouteResolution & {
-      readonly extraCaFile?: string;
-      readonly scopes?: readonly ScopedDependencyRegistry[];
-    })
-  | "unusable";
 
 /**
  * The one place Keiko decides where its own package reads and installs go (#4877). Every consumer

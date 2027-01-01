@@ -67,6 +67,36 @@ the same way.
 evaluates anything. No other job measures coverage — the `ui` job used to run the keiko-ui suite a
 second time and judge its own discarded copy; ADR-0158 D4 removed it.
 
+### Measuring product hits from script tests
+
+For a paired check, keep the same checkout, Node, V8 provider and product source
+include list for both runs. Select the corresponding workspace tests in one run and
+the importing script tests in the other. Write their JSON reports to separate scratch
+directories. Use Istanbul's coverage map merge on the two `coverage-final.json` files.
+Compare covered counts per file and metric against the package-only map, checking
+that the source locations and denominators agree. A line reached by both runs counts
+once. Keep probe reports outside the directories used by the gates.
+
+A local Node 26.13.1 and Vitest 4.1.12 sample measured the five workspace tests for
+`macos-url-opener`, `windows-url-opener`, `local-knowledge-file-selection`,
+`npmLaneRuntimeApprovals` and `ripgrepRuntime`. The script sample used
+`loopback-opener-parity.property`, both platform `*-stdin-opener` tests,
+`check-file-type-icons`, `check-publish-manifests`, `customer-shape-ripgrep` and
+`stage-portable-ripgrep`.
+
+| Product file                   | Package lines | Script lines | Union lines | Additional covered functions |
+| ------------------------------ | ------------- | ------------ | ----------- | ---------------------------- |
+| macos-url-opener               | 7/7           | 6/7          | 7/7         | 0                            |
+| windows-url-opener             | 7/7           | 7/7          | 7/7         | 0                            |
+| local-knowledge-file-selection | 16/16         | 16/16        | 16/16       | 0                            |
+| npmLaneRuntimeApprovals        | 12/12         | 12/12        | 12/12       | 0                            |
+| ripgrepRuntime                 | 91/93         | 67/93        | 92/93       | 1                            |
+
+For `ripgrepRuntime.ts`, the union also raises statements from 101/105 to 102/105
+and keeps branches at 116/121. The sample demonstrates an incremental hit on a
+product file outside the script report's include list. A repository-wide estimate
+requires the same comparison across the full inventories.
+
 ## No vitest configuration judges
 
 No `coverage.thresholds` block exists in any vitest configuration, and
@@ -99,12 +129,29 @@ get recorded, so a measurement-only regeneration would drop every one of them.
 The `Change scope` job reads the exact Node pin, verifies Node and npm, and runs
 `scripts/select-ci-tests.mjs` from the same base revision of the pull request.
 For an eligible workspace source change it measures the changed
-workspace and every reverse dependency. Root integration tests still run because npm
-workspace dependencies do not describe them. Browser journeys and platform qualification
+workspace and every reverse dependency, including imports discovered in workspace tests and
+their helpers. The scoped root integration test registers the Activity Log, operation catalogue drift and
+tool catalogue conformance tests listed in `SCOPED_GUARDS`. Their script coverage still comes
+from the full scripts lane. Root integration tests still run because npm
+workspace dependencies do not describe them. The remaining script tests
+must have no direct input among the reviewed source paths. The
+`ci-scoped-test-inputs.test.mjs` check looks for named reads and imports in the skipped
+tests. A guard that starts enumerating sources dynamically needs a full plan or an
+explicit change to the selection policy. Browser journeys and platform qualification
 keep their existing owning lanes. Full Vitest coverage for a verified documentation
 or back-end change preserves the existing platform and browser classification.
 The gate applies every existing package, file and release floor for the measured
 workspaces. Only full runs can rewrite the baseline or refresh its source inventory.
+
+Running a root integration test does not qualify every file it touches. On a scoped pull
+request, `scopedFileFloors` in `scripts/check-package-coverage.mjs` applies floors only to
+`packages/<selected>/`. The inventory check in `scripts/check-lcov-source-mapping.mjs` uses
+the same boundary. For example, an editor test can cover a branch in `src/` even when
+the other tests that cover it did not run. That partial count cannot establish whether the
+file met its floor. Root `src/` and `scripts/` floors therefore wait for the full plan.
+The separate check for **changed** executable files still requires an LCOV entry for every
+changed source. A change to a root source or script selects the full plan.
+
 In a full run, script tests run once in their
 own lane, which supplies the absolute script floors and SonarCloud's script coverage. A byte-identical
 merge to `dev` can combine still-available scoped blobs with the omitted tests'
@@ -112,7 +159,9 @@ coverage, avoiding a second execution of previously measured tests. Scoped reuse
 requires a single unexpired plan artifact matching the receipt's exact package list.
 Missing or mismatched evidence restores full measurement.
 
-Set the repository Actions variable `KEIKO_CI_FULL_TESTS=true` to restore full runs.
+Set the repository Actions variable `KEIKO_CI_FULL_TESTS=true` to restore full runs. The switch
+fails towards more tests: every value except the empty string and the exact word `false`, `0` and
+`off` included, forces a full run.
 The nightly CI run and release cuts always use full coverage. Repository-wide inputs,
 workspace manifests, lockfiles, release and updater paths, security and data handling,
 and changes outside the source allowlist also use full coverage.
@@ -125,7 +174,25 @@ measures. When the next eligible
 full control fails, its job summary names matching skipped files and source runs.
 A failure on the same candidate or identical integrated tree confirms an escape.
 A failure on a later tree is flagged as a candidate until its cause is reproduced.
+The skipped-file and green-control artifacts are written by the pull request's own workflow run,
+so an attribution is only as trustworthy as that workflow. It guides diagnosis; the red full run
+is the actual catch.
 The scheduled control has distinct check names from the required release checks.
+
+## Reading a public site result
+
+A path such as `site/export.ts` can appear in the packages report without contributing to
+a workspace percentage. The package calculation groups paths under `packages/<name>/`.
+The file calculation reads the raw summaries separately. A measured site file can therefore
+earn a ratcheted floor on the next full baseline refresh. The gate checks only the file
+entries already recorded in `fileFloors`. A missing entry there gives no per-file verdict.
+
+To check a full run, compare the entry for `site/export.ts` in
+`coverage/packages/coverage-summary.json` with `fileFloors["site/export.ts"]` in
+`docs/qa/package-coverage-baseline.json`. Read the measured percentage, floor and tolerance
+together. The exporter also has a command-line branch, so importing its functions alone
+can leave lines uncovered. Chromium journeys run under Node’s test runner and contribute
+no Vitest counters.
 
 ## Running it locally
 

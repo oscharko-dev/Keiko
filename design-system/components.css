@@ -114,11 +114,12 @@
 }
 .c-btn--danger {
   background: transparent;
-  border-color: var(--text-tertiary);
-  color: var(--text-primary);
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  color: var(--feedback-danger);
 }
-.c-btn--danger:hover {
-  background: var(--surface-secondary);
+.c-btn--danger:hover:not(:disabled, [aria-disabled="true"]) {
+  border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
+  background: color-mix(in oklch, var(--feedback-danger) 10%, transparent);
 }
 /* quiet destructive — a delete that must be easy to find but must not shout. Neutral at rest
    (same as a secondary button or icon button); red only on hover and keyboard focus, where the
@@ -146,6 +147,17 @@
   height: var(--control-height-sm);
   padding: 0 10px;
   font-size: 12px;
+}
+/* The draft line under a composer (components.html#composer-draft): a caption and one ghost button. */
+.c-composer-draft {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding-inline: var(--space-2);
+  color: var(--text-secondary);
+  font-size: var(--text-caption);
 }
 .c-iconbtn {
   width: 32px;
@@ -217,33 +229,6 @@
 }
 .c-search input::placeholder {
   color: var(--input-placeholder);
-}
-.c-select {
-  position: relative;
-  display: inline-flex;
-  align-items: center;
-}
-.c-select select {
-  appearance: none;
-  -webkit-appearance: none;
-  padding: 9px 36px 9px 12px;
-  border-radius: var(--radius-control);
-  border: 1px solid var(--input-border);
-  background: var(--surface-primary);
-  color: var(--text-primary);
-  font: 13px var(--font-ui);
-  cursor: pointer;
-  outline: none;
-}
-.c-select select:focus {
-  border-color: var(--input-border-focus);
-  box-shadow: 0 0 0 3px var(--input-ring-focus);
-}
-.c-select .chev {
-  position: absolute;
-  right: 11px;
-  pointer-events: none;
-  color: var(--text-faint);
 }
 .c-label {
   display: block;
@@ -644,7 +629,8 @@
 }
 
 /* ── composer ────────────────────────────────────────────── */
-.c-composer {
+.c-composer,
+.c-composer-excerpt {
   font: var(--text-body-lg) / var(--leading-normal) var(--font-ui);
   color: var(--text-primary);
   min-inline-size: 0;
@@ -655,7 +641,7 @@
   padding: var(--composer-inset);
   box-shadow: var(--card-shadow);
 }
-.c-composer:focus-within {
+.c-composer:has(textarea:focus) {
   border-color: var(--input-border-focus);
   box-shadow:
     0 0 0 3px var(--input-ring-focus),
@@ -674,14 +660,33 @@
   color: var(--text-primary);
   font: var(--text-body-lg) / var(--leading-normal) var(--font-ui);
 }
+.c-composer textarea:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
+.c-composer:has(textarea:focus-visible) {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+  box-shadow: var(--card-shadow);
+}
+
+@media (forced-colors: active) {
+  .c-composer textarea:focus-visible {
+    outline: none !important;
+  }
+
+  .c-composer:has(textarea:focus-visible) {
+    outline-color: Highlight;
+  }
+}
 .c-composer textarea::placeholder {
   color: var(--input-placeholder);
 }
 .c-composer-bar {
   display: flex;
   align-items: center;
-  flex-wrap: wrap;
-  gap: var(--space-4);
+  gap: 6px;
   margin-top: var(--space-4);
 }
 .c-composer-send {
@@ -699,15 +704,25 @@
 .c-composer :is(.cmp-context, .cmp-actions) {
   display: flex;
   align-items: center;
-  gap: var(--space-4);
-  max-inline-size: 100%;
+  gap: 6px;
+  min-inline-size: 0;
+}
+.c-composer .cmp-actions {
+  flex: none;
+  margin-inline-start: auto;
+}
+/* Words give way inside their chip; the row itself never wraps. */
+.c-composer-bar :is(.c-pill, .c-pill > span:not(.ico)) {
+  min-inline-size: 0;
+}
+.c-composer-bar .c-pill > span:not(.ico) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 .cmp-attachment {
   max-inline-size: 100%;
   margin-bottom: var(--space-3);
-}
-.c-composer .cmp-actions {
-  margin-inline-start: auto;
 }
 .c-composer .c-iconbtn,
 .cmpModelChip .ico {
@@ -747,6 +762,11 @@
     min-inline-size: var(--target-touch);
   }
 }
+.c-composer-bar span:is(.c-iconbtn, .c-composer-send) {
+  cursor: default;
+  pointer-events: none;
+}
+
 .c-composer-send:enabled:hover {
   background: var(--button-primary-surface-hover);
   color: var(--accent-solid-ink);
@@ -791,11 +811,12 @@
   outline-offset: 2px;
 }
 .c-speed svg {
+  stroke-width: 1.6;
   display: block;
   overflow: visible;
 }
 .c-speed .dial {
-  stroke: var(--border-strong);
+  stroke: var(--text-secondary);
 }
 .c-speed:not([data-level]) .fill {
   opacity: 0; /* a zero-length round-capped dash would draw a dot */
@@ -960,6 +981,7 @@
   border-radius: var(--radius-control);
   border: 1px solid var(--message-border);
   background: var(--message-surface);
+  text-align: start;
 }
 .c-msg-ico {
   flex: none;
@@ -1025,6 +1047,16 @@ output > .c-msg-tx {
   line-height: 24px;
   color: var(--text-accent);
   text-underline-offset: 2px;
+}
+/* The same quiet link when it opens a control in Keiko instead of a page. */
+button.c-msg-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  font-family: inherit;
+  text-align: start;
+  text-decoration-line: underline;
+  cursor: pointer;
 }
 .c-msg-act {
   display: flex;
@@ -1149,9 +1181,15 @@ output > .c-msg-tx {
 .c-banner--in-header.c-banner--danger {
   border-color: var(--message-danger-border);
 }
-/* no room for the line: the mark keeps the level, the action stays (the slot is the container) */
+/* the state in a few words, seen only where the header has no room for the line */
+.c-banner--in-header .c-banner-short {
+  display: none;
+}
+/* no room for the line: the short line names the state between mark and action (the slot is the
+   container) */
 @container (max-width: 340px) {
   .c-banner--in-header {
+    gap: 6px;
     padding: 0;
     border: 0;
     background: transparent;
@@ -1161,6 +1199,15 @@ output > .c-msg-tx {
     width: 1px;
     height: 1px;
     clip-path: inset(50%);
+  }
+  .c-banner--in-header .c-banner-short {
+    display: block;
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    font-size: var(--text-caption);
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
 }
 
@@ -1308,6 +1355,12 @@ output > .c-msg-tx {
 /* at work, but another sign in the same window already breathes */
 .c-live.still::after {
   display: none;
+}
+@media (forced-colors: active) {
+  .c-live::before {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
 }
 @keyframes c-breathe {
   50% {

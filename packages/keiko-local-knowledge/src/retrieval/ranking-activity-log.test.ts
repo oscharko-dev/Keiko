@@ -11,8 +11,10 @@ import {
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
 import { openKnowledgeStore, type KnowledgeStore } from "../store.js";
 import { searchVectorsForScope, questionAdapter, seedPod, type PodDocument } from "./_support.js";
+import { MAX_JOINT_COUNTS } from "./lexical-scope.js";
 import { MAX_SCAN_ROWS } from "./exact-lexical-scan.js";
 import type { SearchOutcome } from "./scoped-vector-search.js";
+import { VECTOR_INDEX_CHANGED_DURING_SEARCH, type VectorIndexOptions } from "./vector-index.js";
 
 const OP = "search.knowledge-pod.ranked";
 
@@ -35,6 +37,7 @@ async function ask(
   question: string,
   embeddings: "up" | "down" = "up",
   pod = "pod-private",
+  vectorIndex?: VectorIndexOptions,
 ): Promise<SearchOutcome> {
   return searchVectorsForScope(
     store,
@@ -43,6 +46,7 @@ async function ask(
     question,
     {
       topK: 3,
+      ...(vectorIndex === undefined ? {} : { vectorIndex }),
       logContext: { correlationId: "ranked-question", parentCorrelationId: "ranked-parent" },
     },
   );
@@ -82,12 +86,67 @@ describe(OP, () => {
       rareExactTermCount: 1,
       failedLexicalPassCount: 0,
     });
+    expect(proof.excessiveGroupCount).toBe(0);
     expect(proof.weightedTermGroupCount).toBeGreaterThan(0);
     // One count for the scope and one per term group, however many passes read them.
     expect(proof.lexicalCountQueryCount).toBe(Number(proof.weightedTermGroupCount) + 1);
     for (const body of ["pod-private", "doc-secret", "ZX-9", "zx-9", "Zentrion", "zebra"]) {
       expect(line).not.toContain(body);
     }
+  });
+
+  it("bounds keyword counts for an unusually long list of identifiers", async () => {
+    await seedPod(store, "pod-private", [{ id: "doc-private", text: "ZX-9 rollout" }]);
+    const identifiers = Array.from({ length: 64 }, (_, index) => `QA-${String(index)}`);
+    const result = await ask(["ZX-9", ...identifiers].join(" "));
+    expect(result.references).toHaveLength(1);
+    const { proof } = rankedLine();
+    expect(proof.weightedTermGroupCount).toBeGreaterThan(12);
+    expect(proof.weightedTermGroupCount).toBeLessThanOrEqual(24);
+    expect(proof.lexicalCountQueryCount).toBeLessThanOrEqual(25);
+  });
+
+  it("counts each keyword group once across a multi-pod scope", async () => {
+    await seedPod(store, "pod-left", [{ id: "doc-left", text: "ZX-9 rollout" }]);
+    await seedPod(store, "pod-right", [{ id: "doc-right", text: "Other rollout notes" }]);
+    await searchVectorsForScope(
+      store,
+      questionAdapter("up"),
+      { capsuleIds: ["pod-left", "pod-right"] as KnowledgeCapsuleId[] },
+      "ZX-9 rollout zebra",
+      { topK: 3, logContext: { correlationId: "ranked-question" } },
+    );
+    const { proof } = rankedLine();
+    expect(proof.admittedPodCount).toBe(2);
+    expect(proof.weightedTermGroupCount).toBeGreaterThan(0);
+    expect(proof.lexicalCountQueryCount).toBe(Number(proof.weightedTermGroupCount) + 1);
+  });
+
+  it("counts a vector index superseded by a refresh even when the fallback finds evidence", async () => {
+    await seedPod(store, "pod-private", [{ id: "doc-private", text: "ZX-9 rollout" }]);
+    const outcome = await ask("ZX-9", "up", "pod-private", {
+      adapter: {
+        searchCapsule: () =>
+          Promise.resolve({
+            ok: false,
+            candidates: [],
+            sawDimensionCompatible: false,
+            sawIdentityIncompatible: false,
+            diagnostics: {
+              provider: "usearch",
+              status: "fallback-unavailable",
+              reason: VECTOR_INDEX_CHANGED_DURING_SEARCH,
+            },
+          }),
+      },
+    });
+    expect(outcome.references.length).toBeGreaterThan(0);
+    const { line, proof } = rankedLine();
+    expect(proof).toMatchObject({
+      correlationId: "ranked-question",
+      vectorRefreshFallbackCount: 1,
+    });
+    expect(line).not.toContain("doc-private");
   });
 
   // FU-1217-02.7: comparing a passage's text with the question is the costly part of the ranking.
@@ -112,6 +171,45 @@ describe(OP, () => {
 
     expect(weighed[0]).toBeGreaterThan(0);
     expect(weighed[1]).toBeLessThanOrEqual(Number(weighed[0]) + 1);
+  });
+
+  it("counts a shared topic once across candidates and lifts only the identifier", async () => {
+    await seedPod(store, "pod-private", [
+      { id: "doc-match", text: "zephyr" },
+      { id: "doc-first", text: "release checklist deployment review approval" },
+      { id: "doc-second", text: "release checklist deployment review approval again" },
+      { id: "doc-other", text: "parking schedule" },
+    ]);
+    await ask("release checklist deployment review approval zephyr");
+    const { proof } = rankedLine();
+    expect(proof.weightRaisedPassageCount).toBe(1);
+    // One scope count, one per group and one shared intersection for both topical rows.
+    expect(proof.lexicalCountQueryCount).toBe(Number(proof.weightedTermGroupCount) + 2);
+  });
+
+  it("bounds intersection reads across distinct partial matches", async () => {
+    const words = [
+      "release",
+      "checklist",
+      "deployment",
+      "review",
+      "approval",
+      "schedule",
+      "budget",
+    ];
+    const pairs = words.flatMap((first, index) =>
+      words.slice(index + 1).map((second) => ({
+        id: `doc-${first}-${second}`,
+        text: `${first} ${second}`,
+      })),
+    );
+    await seedPod(store, "pod-private", pairs);
+    await ask(words.join(" "));
+    const { proof } = rankedLine();
+    expect(proof.weighedPassageCount).toBeGreaterThan(MAX_JOINT_COUNTS);
+    expect(
+      Number(proof.lexicalCountQueryCount) - Number(proof.weightedTermGroupCount) - 1,
+    ).toBeLessThanOrEqual(MAX_JOINT_COUNTS);
   });
 
   it("counts what the rarity, tie and dense-leader rules decided", async () => {

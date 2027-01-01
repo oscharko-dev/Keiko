@@ -335,6 +335,7 @@ describe("macOS native dialog focus (#4596)", () => {
       cancelled: true,
       paths: [],
       activeAtClose: true,
+      timing: [expect.any(Number), expect.any(Number)],
       activationRequest: "policy-refused",
       legacyActivation: "returned",
     });
@@ -399,6 +400,63 @@ describe("contradictory cancellation output (#4596)", () => {
     await expect(
       createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }),
     ).resolves.toEqual({ cancelled: true, paths: [] });
+  });
+});
+
+describe("native dialog launch sampling", () => {
+  async function measured(timing: readonly unknown[]): Promise<unknown> {
+    const clock = vi.spyOn(Date, "now").mockReturnValue(2000);
+    try {
+      const stdout = JSON.stringify({ cancelled: false, paths: ["/tmp/pick"], timing });
+      const runner = captureRunner({ stdout }, []);
+      return await createMacosNativeFileDialogAdapter(runner).open({ mode: "open-file" }, 1900);
+    } finally {
+      clock.mockRestore();
+    }
+  }
+
+  it("keeps a zero launch interval and never fabricates a visibility sample", async () => {
+    const timing = { dialogBeforeSpawnMs: 100, dialogHostMs: 0, dialogShowCallMs: 100 };
+    await expect(measured([2000, 2000])).resolves.toMatchObject({ timing });
+    const unseen = await measured([2000, 2000, 2000, 2000, 2000, 0]);
+    expect(unseen).toMatchObject({ timing });
+    expect(unseen).not.toHaveProperty("timing.dialogVisibleMs");
+  });
+
+  it("discards samples outside the call or out of order while preserving a pick", async () => {
+    for (const marks of [
+      [1999, 2000],
+      [2000, 2001],
+      [2000, 1999],
+      [2000, 2000, 2000, 2000, 2000, 1999],
+    ]) {
+      await expect(measured(marks)).resolves.toEqual({ cancelled: false, paths: ["/tmp/pick"] });
+    }
+  });
+
+  it("refuses extra fields, content and non-integers in the fixed timing sample", async () => {
+    for (const marks of [[], [2000, 2000, 2000], [2000, "private"], [2000, 1.5], [null, 2000]]) {
+      await expect(measured(marks)).rejects.toMatchObject({ reason: "failed" });
+    }
+  });
+
+  it("observes first visibility even while the shell thread cannot service WM_TIMER (#5051)", () => {
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toContain("new System.Threading.Timer(");
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toContain("lock (gate)");
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toContain("if (closed || VisibleAt != 0) return;");
+  });
+
+  it("samples an owned visible popup inside both modal calls and stops the timer", () => {
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toContain("popup != owner && IsWindowVisible(popup)");
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toMatch(
+      /using .DialogTiming.Observe\(owner\)\) \{\s+hr = dialog.Show\(owner\)/u,
+    );
+    expect(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT).toMatch(
+      /::Observe\(\$owner.Handle\)[^]*?ShowDialog\(\$owner\)[^]*?\$timer.Dispose\(\)/u,
+    );
+    expect(
+      Buffer.from(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT, "utf16le").toString("base64").length,
+    ).toBeLessThan(32000);
   });
 });
 

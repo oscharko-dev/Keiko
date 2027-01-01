@@ -1066,7 +1066,7 @@ describe("CodingToolFacade", () => {
   it.each([
     ["repository-required", "not a remote or network problem"],
     ["remote-required", "no 'origin' remote"],
-    ["github-origin-required", "github.com repository"],
+    ["github-origin-required", "GitHub server connected in Knowledge Pods"],
     ["issue-binding-required", "bound to an issue"],
   ])("tells the model why a delivery is refused: %s", async (reasonCode, cause) => {
     const ports = facade();
@@ -3271,6 +3271,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
       | "install-scripts-required"
       | "package-manager-unsupported"
       | "lockfile-mismatch"
+      | "installed-platform-foreign"
       | "unapproved-source",
   ): Record<string, unknown> {
     return {
@@ -3330,6 +3331,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
   // claims nothing more.
   it.each([
     ["refused", "install-scripts-required"],
+    ["refused", "installed-platform-foreign"],
     ["failed", undefined],
     ["timed-out", undefined],
   ] as const)(
@@ -3418,6 +3420,34 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     });
   }
 
+  it.each([
+    { toolProfile: "direct" },
+    { toolProfile: "code-mode" },
+    { toolProfile: "native", toolIsolation: "sandbox" },
+    {},
+  ] as const)(
+    "withholds shell recovery from a shell-free profile %j despite host-shell metadata",
+    async (options) => {
+      const ports = facade();
+      ports.delegate.execute = vi.fn(() =>
+        Promise.resolve({
+          ...dependencyFailure("refused", "host-shell", "unapproved-source"),
+          shellDependencies: "installed",
+        }),
+      );
+      const result = await createCodingToolFacade(ports, options).execute({
+        body: requestBody({ action: "verification", verifierId: "test" }),
+        capability,
+      });
+
+      expect(result).toMatchObject({ status: "failed", reasonCode: "VERIFICATION_FAILED" });
+      expect(result).not.toHaveProperty("guidance");
+      expect(codingToolVerificationPresentation(result)).toEqual({
+        verificationOutcome: "dependencies-unavailable",
+      });
+    },
+  );
+
   function expectEvidenceBasedReport(guidance: unknown): void {
     expect(guidance).not.toMatch(/the change is applied/iu);
     expect(guidance).toContain("Report only edits confirmed by tool results");
@@ -3427,6 +3457,7 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     ["install-scripts-required", /names an install script/u],
     ["package-manager-unsupported", /belong to Yarn or pnpm/u],
     ["lockfile-mismatch", /lockfile no longer records what package\.json declares/u],
+    ["installed-platform-foreign", /installed for another operating system.*installed again/u],
     // #4491: the person's own registry answers the shell through the relay, so the shell installs.
     [
       "unapproved-source",
@@ -3509,14 +3540,27 @@ describe("CodingToolFacade verification presentation (#3579)", () => {
     ).resolves.toEqual({ verificationOutcome: "passed" });
   });
 
-  // A timeout, a resource ceiling, a refusal before the runner and a bare failure claim no more
+  it.each([
+    ["VERIFICATION_RUNNER_UNAVAILABLE", "runner-unavailable"],
+    ["PROJECT_NOT_FOUND", "runner-refused"],
+    ["verification-verifier-unsupported", "runner-refused"],
+    ["verification-plan-changed", "runner-refused"],
+  ] as const)(
+    "distinguishes %s as %s without claiming a check ran",
+    async (reasonCode, verificationOutcome) => {
+      await expect(presented({ outcome: "failed", reasonCode })).resolves.toEqual({
+        verificationOutcome,
+      });
+    },
+  );
+
+  // A timeout, a resource ceiling and a bare failure claim no more
   // than the card's generic failure; an unknown code and every non-failed status present nothing.
   it.each([
+    { outcome: "failed", reasonCode: "verification-authority-revoked" },
     { outcome: "failed", reasonCode: "VERIFICATION_TIMED_OUT" },
     { outcome: "failed", reasonCode: "VERIFICATION_RESOURCE_EXCEEDED" },
-    { outcome: "failed", reasonCode: "VERIFICATION_RUNNER_UNAVAILABLE" },
-    { outcome: "failed", reasonCode: "PROJECT_NOT_FOUND" },
-    { outcome: "failed", reasonCode: "verification-authority-revoked" },
+    { outcome: "failed", reasonCode: "verification-command-denied" },
     { outcome: "failed", reasonCode: "RAW_PROVIDER_SENTINEL" },
     { outcome: "failed" },
   ])("presents no outcome for %j", async (delegateOutcome) => {

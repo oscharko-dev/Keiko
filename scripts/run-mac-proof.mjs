@@ -16,9 +16,9 @@
 
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, statSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
-import { isAbsolute, join, relative, sep } from "node:path";
+import { dirname, join } from "node:path";
 import { parseArgs, TextDecoder } from "node:util";
 
 import { approvedRelease } from "./lib/ci-local/node-release.mjs";
@@ -140,13 +140,13 @@ export function requireAcceptable(
   // What dev already holds is what the verification is: the verifier's push run judges it so.
   const guarded = landed ? undefined : guardedChange(changed.split("\0").filter(Boolean), more);
   if (hostedRelease && releasesVersion(merged, tree, cwd)) {
-    throw new NotCheckedError("a release is checked on GitHub only");
+    throw new NotCheckedError("nightly control or the release gate measures the release on GitHub");
   }
   const own = file(cwd, `${dev}:${WORKFLOW_PATH}`);
   if (landed && workflow !== own) {
     throw new NotCheckedError(
       "no proof would be accepted: the workflow of dev is no longer the one of this commit; " +
-        '"Re-run all jobs" moves its push run to a hosted Mac',
+        "nightly full control measures the current dev commit on a hosted Mac",
     );
   }
   if (workflow !== own || guarded !== undefined) {
@@ -172,7 +172,7 @@ function redControlOf(cwd, registered) {
  * Fetches dev and the head, and says whether dev already holds it. Any other head must be the tip of
  * a branch of this repository.
  */
-function fetchHead(cwd, head) {
+export function fetchHead(cwd, head) {
   git(cwd, "fetch", "--quiet", "--no-tags", "origin", `+refs/heads/dev:${DEV}`);
   const dev = git(cwd, "rev-parse", "--verify", `${DEV}^{commit}`);
   // A commit dev holds is proven as its own change on the commit before it: that is the tree the push
@@ -279,7 +279,7 @@ function marker(output, name) {
   return found.trim();
 }
 
-async function setUp(guest, prepared, release, out) {
+export async function setUp(guest, prepared, release, out) {
   const logFile = join(out, "setup.log");
   const answer = await guest.run(setupScript(prepared, release), { timeoutMs: 600_000, logFile });
   if (answer.code !== 0) throw new NotCheckedError("the VM could not be prepared; see setup.log");
@@ -335,7 +335,7 @@ function failedAsRegistered(answer, control) {
 }
 
 /** Runs the steps as a runner would: after a failed one, the rest is skipped. */
-async function runSteps(guest, plan, { out, env, control }) {
+export async function runSteps(guest, plan, { out, env, control }) {
   const deadline = Date.now() + plan.minutes * 60_000;
   const results = [];
   let failed = false;
@@ -455,12 +455,12 @@ function requireCheckIds({ check, "red-control": redControl }) {
   }
 }
 
-function options(argv) {
+export function options(argv, extra = {}) {
   const spec = Object.fromEntries(FLAGS.map((name) => [name, { type: "string" }]));
   const flag = { type: "boolean" };
   const { values } = parseArgs({
     args: argv,
-    options: { ...spec, "no-sign": flag, "red-control": flag },
+    options: { ...spec, ...extra, "no-sign": flag, "red-control": flag },
   });
   const sign = values["no-sign"] !== true;
   const required = ["head", "vm", "vmtool", "ssh-key", ...(sign ? ["key"] : [])];
@@ -555,11 +555,16 @@ async function answerOne(cwd, values, tools, out) {
 }
 
 // What the first check writes into the checkout would deny the next one its signature.
-function requireOutsideCheckout(cwd, out) {
-  const checkout = git(cwd, "rev-parse", "--show-toplevel");
-  const path = relative(realpathSync(checkout), realpathSync(out));
-  if (path === ".." || path.startsWith(`..${sep}`) || isAbsolute(path)) return;
-  throw new NotCheckedError("--out lies outside the checkout when several checks are signed");
+export function requireOutsideCheckout(checkout, out) {
+  // On a case-insensitive volume realpath can retain the caller's spelling. Compare
+  // directory identities along the resolved ancestry, including the output folder itself.
+  const root = statSync(checkout, { bigint: true });
+  for (let folder = realpathSync(out); ; folder = dirname(folder)) {
+    const current = statSync(folder, { bigint: true }); // NOSONAR jssecurity:S8707 -- `out` is confined
+    if (current.dev === root.dev && current.ino === root.ino)
+      throw new NotCheckedError("--out lies outside the checkout when several checks are signed");
+    if (dirname(folder) === folder) return;
+  }
 }
 
 /** 0: every check passed, or its red control went red; 1: not so; 2: one was not checked. */
@@ -568,7 +573,8 @@ export async function main(argv, cwd, tools = TOOLS) {
     const values = options(argv);
     const out = outputFolder(values.out);
     const checks = namedChecks(cwd, values);
-    if (values.sign && checks.length > 1) requireOutsideCheckout(cwd, out);
+    if (values.sign && checks.length > 1)
+      requireOutsideCheckout(git(cwd, "rev-parse", "--show-toplevel"), out);
     let status = 0;
     for (const check of checks) {
       const folder = checks.length === 1 ? out : outputFolder(join(out, check));

@@ -76,6 +76,14 @@ export function getMonacoNamespace(): typeof monaco {
 
 const optionalLanguageLoaders = {
   go: () => import("monaco-editor/languages/definitions/go/register.js"),
+  // Monaco has no basic-languages grammar for JSON. Its tokenizer lives beside the JSON language
+  // service and is loaded on its own here, so neither the worker nor the first load grows.
+  json: async () => {
+    const { createTokenizationSupport } =
+      await import("monaco-editor/languages/features/json/tokenization.js");
+    const withComments = true; // .jsonc shares the "json" language id
+    monaco.languages.setTokensProvider("json", createTokenizationSupport(withComments));
+  },
   java: () => import("monaco-editor/languages/definitions/java/register.js"),
   shell: () => import("monaco-editor/languages/definitions/shell/register.js"),
   sql: () => import("monaco-editor/languages/definitions/sql/register.js"),

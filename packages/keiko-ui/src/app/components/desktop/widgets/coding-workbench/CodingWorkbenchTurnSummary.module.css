@@ -1,6 +1,8 @@
 /* The result card of a request (design-system/coding-workbench-frame.html#turn). The change card
    around it owns the border and the inline padding. */
 .cmpTurnSummary {
+  flex-shrink: 0;
+  scroll-margin-block-end: var(--space-4);
   container-type: inline-size;
   display: grid;
   gap: var(--space-4);

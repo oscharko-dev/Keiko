@@ -586,12 +586,17 @@ closed reason:
 - events the CLI collector dropped;
 - a summary that could not be written.
 
-The server persists the counters as an `activity-log.loss` summary: on a heartbeat when the
-counters changed, and always at exit, so a clean shutdown also proves that nothing was lost. A
-summary that cannot be written only increments its own counter, so the accounting never recurses
-into the failing sink. The browser counts its own side in the same closed vocabulary. It sends the
-counts with its next report and once more when the page is hidden. The BFF adds them to its ledger
-and records them on the `client.diagnostic` line.
+The server persists cumulative counters in an `activity-log.loss` summary on a heartbeat when
+counters change and always at exit. Read the latest summary per process. Each nonzero reason has
+its own count on that line. Browser POST throttling, server rate suppression and capped rejection
+reports alone produce an informational summary. Suppressed browser errors can also mean unreadable
+evidence, so they warrant a warning. Neither case asserts an outage. Any other positive counter
+retains the warning with `errorKind: unavailable`, even alongside these limits. Every positive total
+retains partial completeness and the dropped-event marker. Zero means this process counted no
+loss through that snapshot. A failed summary increments its own counter without recursing into
+the failing sink. The browser counts its own side in the same closed vocabulary.
+It sends the counts with its next report and once more when the page is hidden. The BFF adds
+them to its ledger and records them on the `client.diagnostic` line.
 
 **Readiness is a closed, observable state (#3532).** Each process evaluates whether it can currently
 produce reconstruction evidence. The result is one of three states: `ready`, `degraded` or
@@ -1521,7 +1526,7 @@ client failure incident; their owning lifecycle evidence remains.
     incident trigger retains their window; other client warnings remain at `warn`;
   - a window or folder-navigation stage: `client.stage.started` / `client.stage.settled` at `info`.
     Folder stages use `files-directory-load`, `files-directory-navigation`,
-    `files-project-selection`, and `editor-project-selection`. Directory loads send their
+    `files-project-selection`, `editor-project-selection` and `debug-frame-navigation`. Directory loads send their
     stage correlation id with the HTTP request; failed reads emit a correlated body-free
     diagnostic and settle. Paths and document bodies are never recorded. One
     client-minted correlation id per mount joins both phases, and the duration is monotonic and

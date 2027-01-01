@@ -90,7 +90,10 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
         "skipped-tool-action",
       ],
     },
+    passagesShortened: { type: "boolean", dataClass: "closed-enum", required: false },
+    shortenedRefusal: { type: "boolean", dataClass: "closed-enum", required: false },
     repairProseAvailable: { type: "boolean", dataClass: "closed-enum", required: false },
+    retainedToolAction: { type: "boolean", dataClass: "closed-enum", required: false },
     citationBehaviour: {
       type: "string",
       dataClass: "closed-enum",
@@ -119,7 +122,7 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
         "search-failed",
         "search-rejected",
         "unanswered",
-      ],
+      ] satisfies readonly FollowUpSearchOutcome[],
     },
     insufficiencyDeclaredCount: { type: "integer", dataClass: "count", required: false },
     declaredInScopeCount: { type: "integer", dataClass: "count", required: false },
@@ -151,10 +154,13 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
 });
 
 export interface CitationReconciliationMetadata {
+  readonly passagesShortened?: true | undefined;
+  readonly shortenedRefusal?: true | undefined;
   /** Nonempty source-answer lines in the repair input and proposed output, including refusals. */
   readonly repairLineCountBefore?: number | undefined;
   readonly repairLineCountAfter?: number | undefined;
   readonly citationRepairDisposition?: CitationRepairDisposition | undefined;
+  readonly retainedToolAction?: true | undefined;
   readonly answerKind?: GroundedAnswerKind | undefined;
   readonly citationBehaviour?: GroundedCitationBehaviour | undefined;
   readonly scopeIdentitySha256?: string | undefined;
@@ -163,7 +169,7 @@ export interface CitationReconciliationMetadata {
   /** Prompt-only follow-up searches of a Knowledge Pod answer (#4799); absent when not offered. */
   readonly followUpSearchCount?: number | undefined;
   readonly followUpSearchAddedReferenceCount?: number | undefined;
-  readonly followUpSearchOutcome?: FollowUpSearchOutcome | undefined;
+  readonly followUpSearchOutcome?: RegisteredOutcome<FollowUpSearchOutcome> | undefined;
   readonly lexicalCandidateCount?: number | undefined;
   readonly lexicalPartialCoverageCount?: number | undefined;
   readonly denseLeaderLiftCount?: number | undefined;
@@ -186,7 +192,10 @@ export function citationRepairLineCounts(
 }
 
 const DEFINED_CITATION_METADATA_KEYS = [
+  "passagesShortened",
+  "shortenedRefusal",
   "citationRepairDisposition",
+  "retainedToolAction",
   "answerKind",
   "citationBehaviour",
   "scopeIdentitySha256",
@@ -506,3 +515,10 @@ export function logAnswerAssessment(
     ),
   );
 }
+
+// The catalog needs literal values. The list checks each name against the runner above.
+// Check the reverse here so a new runner outcome cannot go unregistered.
+type RegisteredOutcome<
+  Outcome extends
+    (typeof SEARCH_CITATIONS_RECONCILED_OPERATION.fields.followUpSearchOutcome.values)[number],
+> = Outcome;

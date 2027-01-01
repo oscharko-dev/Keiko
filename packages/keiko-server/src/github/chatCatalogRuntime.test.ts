@@ -137,6 +137,7 @@ function reviewRuntime(
       request,
     },
     undefined,
+    { sendingAllowed: true },
   );
 }
 
@@ -487,6 +488,7 @@ describe("GitHub Chat catalog composition", () => {
         request,
       },
       undefined,
+      { sendingAllowed: true },
     );
     try {
       const managed = await runtime.get();
@@ -557,6 +559,7 @@ describe("GitHub Chat catalog composition", () => {
           request,
         },
         undefined,
+        { sendingAllowed: true },
       );
       try {
         const managed = await runtime.get();
@@ -852,6 +855,9 @@ describe("GitHub Chat catalog composition", () => {
   });
 });
 
+const SENDING_ALLOWED = { sendingAllowed: true };
+const SENDING_OFF = { sendingAllowed: false };
+
 describe("a write while the message links a pull request of another GitHub", () => {
   const input = {
     operation: "github.rerun-failed-jobs",
@@ -859,10 +865,14 @@ describe("a write while the message links a pull request of another GitHub", () 
   } as unknown as Parameters<typeof everydayWriteGuardRefusal>[0];
 
   it("is refused as another GitHub and names both hosts, never as invalid arguments", () => {
-    const refused = everydayWriteGuardRefusal(input, {
-      foreignLink: { podHost: "github.com", linkHost: "octo.ghe.com" },
-      writeTarget: () => true,
-    });
+    const refused = everydayWriteGuardRefusal(
+      input,
+      {
+        foreignLink: { podHost: "github.com", linkHost: "octo.ghe.com" },
+        writeTarget: () => true,
+      },
+      SENDING_ALLOWED,
+    );
     expect(refused?.data).toEqual({
       operation: "github.rerun-failed-jobs",
       outcome: "refused",
@@ -873,9 +883,29 @@ describe("a write while the message links a pull request of another GitHub", () 
   });
 
   it("still refuses an unnamed target as invalid arguments and lets a named one through", () => {
-    expect(everydayWriteGuardRefusal(input, { writeTarget: () => false })?.data).toMatchObject({
+    expect(
+      everydayWriteGuardRefusal(input, { writeTarget: () => false }, SENDING_ALLOWED)?.data,
+    ).toMatchObject({
       reason: "invalid-arguments",
     });
-    expect(everydayWriteGuardRefusal(input, { writeTarget: () => true })).toBeUndefined();
+    expect(
+      everydayWriteGuardRefusal(input, { writeTarget: () => true }, SENDING_ALLOWED),
+    ).toBeUndefined();
+  });
+
+  it("does not open a pull request while the administrator switched sending off", () => {
+    const create = {
+      operation: "github.create-pull-request",
+      arguments: { title: "Change", body: "", base: "dev", head: "feature-x" },
+    } as unknown as Parameters<typeof everydayWriteGuardRefusal>[0];
+    const named = { writeTarget: (): boolean => true };
+    expect(everydayWriteGuardRefusal(create, named, SENDING_OFF)?.data).toMatchObject({
+      operation: "github.create-pull-request",
+      outcome: "refused",
+      reason: "sending-switched-off",
+    });
+    expect(everydayWriteGuardRefusal(create, named, SENDING_ALLOWED)).toBeUndefined();
+    // Nothing leaves this computer's repository with a re-run, so the switch does not cover it.
+    expect(everydayWriteGuardRefusal(input, named, SENDING_OFF)).toBeUndefined();
   });
 });

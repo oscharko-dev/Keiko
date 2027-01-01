@@ -187,7 +187,7 @@
   };
   const subLine = (sub) => (sub ? `<span class="sb">${esc(sub)}</span>` : "");
   const entry = ({ glyph, name, sub, end = "", on, seen }) => `
-    <li><button type="button" class="rv-item" title="${esc(name)}"${on ? ' aria-current="true"' : ""}>
+    <li><button type="button" class="rv-item" data-reference-tip="${esc(name)}"${on ? ' aria-current="true"' : ""}>
       ${glyph}<span class="tx"><span class="nm">${esc(name)}</span>${subLine(sub)}</span>
       <span class="end">${end}${seenMark(seen)}</span>
     </button></li>`;
@@ -305,12 +305,12 @@
   /* With the list beside it the item is a heading; without room for the list it is the selector. */
   const itemHead = ({ glyph, name, sub, stat = "", acts }) => `
     <div class="rv-item-hd">
-      <span class="rv-name" title="${esc(name)}">${glyph}<span class="tx"><b>${esc(name)}</b><span>${esc(sub)}</span></span></span>
-      <button type="button" class="rv-pick" aria-haspopup="listbox" title="${esc(name)}"><span class="wf-name">${esc(["Choose another item", "Anderen Eintrag wählen"])}:</span>${glyph}<b>${esc(name)}</b>${icon("chevron", 12)}</button>${stat}
+      <span class="rv-name" data-reference-tip="${esc(name)}">${glyph}<span class="tx"><b>${esc(name)}</b><span>${esc(sub)}</span></span></span>
+      <button type="button" class="rv-pick" aria-haspopup="listbox" data-reference-tip="${esc(name)}"><span class="wf-name">${esc(["Choose another item", "Anderen Eintrag wählen"])}:</span>${glyph}<b>${esc(name)}</b>${icon("chevron", 12)}</button>${stat}
       <span class="act">${acts}</span>
     </div>`;
   const quiet = (glyph, label) =>
-    `<button type="button" class="rv-act" title="${esc(label)}" aria-label="${esc(label)}">${icon(glyph, 15)}</button>`;
+    `<button type="button" class="rv-act" data-reference-tip="" aria-label="${esc(label)}">${icon(glyph, 15)}</button>`;
   const toggle = (on, label) =>
     `<button type="button" class="rv-check" aria-pressed="${on}"><span class="bx">${on ? icon("check", 11) : ""}</span>${esc(label)}</button>`;
   const code = ({ split, picked, noteAt }) => `

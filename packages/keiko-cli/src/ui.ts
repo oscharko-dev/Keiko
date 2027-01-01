@@ -4,6 +4,7 @@ import {
   currentProcessScopeKind,
   currentProcessScopeObservation,
 } from "@oscharko-dev/keiko-security/process-scope";
+import { startTempRecovery, tempHandoffFailures } from "@oscharko-dev/keiko-security";
 import { createNativeProcessScope } from "@oscharko-dev/keiko-security/native-process-scope";
 // `keiko ui` — launches the local Wave 1 UI BFF (ADR-0011). It resolves the packaged static export
 // (dist/ui/static) and the precomputed CSP hashes (dist/ui/csp-hashes.json) relative to this
@@ -56,7 +57,7 @@ import {
   writeInstallLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
-import { launcherSecretFilePath } from "./launcher-secret-file.js";
+import { launcherSecretFilePath } from "./launcher-handoff-file.js";
 // GEN-PERF-CLI-001 — the server module graph (routes, local-knowledge/sqlite wiring,
 // ws, …) loads on FIRST USE, not when this module is parsed. The CLI barrel evaluates
 // ui.ts on every `keiko` invocation, and this one eager import accounted for most of
@@ -66,6 +67,11 @@ import { loadSecurity, loadServer as loadServerModule } from "./lazy-modules.js"
 import { currentNodeSupport } from "./node-support.js";
 import { holdLaunchWitness, launchWitnessAddress } from "./ui-launch-witness.js";
 import { beginUiStartupProgress, type UiStartupProgress } from "./ui-startup-progress.js";
+import {
+  uiStartRefusalOf,
+  uiStartRefusalSentence,
+  type UiStartRefusal,
+} from "./ui-start-refusal.js";
 import {
   processExitingActivityLogEvent,
   processFatalActivityLogEvent,
@@ -105,6 +111,7 @@ const PROCESS_HEARTBEAT_OPERATION = defineActivityLogOperation({
   owner: "keiko-cli",
   emitter: "ui.writeHeartbeat",
   fields: {
+    tempHandoffFailures: { type: "integer", dataClass: "count", required: false },
     rssBytes: { type: "integer", dataClass: "count", required: true },
     heapUsedBytes: { type: "integer", dataClass: "count", required: true },
     heapTotalBytes: { type: "integer", dataClass: "count", required: true },
@@ -133,6 +140,9 @@ const PROCESS_STARTED_OPERATION = defineActivityLogOperation({
   owner: "keiko-cli",
   emitter: "ui.reportProcessStarted",
   fields: {
+    tempRemoved: { type: "integer", dataClass: "count", required: false },
+    tempRetained: { type: "integer", dataClass: "count", required: false },
+    tempFailed: { type: "integer", dataClass: "count", required: false },
     nodeVersion: { type: "string", dataClass: "safe-version", required: true, maxLength: 64 },
     platform: {
       type: "string",
@@ -245,7 +255,11 @@ const PROCESS_STARTED_OPERATION = defineActivityLogOperation({
   lifecycle: "start",
   analyzerProjection: "process-lifecycle",
   failureClasses: ["process-startup", "install-mode-probe-failed"],
-  proofIds: ["process.started.runtime", "process.started.configuration"],
+  proofIds: [
+    "process.started.runtime",
+    "process.started.configuration",
+    "process.started.temp-recovery",
+  ],
   releaseImpact: "patch",
 });
 
@@ -317,6 +331,7 @@ interface RawUiOptions {
 // Test seam: inject a server factory and the resolved asset paths so unit tests never bind a real
 // socket or require a built dist/. Defaults resolve the packaged assets relative to this module.
 export interface UiCliDeps {
+  readonly recoverTemp?: (() => ReturnType<typeof startTempRecovery>) | undefined;
   /** Runs once, before this server accepts its first request; a start that never does skips it. */
   readonly onServing?: (() => void) | undefined;
   // Process-local harness seam. Production callers leave this undefined and retain the default
@@ -1182,7 +1197,7 @@ async function buildHandlerDepsOrReport(
       }),
     });
   } catch (error) {
-    if (error instanceof UiStoreError) {
+    if (error instanceof UiStoreError && uiStartRefusalOf(error) === undefined) {
       io.err(uiStoreRefusal(error));
       return 2;
     }
@@ -1285,6 +1300,7 @@ function writeHeartbeat(activityLog: ServerLogSink, histogram: EventLoopHistogra
       PROCESS_HEARTBEAT_OPERATION,
       { level: "info" },
       {
+        tempHandoffFailures: tempHandoffFailures(),
         rssBytes: memory.rss,
         heapUsedBytes: memory.heapUsed,
         heapTotalBytes: memory.heapTotal,
@@ -1367,6 +1383,7 @@ async function probeInstallModeKind(
 }
 
 interface ProcessStartedContext {
+  readonly recovery?: ReturnType<typeof startTempRecovery> | undefined;
   readonly activityLog: ServerLogSink | undefined;
   readonly isRealLaunch: boolean;
   readonly parsed: UiCliArgs;
@@ -1421,6 +1438,11 @@ async function reportProcessStarted(
       PROCESS_STARTED_OPERATION,
       { level: "info" },
       {
+        ...(context.recovery && {
+          tempRemoved: context.recovery.removed,
+          tempRetained: context.recovery.retained,
+          tempFailed: context.recovery.failed,
+        }),
         nodeVersion: process.version,
         nodeSupport: currentNodeSupport(process.env),
         platform: process.platform,
@@ -1629,6 +1651,7 @@ interface LaunchEvidenceHooks {
 }
 
 interface ReportStartedInput {
+  readonly recovery?: ReturnType<typeof startTempRecovery> | undefined;
   readonly server: Server;
   readonly options: StartUiServerOptions;
   readonly activityLog: ServerLogSink | undefined;
@@ -1664,6 +1687,7 @@ async function reportStartedAndWaitForShutdown(input: ReportStartedInput): Promi
     stateDirSource,
     logLevel,
     installModeProbe: deps.installModeProbe,
+    recovery: input.recovery,
     onHeartbeat: input.hooks.onHeartbeat,
   });
   // The server listens and has answered its own start-up probes: the launcher's health check takes
@@ -1776,6 +1800,7 @@ function launchEvidenceHooks(
 }
 
 interface LaunchActivityLog {
+  readonly recovery?: ReturnType<typeof startTempRecovery> | undefined;
   readonly loadedServer: LoadedServerModule | undefined;
   readonly activityLog: ServerLogSink | undefined;
   readonly closeActivityLog: LoadedServerModule["closeFileServerLogSinks"] | undefined;
@@ -1794,9 +1819,13 @@ async function launchActivityLog(
   isRealLaunch: boolean,
 ): Promise<LaunchActivityLog> {
   const loadedServer = isRealLaunch ? await loadServerModule() : undefined;
+  const activityLog =
+    options.deps.activityLog ?? loadedServer?.createActivityLogSink(options.stateDir);
+  const recover = options.deps.recoverTemp ?? (isRealLaunch ? startTempRecovery : undefined);
   return {
+    recovery: recover?.(),
     loadedServer,
-    activityLog: options.deps.activityLog ?? loadedServer?.createActivityLogSink(options.stateDir),
+    activityLog,
     closeActivityLog: loadedServer?.closeFileServerLogSinks,
   };
 }
@@ -1901,6 +1930,7 @@ async function startUiServer(options: StartUiServerOptions): Promise<void> {
   // Block only in the real CLI path (no injected factory). Injected-server tests skip blocking so
   // they don't hang; the real process must stay alive until signalled.
   await reportStartedAndWaitForShutdown({
+    recovery: launch.recovery,
     server,
     options,
     activityLog,
@@ -2111,6 +2141,32 @@ async function resolveUiLauncherSecretEnv(
   });
 }
 
+async function reExecutedForSqlite(
+  env: EnvSource,
+  deps: UiCliDeps,
+  cwd: string,
+  nativeOwner: boolean,
+  io: CliIo,
+): Promise<number | undefined> {
+  const reExec = await maybeReExecForSqlite(env, deps, cwd, nativeOwner);
+  if (reExec !== undefined && nativeOwner)
+    io.err("Native runtime requires built-in SQLite support.\n");
+  return reExec;
+}
+
+function cspHashesFile(deps: UiCliDeps, staticRoot: string): string {
+  return deps.hashesFile ?? join(staticRoot, "..", "csp-hashes.json");
+}
+
+/** Ends a start the person can do something about; any other error goes on. */
+function refusedStart(error: unknown, io: CliIo): number | undefined {
+  const refusal = uiStartRefusalOf(error);
+  if (refusal === undefined) return undefined;
+  endStartupProgress(refusal);
+  io.err(`keiko ui: ${uiStartRefusalSentence(refusal)}\n`);
+  return 2;
+}
+
 export async function runUiCli(
   args: readonly string[],
   io: CliIo,
@@ -2122,11 +2178,8 @@ export async function runUiCli(
   if (typeof parsed === "number") return parsed;
   const localEnv = admittedLocalEnv(parsed, cwd, env, io);
   if (localEnv === undefined) return 1;
-  const reExec = await maybeReExecForSqlite(localEnv, deps, cwd, parsed.runtimeOwner === true);
-  if (reExec !== undefined) {
-    if (parsed.runtimeOwner === true) io.err("Native runtime requires built-in SQLite support.\n");
-    return reExec;
-  }
+  const reExec = await reExecutedForSqlite(localEnv, deps, cwd, parsed.runtimeOwner === true, io);
+  if (reExec !== undefined) return reExec;
   // Only after a re-exec decision: the re-executed child inherits standard input and reads the
   // launcher's pairing secret itself (ADR-0141 D2). The secret then lives in this in-memory view,
   // never in `process.env`, so no process this one starts inherits it.
@@ -2142,11 +2195,7 @@ export async function runUiCli(
     endStartupProgress();
     return 1;
   }
-  const cspRuntime = await createLiveCspSource(
-    staticRoot,
-    deps.hashesFile ?? join(staticRoot, "..", "csp-hashes.json"),
-    io,
-  );
+  const cspRuntime = await createLiveCspSource(staticRoot, cspHashesFile(deps, staticRoot), io);
   // The finally now covers the deps-build error paths too: previously an early
   // return there leaked the csp-hashes file watcher for the process lifetime.
   try {
@@ -2162,16 +2211,20 @@ export async function runUiCli(
       io,
       deps,
     );
+  } catch (error) {
+    const refused = refusedStart(error, io);
+    if (refused === undefined) throw error;
+    return refused;
   } finally {
     cspRuntime.dispose();
     endStartupProgress();
   }
 }
 
-// #4358, Windows only: while this process loads its code and initialises, it records its startup
+// #4358: while this process loads its code and initialises, it records its startup
 // progress for the launcher that waits on it (ui-startup-progress.ts): every module it loads, every
 // phase below, and the bound of a Windows program that blocks it. Only a launched UI reports: the
-// launcher supplied the launch id it waits on. Other platforms record nothing.
+// launcher supplied the launch id it waits on.
 let startupProgress: UiStartupProgress | undefined;
 let launchWitnessState: "unavailable" | undefined;
 let startupSignState: "reported" | "record-unavailable" | "write-failed" | undefined;
@@ -2183,19 +2236,20 @@ async function beginStartupProgress(
   deps: UiCliDeps,
 ): Promise<void> {
   const launchId = parsed.launchId ?? env[KEIKO_UI_LAUNCH_ID_ENV];
-  if (process.platform !== "win32") return;
   if (deps.createServer !== undefined || launchId === undefined) return;
   startupSignState = "reported";
-  holdLaunchWitness(launchWitnessAddress(currentProcessId(), launchId), () => {
-    launchWitnessState = "unavailable";
-  });
   const progress = beginUiStartupProgress(resolveRuntimeStateDir(cwd, env), launchId, {
     recordFailure: (failure) => {
       if (failure !== "unreadable") startupSignState = failure;
     },
   });
   startupProgress = progress;
-  const { setWindowsProgramObserver } = await loadSecurity();
+  const { setStoredDataObserver, setWindowsProgramObserver } = await loadSecurity();
+  setStoredDataObserver(progress.watch);
+  if (process.platform !== "win32") return;
+  holdLaunchWitness(launchWitnessAddress(currentProcessId(), launchId), () => {
+    launchWitnessState = "unavailable";
+  });
   setWindowsProgramObserver((boundMs) => {
     progress.announce(boundMs);
   });
@@ -2206,12 +2260,14 @@ function advanceStartupProgress(): void {
   startupProgress?.advance();
 }
 
-function endStartupProgress(): void {
+function endStartupProgress(refusal?: UiStartRefusal): void {
   const progress = startupProgress;
   if (progress === undefined) return;
   startupProgress = undefined;
-  progress.stop();
-  void loadSecurity().then(({ setWindowsProgramObserver }) => {
+  if (refusal === undefined) progress.stop();
+  else progress.refuse(refusal);
+  void loadSecurity().then(({ setStoredDataObserver, setWindowsProgramObserver }) => {
+    setStoredDataObserver(undefined);
     setWindowsProgramObserver(undefined);
   });
 }

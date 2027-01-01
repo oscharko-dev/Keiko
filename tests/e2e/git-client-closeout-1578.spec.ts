@@ -1,3 +1,9 @@
+import type { GitRepositoryStatusResponse } from "@oscharko-dev/keiko-contracts";
+import { gitStatus } from "./support/git-status.js";
+import {
+  assertBlockedPullRequestPolicy,
+  assertPendingMergeChecks,
+} from "./support/git-delivery-readiness.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { expect, test, type Locator, type Page, type Route } from "@playwright/test";
 import { Buffer } from "node:buffer";
@@ -169,52 +175,36 @@ function projectBody(): Record<string, unknown> {
   };
 }
 
-function statusBody(): unknown {
-  return {
-    schemaVersion: "1",
-    root: EVIDENCE_PROJECT_PATH,
-    repositoryRoot: EVIDENCE_PROJECT_PATH,
-    state: "available",
-    available: true,
-    branch: "main",
-    detached: false,
-    clean: false,
-    stagedCount: 1,
-    unstagedCount: 1,
-    untrackedCount: 1,
-    conflictedCount: 0,
-    changes: [
-      {
-        path: "src/app.ts",
-        indexStatus: " ",
-        worktreeStatus: "M",
-        staged: false,
-        unstaged: true,
-        untracked: false,
-        conflicted: false,
-      },
-      {
-        path: "src/new-feature.ts",
-        indexStatus: "A",
-        worktreeStatus: " ",
-        staged: true,
-        unstaged: false,
-        untracked: false,
-        conflicted: false,
-      },
-      {
-        path: "notes.txt",
-        indexStatus: "?",
-        worktreeStatus: "?",
-        staged: false,
-        unstaged: false,
-        untracked: true,
-        conflicted: false,
-      },
-    ],
-    truncated: false,
-    maxChanges: 500,
-  };
+function statusBody(): GitRepositoryStatusResponse {
+  return gitStatus(EVIDENCE_PROJECT_PATH, "main", [
+    {
+      path: "src/app.ts",
+      indexStatus: " ",
+      worktreeStatus: "M",
+      staged: false,
+      unstaged: true,
+      untracked: false,
+      conflicted: false,
+    },
+    {
+      path: "src/new-feature.ts",
+      indexStatus: "A",
+      worktreeStatus: " ",
+      staged: true,
+      unstaged: false,
+      untracked: false,
+      conflicted: false,
+    },
+    {
+      path: "notes.txt",
+      indexStatus: "?",
+      worktreeStatus: "?",
+      staged: false,
+      unstaged: false,
+      untracked: true,
+      conflicted: false,
+    },
+  ]);
 }
 
 function branchBody(fixture: GitFixture): unknown {
@@ -296,7 +286,13 @@ function remotesBody(): unknown {
     repositoryRoot: EVIDENCE_PROJECT_PATH,
     state: "available",
     available: true,
-    remotes: [{ name: "origin", fetchUrl: "git@github.com:oscharko-dev/Keiko.git" }],
+    remotes: [
+      {
+        name: "origin",
+        fetchUrl: "git@github.com:oscharko-dev/Keiko.git",
+        github: { webUrl: "https://github.com", ownerAndRepo: "oscharko-dev/Keiko" },
+      },
+    ],
     truncated: false,
   };
 }
@@ -443,6 +439,7 @@ function mergePreviewBody(): unknown {
     riskSeverity: 4,
     requestedStrategy: "squash",
     requestedStrategyEligible: true,
+    mergeAuthority: "available",
     eligibleStrategies: ["squash", "provider-default"],
     selectedDefaultStrategy: "squash",
     recommendation: "blocked",
@@ -741,7 +738,7 @@ async function verifyChangesAndCommit(
   await expect
     .poll(() => ledger.stageCalls.length, { message: "stage route called" })
     .toBeGreaterThan(0);
-  const changedFile = changedFiles.getByRole("button", { name: /^src\/app\.ts,/u });
+  const changedFile = changedFiles.getByRole("button", { name: /^app\.ts src\/,/u });
   await expect(changedFile).toBeVisible();
   await changedFile.click();
   await expect(gitWindow.getByRole("group", { name: "Diff scope" })).toBeVisible();
@@ -853,29 +850,26 @@ async function verifyPrAndMerge(
   await expect(createPullRequest).toBeVisible();
   await createPullRequest.click();
   const prPanel = page.getByRole("region", { name: "Pull Request", exact: true });
-  // #3394 added a "Description repository (owner/repo)" field to this panel, which the default
-  // substring match of getByLabel also resolves; the creation field is the exact label.
-  await expect(prPanel.getByLabel("Repository (owner/repo)", { exact: true })).toHaveValue(
-    "oscharko-dev/Keiko",
-  );
+  await expect(prPanel.getByTestId("gpr-facts")).toContainText("oscharko-dev/Keiko");
   // #3272 (inferBaseBranch): a pull request base is never inferred equal to the head. This fixture
   // sits on `main` with `main` as its upstream and no other integration branch, so nothing can be
   // inferred and Preview stays disabled until the person names the base, as they do here.
-  await expect(prPanel.getByLabel("Head branch")).toHaveValue("main");
-  await prPanel.getByLabel("Base branch").fill("dev");
+  await expect(prPanel.getByTestId("gpr-facts")).toContainText("main");
+  await prPanel.getByLabel("Into", { exact: true }).fill("dev");
   // Exact: the panel's description section has its own "Preview description" button (#3394).
-  await prPanel.getByRole("button", { name: "Preview", exact: true }).click();
+  const previewPullRequest = prPanel.getByRole("button", { name: "Preview", exact: true });
+  await expect(previewPullRequest).toBeEnabled();
+  await previewPullRequest.click();
   await expect
     .poll(() => ledger.prPreviews.length, { message: "PR preview route called" })
     .toBeGreaterThan(0);
   expect(commitRequestField(ledger.prPreviews[0], "headBranchName")).toBe("main");
   expect(commitRequestField(ledger.prPreviews[0], "baseBranchName")).toBe("dev");
-  await expect(prPanel.locator('[data-field="policy"]')).toContainText("policy-pack-blocked");
+  await assertBlockedPullRequestPolicy(prPanel);
   // The control returns to the changes view; #3272 relabelled it from "Back to diff".
   await page.getByRole("button", { name: "Back to changes" }).click();
 
-  // The merge card seeds its form once, from the repository state at the moment it opens, so open
-  // it only after the Git window shows that state (the toolbar names the current branch).
+  // Verify the same checkout stays active across the handoff from Pull Request to Merge.
   await expect(gitWindow.getByRole("button", { name: "Branch: main" })).toBeVisible();
   await gitWindow.getByRole("button", { name: /Merge/u }).click();
   const mergePanel = page.getByRole("region", { name: "Merge", exact: true });
@@ -886,11 +880,15 @@ async function verifyPrAndMerge(
   await mergePanel.getByLabel("Pull Request number").fill("1578");
   // The merge target needs a base branch too, and none is inferred here (see the PR step above).
   await mergePanel.getByLabel("Base branch", { exact: true }).fill("dev");
-  await mergePanel.getByRole("button", { name: "Preview", exact: true }).click();
+  await expect(mergePanel.getByLabel("Pull Request number")).toHaveValue("1578");
+  await expect(mergePanel.getByLabel("Base branch", { exact: true })).toHaveValue("dev");
+  const previewMerge = mergePanel.getByRole("button", { name: "Preview", exact: true });
+  await expect(previewMerge).toBeEnabled();
+  await previewMerge.click();
   await expect
     .poll(() => ledger.mergePreviews.length, { message: "merge preview route called" })
     .toBeGreaterThan(0);
-  await expect(mergePanel.getByText("required-checks-pending")).toBeVisible();
+  await assertPendingMergeChecks(mergePanel);
   await assertNoPrivateEvidence(page, fixture);
 }
 

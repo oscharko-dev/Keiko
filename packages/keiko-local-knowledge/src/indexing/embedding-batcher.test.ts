@@ -91,6 +91,41 @@ describe("embedChunkBatch — happy path", () => {
     fixture.cleanup();
   });
 
+  it.each([undefined, "l2", "none", "unknown"] as const)(
+    "stores the provider coordinates under the pod normalization policy %s",
+    async (normalization) => {
+      const { store, seeded, chunks } = fixture;
+      const { normalization: defaultMode, ...base } = DEFAULT_EMBEDDING;
+      const pinnedIdentity = normalization === undefined ? base : { ...base, normalization };
+      usePodIdentity(fixture, pinnedIdentity);
+      const vector = new Float32Array(base.vectorDimensions);
+      vector.set([3, 4]);
+      const adapter = scriptedAdapter({
+        responder: () => ({ ok: true, value: { vector, modelId: base.modelId } }),
+      });
+      const result = await embedChunkBatch(chunks.slice(0, 1), {
+        adapter,
+        store,
+        pinnedIdentity,
+        concurrency: 1,
+        now: fixedClock(),
+        idSource: fixedIds("policy"),
+      });
+      expect(result.errors).toEqual([]);
+      const { db, contentCipher } = store._internal;
+      const row = db
+        .prepare("SELECT embedding, embedding_normalization FROM vectors WHERE capsule_id = ?")
+        .get(seeded.capsuleId);
+      expect(row?.embedding_normalization).toBe(normalization ?? defaultMode);
+      if (!(row?.embedding instanceof Uint8Array)) throw new Error("Missing stored vector");
+      const bytes = contentCipher.openVector(row.embedding, vector.byteLength);
+      const stored = new Float32Array(new Uint8Array(bytes).buffer);
+      const l2 = normalization === undefined || normalization === "l2";
+      expect(stored[0]).toBeCloseTo(l2 ? 0.6 : 3);
+      expect(stored[1]).toBeCloseTo(l2 ? 0.8 : 4);
+    },
+  );
+
   it("persists one vector per chunk and returns matching records", async () => {
     const result = await embedChunkBatch(fixture.chunks, {
       adapter: happyAdapter(),
@@ -474,6 +509,45 @@ describe("embedChunkBatch — transient-failure retry", () => {
     if (chunk === undefined) throw new Error("fixture produced no chunks");
     return chunk;
   }
+
+  it.each([Number.NaN, Number.POSITIVE_INFINITY, -1, 0.5])(
+    "defaults malformed retry options %s after a transient failure",
+    async (invalid) => {
+      const delays: number[] = [];
+      let attempts = 0;
+      const adapter = scriptedAdapter({
+        responder: (req) => {
+          attempts += 1;
+          if (attempts === 1) return { ok: false, kind: "timeout" };
+          return {
+            ok: true,
+            value: {
+              vector: deterministicVector(req.input, DEFAULT_EMBEDDING.vectorDimensions),
+              modelId: DEFAULT_EMBEDDING.modelId,
+            },
+          };
+        },
+      });
+      const result = await embedChunkBatch([firstChunk()], {
+        adapter,
+        store: fixture.store,
+        pinnedIdentity: DEFAULT_EMBEDDING,
+        concurrency: 1,
+        now: fixedClock(),
+        idSource: fixedIds("storage"),
+        retry: {
+          maxRetries: invalid,
+          baseDelayMs: invalid,
+          sleep: (ms) => {
+            delays.push(ms);
+            return Promise.resolve();
+          },
+        },
+      });
+      expect(result.errors).toEqual([]);
+      expect(delays).toEqual([500]);
+    },
+  );
 
   it("retries a transient failure and succeeds on the next attempt", async () => {
     const attempts = new Map<string, number>();

@@ -1,12 +1,15 @@
 // One refresh of a pod at a time. A source refresh reads its source, indexes what it read and then
 // publishes the outcome: pruned documents, titles, the fingerprint baseline and the sync record.
-// Only the indexing part holds the pod (`active-runs.ts`), so a second refresh could read, finish and
-// publish while the first one was still reading, and the first one then wrote its older view over it.
+// The pod is held (`active-runs.ts`) from the start of the indexing until the outcome is published
+// (`drain-indexing.ts`), but not while the source is read. A second refresh could therefore read,
+// finish and publish while the first one was still reading, and the first one then wrote its older
+// view over it.
 //
 // The repository scan, the manual crawl and the apply step of a connector sync therefore take their
 // turn here, in this process, in the order of arrival. A connector's provider fetch happens before
 // its turn: that one sync of a pod runs at a time is its caller's duty. A refresh waits for a plain
-// indexing run through the pod hold, and no such run ever waits for a turn.
+// indexing run through the pod hold, and no such run ever waits for a turn. A refresh that starts no
+// run of its own has no hold to wait through: it publishes through `whenNoRunWritesPod`.
 
 import { randomUUID } from "node:crypto";
 
@@ -18,6 +21,7 @@ import {
   startKnowledgeLogTimer,
   type KnowledgeLogSink,
 } from "../knowledge-log.js";
+import { isPodBeingIndexed, waitUntilPodIsIdle } from "./active-runs.js";
 import { emitIndexingActivity } from "./orchestrator-activity-log.js";
 
 export interface PodRefreshTurn {
@@ -64,7 +68,36 @@ export async function inPodRefreshTurn<T>(
   }
 }
 
-async function waitForTurn(turn: PodRefreshTurn, earlier: Promise<void>): Promise<void> {
+/**
+ * Runs `publish` once no indexing run writes the pod, or once the signal aborts: `publish` then has to
+ * report a cancelled outcome and leave the pod alone. It must be synchronous, so that no run can start
+ * writing the pod between the check and its last row.
+ */
+export async function whenNoRunWritesPod<T>(
+  turn: PodRefreshTurn,
+  signal: AbortSignal | undefined,
+  publish: () => T,
+): Promise<T> {
+  try {
+    // No `await` between the check and `publish`.
+    if (!isPodBeingIndexed(turn.capsuleId) || signal?.aborted === true) return publish();
+    // Another writer may already have acquired the Pod when a release wakes this waiter.
+    await waitForTurn(turn, waitUntilPodIsIdle(turn.capsuleId, signal), signal);
+    return await whenNoRunWritesPod(turn, signal, publish);
+  } catch (error) {
+    throw error instanceof Error
+      ? error
+      : new Error("Could not publish Pod refresh", { cause: error });
+  }
+}
+
+// `giveUp` is the signal that ends the wait early. After its abort the other run may still write the
+// pod, so no line says that it has ended. A wait in the queue has none: it always lasts to the end.
+async function waitForTurn(
+  turn: PodRefreshTurn,
+  earlier: Promise<void>,
+  giveUp?: AbortSignal,
+): Promise<void> {
   const context = {
     jobId: knowledgeLogCorrelationId(turn.runId ?? randomUUID()),
     capsuleIdDigest: logDigest(String(turn.capsuleId)),
@@ -80,5 +113,5 @@ async function waitForTurn(turn: PodRefreshTurn, earlier: Promise<void>): Promis
   };
   log("queued");
   await earlier;
-  log("started");
+  if (giveUp?.aborted !== true) log("started");
 }

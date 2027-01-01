@@ -655,7 +655,10 @@ The Editor's Git Retry records an attempt and settlement for each failed read it
 request shares the attempt correlation. The staged and unstaged diff requests share one diff retry
 correlation. Blame is retried only for a requested annotation. An unavailable structured diff or
 blame response carries an HTTP marker beside its schema-valid zero-value body, so the retry settles
-as `retry-failed` with `errorKind: unavailable`. A clean empty result settles as `retry-recovered`.
+as `retry-failed` with `errorKind: unavailable`.
+A retry of a Git read that returns an unavailable reply with reason `timeout` keeps that reason
+in `gitClientOperationReason` under the same correlation id. A clean empty result settles as
+`retry-recovered`.
 When the workspace refuses a Files preview's Editor handoff, the preview stays open and reports
 an unavailable client diagnostic under its own correlation. The event carries the digest of
 `Files preview Editor handoff refused.` without a root, a path, or the workspace's refusal text.
@@ -717,7 +720,8 @@ preflight finding, execution error or lifecycle category, such as `protected-bra
 `no-changes-to-stage` or `precondition-failed`, in `kernelReason`. A protected branch, or a stage
 or unstage that selects nothing, is refused before anyone is asked: a named path that does not
 exist is `path-not-found`, and a selection only some of whose paths have something to stage or
-unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. A commit, stage or
+unstage is refused whole as `some-paths-unchanged` or `some-paths-not-staged`. An unstage that would
+also take staged files below a folder of the same name is `takes-unnamed-changes` in `kernelReason`. A commit, stage or
 unstage during a merge, cherry-pick or revert records `operation-in-progress` in `kernelReason`,
 and one beside unresolved conflicts `unresolved-conflicts`; a commit whose index holds a staged path
 Keiko may not show is `protected-paths-staged`, also when it is the only staged path, and one
@@ -791,7 +795,12 @@ a refused checkout or Pod binding, unavailable transport, a retryable provider r
 truncation and invalid JSON. Each read carries its caller's correlation ID. Repository
 identities and returned source content stay out of the log.
 
-`git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A whole, readable page writes nothing.
+The Git window also records `git.status.bounded` when its Changes list hides Keiko files.
+`hiddenKeikoCount` counts excluded complete records before the row limit. `shownRecordCount`
+counts visible rows. A separate byte-cut event marks an incomplete source listing. Both carry
+the status request's correlation ID and omit file names.
+
+`git.status.bounded` records a git read the byte cap ended or that stopped early, with counts and a closed `surface` only: `shownRecordCount`, `partialRecordDropped` and `maxBytes`. The `history` surface (the Git window History tab) writes a line only when a page ends early, either because the cap cut its last record (dropped, never counted short) or because a record could not be read; the optional `unreadableRecordCount` then holds the records left unread, and the page is reported `truncated` so the UI continuation stays exact. A complete, readable history page writes nothing.
 
 `git.path.containment-unverified` is written when a Git read is refused with 400 because Keiko cannot find out where the asked path leads, so it cannot rule out that a link takes it outside the selected root. `reason` is `access-denied` or `unresolvable`. Windows, for one, refuses to follow a folder link that an ordinary account made during a remote session. A path that is only missing is no such case, and the line never carries the path.
 
@@ -799,11 +808,38 @@ identities and returned source content stay out of the log.
 
 ## Governed merge confirmation
 
+The `git.delivery.readiness.observed` timeline line for a Merge preview contains
+`mergeAuthority` when the route checked availability. It records `available`,
+`no-code-task` or `unavailable` under the preview correlation ID. A local lookup failure
+sets `mergeAuthorityReadFailed` and carries structured diagnostics. Approval and execution
+record their own admissions.
+
 `git.delivery.mutation.completed` reports `mergeConfirmation: unconfirmed` when GitHub
 acknowledged the merge and Keiko could not verify it with a separate native read, and
 `mergeConfirmation: unknown` when no acknowledgement arrived either (the write ended without a
 readable answer, so the merge may or may not have happened). Both outcomes require recovery before
 further delivery. Branch cleanup only runs after a confirmed merge.
+
+## A person's own push or new pull request
+
+`git.delivery.person-send.refused` is written once for each push or new pull request from the Git window
+that Keiko refuses, with the closed `operation` (`push`, `pull-request`), `phase` (`review`, `approve`,
+`send`, `dispatch` for a standing that ended or a connection that was replaced just before anything would leave, or `tracking` when it
+ended after the push went out, so only the local record of the server's branch was not moved) and
+`refusal`. The pull request refusal `send-unavailable` at `dispatch` proves that the write was
+stopped before the request left Keiko. The line names no branch, repository or address. A confirmed
+approval carries `source: local-user` on `git.delivery.push.approval.minted` and
+`git.delivery.pr.approval.minted`, and has no run id. Preview, approve and send are three requests, so three correlation ids; the result
+is the usual `git.delivery.mutation.completed` line under the correlation id of the send.
+
+When the source of the tracked branch cannot be read and there is no independent push proof,
+the push review leaves its commit count unknown. An unexpected `FETCH_HEAD` read failure writes `server.diagnostic.failure` with
+`diagnosticOperation: git-delivery.fetch-head-read` under the review correlation id, without the
+path or contents. A checkout with no such file has no recorded evidence to report.
+
+`git.delivery.sending-switch.resolved` records what `KEIKO_GIT_PUSH` resolved to. When it forbids sending,
+every way Keiko itself sends is refused, not only the Git window; a run's proposal answers
+`sending-switched-off` and Chat's `chat.git.write` line carries the same reason.
 
 ## Governed branch start
 
@@ -811,6 +847,18 @@ further delivery. Branch cleanup only runs after a confirmed merge.
 branch created at a commit or a detached HEAD rather than at a local branch, from the Git window's
 New branch dialog or from Chat. The line names neither the branch nor the commit; the field is
 absent for a branch that starts at a local branch (#4615).
+
+The optional `renameSourceCount` on an unstage from the Git window counts the staged renames it took
+back whole, old name included. The field is absent when the selection held none.
+
+After a Git window branch switch in an existing Local checkout, the associated
+`task-workspace.lifecycle` line under the Git request's correlation records `operation: verify-head`
+and `reboundTaskCount`. The workspace and the operator's matching task rows are updated in one
+transaction only after Git's directory identity and target branch are re-proved. A failed
+re-verification leaves the branch move's actual Git outcome intact and logs the failed workspace
+proof separately. Opening History after an external branch change can return
+`PLACE_CHOICE_REQUIRED` without switching Git. The explicit confirmation logs the History update
+under its own request correlation. Branch names stay in the local UI.
 
 ## Governed commit signing decision
 
@@ -943,8 +991,9 @@ peer's identity.
 `verification-observed` lines (the latter also for a check of a paused run or of a caller that
 lost its authority) and on the `verification-discarded` line of an overtaken check: the kinds of checks that ran red (two red test lines count once) on this state of the files and have not
 passed again. A `verification` line of a run whose own verdict was passing, with `passed: false` and a `failedCheckCount` of 0 beside a
-positive count and no `reason` other than `verification-failed` is a green check held by an earlier red one (a run that skipped steps logs the same counts and is
-refused as `verification-failed`). In Ask for approval and Supervised
+positive count and no `reason` other than `verification-failed` is a green check held by an earlier red one (a run that skipped some steps and ran at least one logs the same counts and is
+refused as `verification-failed`; a run in which no step ran writes no `verification` line and
+neither proves nor fails the candidate). In Ask for approval and Supervised
 workspace the commit is then refused as `earlier-check-failed`, and `coding-runtime.verification`
 records the same word as its `commitProofReason`. Full access commits it with the failing
 verification evidence bound.
@@ -953,11 +1002,58 @@ The state `superseded` of `coding-runtime.verification` says that a result which
 admitted before a red result of the same check arrived: it is not shown and not counted, because
 the commit proof does not take it either. The line names the check by `verifierId`.
 
+The state `script-changed` says that a script definition associated with the check differed between
+run start and check settlement. The result carries `scriptChanged` for this filesystem observation.
+`script-unknown` says that Keiko could not tell
+for the package the check ran in, or one its script calls into (`npm test --workspaces`), or
+whether words of the line are a call or an argument (`npm test -- -t "npm run lint"`), or that the
+line or the scripts are more than Keiko reads for one comparison, so the result claims nothing. An
+unchanged script has no line.
+An unexpected filesystem failure resolving a script folder or its package manifest writes
+`script-probe-failed`, with the check kind, correlation and body-free failure evidence. Keiko
+leaves that script's history unknown and can still report an independent proven change. The
+verification result still reports the runner's verdict.
+These states name the check by `verifierId`. The operation omits script names, text and folders. A
+bound runner that finishes successfully reports the phases it ran. A failed runner without that receipt may have
+stopped before the named script. Implicit lifecycle phases and shell branches whose execution
+cannot be established contribute no proven change.
+
+For a governed check that did not start, the same operation records the existing typed runner code
+under the run correlation. `VERIFICATION_RUNNER_UNAVAILABLE` projects as `runner-unavailable`. A
+known refusal of the request or admission projects as `runner-refused`. The two outcomes report an
+unrun check to the Workbench. Authority revocation also covers checks whose results were withheld
+after execution. Its shared code carries no claim about when execution stopped.
+
+`git.leftover-lock.released` is written when Keiko removed Git locks a crashed Keiko had left, before a Git write of the Git window, Chat or a Workbench (`caller` `git-mutation`), a Pull (`pull`), the switch to a pull request (`pull-request-switch`), the selection of a branch (`branch-selection`) or the index part of an Undo (`turn-index`). Keiko signs every lock it creates (`index.lock`, `HEAD.lock`, a branch lock) with a random id it also records in its own state folder (`git-locks/`), a digest of the machine and its process namespace, its process id and the system's uptime. Only a lock whose id this state folder knows and whose process no longer exists, or which was signed before the last restart, is released, so another computer's lock on a shared drive always stays; the proof is repeated and the file removed under an exclusive guard file. A lock without a signature belongs to Git or cannot be proved, so it stays whatever its age, and the write reports `index-locked` or `conflict`. The line carries `lockCount` and never a path or branch.
+
 `git.index-transaction.cleanup-incomplete` is written once when a governed Git index transaction (`caller` `stage`, `unstage` or `turn-index-restore`), the branch ref locks or the HEAD lock of an unborn branch creation (`branch-ref-lock`), or the merge-state removal after a bound commit (`commit-state`) finished but its cleanup could not remove everything. It is never written for a clean cleanup. The transaction's own result is already settled and is never replaced by the cleanup: every step (each quarantine directory, the private index copy, Git's lock, the lock's descriptor, each ref lock, each created ref directory) is its own guarded step, so one transient sharing violation (Windows `EBUSY` or `EPERM`) never skips another and never leaves `index.lock` behind because a quarantine could not be removed. The line carries counts and flags only: `quarantineFailures`, `temporaryIndexLeft` (also set when the gitdir was no longer the locked one, so the private copy could not be removed), `lockLeft` (the lock file stayed, or could not be proved to be this transaction's own and was therefore left alone; the next index write is blocked until it is removed), `descriptorFailures` (a lock descriptor that could not be closed, distinct from the lock file), `refLockFailures`, `directoryFailures` and `stateFileFailures` (`MERGE_MSG`, `MERGE_MODE` or `SQUASH_MSG` that a successful bound commit could not remove, as `git commit` removes them; the commit's success stands). It carries the mutation's `correlationId` when the caller has one (stage, unstage and ref locks); the turn-index undo has none and uses `UNKNOWN_CORRELATION_ID`. A report port that throws or is absent surfaces as the Node process warning `KEIKO_GIT_CLEANUP_UNREPORTED` instead of replacing the result (#4491).
 
 ## Undo and Restore changes: files and index
 
-`coding-runtime.revert.applied` and `coding-runtime.revert.refused` record an Undo and a Restore changes of the newest turn. The runtime's own file writes (`session.revert.stage` for an Undo, `session.revert.clear` for a Restore) run under a guard (`opencodeRevertGuard.ts`) inside a native-write gate (`nativeWriteGate.ts`). Keiko cannot make those writes conditional and never writes a version of a person's file back into the workspace, so it orders and checks instead. Every write a person makes through Keiko waits for a runtime write in flight and lands right after it, so the person's edit wins: the Files/Editor save, rename, delete, create and copy (`files.ts`), the patch apply (`patchApplyRoutes.ts`) and the search-and-replace apply (`workspaceSearchRoutes.ts`). The Editor agent changeset commit (`agentRoutes.ts`, reachable through `handleEditorAgentActions`), the Git pull (`gitDelivery/syncExecution.ts`; a fetch touches no worktree file) and the Local checkout's branch switch (`task-workspace/local-checkout.ts`) rewrite the worktree too. The pull waits in the gate like the rest; the changeset commit and the branch switch write synchronously and cannot wait, so while a runtime revert write of the workspace is queued or running they refuse instead (the changeset answers `failed` with the retry sentence, the switch `BRANCH_CONFLICT`; each writes `coding-runtime.revert.refused`, `operation: write`, `reason: write-gate-busy`) and, being synchronous, cannot start beside one that begins afterwards. The model's own branch tool (`runtimeGitBranch`) is not a person's write and never runs beside an Undo, which stops the turn first. Two writes are ordered when their roots are the same folder or one contains the other (roots are real paths, lowercased on macOS and Windows), a person's write loops until no related runtime write is queued or running, and both waits are bounded (30 s each) and fail closed: a person's write that waited that long does not run (`HumanWriteGateTimeoutError`; the routes answer 409 `BUSY` with "A Coding run is still writing these files. Try again in a moment." and `coding-runtime.revert.refused` records `operation: write`, `reason: write-gate-timeout` and the wait as `waitBucketMs`, under the request's correlation id or the unknown-correlation id; the Git pull answers `checkout-busy` and the wait timeout remains recorded on that line); a runtime write that waited that long for a person's write sends nothing and fails as `revert-failed` with `errorKind: timeout`. The guard proves the files byte-for-byte as the last step before the request (a file not as proven refuses with `workspace-changed`, nothing is sent, the index returns to the undone state), then reads them once more and settles from the files alone, with no watching. Restore: the files equal the turn's content, so it is applied (a lost answer reports `settlement: response-lost` on `coding-runtime.revert.applied` and the index is finished with it); they equal the proven undone state and the request threw a proven refusal, so it is a failure; an answered request that left them at the proven state wrote nothing and is `uncertain` (`unexpected-content`), never applied; otherwise (`revert-failed`, the undo stays staged, the index returns); anything else is uncertain. Undo: the expected result is known per file where the runtime or the turn says it (`absent` for a file the stage reports as added, else the contents the turn's first native edit of the file found, read when that edit was admitted); a file that does not match is uncertain, and a request that threw is uncertain unless it is proven not applied (the runtime refused it with 400, 401, 403, 404, 409, 410, 412, 415 or 422, or the connection was refused before anything was sent; 408, 429 and other statuses that can arrive mid-processing do not count): a timeout, abort, reset or server error may have happened after the runtime began writing, so unchanged files are not proof, and the stage request counts as sent (a later "not applied" settle clears the runtime's own revert first). A clear the runtime refuses with a client error means it held nothing staged and ends the record. A file is proven only through directories that are what their names say: a link or junction in any parent directory, inside or outside the workspace, makes the file unverifiable, checked before and again after its bytes are read. The witness a later Restore proves is what the guard read inside the gate for a file with an expectation or one the stage left untouched; a changed file nothing covers (a file only a shell command changed, or one the stage reply names that the proof before the request did not cover) stays `unverifiable`, so a later Restore refuses it rather than writing the turn's content over what may be a person's edit. Uncertain ends as `coding-runtime.revert.refused` with reason `outcome-uncertain` and the closed `uncertainReason` (`unexpected-content`, `partial-write`, `call-failed-unknown`, `unreadable`). It is never a silent dead end: the record claims nothing staged, and the revert state carries `unsettled: true`, so the Workbench shows a notice in place of Undo and Restore that names the two ways out (bring the files back to the state before or after the turn, or end the run); it keeps a Restore's index moves; the person's next Undo or Restore reads the files again and settles it (files show the turn's content: applied; files show the state before the write: back to an ordinary staged undo with the index rolled back, or ended for an Undo, after the runtime's own staged revert is cleared explicitly when the stage request had been answered, logged as a `coding-runtime.revert.applied` line with `action: cleared`; neither: `workspace-changed`, nothing written); a turn that is admitted (after the agent selection that can refuse it) first reads the files again: a record they settle becomes an ordinary staged undo again (and then blocks the turn like any staged undo); a record they cannot settle is kept and holds the turn, because the runtime's next prompt would otherwise commit its staged revert: the turn is refused with the dispatch reason `revert-unsettled`, logged as operation `submit`, reason `outcome-uncertain` (and a `turn-blocked` line), under the submit request's correlation id, and the composer says that sending is blocked until the undo is settled. The next send reads the files again. An Undo or a Restore asked while the files still settle nothing answers `outcome-uncertain`. A rename, delete or copy proves its entry again, kind included, inside the gate, because the plan was made before the wait. The undo window's end does the same and never commits an uncertain record blindly; a record it cannot settle is not kept (the window closes and the run ends): `commitStagedRevert` answers `unsettled`, and `coding-runtime.undo-window` records `stagedRevert: unsettled` at warn together with a `commit` refusal. Residual: the gate orders only writes made through Keiko. An edit by a program Keiko does not control (an external editor) inside the one HTTP round trip between the proof and the runtime's write is overwritten, and for an Undo of a file with no expectation it is not taken as the stage (the witness stays unverifiable); only a conditional write in the runtime closes the round trip itself. A file the shell changed before the turn's native edit of it can read as a mismatch and end uncertain. A native call that hangs holds the gate for related runtime writes until it settles or their wait runs out, and a person's write queued behind it is refused with the retry sentence once its wait runs out. The index part of a Restore that cannot finish is rolled back; a rollback that is refused (a person restaged a path) or fails leaves the retained index outcome at `changed-after-turn` or `unavailable`, is logged as `coding-runtime.revert.refused` (operation `restore`, the request's `correlationId`), and drops the retained index moves so a later Restore still brings the files back without the index part, and that later Restore's `coding-runtime.revert.applied` line carries the kept `indexOutcome` (`changed-after-turn` or `unavailable`) instead of none. A transient rollback failure (a busy `index.lock`) is retried once after a short pause before the moves are dropped. An index move (Undo or Restore) never removes a staged entry that is not part of its plan: a planned path that would share its place with a person's staged entry outside the plan (a file where they staged something below the same name, or something below the name of a file they staged) is drift and answers `changed-after-turn`; the check runs before the private index copy is changed and again on the finished copy, so the copy is never promoted over such an entry (#4491). A planned path whose index entry carries a flag (`skip-worktree`, `assume-unchanged`; read with sparse checkout ignored, because Git hides `skip-worktree` otherwise) is not rewritten, since `update-index --cacheinfo` would clear the flag: the index outcome is `index-flags-changed` and the person's entry stays as it is. A turn whose governed index changes could not all be observed keeps its Undo offered even when nothing is restorable (`indexIncomplete: true`, `indexPathCount` 0) and reports the index `unavailable`, because equal images at the turn's start and end do not prove that nothing happened in between.
+`coding-runtime.revert.applied` and `coding-runtime.revert.refused` record an Undo and a Restore changes of the newest turn. When a settled turn's own edits changed files outside the runtime's record, those files are beyond Undo. One `coding-runtime.revert.refused` line carries `operation: state`, `reason: turn-not-recorded`, `missingFileCount`, `diffFileCount` and `snapshotStepCount`. The latter two count files named in the diff and steps carrying a snapshot id. It also carries `undoRecord` (`absent`, `initialising`, `ready` or `unreadable`) and `dataPathLength`. When the runtime records no files, the window offers no file Undo. The runtime's own file writes (`session.revert.stage` for an Undo, `session.revert.clear` for a Restore) run under a guard (`opencodeRevertGuard.ts`) inside a native-write gate (`nativeWriteGate.ts`). Keiko cannot make those writes conditional and never writes a version of a person's file back into the workspace, so it orders and checks instead. Every write a person makes through Keiko waits for a runtime write in flight and lands right after it, so the person's edit wins: the Files/Editor save, rename, delete, create and copy (`files.ts`), the patch apply (`patchApplyRoutes.ts`) and the search-and-replace apply (`workspaceSearchRoutes.ts`). The Editor agent changeset commit (`agentRoutes.ts`, reachable through `handleEditorAgentActions`), the Git pull (`gitDelivery/syncExecution.ts`; a fetch touches no worktree file) and the Local checkout's branch switch (`task-workspace/local-checkout.ts`) rewrite the worktree too. The pull waits in the gate like the rest; the changeset commit and the branch switch write synchronously and cannot wait, so while a runtime revert write of the workspace is queued or running they refuse instead (the changeset answers `failed` with the retry sentence, the switch `BRANCH_CONFLICT`; each writes `coding-runtime.revert.refused`, `operation: write`, `reason: write-gate-busy`) and, being synchronous, cannot start beside one that begins afterwards. The model's own branch tool (`runtimeGitBranch`) is not a person's write and never runs beside an Undo, which stops the turn first. Two writes are ordered when their roots are the same folder or one contains the other (roots are real paths, lowercased on macOS and Windows), a person's write loops until no related runtime write is queued or running, and both waits are bounded (30 s each) and fail closed: a person's write that waited that long does not run (`HumanWriteGateTimeoutError`; the routes answer 409 `BUSY` with "A Coding run is still writing these files. Try again in a moment." and `coding-runtime.revert.refused` records `operation: write`, `reason: write-gate-timeout` and the wait as `waitBucketMs`, under the request's correlation id or the unknown-correlation id; the Git pull answers `checkout-busy` and the wait timeout remains recorded on that line); a runtime write that waited that long for a person's write sends nothing and fails as `revert-failed` with `errorKind: timeout`. The guard proves the files byte-for-byte as the last step before the request (a file not as proven refuses with `workspace-changed`, nothing is sent, the index returns to the undone state), then reads them once more and settles from the files alone, with no watching. Restore: files that equal the turn's content mean it is applied (a lost answer reports `settlement: response-lost` on `coding-runtime.revert.applied` and the index is finished with it). Files still at the proven undone state have two outcomes. A request that threw a proven refusal is a failure (`revert-failed`: the undo stays staged and the index returns). An answered request wrote nothing and is uncertain (`unexpected-content`), never applied; so is a request that threw without a proven refusal (`call-failed-unknown`). Every other state of the files is uncertain. Undo: the expected result is known per file where the runtime or the turn says it (`absent` for a file the stage reports as added, else the contents the turn's first native edit of the file found, read when that edit was admitted); a file that does not match is uncertain, and a request that threw is uncertain unless it is proven not applied (the runtime refused it with 400, 401, 403, 404, 409, 410, 412, 415 or 422, or the connection was refused before anything was sent; 408, 429 and other statuses that can arrive mid-processing do not count): a timeout, abort, reset or server error may have happened after the runtime began writing, so unchanged files are not proof, and the stage request counts as sent (a later "not applied" settle clears the runtime's own revert first). A clear the runtime refuses with a client error means it held nothing staged and ends the record. A file is proven only through directories that are what their names say: a link or junction in any parent directory, inside or outside the workspace, makes the file unverifiable, checked before and again after its bytes are read. The witness a later Restore proves is what the guard read inside the gate for a file with an expectation or one the stage left untouched; a changed file nothing covers (a file only a shell command changed, or one the stage reply names that the proof before the request did not cover) stays `unverifiable`, so a later Restore refuses it rather than writing the turn's content over what may be a person's edit. Uncertain ends as `coding-runtime.revert.refused` with reason `outcome-uncertain` and the closed `uncertainReason` (`unexpected-content`, `partial-write`, `call-failed-unknown`, `unreadable`). It is never a silent dead end: the record claims nothing staged, and the revert state carries `unsettled: true`, so the Workbench shows a notice in place of Undo and Restore that names the two ways out (bring the files back to the state before or after the turn, or end the run); it keeps a Restore's index moves; the person's next Undo or Restore reads the files again and settles it (files show the turn's content: applied; files show the state before the write: back to an ordinary staged undo with the index rolled back, or ended for an Undo, after the runtime's own staged revert is cleared explicitly when the stage request had been answered, logged as a `coding-runtime.revert.applied` line with `action: cleared`; neither: `workspace-changed`, nothing written); a turn that is admitted (after the agent selection that can refuse it) first reads the files again: a record they settle becomes an ordinary staged undo again (and then blocks the turn like any staged undo); a record they cannot settle is kept and holds the turn, because the runtime's next prompt would otherwise commit its staged revert: the turn is refused with the dispatch reason `revert-unsettled`, logged as operation `submit`, reason `outcome-uncertain` (and a `turn-blocked` line), under the submit request's correlation id, and the composer says that sending is blocked until the undo is settled. The next send reads the files again. An Undo or a Restore asked while the files still settle nothing answers `outcome-uncertain`. A rename, delete or copy proves its entry again, kind included, inside the gate, because the plan was made before the wait. The undo window's end does the same and never commits an uncertain record blindly; a record it cannot settle is not kept (the window closes and the run ends): `commitStagedRevert` answers `unsettled`, and `coding-runtime.undo-window` records `stagedRevert: unsettled` at warn together with a `commit` refusal. Residual: the gate orders only writes made through Keiko. An edit by a program Keiko does not control (an external editor) inside the one HTTP round trip between the proof and the runtime's write is overwritten, and for an Undo of a file with no expectation it is not taken as the stage (the witness stays unverifiable); only a conditional write in the runtime closes the round trip itself. A file that changed after the turn started and before the turn's first native edit of it (by a command, or by a program outside Keiko) has no known start: its change time says so when the edit is admitted, the Undo expects nothing of it and settles, and a later Restore is refused, unless the stage reports the file as added (then `absent` is expected and proven). `unattributedCount` on the `undo` line of `coding-runtime.revert.applied` counts the files taken back that somebody besides the turn's own edits may have changed (no settled edit wrote them, or they changed before or between the turn's edits); the Undo question shows the total and the bounded names it can display. `restoreUnavailable: true` on a successful Undo reports that File Restore lacks a witness. A change within the same millisecond as the turn's start does not show, and what a program saves before the history read that follows an edit counts as that edit's. A native call that hangs holds the gate for related runtime writes until it settles or their wait runs out, and a person's write queued behind it is refused with the retry sentence once its wait runs out. The index part of a Restore that cannot finish is rolled back; a rollback that is refused (a person restaged a path) or fails leaves the retained index outcome at `changed-after-turn` or `unavailable`, is logged as `coding-runtime.revert.refused` (operation `restore`, the request's `correlationId`), and drops the retained index moves so a later Restore still brings the files back without the index part, and that later Restore's `coding-runtime.revert.applied` line carries the kept `indexOutcome` (`changed-after-turn` or `unavailable`) instead of none. A transient rollback failure (a busy `index.lock`) is retried once after a short pause before the moves are dropped. An index move (Undo or Restore) never removes a staged entry that is not part of its plan: a planned path that would share its place with a person's staged entry outside the plan (a file where they staged something below the same name, or something below the name of a file they staged) is drift and answers `changed-after-turn`; the check runs before the private index copy is changed and again on the finished copy, so the copy is never promoted over such an entry (#4491). A planned path whose index entry carries a flag (`skip-worktree`, `assume-unchanged`; read with sparse checkout ignored, because Git hides `skip-worktree` otherwise) is not rewritten, since `update-index --cacheinfo` would clear the flag: the index outcome is `index-flags-changed` and the person's entry stays as it is. A turn whose governed index changes could not all be observed keeps its Undo offered even when nothing is restorable (`indexIncomplete: true`, `indexPathCount` 0) and reports the index `unavailable`, because equal images at the turn's start and end do not prove that nothing happened in between.
+
+Stop closes the Undo client before settlement. It quietly discards late turn images and per-edit
+fingerprints. A capture failure on an open client still records `coding-runtime.revert.refused`
+with `operation: state` and `reason: revert-failed`.
+
+An Undo or a Restore that writes files first puts an open record on the disk
+(`coding-runtime/open-reverts` in Keiko's own state folder, synced before the first write) and
+removes it once the outcome is settled; one that cannot be removed is overwritten as settled. A record that is still there at a start means Keiko ended in
+between. `coding-runtime.revert.interrupted` says what became of it in `stage`: `found`, `complete`
+(every file was already written, the record is removed), `finished` after the person had the rest
+written, `dismissed` when they closed the notice, and `dropped` when its run no longer exists, each
+with `fileCount`, the files the line is about. Start and retry refusals use
+`coding-runtime.operation.refused` with `slotHold: undo-open`. A damaged record is quarantined
+and identified by the retained run ID. Its warning remains until dismissed. Dismissing it logs `stage: damage-acknowledged` with run ID and correlation only. Every stage that can identify the action and file count retains both. `coding-runtime.revert.interrupted-failed` names the failed `step`: `plan` (the
+runtime named no content, so the rest can only be reported), `read`, `remove` or `finish`. A record
+that cannot be written refuses the Undo with the files untouched. A damaged record is kept as `<run>.json.corrupt` and reported
+once. An unclear file is one that shows
+neither state; it is never written. Only a file whose start the turn saw itself, of a regular kind, in the folder
+Keiko knows for the run is offered for finishing. Lines carry counts, never a path.
+
+`coding-runtime.undo-record.unavailable` reports a Windows Undo path over budget after Keiko selects the run directory (`reason: state-path-too-long`, `dataPathLength`, never the path). A shorter state directory cures it. For a new deep standalone run Keiko first tries an installation-specific private directory in verified Local AppData. `coding-runtime.run-state-base` says what became of it: `allocated`, `reused` or `longer` (Local AppData would not be shorter) at a launch, `kept` or `removed` at a sweep, and `passedOverCount`, the names that belong to someone else. A refusal records `coding-runtime.run-state` with `stage=launch`, `startup` or `offline` and `reason=run-state-base-` followed by `access-unproven` (a check failed or ran out of time), `ambiguous-marker`, `in-use` (another program held the folder), `leftover-files`, `names-taken` or `not-a-folder`; after it a launch uses its original state location. A start the person stopped records none. At settlement the Workbench uses this path check when the turn's own edits remain outside an empty diff, the snapshot scan says `absent` or `initialising` and the index offers no Undo. A command or a subagent changes files without an edit of the turn; the window then gets the reason only once Git says that the turn changed files. Other confirmed edits with no target carry `turn-not-recorded`. Both reasons stay with the settled run after its runtime and control have ended, until Keiko itself restarts, and carry no path. On the first read of an earlier process’s finished run without a pending write, `coding-runtime.undo-window` reports `event: ended-with-keiko` once for that run.
+
+`coding-runtime.native-mcp-local.outside-sandbox` records at the start of a sandboxed Windows run how many configured local MCP servers it uses through Keiko's relay (`localServerCount`, never a name or a program). Their processes run outside the run's sandbox (ADR-0043 D21). A local server a run leaves out is counted on `coding-runtime.native-mcp-local.refused` instead.
 
 ## Commit drafts and stream recovery
 
@@ -998,13 +1094,25 @@ Expected Memory capability states and salience extraction/capture summaries use 
 real model, vault or vector-index failures retain the failure channel. Shutdown start is info even
 with work in flight; faulted cleanup retains its warning and failure evidence.
 
-`cli.lifecycle.health` ends with the outcome `still-starting` when the UI process lives but has not
-answered in time. The process is left running and keeps its pid file. On Windows each UI process
+`cli.lifecycle.health` counts launch-matched progress observations in `lifeSigns`
+and failed reads in `unreadableSigns` on all detached launches. A verified silent
+start that needs cleanup reports `health-timeout` and follows the stop operations.
+A child that exits reports `process-exited`. A launch kept under tracking because
+it still reports work at the ceiling, its ownership is uncertain or the endpoint
+answers without proving readiness reports `still-starting`. A busy status writes
+its read-only projection through the independent control sink. On Windows each UI process
 holds a private pipe for its whole life, so that a later `keiko start` or `keiko stop` can prove
 that a process id is still this Keiko without PowerShell. `process.started` carries
 `launchWitness: unavailable` when the pipe could not be opened. A forced stop records in
 `cli.lifecycle.stop-escalated` how the process was proven: `identitySource` is `launch-witness` or
 `process-query` (#4944).
+
+On server startup, `process.started` includes `tempRemoved`, `tempRetained` and `tempFailed`.
+These count recovered directories, deferred ownership decisions and failed recovery attempts.
+A live owner, an unknown process status or a changed identity prevents removal. A positive failure
+count can also mean the private journal was unavailable. The counts contain no folder names,
+locations or file contents. `process.heartbeat.tempHandoffFailures` is the cumulative number of child handoffs
+whose ownership evidence could not be restored after spawning. The next start retains those folders.
 
 `cli.lifecycle.provisioned-config` records what `keiko start --provisioned-config` did with an
 administrator's gateway configuration (ADR-0121 D9), under the start's correlation: `adopted` (new
@@ -1017,16 +1125,21 @@ loader before it replaces anything. Never the path, a digest of the content or t
 so a macOS or Linux launch records its health, browser handoff, failure and adoption lines like a
 Windows one.
 
+When a turn exhausts its learning retries, `memory.learn.turn.abandoned` records the attempt
+count under the turn correlation, with the final learning pass as its parent. Only the opening
+turn of a failed window advances. Later turns keep their own retry history.
+
 `memory.learn.pass.settled` also records the backlog of one learning pass: `backlogTurnCount`, the
-turns waiting in the Chats it read (at most one page each), and `oldestBacklogAgeMs`, how long the
+user turns after each visited Chat’s learned position, including erasure replays, and `oldestBacklogAgeMs`, how long the
 oldest of them had waited. See [learning passes](../memory/memoria-viva-learning-passes.md).
 
 `cli.doctor.inventory` records one `keiko doctor` run's install inventory (#3618) under its own
 correlation: the number of installs per kind (running entry, project build, project package, PATH
 shim, portable registration, launcher record) and per status (`current`, `stale`, `unsupported`,
 `ambiguous`, `repair-required`), the shadowed PATH installs and the running install's
-`runningPathRole` (`winner`, `shadowed` or `not-on-path`). A merged install counts under its first
-source. The line also records the number of places not checked
+`runningPathRole` (`winner`, `shadowed` or `not-on-path`). `runningVersionDiffers` records whether
+Doctor found a different readable version at the running entry's own install location. A merged
+install counts under its first source. The line also records the number of places not checked
 (`skippedCount`), the distinct reason and skip-reason codes, and the failed reads as a count,
 closed read steps (`readFailureSteps`) and closed error kinds
 (`readFailureKinds`). Never an install's location or version, a PATH entry, an error message or a
@@ -1040,8 +1153,21 @@ kind.
 verdict from `keiko repair`. It also records launcher record pruning and modified shortcuts.
 The repair inspection correlation binds each line in the independent CLI control log. The line
 contains the record kind, outcome and any closed error kind. Shortcut checks add the count of
-records for missing shortcuts and the counts of modified and unreadable shortcuts. The line
+records for missing shortcuts and the counts of modified, unreadable and renewal-required shortcuts.
+When `keiko launcher status` detects a Windows shortcut that needs renewal, it uses the same
+verdict with the `launcher-status` surface and its own invocation correlation. The line
 includes the pruned record count when confirmed. A dry run records zero pruned.
+
+`cli.launcher.entry-selected` records which program `keiko launcher install` chose for the desktop
+shortcut: Node with the entry, a program on its own, or the entry alone because the Node path cannot
+stand in a Linux or macOS shortcut. The last form finds `node` on the desktop session's `PATH`. The
+line stands before the shortcut is written, so it is no proof of one: a shortcut that already exists
+can still refuse the write. No path is recorded, and a dry run writes no line.
+
+`cli.uninstall.failed` records a state-file removal error under the uninstall correlation with
+`reason=operation-error` and the closed filesystem error code in `failureKind`. Uninstall removes
+the Memory key after the other owned files in its folder. If a Memory database file cannot be
+removed, its key stays available for a retry after the lock or permission issue is cleared.
 
 ## Chat citations
 
@@ -1067,7 +1193,9 @@ projection retains these closed fields on the existing Activity Log timeline.
   the first error's frames and cause classes. No staging name,
   source path, receipt or content enters the log. This cleanup does not change the edit result.
 - `coding-runtime.editor-mutation.settled` records `rollback-incomplete` for the exact review
-  lease. `coding-runtime.edit.refused` and `coding-runtime.run.refusal-escalated` record the first
+  lease. This also covers a newly created parent directory whose ownership could not be verified
+  or whose removal failed during rollback. `coding-runtime.edit.refused` and
+  `coding-runtime.run.refusal-escalated` record the first
   such failure as `EDIT_ROLLBACK_INCOMPLETE` with an escalation bound of one.
 
 During a resume or fork, `coding-runtime.session-continuity` identifies a failed session list
@@ -1135,15 +1263,19 @@ shown as the model wrote it, as it is in a shell command. A
 settled call's command, arguments, output, error message and subagent prompt are kept the same way when the
 bounded feed sheds them from the row (`detailOmitted`, #4586): the projection holds the shed texts
 per call under a bound of 8 Mi characters per run, oldest call first, and releases them when the row
-leaves the feed. The Workbench reads them back per call through the authenticated app-session
-channel, at most four reads at a time, and shows every command verbatim with its output.
+leaves the feed. A shortened native edit can also hold the complete diff of its own call inside
+that budget and the Changes panel's existing diff size limit. Opening the row reads the retained
+diff through the same authenticated channel. The browser uses the same character bound for held
+details. The Workbench reads at most four calls at a time and shows the command with its output.
 `coding-app-session.tool-detail.read` writes one line per read under the run's id:
 `outcome=served` with whether the detail carried a command, output, error text, task prompt or
-arguments (`hasCommand`, `hasOutput`, `hasErrorText`, `hasTaskPrompt`, `hasInput`), its size as `detailChars` and the call
+arguments (`hasCommand`, `hasOutput`, `hasErrorText`, `hasTaskPrompt`, `hasInput`), its size as
+`detailChars` and the call
 only as `callIdSha256`. A refused read (`outcome=unavailable`: no such run, call or session, a call
 whose detail is no longer held, or an id that is not a safe identifier) is written at its 1st, 2nd,
 4th, 8th … occurrence with that running `occurrenceCount`. The texts are secret-redacted before they
-are served and never logged. The browser reports a failed read under the run's correlation
+are served and never logged. `hasFullDiff` distinguishes a served complete diff from the excerpt
+alone. The browser reports a failed read under the run's correlation
 (`errorKind=unavailable`) and offers a retry on the row; a call the server no longer holds reads
 "details no longer available".
 
@@ -1175,6 +1307,11 @@ scan still fails the search (`scope-denied`). The projection reads, redacts and 
 once, however many hits it holds and however the ranked hits of several files interleave, and holds
 one file at a time.
 
+The `startupMs` on `security.java-parser.worker-started` includes grammar loading and the first
+parse and tree projection of a fixed class. The worker reports readiness before it accepts caller
+text. A probe failure is a `start-failed` retirement. The probe is excluded from `parseCount`,
+which counts submitted inputs, including the last attempt on a deadline.
+
 `coding-runtime.tool.failed` records one line per tool call that failed, under the run's id, also
 for a call the bounded feed had no room for; a call an explicit Stop or takeover cancelled is not a
 failure and writes no line (the `interrupted` event above counts those). The line carries the closed `failureOrigin` (`keiko-refused`, `command-failed`, `tool-error`, `timed-out`,
@@ -1192,6 +1329,15 @@ told apart by a digest held in memory only. A verification or Git step keeps its
 operations and has no failure origin. `keiko support analyze` therefore shows a run's pattern, for
 example twelve command failures and no Keiko refusal.
 
+`coding-runtime.native-tool.denied` records one native permission rejection per call.
+The closed `reason` is `approval-declined` or `approval-expired` when the call already carries
+that decision. Otherwise `permission-rejected` identifies the runtime's permission check.
+Use the run correlation and `callIdSha256` to find every `coding-runtime.native-policy.decided`
+for that call, including an external directory check before a shell check. Read the denying
+decision's `outcome` and any `authorityReason` there. A decision without a tool source has no
+call digest. If the denial has no matching decision, the originating rule is unproven.
+The digest covers only the tool call id. Neither event includes the command or the runtime message.
+
 `coding-runtime.native-policy.decided` records each native policy decision under the run's id. Besides
 the `permission` class the runtime asked about (an `edit` permission covers edit, write and patch;
 `shell` is the command tool), the line carries the closed `toolKind` (O-13): `read`, `glob`, `grep`,
@@ -1204,6 +1350,18 @@ Restore reservation prevented release of the tool call. Known edit targets can p
 disjoint files. An admitted command with unknown targets holds the entire checkout until the
 host proves its process tree has exited. The event carries the requesting run's correlation
 and omits the path and the peer's identity.
+`disk-full` means that the volume had no room for the whole new content of an edit. The runtime empties
+a file before it fills it, so a full disk would cut the file off; the edit was refused before that
+and nothing was written. A deletion is never refused for this reason. A failed look at the
+volume is recorded as `native-edit-room-unknown`, and the edit goes on, as it does on a volume that
+reports no size.
+`check-unconfirmed` means that no other run was involved: the host could not name the run's own
+runtime process, so the project check was not reserved and did not run. The model is told to run the
+same command again. `server.diagnostic.failure` with the source `coding-runtime.check-owner` and the
+run's correlation precedes it: its error class is `TimeoutError` when the reader of the process list
+stalled, and `Error` when it did not start, ended with an error, gave an unusable answer, or gave one
+that does not name the run's process. A run without a tracked process leaves no such line. Windows
+admits a check without reading the list.
 `file-changed` means that a file named by an edit was not the one the change was computed from, or
 could no longer be read: found before the question (then nobody was asked, and no
 `coding-runtime.approval.decided` line follows for its `requestId`) or after the approval. The edit
@@ -1238,6 +1396,11 @@ acknowledges a prompt containing an excerpt of the earlier task conversation and
 run's receipt is stored. The line carries the run identifier and no conversation content. An
 unavailable receipt write records the body-free persistence failure. The Workbench then keeps
 its Coding History wording until the run has a confirmed receipt.
+
+`event=context-restored` records the earlier conversation a fresh runtime session starts with:
+`messageCount` messages in `contextByteCount` bytes, of which `cutMessageCount` (0 or 1) carries only
+the end of a message the 24,000-byte budget could not hold whole. The budget counts the
+UTF-8 bytes of the serialized context, including the message boundaries.
 
 `coding-runtime.history` reads record `taskCount` for the operator's task list. Transcript reads
 record the message count and whether the caller chose an earlier page. A navigable page carries
@@ -1295,6 +1458,15 @@ one deletion fails, and that failure is reported once (#4666, #4667).
 counted and kept, never deleted blind and never allowed to block the deletion; every record that
 decrypts is deleted with the chat (#4667).
 
+`store.chat-text.scrubbed` is written when the background part of a chat or project deletion ends
+(ADR-0013). `erasureCount` is the number of deletions it covers, `messageCount` the messages this
+try removed, `mergeSteps` the index steps and `attempt` which try it was. `outcome` is `complete`, `busy`
+(another connection still read the write-ahead log) or `failed`, whose cause is in the
+`store.chat-erasure.scrub` diagnostic with the same correlation id. Anything but `complete` is tried
+again after 1, 5 and 30 seconds and then by the next start. `parentCorrelationId` names the latest
+request that deleted a chat or project; a scrub that a start resumes or that follows the cleanup of a
+managed workspace has none.
+
 `task-workspace.repository.identity-released` is written when a folder registered again at a new
 location takes over the filesystem identity its old registration held. It carries only the old
 registration's `repositoryId`; the old registration keeps its project and its chats, and only its
@@ -1314,9 +1486,15 @@ when the run had ended while Keiko still ran and its Windows process was never p
 The run is closed in every case and holds nothing (#4966). A plain Windows run adds an outcome
 under the same correlation with `windowsCleanupReason`. Only `absent`, `rebooted` and `stopped`
 prove the end. Missing or mismatched identity, ambiguity, an unavailable process list
-and an unconfirmed stop leave a note at that run. `check-unfinished` says that Keiko was stopped
+and an unconfirmed stop leave a note at that run. `stop-unconfirmed` also covers a process as young
+as the interrupted run whose parent is missing or younger than it. Startup checks again after the
+process disappears or Windows restarts. `check-unfinished` says that Keiko was stopped
 while the check still ran; the next start checks that run again. No PID, creation time, boot
-time or command output is logged. `coding-runtime.workspace-selection.refused` records a
+time or command output is logged. `coding-app-session.pairing-hold.released` follows under the same
+correlation for each run that startup checks: until then no new browser could be paired (ADR-0141
+D2). `reason` is `proven-ended` or `not-proven` when the check was over, `bound-passed` when it was
+still going on after 60 s, and `shutdown` when Keiko stopped first; `heldMs` is how long it lasted.
+`coding-runtime.workspace-selection.refused` records a
 refused task-workspace selection under the selection request's correlation id, with the closed
 `blockedBy` (`run-starting`, `run-executing`, `runtime-slot-held`) and the `runId` holding
 the slot. A removal refused by a pending admission or a ledger run writes the same line under the
@@ -1357,9 +1535,19 @@ read ends the attachment with its existing cancellation evidence, including
 `coding-context.linked-issue-skipped` for the affected reference.
 
 An interrupted run never refuses a start by a person. Its queued messages, its open approvals and
-its last action are not sent again. A scheduled continuation of that task waits with `run-active`
+its last action are not sent again. A scheduled continuation of that task waits with `new-message`
 until the person's next message has started a run, so nothing goes on by itself. `coding-runtime.history` with
 `noteClosed` and the `runId` records that a person closed the note of that run.
+
+At startup and on a retry, `coding-runtime.reap.stage` with `verification-recovery` records
+`running` for the same verification process, `reaped` after the owner and possible descendants
+have gone, or `unproven` when the reservation must stay. On macOS a reading during which a program
+started or ended is taken again, three times at most, before it counts as `unproven`. Only the run correlation and elapsed
+probe duration accompany the decision. Process identities stay in the private SQLite ledger.
+A list that could not be read is `unproven` as well, and `server.diagnostic.failure` with the source
+`coding-runtime.check-owner` precedes it. On Windows `security.windows-program.run` with
+`process-table` says why PowerShell gave no answer. The commit is then refused as
+`verification-unreadable`.
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
@@ -1386,10 +1574,13 @@ records the platform policies and qualification cases.
 
 `coding-runtime.host-memory-admission` records a native start's `queued`, `admitted`, or
 `cancelled` state with its run correlation and the current pending and starting counts. A queued
-record includes the reason `memory-pressure`, `in-flight-starts`, or `observation-unavailable`.
+record includes the reason `memory-pressure` for low available bytes, `os-memory-pressure` for an explicit
+system warning or critical reading, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
-asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. An admission at
-`normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
+asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. On Windows
+`pressured` records a recent Resource Exhaustion Detector warning and `unknown` an unavailable
+reading. An empty successful query omits the level. Only the closed status reaches this operation.
+An admission at `normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
 `holdEnded: true` when the run went ahead because it had waited the longest hold of one minute, not
 because memory became available. While the pressure is `critical` that longest hold does not end the
 wait.
@@ -1444,7 +1635,8 @@ summary per binding when its run is released (request, relayed, refused, failed,
 upstream client and server error and redirect counts, bytes, duration), under the run's
 correlation. The admission line `coding-runtime.native-build-settings.admitted` adds
 `relayMavenBoundCount`, `relayNpmBoundCount`, `relayPypiBoundCount` (the person's pip and uv
-indexes, #4877), `relayRefusedCount`, the closed
+indexes, #4877), the closed `relayPythonIndexOwner` (`pip`, `uv` or `pip-and-uv`: whose configuration
+named them, usable or not, since a tool without an index of its own borrows the other's), `relayRefusedCount`, the closed
 `relayRefusalReasons` (including `id-ambiguous`, `rewrite-missed` and the informational
 `profile-inactive`) and the closed `relayNpmTarballRouting`: how the run's npm reaches its
 registries' tarballs. npm moves them onto the relay itself when the default registry is bound and
@@ -1468,7 +1660,7 @@ due and is tried again. Neither is `unprotected-choice-required` without a run i
 wait with `unprotected-choice` until the person allows runs without the sandbox, and look again
 after an hour. With a run id it counts as a missed start.
 The wake line records `started`, `waiting` (closed `wait`:
-`run-active`, `workspace-inactive`, `retrying`, `unprotected-choice`; never for the task whose own
+`run-active`, `workspace-inactive`, `retrying`, `unprotected-choice`, `new-message`; never for the task whose own
 wake run holds the slot, since that run fires its due schedules), `refused`, `fired`, `missed`,
 `auto-paused`, `removed`, `retain-lost` or `failed`, with the task and schedule digests, the wake
 run's id and mode, counts and the due lag; the control line records a human's pause, resume, delete
@@ -1481,7 +1673,8 @@ counts as a missed `start-failed` instead; either way the run's retention record
 the task's run held its session and the rows came from that run's database, `retained` otherwise.
 Controls for retained schedules remain available while all open Workbenches are admitting or running
 other tasks. A due schedule waits with `run-active` when execution capacity is unavailable or its
-own task is held by admission, an unresolved retention, or a recovery that requires acknowledgement.
+own task is held by admission or an unresolved retention, and with `new-message` after its last run
+was interrupted, until your next message has started a run.
 The lease line records Keiko's hold on the runtime's scheduler, its release in the wake run and the
 re-hold once the schedule fired. When a wake stops before handoff or a zero-row write confirms Keiko
 still holds the lease, the retention line records `skipped` with `wake-blocked` and keeps the
@@ -1502,7 +1695,11 @@ schedule's digest. Never a schedule id, name, cadence or prompt.
 `client.coding-workbench.interaction` records, at info and on the routine budget, what the human
 did on the Coding Workbench page (#3897): a disclosure opened or closed (`section`, `expanded`), the
 progress state (`progressState`), the agent picked (`build`, `plan` or `custom`, never a custom
-agent's name), a pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation), a jump to a pending decision, a repository bound for trust (its two body-free ids)
+agent's name), a Start waiting on readiness reads (`start-deferred`) and their completion
+(`start-deferred-ready`), carrying the same client correlation ID as a cancellation of that press.
+Refresh status samples the same closed progress state again on activation, even at the same
+revision. The status and question readers report their own failures.
+A pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation, and a closed `startCancelReason`: `by-person`, `draft-changed`, `selection-changed`, `workspace-changed`, `blocked` or `window-closed`), a jump to a pending decision, the unfinished answer and focus handed to the composer when a question closed during typing (`question-focus-kept`, without the question or the text; FU-1222-04.14), an Enter that composer then ignored because the person had neither clicked into it nor left it (`question-enter-ignored`, once for each time the composer took over), a repository bound for trust (its two body-free ids)
 and a changeset received for review (`fileCount`). It also records a history task of another
 repository or workspace that was not activated (`history-repository-switched`,
 `history-workspace-switched`; #4118), a window that kept the task picked from Coding History or
@@ -1537,7 +1734,8 @@ run records `state: continued` with the failed `check`, its `failedCount` and ne
 `deliveryStep` (`delivery-review`, `stage-review`, `unstage-review`, `commit-review`,
 `commit-result`, `draft-delivery`, `ci-readiness`, `journey`) and only that step's closed
 `deliveryState` (a review's load state, a commit status, a delivery phase, a CI or journey state;
-never a head or tree digest; #4271). Once per mounted window, `repository-resolved` records where
+never a head or tree digest; #4271). `repository-alias-verified` and `repository-alias-unavailable` record the result of resolving the
+selected registration to its expected execution root. Once per mounted window, `repository-resolved` records where
 its repository came from with the closed `repositorySource`: `window` (its own saved selection,
 which the layout retains with its branch and location), `shell` (the folder the shell held) or
 `none` (an active task binding met it first); never the path (#4068). These were warn/unknown
@@ -1553,7 +1751,13 @@ at info, that Gateway Setup accepted a loopback target (KEIKO-0884), with the re
 and the closed `targetClass`; it is no longer an error-level `server.diagnostic.failure`.
 
 A confined Windows run (#4068, #4495; ADR-0043 D21) records what its supervisor reports about the
-tree, as counts and numbers only. `runtime.confinement.stale-grants-swept` carries the launch's two
+tree, as counts and numbers only. Before dispatch with a supplied search path,
+`coding-runtime.launch.phase-settled` records one `windows-search-path` phase with the total omitted
+entries, missing entries, filesystem inspection
+failures, unavailable ACL answers counted by distinct directory, and whether the inspection deadline
+expired. Missing entries are routine. A cancelled inspection produces no failure event. No names,
+paths, descriptors or error messages are recorded. An entry without proof remains outside the search
+path. `runtime.confinement.stale-grants-swept` carries the launch's two
 sweeps: stale tree entries (`removedEntryCount`, `failedCount`) and the profiles of runs whose
 supervisor is gone (`removedProfileCount`, `failedProfileCount`); it is written only when a sweep
 removed or failed to remove something, and a failed count is a diagnostic.
@@ -1603,34 +1807,128 @@ line: one closed word (`config-unsupported`, `filter-driver`, `attribute-filter`
 
 ## Changing the central embedding model
 
-One change of the central Knowledge Pod embedding model (#4821) shares the correlation of the
-request that started it. `embedding-migration.started` counts the person's choices
-(`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-settled` records
+The start and the run of one change of the central Knowledge Pod embedding model (#4821) share the
+correlation of the request that started it. The change keeps that correlation in its stored record.
+A later request that stops the change, or finds it without a run and settles or completes it, writes
+its lines under its own correlation and names the start as `parentCorrelationId`, also after the run
+has failed or Keiko has restarted. The timeline of the start therefore holds these lines too. The link
+is missing when the start had no known correlation, when it is the same as the request's own, or
+when the change was recorded before the record kept it. `embedding-migration.started` counts the person's choices
+(`reindexPodCount`, `deletePodCount`, `leavePodCount`). `embedding-migration.pod-started` names, by its digest, the pod whose passages are being embedded now; `joinedDuringRun` marks a pod that was added while this run was already working; a resumed run counts the pods it found when it began. `embedding-migration.model-adopted` records, by the digest of the model, that Keiko stored a search model: `firstAdoption` is true when none was stored before, and false when a store without indexed pods or an open change followed the configuration to another model. It carries the correlation of the request or sync job that caused it; a background repair has none. `embedding-migration.pod-settled` records
 each re-embedded pod's closed `podState` with its `chunkCount` and `embeddedCount`, and a failed pod's
-`podErrorKind`. `embedding-migration.waiting` names, by its digest, a pod whose documents are being
+`podErrorKind`. Adapter codes outside the registered set become `unknown`. `embedding-migration.round` records the one-based `round` and `reopenedPodCount`.
+The final round fails changed pods and reopens zero. `embedding-migration.waiting` names, by its digest, a pod whose documents are being
 processed: the change goes on when that run has ended. `embedding-migration.cut-over` counts the pods moved onto the new model and the pods
 left on their old index (`movedPodCount`, `leftPodCount`). `embedding-migration.refused` names one
 closed `reason` (`no-central-model`, `migration-not-needed`, `undecided-pods`, `unknown-pod`,
 `target-preflight-failed`, `target-not-configured`, `no-migration`, `pods-not-ready`,
 `pods-being-indexed`, `already-running`, `pod-not-left-behind`, `cancelled-while-starting`,
-`target-changed`, `run-changed`). `embedding-migration.cancelled` counts the dropped shadow vectors
-and, when it stops a live start or run, carries that start's `parentCorrelationId`.
+`target-changed`, `run-changed`). `embedding-migration.cancelled` counts the dropped shadow vectors.
+A stop during the model check of a start that found an earlier change still open ends both and writes
+one line for each: the first belongs to the earlier change and counts its vectors, the second belongs
+to the new start, which has recorded nothing yet, and counts none.
 `embedding-migration.run-failed` records a run that threw, with its `failureKind`, frames and cause
 chain; the old model stays active. With a `capsuleIdDigest` it records instead a pod chosen for deletion whose deletion threw: the change goes on, and the pod stays as it is unless it was already gone. A run that ends on its own without publishing its change also writes `embedding-migration.pod-settled` for each pod it
 leaves open, under the run's correlation; a status read that finds a change without a run writes the
-same lines under its own request's correlation. No line carries a model endpoint, a pod name or id, or any text.
+same lines under its own request's correlation, linked to the start as above. No line carries a model endpoint, a pod name or id, or any text.
 
 Processing a single pod that is still on another model writes `indexing.pod.model-replaced` under the
 run's correlation: `outcome` is `reembedded` (the complete new index took the old one's place) or
 `index-dropped` (the stored text was unreadable, so the pod has no index until the run has extracted
-its documents again), with the `movedVectorCount` and the pod's digest.
+its documents again), with the `movedVectorCount` and the pod's digest. After `reembedded` the run
+reads the documents. Of the `vectorCount` of an `indexing.document.embedded` line, `reusedVectorCount`
+were made by that move and not requested again; the field is absent when there are none, and for an
+unchanged document that was not read and cut again.
+When a table's replacement index was prepared in temporary SQLite tables,
+`indexing.document.embedded` records the duration of the final atomic swap in `durationMs`.
+Preparation takes place before that measurement and leaves the previous index available to queries.
+
+`indexing.job.finished` names in `podState` what the run left the pod as: `ready`, `stale` or `error`.
+A succeeded run with `podState: stale` left a pod that has no vectors while its documents wait to be
+read or could not be indexed: it needs processing before it answers again. The field is missing when
+the store refused to record the state. A run that stops because its pod was moved to another search
+model ends with `failureKind: INCOMPATIBLE_EMBEDDING_IDENTITY`; `podState` is then `ready` when the
+pod holds vectors and `error` when it holds none. A connector sync settles the state once more after it has removed
+items, also when it ran no indexing. When that changes the state, it writes `indexing.pod.state-settled`
+with the pod's digest and the new `podState`, under the sync's run id. The recovery of a run that was
+cut off and cannot be continued writes the same line under that run's job id: `ready` when the store
+vouches for the index the pod had before, otherwise `error`.
+If source discovery was interrupted before it could record a decision, the line includes
+`sourceInspectionPending: true`. The pod needs a completed source recheck before it can answer.
+When an abandoned run cannot resume, its terminal job, the restored document checkpoint and the Pod
+state commit together. The same operation records the state after that commit. A failed recovery write
+leaves the run recoverable and records `local-knowledge.indexing-recovery` with its job correlation
+and a body-free failure class.
+
+When a source removal settles an abandoned run, the same state line follows the removal commit.
+Its state can be `draft` when no sources remain. The observation field describes the sources
+that still need inspection after that removal.
+
+A line of an indexing run that reports a throw says where it came from: `frames` are Keiko's own stack
+frames, `causeChain` the classes of the errors it wrapped. These lines can carry them:
+`indexing.document.failed`, `indexing.document.extraction-failed`,
+`indexing.document.page-read-failed`, `indexing.document.skipped` (a file that could not be read again),
+`indexing.chunking.failed`, `indexing.discovery.scope-error`, `indexing.job.finished`,
+`embedding.preflight.failed`, `embedding.batch.persist-failed` and `embedding.batch.budgeting-failed`.
+Each field is missing when it has nothing to say, for example when the error wrapped no other. Both are
+missing when nothing was thrown: the search model answered with a refusal, or the file is too large.
+`indexing.job.finished` carries them for the failure its `failureKind` names, so also on a succeeded
+run in which a document failed. `MAJORITY_DOCUMENTS_FAILED` counts documents and carries neither; the
+lines of those documents say why.
+
+`indexing.job.started` says in `answersMeanwhile` whether the pod answers while the run goes on, also
+when it continues an interrupted one. `indexing.document.embedded` counts in `replacedVectorCount` the
+vectors of the previous version after its complete replacement is published.
+`indexing.document.withdrawn` records a committed withdrawal under the job correlation, with
+the document digest and a closed reason. It precedes the asynchronous outcome, so a cancellation
+can close the run with the confirmed withdrawal already in the timeline.
+If the preliminary record failed and the withdrawal itself committed, the same line records
+the storage failure class and any available structured diagnostics.
 
 A pod whose policy denies external embeddings is never sent to the new model. Its
 `embedding-migration.pod-settled` line reads `podState: failed` with `podErrorKind: policy-denied`.
 `target-changed` means that the configured search model or its endpoint no longer matches the one the person chose:
 the start is refused, or the running change stops before the next pod. A status read that finds a change with no running job and no Knowledge Pod left in the store
 completes it, and writes `embedding-migration.cut-over` under the correlation of the request that
-read it, a start request included.
+read it, a start request included, linked to the start of that change as above.
+
+`knowledge.store.search-model-record-repair` records that opening the store found an unreadable `record`
+of the search model: `active` (the model that answers) or `target` (an open change). `outcome` is
+`model-kept` (the last activation or surviving identity supplied the model), `record-removed`
+(the store had no pods or model change and can record its configured model again),
+`change-discarded` (the open change ended with its `droppedShadowRowCount` shadow vectors; the old
+index keeps answering and the hub offers the change again) or `failed` (the change rolled back;
+routes that need the record stay unavailable until a later open repairs it). Each decision carries
+a store-generated correlation id. A write failure records its closed kind, frames and cause chain.
+
+`indexing.document.extraction-failed` records a recognition refusal with the document correlation
+and closed cause. `indexing.document.restored` with `kept-in-place` counts the vectors still present
+after a refused replacement. `indexing.document.skipped` with `recognition-retained` means a retry of
+the same file left its coverage unchanged. It can carry the recognition refusal even though no
+replacement was written.
+
+`batchCount` on `indexing.document.embedding-started` is the number of embedding requests planned
+for the document at `batchSize`, written before the first one is sent; it is not the number of
+requests that were made. A document in a shared request reads 1.
+
+On a stopped or cancelled first reading, `indexing.document.restored` with `no-snapshot` and
+zero restored vectors records that no earlier version existed. A model change still takes precedence.
+
+A table whose stored parser text row is missing fails its bounded read. The activity identifies
+the failed document by digest. Keiko never embeds an empty substitute for the missing row.
+
+The bounded lane of `indexing.chunking.failed` uses `policyReason: chunk-count` when the passage
+count reaches the configured bound with text still to read. Other failures omit this field.
+
+When an outage breaker stops an isolated embedding retry, `indexing.document.failed` carries
+`retryWithheld: true`. The unanswered call was counted earlier. The skipped retry adds no call.
+
+Within a job correlation, `flushId` joins each document's embedding start to the
+`embedding.batch.*` calls and one `indexing.embedding.flush` summary. The counts cover the
+original group and its chunks once. Duration includes the retries and settlement. `retryCount`
+counts transport retry decisions, including partial progress, and additional isolation attempts.
+`indexing.embedding.abandoned` counts waiting documents by stop or cancellation reason.
+A cancellation during preparation can also return the current document before it joins the queue.
 
 Documents can share one embedding request. `indexing.document.embedding-started` then carries
 `flushDocumentCount` and `flushChunkCount`, the documents and chunks in that request. When a shared
@@ -1642,13 +1940,41 @@ A refresh that has to wait writes `indexing.source.refresh-turn` with the pod's 
 `queued` when it starts waiting and `started` when the earlier refresh has ended, `durationMs` is the
 time waited so far. Both lines share the refresh's run id as correlation id where its caller gave one
 (connector syncs do), else an id of their own. A `queued` line without a `started` line means the
-earlier refresh has not ended.
+earlier refresh has not ended, or that a sync was cancelled in the second kind of wait, described
+next. A refresh cancelled while it waits for an earlier refresh keeps its place and still writes
+`started` once that one has ended.
+
+A connector sync that fetched nothing starts no indexing run, unless it moves its pod's index onto
+the current search model. Without a run of its own it waits while another run writes the pod, before
+it removes documents. It writes the same two lines for each such wait, `started` when the other run
+has ended; cancelled before that, it writes no `started` line and removes nothing. Such a sync does
+start an indexing run to move a pod with a source that is still on an older search model, or whose
+model began to answer with other vectors. That run waits for the other one as every indexing run
+does, without `indexing.source.refresh-turn` lines: it writes `indexing.job.received` at once and
+`indexing.job.started` only when it has the pod; cancelled while it waits, it writes
+`indexing.job.finished` with `jobStatus: cancelled` instead. These lines carry the indexing run's
+own id, not the sync's. A refresh with an indexing run of its own publishes its removals before that
+run gives the pod to the next one.
 
 A pod's embedding-space fingerprint follows its oldest vectors. A refresh that finds a drifted one
 writes `embedding.preflight.identity-refreshed`; while vectors of the earlier space remain, the end
 of the same run takes the pod back and writes `embedding.preflight.identity-settled`, on every such
 run. A connector sync that removes the last earlier vector writes the same line when it moves the pod
 forward.
+
+Every request that connects a source to a pod, gives it a new root or removes one source writes a
+`local-knowledge.source.connect` line under its own correlation, with the pod's digest. `route` is
+`connect`, `rebind` or `remove`; `scopeKind` is `folder`, `files` or `repository`, and `unknown` when the
+request ended before its source was known; `typedFile` is true when a typed path named one file.
+A `connected` line carries `confirmed`, true when the request carried the person's confirmation of a broad
+folder; the folder is not measured again then.
+`outcome` is `connected`, `already-connected`, `removed`, `confirmation-required` (the broad folder's count is on
+`local-knowledge.source.confirmation-required`), `refused` or `failed`. A refusal names one closed
+`reason`: `invalid-request`, `body-too-large`, `denied-location`, `denied-file`, `path-unavailable`,
+`not-a-folder`, `file-too-large`, `capsule-not-found`, `source-not-found`, `indexing-running` or
+`duplicate-source`. A failure reads `store-failed` or `internal` and carries its `failureKind`, frames
+and cause chain. The line is written once the outcome stands, so an answer that fails afterwards shows
+only in the request's own line. It never carries a path, a file name or a source name.
 
 ## Knowledge Pods, memory recall and signed runtime admission in a Coding run
 
@@ -1661,7 +1987,11 @@ names or documents.
 `recall` with the `count` of memories it returned (never their ids or text) and `wordEvidence`
 (`read` when the person's message history was large enough for a shared word to count, `too-small`
 when it was not, `unavailable` when the counts could not be read, with a diagnostic under the same
-correlation id), and `unbind`. A refused recall carries no `wordEvidence`. A refused
+correlation id), and `unbind`. On-demand selection records `scoredCount` for candidates with a semantic score,
+`belowThresholdCount` for candidates
+rejected by the relevance floor, `budgetOmittedCount` for context budget omissions, and `selectedCount`
+before the delivery checks and response fitting. The returned `count` can therefore be smaller.
+A refused recall carries no `wordEvidence`. A refused
 recall names `disabled`, `unavailable` or `invalid-question`; `name-taken` means a configured server
 the run selected already holds `keiko-memory`, so recall stepped aside for that run and the person's
 server stayed. Knowledge and GitHub Pods refuse the start instead (`mcp-server-name-reserved`), before
@@ -1742,13 +2072,15 @@ its route finished it, for example a streamed answer whose browser session ended
 (the browser gave the turn up: a stop, a closed window, a switch to another Chat or its own limit
 for a silent stream) or `page-closed` (the page's connection ended with the turn still open, also
 because the browser session ended or the reader stopped reading), and `openTurns` counts the turns the same page still carried.
-The line's `status` is the turn's own; the `request` line shows the 202 of the short request.
+The `request` line with `chatTurnCarried: true` records admission to the page (HTTP 202).
+Read `chat.turn.carried` under the same correlation id for the turn's own status and ending.
 `page-closed` for several turns at the same moment is one lost connection or one ended browser
 session, not several failed turns. A lost connection stops the running turns; an ended browser
 session cuts what already streams, while a turn answered in one piece whose model call was under way
-and needs no further call is still stored. A `status` of 0 means that the turn had no answer head
-yet. A turn that waits for an approval ends its line with its reader and goes on, except a streamed one
-whose browser session ended. A finished turn without this line used a connection of its own.
+and needs no further call is still stored. An explicit Stop that reaches this turn through the
+same renewed browser session ends it as `reader-left`, even after the page closed. A `status` of 0
+means that the turn had no answer head yet. A turn that waits for an approval ends its line with
+its reader and goes on, except a streamed one whose browser session ended. A finished turn without this line used a connection of its own.
 
 `chat.attachments.removed` counts the sealed Chat images (`deletedCount`) the store gave up on its
 own. `reason` is `expired` (their 30 minutes ended, or the record was malformed; found by a timer, by
@@ -1793,7 +2125,10 @@ details, or the actor. Other observers still receive the committed change.
 
 A selection of the person's own folder that the person did not choose, in a slot that worked there in
 a worktree, is refused with `PLACE_CHOICE_REQUIRED` on `task-workspace.lifecycle` (error kind
-`authority-denied`). An accepted one that carried the choice records `placeChoice: "person"`. The
+`authority-denied`). An accepted one that carried the choice records `placeChoice: "person"`. A window
+that comes back to a worktree which is gone, or whose task has no row (any more), gets the same code
+on the operation `provision`; nothing is made. `driftMarker: "worktree-missing"` says that the folder
+is not on the disk; without the marker a folder is there and only the row is missing. The
 Workbench's own question is the client stage `worktree-choice-asked`, followed by the answer. The
 first start after an older version writes `store.workspace-places.recorded` once when the store
 pointed to a worktree: how many repositories and places it recorded, and how many folders could not
@@ -1829,9 +2164,17 @@ minutes counted as quiet time: the computer slept, the process was suspended or 
 was set forward. Every line carries the number of grants
 held and no identity, key or cookie. A refused renewal is the `prove` action of
 `coding-app-session.browser-approval.state` with a state other than `active`.
+Signing out the last window cancels work sampling immediately. Graph disposal clears
+process-local renewal grants before store closure and detaches the registry expiry observer. The existing `server.runtime.shutdown`
+start and completion events cover disposal. The grant count excludes previous processes.
 
 `client.stage.settled` records direct focus on the diff viewport at info on the routine budget. Its
 closed stage is `diff-viewport-focus`. The event carries no path, line number or diff content.
+
+`client.stage.settled` also records a person's recovery click on a window that is too small to show
+its content, at info on the routine budget. The closed stage names the action:
+`window-recovery-fit`, `window-recovery-unlock`, `window-recovery-full-screen` or
+`window-recovery-workspace-zoom`. The event carries no window title or content.
 
 `client.editor.line-ending.adopted` records, at info and on the routine budget, that the Editor's
 Monaco model adopted the line ending of text Keiko wrote into it (#4123): `lineEnding` (`lf`,
@@ -1846,6 +2189,59 @@ budget for the next one. When every attempt was overtaken, the window stops wait
 Chat could not be opened and records `client.binding.project-open-exhausted` at warn (`conflict`,
 failure budget) with the required `projectOpenAttemptCount`. Closed values and counts only, never
 text or paths.
+
+## Editor workspace replace
+
+`editor.workspace-replace.completed` records a replace preview and the apply that follows it, each on
+its own request correlation. `phase` is `preview` or `apply`. A preview line carries `fileCount` and
+`editCount` (what the person was shown), `omittedFileCount` (matching files left out) and
+`oversizedFileCount` (how many of those would have grown beyond the size bound of a replaced file).
+An apply line carries `fileCount` (files written) and `conflictCount` (reviewed files not written).
+The search text, the replacement and the paths are never recorded.
+
+The browser stage `editor replace preview` records whether Search published the review.
+The settled outcome `stale` means the form or workspace changed, the panel closed, a
+newer preview request superseded it, or a source had changed when the browser fetched
+it for review. In the last case, other roots may still show their reviews. This stage
+uses closed outcomes and durations.
+A zero-width edit whose reviewed base differs from the open buffer reports a stale
+`editor replace buffer check` stage before any buffer write.
+
+## Folder suggestion in a new window
+
+The browser stage `window folder suggestion` records a Files or Editor creation dialog's
+project read. The outcome records an applied suggestion, an unavailable project, a stale
+result after a field edit, a cancelled read on close, or a read failure. A failed read
+carries the same correlation as its diagnostic. No stage carries folder names or paths.
+
+## Interrupted Chat answers
+
+The `chat.stream.answer-retained` line carries the Chat request correlation, the terminal
+`cancelled` or `failed` state and the number of characters committed as an interrupted
+answer. The count covers only redacted token frames accepted by the response. A terminal
+stream without published text has no retention line. A storage failure uses the existing
+Chat stream diagnostic path. Neither path records the answer text.
+
+When storage also refuses to record that a turn ended, as a full disk does, the ending is kept in
+memory and repeated before that Chat's messages or draft are read again or something is sent in it,
+so the question does not stay running until the next start. Text the person had already seen is tried
+first; if there is no room for it, the turn ends without it. A repeat that fails for another reason
+than storage is given up, is always recorded with `abandoned`, and leaves the turn to the next start.
+
+`chat.turn.settlement-refused` records refused attempts, with the error class and Keiko's stack
+frames, each time their number has doubled (1, 2, 4 and so on), so that a disk that stays full does
+not write a line per read. An attempt with the text and one without it count separately.
+`answerWaiting` says that such text is still kept in memory. `chat.turn.settlement-recovered` records
+the attempt that went through: `refusalCount` is the number of refused attempts before it, and
+`answerKept` says whether the text was stored. Text that was waiting and is not kept is lost. Both
+lines carry the terminal `state` and the correlation of the request that asked the question.
+
+## Verification dependency bootstrap
+
+The `editor.verification.dependencies` line carries a closed `lockfile-mismatch` refusal
+when a governed install for verification or the host shell could not use the project's
+recorded npm pins. It keeps the verification request's correlation and the consumer if
+present. The record carries neither manifest contents nor the recovery message.
 
 ## Editor debugging start
 
@@ -1883,6 +2279,13 @@ Git passed Keiko's check, `fallback-attested` that only the Git inside Xcode did
 its own, and `lookup-failed` that Keiko could not tell. It says nothing about process cleanup, which
 `outcome` reports.
 
+Which host runs a step is decided before it starts. A verification of a native Workbench run with a
+shell shares that run's `node_modules`, which a container built for another platform cannot install
+into. On macOS, where Seatbelt and its descendant owner are available, Docker and Podman are then no
+candidates, also when they are installed and running, so the step writes this line although the
+machine has a container runtime. A run without a shell, and any other verification, keeps the usual
+selection.
+
 On Windows without a container runtime (ADR-0043 D20, governed commands) a command-runner run and a
 workflow verify stage resolve the same step scope as the verifier, so their
 `editor.verification.windows-step-supervisor` and `editor.verification.windows-step-copy` lines
@@ -1906,10 +2309,10 @@ supervisor never authorizes switching to the host. The rest of this paragraph is
 Workbench check. A launch probe that failed for
 another reason than Windows, the program or its silence leaves the isolated backend selected, and
 `editor.verification.workspace` records `probe-failed` on that correlation. A supervisor that is
-refused, answers wrongly, exits without its answer or stays silent for 60 seconds leads to the
-person's question (`runtime.process-guard.choice-asked`, subject `check`) unless they have already
-allowed it. After a yes the same line records `windows-workbench-host`, and
-`runtime.process-guard.unavailable` names the reason.
+refused, answers wrongly, exits without its answer or stays silent for 60 seconds lets the check go
+on without the sandbox. The same line then records `windows-workbench-host`, and
+`runtime.process-guard.unavailable` names the reason. Nobody is asked; up to Keiko 1.15 a question
+(`runtime.process-guard.choice-asked`, subject `check`) came first.
 
 `editor.verification.windows-step-toolchain-roots` records `omittedCount` when the launcher
 leaves out admitted toolchain directories or narrows the grants after an access refusal.
@@ -1934,12 +2337,14 @@ checks first and asks unless the supervisor starts; after the two others Keiko r
 and the next start asks without starting the supervisor again, until the Workbench is opened anew.
 
 `project.launch-directory.seeded` records whether a start counted as opening its launch folder
-(`registered`) or left a known project as it was (`kept`). `unreadableFolderCount` counts stored
-folders of projects without a workspace record that the system refused to resolve while the start
-looked for a known one; they are passed over, and no path is recorded.
+(`registered`) or left a known project as it was (`kept`), including a project registered under
+another spelling of its path. `unreadableFolderCount` counts stored folders of projects without a
+workspace record that the system refused to resolve while looking for a known project. These folders
+are passed over, and the log carries only the count.
 
 `runtime.process-guard.unavailable` identifies the Windows fallback on the run correlation.
-The reason `missing` or `policy-refused` covers discovery or private copy preparation. A refused
+The reason `chosen-standalone` is no fault: the person chose, for this project, the conditions of
+OpenCode alone, so the line is informational. `missing` or `policy-refused` covers discovery or private copy preparation. A refused
 creation after preparation records `spawn-refused`. The lane event carries digests only for
 the native images actually verified.
 
@@ -1962,15 +2367,27 @@ the request correlation. Its closed `outcome` is `closed`, or `already-closed` w
 closed before, in another window or tab or by a repeated request. The close holds until Keiko is
 started again; no file keeps it.
 
+`runtime.windows-commands.notice` records the opaque program start and the number of new
+notices claimed by this request (zero or one) with the request correlation. It carries no path,
+project identifier, script, command or account name. The installation preferences remember the first display of
+the commands notice separately. Displaying it neither grants permission nor closes a process-guard
+notice. The runtime keeps the existing standalone marker on each run for historical readers.
+
 `runtime.process-guard.unguarded-reap` records whether the observed tree ended, how many descendants
 were tracked and how many successfully signalled descendants disappeared from the final table.
 A final list still containing the original root or any observed descendant leaves the outcome
 unproven. The informational `root-only` outcome confirms the plain Windows child exited.
 The field `rootOnlyReason` distinguishes `table-denied`, when policy denied every reader launch
 or WMI query or no reader ever identified itself, from `early-exit`, when the child exited before identification and every snapshot
-omitted both its PID and any possible child. The state of unobserved
-descendants is unknown.
-Only `proven` confirms complete cleanup of the observed tree.
+omitted both its PID and any possible child, and `unlinked-process`, when the observed root exited
+and the final list shows a process as young as the run whose parent is gone or whose parent's PID was
+reused. The last reason applies when earlier process lists cannot establish foreign ancestry for
+that exact process identity. Keiko never signals the unattributed process. Only `proven` confirms
+complete cleanup of the observed tree. An unproven outcome names in `unprovenStage` what gave no
+proof: `root-alive` (the child did not exit in time or the final list still shows it),
+`table-unreadable` (no usable process list), `descendants-alive`, `root-unverified` (Keiko could not
+confirm the child's identity before stopping it) or `root-unidentified` (it was never identified while
+it ran).
 
 `runtime.confinement.job-reconciled` records the cleanup check after a Windows supervisor
 exits and its control channel drains without a receipt. The `helper` source checks the original
@@ -2152,7 +2569,8 @@ Workbench choices never initiate another readiness probe. Configuration replacem
 observation; a failed or missing result requires explicit verification in Settings > Models.
 A Knowledge Pod question with a model that has no verified tool calling is answered in plain text when
 the turn needs no other tool (no enabled MCP server, no Jira Pod, no GitHub Pod): `allowed-without-tools`
-records it with the tool-calling `reason`.
+records it with the tool-calling `reason`. A Chat with a GitHub Pod is refused for such a model on every
+route, also with no other source or only folders: `observation-unavailable` with the same `reason`.
 A definitive authentication or missing-model failure on a real model call withdraws that exact
 current observation (`provider-rejected`); a late failure cannot overwrite a replacement generation
 or a newer verification. Rate limits, timeouts and transient provider errors do not erase a proved
@@ -2165,14 +2583,17 @@ Keiko lists every model a gateway offers through metadata requests, which cost n
 an inference request only to a model a person activated (#4351, owner decision 2026-11-13; manual
 activation, product decision 2026-11-16): a check loads the model, which on a shared gateway evicts
 a model somebody else is using. Startup checks no chat model and starts no tool-calling proof; every
-chat model is inactive until the person activates it from its row in Settings > Models, one model at a time, and then stays activated across restarts and updates until a changed connection, Deactivate or a proven failure (owner decisions 2026-11-28 and 2026-12-18; `gateway.activation.persistence` records the restored count and the count discarded per closed reason, body-free), and that activation is its readiness check. Saving the configuration again deactivates only the models whose connection or credential
+chat model is inactive until the person activates it from its row in Settings > Models, one model at a time, and then stays activated across restarts and updates until a changed connection, Deactivate or a proven failure (owner decisions 2026-11-28 and 2026-12-18; `gateway.activation.persistence` records the restored count and the count discarded per closed reason, body-free, and `set-aside` when a record refused for its permissions was renamed before a change was written), and that activation is its readiness check. Saving the configuration again deactivates only the models whose connection or credential
 changed or that were removed (`gateway.activation.persistence`, reason `configuration-changed`, with a count), and the person can deactivate an activated model there again (Deactivate,
 `POST /api/gateway/readiness/deactivation`): that sends nothing to the provider, the model leaves the
 Chat picker and is refused until it is activated anew, and a deactivation while that model's check
 still runs is refused (`gateway.readiness.deactivation` records the closed outcome: `deactivated`, `not-activated`, `check-running`,
 `unknown-model`, `bad-request`, or `record-failed`). `record-failed` means the process deactivated the model but the activation record could not be rewritten; the route answers
-500 `RECORD_FAILED`, the record is withdrawn whole so the model cannot come back at a restart, and a repeated Deactivate retries it. The discard reasons of `gateway.activation.persistence` are `first-start`, `unreadable`,
-`format-changed` (a record of an older file format, never migrated), `foreign-installation`, `configuration-changed`, `credential-changed`, `deactivated`, `invalidated` and `capacity`. The record holds at most 512 activations, exactly what a restart reads back; any activation beyond that is not stored and is counted under `capacity` at the write, and entries past that bound in a record found at start are counted under `capacity` too, once, when the record is rewritten without them. `unreadable` also counts entries inside an otherwise accepted record that failed to parse; they are dropped by the rewrite, and a failed rewrite of such a record never withdraws its valid entries. An update keeps the record and only restamps its product version (owner decision 2026-12-18); a failed restamp is reported on `gateway.activation.persist` and keeps the record. The `unreadable`, `format-changed` and `foreign-installation` lines carry the number of entries the discarded record held (0 only when the file could not be parsed at all). `ownerCheck` appears on the `restored` and `discarded` lines of a start only when the record was read although the owner check of Windows had no answer: `not-run` (the check did not start, was too slow or broke off; `security.windows-owner-private.refused` names why) or `inconclusive` (it answered but could not inspect this file). `change: kept` means that the record could not be read just now (`count` 0, `completeness: unknown`): it stays as it is, and the next change of the activated set reads it again. If it is still unreadable and the change must be stored, it is replaced, with `discarded`, reason `unreadable` and `completeness: unknown`. Only activated models are offered by the Chat picker and elected as an automatic
+500 `RECORD_FAILED`, the record is withdrawn whole so the model cannot come back at a restart (a refused record that could not be renamed stays untouched and is not used), and a repeated Deactivate retries it. The discard reasons of `gateway.activation.persistence` are `first-start`, `unreadable`,
+`format-changed` (a record of an older file format, never migrated), `foreign-installation`, `configuration-changed`, `credential-changed`, `deactivated`, `invalidated` and `capacity`. The record holds at most 512 activations, exactly what a restart reads back; any activation beyond that is not stored and is counted under `capacity` at the write, and entries past that bound in a record found at start are counted under `capacity` too, once, when the record is rewritten without them. `unreadable` also counts entries inside an otherwise accepted record that failed to parse; they are dropped by the rewrite, and a failed rewrite of such a record never withdraws its valid entries. An update keeps the record and only restamps its product version (owner decision 2026-12-18); a failed restamp is reported on `gateway.activation.persist` and keeps the record. The `unreadable`, `format-changed` and `foreign-installation` lines carry the number of entries the discarded record held (0 only when the file could not be parsed at all). `ownerCheck` appears on the `restored` and `discarded` lines of a start only when the record was read although the owner check of Windows had no answer: `not-run` (the check did not start, was too slow or broke off; `security.windows-owner-private.refused` names why) or `inconclusive` (it answered but could not inspect this file). `change: kept` means that the record could not be read just now (`count` 0, `completeness: unknown`): it stays as it is, and the next change of the activated set reads it again. If another program still holds it and the change must be stored, it is replaced, with `discarded`, reason `unreadable` and `completeness: unknown`. A record refused for its permissions (the owner check says no, or this account may not open it) is never replaced or withdrawn: a write renames it first (`set-aside`, `completeness: unknown`), and a rename that fails stops the write. An owner-private refusal on restore also emits `kept` and a
+`server.diagnostic.failure` for `gateway.activation.restore` with `OwnerPrivateFileRefused`.
+The zero count means the number of stored entries is unknown. A later successful private read
+checks all bindings again. Only activated models are offered by the Chat picker and elected as an automatic
 default (Chat create and the Workbench prefer activated models over a better-ranked inactive one);
 a pick or a Send in Chat and a pick or Start in the Coding Workbench never start a basic-chat check.
 The Workbench proves tool calling and context only for an activated model. Startup still probes the
@@ -2282,7 +2703,8 @@ installation; when the UI database was created again beside it, the outcome is `
 `not-configured`, `not-activated`, `unreadable`, `unread`, `failed`), body-free. `ownerCheck`
 appears when the file was read although the owner check of Windows had no answer (as for
 `gateway.activation.persistence`); only then must the model be activated, else the outcome is
-`not-activated`. `unread` means that another program held the file: it stays as it is, and until it is read again
+`not-activated`. `unread` covers a file held by another program and an owner-private refusal
+(`gateway.model-choice.read`, `OwnerPrivateFileRefused`): it stays as it is, and until it is read again
 the model list names no model for a new Chat. After either of the two the Workbench route answers
 503 instead of "no choice" (also while the installation identity cannot be read). While the choice does not
 count for one of these reasons, or its model is not configured or not conversation-ready, a completed Chat
@@ -2363,7 +2785,7 @@ attempt and failure. Only an admitted send records the Chat dispatch before its 
 `reasoningEffort` on that line is the value sent, not always one a person chose. The server can also send an effort that it merely prefers (memory learning prefers `low`, Jira draft batches prefer no reasoning, sent as
 `none`), and `none` also replaces the selected effort on a model that requires it for tool calls.
 `reasoningPreference` says what became of such a preferred effort: `sent`, `held-back` (the
-deployment has not been seen reasoning yet), `omitted` (the provider rejected the value) or
+model does not list the effort and the deployment has not been seen reasoning yet), `omitted` (the provider rejected the value) or
 `overridden` (an explicit effort or the tool-calling rule decided).
 
 Circuit admission that cannot fit a caller's remaining budget emits `gateway.circuit.wait` with
@@ -2407,14 +2829,17 @@ to fit the model (`trimmed`) or could not fit a single one (`refused`), with the
 the prompt size and the input budget.
 `client.knowledge-catalog.unavailable` records the six counts of a Knowledge Pod picker that offered
 no usable pod (pods, ready pods, sets, bound, missing, not ready), never a name, path or id.
-`search.knowledge-pod.ranked` records one completed Knowledge Pod search, the question's own or a
+`search.knowledge-pod.ranked` counts observed group frequencies above the scope size in
+`excessiveGroupCount` before bounding their weights. It records one completed Knowledge Pod search, the question's own or a
 follow-up one, under the correlation its caller passes: mode, strategy and duration, the admitted and
 refused pods, the candidates of both lanes, and what each ranking rule did (weighted terms and
 passages, rare exact terms, lifted dense leaders, reads that ended at their bound). A search without a
 result says why in a closed reason. The weighed terms and passages and the exact-term passages are
 work done, so each part of a question adds its own. A keyword pass that failed raises the line to
 `warn` with a closed error kind; the search then answers from the dense lane and the keyword passes
-that completed. Never a question, a term, a passage or a pod name.
+that completed. `vectorRefreshFallbackCount` counts vector partitions sent to the fallback path because
+the search could not confirm the index was current. Never a question, a term, a passage or a
+pod name.
 `search.citations.reconciled` records numeric-reference and file-location reconciliation for
 Knowledge Pod, connected-folder, multi-source and hybrid answers under the request correlation.
 `citationKind` distinguishes `numeric` from `file`; hybrid answers may emit one line of each kind.
@@ -2429,7 +2854,12 @@ without a knowledge tool turn also carries the prompt-only follow-up search (#47
 dispatched search, also one that failed or found nothing new; a repeated query is never dispatched.
 A Knowledge Pod answer also carries its coverage-weighted keyword ranking (#4798) as
 `lexicalCandidateCount` and `lexicalPartialCoverageCount`, the keyword candidates that covered only
-part of the question; never the matched terms. `gateway.discovery.alias-intersection` carries
+part of the question; never the matched terms. `retainedToolAction` marks an answer that directs the
+person to the recorded tool result when the Pod supplies no evidence. The log carries no answer
+text or tool result bodies.
+`client.stage.started` and `client.stage.settled` mark the wait for an empty connector list to
+refresh before the overview announces a zero Pod count (`knowledge-pod-count-refresh`).
+`gateway.discovery.alias-intersection` carries
 the `role` discovery gave each alias (`chat`, `embedding`, `voice`, `rerank`, `unsupported`), and
 `gateway.reranker.setup.resolved` records once per committed setup whether a discovered reranker was
 `wired`, `kept-existing` or `probe-failed` (at `warn`, with a diagnostic), with candidate and probe
@@ -2563,10 +2993,16 @@ complete, so the timeline grows from the runtime's delta events: the same line c
 previous line, the deltas that grew a live part (`liveDeltaCount`), the ones that extended nothing
 (`liveDroppedCount`), the parts whose complete text did not extend what was shown
 (`liveDivergedCount`) and the events folded into earlier history reads (`mergedEventCount`). It also
+counts background shell handoffs (`shellLaunchCount`) and recognized terminal reports
+(`shellEndCount`). These counts cover the history pass, including calls outside verification.
+They omit job identities and command data. The verified commit gate records a concurrent attempt
+as `checkout-busy`. The projection also
 counts the native tool calls of the pass that ended in an error (`toolErrorCount`) and, of those, the
 calls the runtime refused for their arguments before the tool ran and asked the model to repeat
 (`toolArgumentErrorCount`, matched on the runtime's own message and pinned on the real binary, #4546);
-never the message itself. A sync
+never the message itself. `automationPromptCount` counts newly projected scheduled prompts that
+anchor a turn. It omits the prompt, message id and automation metadata. A missing parent records
+`stage=history:reason=opencode-v2-parent-message-missing` on the existing history diagnostic. A sync
 reads and projects only a bounded tail of the newest messages once the earlier pass is committed and
 caught up (#4104): the projection plans an anchor message, the read ends there, and the older messages
 are carried over unchanged. The runtime completes a streamed part in place, so every message from the
@@ -2660,6 +3096,10 @@ otherwise it lasts until the configuration changes or Keiko restarts (state
 `learned-until-restart`). A demands file that cannot be read or is damaged records
 `reasoning-demands.read`, one that cannot be written `reasoning-demands.write`, both under the
 correlation of the request that asked.
+If the kernel session probe fails, on Windows with PowerShell and with `wevtutil.exe`, the server records `coding-runtime.check-boot` on
+`coding-runtime.lifecycle` under the startup correlation. It keeps unresolved reservations.
+The verified commit operation reports `checkout-busy` on a conflicting writer. The lifecycle
+diagnostic contains no kernel identifiers, probe output, command line or checkout name.
 
 For the authenticated native Coding path, the separate explicit provider policy
 `reasoningContinuation: "required-with-tools"` uses the existing native session as the sole
@@ -2693,7 +3133,31 @@ and stays. Browser clips are normalized in memory to mono PCM16 WAV;
 normalization failures use the existing body-free client diagnostic sink (ADR-0100 D8).
 
 Chat draft persistence uses `chat.draft.operation` for the read/save lifecycle and HTTP status.
+The same operation with `surface: git-commit` follows a paired Git message read or save.
+A 404 covers an unavailable owner, a 409 a stale revision. Neither the text, checkout identifier
+nor repository location is a field.
+The composer records `saved-draft-size-conflict` when combined drafts exceed the existing size
+limit and it keeps the saved version and the new edit separate for explicit resolution.
+It records `draft-size-refused` when the edit itself exceeds the save limit and remains editable
+in the composer.
+`submission: accepted-turn` records that the private response retained only the unsent part of a
+composer edit already held by the canonical conversation.
+"Clear" under the Workbench input records `coding-task-draft-cleared` as a
+`client.composer.activity`, and "Undo" records `coding-task-draft-restored` with the same
+correlation id. Neither carries the task text.
+
+When text was typed before the saved draft was first read, `client.composer.activity` records
+`saved-draft-joined` once both texts were joined in the composer, in Chat and in the Coding
+Workbench. A send that took the typed text first leaves only the older draft and records no join.
 The Coding Workbench composer reuses that store per Workbench window (`surface: "coding-workbench"`).
+When New task waits for the current draft or workspace, `client.composer.activity` records
+`coding-task-reset-deferred`. The same correlation identifies the eventual `coding-task-reset`
+or a `coding-task-reset-superseded` when a newer repository or History selection replaces it.
+Lines about a request a turn summary offered also carry `workbenchDraft: "request"`.
+The composer records `summary-draft-retained` after a successful send when the shown summary
+request has the same text and belongs to a newer edit. The private draft keeps that edit.
+It records `summary-draft-recovery-shown` when an earlier request still has a private edit to save
+and its recovery appears outside the current composer.
 Once a paired request is recognized as a Workbench Close, its terminal save line also carries
 `saveOperation: "close"` and the closed `closeDecision`. The transaction distinguishes
 `acknowledged`, `stale-revision`, and `pending-review`. Other recognized Close refusals or errors
@@ -2959,6 +3423,16 @@ when rollback also fails.
 
 ## Portable launch policy context
 
+`portable.launch.handoff` records the installed launcher's disposition. A successful return means
+the launcher accepted the request. Its own lifecycle evidence records whether the UI started or
+was reopened. Failures before delegation remain in the clicked invocation's failure record. The
+installed launcher records its own diagnostics after delegation. The clicked Windows launcher
+can display the relayed closed reason after its progress window closes. `feedback-unavailable`
+records a refused relay while the installed launcher keeps its own presentation.
+When the installed launcher ends non-zero for any reason other than a bootstrap refusal, the
+clicked invocation also records `portable.launch.failed` with reason `launch-error`, even if the
+installed side recorded its own, because the installed CLI may never have run.
+
 `portable.launch.failed` retains the first closed launch `reason`, the `launcherBox` note outcome,
 and `smartAppControl` (`on`, `evaluation`, `off`, `unknown`, `not-windows`). The policy is inspected
 only after a failed start through the existing trusted Windows system-binary resolver. Query errors,
@@ -2991,6 +3465,24 @@ accessory policy was refused, activation still requested) or `failed` (the AppKi
 `helperLegacyActivation` says whether the legacy `app.activate()` the helper calls after it
 returned or failed. `unknown` means no report (Windows). A complaint that the picker "selects nothing" is read from
 this line first (#4596).
+
+For slow opens (#5051), read the following optional integer durations on the same line. The clock
+starts when the open route begins. The helper returns its samples on pick or cancel. The log stores
+only differences in milliseconds. Neither the title nor a path, window handle or timestamp is evidence.
+
+- `dialogBeforeSpawnMs` covers the route through helper preparation, including any default location check.
+- `dialogHostMs` covers runner entry to the first helper mark (including the fixed module import on Windows).
+- Windows splits the next interval into `dialogConfigMs` (stdin and decoding), `dialogFormsMs`
+  (load Forms), `dialogCompileMs` (compile C#) and `dialogSetupMs` (owner and picker preparation).
+- `dialogShowCallMs` totals the time from route entry to the blocking native call on either platform.
+- Windows `dialogVisibleMs` totals the time from route entry to the first timer tick that sees a
+  visible enabled popup belonging to the owner. Subtract `dialogShowCallMs` for the wait inside the
+  modal call. The modal message loop can delay sampling. A missing field means no observation.
+  Check foreground placement separately. A window can be visible behind another window.
+
+The correlated HTTP duration includes time spent choosing and validating the selection. Compare the
+click-to-request interval separately when the reported delay exceeds the server samples. Missing
+or inconsistent clock samples leave durations absent.
 
 ## Pairing denials
 
@@ -3087,7 +3579,7 @@ a link, a FIFO or other non-regular file, a file others may read, a file other t
 own artifact, the file channel on Windows, or outside the length bounds). A browser that can never pair is
 read from this line first; it never carries the secret or the file's path (ADR-0141 F3).
 
-`git.delivery.commit-refused` is written once for every interactive commit on a prepared branch that was refused or failed (the bound lane, ADR-0006). It carries the closed `refusal`: `not-on-prepared-branch`, `authority-lapsed`, `sequencer-in-progress`, `sequencer-unreadable` (the read failed; `frames`, `causeChain` and `failureKind` name the error, never its text), `index-changed` (the final proof and the single `update-ref` run under Git's `index.lock`; the live index no longer yields the tree the commit was built from, or it has conflicts; nothing is moved), `index-locked` (another Git process holds the repository's `index.lock`, or a stale one stayed after a crash; the lock is never taken over or removed, nothing is moved, and the person retries or removes a stale `.git/index.lock` when no Git process runs), `empty-message`, `message-invalid`, `message-too-large` (the effective message exceeds the 64 KiB bounded input), `cleanup-unavailable` (the `commit.cleanup` mode or the comment marker cannot be read, Git itself rejects it, or `auto` finds no free comment character; result `precondition-failed`), `landed-after-failure` (see below), `nothing-to-commit`, `ref-symbolic` (the branch ref is a symbolic ref; nothing is moved, result `precondition-failed`; the verified commit lane writes this line too, for this refusal only), `ref-moved` (the compare-and-swap on the HEAD the commit was built on failed; the result code is `conflict` and nothing was written), `checkout-unreadable`, `revision-unreadable`, `git-command-failed`, `interrupted` and `unexpected-error`. Every refusal other than `ref-moved` answers `precondition-failed`. The bound commit also writes the reflog entry `git commit` writes (`commit: <first line>` or `commit (initial): <first line>`, on the branch and on HEAD) and removes the merge state a successful `git commit` removes, but only the files whose digest it read under the lock and only while no merge, cherry-pick or revert has begun; otherwise they stay and `git.index-transaction.cleanup-incomplete` (`caller` `commit-state`) reports them. The message is cleaned by Git itself according to the effective `commit.cleanup` (`cleanup-unavailable` when the mode cannot be read or is invalid), so both commit lanes record the same bytes (ADR-0084, #4491). A late failure of `update-ref` after the branch already names the new commit is a success: it records `landed-after-failure` and the result carries the closed `completionNote` `recorded-despite-late-error`, which the Git window shows in English and German. A non-zero `update-ref` is `ref-moved` (result `conflict`) only when the branch tip differs from the value the commit was built on; with the tip unchanged (a held ref lock, for example) it is `git-command-failed` and the plain `precondition-failed`. A throwing log port never replaces the refusal; its lost line surfaces as the process warning `KEIKO_GIT_COMMIT_REFUSAL_UNREPORTED`. When the merge-state cleanup itself throws, `git.index-transaction.cleanup-incomplete` (`caller` `commit-state`) carries `failureKind`, `frames` and `causeChain`.
+`git.delivery.commit-refused` is written once for every interactive commit on a prepared branch that was refused or failed (the bound lane, ADR-0006). It carries the closed `refusal`: `not-on-prepared-branch`, `authority-lapsed`, `sequencer-in-progress`, `sequencer-unreadable` (the read failed; `frames`, `causeChain` and `failureKind` name the error, never its text), `index-changed` (the final proof and the single `update-ref` run under Git's `index.lock`; the live index no longer yields the tree the commit was built from, or it has conflicts; nothing is moved), `index-locked` (another Git process holds the repository's `index.lock`, or a crashed Git left its own; such a lock is never taken over or removed (a lock a crashed Keiko left is released before the write, see `git.leftover-lock.released`), nothing is moved, and the person retries or removes a stale `.git/index.lock` when no Git process runs), `empty-message`, `message-invalid`, `message-too-large` (the effective message exceeds the 64 KiB bounded input), `cleanup-unavailable` (the `commit.cleanup` mode or the comment marker cannot be read, Git itself rejects it, or `auto` finds no free comment character; result `precondition-failed`), `landed-after-failure` (see below), `nothing-to-commit`, `ref-symbolic` (the branch ref is a symbolic ref; nothing is moved, result `precondition-failed`; the verified commit lane writes this line too, for this refusal only), `ref-moved` (the compare-and-swap on the HEAD the commit was built on failed; the result code is `conflict` and nothing was written), `checkout-unreadable`, `revision-unreadable`, `git-command-failed`, `interrupted` and `unexpected-error`. Every refusal other than `ref-moved` answers `precondition-failed`. The bound commit also writes the reflog entry `git commit` writes (`commit: <first line>` or `commit (initial): <first line>`, on the branch and on HEAD) and removes the merge state a successful `git commit` removes, but only the files whose digest it read under the lock and only while no merge, cherry-pick or revert has begun; otherwise they stay and `git.index-transaction.cleanup-incomplete` (`caller` `commit-state`) reports them. The message is cleaned by Git itself according to the effective `commit.cleanup` (`cleanup-unavailable` when the mode cannot be read or is invalid), so both commit lanes record the same bytes (ADR-0084, #4491). A late failure of `update-ref` after the branch already names the new commit is a success: it records `landed-after-failure` and the result carries the closed `completionNote` `recorded-despite-late-error`, which the Git window shows in English and German. A non-zero `update-ref` is `ref-moved` (result `conflict`) only when the branch tip differs from the value the commit was built on; with the tip unchanged (a held ref lock, for example) it is `git-command-failed` and the plain `precondition-failed`. A throwing log port never replaces the refusal; its lost line surfaces as the process warning `KEIKO_GIT_COMMIT_REFUSAL_UNREPORTED`. When the merge-state cleanup itself throws, `git.index-transaction.cleanup-incomplete` (`caller` `commit-state`) carries `failureKind`, `frames` and `causeChain`.
 
 ## Browser stream capacity
 
@@ -3187,6 +3679,20 @@ stay in the CLI control log. For portable registration the path is a network sha
 with `permission-denied` or `unavailable`. That event stays in the CLI control log. The event
 carries no path or file contents.
 
+## Damaged and blocked data
+
+`store.quarantined` is written when the UI database could not be read and was put aside: `sidecars`
+counts the files that moved with it, and `reopened` says whether the new, empty database opened.
+`store.damaged-notice-closed` records that a person closed the notice about it; `fileCount` is the
+number of files it named. Neither line carries a path.
+
+`update.runtime.state-write` with `state: damaged-put-aside` means that an unreadable update
+record without a trace of an unfinished update was renamed before the next write.
+
+A start that a data folder stops records its closed reason in the launcher's failure line:
+`data-folder-in-use`, `data-from-newer-version`, `update-record-damaged`, `disk-full` or
+`data-folder-not-writable`.
+
 ## A state folder Keiko does not recognise
 
 Both lines lie in the log of the profile folder (`<home>/.keiko/logs`). Neither carries a path.
@@ -3219,3 +3725,68 @@ The `diagnostic-readiness-notice` stage starts when the browser shows the inform
 about incomplete support reports. It settles when the message leaves the row. The stage carries
 its correlation id and display duration. The health diagnostics and report creation retain their
 own evidence.
+
+## Ask Human standalone edge
+
+`ask-human.standalone.edge` records standalone process startup and shutdown, HTTP bearer rotation,
+refused writer ownership, and refused local requests. The line carries a phase, a closed reason,
+the correlation id, and a structured failure kind when applicable. It never includes a host,
+port, header value, question, answer, credential, page link, page proof or file path. The shared
+Ask Human owner records request and resume state through `ask-human.request` in the same Activity Log.
+The request kind is `needs_internet` or `needs_source`. A person's refusal has the normal
+`declined` phase. An authenticated form that needs correction can redisplay a credential-floored
+draft. The draft stays in the response to the person and contributes no text to either operation.
+
+## Ask Human in the app
+
+`ask-human.settings` records changes to the paired browser's Ask Human setting. It carries the
+new setting and the correlation id. Changes apply before the next request commits. A decision on
+an already open request still uses the normal paired browser boundary.
+
+`ask-human.workbench` records `parked` when OpenCode has stopped after the durable request, `waking`
+when the request is settled and the live run can collect it, and `delivered` when the gateway
+observes a provider dispatch for the matching completed native tool result. The request id links these states to
+`ask-human.request` in the support timeline. The lines include the correlation id and carry no
+question, reference, answer, native history, or credential.
+
+### Knowledge store upgrade
+
+`knowledge.store.migrated` records the previous and committed schema versions, elapsed time in
+milliseconds and whether the upgrade included the v36 vector index. Its correlation identifies the
+upgrade. Fresh installs and subsequent opens at the current version have no upgrade to report.
+
+### Tool probe rejection
+
+`gateway.readiness.compatibility-retry.skipped` carries a closed provider code and parameter
+for readable shape rejections. An unknown value becomes `other`. An unreadable reply keeps its
+existing read diagnostic. The line contains no provider text or request body.
+
+### Strict memory retrieval
+
+`chat.context.selected` records the size of the eligible memory pool (`lexicalPoolCount`), distinct
+query words classified as common in that pool or message background (`commonQueryWordCount`),
+and candidates rejected by the strict relevance rule (`lexicalFloorDropCount`). This last count
+precedes budget selection and includes profile facts that the profile later supplies separately.
+`belowFloorMemoryCount` excludes those supplied facts. No query words or memory bodies enter the log.
+
+### Recovery at startup
+
+When restart recovery saves a published answer, `store.opened` carries
+`recoveredAnswerCount` after the transaction succeeds. A normal open omits the
+field. No question, answer, identifier, or file location enters that evidence.
+The damaged-data notice also covers a truncated editor user record. Its existing
+`store.damaged-notice-closed` event uses the store value `editor` and the file
+count. The notice lists the local backup location for the person.
+`editor.settings.put-aside` records that the first settings read saved that backup and removed the
+damaged file; `byteCount` is its size. Neither line carries a path or a setting.
+
+A refused write of a published chunk does not fail the answer. The turn reports it once as a server
+diagnostic for `chat.answer.checkpoint` and writes no further chunks, so a recovered answer never
+has a hole.
+
+### A start refused because Git did not answer
+
+`git.runtime-identity` with state `failed` names the Git call that gave no answer: `gitProbe`
+(`config`, `version` or `read`), `gitFailure` (`not-started`, `exit-nonzero`, `unreadable`, or
+`version-unsupported` for a Git too old for a partial clone) and, when the operating system or Git
+gave one, `systemErrorCode` or `exitCode`. No path, output or URL is recorded.

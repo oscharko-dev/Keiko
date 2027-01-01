@@ -181,6 +181,7 @@
         }
       }
     </style>
+    <link rel="stylesheet" href="reference-layout.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -256,7 +257,12 @@
             the component must define and document that state.
           </p>
         </div>
-        <div class="card" style="padding: 14px 24px; overflow-x: auto">
+        <section
+          class="card c-scroll-region"
+          aria-label="State token matrix"
+          tabindex="0"
+          style="padding: 14px 24px"
+        >
           <table class="matrix" id="mx">
             <thead>
               <tr>
@@ -278,7 +284,7 @@
               <!-- filled by JS -->
             </tbody>
           </table>
-        </div>
+        </section>
         <div class="note" style="margin-top: 18px">
           <span class="tag" style="color: var(--accent-text)">Rule</span>
           <div>
@@ -395,5 +401,6 @@
       }).join("");
     </script>
     <script src="theme-control.js"></script>
+    <script src="reference-reading.js"></script>
   </body>
 </html>

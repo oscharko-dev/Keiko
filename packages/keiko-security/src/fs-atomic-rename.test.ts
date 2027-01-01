@@ -1,6 +1,7 @@
 import {
   existsSync,
   mkdtempSync,
+  readdirSync,
   readFileSync,
   realpathSync,
   rmSync,
@@ -15,6 +16,7 @@ import {
   WINDOWS_ATOMIC_RENAME_STATE_FILE_BACKOFF_MS,
   atomicPublishRename,
   atomicPublishTreeSwap,
+  putDatabaseAside,
   withCwdOutsideTree,
   type AtomicPublishRenameFn,
 } from "./fs-atomic-rename.js";
@@ -438,6 +440,34 @@ describe("withCwdOutsideTree", () => {
       expect(first).toEqual(expect.any(String));
       if (typeof first !== "string") return;
       expect(realpathSync(first)).toBe(realpathSync(dirname(dir)));
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
+
+describe("putDatabaseAside", () => {
+  it.each([
+    ["the file alone", [""]],
+    ["the file with its write-ahead files", ["", "-wal", "-shm"]],
+    ["write-ahead files whose database is gone", ["-wal"]],
+  ])("keeps %s whole under one time stamp", (_name, endings) => {
+    const dir = mkdtempSync(join(tmpdir(), "keiko-put-aside-"));
+    try {
+      const target = join(dir, "keiko.db");
+      for (const ending of endings) writeFileSync(`${target}${ending}`, `kept${ending}`);
+      const { quarantinedPath, sidecarQuarantinePaths } = putDatabaseAside(target);
+      const stamp = quarantinedPath.slice(`${target}.corrupt.`.length);
+      expect(readdirSync(dir).sort()).toEqual(
+        endings.map((ending) => `keiko.db${ending}.corrupt.${stamp}`).sort(),
+      );
+      expect(sidecarQuarantinePaths).toEqual(
+        endings
+          .filter((ending) => ending !== "")
+          .map((ending) => `${target}${ending}.corrupt.${stamp}`),
+      );
+      for (const ending of endings)
+        expect(readFileSync(`${target}${ending}.corrupt.${stamp}`, "utf8")).toBe(`kept${ending}`);
     } finally {
       rmSync(dir, { recursive: true, force: true });
     }

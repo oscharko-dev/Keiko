@@ -1,7 +1,8 @@
 // #189 citation attachment: a connector answer is cited only when the model emitted markers.
 // Missing markers are not treated as "no evidence", but the server must not claim that every
 // prompt reference was cited after the fact.
-import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { transcriptReportsToolAction } from "./chat-tool-turn.js";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
 import {
@@ -48,6 +49,7 @@ import {
   CallerAttemptAdmissionError,
   CancelledError,
   ConfigInvalidError,
+  EMBEDDING_NORMALIZATION,
   TransportError,
   type NormalizedResponse,
   ContextOverflowError,
@@ -545,7 +547,8 @@ afterEach(() => {
 });
 
 describe("local-knowledge answer-only memory boundary", () => {
-  it.each([undefined, "alpha"])(
+  const broadQuestion = "compare and summarize alpha across all of the available sources";
+  it.each([undefined, "alpha", broadQuestion])(
     "keeps memory out of retrieval and consumes the resolved query %s",
     async (retrievalContent) => {
       const embeddingModelId = "text-embedding-3-small";
@@ -632,6 +635,7 @@ describe("local-knowledge answer-only memory boundary", () => {
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       expect(embeddingInputs.join("\n")).not.toContain(memoryMarker);
       if (retrievalContent !== undefined) expect(embeddingInputs).toContain(retrievalContent);
+      if (retrievalContent === broadQuestion) expect(embeddingInputs).toContain("alpha");
       const answerPrompts = modelPrompts.filter((prompt) =>
         prompt.includes("Indexed knowledge scope:"),
       );
@@ -1019,6 +1023,7 @@ function weakSupportReply(
 }
 
 interface AskOptions {
+  readonly maxExcerptChars?: number;
   readonly groundedAnswers?: { readonly ownAssessment?: "allowed" | "disabled" };
   // Receives the system prompt of every answer-generation call.
   readonly systemPrompts?: string[];
@@ -1087,9 +1092,12 @@ describe("weakly supported citations", () => {
       displayName: "Release Checklist",
       capsuleId: `cap-weak-${capsuleSuffix}`,
       sourceId: `src-weak-${capsuleSuffix}`,
-      text: "The release checklist covers signing, notarization and upload.",
-      // One chunk, so reference [1] is the whole sentence the claims are compared with.
-      chunkingOptions: { maxTokens: 64, minTokens: 0, overlapTokens: 0 },
+      text:
+        options.maxExcerptChars === undefined
+          ? "The release checklist covers signing, notarization and upload."
+          : "The release checklist covers signing, notarization and upload. ".repeat(24),
+      // One chunk, so reference [1] is the whole source the claims are compared with.
+      chunkingOptions: { maxTokens: 512, minTokens: 0, overlapTokens: 0 },
     });
     updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
     knowledgeStore.close();
@@ -1143,6 +1151,9 @@ describe("weakly supported citations", () => {
         ...(options.groundedAnswers === undefined
           ? {}
           : { groundedAnswers: options.groundedAnswers }),
+        ...(options.maxExcerptChars === undefined
+          ? {}
+          : { grounding: { maxExcerptChars: options.maxExcerptChars } }),
       },
       configPresent: true,
       evidenceStore: {
@@ -1171,6 +1182,75 @@ describe("weakly supported citations", () => {
     expect(result.status, JSON.stringify(result.body)).toBe(200);
     return result.body as GroundedAnswer;
   }
+
+  it.each([undefined, "not-dispatched", "unknown", "succeeded"] as const)(
+    "reports recorded tool status without accepting a model claim (outcome: %s)",
+    async (outcome) => {
+      const content =
+        "I submitted the release request. The documents do not say anything about this.";
+      const correlationId = `action-report-${String(outcome)}`;
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      try {
+        const reportsToolAction = transcriptReportsToolAction([
+          {
+            call: { id: "call-1", name: "fixture.change", arguments: {} },
+            ...(outcome === undefined ? {} : { mutationOutcome: outcome }),
+          },
+        ]);
+        const answer = await askWith(content, correlationId, undefined, correlationId, {
+          chatToolTurn: answeringToolTurn({ reportsToolAction }),
+        });
+        expect(answer).toMatchObject({
+          content: reportsToolAction
+            ? "No evidence found in the selected knowledge scope. See the tool result for the recorded outcome."
+            : "No evidence found in the selected knowledge scope.",
+          noEvidence: true,
+          noEvidenceReason: "no-evidence",
+          citations: [],
+        });
+        const line = sink.events.find((event) => event.op === "search.citations.reconciled");
+        expect(line?.correlationId).toBe(correlationId);
+        expect(line?.extra?.retainedToolAction).toBe(reportsToolAction ? true : undefined);
+        expect(JSON.stringify(line)).not.toContain("submitted the release request");
+      } finally {
+        resetServerLogger();
+      }
+    },
+  );
+
+  it("reports a recorded tool action even when the answer prompt had a shortened passage", async () => {
+    const correlationId = "shortened-action-report";
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const systemPrompts: string[] = [];
+      const answer = await askWith(
+        "I submitted the release request. The documents do not say anything about this.",
+        correlationId,
+        undefined,
+        correlationId,
+        {
+          maxExcerptChars: 500,
+          systemPrompts,
+          chatToolTurn: answeringToolTurn({ reportsToolAction: true }),
+        },
+      );
+      expect(systemPrompts[0]).toContain("cut short");
+      expect(answer).toMatchObject({ noEvidence: true, noEvidenceReason: "no-evidence" });
+      expect(answer.content).not.toContain("shortened passages");
+      expect(answer.content).toContain("See the tool result for the recorded outcome.");
+      expect(answer.content).not.toContain("I submitted the release request");
+      const line = sink.events.find((event) => event.op === "search.citations.reconciled");
+      expect(line).toMatchObject({
+        correlationId,
+        extra: { retainedToolAction: true },
+      });
+      expect(line?.extra).not.toHaveProperty("passagesShortened");
+    } finally {
+      resetServerLogger();
+    }
+  });
 
   it("keeps the unrelated-evidence citation navigable but marks its support unverified", async () => {
     const answer = await askWith("The SOC2 control requires quarterly access reviews [1].", "soc2");
@@ -3139,6 +3219,63 @@ describe("local-knowledge retrieval activity", () => {
     }
   });
 
+  it.each([true, false])(
+    "attributes a cut only to its own Pod (initial passage: %s)",
+    async (initial) => {
+      const knowledgeStore = openKnowledgeStore({
+        dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
+      });
+      try {
+        const shortened = await seedCapsuleWithVectors(knowledgeStore, {
+          displayName: "Shortened Member",
+          capsuleId: "cap-shortened-member",
+          sourceId: "src-shortened-member",
+        });
+        const whole = await seedCapsuleWithVectors(knowledgeStore, {
+          displayName: "Whole Member",
+          capsuleId: "cap-whole-member",
+          sourceId: "src-whole-member",
+        });
+        const selected: SelectedLocalKnowledgeScope = {
+          capsules: [
+            requireCapsule(knowledgeStore, shortened.capsuleId),
+            requireCapsule(knowledgeStore, whole.capsuleId),
+          ],
+          scopeKind: "capsule-set",
+          scopeLabel: "Activity Set",
+        };
+        const references = [
+          ...(initial ? [retrievalActivityReference(shortened.capsuleId, shortened.sourceId)] : []),
+          retrievalActivityReference(whole.capsuleId, whole.sourceId),
+        ];
+        const grounded = {
+          ...result({ answer: "No evidence found in the selected scope.", references }),
+          passagesShortened: true,
+          shortenedCapsuleIds: new Set([shortened.capsuleId]),
+        };
+        const activity = buildKnowledgePodRetrievalActivity({
+          store: knowledgeStore,
+          sources: [
+            {
+              selected,
+              result: retrievalActivityResultFromScoped(grounded, [], "passages-shortened"),
+            },
+          ],
+        });
+        const [shortenedPod, wholePod] = [shortened, whole].map(({ capsuleId }) =>
+          activity.pods.find(({ podId }) => podId === capsuleId),
+        );
+        expect(shortenedPod).toMatchObject({
+          state: "searched",
+          reasonCodes: ["searched", "passages-shortened"],
+        });
+        expect(wholePod).toMatchObject({ state: "searched", reasonCodes: ["searched"] });
+      } finally {
+        knowledgeStore.close();
+      }
+    },
+  );
+
   it("keeps mixed-readiness set activity reasons on the affected members", async () => {
     const knowledgeStore = openKnowledgeStore({
       dbPath: resolveKnowledgeStorePath({ runtimeStateDir: rescueTmp }),
@@ -4256,29 +4393,33 @@ async function seedFailClosedChat(slug: string): Promise<FailClosedChat> {
   });
 }
 
-async function askFailClosedChat(
-  chat: FailClosedChat,
-  assistantAnswer: string,
-  requestId: string,
-): Promise<LocalKnowledgeAnswer> {
+function failClosedDeps(model: ModelPort, chatModels = ["chat-model"]): UiHandlerDeps {
   const embeddingModelId = "text-embedding-3-small";
   const adapter = scriptedAdapter();
-  const deps: UiHandlerDeps = {
+  return {
     config: {
-      providers: [testProvider("chat-model"), testProvider(embeddingModelId)],
+      providers: [...chatModels.map(testProvider), testProvider(embeddingModelId)],
       circuitBreaker: { failureThreshold: 5, cooldownMs: 30_000, halfOpenProbes: 2 },
-      capabilities: [chatCapability("chat-model"), embeddingCapability(embeddingModelId)],
+      capabilities: [...chatModels.map(chatCapability), embeddingCapability(embeddingModelId)],
     },
     configPresent: true,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
     env: {},
     redactor: (value: unknown): unknown => value,
     registry: createRunRegistry(),
-    modelPortFactory: () => answerModel(assistantAnswer, requestId),
+    modelPortFactory: () => model,
     store: rescueStore,
     uiDbPath: join(rescueTmp, "keiko-ui.db"),
     localKnowledgeEmbeddingRequest: adapter.request,
   };
+}
+
+async function askFailClosedChat(
+  chat: FailClosedChat,
+  assistantAnswer: string,
+  requestId: string,
+): Promise<LocalKnowledgeAnswer> {
+  const deps = failClosedDeps(answerModel(assistantAnswer, requestId));
   const result = await handleLocalKnowledgeGroundedAsk(
     chat,
     { chatId: chat.id, content: "alpha beta", modelId: "chat-model" },
@@ -4288,6 +4429,98 @@ async function askFailClosedChat(
   expect(result.status, JSON.stringify(result.body)).toBe(200);
   return result.body as LocalKnowledgeAnswer;
 }
+
+describe("broad query rewrite", () => {
+  async function ask(
+    chat: FailClosedChat,
+    deps: UiHandlerDeps,
+    id: string,
+    modelId = "chat-model",
+  ): Promise<void> {
+    const result = await handleLocalKnowledgeGroundedAsk(
+      chat,
+      {
+        chatId: chat.id,
+        content: "compare and summarize alpha across all of the available sources",
+        modelId,
+      },
+      deps,
+      new AbortController().signal,
+      undefined,
+      id,
+    );
+    expect(result.status, JSON.stringify(result.body)).toBe(200);
+  }
+
+  afterEach(() => {
+    vi.restoreAllMocks();
+    vi.useRealTimers();
+    resetServerLogger();
+  });
+
+  it("searches directly after a rewrite deadline and retries after a minute", async () => {
+    const chat = await seedFailClosedChat("rewrite");
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const deadline = new AbortController();
+    const nativeTimeout = AbortSignal.timeout.bind(AbortSignal);
+    vi.spyOn(AbortSignal, "timeout").mockImplementation((ms) =>
+      ms === 750 && !deadline.signal.aborted ? deadline.signal : nativeTimeout(ms),
+    );
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const answer = answerModel("Alpha beta grounded evidence [1].", "rewrite-answer");
+    const fast = answerModel('{"queries":["grounded evidence"]}', "rewrite-fast");
+    let attempts = 0;
+    const deps = failClosedDeps(
+      {
+        call: (request, signal) => {
+          if (!request.messages[0]?.content.includes("Rewrite broad")) {
+            return answer.call(request, signal);
+          }
+          attempts += 1;
+          if (attempts > 1) return fast.call(request, signal);
+          deadline.abort(new DOMException("deadline", "TimeoutError"));
+          return Promise.reject(new CancelledError("rewrite deadline"));
+        },
+      },
+      ["chat-model", "fast-model"],
+    );
+    await ask(chat, deps, "rewrite-deadline");
+    expect(attempts).toBe(1);
+    await ask(chat, deps, "rewrite-cooldown");
+    expect(attempts).toBe(1);
+    await ask(chat, deps, "rewrite-isolated", "fast-model");
+    expect(attempts).toBe(2);
+    vi.advanceTimersByTime(60_000);
+    await ask(chat, deps, "rewrite-retry");
+    await ask(chat, deps, "rewrite-restored");
+    expect(attempts).toBe(4);
+    const ranked = sink.events.filter((event) => event.op === "search.knowledge-pod.ranked");
+    expect(ranked.map((event) => event.extra?.queryVariantCount)).toEqual([1, 1, 2, 2, 2]);
+    expect(ranked[1]?.correlationId).toBe("rewrite-cooldown");
+    expect(JSON.stringify(ranked)).not.toContain("alpha");
+  });
+
+  it("tries again immediately after a failure before the deadline", async () => {
+    const chat = await seedFailClosedChat("rewrite-error");
+    const fast = answerModel('{"queries":["grounded evidence"]}', "rewrite-fast");
+    const answer = answerModel("Alpha beta grounded evidence [1].", "rewrite-answer");
+    let attempts = 0;
+    const deps = failClosedDeps({
+      call: (request, signal) => {
+        if (!request.messages[0]?.content.includes("Rewrite broad")) {
+          return answer.call(request, signal);
+        }
+        attempts += 1;
+        if (attempts === 1) return Promise.reject(new CancelledError("cancelled"));
+        return fast.call(request, signal);
+      },
+    });
+    await ask(chat, deps, "rewrite-cancelled");
+    await ask(chat, deps, "rewrite-immediate");
+    expect(attempts).toBe(2);
+  });
+});
 
 async function seedCentralGuardChat(
   displayName: string,
@@ -4305,6 +4538,7 @@ async function seedCentralGuardChat(
       identity: {
         provider: "openai",
         modelId: "retired-embedding",
+        normalization: EMBEDDING_NORMALIZATION,
         vectorDimensions: 8,
         vectorMetric: "cosine",
       },
@@ -4320,6 +4554,7 @@ async function seedCentralGuardChat(
     const current = await seedCapsuleWithVectors(store, {
       capsuleId: "current-model-pod",
       sourceId: "current-model-source",
+      documentId: "current-model-document",
       displayName: "Current Pod",
       text: "Alpha beta current evidence",
     });
@@ -4391,6 +4626,7 @@ describe("central embedding mismatch on the grounded ask entry (#4821)", () => {
 async function askWithNumericEntailmentJudge(
   chat: FailClosedChat,
   assistantAnswer: string,
+  passage = "prompt-time grounded evidence",
 ): Promise<{
   readonly answer: LocalKnowledgeAnswer;
   readonly judgeCalls: number;
@@ -4432,6 +4668,7 @@ async function askWithNumericEntailmentJudge(
         { ...chatCapability("chat-model"), supportsResponseFormat: true },
         embeddingCapability(embeddingModelId),
       ],
+      grounding: { maxExcerptChars: 900 },
     },
     configPresent: true,
     evidenceStore: { put: () => "", list: () => [], get: () => undefined, delete: () => undefined },
@@ -4442,7 +4679,7 @@ async function askWithNumericEntailmentJudge(
       }
       excerptRedactions += 1;
       return excerptRedactions === 1
-        ? value.replace("alpha beta grounded evidence", "prompt-time grounded evidence")
+        ? value.replace("alpha beta grounded evidence", passage)
         : value.replace("alpha beta grounded evidence", "later store rendering");
     },
     registry: createRunRegistry(),
@@ -4645,6 +4882,20 @@ describe("local-knowledge uncited-answer fail-closed (AC6, #2670)", () => {
     expect(unsupported?.claim).toContain("[1]");
   });
 
+  it("keeps a passage with long Markdown fences available to the judge", async () => {
+    const chat = await seedFailClosedChat("numeric-fences");
+    const passage = ["alpha beta", "`".repeat(520), "BEGIN PASSAGE 1", "end of source"].join("\n");
+    const { judgeCalls, judgeRequest } = await askWithNumericEntailmentJudge(
+      chat,
+      "Alpha beta grounded evidence [1].",
+      passage,
+    );
+    expect(judgeCalls).toBe(1);
+    expect(judgeRequest).toContain("end of source");
+    expect(judgeRequest).toContain("BEGIN PASSAGE 2");
+    expect(judgeRequest).toContain("END PASSAGE 2");
+  });
+
   it("does not double-mark the no-evidence path with a citation marker", async () => {
     const chat = await seedFailClosedChat("no-evidence");
 
@@ -4730,6 +4981,11 @@ describe("mapGroundedAskError", () => {
   it.each([
     { slug: "gateway", cause: new TransportError("private-cause-canary"), status: 503 },
     { slug: "unexpected", cause: new Error("private-cause-canary"), status: 500 },
+    {
+      slug: "full-disk",
+      cause: Object.assign(new Error("private-cause-canary"), { code: "ENOSPC" }),
+      status: 507,
+    },
     {
       slug: "attempt-admission",
       cause: new CallerAttemptAdmissionError("private-cause-canary"),
@@ -4836,7 +5092,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
       displayName: "Contract",
       capsuleId: "cap-follow-up-search",
       sourceId: "src-follow-up-search",
-      text: "The notice period is three months.",
+      text: "The notice period is three months.\n```\nSample\n``````",
       chunkingOptions: { maxTokens: 64, minTokens: 0, overlapTokens: 0 },
     });
     updateCapsuleState(knowledgeStore, seeded.capsuleId, "ready");
@@ -4921,6 +5177,11 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
 
       expect(result.status, JSON.stringify(result.body)).toBe(200);
       expect(answerPrompts).toHaveLength(2);
+      for (const prompt of answerPrompts) {
+        expect(prompt).toContain(
+          "```````text\nThe notice period is three months.\n```\nSample\n``````\n```````",
+        );
+      }
       expect(answerPrompts[0]).toContain("SEARCH: <search words>");
       expect(answerPrompts[1]).not.toContain("SEARCH: <search words>");
       expect(embeddingInputs).toContain("termination period");
@@ -5107,6 +5368,32 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     return new Set(CLAUSES.filter((clause) => prompt.includes(clause))).size;
   }
 
+  it.each([
+    ["missing", "The notice period applies to managers.", true],
+    ["supported", "The notice period for managers is three months.", false],
+  ] as const)(
+    "checks every link before answering a %s multi-hop question",
+    async (slug, text, missing) => {
+      const asked = await askPod({
+        slug: `multi-hop-${slug}`,
+        text: `The employee is a manager. ${text} The probation period is six months.`,
+        answer: (prompt) => {
+          if (prompt.includes("notice period for managers is three months")) {
+            return "The notice period is three months [1].";
+          }
+          return prompt.includes("every necessary link")
+            ? LOCAL_KNOWLEDGE_NO_EVIDENCE_ANSWER
+            : "The notice period is six months [1].";
+        },
+      });
+      expect(asked.prompts[0]).toContain("The probation period is six months");
+      if (asked.answer.groundingKind !== "local-knowledge") throw new Error("Expected Pod answer");
+      expect(asked.answer.noEvidence).toBe(missing);
+      expect(asked.answer.citations).toHaveLength(missing ? 0 : 1);
+      expect(asked.answer.content).not.toContain("six months");
+    },
+  );
+
   it("records a search that was offered and not used", async () => {
     const asked = await askPod({
       slug: "follow-up-unused",
@@ -5191,11 +5478,14 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
     expect(asked.embedded).toEqual([]);
   });
 
+  /** Room for the fixed instructions and some of the merged passages, never for all of them. */
+  const SMALL_WINDOW = 1_280;
+
   it("keeps the found passage first when the window holds fewer passages than were merged", async () => {
     const asked = await askPod({
       slug: "follow-up-fitted",
       text: HANDBOOK,
-      window: () => 1_150,
+      window: () => SMALL_WINDOW,
       answer: (_prompt, round) =>
         round === 1 ? "SEARCH: confidentiality lasts" : "Confidentiality lasts forever [1].",
     });
@@ -5220,7 +5510,7 @@ describe("local-knowledge prompt-only follow-up search (#4799)", () => {
         if (round === 1) return "SEARCH: confidentiality lasts";
         if (round > 2) return "Confidentiality lasts forever [1].";
         // What the Gateway does before it reports the overflow: the stated window is adopted.
-        window = 1_150;
+        window = SMALL_WINDOW;
         const overflow = new ContextOverflowError("provider reported context overflow");
         overflow.reportedContextWindowTokens = window;
         throw overflow;

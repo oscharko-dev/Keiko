@@ -148,6 +148,74 @@ afterEach(() => {
   resetStrictGatewayMemoForTests();
 });
 
+describe("embedding spend at the transport boundary", () => {
+  it("settles the rejected shape and the measured retry separately", async () => {
+    const transport = scriptedFetch([
+      (): Response => jsonResponse("{}", 400),
+      (): Response =>
+        jsonResponse(scalarBody().replace('{"model"', '{"usage":{"prompt_tokens":7},"model"')),
+    ]);
+    const settle = vi.fn();
+    const reserveAttempt = vi.fn(() => settle);
+    const outcome = await requestOpenAIEmbedding({
+      ...BASE,
+      endpoint: uniqueEndpoint(),
+      input: "passage",
+      fetchImpl: transport.fetchImpl,
+      reserveAttempt,
+    });
+    expect(outcome.ok).toBe(true);
+    expect(reserveAttempt.mock.calls).toEqual([[1], [1]]);
+    expect(settle.mock.calls).toEqual([
+      [undefined, true],
+      [7, true],
+    ]);
+  });
+
+  it("charges each fallback scalar only after the array charge settles", async () => {
+    const transport = scriptedFetch([
+      (): Response => jsonResponse("{}", 500),
+      (): Response => jsonResponse(scalarBody()),
+      (): Response => jsonResponse(scalarBody()),
+    ]);
+    const trace: (number | "settled")[] = [];
+    const result = await requestOpenAIEmbeddingBatch({
+      ...BASE,
+      endpoint: uniqueEndpoint(),
+      inputs: ["a", "b"],
+      fetchImpl: transport.fetchImpl,
+      reserveAttempt: (count) => {
+        trace.push(count);
+        return (): void => {
+          trace.push("settled");
+        };
+      },
+    });
+    expect(result.ok).toBe(true);
+    expect(trace).toEqual([2, "settled", 1, "settled", 1, "settled"]);
+  });
+
+  it("refuses a second batch send before the transport when the ledger is exhausted", async () => {
+    const transport = scriptedFetch([(): Response => jsonResponse("{}", 400)]);
+    const settle = vi.fn();
+    const reserveAttempt = vi.fn<() => typeof settle>((): never => {
+      throw new Error("spend-budget-exceeded");
+    });
+    reserveAttempt.mockReturnValueOnce(settle);
+    await expect(
+      requestOpenAIEmbeddingBatch({
+        ...BASE,
+        endpoint: uniqueEndpoint(),
+        inputs: ["one", "two"],
+        fetchImpl: transport.fetchImpl,
+        reserveAttempt,
+      }),
+    ).rejects.toThrow("spend-budget-exceeded");
+    expect(transport.calls()).toBe(1);
+    expect(settle).toHaveBeenCalledExactlyOnceWith(undefined, true);
+  });
+});
+
 describe("scalar embedding — activity log", () => {
   it("names the minimal-shape retry and the memo it installs", async () => {
     const log = recorder();

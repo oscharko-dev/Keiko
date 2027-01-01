@@ -8,9 +8,12 @@ import { getCapsule, updateCapsuleState } from "./capsule-lifecycle.js";
 import { createCapsuleSet } from "./capsule-set-lifecycle.js";
 import { writeMeta } from "./embedding-migration-record.js";
 import { holdPodForIndexing } from "./indexing/active-runs.js";
+import { writeRunningIndexRecord } from "./indexing/running-index-record.js";
 import { deleteVectorsForCapsule } from "./indexing/vector-persist.js";
 import { buildKnowledgePodSetSummary, buildKnowledgePodSummary } from "./knowledge-pods.js";
 import { seedCapsuleWithVectors } from "./retrieval/_support.js";
+import { validateSourceRoutingForCapsule } from "./source-routing-validation.js";
+import { listCapsuleSources } from "./source-lifecycle.js";
 import type { KnowledgeStore } from "./store.js";
 
 const cleanups: (() => void)[] = [];
@@ -49,6 +52,27 @@ async function processingPod(store: KnowledgeStore, name: string): Promise<Knowl
 }
 
 describe("capsuleCanAnswer", () => {
+  it("allows automatic routing during processing only with an answering index", async () => {
+    const store = openStore();
+    const id = await processingPod(store, "routing");
+    const capsule = { ...capsuleOf(store, id), alwaysQuery: true };
+    const sources = listCapsuleSources(store, id);
+    runWrites(id, () => true);
+    expect(() => {
+      validateSourceRoutingForCapsule(capsule, sources, store);
+    }).not.toThrow();
+    expect(() => {
+      validateSourceRoutingForCapsule(capsule, sources);
+    }).toThrow();
+    expect(() => {
+      validateSourceRoutingForCapsule(capsule, [], store);
+    }).toThrow();
+    deleteVectorsForCapsule(store._internal.db, id);
+    expect(() => {
+      validateSourceRoutingForCapsule(capsule, sources, store);
+    }).toThrow();
+  });
+
   it("lets a pod that is processed again answer from its last index", async () => {
     const store = openStore();
     const id = await processingPod(store, "again");
@@ -144,11 +168,39 @@ describe("capsuleCanAnswer", () => {
     expect(capsuleCanAnswer(store, capsuleOf(store, during))).toBe(false);
   });
 
-  it("refuses a pod an interrupted run left behind", async () => {
+  it("asks the store about a pod an interrupted run left behind", async () => {
     const store = openStore();
     const id = await processingPod(store, "interrupted");
+    const { db } = store._internal;
 
     expect(capsuleCanAnswer(store, capsuleOf(store, id))).toBe(false);
+    writeRunningIndexRecord(db, id, { complete: false });
+    expect(capsuleCanAnswer(store, capsuleOf(store, id))).toBe(false);
+    writeRunningIndexRecord(db, id, { complete: true });
+    expect(capsuleCanAnswer(store, capsuleOf(store, id))).toBe(true);
+    // A run in this process knows better.
+    runWrites(id, () => false);
+    expect(capsuleCanAnswer(store, capsuleOf(store, id))).toBe(false);
+  });
+
+  it("uses the live hold when validating results against an already-ready projection", async () => {
+    const store = openStore();
+    const id = await processingPod(store, "observation");
+    const ready = { ...capsuleOf(store, id), lifecycleState: "ready" as const };
+    const record = {
+      complete: true,
+      inspections: [{ sourceId: "src-observation", jobId: "job-active" }],
+    };
+    writeRunningIndexRecord(store._internal.db, id, record);
+    expect(capsuleCanAnswer(store, ready)).toBe(false);
+    runWrites(id, () => true);
+    expect(capsuleCanAnswer(store, ready)).toBe(true);
+
+    writeRunningIndexRecord(store._internal.db, id, {
+      ...record,
+      withdrawal: { documentId: "doc-observation", contentHash: "fixture", reason: "PATH_ESCAPE" },
+    });
+    expect(capsuleCanAnswer(store, ready)).toBe(false);
   });
 
   it("refuses once the last index is gone", async () => {

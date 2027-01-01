@@ -1,4 +1,4 @@
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -8,6 +8,7 @@ import {
   cli,
   formatRegister,
   REGISTER_PATH,
+  readInstrumentRegister,
   registerProblems,
   releaseBlockers,
   THIS_REPOSITORY,
@@ -228,7 +229,15 @@ describe("release blockers", () => {
 });
 
 describe("cli", () => {
+  const labEntries = "docs/qa/instruments/release-lab/entries.json";
+
+  function writeLab(value) {
+    mkdirSync(join(root, dirname(labEntries)), { recursive: true });
+    writeFileSync(join(root, labEntries), JSON.stringify(value));
+  }
+
   function writeRegister(value) {
+    writeLab(register(released({ id: "installed-lab", releaseCritical: false })));
     mkdirSync(join(root, dirname(REGISTER_PATH)), { recursive: true });
     writeFileSync(
       join(root, REGISTER_PATH),
@@ -252,6 +261,34 @@ describe("cli", () => {
     const result = run([]);
     expect(result.code).toBe(0);
     expect(result.out).toContain("| probe-lab | release-lab | released | yes | 2026-12-01 |");
+  });
+
+  it("checks paths and duplicate IDs across both parts of the register", () => {
+    writeRegister(register(released()));
+    expect(run([]).out).toContain("| installed-lab |");
+    writeLab(register(released()));
+    expect(run([])).toMatchObject({ code: 1, err: expect.stringContaining("listed twice") });
+    writeLab(register(released({ id: "installed-lab", entryPoints: ["gone.mjs"] })));
+    expect(run([])).toMatchObject({ code: 1, err: expect.stringContaining("gone.mjs") });
+  });
+
+  it("refuses a missing or malformed extension and an empty parent", () => {
+    writeRegister(register(released()));
+    rmSync(join(root, labEntries));
+    expect(run([]).code).toBe(2);
+    writeLab({ schemaVersion: 2, instruments: [] });
+    expect(run([]).code).toBe(1);
+    writeRegister(register());
+    expect(run([]).code).toBe(1);
+  });
+
+  it("uses the combined register for the release decision", () => {
+    writeRegister(register(released({ releaseCritical: false })));
+    writeLab(register(released({ id: "installed-lab" })));
+    expect(run(["--release", "--today", "2027-02-01"])).toMatchObject({
+      code: 1,
+      err: expect.stringContaining("installed-lab"),
+    });
   });
 
   it("fails a broken register and a release on an overdue instrument", () => {
@@ -285,10 +322,32 @@ describe("cli", () => {
 });
 
 describe("the real register", () => {
-  const real = JSON.parse(readFileSync(join(repoRoot, REGISTER_PATH), "utf8"));
+  const { register: real, problems } = readInstrumentRegister(repoRoot);
+
+  it("lists both release lab launchers in the ordinary command", () => {
+    const out = [];
+    const code = cli([], { root: repoRoot, log: (line) => out.push(line) });
+    expect(code).toBe(0);
+    const overview = out.join("\n");
+    expect(overview).toContain("| release-lab-tier1 |");
+    expect(overview).toContain("| release-lab-selected-controls |");
+    const routes = new Set(real.instruments.flatMap((instrument) => instrument.entryPoints));
+    expect(routes.has("scripts/testing/release-lab/run.mjs")).toBe(true);
+    expect(routes.has("scripts/testing/release-lab/qualify.mjs")).toBe(true);
+  });
 
   it("holds the contract", () => {
-    expect(registerProblems(real, repoRoot)).toEqual([]);
+    expect(problems).toEqual([]);
+  });
+
+  it("keeps every release-critical instrument in the release decision", () => {
+    const critical = real.instruments.filter((entry) => entry.releaseCritical);
+    expect(critical.map((entry) => entry.id).sort()).toEqual([
+      "perf-coding-runtime",
+      "perf-editor-d12",
+      "perf-tool-catalog",
+      "perf-workspace",
+    ]);
   });
 
   it("lists one row per instrument", () => {

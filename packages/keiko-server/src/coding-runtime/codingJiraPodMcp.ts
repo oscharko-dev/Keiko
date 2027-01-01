@@ -229,6 +229,10 @@ const ENTRY_MAX = 8;
 const PREFLIGHT_REFUSAL_CHARS_MAX = 6000;
 const NOT_ADMITTED = (): ManagedMcpError => new ManagedMcpError("not-admitted");
 
+/** Chat already receives this direction with its result, while native tools place it here. */
+const CODING_JIRA_IDENTITY_GUIDANCE =
+  "For identityConflict, ask the user to check the possible Jira issue keys and wait for their decision. Do not retry or reword the change to get past the refusal.";
+
 interface Dispatch {
   dispatched: boolean;
   acknowledged: boolean;
@@ -275,7 +279,18 @@ function mutationResult(
 ): ManagedMcpToolResult {
   const refused = refusedWithoutEffect(operation, attempt, dispatch);
   if (refused) context.onRejectedWithoutEffect?.();
-  return jiraAttemptToolResult(refused ? "rejected" : mutationOutcome(attempt, dispatch), attempt);
+  const result = jiraAttemptToolResult(
+    refused ? "rejected" : mutationOutcome(attempt, dispatch),
+    attempt,
+  );
+  return { ...result, data: nativeJiraResultData(result.data) };
+}
+
+/** A native identity refusal carries the Jira facts. Model instructions are on the MCP server. */
+function nativeJiraResultData(data: CatalogJsonObject): CatalogJsonObject {
+  if (data.identityConflict === undefined) return data;
+  const { guidance: _instruction, ...facts } = data;
+  return facts;
 }
 
 function isWrite(request: AtlassianHttpRequest | AtlassianHttpBodyRequest): boolean {
@@ -401,17 +416,16 @@ function preflightRefusal(
       validations: [checked.detail.validation],
       ...(checked.detail.fieldId === undefined ? {} : { fieldId: checked.detail.fieldId }),
     });
-  return JSON.stringify(
-    jiraMutationToolResult(
-      "rejected",
-      checked.reason,
-      {},
-      false,
-      sanitizeJiraMutationFailureDetail(checked.detail),
-      undefined,
-      checked.violations,
-    ).data,
-  ).slice(0, PREFLIGHT_REFUSAL_CHARS_MAX);
+  const { data } = jiraMutationToolResult(
+    "rejected",
+    checked.reason,
+    {},
+    false,
+    sanitizeJiraMutationFailureDetail(checked.detail),
+    undefined,
+    checked.violations,
+  );
+  return JSON.stringify(nativeJiraResultData(data)).slice(0, PREFLIGHT_REFUSAL_CHARS_MAX);
 }
 
 class CodingJiraPodService implements CodingJiraPods {
@@ -469,10 +483,10 @@ class CodingJiraPodService implements CodingJiraPods {
         this.isJira(server)
           ? this.jiraGeneration(binding, correlationId, authority)
           : this.requireBase(base).generation(server, correlationId),
-      serve: async (name, request, context) =>
+      serve: async (name, request, context, checkCatalog) =>
         name === CODING_JIRA_SERVER_NAME
           ? this.serveJira(binding, request, context, authority)
-          : this.requireBase(base).serve(name, request, context),
+          : this.requireBase(base).serve(name, request, context, checkCatalog),
     });
   }
 
@@ -605,6 +619,7 @@ class CodingJiraPodService implements CodingJiraPods {
         {
           store: this.#reports,
           owner: () => this.key(binding),
+          commentScope: () => privateLifetime,
           activity: (activity, context) => {
             recordJiraReportActivity(this.log, context.correlationId, activity);
           },
@@ -949,7 +964,7 @@ class CodingJiraPodService implements CodingJiraPods {
       localProvider: "jira",
       localMetadataTools: ["jira.discover", "jira.describe"],
       dispatchGate: true,
-      instructions: JIRA_TOOL_GUIDANCE,
+      instructions: `${JIRA_TOOL_GUIDANCE} ${CODING_JIRA_IDENTITY_GUIDANCE}`,
       get tools(): ExternalMcpConnection["tools"] {
         return host.tools;
       },

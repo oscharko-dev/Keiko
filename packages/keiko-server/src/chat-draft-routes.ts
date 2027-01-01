@@ -1,7 +1,10 @@
 import {
   MAX_DESKTOP_CHAT_INPUT_BYTES,
+  codingWorkbenchRequestDraftTask,
+  codingWorkbenchReviewDraftTask,
   parseCodingWorkbenchHandoffSource,
   type ChatDraft,
+  type ChatDraftComposerWrite,
   type ChatDraftUpdate,
   type CodingWorkbenchDraftUpdate,
   type CodingWorkbenchHandoffResolution,
@@ -10,11 +13,20 @@ import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionR
 import { readJsonRequestBodyOutcome } from "./bounded-request-body.js";
 import {
   logChatDraftOperation,
+  type PrivateDraftOwner,
   type PrivateDraftSurface,
   type WorkbenchCloseDecision,
 } from "./chat-draft-log.js";
 import type { UiHandlerDeps } from "./deps.js";
-import { errorBody } from "./route-error.js";
+import { runFilesHandler } from "./files.js";
+import {
+  gitCommitDraftOwner,
+  gitHttpReadOptions,
+  operationStateReporter,
+  optionsWithDefaults,
+  resolveRepository,
+} from "./gitRoutes.js";
+import { errorBody, unhandledFailure } from "./route-error.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import { invalidRequest, notFound, UiStoreError } from "./store/errors.js";
 
@@ -23,10 +35,26 @@ type DraftAuthority = NonNullable<ReturnType<typeof resolveAppSessionReadAuthori
 // JSON can represent every one-byte control character as six bytes (\u0000).
 const MAX_DRAFT_BODY_BYTES = MAX_DESKTOP_CHAT_INPUT_BYTES * 6 + 1024;
 
-function draftInput(body: Record<string, unknown>): ChatDraftUpdate {
+function draftInput(body: Record<string, unknown>, surface: PrivateDraftSurface): ChatDraftUpdate {
   if (typeof body.text !== "string" || typeof body.expectedRevision !== "number")
     throw invalidRequest("Provide draft text and its current revision.");
-  return { text: body.text, expectedRevision: body.expectedRevision };
+  const draft = { text: body.text, expectedRevision: body.expectedRevision };
+  if (body.composerWrite === undefined) return draft;
+  if (surface !== "chat") throw invalidRequest("Invalid composer draft write.");
+  return { ...draft, composerWrite: composerWriteInput(body.composerWrite) };
+}
+
+function composerWriteInput(write: unknown): ChatDraftComposerWrite {
+  if (
+    typeof write !== "object" ||
+    write === null ||
+    !("id" in write) ||
+    typeof write.id !== "string" ||
+    !("retainedChars" in write) ||
+    typeof write.retainedChars !== "number"
+  )
+    throw invalidRequest("Invalid composer draft write.");
+  return { id: write.id, retainedChars: write.retainedChars };
 }
 
 function handoffInput(value: unknown): CodingWorkbenchHandoffResolution {
@@ -46,7 +74,7 @@ function codingDraftInput(body: Record<string, unknown>): CodingWorkbenchDraftUp
   const closeHandoff = body.closeHandoff;
   if (closeHandoff !== undefined && closeHandoff !== true)
     throw invalidRequest("Invalid Chat handoff close.");
-  const draft = draftInput(body);
+  const draft = draftInput(body, "coding-workbench");
   const update: CodingWorkbenchDraftUpdate =
     closeHandoff === undefined ? draft : { ...draft, closeHandoff };
   if (body.handoffClaim !== undefined) {
@@ -61,7 +89,6 @@ function codingDraftInput(body: Record<string, unknown>): CodingWorkbenchDraftUp
 function assertAuthority(
   ctx: RouteContext,
   deps: DraftDeps,
-  surface: PrivateDraftSurface,
   expected?: DraftAuthority,
 ): DraftAuthority {
   const authority = resolveAppSessionReadAuthority(deps, ctx.req);
@@ -71,7 +98,7 @@ function assertAuthority(
       (authority.sessionId !== expected.sessionId ||
         authority.rotationCount !== expected.rotationCount))
   )
-    throw notFound(surface === "chat" ? "Chat draft" : "Coding Workbench draft");
+    throw notFound("Private draft");
   return authority;
 }
 
@@ -87,6 +114,24 @@ function refusedCloseDecision(error: UiStoreError): WorkbenchCloseDecision {
   return error.status >= 500 ? "failed" : "rejected";
 }
 
+function draftOwner(ctx: RouteContext, surface: PrivateDraftSurface): PrivateDraftOwner {
+  const id = ctx.params.id ?? "";
+  if (surface !== "coding-workbench") return { surface };
+  if (codingWorkbenchRequestDraftTask(id) !== undefined) return { surface, taskDraft: "request" };
+  return codingWorkbenchReviewDraftTask(id) === undefined
+    ? { surface }
+    : { surface, taskDraft: "review" };
+}
+
+function responseSettledSubmission(body: unknown): boolean {
+  return (
+    typeof body === "object" &&
+    body !== null &&
+    "submissionSettled" in body &&
+    body.submissionSettled === true
+  );
+}
+
 async function withDraftAccess(
   ctx: RouteContext,
   deps: DraftDeps,
@@ -97,12 +142,13 @@ async function withDraftAccess(
   ) => RouteResult | Promise<RouteResult>,
 ): Promise<RouteResult> {
   const { action, surface } = draft;
-  logChatDraftOperation(ctx.correlationId, action, "started", 0, surface);
+  const owner = draftOwner(ctx, surface);
+  logChatDraftOperation(ctx.correlationId, action, "started", 0, owner);
   let result: RouteResult;
   const lifecycle = { closing: false };
   let closeDecision: WorkbenchCloseDecision = "acknowledged";
   try {
-    result = await operation(assertAuthority(ctx, deps, surface), () => {
+    result = await operation(assertAuthority(ctx, deps), () => {
       lifecycle.closing = true;
     });
   } catch (error) {
@@ -111,8 +157,8 @@ async function withDraftAccess(
         ctx.correlationId,
         action,
         "failed",
-        500,
-        surface,
+        unhandledFailure(error).status,
+        owner,
         lifecycle.closing ? "failed" : undefined,
       );
       throw error;
@@ -128,18 +174,21 @@ async function withDraftAccess(
     action,
     operationPhase(result.status),
     result.status,
-    surface,
+    owner,
     lifecycle.closing ? closeDecision : undefined,
+    responseSettledSubmission(result.body),
   );
   return { ...result, headers: { "Cache-Control": "no-store" } };
 }
+
+type ComposerSurface = Exclude<PrivateDraftSurface, "git-commit">;
 
 interface DraftStore {
   readonly read: (store: DraftDeps["store"], key: string) => ChatDraft;
   readonly update: (store: DraftDeps["store"], key: string, update: ChatDraftUpdate) => ChatDraft;
 }
 
-const DRAFT_STORES: Readonly<Record<PrivateDraftSurface, DraftStore>> = {
+const DRAFT_STORES: Readonly<Record<ComposerSurface, DraftStore>> = {
   chat: {
     read: (store, key) => store.readChatDraft(key),
     update: (store, key, update) => store.updateChatDraft(key, update),
@@ -153,7 +202,7 @@ const DRAFT_STORES: Readonly<Record<PrivateDraftSurface, DraftStore>> = {
 function readDraft(
   ctx: RouteContext,
   deps: DraftDeps,
-  surface: PrivateDraftSurface,
+  surface: ComposerSurface,
 ): Promise<RouteResult> {
   return withDraftAccess(ctx, deps, { action: "read", surface }, () => ({
     status: 200,
@@ -164,14 +213,16 @@ function readDraft(
 function saveDraft(
   ctx: RouteContext,
   deps: DraftDeps,
-  surface: PrivateDraftSurface,
+  surface: ComposerSurface,
 ): Promise<RouteResult> {
   return withDraftAccess(ctx, deps, { action: "save", surface }, async (authority, markClose) => {
     const body = await readJsonRequestBodyOutcome(ctx.req, MAX_DRAFT_BODY_BYTES, ctx.correlationId);
-    assertAuthority(ctx, deps, surface, authority);
+    assertAuthority(ctx, deps, authority);
     if (body.kind === "rejected") return body.response;
     const update =
-      surface === "coding-workbench" ? codingDraftInput(body.value) : draftInput(body.value);
+      surface === "coding-workbench"
+        ? codingDraftInput(body.value)
+        : draftInput(body.value, surface);
     if ("closeHandoff" in update && update.closeHandoff === true) markClose();
     return {
       status: 200,
@@ -200,4 +251,49 @@ export function handleSaveCodingWorkbenchDraft(
   deps: DraftDeps,
 ): Promise<RouteResult> {
   return saveDraft(ctx, deps, "coding-workbench");
+}
+
+// Neither the opaque status owner nor a path from the browser grants access. Prove the same
+// checkout on each request, after reading the body, then recheck pairing before touching SQLite.
+async function withCommitOwner(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  authority: DraftAuthority,
+  access: (owner: string) => ChatDraft,
+): Promise<RouteResult> {
+  return runFilesHandler(async () => {
+    const options = optionsWithDefaults(gitHttpReadOptions(undefined, deps), ctx.correlationId);
+    const repo = await resolveRepository(ctx, deps, options);
+    if ("available" in repo) throw notFound("Git commit draft");
+    const report = operationStateReporter(ctx, deps, "/api/git/commit-drafts/:id");
+    const owner = await gitCommitDraftOwner(repo.repositoryRoot, report);
+    assertAuthority(ctx, deps, authority);
+    if (owner === undefined || owner !== ctx.params.id) throw notFound("Git commit draft");
+    return { status: 200, body: access(owner) };
+  });
+}
+
+export function handleReadGitCommitDraft(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
+  return withDraftAccess(ctx, deps, { action: "read", surface: "git-commit" }, (authority) =>
+    withCommitOwner(ctx, deps, authority, deps.store.readGitCommitDraft),
+  );
+}
+
+export function handleSaveGitCommitDraft(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+): Promise<RouteResult> {
+  const surface = "git-commit";
+  return withDraftAccess(ctx, deps, { action: "save", surface }, async (authority) => {
+    const body = await readJsonRequestBodyOutcome(ctx.req, MAX_DRAFT_BODY_BYTES, ctx.correlationId);
+    assertAuthority(ctx, deps, authority);
+    if (body.kind === "rejected") return body.response;
+    const update = draftInput(body.value, surface);
+    return withCommitOwner(ctx, deps, authority, (owner) =>
+      deps.store.updateGitCommitDraft(owner, update),
+    );
+  });
 }

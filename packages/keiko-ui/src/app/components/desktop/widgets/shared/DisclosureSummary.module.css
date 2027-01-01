@@ -1,0 +1,27 @@
+.cmpSummary {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  list-style: none;
+  cursor: pointer;
+}
+
+.cmpSummary::-webkit-details-marker {
+  display: none;
+}
+
+.cmpChevron {
+  display: inline-flex;
+  flex: none;
+  transition: transform var(--dur-fast) var(--ease-standard);
+}
+
+details[open] > .cmpSummary > .cmpChevron {
+  transform: rotate(90deg);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .cmpChevron {
+    transition: none;
+  }
+}

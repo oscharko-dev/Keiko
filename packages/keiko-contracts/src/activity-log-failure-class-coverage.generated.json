@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 465,
-  "completeClassCount": 465,
+  "supportedClassCount": 471,
+  "completeClassCount": 471,
   "completeness": "complete",
   "classes": [
     {
@@ -1529,6 +1529,351 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "ask-human-request",
+      "requirementContract": "ask-human-request",
+      "productSurfaces": ["keiko-ask-human", "keiko-server"],
+      "lifecycleTransitions": ["failure", "state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["ask-human.request", "ask-human.settings", "ask-human.workbench"],
+        "end": [],
+        "failure": ["ask-human.request.failed"],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "ask-human.request",
+          "mode": "correlation"
+        },
+        {
+          "op": "ask-human.request.failed",
+          "mode": "correlation"
+        },
+        {
+          "op": "ask-human.settings",
+          "mode": "correlation"
+        },
+        {
+          "op": "ask-human.workbench",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["ask-human.request", "ask-human.settings", "ask-human.workbench"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "ask-human.request",
+          "owner": "keiko-ask-human",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "attachmentBytes",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "attachmentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "issueCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "openCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "questionChars",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "redactedAttachmentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "refusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "repeat",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "requestCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "requestDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "requestId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "savedToPod",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "surface",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "unshownCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "waitMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "digest",
+            "duration",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["ask-human.request.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "ask-human.request.failed",
+          "owner": "keiko-ask-human",
+          "category": "process",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "requestId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "surface",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": true
+          },
+          "proofIds": [
+            "ask-human.request.failed.store-read",
+            "ask-human.request.failed.store-write",
+            "ask-human.request.failed.store-contention",
+            "ask-human.request.failed.resume",
+            "ask-human.request.failed.material-rejected",
+            "ask-human.request.failed.channel-present",
+            "ask-human.request.failed.channel-withdraw",
+            "ask-human.request.failed.material-sink"
+          ],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "ask-human.settings",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "enabled",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["ask-human.settings.changed"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "ask-human.workbench",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "requestId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["ask-human.workbench.continuation"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "ask-human-standalone-edge",
+      "requirementContract": "ask-human-standalone-edge",
+      "productSurfaces": ["keiko-ask-human-mcp"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["ask-human.standalone.edge"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "ask-human.standalone.edge",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["ask-human.standalone.edge"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "ask-human.standalone.edge",
+          "owner": "keiko-ask-human-mcp",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": true
+          },
+          "proofIds": ["ask-human.standalone.edge.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "atlassian-action-execution",
       "requirementContract": "atlassian-action-execution",
       "productSurfaces": ["keiko-server"],
@@ -1785,6 +2130,12 @@
             },
             {
               "name": "fieldUnavailableCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "identityConflictCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -5285,7 +5636,7 @@
       "lifecycleOperations": {
         "start": [],
         "state": [],
-        "end": ["chat.deletion"],
+        "end": ["chat.deletion", "store.chat-text.scrubbed"],
         "failure": [],
         "loss": []
       },
@@ -5293,10 +5644,14 @@
         {
           "op": "chat.deletion",
           "mode": "correlation"
+        },
+        {
+          "op": "store.chat-text.scrubbed",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["chat.deletion"],
+      "resourceSignals": ["chat.deletion", "store.chat-text.scrubbed"],
       "replayReferences": [],
       "operations": [
         {
@@ -5320,6 +5675,54 @@
             "causeChain": false
           },
           "proofIds": ["chat.deletion.outcome"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "store.chat-text.scrubbed",
+          "owner": "keiko-server",
+          "category": "setup",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "attempt",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "erasureCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "mergeSteps",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "messageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.chat-text.scrubbed.outcome"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -5388,7 +5791,19 @@
               "required": false
             },
             {
+              "name": "submission",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "surface",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "workbenchDraft",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -6383,7 +6798,7 @@
       "failureClass": "chat-turn",
       "requirementContract": "chat-turn",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["start", "state"],
+      "lifecycleTransitions": ["failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["chat.turn.started"],
         "state": [
@@ -6391,10 +6806,12 @@
           "chat.grounded-tool-round.completed",
           "chat.messages.projected",
           "chat.response.message",
-          "chat.turn.image.read"
+          "chat.stream.answer-retained",
+          "chat.turn.image.read",
+          "chat.turn.settlement-recovered"
         ],
         "end": [],
-        "failure": [],
+        "failure": ["chat.turn.settlement-refused"],
         "loss": []
       },
       "causalEdges": [
@@ -6415,7 +6832,19 @@
           "mode": "correlation"
         },
         {
+          "op": "chat.stream.answer-retained",
+          "mode": "correlation"
+        },
+        {
           "op": "chat.turn.image.read",
+          "mode": "correlation"
+        },
+        {
+          "op": "chat.turn.settlement-recovered",
+          "mode": "correlation"
+        },
+        {
+          "op": "chat.turn.settlement-refused",
           "mode": "correlation"
         },
         {
@@ -6429,7 +6858,9 @@
         "chat.grounded-tool-round.completed",
         "chat.messages.projected",
         "chat.response.message",
+        "chat.stream.answer-retained",
         "chat.turn.image.read",
+        "chat.turn.settlement-recovered",
         "chat.turn.started"
       ],
       "replayReferences": [],
@@ -6444,6 +6875,12 @@
           "safeContextFields": [
             {
               "name": "belowFloorMemoryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "commonQueryWordCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -6495,6 +6932,18 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "lexicalFloorDropCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPoolCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "omittedSummaryCategories",
@@ -6738,7 +7187,25 @@
               "required": false
             },
             {
+              "name": "commonQueryWordCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "earlierValueCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalFloorDropCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "lexicalPoolCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -6802,6 +7269,36 @@
           "missingObligations": []
         },
         {
+          "op": "chat.stream.answer-retained",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "retainedChars",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.stream.answer-retained.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "chat.turn.image.read",
           "owner": "keiko-server",
           "category": "gateway",
@@ -6828,6 +7325,109 @@
             "causeChain": false
           },
           "proofIds": ["chat.turn.image.read.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "chat.turn.settlement-recovered",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "answerKept",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "refusalCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["chat.turn.settlement-recovered.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "chat.turn.settlement-refused",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "abandoned",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "answerWaiting",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "safe-platform-class",
+              "required": false
+            },
+            {
+              "name": "refusalCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "error-kind",
+            "loss-state",
+            "safe-platform-class"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["chat.turn.settlement-refused.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -7242,6 +7842,12 @@
               "required": true
             },
             {
+              "name": "runningVersionDiffers",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "shadowedCount",
               "type": "integer",
               "dataClass": "count",
@@ -7502,6 +8108,62 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "cli-launcher-entry-form",
+      "requirementContract": "cli-launcher-entry-form",
+      "productSurfaces": ["keiko-cli"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["cli.launcher.entry-selected"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "cli.launcher.entry-selected",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["cli.launcher.entry-selected"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "cli.launcher.entry-selected",
+          "owner": "keiko-cli",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "entryForm",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "programArgumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["cli.launcher.entry-selected.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "cli-repair-records",
       "requirementContract": "cli-repair-records",
       "productSurfaces": ["keiko-cli"],
@@ -7560,6 +8222,18 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "renewalRequiredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "surface",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "unreadableCount",
@@ -7700,6 +8374,12 @@
               "type": "boolean",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "gatewayServiceRetention",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "ownedFileCount",
@@ -9071,6 +9751,12 @@
             },
             {
               "name": "startBlocker",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "startCancelReason",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -11263,6 +11949,12 @@
               "required": false
             },
             {
+              "name": "hasFullDiff",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "hasInput",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -12008,6 +12700,12 @@
               "required": true
             },
             {
+              "name": "unconfinedRunCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "windowClosed",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -12509,6 +13207,7 @@
       "lifecycleOperations": {
         "start": [],
         "state": [
+          "coding-runtime.change-review.observed",
           "coding-runtime.editor-review.decided",
           "editor.agent.changeset-byte-order-mark",
           "editor.agent.changeset-cleanup",
@@ -12520,6 +13219,10 @@
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "coding-runtime.change-review.observed",
+          "mode": "correlation"
+        },
         {
           "op": "coding-runtime.edit.refused",
           "mode": "correlation"
@@ -12551,6 +13254,7 @@
       ],
       "lossSignals": [],
       "resourceSignals": [
+        "coding-runtime.change-review.observed",
         "coding-runtime.editor-mutation.settled",
         "coding-runtime.editor-review.decided",
         "editor.agent.changeset-byte-order-mark",
@@ -12560,6 +13264,36 @@
       ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "coding-runtime.change-review.observed",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "actionDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.change-review.observed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "coding-runtime.edit.refused",
           "owner": "keiko-server",
@@ -13004,6 +13738,12 @@
               "name": "conversationId",
               "type": "string",
               "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "cutMessageCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -16604,6 +17344,18 @@
               "required": true
             },
             {
+              "name": "belowThresholdCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "budgetOmittedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "count",
               "type": "integer",
               "dataClass": "count",
@@ -16619,6 +17371,18 @@
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "scoredCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "selectedCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -16653,12 +17417,16 @@
           "coding-runtime.native-certificates.admitted",
           "coding-runtime.native-external-roots.resolved",
           "coding-runtime.native-formatter.bound",
+          "coding-runtime.native-mcp-local.outside-sandbox",
           "coding-runtime.native-mcp-local.refused",
           "coding-runtime.native-narrowing.refused",
           "coding-runtime.native-policy.decided",
+          "coding-runtime.native-result.filtered",
           "coding-runtime.native-step.changed",
           "coding-runtime.native-tool.denied",
-          "coding-runtime.provider-policy.bound"
+          "coding-runtime.provider-policy.bound",
+          "coding-runtime.run-state-base",
+          "coding-runtime.undo-record.unavailable"
         ],
         "end": [],
         "failure": [],
@@ -16682,6 +17450,10 @@
           "mode": "correlation"
         },
         {
+          "op": "coding-runtime.native-mcp-local.outside-sandbox",
+          "mode": "correlation"
+        },
+        {
           "op": "coding-runtime.native-mcp-local.refused",
           "mode": "correlation"
         },
@@ -16691,6 +17463,10 @@
         },
         {
           "op": "coding-runtime.native-policy.decided",
+          "mode": "correlation"
+        },
+        {
+          "op": "coding-runtime.native-result.filtered",
           "mode": "correlation"
         },
         {
@@ -16704,6 +17480,14 @@
         {
           "op": "coding-runtime.provider-policy.bound",
           "mode": "correlation"
+        },
+        {
+          "op": "coding-runtime.run-state-base",
+          "mode": "correlation"
+        },
+        {
+          "op": "coding-runtime.undo-record.unavailable",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
@@ -16712,12 +17496,16 @@
         "coding-runtime.native-certificates.admitted",
         "coding-runtime.native-external-roots.resolved",
         "coding-runtime.native-formatter.bound",
+        "coding-runtime.native-mcp-local.outside-sandbox",
         "coding-runtime.native-mcp-local.refused",
         "coding-runtime.native-narrowing.refused",
         "coding-runtime.native-policy.decided",
+        "coding-runtime.native-result.filtered",
         "coding-runtime.native-step.changed",
         "coding-runtime.native-tool.denied",
-        "coding-runtime.provider-policy.bound"
+        "coding-runtime.provider-policy.bound",
+        "coding-runtime.run-state-base",
+        "coding-runtime.undo-record.unavailable"
       ],
       "replayReferences": [],
       "operations": [
@@ -16799,6 +17587,12 @@
               "name": "relayPypiBoundCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "relayPythonIndexOwner",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -16986,6 +17780,36 @@
           "missingObligations": []
         },
         {
+          "op": "coding-runtime.native-mcp-local.outside-sandbox",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "localServerCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state", "opaque-id"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.native-mcp-local.outside-sandbox.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "coding-runtime.native-mcp-local.refused",
           "owner": "keiko-server",
           "category": "process",
@@ -17081,6 +17905,12 @@
               "name": "authorityReason",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "callIdSha256",
+              "type": "string",
+              "dataClass": "digest",
               "required": false
             },
             {
@@ -17185,6 +18015,36 @@
           "missingObligations": []
         },
         {
+          "op": "coding-runtime.native-result.filtered",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "checkedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "excludedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.native-result.filtered.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "coding-runtime.native-step.changed",
           "owner": "keiko-server",
           "category": "process",
@@ -17265,6 +18125,12 @@
               "required": true
             },
             {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "tool",
               "type": "string",
               "dataClass": "closed-enum",
@@ -17331,6 +18197,78 @@
             "causeChain": false
           },
           "proofIds": ["coding-runtime.provider-policy.bound.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.run-state-base",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "passedOverCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.run-state-base.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.undo-record.unavailable",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "dataPathLength",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.undo-record.unavailable.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -19444,9 +20382,9 @@
       "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["coding-runtime.revert.applied"],
+        "state": ["coding-runtime.revert.applied", "coding-runtime.revert.interrupted"],
         "end": [],
-        "failure": ["coding-runtime.revert.refused"],
+        "failure": ["coding-runtime.revert.interrupted-failed", "coding-runtime.revert.refused"],
         "loss": []
       },
       "causalEdges": [
@@ -19455,12 +20393,20 @@
           "mode": "correlation"
         },
         {
+          "op": "coding-runtime.revert.interrupted",
+          "mode": "correlation"
+        },
+        {
+          "op": "coding-runtime.revert.interrupted-failed",
+          "mode": "correlation"
+        },
+        {
           "op": "coding-runtime.revert.refused",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["coding-runtime.revert.applied"],
+      "resourceSignals": ["coding-runtime.revert.applied", "coding-runtime.revert.interrupted"],
       "replayReferences": [],
       "operations": [
         {
@@ -19514,6 +20460,12 @@
               "required": true
             },
             {
+              "name": "restoreUnavailable",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
@@ -19527,6 +20479,12 @@
             },
             {
               "name": "stepCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "unattributedCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -19548,7 +20506,55 @@
           "missingObligations": []
         },
         {
-          "op": "coding-runtime.revert.refused",
+          "op": "coding-runtime.revert.interrupted",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "action",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "fileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            },
+            {
+              "name": "stage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-runtime.revert.interrupted.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.revert.interrupted-failed",
           "owner": "keiko-server",
           "category": "process",
           "lifecycle": "failure",
@@ -19568,9 +20574,75 @@
               "required": false
             },
             {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            },
+            {
+              "name": "step",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["coding-runtime.revert.interrupted-failed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "coding-runtime.revert.refused",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "dataPathLength",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "diffFileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "indexCaptureCause",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "missingFileCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -19592,7 +20664,19 @@
               "required": true
             },
             {
+              "name": "snapshotStepCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "uncertainReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "undoRecord",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -21480,24 +22564,73 @@
       "failureClass": "coding-runtime-startup-recovery",
       "requirementContract": "coding-runtime-startup-recovery",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["state"],
+      "lifecycleTransitions": ["end", "state"],
       "lifecycleOperations": {
         "start": [],
         "state": ["coding-runtime.run.recovery-pending"],
-        "end": [],
+        "end": ["coding-app-session.pairing-hold.released"],
         "failure": [],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "coding-app-session.pairing-hold.released",
+          "mode": "correlation"
+        },
         {
           "op": "coding-runtime.run.recovery-pending",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["coding-runtime.run.recovery-pending"],
+      "resourceSignals": [
+        "coding-app-session.pairing-hold.released",
+        "coding-runtime.run.recovery-pending"
+      ],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "coding-app-session.pairing-hold.released",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "heldMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "runId",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "duration",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["coding-app-session.pairing-hold.released.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "coding-runtime.run.recovery-pending",
           "owner": "keiko-server",
@@ -22753,6 +23886,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "automationPromptCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "backgroundJobHoldCount",
               "type": "integer",
               "dataClass": "count",
@@ -22832,6 +23971,18 @@
             },
             {
               "name": "retainedMessageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "shellEndCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "shellLaunchCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -27787,6 +28938,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "discoveryFailedDocuments",
               "type": "integer",
               "dataClass": "count",
@@ -27797,6 +28954,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
             },
             {
               "name": "scopedToFile",
@@ -27811,11 +28974,12 @@
             "count",
             "digest",
             "error-kind",
-            "loss-state"
+            "loss-state",
+            "opaque-id"
           ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["indexing.discovery.scope-error.kind"],
           "replayReferences": [],
@@ -27936,6 +29100,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "documentIdDigest",
               "type": "string",
               "dataClass": "digest",
@@ -27948,10 +29118,22 @@
               "required": true
             },
             {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "lane",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "policyReason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "policyRejection",
@@ -27972,11 +29154,12 @@
             "count",
             "digest",
             "error-kind",
-            "loss-state"
+            "loss-state",
+            "opaque-id"
           ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["indexing.chunking.failed.body-free"],
           "replayReferences": [],
@@ -28097,6 +29280,18 @@
               "required": true
             },
             {
+              "name": "replacedVectorCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "reusedVectorCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "vectorCount",
               "type": "integer",
               "dataClass": "count",
@@ -28159,6 +29354,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "documentIdDigest",
               "type": "string",
               "dataClass": "digest",
@@ -28175,12 +29376,32 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "recognitionRefusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "digest", "error-kind", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "digest",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["indexing.document.extraction-failed.kind"],
           "replayReferences": [],
@@ -28197,7 +29418,7 @@
       "lifecycleTransitions": ["state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["indexing.document.extracted"],
+        "state": ["indexing.document.extracted", "indexing.document.resume-decided"],
         "end": [],
         "failure": [],
         "loss": []
@@ -28206,10 +29427,14 @@
         {
           "op": "indexing.document.extracted",
           "mode": "correlation"
+        },
+        {
+          "op": "indexing.document.resume-decided",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["indexing.document.extracted"],
+      "resourceSignals": ["indexing.document.extracted", "indexing.document.resume-decided"],
       "replayReferences": [],
       "operations": [
         {
@@ -28233,18 +29458,90 @@
               "required": true
             },
             {
+              "name": "pageWarningCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "recognitionRefusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "totalPages",
               "type": "integer",
               "dataClass": "count",
               "required": false
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
           },
           "proofIds": ["indexing.document.extracted.lifecycle"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "indexing.document.resume-decided",
+          "owner": "keiko-local-knowledge",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "decision",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "documentIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "maxRetryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "resumed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "retryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["indexing.document.resume-decided.retry"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -28301,10 +29598,28 @@
               "required": true
             },
             {
+              "name": "learnedFurnitureCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "retryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "sizeBytes",
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "storedPageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
@@ -28357,6 +29672,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "causeKind",
               "type": "string",
               "dataClass": "error-kind",
@@ -28385,6 +29706,24 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "keptVectorCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "retryWithheld",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -28393,11 +29732,12 @@
             "count",
             "digest",
             "error-kind",
-            "loss-state"
+            "loss-state",
+            "opaque-id"
           ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["indexing.document.failed.class"],
           "replayReferences": [],
@@ -28414,7 +29754,12 @@
       "lifecycleTransitions": ["end", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["indexing.document.restored", "indexing.pod.model-replaced"],
+        "state": [
+          "indexing.document.restored",
+          "indexing.document.withdrawn",
+          "indexing.pod.model-replaced",
+          "indexing.pod.state-settled"
+        ],
         "end": ["indexing.document.skipped"],
         "failure": [],
         "loss": []
@@ -28429,7 +29774,15 @@
           "mode": "correlation"
         },
         {
+          "op": "indexing.document.withdrawn",
+          "mode": "correlation"
+        },
+        {
           "op": "indexing.pod.model-replaced",
+          "mode": "correlation"
+        },
+        {
+          "op": "indexing.pod.state-settled",
           "mode": "correlation"
         }
       ],
@@ -28437,7 +29790,9 @@
       "resourceSignals": [
         "indexing.document.restored",
         "indexing.document.skipped",
-        "indexing.pod.model-replaced"
+        "indexing.document.withdrawn",
+        "indexing.pod.model-replaced",
+        "indexing.pod.state-settled"
       ],
       "replayReferences": [],
       "operations": [
@@ -28510,6 +29865,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "documentIdDigest",
               "type": "string",
               "dataClass": "digest",
@@ -28528,6 +29889,12 @@
               "required": false
             },
             {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "preservedChunkCount",
               "type": "integer",
               "dataClass": "count",
@@ -28538,6 +29905,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "recognitionRefusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "skippedDocuments",
@@ -28552,13 +29925,69 @@
             "count",
             "digest",
             "error-kind",
-            "loss-state"
+            "loss-state",
+            "opaque-id"
           ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["indexing.document.skipped.reason"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "indexing.document.withdrawn",
+          "owner": "keiko-local-knowledge",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "documentIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "digest",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["indexing.document.withdrawn.reason"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -28577,6 +30006,12 @@
               "required": true
             },
             {
+              "name": "discardedVectorCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "movedVectorCount",
               "type": "integer",
               "dataClass": "count",
@@ -28587,6 +30022,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "reusedVectorCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
@@ -28595,6 +30036,42 @@
             "causeChain": false
           },
           "proofIds": ["indexing.pod.model-replaced.outcome"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "indexing.pod.state-settled",
+          "owner": "keiko-local-knowledge",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "podState",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "sourceInspectionPending",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["indexing.pod.state-settled.state"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -28639,6 +30116,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "documentIdDigest",
               "type": "string",
               "dataClass": "digest",
@@ -28649,6 +30132,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
             },
             {
               "name": "pageNumber",
@@ -28669,11 +30158,12 @@
             "count",
             "digest",
             "error-kind",
-            "loss-state"
+            "loss-state",
+            "opaque-id"
           ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["indexing.document.page-read-failed.stage"],
           "replayReferences": [],
@@ -29177,6 +30667,86 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "editor-workspace-replace-refusal",
+      "requirementContract": "editor-workspace-replace-refusal",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["end"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": [],
+        "end": ["editor.workspace-replace.completed"],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "editor.workspace-replace.completed",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["editor.workspace-replace.completed"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "editor.workspace-replace.completed",
+          "owner": "keiko-server",
+          "category": "search",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "conflictCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "editCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "fileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "omittedFileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "oversizedFileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["editor.workspace-replace.completed.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "editor-workspace-watch-authority",
       "requirementContract": "editor-workspace-watch-authority",
       "productSurfaces": ["keiko-server"],
@@ -29515,6 +31085,12 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "itemCount",
               "type": "integer",
               "dataClass": "count",
@@ -29680,6 +31256,12 @@
               "required": false
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "uniqueChunkCount",
               "type": "integer",
               "dataClass": "count",
@@ -29736,6 +31318,12 @@
               "required": false
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "documentIdDigest",
               "type": "string",
               "dataClass": "digest",
@@ -29748,16 +31336,35 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "uniqueChunkCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "digest", "error-kind", "loss-state"],
+          "evidenceClasses": [
+            "completeness-state",
+            "count",
+            "digest",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["embedding.batch.budgeting-failed.count"],
           "replayReferences": [],
@@ -29826,6 +31433,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "vectorCount",
@@ -30215,6 +31828,12 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "observedDimensions",
               "type": "integer",
               "dataClass": "count",
@@ -30461,6 +32080,12 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "vectorCount",
               "type": "integer",
               "dataClass": "count",
@@ -30487,7 +32112,13 @@
       "lifecycleTransitions": ["end", "failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["embedding-migration.started"],
-        "state": ["embedding-migration.pod-settled", "embedding-migration.waiting"],
+        "state": [
+          "embedding-migration.model-adopted",
+          "embedding-migration.pod-settled",
+          "embedding-migration.pod-started",
+          "embedding-migration.round",
+          "embedding-migration.waiting"
+        ],
         "end": ["embedding-migration.cancelled", "embedding-migration.cut-over"],
         "failure": ["embedding-migration.refused", "embedding-migration.run-failed"],
         "loss": []
@@ -30502,11 +32133,23 @@
           "mode": "correlation"
         },
         {
+          "op": "embedding-migration.model-adopted",
+          "mode": "correlation"
+        },
+        {
           "op": "embedding-migration.pod-settled",
           "mode": "correlation"
         },
         {
+          "op": "embedding-migration.pod-started",
+          "mode": "correlation"
+        },
+        {
           "op": "embedding-migration.refused",
+          "mode": "correlation"
+        },
+        {
+          "op": "embedding-migration.round",
           "mode": "correlation"
         },
         {
@@ -30526,7 +32169,10 @@
       "resourceSignals": [
         "embedding-migration.cancelled",
         "embedding-migration.cut-over",
+        "embedding-migration.model-adopted",
         "embedding-migration.pod-settled",
+        "embedding-migration.pod-started",
+        "embedding-migration.round",
         "embedding-migration.started",
         "embedding-migration.waiting"
       ],
@@ -30593,6 +32239,36 @@
           "missingObligations": []
         },
         {
+          "op": "embedding-migration.model-adopted",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "firstAdoption",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "modelIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.model-adopted.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "embedding-migration.pod-settled",
           "owner": "keiko-server",
           "category": "indexing",
@@ -30621,7 +32297,7 @@
             {
               "name": "podErrorKind",
               "type": "string",
-              "dataClass": "error-kind",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -30631,19 +32307,42 @@
               "required": true
             }
           ],
-          "evidenceClasses": [
-            "closed-enum",
-            "completeness-state",
-            "count",
-            "digest",
-            "error-kind",
-            "loss-state"
-          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
           },
           "proofIds": ["embedding-migration.pod-settled.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.pod-started",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "joinedDuringRun",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.pod-started.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -30668,6 +32367,36 @@
             "causeChain": false
           },
           "proofIds": ["embedding-migration.refused.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "embedding-migration.round",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "reopenedPodCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "round",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["embedding-migration.round.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -30793,10 +32522,10 @@
       "failureClass": "embedding-not-started",
       "requirementContract": "embedding-not-started",
       "productSurfaces": ["keiko-local-knowledge"],
-      "lifecycleTransitions": ["start"],
+      "lifecycleTransitions": ["start", "state"],
       "lifecycleOperations": {
         "start": ["indexing.document.embedding-started"],
-        "state": [],
+        "state": ["indexing.embedding.abandoned", "indexing.embedding.flush"],
         "end": [],
         "failure": [],
         "loss": []
@@ -30805,10 +32534,22 @@
         {
           "op": "indexing.document.embedding-started",
           "mode": "correlation"
+        },
+        {
+          "op": "indexing.embedding.abandoned",
+          "mode": "correlation"
+        },
+        {
+          "op": "indexing.embedding.flush",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["indexing.document.embedding-started"],
+      "resourceSignals": [
+        "indexing.document.embedding-started",
+        "indexing.embedding.abandoned",
+        "indexing.embedding.flush"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -30862,6 +32603,12 @@
               "required": false
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "isolationRetry",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -30874,6 +32621,90 @@
             "causeChain": false
           },
           "proofIds": ["indexing.document.embedding-started.counts"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "indexing.embedding.abandoned",
+          "owner": "keiko-local-knowledge",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "abandonedDocumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["indexing.embedding.abandoned.counts"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "indexing.embedding.flush",
+          "owner": "keiko-local-knowledge",
+          "category": "indexing",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "flushChunkCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "flushDocumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "retryCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "digest", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["indexing.embedding.flush.counts"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -30934,6 +32765,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "vectorCount",
@@ -31028,6 +32865,12 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "maxRetries",
               "type": "integer",
               "dataClass": "count",
@@ -31110,6 +32953,12 @@
               "required": false
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "chunkCount",
               "type": "integer",
               "dataClass": "count",
@@ -31134,16 +32983,35 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "vectorCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
             }
           ],
-          "evidenceClasses": ["completeness-state", "count", "digest", "error-kind", "loss-state"],
+          "evidenceClasses": [
+            "completeness-state",
+            "count",
+            "digest",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["embedding.batch.persist-failed.counts"],
           "replayReferences": [],
@@ -31190,6 +33058,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "endpointDigest",
               "type": "string",
               "dataClass": "digest",
@@ -31220,6 +33094,12 @@
               "required": false
             },
             {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "modelIdDigest",
               "type": "string",
               "dataClass": "digest",
@@ -31238,11 +33118,12 @@
             "count",
             "digest",
             "error-kind",
-            "loss-state"
+            "loss-state",
+            "opaque-id"
           ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["embedding.preflight.failed.kind"],
           "replayReferences": [],
@@ -31771,6 +33652,12 @@
               "required": true
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "maxRetries",
               "type": "integer",
               "dataClass": "count",
@@ -31855,6 +33742,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "maxRetries",
@@ -31949,6 +33842,12 @@
               "type": "string",
               "dataClass": "error-kind",
               "required": true
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "maxRetries",
@@ -32256,6 +34155,12 @@
               "required": false
             },
             {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "transport",
               "type": "string",
               "dataClass": "closed-enum",
@@ -32321,6 +34226,12 @@
               "name": "documentIdDigest",
               "type": "string",
               "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "flushId",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -32455,6 +34366,12 @@
               "name": "placeChoice",
               "type": "string",
               "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "reboundTaskCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -33575,10 +35492,22 @@
               "required": true
             },
             {
+              "name": "providerCode",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "reason",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "rejectedParameter",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "rejectedStatus",
@@ -35158,6 +37087,12 @@
             },
             {
               "name": "ownerCheck",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "previousFile",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -39511,7 +41446,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39547,7 +41488,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39583,7 +41530,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39619,7 +41572,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39655,7 +41614,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39691,7 +41656,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39727,7 +41698,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39763,7 +41740,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39799,7 +41782,13 @@
               "name": "runId",
               "type": "string",
               "dataClass": "opaque-id",
-              "required": true
+              "required": false
+            },
+            {
+              "name": "source",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "loss-state", "opaque-id"],
@@ -39819,10 +41808,10 @@
       "failureClass": "git-delivery-authority",
       "requirementContract": "git-delivery-authority",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["failure"],
+      "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["git.delivery.person-send.refused", "git.delivery.sending-switch.resolved"],
         "end": [],
         "failure": ["git.delivery.authority.denied"],
         "loss": []
@@ -39831,10 +41820,21 @@
         {
           "op": "git.delivery.authority.denied",
           "mode": "correlation"
+        },
+        {
+          "op": "git.delivery.person-send.refused",
+          "mode": "correlation"
+        },
+        {
+          "op": "git.delivery.sending-switch.resolved",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": [],
+      "resourceSignals": [
+        "git.delivery.person-send.refused",
+        "git.delivery.sending-switch.resolved"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -39870,6 +41870,66 @@
             "causeChain": false
           },
           "proofIds": ["git.delivery.authority.denied.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "git.delivery.person-send.refused",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "operation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "phase",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "refusal",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.delivery.person-send.refused.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "git.delivery.sending-switch.resolved",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "state",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.delivery.sending-switch.resolved.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -40222,6 +42282,12 @@
               "required": false
             },
             {
+              "name": "renameSourceCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "requiredApproverCount",
               "type": "integer",
               "dataClass": "count",
@@ -40336,10 +42402,10 @@
       "failureClass": "git-delivery-precondition",
       "requirementContract": "git-delivery-precondition",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["failure"],
+      "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["git.leftover-lock.released"],
         "end": [],
         "failure": [
           "git.delivery.commit-refused",
@@ -40363,12 +42429,16 @@
           "mode": "correlation"
         },
         {
+          "op": "git.leftover-lock.released",
+          "mode": "correlation"
+        },
+        {
           "op": "git.sync.destination-pin.stopped",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": [],
+      "resourceSignals": ["git.leftover-lock.released"],
       "replayReferences": [],
       "operations": [
         {
@@ -40571,6 +42641,36 @@
           "missingObligations": []
         },
         {
+          "op": "git.leftover-lock.released",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "caller",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "lockCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.leftover-lock.released.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
           "op": "git.sync.destination-pin.stopped",
           "owner": "keiko-server",
           "category": "diagnostic",
@@ -40701,6 +42801,18 @@
               "required": false
             },
             {
+              "name": "mergeAuthority",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "mergeAuthorityReadFailed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "providerError",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -40717,6 +42829,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "strategyCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -41825,6 +43943,12 @@
               "name": "frames",
               "type": "string-array",
               "dataClass": "safe-platform-class",
+              "required": false
+            },
+            {
+              "name": "jiraIssueCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -44010,6 +46134,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "hiddenKeikoCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "maxBytes",
               "type": "integer",
               "dataClass": "count",
@@ -44154,6 +46284,12 @@
               "name": "code",
               "type": "string",
               "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "coveredChecksOmittedCount",
+              "type": "integer",
+              "dataClass": "count",
               "required": false
             },
             {
@@ -46880,9 +49016,21 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "failureKind",
               "type": "string",
               "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
               "required": false
             },
             {
@@ -46892,10 +49040,16 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "error-kind", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["coding-context.github-remote.evaluated.line"],
           "replayReferences": [],
@@ -47372,6 +49526,12 @@
               "type": "boolean",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "chatTurnCarried",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "method",
@@ -47891,6 +50051,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "failedDocuments",
               "type": "integer",
               "dataClass": "count",
@@ -47903,10 +50069,22 @@
               "required": false
             },
             {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "jobStatus",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "podState",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "processedDocuments",
@@ -47939,11 +50117,12 @@
             "count",
             "digest",
             "error-kind",
-            "loss-state"
+            "loss-state",
+            "opaque-id"
           ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["indexing.job.finished.counts"],
           "replayReferences": [],
@@ -47990,6 +50169,12 @@
               "required": true
             },
             {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
               "name": "failedDocuments",
               "type": "integer",
               "dataClass": "count",
@@ -48002,10 +50187,22 @@
               "required": false
             },
             {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
               "name": "jobStatus",
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "podState",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "processedDocuments",
@@ -48038,11 +50235,12 @@
             "count",
             "digest",
             "error-kind",
-            "loss-state"
+            "loss-state",
+            "opaque-id"
           ],
           "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
+            "frames": true,
+            "causeChain": true
           },
           "proofIds": ["indexing.job.finished.counts"],
           "replayReferences": [],
@@ -48086,6 +50284,12 @@
           "causal": "correlation",
           "analyzerProjection": "timeline",
           "safeContextFields": [
+            {
+              "name": "answersMeanwhile",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
             {
               "name": "batchSize",
               "type": "integer",
@@ -48139,6 +50343,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "rereadUnchanged",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "resume",
@@ -48274,11 +50484,11 @@
       "failureClass": "indexing-route",
       "requirementContract": "indexing-route",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["failure", "start", "state"],
+      "lifecycleTransitions": ["end", "failure", "start", "state"],
       "lifecycleOperations": {
         "start": ["indexing.start.accepted"],
         "state": ["local-knowledge.source.confirmation-required"],
-        "end": [],
+        "end": ["local-knowledge.source.connect"],
         "failure": ["indexing.start.refused"],
         "loss": []
       },
@@ -48294,12 +50504,17 @@
         {
           "op": "local-knowledge.source.confirmation-required",
           "mode": "correlation"
+        },
+        {
+          "op": "local-knowledge.source.connect",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
       "resourceSignals": [
         "indexing.start.accepted",
-        "local-knowledge.source.confirmation-required"
+        "local-knowledge.source.confirmation-required",
+        "local-knowledge.source.connect"
       ],
       "replayReferences": [],
       "operations": [
@@ -48414,6 +50629,91 @@
             "causeChain": false
           },
           "proofIds": ["local-knowledge.source.confirmation-required.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "local-knowledge.source.connect",
+          "owner": "keiko-server",
+          "category": "indexing",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "capsuleIdDigest",
+              "type": "string",
+              "dataClass": "digest",
+              "required": true
+            },
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "confirmed",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "safe-platform-class",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "reason",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "route",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "scopeKind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "typedFile",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "digest",
+            "error-kind",
+            "loss-state",
+            "safe-platform-class"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["local-knowledge.source.connect.line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -48540,6 +50840,24 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "tempFailed",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "tempRemoved",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "tempRetained",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -48555,7 +50873,11 @@
             "frames": false,
             "causeChain": false
           },
-          "proofIds": ["process.started.runtime", "process.started.configuration"],
+          "proofIds": [
+            "process.started.runtime",
+            "process.started.configuration",
+            "process.started.temp-recovery"
+          ],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -48902,6 +51224,12 @@
               "required": true
             },
             {
+              "name": "passagesShortened",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "queryIdentitySha256",
               "type": "string",
               "dataClass": "digest",
@@ -48932,9 +51260,21 @@
               "required": false
             },
             {
+              "name": "retainedToolAction",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "scopeIdentitySha256",
               "type": "string",
               "dataClass": "digest",
+              "required": false
+            },
+            {
+              "name": "shortenedRefusal",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -49060,6 +51400,12 @@
               "required": true
             },
             {
+              "name": "excessiveGroupCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "failedLexicalPassCount",
               "type": "integer",
               "dataClass": "count",
@@ -49162,6 +51508,12 @@
               "required": true
             },
             {
+              "name": "vectorRefreshFallbackCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "weighedPassageCount",
               "type": "integer",
               "dataClass": "count",
@@ -49236,6 +51588,12 @@
               "required": true
             },
             {
+              "name": "passageCharsLimit",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "promptTokens",
               "type": "integer",
               "dataClass": "count",
@@ -49282,13 +51640,17 @@
         "start": [],
         "state": [],
         "end": [],
-        "failure": ["knowledge.store.quarantined"],
+        "failure": ["knowledge.store.quarantined", "knowledge.store.search-model-record-repair"],
         "loss": []
       },
       "causalEdges": [
         {
           "op": "knowledge.store.quarantined",
           "mode": "none"
+        },
+        {
+          "op": "knowledge.store.search-model-record-repair",
+          "mode": "correlation"
         }
       ],
       "lossSignals": [],
@@ -49322,6 +51684,67 @@
             "causeChain": false
           },
           "proofIds": ["knowledge.store.quarantined.recovery"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "knowledge.store.search-model-record-repair",
+          "owner": "keiko-local-knowledge",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "correlation",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "droppedShadowRowCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "record",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "error-kind",
+            "loss-state",
+            "opaque-id"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["knowledge.store.search-model-record-repair.outcome"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -49378,6 +51801,68 @@
             "causeChain": false
           },
           "proofIds": ["knowledge.store.encryption-rejected.mode"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "knowledge-store-migration",
+      "requirementContract": "knowledge-store-migration",
+      "productSurfaces": ["keiko-local-knowledge"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["knowledge.store.migrated"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "knowledge.store.migrated",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["knowledge.store.migrated"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "knowledge.store.migrated",
+          "owner": "keiko-local-knowledge",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "fromVersion",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "toVersion",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "vectorIndexBuilt",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["knowledge.store.migrated.upgrade"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -51816,10 +54301,10 @@
       "failureClass": "memory-learning-pass",
       "requirementContract": "memory-learning-pass",
       "productSurfaces": ["keiko-server"],
-      "lifecycleTransitions": ["end", "start"],
+      "lifecycleTransitions": ["end", "start", "state"],
       "lifecycleOperations": {
         "start": ["memory.learn.pass.started"],
-        "state": [],
+        "state": ["memory.learn.turn.abandoned"],
         "end": ["memory.learn.pass.settled"],
         "failure": [],
         "loss": []
@@ -51832,10 +54317,18 @@
         {
           "op": "memory.learn.pass.started",
           "mode": "parent-correlation"
+        },
+        {
+          "op": "memory.learn.turn.abandoned",
+          "mode": "parent-correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["memory.learn.pass.settled", "memory.learn.pass.started"],
+      "resourceSignals": [
+        "memory.learn.pass.settled",
+        "memory.learn.pass.started",
+        "memory.learn.turn.abandoned"
+      ],
       "replayReferences": [],
       "operations": [
         {
@@ -51987,6 +54480,30 @@
           "proofIds": ["memory.learn.pass.started.line"],
           "replayReferences": [],
           "missingObligations": []
+        },
+        {
+          "op": "memory.learn.turn.abandoned",
+          "owner": "keiko-server",
+          "category": "memory",
+          "lifecycle": "state",
+          "causal": "parent-correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "attemptCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["memory.learn.turn.abandoned.line"],
+          "replayReferences": [],
+          "missingObligations": []
         }
       ],
       "missingObligations": [],
@@ -52119,6 +54636,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "tempHandoffFailures",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -52724,6 +55247,36 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "dialogBeforeSpawnMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogCompileMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogConfigMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogFormsMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogHostMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
               "name": "dialogMode",
               "type": "string",
               "dataClass": "closed-enum",
@@ -52734,6 +55287,24 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "dialogSetupMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogShowCallMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
+            },
+            {
+              "name": "dialogVisibleMs",
+              "type": "integer",
+              "dataClass": "duration",
+              "required": false
             },
             {
               "name": "directorySelectionCount",
@@ -52778,7 +55349,13 @@
               "required": true
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -52949,10 +55526,10 @@
       "failureClass": "portable-launch-failure",
       "requirementContract": "portable-launch-failure",
       "productSurfaces": ["keiko-cli"],
-      "lifecycleTransitions": ["failure"],
+      "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": [],
+        "state": ["portable.launch.handoff"],
         "end": [],
         "failure": ["portable.launch.failed"],
         "loss": []
@@ -52961,10 +55538,14 @@
         {
           "op": "portable.launch.failed",
           "mode": "none"
+        },
+        {
+          "op": "portable.launch.handoff",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": [],
+      "resourceSignals": ["portable.launch.handoff"],
       "replayReferences": [],
       "operations": [
         {
@@ -53000,6 +55581,30 @@
             "causeChain": false
           },
           "proofIds": ["portable.launch.failed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "portable.launch.handoff",
+          "owner": "keiko-cli",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "outcome",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["portable.launch.handoff.outcome"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -53439,6 +56044,12 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "releaseOrigin",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "target",
@@ -54714,6 +57325,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "tempHandoffFailures",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -54820,6 +57437,12 @@
           "causal": "correlation",
           "analyzerProjection": "process-lifecycle",
           "safeContextFields": [
+            {
+              "name": "dataUpgrade",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
             {
               "name": "healthRetries",
               "type": "integer",
@@ -55029,6 +57652,24 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "tempFailed",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "tempRemoved",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "tempRetained",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
           "evidenceClasses": [
@@ -55044,7 +57685,11 @@
             "frames": false,
             "causeChain": false
           },
-          "proofIds": ["process.started.runtime", "process.started.configuration"],
+          "proofIds": [
+            "process.started.runtime",
+            "process.started.configuration",
+            "process.started.temp-recovery"
+          ],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -55633,6 +58278,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "boundedPassageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "cached",
               "type": "boolean",
               "dataClass": "closed-enum",
@@ -55661,6 +58312,12 @@
               "type": "boolean",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "listingChanged",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "newPassageCount",
@@ -55696,6 +58353,12 @@
               "name": "requirementCount",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "retrievalMode",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -55784,6 +58447,12 @@
             },
             {
               "name": "reviewedDocumentCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "shortenedPassageCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -56298,9 +58967,45 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "windowsPathAclFailureCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "windowsPathDeadlineExceeded",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "windowsPathFilesystemFailureCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "windowsPathMissingCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "windowsPathOmittedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             }
           ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "duration", "loss-state"],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "count",
+            "duration",
+            "loss-state"
+          ],
           "frameCauseEvidence": {
             "frames": false,
             "causeChain": false
@@ -56510,6 +59215,12 @@
               "required": true
             },
             {
+              "name": "windowsPathOmittedCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "windowsTreeGrantCount",
               "type": "integer",
               "dataClass": "count",
@@ -56646,6 +59357,7 @@
           "runtime.process-guard.notice-closed",
           "runtime.process-guard.unavailable",
           "runtime.process-guard.unguarded-reap",
+          "runtime.windows-commands.notice",
           "runtime.windows-start-check.completed"
         ],
         "end": [],
@@ -56702,6 +59414,10 @@
           "mode": "correlation"
         },
         {
+          "op": "runtime.windows-commands.notice",
+          "mode": "correlation"
+        },
+        {
           "op": "runtime.windows-start-check.completed",
           "mode": "correlation"
         }
@@ -56720,6 +59436,7 @@
         "runtime.process-guard.notice-closed",
         "runtime.process-guard.unavailable",
         "runtime.process-guard.unguarded-reap",
+        "runtime.windows-commands.notice",
         "runtime.windows-start-check.completed"
       ],
       "replayReferences": [],
@@ -57204,6 +59921,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "unprovenStage",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
             }
           ],
           "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
@@ -57212,6 +59935,36 @@
             "causeChain": false
           },
           "proofIds": ["runtime.process-guard.unguarded-reap.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "runtime.windows-commands.notice",
+          "owner": "keiko-server",
+          "category": "process",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "notices",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "programStart",
+              "type": "string",
+              "dataClass": "opaque-id",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state", "opaque-id"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["runtime.windows-commands.notice.line"],
           "replayReferences": [],
           "missingObligations": []
         },
@@ -57292,9 +60045,27 @@
               "required": false
             },
             {
+              "name": "exitCode",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "frames",
               "type": "string-array",
               "dataClass": "opaque-id",
+              "required": false
+            },
+            {
+              "name": "gitFailure",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "gitProbe",
+              "type": "string",
+              "dataClass": "closed-enum",
               "required": false
             },
             {
@@ -57308,11 +60079,18 @@
               "type": "string",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "systemErrorCode",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
             }
           ],
           "evidenceClasses": [
             "closed-enum",
             "completeness-state",
+            "count",
             "error-kind",
             "loss-state",
             "opaque-id"
@@ -59007,6 +61785,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "inspectionResolved",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
             },
             {
               "name": "sawScopeError",
@@ -62208,6 +64992,12 @@
               "required": false
             },
             {
+              "name": "reboundTaskCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "workspaceId",
               "type": "string",
               "dataClass": "opaque-id",
@@ -63400,6 +66190,130 @@
       "completeness": "complete"
     },
     {
+      "failureClass": "ui-store-corruption",
+      "requirementContract": "ui-store-corruption",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["failure", "state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["editor.settings.put-aside", "store.damaged-notice-closed"],
+        "end": [],
+        "failure": ["store.quarantined"],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "editor.settings.put-aside",
+          "mode": "correlation"
+        },
+        {
+          "op": "store.damaged-notice-closed",
+          "mode": "correlation"
+        },
+        {
+          "op": "store.quarantined",
+          "mode": "none"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["editor.settings.put-aside", "store.damaged-notice-closed"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "editor.settings.put-aside",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "byteCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["editor.settings.put-aside.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "store.damaged-notice-closed",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "fileCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "store",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.damaged-notice-closed.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "store.quarantined",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "failure",
+          "causal": "none",
+          "analyzerProjection": "failure-cluster",
+          "safeContextFields": [
+            {
+              "name": "reopened",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "sidecars",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "store",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["store.quarantined.recovery"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
       "failureClass": "ui-store-migration",
       "requirementContract": "ui-store-migration",
       "productSurfaces": ["keiko-server"],
@@ -63662,6 +66576,12 @@
               "type": "boolean",
               "dataClass": "closed-enum",
               "required": true
+            },
+            {
+              "name": "recoveredAnswerCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "store",
@@ -64232,6 +67152,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "customCaConfigured",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "durationMs",
               "type": "integer",
               "dataClass": "count",
@@ -64247,6 +67173,12 @@
               "name": "httpStatus",
               "type": "integer",
               "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "proxyConfigured",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": false
             },
             {

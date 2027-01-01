@@ -26,6 +26,10 @@ export const VERIFIED_COMMIT_REASONS = [
   "approval-invalid",
   "authority-denied",
   "checkout-busy",
+  "verification-running",
+  "verification-unconfirmed",
+  // The host gives no process list: only a restart of the computer can prove that the check ended.
+  "verification-unreadable",
   "verification-missing",
   // #3610: part of the change is still unstaged, so no verification can prove the commit yet; the
   // model must stage it and verify the staged change — never re-verify the unstaged working tree.
@@ -87,7 +91,7 @@ export interface VerifiedCommitResult extends VerifiedCommitBinding {
   readonly failedChecks?: readonly VerificationKind[];
   // Beside `failedChecks`: the package folders the red checks ran in, "." for the project root.
   readonly failedCheckPackages?: readonly VerifiedCommitCheckPackage[];
-  // On a proposal: the checks Keiko ran itself that passed on this staged tree, with their folders.
+  // On a proposal, a made commit and an uncertain one: the checks Keiko ran itself that passed on this staged tree, with their folders.
   readonly coveredChecks?: readonly VerifiedCommitCheckPackage[];
 }
 
@@ -134,6 +138,9 @@ const STATUS_REASONS: Readonly<Record<VerifiedCommitStatus, readonly VerifiedCom
     "approval-invalid",
     "authority-denied",
     "checkout-busy",
+    "verification-running",
+    "verification-unconfirmed",
+    "verification-unreadable",
     "message-policy",
     "review-incomplete",
     "issue-directive",

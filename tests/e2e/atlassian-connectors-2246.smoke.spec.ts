@@ -8,6 +8,7 @@ import { workspaceStorageArgs } from "./support/workspace-storage.js";
 // browser quality gate exercises it; the typed API token is entered but never asserted back out.
 
 import { expect, test, type Page, type Route } from "@playwright/test";
+import { watchPageErrors } from "./support/page-errors.js";
 
 // ─── Connector fixtures ────────────────────────────────────────────────────────
 const CONNECTOR = {
@@ -127,8 +128,7 @@ async function installConnectorStubs(page: Page): Promise<void> {
 }
 
 function collectPageErrors(page: Page): () => void {
-  const errors: string[] = [];
-  page.on("pageerror", (error) => errors.push(error.message));
+  const errors = watchPageErrors(page);
   return () => {
     expect(errors).toEqual([]);
   };
@@ -422,7 +422,7 @@ test.describe("Atlassian connectors cross-cutting @smoke", () => {
   test.describe("grounded ask", () => {
     test.use({ viewport: { width: 1280, height: 960 } });
 
-    test("grounded ask cites synced connector content", async ({ page }) => {
+    test("grounded ask cites synced connector content @smoke", async ({ page }) => {
       await askGrounded(page);
     });
 

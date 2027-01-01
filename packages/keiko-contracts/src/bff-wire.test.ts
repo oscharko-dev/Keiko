@@ -1017,8 +1017,8 @@ describe("GroundingLimits defaults and back-compat constants", () => {
     expect(DEFAULT_GROUNDING_LIMITS.maxPromptReferences).toBe(16);
   });
 
-  it("DEFAULT_GROUNDING_LIMITS.maxExcerptChars is 900", () => {
-    expect(DEFAULT_GROUNDING_LIMITS.maxExcerptChars).toBe(900);
+  it("DEFAULT_GROUNDING_LIMITS.maxExcerptChars holds the longest stored passage", () => {
+    expect(DEFAULT_GROUNDING_LIMITS.maxExcerptChars).toBe(12_288);
   });
 
   it("DEFAULT_GROUNDING_LIMITS.referenceBudget is 10", () => {
@@ -1029,8 +1029,8 @@ describe("GroundingLimits defaults and back-compat constants", () => {
     expect(DEFAULT_GROUNDING_LIMITS.hybridMaxCandidates).toBe(100);
   });
 
-  it("DEFAULT_GROUNDING_LIMITS.hybridMaxExcerptBytes is 131072", () => {
-    expect(DEFAULT_GROUNDING_LIMITS.hybridMaxExcerptBytes).toBe(131_072);
+  it("DEFAULT_GROUNDING_LIMITS.hybridMaxExcerptBytes is 524288", () => {
+    expect(DEFAULT_GROUNDING_LIMITS.hybridMaxExcerptBytes).toBe(524_288);
   });
 
   it("DEFAULT_GROUNDING_LIMITS.maxRerankCandidates is 64, clamped at 100", () => {

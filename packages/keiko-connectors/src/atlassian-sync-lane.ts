@@ -501,6 +501,32 @@ function truncatedOutcome<TRef extends AtlassianSyncItemRef>(
   };
 }
 
+// A completed run publishes one disposition per item. Definite absence and permission denial
+// take priority over a fetched copy. A fetched copy takes priority over temporary failures.
+// The progress counts still describe all fetch attempts.
+function settleCompletedItems<TRef extends AtlassianSyncItemRef>(
+  state: FetchRunState<TRef>,
+): {
+  readonly items: readonly AtlassianSyncItem[];
+  readonly failures: readonly AtlassianSyncItemFailure[];
+} {
+  const failures = new Map<string, AtlassianSyncItemFailure>();
+  for (const failure of state.failures) {
+    if (state.missingItemKeys.has(failure.itemKey)) continue;
+    if (!failures.has(failure.itemKey) || failure.reason === "permission-denied") {
+      failures.set(failure.itemKey, failure);
+    }
+  }
+  const items = new Map<string, AtlassianSyncItem>();
+  for (const item of state.items) {
+    const key = item.itemKey;
+    if (items.has(key) || failures.get(key)?.reason === "permission-denied") continue;
+    items.set(key, item);
+    failures.delete(key);
+  }
+  return { items: [...items.values()], failures: [...failures.values()] };
+}
+
 function terminalOutcome<TRef extends AtlassianSyncItemRef>(
   state: FetchRunState<TRef>,
   dispatchedAll: boolean,
@@ -520,9 +546,8 @@ function terminalOutcome<TRef extends AtlassianSyncItemRef>(
   return {
     status: "completed",
     applicable: true,
-    items: [...state.items],
+    ...settleCompletedItems(state),
     enumeratedItemKeys: [...state.enumeratedItemKeys],
-    failures: [...state.failures],
     progress: snapshotProgress(state.progress),
   };
 }

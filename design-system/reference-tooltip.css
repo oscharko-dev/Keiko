@@ -1,0 +1,16 @@
+.c-reference-tooltip {
+  position: fixed;
+  inset: auto;
+  margin: 0;
+  inline-size: max-content;
+  max-inline-size: min(var(--measure-dialog), calc(100% - var(--space-7)));
+  padding: var(--space-2) var(--space-4);
+  border: var(--stroke) solid var(--control-edge);
+  border-radius: var(--radius-control);
+  background: var(--tooltip-surface);
+  color: var(--tooltip-text);
+  box-shadow: var(--popover-shadow);
+  font: var(--text-body-sm) var(--font-ui);
+  overflow: auto;
+  overflow-wrap: anywhere;
+}

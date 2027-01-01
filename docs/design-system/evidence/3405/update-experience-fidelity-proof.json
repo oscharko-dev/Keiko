@@ -2,7 +2,7 @@
   "issue": 3405,
   "epic": 3403,
   "verdict": "PASS",
-  "cssSha256": "8cec770e2d10c00e1fd3971598844bc6aece42e4f89b23e72fe6bcd3e9664aec",
+  "cssSha256": "e0845c0b9a83b0369a31e1800f18ec09f612d6b088e7043d3a1e60232d577321",
   "sourceProvenanceVersion": 2,
   "sourceFiles": [
     {
@@ -11,7 +11,7 @@
     },
     {
       "path": "design-system/product-token-bindings.json",
-      "sha256": "0c0aae52aba97d91f8b4d033ca21ddc35171561129d94c8becf65659bb3d8584"
+      "sha256": "c4d9947f597b126f7abbec4c1fab9d7f9aa2dc3d5bf5c511fe70bb2d8f1a2241"
     },
     {
       "path": "design-system/keiko-tokens.css",
@@ -19,11 +19,11 @@
     },
     {
       "path": "design-system/keiko-semantic-tokens.css",
-      "sha256": "aaa597a1d3d28309de222ead883f6a83f05d4ae66747e2d474663c718e3fd845"
+      "sha256": "c1abbbc51b4ed8a5f6984131708076352e246db970c8e0f4feae555fcc752f90"
     },
     {
       "path": "design-system/keiko-editor-tokens.css",
-      "sha256": "f6003eb2fbbad9ac0f4e4cb6fff2476d63e7a1e33e48ec218e7bef8df2e3cffc"
+      "sha256": "edf2c4201200c23411ed59a2bd8f7e8054708cdf76ff47dec810b45c2452f63c"
     },
     {
       "path": "design-system/keiko-ai.css",
@@ -55,11 +55,11 @@
     },
     {
       "path": "packages/keiko-ui/next.config.mjs",
-      "sha256": "54efa67c8dc62dfb4ec406d229d8b50c4528218c10aac1df06291f928c88f679"
+      "sha256": "976aab2d916f99279f96f5701aeec4f49214246dcf4155f1cf27873964b1cb95"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNotice.tsx",
-      "sha256": "0922552ad1a8a52409463d7368c0e3ec846e74c2fb50767cc19dd204bb1f1ae4"
+      "sha256": "094662d159fa20f5f762d52e2bef8548b2524d5d91ab048a66fb4cfe0639ff3d"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateStartupNotice.module.css",
@@ -71,11 +71,11 @@
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.tsx",
-      "sha256": "c6e7508f67a8fc8774c804b6736f8b79c55e336c4d7dffbaeecc68e6a1a7881a"
+      "sha256": "0714bfb2828eb2f2e540d95d62f60697e654ae5af4884f63cdc8346b1bebca43"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/UpdateWindow.module.css",
-      "sha256": "4f63e359f0e65b5d314e698ac64dce0ac60120ff7132350c6eb1f51da88cab9a"
+      "sha256": "cb98e23409a71515e7c85fd406ef502d610bbdd13497d813091f367514162d90"
     },
     {
       "path": "packages/keiko-ui/src/app/components/desktop/update/update-copy.ts",
@@ -83,31 +83,31 @@
     },
     {
       "path": "packages/keiko-ui/src/app/globals.css",
-      "sha256": "8cec770e2d10c00e1fd3971598844bc6aece42e4f89b23e72fe6bcd3e9664aec"
+      "sha256": "e0845c0b9a83b0369a31e1800f18ec09f612d6b088e7043d3a1e60232d577321"
     },
     {
       "path": "packages/keiko-ui/src/lib/api.ts",
-      "sha256": "af2f5445de5e53be2d2cdd832bbd32f196b6956046456bf8cc16ccacd2ad56ba"
+      "sha256": "b709f1ce22f2e911cf01e23f10557a07474a95b5102ed329e42ca361b8ddf43f"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.de.ts",
-      "sha256": "ad1f7619720d8608fd3043f1e46c60daa5b4c4445e5969d5f7ea1ae1fd45540d"
+      "sha256": "9f0805d7cc6a0af488baa711f909d1686f9d83dd7fe964fe87e65a707e729cd3"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.en.ts",
-      "sha256": "733ed8b6f287069dd73160f1ac84f9c1e2eb3abb727494fe1debe5ce58259993"
+      "sha256": "84cc20fd7fa4a5f849625550c6ef0ccbe904916c3a5f9ba829771fb0011ce1e7"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.de.ts",
-      "sha256": "13a8832de29b8b6317254d72c98950ab00028cfc93a5328f313881e5577573e9"
+      "sha256": "fff258217a669316045c39f802a17b7b105ff59fe6ff4797c63ea4d3bf5fab82"
     },
     {
       "path": "packages/keiko-ui/src/lib/i18n-messages.optional.en.ts",
-      "sha256": "8bc700808d96360746841a6b73fab21fe7b1699978112831f1d6eb3551fff459"
+      "sha256": "46ad75bf94261fa2968afc5cfaaabdacf0d5ff808cbb78c7904152a19fc682e7"
     },
     {
       "path": "packages/keiko-ui/src/lib/optional-widget-i18n.ts",
-      "sha256": "3a6fccedd077ddcadc9c45f223a79233139efafe2ef4ade29d70949edf147c0c"
+      "sha256": "1ce077a7ab10c9b9fc58c6cf8aaac62a7361a5c7203c39f0c140f4c1fd3c7e36"
     }
   ],
   "harnessProvenanceSha256": {
@@ -124,7 +124,7 @@
   "harness": "tests/e2e/config/playwright.issue-1696-update-ui.config.ts",
   "route": "/",
   "appPath": "packaged-cli-ui",
-  "generatedAt": "2026-12-26T22:59:40.049Z",
+  "generatedAt": "2027-01-01T17:21:45.424Z",
   "visualFixtureScope": "All screenshot captures use deterministic /api/update/* fixtures. They prove rendered UI behavior only, never native handoff, real package replacement, or production-BFF update success.",
   "captures": [
     {

@@ -109,7 +109,10 @@ export interface SessionRegistry {
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
   ) => number | undefined;
-  /** Protect a valid session from idle expiry only while an explicit operation remains active. */
+  /**
+   * Protect a valid session from idle expiry while an explicit operation remains active. A held
+   * pairing (`pairingHeldSinceMs`) protects it too.
+   */
   readonly beginOperation: (
     cookieToken: string | undefined,
     observation?: SessionProofObservation,
@@ -125,10 +128,14 @@ export interface SessionRegistry {
   ) => SessionMint | undefined;
   readonly revoke: (sessionId: string) => void;
   readonly revokeApproval: (approvalId: string) => number;
+  /** Disable durable expiry observations for this graph before its stores close. */
+  readonly detachApprovalStore: () => void;
   /** Share an expiry observed by the browser-approval owner with every associated live session. */
   readonly expireApprovalsAt: (observedAtMs: number) => number;
   /** Whether an explicit operation that is work is running right now. */
   readonly hasActiveOperation: () => boolean;
+  /** Whether this exact proof ended because its time ran out; grants no authority. */
+  readonly ranOut: (sessionId: string, rotationCount: number) => boolean;
   /** The id behind the genuine cookie of a session that has ended; grants no authority. */
   readonly provenSessionId: (cookieToken: string | undefined) => string | undefined;
   /** Valid sessions only: an expired entry that nothing has swept yet is not counted. */
@@ -166,6 +173,11 @@ export interface SessionRegistryDeps {
   readonly now?: () => number;
   readonly idleTtlMs?: number;
   readonly absoluteTtlMs?: number;
+  /**
+   * Since when no new browser can be paired (ADR-0141 D2). A session that was still valid then does
+   * not lapse by inactivity while that lasts: its person could not get another one.
+   */
+  readonly pairingHeldSinceMs?: (() => number | undefined) | undefined;
   readonly maxSessions?: number;
   /** Test seams: deterministic id/secret generation. Production uses CSPRNG bytes. */
   readonly mintSessionId?: () => string;
@@ -198,11 +210,17 @@ interface SessionIssue {
 interface IssuedSession {
   readonly rotationCount: number;
   readonly secretHash: Buffer;
+  /**
+   * The latest rotation whose time ran out, as opposed to a sign-out, a withdrawn approval or an
+   * eviction. An id opened again keeps it: a stream of the earlier proof may still have to settle.
+   */
+  readonly ranOutRotation?: number;
+  readonly ranOutApprovalId?: string;
 }
 
 interface RegistryState {
   readonly activityLog?: ServerLogSink | undefined;
-  readonly observeApprovalExpiry?: ((observedAtMs: number) => void) | undefined;
+  observeApprovalExpiry?: ((observedAtMs: number) => void) | undefined;
   readonly sessions: Map<string, StoredSession>;
   /** The sessions this process issued (no secrets in clear), bounded, oldest forgotten first. */
   readonly issuedSessionIds: Map<string, IssuedSession>;
@@ -211,6 +229,7 @@ interface RegistryState {
   readonly now: () => number;
   readonly idleTtlMs: number;
   readonly absoluteTtlMs: number;
+  readonly pairingHeldSinceMs: SessionRegistryDeps["pairingHeldSinceMs"];
   readonly maxSessions: number;
   /** Per-registry random salt (HMAC key) so stored digests are salted, never bare `sha256`. */
   readonly salt: string;
@@ -408,8 +427,15 @@ function isExpired(state: RegistryState, stored: StoredSession, nowMs: number): 
   return (
     approvalExpired(stored, nowMs) ||
     nowMs - stored.issuedAtMs >= state.absoluteTtlMs ||
-    (stored.operations.count === 0 && nowMs - stored.lastSeenAtMs >= state.idleTtlMs)
+    idleLapsed(state, stored, nowMs)
   );
+}
+
+function idleLapsed(state: RegistryState, stored: StoredSession, nowMs: number): boolean {
+  if (stored.operations.count > 0) return false;
+  if (nowMs - stored.lastSeenAtMs < state.idleTtlMs) return false;
+  const heldSince = state.pairingHeldSinceMs?.();
+  return heldSince === undefined || stored.lastSeenAtMs + state.idleTtlMs <= heldSince;
 }
 
 /**
@@ -452,7 +478,12 @@ function expireStoredSession(state: RegistryState, stored: StoredSession, nowMs:
   )
     return expireApprovalSessions(state, nowMs);
   const expired = endSession(state, stored.sessionId) ? 1 : 0;
-  recordObservedExpiry(state, expired, expiryReason(state, stored, nowMs));
+  const reason = expiryReason(state, stored, nowMs);
+  // A backwards observation still ends authority. It is not a sign-out:
+  // the existing reader can keep text, never admit another operation.
+  if (expired > 0 && Number.isSafeInteger(nowMs) && nowMs >= 0)
+    rememberRunOut(state, stored.sessionId, stored.approval);
+  recordObservedExpiry(state, expired, reason);
   return expired;
 }
 
@@ -623,11 +654,51 @@ function verifyForCookieRepair(
 
 function rememberIssuedSession(state: RegistryState, stored: StoredSession): void {
   const { sessionId, rotationCount, secretHash } = stored;
+  const previous = state.issuedSessionIds.get(sessionId);
   state.issuedSessionIds.delete(sessionId);
-  state.issuedSessionIds.set(sessionId, { rotationCount, secretHash });
+  state.issuedSessionIds.set(sessionId, {
+    rotationCount,
+    secretHash,
+    ...(previous?.ranOutRotation === undefined ? {} : { ranOutRotation: previous.ranOutRotation }),
+    ...(previous?.ranOutApprovalId === undefined
+      ? {}
+      : { ranOutApprovalId: previous.ranOutApprovalId }),
+  });
   if (state.issuedSessionIds.size <= MAX_REMEMBERED_SESSION_IDS) return;
   const oldest = state.issuedSessionIds.keys().next();
   if (oldest.done !== true) state.issuedSessionIds.delete(oldest.value);
+}
+
+function rememberRunOut(
+  state: RegistryState,
+  sessionId: string,
+  approval: StoredSession["approval"],
+): void {
+  const issued = state.issuedSessionIds.get(sessionId);
+  // A changed entry keeps its place, so remembering this never prolongs how long an id is known.
+  if (issued !== undefined)
+    state.issuedSessionIds.set(sessionId, {
+      ...issued,
+      ranOutRotation: issued.rotationCount,
+      ...(approval === undefined ? {} : { ranOutApprovalId: approval.approvalId }),
+    });
+}
+
+// A sign-out is a decision, also when the time had already run out: nothing is kept after it.
+function revokeSession(state: RegistryState, sessionId: string): void {
+  endSession(state, sessionId);
+  clearRunOut(state, sessionId);
+}
+
+function clearRunOut(state: RegistryState, sessionId: string): void {
+  const issued = state.issuedSessionIds.get(sessionId);
+  if (issued?.ranOutRotation === undefined) return;
+  const { rotationCount, secretHash } = issued;
+  state.issuedSessionIds.set(sessionId, { rotationCount, secretHash });
+}
+
+function sessionRanOut(state: RegistryState, sessionId: string, rotationCount: number): boolean {
+  return state.issuedSessionIds.get(sessionId)?.ranOutRotation === rotationCount;
 }
 
 // Non-touching and non-mutating: an expired entry that nothing has swept yet is `ended`, never `valid`,
@@ -783,11 +854,26 @@ function createRegistryState(deps: SessionRegistryDeps): RegistryState {
     now: deps.now ?? Date.now,
     idleTtlMs: deps.idleTtlMs ?? DEFAULT_IDLE_TTL_MS,
     absoluteTtlMs: deps.absoluteTtlMs ?? DEFAULT_ABSOLUTE_TTL_MS,
+    pairingHeldSinceMs: deps.pairingHeldSinceMs,
     maxSessions: deps.maxSessions ?? DEFAULT_MAX_SESSIONS,
     salt: randomBytes(32).toString("hex"),
     mintSessionId: deps.mintSessionId ?? defaultSessionId,
     mintSecret: deps.mintSecret ?? defaultSecret,
   };
+}
+
+function inspectOperationCount(
+  state: RegistryState,
+  cookieToken: Parameters<SessionRegistry["inspectOperationCount"]>[0],
+  observation: Parameters<SessionRegistry["inspectOperationCount"]>[1],
+): number | undefined {
+  const session = verifySession(state, cookieToken, false, {
+    ...observation,
+    purpose: observation?.purpose ?? "inspection",
+  });
+  return session === undefined
+    ? undefined
+    : state.sessions.get(session.sessionId)?.operations.count;
 }
 
 export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRegistry {
@@ -805,15 +891,8 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
       }),
     inspectSession: (sessionId: string): AppSession | undefined =>
       inspectOwnedSession(state, sessionId),
-    inspectOperationCount: (cookieToken, observation): number | undefined => {
-      const session = verifySession(state, cookieToken, false, {
-        ...observation,
-        purpose: observation?.purpose ?? "inspection",
-      });
-      return session === undefined
-        ? undefined
-        : state.sessions.get(session.sessionId)?.operations.count;
-    },
+    inspectOperationCount: (cookieToken, observation): number | undefined =>
+      inspectOperationCount(state, cookieToken, observation),
     verifyForCookieRepair: (cookieToken, observation): number | undefined =>
       verifyForCookieRepair(state, cookieToken, observation),
     beginOperation: (cookieToken, observation): (() => void) | undefined =>
@@ -828,13 +907,17 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
         options?.correlationId ?? UNKNOWN_CORRELATION_ID,
       ),
     revoke: (sessionId: string): void => {
-      endSession(state, sessionId);
+      revokeSession(state, sessionId);
     },
     revokeApproval: (approvalId: string): number => revokeApprovalSessions(state, approvalId),
+    detachApprovalStore: (): void => {
+      state.observeApprovalExpiry = undefined;
+    },
     expireApprovalsAt: (observedAtMs: number): number =>
       expireApprovalSessions(state, observedAtMs),
     hasActiveOperation: (): boolean => state.workOperations > 0,
     provenSessionId: (cookieToken): string | undefined => provenSessionId(state, cookieToken),
+    ranOut: (sessionId, rotationCount): boolean => sessionRanOut(state, sessionId, rotationCount),
     sessionCount: (): number => countValidSessions(state),
     proofStanding: (cookieToken): SessionProofStanding => proofStanding(state, cookieToken),
   };
@@ -847,6 +930,7 @@ function expireApprovalSessions(state: RegistryState, observedAtMs: number): num
   for (const session of state.sessions.values()) {
     if (session.approval === undefined || observedAtMs < session.approval.expiresAtMs) continue;
     endSession(state, session.sessionId);
+    rememberRunOut(state, session.sessionId, session.approval);
     expired += 1;
   }
   recordObservedExpiry(state, expired, "approval");
@@ -855,6 +939,10 @@ function expireApprovalSessions(state: RegistryState, observedAtMs: number): num
 }
 
 function revokeApprovalSessions(state: RegistryState, approvalId: string): number {
+  // A grant can be withdrawn after the matching stream has already closed.
+  for (const [id, issued] of state.issuedSessionIds) {
+    if (issued.ranOutApprovalId === approvalId) clearRunOut(state, id);
+  }
   let revoked = 0;
   for (const session of state.sessions.values()) {
     if (session.approval?.approvalId !== approvalId) continue;

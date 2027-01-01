@@ -4,6 +4,7 @@
 
 import { ApiError, fetchGitStructuredDiff } from "@/lib/api";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
+import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -160,6 +161,15 @@ describe("DiffPane — states", () => {
     act(() => resolve(makeDiffResponse()));
   });
 
+  // Git compares a deleted or binary side with nothing; "no diff content" hid the conflict.
+  it("says why a file in conflict has no lines to show, and what to do", async () => {
+    renderPane({ conflicted: true });
+    expect(await screen.findByText(/^This file is still in conflict/u)).toHaveTextContent(
+      "Keep the version you want, then stage the file.",
+    );
+    expect(screen.queryByText("No diff content for this change.")).not.toBeInTheDocument();
+  });
+
   it("retries a timed-out structured diff for the selected file and scope", async () => {
     const getStructuredDiff = vi
       .fn<GitClientSeam["getStructuredDiff"]>()
@@ -177,6 +187,21 @@ describe("DiffPane — states", () => {
       undefined,
       expect.any(String),
     ]);
+  });
+
+  it("reports a failed Git command as an alert and clears it after a successful retry", async () => {
+    const getStructuredDiff = vi
+      .fn<GitClientSeam["getStructuredDiff"]>()
+      .mockRejectedValueOnce(new ApiError("GIT_DIFF_FAILED", "Git diff failed.", 500))
+      .mockResolvedValueOnce(makeDiffResponse());
+    renderPane({ client: makeSeam({ getStructuredDiff }) });
+
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("GIT_DIFF_FAILED");
+    expect(screen.queryByText("This diff is unavailable")).not.toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /^Retry/ }));
+    expect(await screen.findByText("No diff content for this change.")).toBeInTheDocument();
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
   it("shows an error state when the diff request rejects", async () => {
@@ -396,6 +421,39 @@ describe("DiffPane — states", () => {
     expect(
       await screen.findByText(/This diff is large and has been truncated at 524,288 bytes/u),
     ).toBeInTheDocument();
+  });
+
+  it("speaks German around a truncated diff, numbers included", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      render(
+        <I18nProvider>
+          <DiffPane
+            client={makeSeam({
+              getStructuredDiff: vi.fn(async () =>
+                makeDiffResponse([makeDiffFile({ truncated: true })], { truncated: true }),
+              ),
+            })}
+            repositoryRoot="/repos/alpha"
+            selectedChangePath="src/index.ts"
+            selectedCommit={null}
+            scope="worktree"
+            onScopeChange={vi.fn()}
+            revision={0}
+          />
+        </I18nProvider>,
+      );
+      expect(
+        await screen.findByText(
+          "Dieser Diff ist groß und wurde bei 524.288 Bytes oder 400 Dateien gekürzt.",
+        ),
+      ).toBeInTheDocument();
+      expect(screen.getByText("Geänderte Datei")).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Arbeitsverzeichnis" })).toBeInTheDocument();
+      expect(screen.getByRole("button", { name: "Vorgemerkt" })).toBeInTheDocument();
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
   });
 });
 

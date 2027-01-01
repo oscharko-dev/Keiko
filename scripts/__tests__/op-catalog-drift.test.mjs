@@ -1474,6 +1474,37 @@ describe("op catalog drift", () => {
     );
   });
 
+  it("keeps opted-in legacy emitters stable across intervening comments", () => {
+    const source = [
+      "// @activity-log-sites symbols",
+      "function settle() {",
+      '  write({ op: "fixture.group.updated" });',
+      '  write({ op: "fixture.group.updated" });',
+      "}",
+      "",
+    ].join("\n");
+    const sites = (text) => {
+      const found = [];
+      withFixturePackage("zzz-fixture-stable-sites", text, (root) => {
+        for (const entry of generateOpCatalog(root).entries) found.push(entry.site);
+      });
+      return found;
+    };
+    const original = sites(source);
+    expect(original).toHaveLength(2);
+    expect(sites(source.replaceAll("\n", "\r\n"))).toEqual(original);
+    expect(new Set(original).size).toBe(2);
+    expect(sites(source.replace("function settle", "// more context\nfunction settle"))).toEqual(
+      original,
+    );
+    expect(sites(source.replace("settle()", "publish()"))).not.toEqual(original);
+    const invalid = sites(source.replaceAll("fixture.group.updated", "Bad operation"));
+    expect(invalid.every((site) => /:\d+$/u.test(site))).toBe(true);
+    const dynamic = sites(source.replaceAll('"fixture.group.updated"', "unknownCall()"));
+    expect(dynamic).toHaveLength(2);
+    expect(dynamic.every((site) => /:\d+$/u.test(site))).toBe(true);
+  });
+
   // A commented-out `op:` must never become a catalog entry, and blanking a preceding comment must
   // not shift the LINE NUMBER of the real entry that follows it — the generator used to strip
   // comments only for the file-level category-binding tier, and its line-comment handling emitted

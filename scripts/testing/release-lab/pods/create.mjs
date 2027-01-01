@@ -19,7 +19,7 @@ export async function assertNameOnly(dialog) {
     'input:not([type="hidden"]),textarea,select,[role="combobox"],[role="switch"],[contenteditable="true"]',
   );
   check((await inputs.count()) === 1, "pod-extra-input");
-  await expect(dialog.getByRole("textbox", { name: "Knowledge Pod display name" })).toBeVisible();
+  await expect(dialog.getByRole("textbox", { name: "Name" })).toBeVisible();
   await localSurface(dialog);
 }
 
@@ -86,14 +86,14 @@ export async function createLocalPod(page, displayName) {
   await expect(page.getByRole("heading", { name: "Knowledge Pods", level: 1 })).toBeVisible();
   await page.getByRole("button", { name: "Create pod", exact: true }).click();
   await page.getByRole("menuitem", { name: /^Documents/u }).click();
-  const dialog = page.getByRole("dialog", { name: "Create Knowledge Pod" });
+  const dialog = page.getByRole("dialog", { name: "New Knowledge Pod" });
   await expect(dialog).toBeVisible();
   await assertNameOnly(dialog);
   await rejectSharing(dialog);
-  const submit = dialog.getByRole("button", { name: "Create Knowledge Pod" });
+  const submit = dialog.getByRole("button", { name: "Create pod" });
   await submit.click();
   await expect(dialog.getByRole("alert")).toHaveText("Pod display name is required.");
-  await dialog.getByLabel("Knowledge Pod display name").fill("  " + displayName + "  ");
+  await dialog.getByLabel("Name").fill("  " + displayName + "  ");
   const [created] = await Promise.all([
     page.waitForResponse(
       (item) => item.request().method() === "POST" && item.url().endsWith(capsules),

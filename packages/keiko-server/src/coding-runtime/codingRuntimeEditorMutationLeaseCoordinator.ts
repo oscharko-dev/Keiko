@@ -37,10 +37,8 @@ export interface CodingRuntimeEditorMutationLeasePort {
     succeeded: boolean,
     failure?: "rollback-incomplete" | EditRefusal,
   ) => boolean;
-  /**
-   * The human rejected the change in its review, before the commit boundary: the lease settles as
-   * that decision, never as a failed mutation of the run (owner decision 2026-09-26, ADR-0124 D6).
-   */
+  // Rejecting a review before claim records the person's decision. It does not fail the run's
+  // mutation (owner decision 2026-09-26, ADR-0124 D6).
   readonly reject: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
   readonly discard: (request: CodingRuntimeEditorMutationLeaseRequest) => boolean;
 }
@@ -53,6 +51,8 @@ export interface CodingRuntimeEditorMutationLeaseBroker extends CodingRuntimeEdi
 export interface CodingRuntimeEditorMutationLeaseRegistration extends RegisteredEditIdentity {
   readonly requiresReview: boolean;
   readonly mutationGuard: () => boolean;
+  /** A successful claim ends the human decision, even while the write is still pending. */
+  readonly onReviewClaimed?: (() => void) | undefined;
 }
 
 /**
@@ -401,6 +401,7 @@ function registerRecord(
     idempotencyKey: registration.idempotencyKey,
     requiresReview: registration.requiresReview,
     mutationGuard: registration.mutationGuard,
+    onReviewClaimed: registration.onReviewClaimed,
     waiters: new Set(),
     claimed: false,
   };
@@ -432,6 +433,8 @@ function claimRecord(
   if (record === undefined || record.claimed) return false;
   if (liveMutation(record, outcome)) {
     record.claimed = true;
+    if (record.requiresReview && record.onReviewClaimed)
+      guardedLease(record, "claim", undefined, record.onReviewClaimed);
     return true;
   }
   records.delete(record.key);

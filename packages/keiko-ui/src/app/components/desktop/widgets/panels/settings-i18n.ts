@@ -27,3 +27,8 @@ export function useSettingsTranslate(): I18nTranslate {
     return (key, values) => interpolate(messageFor(locale, key), values);
   }, [locale]);
 }
+
+/** For a key built from a closed value the server owns: a value this build doesn't know has none. */
+export function isSettingsMessageKey(key: string): key is SettingsMessageKey {
+  return Object.hasOwn(settingsMessages, key);
+}

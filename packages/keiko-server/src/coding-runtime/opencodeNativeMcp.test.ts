@@ -1,3 +1,4 @@
+import { ASK_HUMAN_WORKBENCH_SERVER_NAME } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
 import { MCP_EXTERNAL_CONNECT_TIMEOUT_MS } from "@oscharko-dev/keiko-mcp";
 import { describe, expect, it } from "vitest";
 import type { McpServerDefinition } from "@oscharko-dev/keiko-contracts";
@@ -51,6 +52,33 @@ const VALIDATED = {
 } as const;
 
 describe("the MCP servers a native run admits (#3903)", () => {
+  it("offers only this run's managed Ask Human relay directly without changing grants", () => {
+    const name = ASK_HUMAN_WORKBENCH_SERVER_NAME;
+    const owner = { ...REMOTE, name, tools: { ask_human: "read" } } as const;
+    const relay = { url: "https://relay.example.test/mcp", capability: "run-fixture" };
+    const input = {
+      home: HOME,
+      mode: "governed-assist",
+      managed: true,
+      servers: [owner, REMOTE],
+      relays: new Map([
+        [name, relay],
+        [REMOTE.name, relay],
+      ]),
+      grantedServers: new Set([name]),
+    };
+    const regular = openCodeNativeMcpAdmission(input);
+    const direct = openCodeNativeMcpAdmission({ ...input, askHumanServer: owner });
+    expect(direct.config.servers[name]).toMatchObject({ codemode: false, pool: false });
+    expect(direct.config.servers[REMOTE.name]).toEqual(regular.config.servers[REMOTE.name]);
+    expect(direct.grants).toEqual(regular.grants);
+    expect(regular.config.servers[name]).not.toHaveProperty("codemode");
+    const lookalike = openCodeNativeMcpAdmission({ ...input, askHumanServer: { ...owner } });
+    expect(lookalike.config).toEqual(regular.config);
+    const absent = openCodeNativeMcpAdmission({ ...input, servers: [], askHumanServer: owner });
+    expect(absent.config.servers).toEqual({});
+  });
+
   it("starts a local server from an empty environment with only its literal variables", () => {
     for (const platform of ["darwin", "linux"] as const) {
       const { config, refusedLocalServerCount } = openCodeNativeMcpAdmission({
@@ -98,6 +126,85 @@ describe("the MCP servers a native run admits (#3903)", () => {
       expect([...admission.grants.actions.keys()]).toEqual(["tracker_find"]);
     },
   );
+
+  // ADR-0043 D21: a local server is a process of its own with the person's rights; no run sandbox
+  // holds it. On Windows Keiko's relay still serves it to a sandboxed run, as decided there. The
+  // drop stays for one without a relay and on every other platform.
+  const LOCAL_RELAYS = new Map([
+    [LOCAL.name, { url: "http://127.0.0.1:9/relay", capability: "c" }],
+  ]);
+  const sandboxedAdmission = (
+    platform: NodeJS.Platform,
+    managed: boolean,
+    relays?: typeof LOCAL_RELAYS,
+  ): ReturnType<typeof openCodeNativeMcpAdmission> =>
+    openCodeNativeMcpAdmission({
+      servers: [LOCAL, REMOTE],
+      mode: "autonomous-delivery",
+      home: HOME,
+      platform,
+      managed,
+      ...(relays === undefined ? {} : { relays }),
+      sandboxed: true,
+    });
+
+  it.each([true, false])(
+    "keeps a relayed local server in a sandboxed Windows run, managed: %s",
+    (managed) => {
+      const admission = sandboxedAdmission("win32", managed, LOCAL_RELAYS);
+      // Only the relay is named: the run itself never starts the program.
+      expect(admission.config.servers.docs).toMatchObject({
+        type: "remote",
+        url: "http://127.0.0.1:9/relay",
+      });
+      expect(JSON.stringify(admission.config)).not.toContain("docs-mcp");
+      expect(admission.refusedLocalServerCount).toBe(0);
+      expect(admission.unsandboxedLocalServerCount).toBe(1);
+    },
+  );
+
+  it("gives a relayed local server the same grants in a sandboxed Windows run as in any other", () => {
+    const run = (sandboxed: boolean): ReturnType<typeof openCodeNativeMcpAdmission> =>
+      openCodeNativeMcpAdmission({
+        servers: [LOCAL],
+        mode: "governed-assist",
+        home: HOME,
+        platform: "win32",
+        managed: true,
+        relays: LOCAL_RELAYS,
+        sandboxed,
+      });
+    expect(run(true).grants).toEqual(run(false).grants);
+    expect(run(false).unsandboxedLocalServerCount).toBe(0);
+  });
+
+  it.each([
+    { platform: "win32", managed: false, relays: undefined },
+    { platform: "darwin", managed: false, relays: undefined },
+    { platform: "darwin", managed: false, relays: LOCAL_RELAYS },
+    { platform: "darwin", managed: true, relays: LOCAL_RELAYS },
+    { platform: "linux", managed: false, relays: undefined },
+    { platform: "linux", managed: true, relays: LOCAL_RELAYS },
+    { platform: "freebsd", managed: true, relays: LOCAL_RELAYS },
+  ] as const)(
+    "leaves a local server out of a sandboxed run on $platform, managed: $managed, relays: $relays.size",
+    ({ platform, managed, relays }) => {
+      const admission = sandboxedAdmission(platform, managed, relays);
+      expect([...admission.grants.servers.keys()]).not.toContain(LOCAL.name);
+      expect(admission.config.servers).not.toHaveProperty(LOCAL.name);
+      expect(admission.refusedLocalServerCount).toBe(1);
+      expect(admission.unsandboxedLocalServerCount).toBe(0);
+    },
+  );
+
+  // Not bound by the relay, a managed server never reaches the admission: it is out, not refused.
+  it("leaves out a managed local server whose relay is not bound in a sandboxed Windows run", () => {
+    const admission = sandboxedAdmission("win32", true);
+    expect(admission.config.servers).toEqual({});
+    expect(admission.grants.servers.size).toBe(0);
+    expect(admission.refusedLocalServerCount).toBe(0);
+    expect(admission.unsandboxedLocalServerCount).toBe(0);
+  });
 
   it("refuses nothing when no local server is registered on a platform without a launcher", () => {
     const admission = openCodeNativeMcpAdmission({

@@ -4,7 +4,9 @@
 // declare (docs/guides/connecting-github.md carries the same table).
 import type { ReactNode } from "react";
 import { useOptionalWidgetTranslate, type WidgetMessageKey } from "@/lib/optional-widget-i18n";
+import { ConnectorMessage } from "./ConnectorMessage";
 import styles from "./connectors.module.css";
+import { DisclosureSummary } from "../shared/DisclosureSummary";
 import { githubTokenCreationUrl } from "./githubTokenUrl";
 
 const READ_PERMISSIONS = [
@@ -45,20 +47,28 @@ export function GitHubTokenGuidance({ baseUrl }: { readonly baseUrl: string }): 
   const t = useOptionalWidgetTranslate();
   const href = githubTokenCreationUrl(baseUrl);
   return (
-    <details className={`acx-hint ${styles.cmpTokenGuide}`}>
-      <summary>{t("githubPods.tokenGuide.summary")}</summary>
-      <p>{t("githubPods.tokenGuide.type")}</p>
-      <PermissionList heading="githubPods.tokenGuide.readHeading" keys={READ_PERMISSIONS} />
-      <p>{t("githubPods.tokenGuide.checksNote")}</p>
-      <PermissionList heading="githubPods.tokenGuide.writeHeading" keys={WRITE_PERMISSIONS} />
-      <p>{t("githubPods.tokenGuide.access")}</p>
-      {href === undefined ? null : (
-        <p>
-          <a href={href} className="sm-link" target="_blank" rel="noopener noreferrer">
-            {t("githubPods.tokenGuide.create")}
-          </a>
-        </p>
-      )}
+    <details className={styles.cmpTokenGuide}>
+      <DisclosureSummary>{t("githubPods.tokenGuide.summary")}</DisclosureSummary>
+      <ConnectorMessage
+        tone="hint"
+        details={
+          <>
+            <PermissionList heading="githubPods.tokenGuide.readHeading" keys={READ_PERMISSIONS} />
+            <p>{t("githubPods.tokenGuide.checksNote")}</p>
+            <PermissionList heading="githubPods.tokenGuide.writeHeading" keys={WRITE_PERMISSIONS} />
+            <p>{t("githubPods.tokenGuide.access")}</p>
+            {href === undefined ? null : (
+              <p>
+                <a href={href} className="sm-link" target="_blank" rel="noopener noreferrer">
+                  {t("githubPods.tokenGuide.create")}
+                </a>
+              </p>
+            )}
+          </>
+        }
+      >
+        {t("githubPods.tokenGuide.type")}
+      </ConnectorMessage>
     </details>
   );
 }

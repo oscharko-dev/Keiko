@@ -16,13 +16,17 @@ import { bffRequestErrorKind } from "@/lib/http";
 import { useLocale } from "@/lib/i18n";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubConnections as Connections } from "../../useGitHubConnections";
+import { ConnectorMessage } from "./ConnectorMessage";
+import { Button } from "../shared/Button";
 import { githubFailureMessage } from "../panels/githubFailureMessage";
 import { useSettingsTranslate } from "../panels/settings-i18n";
 import {
+  githubSaveFailure,
   NewGitHubConnectionFields,
   UnusedConnectionRemoval,
   useNewGitHubConnection,
   useUnusedConnectionCleanup,
+  type GitHubSaveFailure,
   type NewGitHubConnection,
 } from "./GitHubPodConnectionFields";
 import { TextField } from "./TextField";
@@ -171,7 +175,7 @@ interface EditorController {
   readonly setScope: (next: (previous: Scope) => Scope) => void;
   readonly busy: boolean;
   readonly valid: boolean;
-  readonly problem: GitHubConnectionFailure | "request" | undefined;
+  readonly problem: GitHubSaveFailure | undefined;
   readonly submit: (event: SubmitEvent<HTMLFormElement>) => void;
 }
 
@@ -245,7 +249,7 @@ function usePodEditor(
         .then((result) => finishPodSave(result, setProblem, onClose))
         .catch((error: unknown) => {
           recordFailure("GitHub Pod save failed.", error);
-          setProblem("request");
+          setProblem(githubSaveFailure(error));
         })
         .finally(() => {
           locked.current = false;
@@ -426,17 +430,40 @@ function ScopeFields({
   );
 }
 
-function PodSaveProblem({ problem }: Pick<EditorController, "problem">): ReactNode {
+// A save of the connection and a save of the Pod fail apart: the message names the one that was sent.
+const SAVE_FAILURE_KEYS = {
+  pod: { refused: "githubPods.saveFailed", unanswered: "githubPods.saveUnanswered" },
+  connection: {
+    refused: "githubPods.connectionSaveFailed",
+    unanswered: "githubPods.connectionSaveUnanswered",
+  },
+} as const;
+
+// The form empties the token before it is sent. The other failures already say what to do next.
+function asksForTokenAgain(problem: GitHubSaveFailure): boolean {
+  return typeof problem !== "string" && problem.reason !== "invalid-or-expired-token";
+}
+
+function PodSaveProblem({
+  problem,
+  saving,
+}: Pick<EditorController, "problem"> & {
+  readonly saving: keyof typeof SAVE_FAILURE_KEYS;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
   const settings = useSettingsTranslate();
   const locale = useLocale();
   if (problem === undefined) return null;
+  const reason =
+    typeof problem === "string"
+      ? t(SAVE_FAILURE_KEYS[saving][problem])
+      : githubFailureMessage(settings, problem, locale);
   return (
-    <p className="acx-error" role="alert">
-      {problem === "request"
-        ? t("githubPods.saveFailed")
-        : githubFailureMessage(settings, problem, locale)}
-    </p>
+    <ConnectorMessage tone="danger">
+      {saving === "connection" && asksForTokenAgain(problem)
+        ? `${reason} ${t("githubPods.tokenAgain")}`
+        : reason}
+    </ConnectorMessage>
   );
 }
 
@@ -466,12 +493,12 @@ function PodEditorActions({
   const blocked = draft === undefined ? !editor.valid : !draft.ready;
   return (
     <div className="acx-actions">
-      <button type="submit" className="lk-btn lk-btn-primary" disabled={busy || blocked}>
+      <Button type="submit" variant="primary" disabled={busy || blocked}>
         {t(submitLabel(pod, draft))}
-      </button>
-      <button type="button" className="lk-btn" onClick={onClose} disabled={busy}>
+      </Button>
+      <Button type="button" variant="default" onClick={onClose} disabled={busy}>
         {t("atlassianConnectors.add.cancel")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -510,9 +537,7 @@ function ConnectionChoice({
         />
       ) : null}
       {connections.failed && !connections.reading ? (
-        <p className="acx-error" role="alert">
-          {t("githubPods.connectionsFailed")}
-        </p>
+        <ConnectorMessage tone="danger">{t("githubPods.connectionsFailed")}</ConnectorMessage>
       ) : null}
     </>
   );
@@ -591,7 +616,10 @@ function PodEditorForm(props: EditorProps): ReactNode {
       ) : (
         <NewGitHubConnectionFields draft={draft} disabled={draft.busy} />
       )}
-      <PodSaveProblem problem={draft === undefined ? editor.problem : draft.problem} />
+      <PodSaveProblem
+        problem={(draft ?? editor).problem}
+        saving={draft === undefined ? "pod" : "connection"}
+      />
       <PodEditorActions pod={pod} editor={editor} draft={draft} onClose={onClose} />
     </form>
   );

@@ -1,3 +1,6 @@
+// @vitest-environment jsdom
+
+import "../../vitest.setup.js";
 import { createRequire } from "node:module";
 import { readFileSync, readdirSync, statSync } from "node:fs";
 import { dirname, join, resolve } from "node:path";
@@ -6,11 +9,13 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
 import {
+  BRACKET_TOKEN_COLOR_IDS,
   CHROME_TOKEN_COLOR_IDS,
   EDITOR_THEME_DEAD_COLOR_IDS,
   EDITOR_THEME_NAME,
   EDITOR_THEME_TOKEN_NAMES,
   EDITOR_THEME_VARIANTS,
+  EDITOR_TOKEN_RULES,
   MONACO_BASE_THEME,
   SYNTAX_TOKEN_SCOPES,
   buildKeikoEditorMonacoTheme,
@@ -18,6 +23,7 @@ import {
   type EditorThemeVariant,
   type ResolvedEditorThemeTokens,
 } from "./theme.js";
+import { MONACO_LANGUAGE_IDS, MONACO_PLAINTEXT_LANGUAGE_ID } from "./language-inference.js";
 import { stripBlockComments } from "./test-support.js";
 
 const require = createRequire(import.meta.url);
@@ -177,13 +183,13 @@ describe("theme token contract", () => {
 });
 
 describe("buildKeikoEditorMonacoTheme", () => {
-  it("inherits the correct Monaco base theme per variant", () => {
+  it("names the correct Monaco base theme per variant without inheriting its colours", () => {
     const tokens = fakeResolvedTokens();
     expect(buildKeikoEditorMonacoTheme("dark", tokens).base).toBe("vs-dark");
     expect(buildKeikoEditorMonacoTheme("light", tokens).base).toBe("vs");
     expect(buildKeikoEditorMonacoTheme("high-contrast", tokens).base).toBe("hc-black");
     for (const variant of EDITOR_THEME_VARIANTS) {
-      expect(buildKeikoEditorMonacoTheme(variant, tokens).inherit).toBe(true);
+      expect(buildKeikoEditorMonacoTheme(variant, tokens).inherit).toBe(false);
       expect(MONACO_BASE_THEME[variant]).toBe(buildKeikoEditorMonacoTheme(variant, tokens).base);
     }
   });
@@ -216,6 +222,20 @@ describe("buildKeikoEditorMonacoTheme", () => {
       for (const colorId of colorIds) {
         expect(theme.colors[colorId]).toBe(tokens[tokenName]);
       }
+    }
+  });
+
+  it("colours nested and unmatched brackets from the design system", () => {
+    const tokens = fakeResolvedTokens();
+    const { colors } = buildKeikoEditorMonacoTheme("light", tokens);
+    // Monaco paints depths four to six only when a theme names them; its own three must be replaced.
+    for (const depth of [1, 2, 3]) {
+      expect(BRACKET_TOKEN_COLOR_IDS).toHaveProperty([
+        `editorBracketHighlight.foreground${String(depth)}`,
+      ]);
+    }
+    for (const [colorId, tokenName] of Object.entries(BRACKET_TOKEN_COLOR_IDS)) {
+      expect(colors[colorId]).toBe(tokens[tokenName]);
     }
   });
 
@@ -271,7 +291,7 @@ describe("registerKeikoEditorTheme", () => {
       },
     };
     const tokens: ResolvedEditorThemeTokens = fakeResolvedTokens();
-    const variants: EditorThemeVariant[] = ["dark", "light", "high-contrast"];
+    const variants: readonly EditorThemeVariant[] = EDITOR_THEME_VARIANTS;
     for (const variant of variants) {
       const returned = registerKeikoEditorTheme(registrar, variant, tokens);
       expect(returned).toBe(EDITOR_THEME_NAME[variant]);
@@ -280,12 +300,22 @@ describe("registerKeikoEditorTheme", () => {
       "keiko-editor-dark",
       "keiko-editor-light",
       "keiko-editor-high-contrast",
+      "keiko-editor-high-contrast-dark",
+      "keiko-editor-high-contrast-light",
     ]);
-    expect(defined.map((d) => d.base)).toEqual(["vs-dark", "vs", "hc-black"]);
+    expect(defined.map((d) => d.base)).toEqual([
+      "vs-dark",
+      "vs",
+      "hc-black",
+      "hc-black",
+      "hc-light",
+    ]);
     expect(applied).toEqual([
       "keiko-editor-dark",
       "keiko-editor-light",
       "keiko-editor-high-contrast",
+      "keiko-editor-high-contrast-dark",
+      "keiko-editor-high-contrast-light",
     ]);
   });
 });
@@ -301,5 +331,137 @@ describe("theme code carries no colour literals (Issue #1193 AC)", () => {
     expect(code).not.toMatch(/\boklch\s*\(/);
     expect(code).not.toMatch(/\bcolor-mix\s*\(/);
     expect(code).not.toMatch(/\brgba?\s*\(/);
+  });
+});
+
+// The theme inherits nothing from Monaco, so no foreign colour can appear. What can still happen is that
+// a grammar emits a name no rule covers: that token would silently lose its colour.
+describe("grammar tokens of the offered languages", () => {
+  interface MonarchLanguage {
+    readonly tokenPostfix?: string;
+    readonly defaultToken?: string;
+    readonly brackets?: readonly unknown[];
+    readonly tokenizer: Readonly<Record<string, readonly unknown[]>>;
+  }
+
+  /** Whitespace and ordinary text are meant to keep the plain text colour. */
+  const PLAIN_TOKENS = new Set(["", "white", "source"]);
+
+  function actionTokens(action: unknown): readonly string[] {
+    if (typeof action === "string") return [action];
+    if (Array.isArray(action)) return action.flatMap(actionTokens);
+    if (typeof action !== "object" || action === null) return [];
+    const { token, cases } = action as { readonly token?: unknown; readonly cases?: object };
+    return [...actionTokens(token), ...Object.values(cases ?? {}).flatMap(actionTokens)];
+  }
+
+  function ruleTokens(rule: unknown): readonly string[] {
+    if (Array.isArray(rule)) return actionTokens(rule[1]);
+    return actionTokens((rule as { readonly action?: unknown }).action);
+  }
+
+  function bracketToken(bracket: unknown): string {
+    return String(Array.isArray(bracket) ? bracket[2] : (bracket as { token: unknown }).token);
+  }
+
+  /** Every token name a Monarch grammar can emit, as Monaco hands it to the theme. */
+  function monarchTokens(language: MonarchLanguage): readonly string[] {
+    const names = [
+      language.defaultToken ?? "",
+      ...(language.brackets ?? []).map(bracketToken),
+      ...Object.values(language.tokenizer).flat().flatMap(ruleTokens),
+    ];
+    const emitted = names.filter((name) => !name.startsWith("@") && !PLAIN_TOKENS.has(name));
+    return [...new Set(emitted)].map((name) => `${name}${language.tokenPostfix ?? ""}`);
+  }
+
+  async function tokensOf(languageId: string): Promise<readonly string[]> {
+    if (languageId === "json") {
+      const grammar = (await import(
+        require.resolve("monaco-editor/languages/features/json/tokenization.js")
+      )) as Record<string, unknown>;
+      const names = Object.entries(grammar).filter(([name]) => name.startsWith("TOKEN_"));
+      return names.map(([, token]) => String(token));
+    }
+    const grammar = (await import(
+      require.resolve(`monaco-editor/languages/definitions/${languageId}/${languageId}.js`)
+    )) as { readonly language: MonarchLanguage };
+    return monarchTokens(grammar.language);
+  }
+
+  const scopes = new Set([
+    ...Object.values(SYNTAX_TOKEN_SCOPES).flat(),
+    ...EDITOR_TOKEN_RULES.map((rule) => rule.scope),
+  ]);
+
+  /** Monaco picks the longest dot-separated prefix any rule names. */
+  function isCovered(token: string): boolean {
+    const parts = token.split(".");
+    while (parts.length > 0 && !scopes.has(parts.join("."))) parts.pop();
+    return parts.length > 0;
+  }
+
+  const languages = MONACO_LANGUAGE_IDS.filter((id) => id !== MONACO_PLAINTEXT_LANGUAGE_ID);
+
+  it.each(languages)("all take a design-system colour in %s", async (languageId) => {
+    const tokens = await tokensOf(languageId);
+
+    expect(tokens.length).toBeGreaterThan(5);
+    expect(tokens.filter((token) => !isCovered(token))).toEqual([]);
+  });
+});
+
+describe("Markdown source look (editor-markdown.html)", () => {
+  it("sets bold in the text colour and emphasis in italic", () => {
+    const tokens = fakeResolvedTokens();
+    const { rules } = buildKeikoEditorMonacoTheme("dark", tokens);
+
+    expect(rules).toContainEqual({
+      token: "strong",
+      foreground: tokens["--ed-fg"]?.slice(1),
+      fontStyle: "bold",
+    });
+    expect(rules).toContainEqual({
+      token: "emphasis",
+      foreground: tokens["--ed-syn-type"]?.slice(1),
+      fontStyle: "italic",
+    });
+  });
+});
+
+// Windows contrast themes: the editor draws with forced recolouring off, so whatever it draws has to
+// be declared as a system colour (design-system/keiko-editor-tokens.css).
+describe("editor tokens under forced colours", () => {
+  const css = readFileSync(
+    join(
+      dirname(fileURLToPath(import.meta.url)),
+      "../../../../design-system/keiko-editor-tokens.css",
+    ),
+    "utf8",
+  );
+  const block = css.slice(css.indexOf("@media (forced-colors: active)"));
+  const forced = new Map(
+    Array.from(block.matchAll(/(--ed-[\w-]+):\s*([^;]+);/gu), (match) => [match[1], match[2]]),
+  );
+
+  it.each(EDITOR_THEME_TOKEN_NAMES)("gives %s a system colour", (token) => {
+    const value = forced.get(token);
+    // A reference counts only when this same block gives its target a system colour.
+    const target = /^var\((--ed-[\w-]+)\)$/u.exec(value ?? "")?.[1];
+    expect(target === undefined ? value : forced.get(target)).toMatch(
+      /^(?:Canvas|CanvasText|Highlight|HighlightText|GrayText|transparent)$/u,
+    );
+  });
+
+  it("paints marked text and the chosen suggestion as the theme's own selection", () => {
+    for (const token of ["--ed-selection", "--ed-selection-blur", "--ed-suggest-sel"])
+      expect(forced.get(token)).toBe("Highlight");
+    for (const token of ["--ed-selection-fg", "--ed-suggest-sel-fg", "--ed-suggest-sel-match"])
+      expect(forced.get(token)).toBe("HighlightText");
+    expect(CHROME_TOKEN_COLOR_IDS["--ed-selection-fg"]).toEqual(["editor.selectionForeground"]);
+  });
+
+  it("stands on the light high-contrast base for a light contrast theme", () => {
+    expect(MONACO_BASE_THEME["high-contrast-light"]).toBe("hc-light");
   });
 });

@@ -323,6 +323,8 @@ describe("POST /api/diagnostics/client", () => {
     "scope-refusal-skipped-owner",
     "scope-refusal-skipped-draft",
     "scope-refusal-skipped-unproven",
+    "summary-draft-retained",
+    "summary-draft-recovery-shown",
     "context-details-expanded",
     "context-details-collapsed",
     "dictation-inserted",
@@ -340,6 +342,8 @@ describe("POST /api/diagnostics/client", () => {
     "chat-navigation-superseded",
     "chat-catalog-reconciled",
     "project-removal-received",
+    "coding-task-reset-deferred",
+    "coding-task-reset-superseded",
   ])("records %s as correlated body-free composer evidence", async (composerActivity) => {
     const sink = captureServerLog();
     await handleClientDiagnosticIngest(
@@ -1367,31 +1371,37 @@ describe("POST /api/diagnostics/client", () => {
   // A resolved (HTTP 200) unavailable response's closed reason travels only alongside retry-failed,
   // and only reaches `client.diagnostic` — never the routine `client.git-operation.settled` above
   // (PR #3625 review, GitClientWindow.tsx finding).
-  it("preserves the closed unavailable reason on a resolved retry-failed settlement", async () => {
-    const sink = captureServerLog();
-    const body = JSON.stringify({
-      message: "git-client: manual status-read retry-failed (unavailable)",
-      clientTs: CLIENT_TS,
-      correlationId: "ui_git-retry-0004",
-      errorKind: "unavailable",
-      kind: "other",
-      gitClientOperation: {
-        operation: "status-read",
-        outcome: "retry-failed",
-        reason: "git-error",
-      },
-    });
+  it.each(["git-error", "timeout"])(
+    "preserves the closed retry-failed reason %s",
+    async (reason) => {
+      const sink = captureServerLog();
+      const body = JSON.stringify({
+        message: "git-client: manual status-read retry-failed (unavailable)",
+        clientTs: CLIENT_TS,
+        correlationId: "ui_git-retry-0004",
+        errorKind: "unavailable",
+        kind: "other",
+        gitClientOperation: {
+          operation: "status-read",
+          outcome: "retry-failed",
+          reason,
+        },
+      });
 
-    expect(await handleClientDiagnosticIngest(context(body))).toEqual({ status: 204, body: null });
-    expect(clientDiagnosticLine(sink)).toMatchObject({
-      op: "client.diagnostic",
-      correlationId: "ui_git-retry-0004",
-      errorKind: "unavailable",
-      gitClientOperation: "status-read",
-      gitClientOperationOutcome: "retry-failed",
-      gitClientOperationReason: "git-error",
-    });
-  });
+      expect(await handleClientDiagnosticIngest(context(body))).toEqual({
+        status: 204,
+        body: null,
+      });
+      expect(clientDiagnosticLine(sink)).toMatchObject({
+        op: "client.diagnostic",
+        correlationId: "ui_git-retry-0004",
+        errorKind: "unavailable",
+        gitClientOperation: "status-read",
+        gitClientOperationOutcome: "retry-failed",
+        gitClientOperationReason: reason,
+      });
+    },
+  );
 
   // #4616: the closed refusal of a failed repository addition reaches the failure line, never the
   // address, the path or the server's sentence.
@@ -1726,6 +1736,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "progress-state", progressState: "working" },
     { interaction: "agent-selected", agent: "custom" },
     { interaction: "pending-decision-focused" },
+    { interaction: "question-focus-kept" },
+    { interaction: "question-enter-ignored" },
     {
       interaction: "repository-trust-bound",
       repositoryId: "repo_trust-1",
@@ -1735,6 +1747,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "changeset-review-prepared", fileCount: 100_000 },
     // ADR-0171 D2 (2026-11-19): the person's explicit tool check of an activated model.
     { interaction: "tool-check-requested" },
+    { interaction: "model-menu-unavailable" },
+    { interaction: "composer-menu-press-kept" },
     { interaction: "history-repository-switched" },
     { interaction: "event-stream-reconnecting" },
     { interaction: "history-workspace-switched" },
@@ -1816,6 +1830,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "repository-resolved", repositorySource: "window" },
     { interaction: "repository-resolved", repositorySource: "shell" },
     { interaction: "repository-resolved", repositorySource: "none" },
+    { interaction: "repository-alias-verified" },
+    { interaction: "repository-alias-unavailable" },
     // U-3: where the repository of an automatic workspace activation came from.
     { interaction: "workspace-activation-requested", activationTrigger: "window-selection" },
     { interaction: "workspace-activation-requested", activationTrigger: "shell-seed" },
@@ -1864,6 +1880,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "progress-state", progressState: "working", agent: "build" },
     { interaction: "agent-selected", agent: "my-private-agent" },
     { interaction: "pending-decision-focused", fileCount: 1 },
+    { interaction: "question-focus-kept", questionId: "que_1" },
+    { interaction: "question-enter-ignored", draftLength: 8 },
     { interaction: "history-repository-switched", taskId: "task-one" },
     { interaction: "tool-check-requested", modelId: "private-model-name" },
     { interaction: "event-stream-reconnecting", readyState: 2 },
@@ -3828,6 +3846,18 @@ describe("POST /api/diagnostics/client", () => {
     it.each([
       { stage: "window chunk", persisted: "window-chunk", durationMs: 42 },
       { stage: "diff viewport focus", persisted: "diff-viewport-focus", durationMs: 0 },
+      { stage: "window recovery fit", persisted: "window-recovery-fit", durationMs: 0 },
+      { stage: "window recovery unlock", persisted: "window-recovery-unlock", durationMs: 0 },
+      {
+        stage: "window recovery full screen",
+        persisted: "window-recovery-full-screen",
+        durationMs: 0,
+      },
+      {
+        stage: "window recovery workspace zoom",
+        persisted: "window-recovery-workspace-zoom",
+        durationMs: 0,
+      },
     ])(
       "logs settled $stage at info with its exact duration",
       async ({ stage, persisted, durationMs }) => {
@@ -4055,9 +4085,15 @@ describe("reviewed navigation and render evidence", () => {
       expect(clientDiagnosticEvents(sink)).toHaveLength(0);
     },
   );
-  it.each(["files directory load", "editor watch recovery"])(
+  it.each([
+    ["files directory load", "applied"],
+    ["editor watch recovery", "applied"],
+    ["editor replace preview", "stale"],
+    ["editor replace buffer check", "stale"],
+    ["window folder suggestion", "stale"],
+  ] as const)(
     "persists %s transport and stage lifecycle under one minted correlation",
-    async (stage) => {
+    async (stage, navigationOutcome) => {
       const stateDir = await mkdtemp(join(tmpdir(), "keiko-navigation-stage-"));
       const sink = createActivityLogSink(stateDir, { level: "debug" });
       setServerLogger(createServerLogger({ sink, level: "debug" }));
@@ -4066,7 +4102,7 @@ describe("reviewed navigation and render evidence", () => {
       try {
         for (const body of [
           { ...base, phase: "started" },
-          { ...base, phase: "settled", durationMs: 3, navigationOutcome: "applied" },
+          { ...base, phase: "settled", durationMs: 3, navigationOutcome },
         ])
           await handleClientDiagnosticIngest(context(JSON.stringify(body), correlationId));
         sink.close?.();
@@ -4315,6 +4351,8 @@ it.each([
   ["git sync outcome", "settled", "git-sync-outcome"],
   ["git conflict controls blocked", "started", "git-conflict-controls-blocked"],
   ["git conflict controls blocked", "settled", "git-conflict-controls-blocked"],
+  ["git repository closed", "started", "git-repository-closed"],
+  ["git repository closed", "settled", "git-repository-closed"],
   ["copy feedback", "started", "copy-feedback"],
   ["copy feedback", "settled", "copy-feedback"],
   ["transcript navigation", "started", "transcript-navigation"],

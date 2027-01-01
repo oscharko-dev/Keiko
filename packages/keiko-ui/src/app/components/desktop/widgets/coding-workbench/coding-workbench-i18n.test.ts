@@ -22,6 +22,24 @@ function designPageText(): string {
 }
 
 describe("Coding Workbench translations", () => {
+  // FU-1222-04.25: one name per action, the one the design page's task menu uses.
+  it("calls forking and scheduled continuations by one name in German and English", () => {
+    const de = Object.values(DE_CODING_WORKBENCH_MESSAGES).join("\n");
+    expect(de).not.toMatch(/verzweig/iu);
+    expect(de).not.toContain("Zeitpläne dieser Aufgabe");
+    expect(
+      EN_CODING_WORKBENCH_MESSAGES["codingWorkbench.composer.taskBranchActiveSchedules"],
+    ).toContain("scheduled continuations");
+  });
+
+  // FU-1225-02.12: a broken project configuration withholds every agent with this same reason.
+  it.each([EN_CODING_WORKBENCH_MESSAGES, DE_CODING_WORKBENCH_MESSAGES])(
+    "names the project's OpenCode configuration beside an unreadable agent",
+    (messages) => {
+      expect(messages["codingWorkbench.projectAgents.unreadable"]).toContain("opencode.json");
+    },
+  );
+
   // The design page leads: a reason of the result card is written there first, then here.
   it.each([
     ["en", EN_CODING_WORKBENCH_MESSAGES],
@@ -166,6 +184,15 @@ describe("Coding Workbench translations", () => {
     );
   });
 
+  // Notarization exists only on macOS; the same label also names a verified Windows runtime.
+  it.each(["en", "de"] as const)(
+    "names no platform's own step for a verified runtime (%s)",
+    (locale) => {
+      const label = translateCodingWorkbench(locale, "codingWorkbench.readiness.runtime.verified");
+      expect(label).not.toMatch(/notari|Apple|macOS|Windows|Authenticode/iu);
+    },
+  );
+
   // ADR-0163 D9: every new key resolves non-empty in BOTH catalogs and the two strings differ, so
   // a German entry copied from the English one cannot pass as a translation. The wording must never
   // present the evaluation runtime with an unqualified "ready", "verified" or "confirmed".
@@ -282,6 +309,7 @@ describe("Coding Workbench translations", () => {
     "codingWorkbench.composer.commands.init.description",
     "codingWorkbench.composer.commands.review.description",
     "codingWorkbench.composer.blocked.commandsLoading",
+    "codingWorkbench.composer.enterIgnored",
     "codingWorkbench.event.failure.invalid-intent",
     "codingWorkbench.event.failure.workspace-unqualified",
     "codingWorkbench.event.failure.runtime-supervisor-grants-acl",
@@ -338,6 +366,12 @@ describe("Coding Workbench translations", () => {
     }
     expect(translateCodingWorkbench("en", key)).toContain("on this Windows computer");
     expect(translateCodingWorkbench("de", key)).toContain("auf diesem Windows-Computer");
+  });
+
+  it("gives a standard Windows user a next step without diagnosing policy", () => {
+    const key = "codingWorkbench.event.failure.runtime-supervisor-refused";
+    expect(translateCodingWorkbench("en", key)).toContain("Ask your IT team to check whether");
+    expect(translateCodingWorkbench("de", key)).toContain("Bitte dein IT-Team zu prüfen, ob");
   });
 
   it("describes a refused Windows lookup on either process backend", () => {
@@ -501,10 +535,10 @@ describe("Coding Workbench translations", () => {
     );
     const tools = "codingWorkbench.info.toolProfile.mapped";
     expect(translateCodingWorkbench("en", tools)).toContain(
-      "The agent can edit files when the selected mode allows it.",
+      "Keiko can edit files when the selected mode allows it.",
     );
     expect(translateCodingWorkbench("de", tools)).toContain(
-      "Der Agent kann Dateien ändern, wenn der gewählte Modus es erlaubt.",
+      "Keiko kann Dateien ändern, wenn der gewählte Modus es erlaubt.",
     );
     const guard = "codingWorkbench.protection.macos.body";
     expect(translateCodingWorkbench("en", guard)).toContain("You don’t need to do anything.");
@@ -515,6 +549,20 @@ describe("Coding Workbench translations", () => {
     for (const locale of ["en", "de"] as const) {
       expect(translateCodingWorkbench(locale, check)).not.toMatch(/Windows|macOS/iu);
       expect(translateCodingWorkbench(locale, guard)).not.toMatch(/Endpoint Security/iu);
+    }
+  });
+
+  it("names the Windows account and the mode that controls approvals in both languages", () => {
+    for (const [locale, account, mode, approval] of [
+      ["en", "Windows account", "mode", "approval"],
+      ["de", "Windows-Kontos", "Modus", "Freigabe"],
+    ] as const) {
+      const title = translateCodingWorkbench(locale, "codingWorkbench.protection.commands.title");
+      const body = translateCodingWorkbench(locale, "codingWorkbench.protection.commands.body");
+      expect(title).toMatch(/(?:without a sandbox|ohne Sandbox)/u);
+      for (const fact of [account, mode, approval]) expect(body).toContain(fact);
+      expect(body.match(/[.!?](?:\s|$)/gu)).toHaveLength(2);
+      expect(body.length).toBeLessThan(160);
     }
   });
 
@@ -560,6 +608,37 @@ describe("Coding Workbench translations", () => {
     expect(de).toContain("Modus, Freigaben und Prüfprotokoll gelten weiter.");
     expect(de).toContain("kann deine IT es über den Hash der Datei freigeben");
   });
+
+  it.each(["en", "de"] as const)(
+    "explains retained new folders on either side of publication in %s",
+    (locale) => {
+      const keys = [
+        "codingWorkbench.activity.editRefusal.CANCELLED",
+        "codingWorkbench.activity.editRefusal.EDIT_CANCELLED_ROLLED_BACK",
+        "codingWorkbench.event.failure.edits-blocked",
+        "codingWorkbench.alert.startRefusedEditsBlocked",
+      ] as const;
+      for (const key of keys) {
+        const guidance = translateCodingWorkbench(locale, key, {
+          code: "CODING_RUNTIME_EDITS_BLOCKED",
+        });
+        expect(guidance).toContain(
+          locale === "en"
+            ? "Keiko removes only empty folders it created for this edit"
+            : "Keiko entfernt nur leere Ordner, die es für diese Änderung angelegt hat",
+        );
+        expect(guidance).toContain(
+          locale === "en"
+            ? "Keep any files added in the meantime."
+            : "Behalte Dateien, die inzwischen dazugekommen sind.",
+        );
+        expect(guidance).not.toMatch(/delete the folder|Ordner löschen/iu);
+      }
+      expect(
+        translateCodingWorkbench(locale, "codingWorkbench.activity.editRead.cancelled"),
+      ).not.toMatch(/folders|Ordner/u);
+    },
+  );
 
   it("distinguishes a single incomplete rollback from repeated refusals before any retry", () => {
     const key = "codingWorkbench.event.failure.edits-blocked";
@@ -755,7 +834,7 @@ describe("Coding Workbench translations", () => {
     expect(en).toMatch(/nothing failed/iu);
     expect(en).not.toMatch(/internal error/iu);
     expect(en).not.toMatch(/\byou stopped\b|\bstopped by you\b|\boperator\b/iu);
-    expect(de).toMatch(/dieser Lauf wurde gestoppt/iu);
+    expect(de).toMatch(/dieser Lauf wurde angehalten/iu);
     expect(de).not.toMatch(/interne[nr]? Fehler/iu);
     expect(de).not.toMatch(/\bdu hast\b|\bvon dir\b|\bBetreiber\b/iu);
     expect(de).not.toMatch(/\b(?:Sie|Ihre?[mnrs]?)\b/u);
@@ -889,7 +968,7 @@ describe("Coding Workbench native profile copy", () => {
         const text = translateCodingWorkbench(locale, `codingWorkbench.mode.${mode}.description`);
         expect(text).toContain(".env");
         expect(text).toMatch(
-          locale === "en" ? /agent’s direct file access/u : /direkten Dateizugriff des Agenten/u,
+          locale === "en" ? /Keiko’s direct file access/u : /direkten Dateizugriff von Keiko/u,
         );
         expect(text).toContain("Keiko");
         expect(text).not.toMatch(
@@ -938,5 +1017,16 @@ describe("Coding Workbench native profile copy", () => {
     const placeholders = (text: string): string[] =>
       [...text.matchAll(/\{(\w+)\}/gu)].map((m) => m[1] ?? "").sort();
     expect(placeholders(de)).toEqual(placeholders(en));
+  });
+
+  // FU-1222-04.23: the control says "anhalten", so every other German text does too.
+  it("names stopping with the verb of its control", () => {
+    const memoryNotes = Object.entries(OPTIONAL_WIDGET_DE_MESSAGES).filter(([key]) =>
+      key.startsWith("memory.liveCodingSession"),
+    );
+    const stoppen = [...Object.entries(DE_CODING_WORKBENCH_MESSAGES), ...memoryNotes].filter(
+      ([, text]) => /stopp/iu.test(text),
+    );
+    expect(stoppen.map(([key]) => key)).toEqual([]);
   });
 });

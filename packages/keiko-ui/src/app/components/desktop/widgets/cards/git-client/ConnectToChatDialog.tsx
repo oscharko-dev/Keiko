@@ -18,10 +18,10 @@ import {
 // repository, captures the immutable snapshot, and returns either the server-issued scope or a
 // closed blocked reason — rendered here via the same vocabulary as GitChangeScopePill.
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { CSSProperties, SubmitEventHandler, ReactNode, RefObject } from "react";
 import { createPortal } from "react-dom";
-import { connectGitChangeToChat, fetchChats } from "@/lib/api";
+import { connectGitChangeToChat, createDesktopChat, fetchChats } from "@/lib/api";
 import { adoptableGitChat, committedGitChat } from "@/lib/chat-grounding-mutation";
 import type { ConnectGitChangeInput, GitChangeConnectResponse } from "@/lib/api";
 
@@ -35,13 +35,9 @@ import { notifyChatUpsert } from "../../../hooks/useChatSession";
 import { Icons } from "../../../Icons";
 import KeikoSelect from "../../../KeikoSelect";
 import { formatUserError } from "../../../format-error";
-import {
-  INPUT_STYLE,
-  PRIMARY_BTN,
-  SECONDARY_BTN,
-  SUBTLE_TEXT_STYLE,
-  disabledStyle,
-} from "./git-client-styles";
+import { Button } from "../../shared/Button";
+import { INPUT_STYLE, SUBTLE_TEXT_STYLE, disabledStyle } from "./git-client-styles";
+import styles from "./GitClient.module.css";
 
 const BranchIcon = Icons.branch;
 
@@ -65,13 +61,17 @@ const FORM_STYLE: CSSProperties = {
   display: "flex",
   flexDirection: "column",
   gap: "var(--space-4)",
-  width: "min(440px, calc(100vw - 48px))",
+  width: "min(600px, calc(100vw - 48px))",
   padding: "var(--space-5)",
   border: "1px solid var(--border-subtle)",
   borderRadius: "var(--radius-lg)",
   background: "var(--surface-primary)",
   boxShadow: "var(--shadow-pop)",
 };
+
+/** The picker's entry for a chat that does not exist yet; no chat id holds a space. */
+const NEW_CHAT = "new chat";
+const NEW_CHAT_TITLE_CHARS = 80;
 
 type ConnectMode = "comparison" | "pull-request";
 
@@ -105,9 +105,16 @@ export interface ConnectToChatDialogProps {
   /** Injectable wire seams for tests. Default to the real BFF helpers. */
   readonly listChats?: typeof fetchChats;
   readonly connect?: typeof connectGitChangeToChat;
+  readonly createChat?: typeof createDesktopChat;
+  /** False for a managed task folder: the chat history leaves its chats out, so none starts there. */
+  readonly canStartChat?: boolean;
 }
 
 interface ChatCatalog {
+  /** Takes in a chat this dialog started, so that it stays chosen when connecting is refused. */
+  readonly add: (chat: Chat) => void;
+  /** Whether the picker offers a new chat; the one this dialog started is enough. */
+  readonly offersNew: boolean;
   readonly chats: readonly Chat[];
   readonly loading: boolean;
   readonly error: string | null;
@@ -116,8 +123,10 @@ interface ChatCatalog {
 function useChatCatalog(
   projectId: string,
   listChats: typeof fetchChats,
+  canStartChat: boolean,
   t: I18nTranslate,
 ): ChatCatalog {
+  const [started, setStarted] = useState(false);
   const [chats, setChats] = useState<readonly Chat[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
@@ -141,7 +150,11 @@ function useChatCatalog(
       cancelled = true;
     };
   }, [projectId, listChats, t]);
-  return { chats, loading, error };
+  const add = useCallback((chat: Chat): void => {
+    setStarted(true);
+    setChats((current) => [chat, ...current]);
+  }, []);
+  return { chats, loading, error, add, offersNew: canStartChat && !started };
 }
 
 function buildConnectInput(
@@ -165,26 +178,21 @@ function ModeToggle({
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
-    <fieldset
-      style={{ display: "flex", gap: "var(--space-3)", margin: 0, padding: 0, border: 0 }}
-      aria-label={t("gitChangeScope.connect.modeLabel")}
-    >
-      <button
-        type="button"
+    <fieldset className={styles.cmpModes} aria-label={t("gitChangeScope.connect.modeLabel")}>
+      <Button
         aria-pressed={mode === "comparison"}
-        style={{ ...SECONDARY_BTN, flex: 1 }}
+        variant={mode === "comparison" ? "accent" : "default"}
         onClick={() => onChange("comparison")}
       >
         {t("gitChangeScope.connect.modeComparison")}
-      </button>
-      <button
-        type="button"
+      </Button>
+      <Button
         aria-pressed={mode === "pull-request"}
-        style={{ ...SECONDARY_BTN, flex: 1 }}
+        variant={mode === "pull-request" ? "accent" : "default"}
         onClick={() => onChange("pull-request")}
       >
         {t("gitChangeScope.connect.modePullRequest")}
-      </button>
+      </Button>
     </fieldset>
   );
 }
@@ -200,8 +208,13 @@ function ChatField({
   readonly catalog: ChatCatalog;
   readonly t: I18nTranslate;
 }): ReactNode {
-  const { chats, loading, error } = catalog;
-  const empty = !loading && chats.length === 0;
+  const { chats, loading, error, offersNew } = catalog;
+  // A chat reads the repository it was started in. Every chat a person starts elsewhere belongs to
+  // another one, so without this entry a repository added later could never be connected.
+  const startNew = offersNew
+    ? [{ value: NEW_CHAT, label: t("gitChangeScope.connect.newChat") }]
+    : [];
+  const empty = !loading && error === null && chats.length === 0;
   return (
     <label style={{ display: "flex", flexDirection: "column", gap: "var(--space-2)" }}>
       <span style={SUBTLE_TEXT_STYLE}>{t("gitChangeScope.connect.chatLabel")}</span>
@@ -210,8 +223,12 @@ function ChatField({
         ariaLabel={t("gitChangeScope.connect.chatLabel")}
         menuTitle={t("gitChangeScope.connect.chatLabel")}
         placeholder={t("gitChangeScope.connect.chatPlaceholder")}
-        disabled={loading || empty}
-        sections={[{ options: chats.map((chat) => ({ value: chat.id, label: chat.title })) }]}
+        disabled={loading || (empty && !offersNew)}
+        sections={[
+          {
+            options: [...startNew, ...chats.map((chat) => ({ value: chat.id, label: chat.title }))],
+          },
+        ]}
         onValueChange={onChatIdChange}
       />
       {error !== null ? (
@@ -219,7 +236,12 @@ function ChatField({
           {error}
         </span>
       ) : null}
-      {empty ? <span style={SUBTLE_TEXT_STYLE}>{t("gitChangeScope.connect.noChats")}</span> : null}
+      {chatId === NEW_CHAT ? (
+        <span style={SUBTLE_TEXT_STYLE}>{t("gitChangeScope.connect.newChatHint")}</span>
+      ) : null}
+      {empty && chatId !== NEW_CHAT ? (
+        <span style={SUBTLE_TEXT_STYLE}>{t("gitChangeScope.connect.noChats")}</span>
+      ) : null}
     </label>
   );
 }
@@ -278,28 +300,27 @@ function HeadBranchField({
 }
 
 function ConnectDialogActions({
-  busy,
   canSubmit,
   onCancel,
   t,
 }: {
-  readonly busy: boolean;
   readonly canSubmit: boolean;
   readonly onCancel: () => void;
   readonly t: I18nTranslate;
 }): ReactNode {
   return (
-    <div style={{ display: "flex", justifyContent: "flex-end", gap: "var(--space-3)" }}>
-      <button type="button" style={SECONDARY_BTN} onClick={onCancel}>
-        {t("gitChangeScope.connect.cancel")}
-      </button>
-      <button
-        type="submit"
-        disabled={!canSubmit}
-        style={{ ...PRIMARY_BTN, ...disabledStyle(!canSubmit || busy) }}
-      >
+    <div
+      style={{
+        display: "flex",
+        flexWrap: "wrap",
+        justifyContent: "flex-end",
+        gap: "var(--space-3)",
+      }}
+    >
+      <Button onClick={onCancel}>{t("gitChangeScope.connect.cancel")}</Button>
+      <Button type="submit" disabled={!canSubmit} variant="primary">
         {t("gitChangeScope.connect.submit")}
-      </button>
+      </Button>
     </div>
   );
 }
@@ -316,7 +337,6 @@ interface ConnectDialogFieldsProps {
   readonly baseBranchChoices: readonly string[];
   readonly baseBranchDisabled: boolean;
   readonly error: string | null;
-  readonly busy: boolean;
   readonly canSubmit: boolean;
   readonly onCancel: () => void;
   readonly t: I18nTranslate;
@@ -337,7 +357,6 @@ function ConnectDialogFields(props: ConnectDialogFieldsProps): ReactNode {
     baseBranchChoices,
     baseBranchDisabled,
     error,
-    busy,
     canSubmit,
     onCancel,
     t,
@@ -365,7 +384,7 @@ function ConnectDialogFields(props: ConnectDialogFieldsProps): ReactNode {
           {error}
         </span>
       ) : null}
-      <ConnectDialogActions busy={busy} canSubmit={canSubmit} onCancel={onCancel} t={t} />
+      <ConnectDialogActions canSubmit={canSubmit} onCancel={onCancel} t={t} />
     </>
   );
 }
@@ -375,7 +394,6 @@ function blockedOrNetworkError(error: unknown, t: I18nTranslate): string {
 }
 
 interface SubmitState {
-  readonly busy: boolean;
   readonly error: string | null;
   readonly canSubmit: boolean;
   readonly submit: () => void;
@@ -387,17 +405,21 @@ interface SubmitInput {
   readonly currentBranch: string | undefined;
   readonly baseRef: string;
   readonly connect: typeof connectGitChangeToChat;
+  /** Starts the chat the person asked for and leaves it chosen. */
+  readonly startChat: () => Promise<Chat>;
   readonly onConnected: (
     chatId: string,
     result: GitChangeConnectResponse,
     correlationId: string,
+    started?: Chat,
   ) => Promise<boolean>;
   readonly onClose: () => void;
   readonly t: I18nTranslate;
 }
 
 function useSubmit(input: SubmitInput): SubmitState {
-  const { chatId, mode, currentBranch, baseRef, connect, onConnected, onClose, t } = input;
+  const { chatId, mode, currentBranch, baseRef, connect, startChat, onConnected, onClose, t } =
+    input;
   const [busy, setBusy] = useState(false);
   const [committed, setCommitted] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -414,8 +436,10 @@ function useSubmit(input: SubmitInput): SubmitState {
     setError(null);
     try {
       const correlationId = newClientCorrelationId();
+      const started = chatId === NEW_CHAT ? await startChat() : undefined;
+      const target = started?.id ?? chatId;
       const result = await connect(
-        buildConnectInput(chatId, mode, currentBranch, baseRef),
+        buildConnectInput(target, mode, currentBranch, baseRef),
         undefined,
         correlationId,
       );
@@ -424,7 +448,7 @@ function useSubmit(input: SubmitInput): SubmitState {
         return;
       }
       setCommitted(true);
-      const confirmed = await onConnected(chatId, result, correlationId);
+      const confirmed = await onConnected(target, result, correlationId, started);
       if (confirmed) onClose();
       else setError(t("gitChangeScope.savedRefreshUnavailable"));
     } catch (error_) {
@@ -435,7 +459,6 @@ function useSubmit(input: SubmitInput): SubmitState {
   }
 
   return {
-    busy,
     error,
     canSubmit,
     submit: (): void => {
@@ -490,7 +513,6 @@ interface ConnectDialogState {
   readonly setMode: (mode: ConnectMode) => void;
   readonly baseRef: string;
   readonly setBaseRef: (name: string) => void;
-  readonly busy: boolean;
   readonly error: string | null;
   readonly canSubmit: boolean;
   readonly submit: () => void;
@@ -498,19 +520,25 @@ interface ConnectDialogState {
 
 // Consolidates the dialog's own form state with the submit flow so ConnectToChatDialog's body
 // stays under the max-lines-per-function bar.
-function useConnectDialogState(
-  currentBranch: string | undefined,
-  baseBranchName: string | undefined,
-  baseBranchChoices: readonly string[],
-  connect: typeof connectGitChangeToChat,
-  onConnected: (
-    chatId: string,
-    result: GitChangeConnectResponse,
-    correlationId: string,
-  ) => Promise<boolean>,
-  onClose: () => void,
-  t: I18nTranslate,
-): ConnectDialogState {
+function useConnectDialogState({
+  currentBranch,
+  baseBranchName,
+  baseBranchChoices,
+  connect,
+  startChat,
+  onConnected,
+  onClose,
+  t,
+}: {
+  readonly currentBranch: string | undefined;
+  readonly baseBranchName: string | undefined;
+  readonly baseBranchChoices: readonly string[];
+  readonly connect: typeof connectGitChangeToChat;
+  readonly startChat: SubmitInput["startChat"];
+  readonly onConnected: SubmitInput["onConnected"];
+  readonly onClose: () => void;
+  readonly t: I18nTranslate;
+}): ConnectDialogState {
   const [chatId, setChatId] = useState("");
   const [mode, setMode] = useState<ConnectMode>("comparison");
   const [baseRef, setBaseRef] = useState(() =>
@@ -524,17 +552,22 @@ function useConnectDialogState(
         : defaultBaseRef(currentBranch, baseBranchName, baseBranchChoices),
     );
   }, [baseBranchName, choicesKey, currentBranch, baseBranchChoices]);
-  const { busy, error, canSubmit, submit } = useSubmit({
+  const { error, canSubmit, submit } = useSubmit({
     chatId,
     mode,
     currentBranch,
     baseRef,
     connect,
+    startChat: async () => {
+      const chat = await startChat();
+      setChatId(chat.id);
+      return chat;
+    },
     onConnected,
     onClose,
     t,
   });
-  return { chatId, setChatId, mode, setMode, baseRef, setBaseRef, busy, error, canSubmit, submit };
+  return { chatId, setChatId, mode, setMode, baseRef, setBaseRef, error, canSubmit, submit };
 }
 
 // The server accepts a safe, resolvable ref even when it is not among the local
@@ -591,7 +624,6 @@ function ConnectDialogForm({
         baseBranchChoices={fieldChoices}
         baseBranchDisabled={fieldChoices.length === 0}
         error={state.error}
-        busy={state.busy}
         canSubmit={state.canSubmit}
         onCancel={onClose}
         t={t}
@@ -612,8 +644,9 @@ function useRecordConnection(
     chatId: string,
     result: GitChangeConnectResponse,
     correlationId: string,
+    started?: Chat,
   ): Promise<boolean> => {
-    const selected = catalog.chats.find((candidate) => candidate.id === chatId);
+    const selected = started ?? catalog.chats.find((candidate) => candidate.id === chatId);
     if (selected === undefined || result.status === "blocked") {
       reportClientDiagnostic("Committed Git chat selection unavailable.", {
         kind: "other",
@@ -623,11 +656,36 @@ function useRecordConnection(
       return false;
     }
     const committed = await committedGitChat(selected, result, correlationId, listChats);
-    const latest = currentCatalogRef.current.chats.find((candidate) => candidate.id === chatId);
+    const latest =
+      currentCatalogRef.current.chats.find((candidate) => candidate.id === chatId) ?? started;
     if (currentCatalogRef.current.projectId !== projectId || latest === undefined) return false;
     const adopted = adoptableGitChat(selected, latest, committed, result.scope);
     if (adopted !== undefined) onConnected(adopted);
     return committed.confirmed;
+  };
+}
+
+/**
+ * Starts a chat in the shown repository, named after the branch so that it is found again in the
+ * chat history. One key per dialog: a repeated request after a lost reply starts no second chat.
+ */
+function useStartChat(
+  projectId: string,
+  currentBranch: string | undefined,
+  catalog: ChatCatalog,
+  createChat: typeof createDesktopChat,
+): SubmitInput["startChat"] {
+  const [creationRequestId] = useState(() => crypto.randomUUID());
+  return async () => {
+    const title = currentBranch?.slice(0, NEW_CHAT_TITLE_CHARS);
+    const { chat } = await createChat({
+      projectPath: projectId,
+      creationRequestId,
+      ...(title === undefined ? {} : { title }),
+    });
+    catalog.add(chat);
+    notifyChatUpsert(chat);
+    return chat;
   };
 }
 
@@ -640,23 +698,27 @@ export function ConnectToChatDialog({
   onConnected = notifyChatUpsert,
   listChats = fetchChats,
   connect = connectGitChangeToChat,
+  createChat = createDesktopChat,
+  canStartChat = true,
 }: ConnectToChatDialogProps): ReactNode {
   const t = useTranslate();
-  const catalog = useChatCatalog(projectId, listChats, t);
+  const catalog = useChatCatalog(projectId, listChats, canStartChat, t);
   const baseChoices = useMemo(
     () => usableBaseBranchChoices(currentBranch, baseBranchChoices),
     [baseBranchChoices, currentBranch],
   );
+  const startChat = useStartChat(projectId, currentBranch, catalog, createChat);
   const recordConnection = useRecordConnection(projectId, catalog, listChats, onConnected);
-  const state = useConnectDialogState(
+  const state = useConnectDialogState({
     currentBranch,
     baseBranchName,
-    baseChoices,
+    baseBranchChoices: baseChoices,
     connect,
-    recordConnection,
+    startChat,
+    onConnected: recordConnection,
     onClose,
     t,
-  );
+  });
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: dialogRef });

@@ -1,3 +1,7 @@
+import { TREE_PROVEN_RELEASE_JOBS } from "./release-qualification-jobs.mjs";
+import { STAGED_ROOT_NAME } from "./staged-npm-root.mjs";
+export { stagedNpmRootArtifact } from "./staged-npm-root.mjs";
+import { SIGNED_ADMISSION_JOB } from "./mac-evidence.mjs";
 import { lstatSync, readFileSync, readdirSync, writeFileSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { isDeepStrictEqual } from "node:util";
@@ -635,6 +639,7 @@ export const NPM_WORKSPACE_SELECTION_ERROR_CODES = new Set([
   "EXISTING_UNMANAGED_PATH",
   "LOCK_CONTENTION",
   "RUN_ACTIVE",
+  "ACTIVE_SCHEDULES",
   "PLACE_CHOICE_REQUIRED",
   "FOLDER_IS_REPOSITORY",
   "FOLDER_SELECTION_ATTEMPT_UNAVAILABLE",
@@ -930,6 +935,77 @@ function npmRunStartEvidence(progress) {
   return { failure, requestId };
 }
 
+const START_OUTPUT_LINES = 12;
+const START_OUTPUT_LINE_CHARS = 200;
+const START_LOG_LINES = 20;
+
+// A path may hold spaces and a credential may follow its name in any shape, so both take the rest of
+// the line with them: too little is said rather than too much.
+const START_OUTPUT_REDACTIONS = Object.freeze([
+  [/\p{Cc}/gu, " "],
+  [/\b(?:bearer|basic)\b.*$/iu, "<credential>"],
+  [
+    /\b[\w-]*(?:password|passwd|secret|token|api[-_]?key|authorization)[\w-]*\s*[=:].*$/iu,
+    "<credential>",
+  ],
+  [/\b[a-z][a-z0-9+.-]*:\/\/\S+/giu, "<url>"],
+  [/(?<![^\s@])[^\s@]+@\S+/gu, "<address>"],
+  [/(?:[A-Za-z]:\\|\\\\|(?<![\w<])~?\/).*/u, "<path>"],
+  [/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/gu, "<host>"],
+  [/\[?\b(?:[0-9a-f]{0,4}:){3,}[0-9a-f]{0,4}\b\]?(?::\d+)?/giu, "<host>"],
+  [/\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\b/giu, "<host>"],
+  [/\blocalhost(?::\d+)?\b/giu, "<host>"],
+  [/[A-Za-z0-9+_=-]{24,}/gu, "<token>"],
+]);
+
+function redactStartOutputLine(line, secrets) {
+  const known = secrets.reduce((text, secret) => text.replaceAll(secret, "<secret>"), line);
+  return START_OUTPUT_REDACTIONS.reduce(
+    (text, [pattern, replacement]) => text.replace(pattern, replacement),
+    known,
+  ).slice(0, START_OUTPUT_LINE_CHARS);
+}
+
+function startOutputTail(output, secrets) {
+  if (typeof output !== "string") return [];
+  return output
+    .split("\n")
+    .filter((line) => line.trim() !== "")
+    .slice(-START_OUTPUT_LINES)
+    .map((line) => redactStartOutputLine(line, secrets));
+}
+
+/** Why the installed `keiko start` ended, without paths, addresses or credentials. */
+export function closedNpmStartFailure(error, durationMs, secrets) {
+  return {
+    timedOut: error?.code === "ETIMEDOUT",
+    ...(Number.isSafeInteger(error?.status) ? { exitCode: error.status } : {}),
+    ...(typeof error?.signal === "string" && /^SIG[A-Z0-9]+$/u.test(error.signal)
+      ? { signal: error.signal }
+      : {}),
+    durationMs: Math.max(0, Math.round(durationMs)),
+    stdoutTail: startOutputTail(error?.stdout, secrets),
+    stderrTail: startOutputTail(error?.stderr, secrets),
+  };
+}
+
+function npmStartEvidence({ stage, startFailure }, stateDir) {
+  if (stage !== "server-start") return {};
+  let lines = [];
+  try {
+    lines = activityLogLines(stateDir);
+  } catch {
+    // `activityLog` already says that the log could not be read.
+  }
+  return {
+    ...(startFailure === undefined ? {} : { start: startFailure }),
+    logTail: lines.slice(-START_LOG_LINES).map((line) => ({
+      op: REGISTERED_OPERATIONS.has(line?.op) ? line.op : "[redacted]",
+      ...closedField(line ?? {}, "errorKind", ERROR_KINDS),
+    })),
+  };
+}
+
 function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, progress) {
   const { stage, runId, snapshot } = progress;
   const request = npmFailedRequest(progress);
@@ -940,7 +1016,11 @@ function reportNpmRuntimeFailure({ stateDir, target, receiptPath, report }, prog
     status: "failed",
     stage: NPM_FAILURE_STAGES.has(stage) ? stage : "[redacted]",
     ...closedField(progress, "workerOutcome", NPM_FAILURE_WORKER_OUTCOMES),
+    ...(Number.isSafeInteger(progress.failedAtLine) && progress.failedAtLine > 0
+      ? { failedAtLine: progress.failedAtLine }
+      : {}),
     ...request?.fields,
+    ...npmStartEvidence(progress, stateDir),
     runState: NPM_FAILURE_RUN_STATES.has(snapshot?.state) ? snapshot.state : "unobserved",
     ...closedField(snapshot ?? {}, "failureCode", NPM_FAILURE_CODES),
     ...readNpmRuntimeFailureActivity(stateDir, runId, request),
@@ -1064,12 +1144,16 @@ function receiptRuntimeMatches(receipt, expected, target, platform) {
   );
 }
 
+function qualifiedSourceCommit(target, release) {
+  return target === "macos-arm64" && release.signedAdmission ? release.guestCommit : release.commit;
+}
+
 function assertReleaseReceiptBinding(receipt, release) {
   if (
     receipt?.schemaVersion !== 1 ||
     receipt.kind !== "keiko-npm-runtime-qualification" ||
     receipt.productOrigin !== "staged-release" ||
-    receipt.commit !== release.commit ||
+    receipt.commit !== qualifiedSourceCommit(receipt.target, release) ||
     receipt.productSha256 !== release.productSha256 ||
     receipt.manifestSha256 !== release.manifestSha256 ||
     receipt.lockfileSha256 !== release.lockfileSha256
@@ -1087,7 +1171,9 @@ const NPM_RELEASE_RUNTIME_TARGETS = Object.freeze(
 
 /** Every shipping target must attest the same release bytes and its exact locked npm runtime. */
 export function assertNpmReleaseReceipts(release) {
-  const targets = new Set(NPM_RELEASE_RUNTIME_TARGETS);
+  const targets = new Set(
+    release.signedAdmission ? ["windows-x64", "macos-arm64"] : NPM_RELEASE_RUNTIME_TARGETS,
+  );
   const qualified = new Set();
   for (const receipt of release.receipts) {
     assertReleaseReceiptBinding(receipt, release);
@@ -1108,15 +1194,14 @@ const RELEASE_WORKFLOW_PATH = ".github/workflows/release.yml";
 // #4931: the stable tag build stages and qualifies the npm root in parallel with the portable
 // assets, so the publish starts with the product already proven. The tag build is the one run the
 // release's authorize job names (release-authorize.mjs), the same run whose portable assets ship.
-const QUALIFICATION_WORKFLOW_PATH = ".github/workflows/portable-assets.yml";
+const QUALIFICATION_WORKFLOW_PATH = ".github/workflows/npm-qualification.yml";
 const TAG_AUTHORIZATION_JOB = "Authorize the publish of this tag";
 const STAGE_AUTHORIZATION_JOB = "Validate the release inputs once";
 const ROOT_STAGING_JOB = "Stage the single root npm tarball";
 const NATIVE_ADMISSION_JOB = "Qualify the selected npm runtimes on their native targets";
-const OTHER_PRODUCT_QUALIFICATION_JOBS = [
-  "Qualify staged Coding Workbench on customer shape",
-  "Prove the macOS native boundary / macOS native boundary from the model's shell",
-];
+const OTHER_PRODUCT_QUALIFICATION_JOBS = TREE_PROVEN_RELEASE_JOBS.map(
+  ({ releaseJob }) => releaseJob,
+);
 
 function positiveReleaseId(id) {
   return Number.isSafeInteger(id) && id > 0;
@@ -1251,31 +1336,6 @@ function executedQualificationAttempt(jobs, run, job) {
     .reduce((attempt, candidate) => Math.min(attempt, candidate.run_attempt), job.run_attempt);
 }
 
-const STAGED_ROOT_NAME = /^npm-root-release-([1-9]\d*)$/u;
-
-/**
- * The staged npm root of the stable tag build: the unexpired `npm-root-release-<attempt>` artifact
- * of the newest attempt that staged one. Its identity, its attempt and the job that produced it are
- * verified afterwards by qualifiedNpmArtifactSet; ambiguity refuses.
- */
-export function stagedNpmRootArtifact(artifacts, run) {
-  const staged = (Array.isArray(artifacts) ? artifacts : []).filter(
-    (artifact) =>
-      artifact?.expired === false &&
-      Number(STAGED_ROOT_NAME.exec(String(artifact.name))?.[1]) <= run.run_attempt,
-  );
-  const newest = Math.max(
-    ...staged.map((artifact) => Number(STAGED_ROOT_NAME.exec(artifact.name)[1])),
-  );
-  const matches = staged.filter(
-    (artifact) => Number(STAGED_ROOT_NAME.exec(artifact.name)[1]) === newest,
-  );
-  if (matches.length !== 1 || !positiveReleaseId(matches[0].id)) {
-    throw new Error("the stable tag build has no unique staged npm root artifact");
-  }
-  return matches[0];
-}
-
 function assertNpmStageAuthorization({ stage, artifactId, run, jobs, archiveLimit }) {
   assertNpmQualificationArtifact(stage, run, archiveLimit);
   const stageAttempt = Number(STAGED_ROOT_NAME.exec(stage.name)?.[1]);
@@ -1318,7 +1378,12 @@ function qualifyingNpmReceiptArtifact({
   const job = latestQualificationJob(jobs, run, jobName);
   const executedAttempt = executedQualificationAttempt(jobs, run, job);
   if (!successfulQualificationJob(job) || executedAttempt < stageAttempt) {
-    throw new Error(`the tagged release has no unique successful native receipt for ${target}`);
+    const hint = target.startsWith("macos-")
+      ? "; on the hosted route the tag build must run with KEIKO_RELEASE_MAC_EVIDENCE=hosted"
+      : "";
+    throw new Error(
+      `the tagged release has no unique successful native receipt for ${target}${hint}`,
+    );
   }
   const artifactName = `npm-runtime-release-${String(stage.id)}-${String(executedAttempt)}-${target}`;
   const matches = artifacts.filter(
@@ -1332,7 +1397,7 @@ function qualifyingNpmReceiptArtifact({
 }
 
 /**
- * #4804: a qualification the release skipped because the pull request proved it on the same tree.
+ * #4804: a qualification the release skipped because the nightly run proved it on the publication commit.
  * `treeProvenJobs` is the publisher's own fresh derivation (scripts/lib/release-tree-proof.mjs),
  * never the release workflow's output. GitHub lists a skipped reusable-workflow call under the
  * caller's name alone, so a missing job counts as skipped.
@@ -1342,12 +1407,12 @@ function skippedJob(job) {
 }
 
 /**
- * A release qualification the pull request proved on the same tree may be skipped, never failed.
+ * A release qualification the nightly run proved on the publication commit may be skipped, never failed.
  * A job that calls a reusable workflow lists its skip under the caller's name only, so an absent
  * inner job is accepted only when its caller is itself listed as skipped.
  */
-function treeProvenSkip(input, name) {
-  if (!(input.treeProvenJobs instanceof Set) || !input.treeProvenJobs.has(name)) {
+function treeProvenSkip(input, name, proof) {
+  if (!(proof instanceof Set) || !proof.has(name)) {
     return false;
   }
   const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
@@ -1363,9 +1428,25 @@ function treeProvenSkip(input, name) {
   );
 }
 
+// The other route's job must not have run: one release carries one kind of Mac evidence.
+function assertRouteUnused(input, name) {
+  const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
+  if (job !== undefined && !skippedJob(job)) {
+    throw new Error(`the release run mixes both routes of Mac evidence: ${name}`);
+  }
+}
+
+function assertSignedRoute(input) {
+  const job = latestQualificationJob(input.releaseJobs, input.releaseRun, SIGNED_ADMISSION_JOB);
+  if (!successfulQualificationJob(job)) {
+    throw new Error("the tagged release qualification did not succeed for " + SIGNED_ADMISSION_JOB);
+  }
+  for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) assertRouteUnused(input, name);
+}
+
 /**
  * The release dispatch's own part: its current attempt was authorized for this tag, and the
- * customer-shape journey and the macOS native boundary passed there or were proven on this tree.
+ * customer-shape journey and the macOS native boundary passed there or were proven on this commit.
  */
 function assertReleaseRunQualifications(input) {
   const { releaseRun, releaseJobs } = input;
@@ -1379,9 +1460,22 @@ function assertReleaseRunQualifications(input) {
   ) {
     throw new Error("the release run did not authorize the publish of this tag");
   }
+  if (input.signedAdmission) {
+    assertSignedRoute(input);
+    return;
+  }
+  assertRouteUnused(input, SIGNED_ADMISSION_JOB);
+  assertHostedQualifications(input);
+}
+
+function assertHostedQualifications(input) {
+  let proof;
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
-    const job = latestQualificationJob(releaseJobs, releaseRun, name);
-    if (!successfulQualificationJob(job) && !treeProvenSkip(input, name)) {
+    const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
+    if (successfulQualificationJob(job)) continue;
+    proof ??=
+      typeof input.treeProvenJobs === "function" ? input.treeProvenJobs() : input.treeProvenJobs;
+    if (!treeProvenSkip(input, name, proof)) {
       throw new Error(`the tagged release qualification did not succeed for ${name}`);
     }
   }
@@ -1404,7 +1498,8 @@ export function qualifiedNpmArtifactSet(input) {
   }
   const stageAttempt = assertNpmStageAuthorization(input);
   assertReleaseRunQualifications(input);
-  const receipts = NPM_RELEASE_RUNTIME_TARGETS.map((target) =>
+  const hosted = input.signedAdmission ? ["windows-x64"] : NPM_RELEASE_RUNTIME_TARGETS;
+  const receipts = hosted.map((target) =>
     qualifyingNpmReceiptArtifact({
       ...input,
       stageAttempt,
@@ -1435,26 +1530,32 @@ export function npmRuntimeInstalledPath({ lockfile, product, productIntegrity, r
   return path;
 }
 
-/** Prove installed-lane activation and settlement from the same server's persisted log. */
+/** Bind the installed runtime to this run, even when an older release used the same state directory. */
 export function assertNpmRuntimeAdmission(lines, target, runId) {
-  const activated = lines.find(
+  const settlements = lines.filter(
+    (line) => line.op === "coding-runtime.run.settled" && line.correlationId === runId,
+  );
+  const [run] = settlements;
+  // The old release can have started the same lane for the same target. Only the server
+  // that settled this run can prove which runtime it activated.
+  const activated = lines.some(
     (line) =>
       line.op === "coding-runtime.dev-lane.activated" &&
+      line.instanceId === run?.instanceId &&
       line.lane === "npm-runtime-package" &&
       line.target === target &&
       line.evidenceClass === "functional-not-platform-qualified",
   );
-  const settled = lines.some(
-    (line) =>
-      line.op === "coding-runtime.run.settled" &&
-      line.instanceId === activated?.instanceId &&
-      line.correlationId === runId &&
-      line.runtimeSource === "keiko-sidecar" &&
-      line.modelSource === "keiko-model-gateway" &&
-      line.state === "succeeded" &&
-      line.terminal === true,
-  );
-  if (activated === undefined || typeof activated.instanceId !== "string" || !settled) {
+  if (
+    settlements.length !== 1 ||
+    typeof run.instanceId !== "string" ||
+    run.instanceId.length === 0 ||
+    run.runtimeSource !== "keiko-sidecar" ||
+    run.modelSource !== "keiko-model-gateway" ||
+    run.state !== "succeeded" ||
+    run.terminal !== true ||
+    !activated
+  ) {
     throw new Error("the installed npm runtime did not produce native activation and run evidence");
   }
 }

@@ -9,6 +9,8 @@
 // CompositionError code `incompatible-embedding-identity`), which the capsule-set route maps to a
 // 400; this comment described that gate for a release in which it did not exist (0.3.0 audit).
 
+import { InlineMessage } from "@/app/components/desktop/widgets/shared/InlineMessage";
+import { LevelGlyph } from "./level-glyph";
 import { Button } from "@/app/components/desktop/widgets/shared/Button";
 import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
 import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
@@ -22,7 +24,7 @@ import {
 } from "./local-knowledge-i18n";
 import { createCapsuleSet, type CapsuleListEntry } from "@/lib/local-knowledge-api";
 import { STATUS_LABEL_KEYS } from "./connector-graph-types";
-import { shownLifecycleState } from "./failure-cause";
+import { badgeState, shownLifecycleState } from "./failure-cause";
 import { formatError } from "./format-error";
 import podRowStyles from "./pod-row.module.css";
 import { PodErrorNotice } from "./pod-error-notice";
@@ -130,7 +132,7 @@ function MemberCheckbox({
         <span className="lk-compose-member-name" title={capsule.displayName}>
           {capsule.displayName}
         </span>
-        <span className="lk-badge" data-state={shownLifecycleState(capsule)}>
+        <span className="lk-badge" data-state={badgeState(shownLifecycleState(capsule))}>
           {t(STATUS_LABEL_KEYS[shownLifecycleState(capsule)])}
         </span>
         {guidance !== undefined && guidanceText !== undefined ? (
@@ -271,9 +273,14 @@ export function CapsuleSetComposeDialog({
           )}
         </fieldset>
         {error !== null ? (
-          <div id={errorId} role="alert" aria-live="assertive" className="mc-dialog-error">
-            {error}
-          </div>
+          <InlineMessage
+            compact
+            id={errorId}
+            role="alert"
+            tone="warn"
+            title={error}
+            icon={<LevelGlyph level="warn" />}
+          />
         ) : null}
         {failure !== null ? <PodErrorNotice failed="createSet" message={failure} /> : null}
         <div className="mc-dialog-actions">

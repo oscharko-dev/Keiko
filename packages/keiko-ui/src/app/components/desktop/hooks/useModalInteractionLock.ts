@@ -12,6 +12,12 @@ interface ModalInteractionLockOptions {
   readonly initialFocusRef?: RefObject<HTMLElement | null>;
   readonly modalFocusScopeRef?: RefObject<HTMLElement | null> | undefined;
   readonly returnFocusFallback?: (() => HTMLElement | null) | undefined;
+  /**
+   * Read when the modal closes. An element it returns takes the focus instead of the trigger, for a
+   * confirmed step whose trigger cannot take it back. It waits, like the trigger, until the
+   * background is no longer inert.
+   */
+  readonly returnFocusOverride?: (() => HTMLElement | null) | undefined;
 }
 
 function emitModalLockChange(): void {
@@ -118,6 +124,7 @@ function holdRestoredFocus(trigger: HTMLElement, correlationId: string): void {
 }
 
 interface FocusRestorationOptions {
+  readonly reopened?: () => boolean;
   readonly modalScope?: HTMLElement | null;
   readonly fallback?: (() => HTMLElement | null) | undefined;
 }
@@ -155,9 +162,10 @@ export function restoreModalTriggerFocus(
   const settle = startFocusRestoration(correlationId);
   const initialFocus = document.activeElement;
   const initiallyOutside = focusWasOutsideClosingScope(options.modalScope, initialFocus, trigger);
+  const cancelled = (): boolean => initiallyOutside || options.reopened?.() === true;
   const restore = (frames: number): void => {
     window.requestAnimationFrame(() => {
-      if (initiallyOutside) return settle("cancelled");
+      if (cancelled()) return settle("cancelled");
       const target = returnFocusTarget(trigger, options.fallback);
       if (target?.isConnected !== true) return settle("unavailable");
       if (focusMovedAway(initialFocus, target)) return settle("cancelled");
@@ -193,11 +201,17 @@ export function useModalInteractionLock({
   initialFocusRef,
   modalFocusScopeRef,
   returnFocusFallback,
+  returnFocusOverride,
 }: ModalInteractionLockOptions = {}): void {
+  const latestLock = useRef<symbol | null>(null);
   const fallbackRef = useRef(returnFocusFallback);
   fallbackRef.current = returnFocusFallback;
+  const overrideRef = useRef(returnFocusOverride);
+  overrideRef.current = returnFocusOverride;
   useEffect(() => {
     if (!active) return undefined;
+    const lock = Symbol();
+    latestLock.current = lock;
     const root = document.documentElement;
     const trigger = document.activeElement as HTMLElement | null;
     const fallback = fallbackRef.current;
@@ -226,7 +240,12 @@ export function useModalInteractionLock({
         root.dataset.keikoModalOpenCount = String(nextCount);
       }
       emitModalLockChange();
-      restoreModalTriggerFocus(trigger, undefined, { modalScope, fallback });
+      restoreModalTriggerFocus(overrideRef.current?.() ?? trigger, undefined, {
+        // Strict Mode can set up the same lock again before its cleanup frame runs.
+        reopened: () => latestLock.current !== lock,
+        modalScope,
+        fallback,
+      });
     };
   }, [active, initialFocusRef, modalFocusScopeRef]);
 }

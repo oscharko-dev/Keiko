@@ -3,7 +3,6 @@ import {
   admitRepositoryUrl,
   isInterpolated,
   RefusalTally,
-  repositoryResolutionEnvironment,
   REPOSITORY_SECRET_MIN_CHARS,
   type RepositoryCredential,
   type RepositoryRefusalCounts,
@@ -48,9 +47,15 @@ export interface PythonToolIndexes {
 
 const UNUSABLE_INDEXES: PythonToolIndexes = Object.freeze({ extras: [], defaultUnusable: true });
 
+/** Whose own configuration named an index; the other tool borrows it. */
+export const PYTHON_INDEX_OWNERS = ["pip", "uv", "pip-and-uv"] as const;
+export type PythonIndexOwner = (typeof PYTHON_INDEX_OWNERS)[number];
+
 export interface PythonIndexResolution {
   readonly pip: PythonToolIndexes;
   readonly uv: PythonToolIndexes;
+  /** Absent when neither tool names an index, or a refused file leaves it open. */
+  readonly configuredBy?: PythonIndexOwner;
   readonly refusals: RepositoryRefusalCounts;
 }
 
@@ -313,7 +318,12 @@ function decoded(value: string): string | undefined {
   return text.includes("\uFFFD") && !value.includes("\uFFFD") ? undefined : text;
 }
 
-/** The uv credential environment of a named index: `UV_INDEX_<NAME>_USERNAME` / `_PASSWORD`. */
+/**
+ * The uv credential environment of a named index: `UV_INDEX_<NAME>_USERNAME` / `_PASSWORD`. Read
+ * from the unfiltered environment: a configuration file chooses only the middle of the name, so it
+ * can reach no provider's or Keiko's own key, and the provider filter for `${NAME}` references
+ * (`repositoryResolutionEnvironment`) would withhold the login of an index named `aws` or `gateway`.
+ */
 function uvNamedCredential(
   name: string | undefined,
   env: PackageSourceEnv,
@@ -401,6 +411,21 @@ function admitTool(
   };
 }
 
+function indexConfigured(tool: PythonToolIndexes): boolean {
+  return (
+    tool.index !== undefined ||
+    tool.extras.length > 0 ||
+    tool.defaultUnusable === true ||
+    tool.extraUnusable === true
+  );
+}
+
+function indexOwner(pip: boolean, uv: boolean): PythonIndexOwner | undefined {
+  if (pip && uv) return "pip-and-uv";
+  if (pip) return "pip";
+  return uv ? "uv" : undefined;
+}
+
 /**
  * The indexes pip and uv use under the person's configuration. A tool with no configured index of
  * its own falls back to the other tool's: in a network that reaches Python packages only through
@@ -422,17 +447,15 @@ export function resolvePythonIndexes(
     tally.add("document-refused", files.refused);
     return { pip: UNUSABLE_INDEXES, uv: UNUSABLE_INDEXES, refusals: tally.toCounts() };
   }
-  const allowedEnv = repositoryResolutionEnvironment(env);
-  const pip = admitTool(pipRawIndexes(files.pip, env), allowedEnv, tally, ownOrigin);
-  const uv = admitTool(uvRawIndexes(files.uv, env), allowedEnv, tally, ownOrigin);
-  const configured = (tool: PythonToolIndexes): boolean =>
-    tool.index !== undefined ||
-    tool.extras.length > 0 ||
-    tool.defaultUnusable === true ||
-    tool.extraUnusable === true;
+  const pip = admitTool(pipRawIndexes(files.pip, env), env, tally, ownOrigin);
+  const uv = admitTool(uvRawIndexes(files.uv, env), env, tally, ownOrigin);
+  const pipConfigured = indexConfigured(pip);
+  const uvConfigured = indexConfigured(uv);
+  const configuredBy = indexOwner(pipConfigured, uvConfigured);
   return {
-    pip: configured(pip) ? pip : uv,
-    uv: configured(uv) ? uv : pip,
+    pip: pipConfigured ? pip : uv,
+    uv: uvConfigured ? uv : pip,
+    ...(configuredBy === undefined ? {} : { configuredBy }),
     refusals: tally.toCounts(),
   };
 }

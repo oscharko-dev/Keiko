@@ -1498,6 +1498,17 @@ describe("uiux-fix A11Y — pointer vs keyboard focus modality", () => {
     expect(css).toContain("@container (max-width: 360px)");
   });
 
+  it("gives the single-line pod name field the keyboard accent", () => {
+    const source = readFileSync(resolve(here, "local-knowledge/pod-row.module.css"), "utf8");
+    const keyboard = cssBlockFrom(
+      source,
+      ':root[data-input-modality="keyboard"] .cmpDialogInput:focus:not([aria-invalid="true"])',
+    );
+    expect(keyboard).toContain("border-color: var(--accent)");
+    expect(keyboard).toContain("box-shadow: 0 0 0 2px var(--accent-glow)");
+    expect(cssBlockFrom(source, ".cmpDialogInput:focus-visible")).toContain("var(--focus-ring)");
+  });
+
   it("keeps modal dialog fields keyboard-only and pointer-neutral", () => {
     const keyboardBlock = cssBlock(
       ':root[data-input-modality="keyboard"] .mc-dialog-textarea:focus',
@@ -2841,6 +2852,14 @@ describe("Issue #1292 — design-system token drift gate", () => {
     return Object.fromEntries(entries);
   }
 
+  /** Everything the sheet says under the OS contrast setting: a browser applies every such rule. */
+  function prefersContrast(source: string): string {
+    return matchingStyleNodes(source, "@media (prefers-contrast: more) {", 0)
+      .flatMap((rule) => rule.nodes ?? [])
+      .map(String)
+      .join("\n");
+  }
+
   it("defines every Tier-2/3/4 token the design-system reference declares (no drift)", () => {
     const names = referenceTokenNames("../../../../design-system/keiko-semantic-tokens.css");
     expect(names.size, "expected the reference to declare the full token set").toBeGreaterThan(150);
@@ -2866,9 +2885,9 @@ describe("Issue #1292 — design-system token drift gate", () => {
   it("matches the design-system high-contrast primitive values for OS prefers-contrast", () => {
     const primitiveReference = referenceCss("../../../../design-system/keiko-tokens.css");
     const editorReference = referenceCss("../../../../design-system/keiko-editor-tokens.css");
-    const primitiveMedia = cssRuleFrom(primitiveReference, "@media (prefers-contrast: more) {");
-    const editorMedia = cssRuleFrom(editorReference, "@media (prefers-contrast: more) {");
-    const productMedia = cssRule("@media (prefers-contrast: more) {");
+    const primitiveMedia = prefersContrast(primitiveReference);
+    const editorMedia = prefersContrast(editorReference);
+    const productMedia = prefersContrast(css);
 
     const referenceDark = {
       ...declarationMap(primitiveMedia, ":root {"),
@@ -3268,7 +3287,6 @@ describe("Issue #1294 — reusable controls + component primitives token migrati
           "bw-input",
           "gw-input",
           "gw-textarea",
-          "mc-dialog-input",
           "mc-dialog-textarea",
           "mc-dialog-select",
           "figma-snapshot-input",

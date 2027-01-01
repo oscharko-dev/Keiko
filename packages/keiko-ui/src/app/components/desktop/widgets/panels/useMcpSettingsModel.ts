@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useContext, useEffect, useRef, useState } from "react";
 import {
   MCP_SECRET_ENVIRONMENT_PREFIX,
   isMcpLocalAbsolutePath,
@@ -11,7 +11,12 @@ import {
   type McpSettingsSnapshot,
   type McpSettingsUpdate,
 } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
-import { isDeniedError } from "@/lib/http";
+import {
+  McpFeedbackContext,
+  connectionProblem,
+  type ConnectionProblem,
+} from "./McpConnectionFeedback";
+import { bffFetchJson, isDeniedError } from "@/lib/http";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
@@ -20,7 +25,11 @@ import {
   useCodingAppSessionRedemptions,
 } from "@/lib/coding-app-session-client";
 import { reportConnectorListFailure } from "../../connectorListFailure";
-import { readMcpServers, withMcpSettingsChange, writeMcpSettings } from "../../useMcpServerChoices";
+import {
+  readMcpServers,
+  notifyMcpCatalogChanged,
+  writeMcpSettings,
+} from "../../useMcpServerChoices";
 
 export const MCP_SETTINGS_PATH = "/api/mcp/servers";
 export const EMPTY_MCP_FORM = {
@@ -59,6 +68,7 @@ interface State {
   readonly statusStale: boolean;
   readonly needsPairing: boolean;
   readonly credentialsRequired: boolean;
+  readonly connectionProblem?: ConnectionProblem | undefined;
   readonly connectionFailedAfterSave?: boolean | undefined;
   readonly formOpen: boolean;
 }
@@ -192,6 +202,15 @@ export function useMcpModel(): Model {
     credentialsRequired: false,
     formOpen: false,
   });
+  const feedback = useContext(McpFeedbackContext);
+  const tracked =
+    !state.statusStale &&
+    state.snapshot?.connections?.some(
+      (entry) => entry.state === "connected" && entry.windowsTracked === true,
+    ) === true;
+  useEffect(() => {
+    feedback?.({ tracked, problem: state.connectionProblem });
+  }, [feedback, tracked, state.connectionProblem]);
   const fileInput = useRef<HTMLInputElement>(null);
   const nameInput = useRef<HTMLInputElement>(null);
   const lock = useRef(false);
@@ -237,6 +256,7 @@ function useMcpLoad(
             snapshot,
             statusStale: false,
             error: false,
+
             needsPairing: false,
           }));
       })
@@ -258,12 +278,19 @@ function useMcpRefresh(
   setReload: React.Dispatch<React.SetStateAction<number>>,
 ): void {
   useEffect(() => {
-    if (state.formOpen || state.busy || state.error || state.snapshot === undefined) return;
+    if (
+      state.formOpen ||
+      state.busy ||
+      state.error ||
+      state.connectionProblem ||
+      state.snapshot === undefined
+    )
+      return;
     const timer = setInterval(() => {
       if (document.visibilityState === "visible") setReload((value) => value + 1);
     }, 10_000);
     return (): void => clearInterval(timer);
-  }, [state.formOpen, state.busy, state.error, state.snapshot, setReload]);
+  }, [state.formOpen, state.busy, state.error, state.connectionProblem, state.snapshot, setReload]);
 }
 export async function perform(model: Model, work: () => Promise<void>): Promise<void> {
   if (model.lock.current) return;
@@ -276,6 +303,7 @@ export async function perform(model: Model, work: () => Promise<void>): Promise<
     error: false,
     credentialsRequired: false,
     connectionFailedAfterSave: false,
+    connectionProblem: undefined,
   });
   try {
     await work();
@@ -284,7 +312,12 @@ export async function perform(model: Model, work: () => Promise<void>): Promise<
       correlationId: correlationIdOf(error),
       errorEvidence: clientErrorEvidence(error),
     });
-    model.patch({ error: true, needsPairing: isDeniedError(error) });
+    const problem = connectionProblem(error, false);
+    model.patch({
+      error: problem === undefined,
+      connectionProblem: problem,
+      needsPairing: isDeniedError(error),
+    });
   } finally {
     model.lock.current = false;
     model.patch({ busy: false });
@@ -316,12 +349,17 @@ async function save(
 export async function connect(model: Model, name: string): Promise<void> {
   model.readEpoch.current += 1;
   model.patch({ statusStale: true });
-  const result = await writeMcpSettings<{ snapshot: McpSettingsSnapshot; toolCount: number }>(
-    `${MCP_SETTINGS_PATH}/${encodeURIComponent(name)}/connect`,
-    { method: "POST" },
-  );
-  model.readEpoch.current += 1;
-  model.patch({ snapshot: result.snapshot, statusStale: false });
+  // The committed definition is already readable. A probe changes health only.
+  try {
+    const result = await bffFetchJson<{ snapshot: McpSettingsSnapshot; toolCount: number }>(
+      `${MCP_SETTINGS_PATH}/${encodeURIComponent(name)}/connect`,
+      { method: "POST" },
+    );
+    model.readEpoch.current += 1;
+    model.patch({ snapshot: result.snapshot, statusStale: false });
+  } finally {
+    notifyMcpCatalogChanged();
+  }
 }
 export function clearForm(model: Model): void {
   model.patch({
@@ -412,8 +450,10 @@ async function checkSavedConnection(model: Model, name: string): Promise<void> {
         errorEvidence: clientErrorEvidence(error),
       },
     );
+    const problem = connectionProblem(error, true);
     model.patch({
-      error: true,
+      error: problem === undefined,
+      connectionProblem: problem,
       needsPairing: isDeniedError(error),
       connectionFailedAfterSave: true,
     });
@@ -437,13 +477,11 @@ export async function submit(model: Model): Promise<void> {
     model.patch({ formProblem: "invalid" });
     return;
   }
-  await withMcpSettingsChange(async () => {
-    const committed = await save(model, update.servers, update.secrets, update.environmentFiles);
-    clearForm(model);
-    const saved = committed.servers.find((server) => server.name === form.name);
-    if (saved?.enabled === true && (form.kind === "local" || !form.oauth))
-      await checkSavedConnection(model, form.name);
-  });
+  const committed = await save(model, update.servers, update.secrets, update.environmentFiles);
+  clearForm(model);
+  const saved = committed.servers.find((server) => server.name === form.name);
+  if (saved?.enabled === true && (form.kind === "local" || !form.oauth))
+    await checkSavedConnection(model, form.name);
 }
 
 export function edit(model: Model, server: McpServerDefinition): void {

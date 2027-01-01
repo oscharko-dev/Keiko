@@ -36,6 +36,7 @@ import {
   type ModelGatewayLogContext,
 } from "@oscharko-dev/keiko-model-gateway";
 
+import { UNPUBLISHED_INDEX_DOCUMENTS_SQL } from "../capsule-answerability.js";
 import { getCapsule } from "../capsule-lifecycle.js";
 import type { ComposedRetrievalScope } from "../composition.js";
 import { resolveCapsuleModelUsePolicy } from "../model-use-policy.js";
@@ -73,6 +74,7 @@ import {
 } from "./types.js";
 import {
   searchVectorIndex,
+  VECTOR_INDEX_CHANGED_DURING_SEARCH,
   type VectorIndexCandidate,
   type VectorIndexOptions,
 } from "./vector-index.js";
@@ -246,14 +248,27 @@ const SELECT_VECTORS_FOR_CAPSULE_SQL = [
   "  embedding_normalization, embedding_instruction_version, embedding_space_fingerprint,",
   "  embedding_dimensions_param, vector_dimensions, vector_metric, created_at",
   "FROM vectors",
-  "WHERE capsule_id = :c",
+  "WHERE capsule_id = :capsule_id",
+  `AND document_id NOT IN (${UNPUBLISHED_INDEX_DOCUMENTS_SQL})`,
 ].join(" ");
 
-const SELECT_VECTOR_CACHE_STAMP_SQL = [
-  "SELECT COUNT(*) AS n, MAX(created_at) AS max_created_at",
-  "FROM vectors",
-  "WHERE capsule_id = :c",
-].join(" ");
+function vectorCacheStampSql(filters = ""): string {
+  const aggregate =
+    "SELECT json_array(COUNT(*), MAX(created_at)) FROM vectors WHERE capsule_id = :capsule_id " +
+    filters;
+  // The settled case only touches the covering index. Both branches share one read snapshot, so
+  // a concurrent checkpoint cannot slip between checking for unpublished rows and stamping.
+  return [
+    `WITH unpublished AS MATERIALIZED (${UNPUBLISHED_INDEX_DOCUMENTS_SQL}),`,
+    "stamp AS MATERIALIZED (SELECT CASE WHEN EXISTS (SELECT 1 FROM unpublished)",
+    `THEN (${aggregate} AND document_id NOT IN (SELECT document_id FROM unpublished))`,
+    `ELSE (${aggregate}) END AS value)`,
+    "SELECT json_extract(value, '$[0]') AS n, json_extract(value, '$[1]') AS max_created_at",
+    "FROM stamp",
+  ].join(" ");
+}
+
+const SELECT_VECTOR_CACHE_STAMP_SQL = vectorCacheStampSql();
 
 // GEN-PERF-CHAT-004: the grounded-ask path opens a FRESH KnowledgeStore per request and
 // closes it in a `finally`, so a WeakMap keyed by store IDENTITY never hit across requests
@@ -326,7 +341,7 @@ function readVectorsForCapsule(
       )}${chunkFilterClause(chunkFilter, "")}`,
     )
     .all({
-      c: String(capsuleId),
+      capsule_id: String(capsuleId),
       ...sourceParams(sourceFilter),
       ...chunkParams(chunkFilter),
     }) as unknown as readonly VectorRow[];
@@ -338,7 +353,7 @@ function vectorCacheStamp(
 ): VectorCacheStampRow {
   return store._internal.db
     .prepare(SELECT_VECTOR_CACHE_STAMP_SQL)
-    .get({ c: String(capsuleId) }) as unknown as VectorCacheStampRow;
+    .get({ capsule_id: String(capsuleId) }) as unknown as VectorCacheStampRow;
 }
 
 function vectorCacheStampForScope(
@@ -354,17 +369,12 @@ function vectorCacheStampForScope(
   if (chunkFilter?.length === 0) return { n: 0, max_created_at: null };
   return store._internal.db
     .prepare(
-      [
-        "SELECT COUNT(*) AS n, MAX(created_at) AS max_created_at",
-        "FROM vectors",
-        `WHERE capsule_id = :c${sourceFilterClause(sourceFilter, "")}${chunkFilterClause(
-          chunkFilter,
-          "",
-        )}`,
-      ].join(" "),
+      vectorCacheStampSql(
+        [sourceFilterClause(sourceFilter, ""), chunkFilterClause(chunkFilter, "")].join(" "),
+      ),
     )
     .get({
-      c: String(capsuleId),
+      capsule_id: String(capsuleId),
       ...sourceParams(sourceFilter),
       ...chunkParams(chunkFilter),
     }) as unknown as VectorCacheStampRow;
@@ -596,10 +606,11 @@ function readCitationRows(
     "LEFT JOIN documents d ON d.capsule_id = c.capsule_id AND d.id = c.document_id",
     "LEFT JOIN parsed_units pu",
     "  ON pu.capsule_id = c.capsule_id AND pu.id = c.parsed_unit_id",
-    `WHERE c.capsule_id = :cap AND c.id IN (${placeholders})`,
+    `WHERE c.capsule_id = :capsule_id AND c.id IN (${placeholders})`,
+    `AND c.document_id NOT IN (${UNPUBLISHED_INDEX_DOCUMENTS_SQL})`,
   ].join(" ");
 
-  const params: Record<string, string> = { cap: String(capsuleId) };
+  const params: Record<string, string> = { capsule_id: String(capsuleId) };
   for (let i = 0; i < chunkIds.length; i += 1) {
     params[`c${String(i)}`] = chunkIds[i] ?? "";
   }
@@ -1060,6 +1071,7 @@ function countLexicalRowsForCapsuleScope(
           sourceFilter,
           "li.",
         )}${chunkFilterClause(chunkFilter, "li.")}`,
+        `AND li.document_id NOT IN (${UNPUBLISHED_INDEX_DOCUMENTS_SQL})`,
       ].join(" "),
     )
     .get({
@@ -1083,6 +1095,7 @@ function lexicalFtsSql(
       sourceFilter,
       "li.",
     )}${chunkFilterClause(chunkFilter, "li.")}`,
+    `AND li.document_id NOT IN (${UNPUBLISHED_INDEX_DOCUMENTS_SQL})`,
     "ORDER BY bm25_score ASC, li.chunk_id ASC",
     "LIMIT :limit",
   ].join(" ");
@@ -1143,20 +1156,33 @@ function coverageForScope(scope: LexicalScope, profile: QueryProfile): CoverageO
   const weigh = (): LexicalCoverageWeights => {
     const rows = scope.count();
     let absent = 0;
-    const weighed = groups.map((group) => {
+    // Spend at most one extra recall lane on scope counts. Overflow groups retain unit
+    // weight so verified exact hits still count toward coverage at every position.
+    const measured = groups.slice(0, profile.lexicalRecallTerms.length + LEXICAL_RECALL_MAX_TERMS);
+    const weighed = measured.map((group) => {
       const query = ftsGroupQuery(group);
       if (query.length === 0) return 1;
       const held = scope.count(query);
-      const weight = lexicalGroupWeight(held, rows);
+      const weight = lexicalGroupWeight(held, rows, scope.activity);
       if (held === 0) absent += weight;
       return weight;
     });
-    return { groups: weighed, identifying: lexicalGroupWeight(1, rows), absent };
+    return {
+      groups: weighed,
+      identifying: lexicalGroupWeight(1, rows),
+      absent,
+      jointWeight: (matched): number | undefined => {
+        const query = matched.map(ftsGroupQuery).join(" AND ");
+        // The scope memoizes each conjunction across passages and query variants.
+        const hits = scope.countJoint(query);
+        return hits === undefined ? undefined : lexicalGroupWeight(hits, rows, scope.activity);
+      },
+    };
   };
   return (text, heldExactTerms = []): LexicalGroupMatch => {
     if (weights === undefined) {
       weights = weigh();
-      scope.activity.weightedGroups += groups.length;
+      scope.activity.weightedGroups += weights.groups.length;
     }
     const verified = new Set(heldExactTerms.flatMap((term) => exactGroups.get(term) ?? []));
     const match = lexicalGroupMatch(text, groups, weights, verified);
@@ -1996,10 +2022,12 @@ interface EmbeddingLaneState {
   readonly laneId: string;
   readonly laneKey: string;
   readonly capsuleIds: Set<string>;
+  readonly keywordOnlyCapsuleIds: Set<string>;
   status: RetrievalEmbeddingLaneStatus;
   queryEmbeddingRequested: boolean;
   vectorCount: number;
   denseCandidateCount: number;
+  denseSearchRan: boolean;
 }
 
 function emptyState(): SearchState {
@@ -2032,16 +2060,19 @@ function laneStateFor(state: SearchState, capsule: KnowledgeCapsule): EmbeddingL
     laneId,
     laneKey,
     capsuleIds: new Set([String(capsule.id)]),
+    keywordOnlyCapsuleIds: new Set(),
     status: "no-vectors",
     queryEmbeddingRequested: false,
     vectorCount: 0,
     denseCandidateCount: 0,
+    denseSearchRan: false,
   };
   state.lanes.set(laneKey, created);
   return created;
 }
 
 function markLaneStatus(lane: EmbeddingLaneState, status: RetrievalEmbeddingLaneStatus): void {
+  if (status === "searched") lane.denseSearchRan = true;
   if (lane.status === "policy-denied") return;
   if (lane.status === "identity-incompatible" || lane.status === "embedding-failed") return;
   if (lane.status === "degraded" && status === "searched") return;
@@ -2268,7 +2299,7 @@ async function tryVectorIndexForCapsule(input: VectorIndexCapsuleInput): Promise
   }
   if (indexed.sawDimensionCompatible) {
     state.anyDimensionCompatible = true;
-    markLaneStatus(lane, "searched");
+    if (indexed.ok) markLaneStatus(lane, "searched");
   }
   if (!indexed.ok) return false;
   state.anyVectorSeen = true;
@@ -2298,6 +2329,16 @@ interface ProcessCapsuleInput {
   readonly state: SearchState;
 }
 
+// A pod without vectors leaves no mark on the status of a lane it shares, so the lane names it. An
+// empty pod holds nothing to miss, and a pod whose policy denies the keyword lane is not searched.
+function recordPodWithoutVectors(input: ProcessCapsuleInput, lane: EmbeddingLaneState): void {
+  const { store, capsule, sourceFilter, options } = input;
+  if (!isRawContentReleaseAllowed(capsule)) return;
+  if (countLexicalRowsForCapsuleScope(store, capsule.id, sourceFilter, options.chunkFilter) === 0)
+    return;
+  lane.keywordOnlyCapsuleIds.add(String(capsule.id));
+}
+
 // eslint-disable-next-line max-lines-per-function
 async function processCapsule(input: ProcessCapsuleInput): Promise<void> {
   const {
@@ -2320,7 +2361,10 @@ async function processCapsule(input: ProcessCapsuleInput): Promise<void> {
     sourceFilter,
     options.chunkFilter,
   );
-  if (vectorStamp.n === 0) return;
+  if (vectorStamp.n === 0) {
+    recordPodWithoutVectors(input, lane);
+    return;
+  }
   lane.vectorCount += vectorStamp.n;
   state.anyVectorSeen = true;
   if (!isExternalEmbeddingAllowed(capsule)) {
@@ -2547,7 +2591,7 @@ function finalLaneStatus(lane: EmbeddingLaneState): RetrievalEmbeddingLaneStatus
     "embedding-failed",
     "policy-denied",
   ]);
-  if (lane.denseCandidateCount > 0 && degradedStatuses.has(lane.status)) {
+  if (lane.denseSearchRan && degradedStatuses.has(lane.status)) {
     return "degraded";
   }
   if (lane.status === "policy-denied") return "policy-denied";
@@ -2558,6 +2602,10 @@ function finalLaneStatus(lane: EmbeddingLaneState): RetrievalEmbeddingLaneStatus
   return lane.denseCandidateCount > 0 ? "searched" : lane.status;
 }
 
+function sortedCapsuleIds(ids: ReadonlySet<string>): readonly KnowledgeCapsuleId[] {
+  return [...ids].sort((a, b) => a.localeCompare(b)).map((id) => id as KnowledgeCapsuleId);
+}
+
 function embeddingLaneDiagnostics(
   state: SearchState,
 ): readonly RetrievalEmbeddingLaneDiagnostics[] {
@@ -2565,13 +2613,17 @@ function embeddingLaneDiagnostics(
     .sort((left, right) => left.laneId.localeCompare(right.laneId))
     .map((lane) => ({
       laneId: lane.laneId,
-      capsuleIds: [...lane.capsuleIds]
-        .sort((a, b) => a.localeCompare(b))
-        .map((id) => id as KnowledgeCapsuleId),
+      capsuleIds: sortedCapsuleIds(lane.capsuleIds),
       status: finalLaneStatus(lane),
       queryEmbeddingRequested: lane.queryEmbeddingRequested,
       vectorCount: lane.vectorCount,
       denseCandidateCount: lane.denseCandidateCount,
+      ...(lane.denseSearchRan && lane.status !== "searched" && lane.denseCandidateCount === 0
+        ? { denseSearchRan: true as const }
+        : {}),
+      ...(lane.keywordOnlyCapsuleIds.size === 0
+        ? {}
+        : { keywordOnlyCapsuleIds: sortedCapsuleIds(lane.keywordOnlyCapsuleIds) }),
     }));
 }
 
@@ -2635,6 +2687,15 @@ function retrievalDiagnostics(
   };
 }
 
+function capsulesForChunkScope(
+  store: KnowledgeStore,
+  scope: RetrievalScopeInput,
+  options: SearchOptions,
+): readonly KnowledgeCapsule[] {
+  if (options.chunkFilter?.length === 0) return [];
+  return scope.capsules ?? loadCapsules(store, scope.capsuleIds);
+}
+
 // eslint-disable-next-line max-lines-per-function
 export async function searchVectorsForScope(
   store: KnowledgeStore,
@@ -2643,7 +2704,7 @@ export async function searchVectorsForScope(
   query: string,
   options: SearchOptions,
 ): Promise<SearchOutcome> {
-  const scopeCapsules = scope.capsules ?? loadCapsules(store, scope.capsuleIds);
+  const scopeCapsules = capsulesForChunkScope(store, scope, options);
   if (scopeCapsules.length === 0) {
     const profile = profileQuery(query, options.strategy);
     const budgets = candidateBudgets(options.topK, profile);
@@ -2762,6 +2823,9 @@ export async function searchVectorsForScope(
     activity: searched.activity,
     durationMs: elapsedMs(),
     admittedPodCount: state.admittedPodCount,
+    vectorRefreshFallbackCount: state.vectorIndexDiagnostics.filter(
+      ({ reason }) => reason === VECTOR_INDEX_CHANGED_DURING_SEARCH,
+    ).length,
     refusedPodCount: state.refusedCentralEmbeddingCapsuleIds.length,
     returnedPassageCount: refs.length,
     noEvidenceReason: selection.ok ? undefined : selection.reason,

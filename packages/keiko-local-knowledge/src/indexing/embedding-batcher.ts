@@ -48,9 +48,11 @@ import {
 } from "./types.js";
 import { chunkDedupeKey } from "../chunking/chunker.js";
 import { knowledgeErrorKind, startKnowledgeLogTimer } from "../knowledge-log.js";
+import { withFailureCause } from "../failure-cause.js";
 import { rootErrorKind } from "../root-error-kind.js";
 import { conservativeTokenEstimatorTokenizer } from "../chunking/token-estimator.js";
 import { emitEmbeddingActivity, type EmbeddingActivity } from "./embedding-activity-log.js";
+import { rollBackFailedTransaction } from "../transaction.js";
 
 // ─── Activity log ────────────────────────────────────────────────────────────
 // Every line this module writes is content-free: counts, byte-free sizes, durations, HTTP
@@ -161,6 +163,7 @@ function logEmbeddingRetry(
   extra: EmbeddingRetryExtra,
 ): void {
   if (outcome.ok) return;
+  countTransportRetry(options.logContext, op);
   if (op === "embedding.chunk.retry" || op === "embedding.chunk.retry-exhausted") {
     logScalarEmbeddingRetry(options, outcome, op, durationMs, extra);
     return;
@@ -182,6 +185,11 @@ function logEmbeddingRetry(
     completedCount: extra.completedCount ?? 0,
     transport: "array-batch",
   });
+}
+
+function countTransportRetry(context: IndexingLogContext | undefined, op: string): void {
+  const flush = context?.flush;
+  if (flush !== undefined && op !== "embedding.chunk.retry-exhausted") flush.retryCount += 1;
 }
 
 // ─── Concurrency primitive ───────────────────────────────────────────────────
@@ -289,10 +297,14 @@ interface ResolvedRetry {
   readonly sleep: (ms: number, signal?: AbortSignal) => Promise<void>;
 }
 
+function retryOption(value: number | undefined, fallback: number): number {
+  return value !== undefined && Number.isSafeInteger(value) && value >= 0 ? value : fallback;
+}
+
 function resolveRetry(retry: EmbedBatchOptions["retry"]): ResolvedRetry {
   return {
-    maxRetries: retry?.maxRetries ?? DEFAULT_EMBED_MAX_RETRIES,
-    baseDelayMs: retry?.baseDelayMs ?? DEFAULT_EMBED_BASE_DELAY_MS,
+    maxRetries: retryOption(retry?.maxRetries, DEFAULT_EMBED_MAX_RETRIES),
+    baseDelayMs: retryOption(retry?.baseDelayMs, DEFAULT_EMBED_BASE_DELAY_MS),
     sleep: retry?.sleep ?? defaultSleep,
   };
 }
@@ -372,7 +384,7 @@ async function embedChunkWithRetry(
 const BATCH_ITEM_CAP = 96;
 const BATCH_CHAR_CAP = 120_000;
 const QWEN3_EMBEDDING_INPUT_TOKEN_CAP = 32_000;
-const BATCH_TOKEN_CAP = 30_000;
+export const BATCH_TOKEN_CAP = 30_000;
 
 function requestItemCap(maxItemsPerRequest: number | undefined): number {
   if (maxItemsPerRequest === undefined) return BATCH_ITEM_CAP;
@@ -416,10 +428,13 @@ function tokenBudgetErrorOutcomes(
   cause: unknown,
 ): readonly ChunkOutcome[] {
   const message = cause instanceof Error ? cause.message : "unknown tokenizer error";
-  const error: IndexingJobError = {
-    code: "CHUNKING_FAILED",
-    message: `tokenizer failed during embedding batch budgeting: ${message}`,
-  };
+  const error = withFailureCause<IndexingJobError>(
+    {
+      code: "CHUNKING_FAILED",
+      message: `tokenizer failed during embedding batch budgeting: ${message}`,
+    },
+    cause,
+  );
   return requests.map((request) => ({ ok: false, chunk: request.representative, error }));
 }
 
@@ -841,6 +856,7 @@ async function embedViaArrayBatches(
     logEmbedding(options, {
       op: "embedding.batch.budgeting-failed",
       failureKind: knowledgeErrorKind(cause),
+      cause,
       uniqueChunkCount: uniqueRequests.length,
     });
     return tokenBudgetErrorOutcomes(uniqueRequests, cause);
@@ -859,6 +875,12 @@ async function embedViaArrayBatches(
   const batchOutcomes = await runBounded(batches, options.concurrency, async (batch) =>
     embedUniqueBatch(batch, options, state),
   );
+  if (options.onRequestSettled !== undefined) {
+    for (const outcomes of batchOutcomes) {
+      const errors = outcomes.flatMap((outcome) => (outcome.ok ? [] : [outcome.error]));
+      options.onRequestSettled(outcomes.length, outcomes.length - errors.length, errors);
+    }
+  }
   return batchOutcomes.flat();
 }
 
@@ -950,7 +972,7 @@ function persistOutcomes(
     if (table === "vectors") invalidateVectorIndexStateForCapsules(db, touchedCapsules);
     db.exec("COMMIT");
   } catch (cause) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw new IndexingError("PERSISTENCE_FAILED", "vector persistence failed mid-batch", { cause });
   }
   return persisted;
@@ -963,6 +985,8 @@ interface BatchClosingCounts {
   readonly errorCount: number;
   readonly durationMs: number;
   readonly errorKind?: string | undefined;
+  /** What was thrown when the vectors could not be stored. */
+  readonly cause?: unknown;
 }
 
 // One shape for every way a batch can end, so an operator can grep a single op prefix and see
@@ -989,7 +1013,7 @@ function logBatchClosed(
   }
   const failureKind = counts.errorKind ?? "unknown";
   if (op === "embedding.batch.persist-failed") {
-    logEmbedding(options, { op, failureKind, ...closing });
+    logEmbedding(options, { op, failureKind, cause: counts.cause, ...closing });
     return;
   }
   if (op === "embedding.batch.rejected") {
@@ -1021,6 +1045,7 @@ function persistOutcomesLogged(
       errorCount: outcomes.filter((outcome) => !outcome.ok).length,
       durationMs: elapsed(),
       errorKind: rootErrorKind(cause),
+      cause,
     });
     throw cause;
   }

@@ -1,9 +1,51 @@
 import type { MessageCatalog } from "./i18n-messages.en";
 export const DE_MESSAGES = {
+  "askHuman.name": "Ask Human",
+  "askHuman.open": "Information angefragt",
+  "askHuman.manual": "Lauf beendet. Antwort lokal speichern",
+  "askHuman.manualNote":
+    "Die Berechtigung für diesen Lauf ist abgelaufen. Deine Antwort bleibt hier. Du kannst sie für einen neuen Lauf prüfen, ändern und selbst senden.",
+  "askHuman.saveLocally": "Für neuen Lauf speichern",
+  "askHuman.savedNote":
+    "Der frühere Lauf ist beendet. Nur du kannst die Antwort als Entwurf übernehmen und senden.",
+  "askHuman.saved": "Antwort gespeichert",
+  "askHuman.closed": "Lauf beendet",
+  "askHuman.draft": "Antwort im Entwurf",
+  "askHuman.used": "In neuer Nachricht gesendet",
+  "askHuman.endedNote": "Dieser Lauf ist beendet. Du kannst diese Frage nicht mehr beantworten.",
+  "askHuman.answer": "Deine Antwort",
+  "askHuman.reading": "Deine Antwort wird geladen …",
+  "askHuman.again": "Erneut starten",
+  "askHuman.busy": "Deine Nachricht bleibt erhalten. Sende oder leere sie zuerst.",
+  "askHuman.ready": "Prüfe deinen Entwurf vor dem Senden.",
+  "askHuman.prepare":
+    "Mit „Erneut starten“ fügst du die Antwort in das Nachrichtenfeld ein. Du entscheidest, wann du sie sendest.",
+  "askHuman.sent": "Information gesendet",
+  "askHuman.refused": "Information verweigert",
+  "askHuman.dismissed": "Anfrage verworfen",
+  "askHuman.stopped": "Nachfragen beendet",
+  "askHuman.ended": "Anfrage beendet",
+  "askHuman.needs_internet": "Information aus dem Internet",
+  "askHuman.needs_source": "Information aus einer Quelle",
+  "askHuman.why": "Warum die Information nötig ist",
+  "askHuman.source": "Wo du suchen kannst",
+  "askHuman.entry": "Information einfügen",
+  "askHuman.send": "Information senden",
+  "askHuman.refuse": "Verweigern",
+  "askHuman.stop": "In diesem Lauf nicht mehr fragen",
+  "askHuman.rejected":
+    "Die Information konnte nicht gesendet werden. Prüfe den Text und versuche es erneut.",
+  "askHuman.unavailable": "Ask Human konnte nicht aktualisiert werden. Versuche es erneut.",
+  "askHuman.retry": "Erneut versuchen",
+  "askHuman.managed": "Integrierter Server",
+  "askHuman.enabled": "Aktiviert",
+  "askHuman.disabled": "Deaktiviert",
   "chat.pendingCancellation.unconfirmed":
     "Der Abbruch konnte nicht bestätigt werden. Versuche erneut, die Antwort zu stoppen.",
   "chat.pendingObservation.unknown":
     "Der Status dieser Prüfung ist unbekannt. Lade die Seite neu, um ihn erneut zu prüfen.",
+  "editor.diff.original": "Originalfassung",
+  "editor.diff.modified": "Geänderte Fassung",
   "editor.taskWorkspaceAccess.checking": "Verbindung zum Aufgabenarbeitsbereich wird hergestellt…",
   "editor.taskWorkspaceAccess.checkingDescription":
     "Keiko prüft, ob dieser Browser auf den lokalen Arbeitsbereich zugreifen kann.",
@@ -46,6 +88,7 @@ export const DE_MESSAGES = {
   "rail.quality": "Quality Intelligence",
   "rail.promptEnhancer": "Prompt Enhancer",
   "rail.coding": "Coding Workbench",
+  "rail.waitingWorkbench": "Zur ausstehenden Workbench-Entscheidung",
   "rail.localKnowledge": "Knowledge Pods",
   "rail.localKnowledge.processing": "{label}, wird eingelesen",
   "rail.editor": "Editor",
@@ -119,6 +162,7 @@ export const DE_MESSAGES = {
   "common.tryAgain": "Erneut versuchen",
   "common.dismiss": "Ausblenden",
   "common.close": "Schließen",
+  "common.opensInNewTab": "(öffnet in neuem Tab)",
   "gatewaySetup.loading.title": "Modell-Gateway-Einrichtung wird vorbereitet",
   "gatewaySetup.loading.description":
     "Die lokalen Einrichtungsfelder werden geladen. Es wurde noch keine Anbieteranfrage gestartet.",
@@ -131,7 +175,7 @@ export const DE_MESSAGES = {
   "shell.command.redo.panelOnly": "Wiederherstellen (nur Panel-Änderungen)",
   "workspace.selection.none": "Keine Arbeitsbereichsfenster ausgewählt",
   "workspace.binding.restoreVerificationFailed":
-    "Der aktive Task-Workspace hat die erneute Verifizierung nicht bestanden. Binden Sie ihn neu, bevor Sie einen Coding-Lauf starten.",
+    "Der aktive Task-Workspace hat die erneute Verifizierung nicht bestanden. Binde ihn neu, bevor du einen Coding-Lauf startest.",
   "workspace.binding.folderSettlementFailed":
     "Keiko konnte die Ordnerauswahl nicht prüfen. Prüfe den Arbeitsbereich erneut.",
   "workspace.binding.provisionFailed":
@@ -153,9 +197,9 @@ export const DE_MESSAGES = {
     "{count} ausgewählte Fenster übersprungen (nicht duplizierbar)",
   "workspace.clipboard.overflow.one": "1 weiteres Fenster passte nicht in diese Kopie",
   "workspace.clipboard.overflow.many": "{count} weitere Fenster passten nicht in diese Kopie",
-  "workspace.clipboard.noSelection": "Wählen Sie zuerst ein oder mehrere Fenster aus",
+  "workspace.clipboard.noSelection": "Wähle zuerst ein oder mehrere Fenster aus",
   "workspace.clipboard.nothingToPaste":
-    "Nichts zum Einfügen — kopieren oder schneiden Sie zuerst Fenster aus",
+    "Nichts zum Einfügen — kopiere oder schneide zuerst Fenster aus",
   "workspace.clipboard.workspaceFull": "Der Arbeitsbereich hat keinen Platz für weitere Fenster",
   "workspace.clipboard.noneEligible":
     "Die ausgewählten Fenster können nicht dupliziert werden — Chat- und Einzelinstanz-Fenster sind ausgenommen",
@@ -166,7 +210,7 @@ export const DE_MESSAGES = {
   "shell.error.body":
     "Der Desktop ist beim Rendern fehlgeschlagen, daher konnte nichts angezeigt werden. Deine Projekte, Chats und Dateien sind unverändert.",
   "shell.error.hint":
-    "Meist liegt es an einer gespeicherten Tastenkürzel-Anpassung, die bei jedem Start erneut angewendet wird. Setze die gespeicherten Tastenkürzel zurück, um sie zu entfernen, oder lade neu, wenn der Fehler einmalig war.",
+    "Lade Keiko zuerst neu. Passiert es jedes Mal, kann eine gespeicherte Tastenkürzel-Anpassung die Ursache sein. Das Zurücksetzen entfernt dann alle Tastenkürzel, die du selbst geändert hast.",
   "shell.error.resetShortcuts": "Gespeicherte Tastenkürzel zurücksetzen und neu laden",
   "shell.error.reload": "Keiko neu laden",
   "shell.error.resetFailed":
@@ -178,6 +222,15 @@ export const DE_MESSAGES = {
     "Keiko wurde wahrscheinlich aktualisiert, während diese Seite offen war. Lade Keiko neu, um die aktuelle Version zu laden; deine Fenster werden danach wiederhergestellt.",
   "window.tooSmall.title": "Zu klein für {label}",
   "window.tooSmall.body": "Vergrößere das Fenster oder zoome den Inhalt heraus",
+  "window.tooSmall.fit": "Inhalt einpassen",
+  "window.tooSmall.unlock": "Entsperre die Anordnung, um dieses Fenster zu vergrößern.",
+  "window.tooSmall.fullscreen":
+    "Nutze die ganze Arbeitsfläche, um Platz für dieses Fenster zu schaffen.",
+  "window.tooSmall.workspaceZoom":
+    "Verkleinere die Arbeitsfläche, um Platz für dieses Fenster zu schaffen.",
+  "window.tooSmall.zoomWorkspace": "Arbeitsfläche verkleinern",
+  "window.tooSmall.browserZoom":
+    "Verkleinere den Browser-Zoom, um Platz für dieses Fenster zu schaffen.",
   "window.connectPort.title": "Mit einem anderen Fenster verbinden",
   "window.connectPort.aria": "{title} über die {edge} Kante verbinden",
   "window.edge.top": "obere",
@@ -275,6 +328,8 @@ export const DE_MESSAGES = {
   "window.minimize": "{label}-Fenster minimieren",
   "window.restore": "{label}-Fenster wiederherstellen",
   "window.fullscreen": "{label}-Fenster im Vollbild",
+  "window.answerRetained":
+    "Deine Antwort ist noch da. Sende oder lösche sie, bevor du dieses Fenster schließt.",
   "window.close": "{label}-Fenster schließen",
   "workspace.connect.fallbackTitle": "Fenster",
   "workspace.connect.start":
@@ -304,10 +359,7 @@ export const DE_MESSAGES = {
   "command.toggleTheme": "Hellen / dunklen Modus umschalten",
   "command.undoLabelled": "Rückgängig: {label}",
 
-  "chat.modelSelectionRemoved":
-    "Das für diesen Chat gewählte Modell ist nicht mehr verfügbar. Wähle ein anderes Modell, um fortzufahren.",
-  "chat.modelSelectionUnavailable":
-    "Das ausgewählte Modell ist vorübergehend nicht verfügbar. Wähle ein anderes verfügbares Modell oder warte auf seine Wiederherstellung.",
+  "chat.error.openModels": "Modelleinstellungen öffnen",
   "chat.error.modelNotReady.action": "Modellprüfung öffnen",
   "chat.error.group.retry.message":
     "Das hat gerade nicht geklappt. Das ist meistens nur vorübergehend.",
@@ -337,6 +389,7 @@ export const DE_MESSAGES = {
 
   "chat.error.supportId": "Support-ID: {correlationId}",
 
+  "chat.grounding.chooseSource": "Quelle auswählen",
   "chat.grounding.sourceLimitTitle": "Quellenlimit erreicht",
   "chat.grounding.sourceLimit":
     "Dieser Chat hat bereits {connectedCount} von {cap} verbundenen Quellen. Trenne eine Quelle, bevor du eine weitere verbindest.",
@@ -535,7 +588,9 @@ export const DE_MESSAGES = {
   "attachment.notice.noTextLayer":
     "„{name}“ enthält keinen lesbaren Text (etwa ein Scan oder ein Bild) — deine Nachricht wird ohne die Datei gesendet. Hänge das Bild als Bild an ein Modell an, das Bilder annimmt.",
   "attachment.notice.protectedDocument":
-    "„{name}“ ist passwortgeschützt — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz und hänge sie erneut an.",
+    "„{name}“ ist geschützt (Passwort oder Zertifikat) oder in einem alten Office-Format gespeichert — deine Nachricht wird ohne die Datei gesendet. Entferne den Schutz oder speichere sie in einem aktuellen Format und hänge sie erneut an.",
+  "attachment.notice.oversizedDocument":
+    "„{name}“ ist entpackt zu groß — deine Nachricht wird ohne die Datei gesendet. Teile das Dokument in kleinere Dateien auf und hänge diese an.",
   "attachment.notice.imageUndeliverable":
     "„{name}“ wird nicht gesendet — das Modell erhält in dieser Unterhaltung keine Bildanhänge. Beschreibe stattdessen in deiner Nachricht, worauf es ankommt.",
   "settings.models.retrievalEmbeddingUnavailable":
@@ -548,9 +603,9 @@ export const DE_MESSAGES = {
   "permControl.askEveryAction": "Jede Aktion nachfragen",
   "permControl.fullAccess": "Vollzugriff",
   "permControl.noteKeiko":
-    "Standardmäßig keine Rechte. Im manuellen Modus genehmigen Sie; im autonomen Modus steuert Keiko nach Richtlinie.",
-  "permControl.noteLegacyFull": "Älterer Modus: Der Agent handelt ohne Rückfrage.",
-  "permControl.noteLegacyAsk": "Älterer Modus: Sie genehmigen jede privilegierte Aktion.",
+    "Standardmäßig keine Rechte. Im manuellen Modus genehmigst du; im autonomen Modus steuert Keiko nach Richtlinie.",
+  "permControl.noteLegacyFull": "Älterer Modus: Keiko handelt ohne Rückfrage.",
+  "permControl.noteLegacyAsk": "Älterer Modus: Du genehmigst jede privilegierte Aktion.",
 } satisfies MessageCatalog;
 
 export { germanServerMessage } from "./i18n-messages.server.de";

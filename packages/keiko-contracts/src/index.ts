@@ -48,7 +48,11 @@ export type { clampUnit } from "./numeric.js";
 // against one math. `tests/architecture/eval-metrics-single-owner.test.ts` proves the invariant.
 export type { binaryNdcgAtK, mean } from "./eval-metrics.js";
 
-export type { environmentVariableNames, environmentVariableValue } from "./process-environment.js";
+export type {
+  configuredDirectory,
+  environmentVariableNames,
+  environmentVariableValue,
+} from "./process-environment.js";
 
 // ─── Shared stable ordering helpers ─────────────────────────────────────────────
 export type { sortedStrings } from "./stable-order.js";
@@ -1297,6 +1301,10 @@ export type {
   JiraLiveSearchRequest,
   JiraLiveSearchResult,
   JiraSyncScope,
+  ResyncConnectorPodInput,
+  StartAtlassianSyncInput,
+  StartConfluenceSyncInput,
+  StartJiraSyncInput,
 } from "./atlassian-connectors.js";
 export type {
   ATLASSIAN_CITATION_FIELD_MAX_CHARS,
@@ -4254,6 +4262,7 @@ export type {
   GitDeliveryEvidencePreviewSummary,
   GitDeliveryEvidenceExecution,
   GitDeliveryEvidenceRepoContext,
+  GitDeliveryAuthoritySource,
   GitDeliveryEvidenceRecord,
   GitDeliveryAuditPacket,
 } from "./git-delivery-evidence.js";

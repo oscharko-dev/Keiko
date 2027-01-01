@@ -13,6 +13,8 @@ import {
   type GitOperationRequirement,
 } from "../coding-runtime/gitOperationRequirements.js";
 
+import type { VerifiedRepositoryIdentity } from "./verifiedRepositoryIdentity.js";
+
 // The Git delivery routes must never derive authority from a deployment-wide default. This is the
 // server-private projection of the one accepted runtime that currently owns delivery authority.
 // Raw workspace values remain inside the server process; callers receive only an allow/deny result.
@@ -21,6 +23,9 @@ export interface ActiveGitDeliveryRunAuthority {
   readonly envelopeDigest: string;
   readonly projectId: string;
   readonly workspaceRoot: string;
+  /** The admission kind is retained when a connection is added to the checkout later. */
+  readonly repositoryKind?: VerifiedRepositoryIdentity["kind"];
+  readonly repositoryDigest?: string | undefined;
   readonly branch: {
     readonly headRef: string;
     readonly baseRef: string;
@@ -105,6 +110,7 @@ export type GitDeliveryAuthorityDenial =
   | "accepted-run-unavailable"
   | "authority-expired"
   | "workspace-out-of-envelope"
+  | "repository-out-of-envelope"
   | "mode-denied"
   // ADR-0138 D2: a delivery effect is approval-required in every mode, never mode-denied. This
   // reason is returned when the mode/resource-scope/risk matrix (codingWorkbenchPolicyEffectFor)
@@ -124,6 +130,8 @@ export interface GitDeliveryAuthorityRequest {
   readonly baseBranchName?: string | undefined;
   // A push's remote ref is the remote counterpart of the head, never the repository base.
   readonly remoteBranchName?: string | undefined;
+  /** The verified live GitHub repository of an operation that names one. */
+  readonly repositoryDigest?: string | undefined;
   /** True only for the body-only PR-description apply route. */
   readonly descriptionApply?: boolean | undefined;
   /**
@@ -156,6 +164,32 @@ function expired(nowIso: string, expiresAt: string): boolean {
   const nowMs = Date.parse(nowIso);
   const expiresAtMs = Date.parse(expiresAt);
   return Number.isNaN(nowMs) || Number.isNaN(expiresAtMs) || nowMs >= expiresAtMs;
+}
+
+function sameWorkspace(
+  active: ActiveGitDeliveryRunAuthority,
+  request: GitDeliveryAuthorityRequest,
+): boolean {
+  return active.projectId === request.projectId && active.workspaceRoot === request.workspaceRoot;
+}
+
+// A run admitted for a repository on one server grants nothing on another, also when the checkout's
+// `origin` was pointed there since.
+export function namesAdmittedRepository(
+  active: Pick<ActiveGitDeliveryRunAuthority, "repositoryDigest" | "repositoryKind">,
+  repositoryDigest: string | undefined,
+): boolean {
+  if (
+    repositoryDigest !== undefined &&
+    active.repositoryKind !== undefined &&
+    active.repositoryKind !== "github-origin"
+  )
+    return false;
+  return (
+    active.repositoryDigest === undefined ||
+    repositoryDigest === undefined ||
+    active.repositoryDigest === repositoryDigest
+  );
 }
 
 function branchAllowed(branch: string, prefixes: readonly string[]): boolean {
@@ -458,9 +492,10 @@ export function authorizeGitDelivery(
   }
   if (expired(nowIso, active.authority.expiresAt))
     return { allowed: false, reason: "authority-expired" };
-  if (active.projectId !== request.projectId || active.workspaceRoot !== request.workspaceRoot) {
+  if (!sameWorkspace(active, request))
     return { allowed: false, reason: "workspace-out-of-envelope" };
-  }
+  if (!namesAdmittedRepository(active, request.repositoryDigest))
+    return { allowed: false, reason: "repository-out-of-envelope" };
   const decision = gitOperationEnvelopeDecision(active.authority, request.operation);
   if (!decision.ok && decision.reason === "permission-scope-missing")
     return { allowed: false, reason: "permission-scope-missing" };

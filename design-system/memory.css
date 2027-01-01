@@ -276,14 +276,6 @@
 .book .mem-window .mem-detail {
   padding-inline-start: var(--space-10);
 }
-.book .mem-window .mem-check input {
-  flex: none;
-}
-.mem-window .mem-check input[type="checkbox"] {
-  inline-size: var(--icon-inline);
-  block-size: var(--icon-inline);
-  min-block-size: 0;
-}
 .mem-window .mem-row-check {
   align-self: center;
 }

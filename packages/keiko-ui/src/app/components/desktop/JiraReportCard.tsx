@@ -16,6 +16,7 @@ import { reportClientDiagnostic } from "@/lib/client-diagnostics";
 import { clientErrorSummary, correlationIdOf } from "@/lib/client-error-summary";
 import { exportJiraReport } from "@/lib/jira-report-api";
 import type { JiraReportEffort, JiraReportView } from "./jira-report-view";
+import { JiraSignInCheck } from "./JiraPodWait";
 import styles from "./JiraChatTools.module.css";
 
 const REASON_KEYS: Readonly<Record<JiraReportIncompleteReason, WidgetMessageKey>> = {
@@ -28,7 +29,6 @@ const REASON_KEYS: Readonly<Record<JiraReportIncompleteReason, WidgetMessageKey>
 const LOCAL_FAILURE_KEYS: Partial<Readonly<Record<JiraReportFailureReason, WidgetMessageKey>>> = {
   "effect-denied": "chat.jira.outcome.failure.localAuthority",
   cancelled: "chat.jira.outcome.failure.cancelled",
-  "auth-unverified": "chat.jira.outcome.failure.authUnverified",
 };
 const ESTIMATE_REASON_KEYS: Readonly<
   Record<JiraReportEstimateUnavailableReason, WidgetMessageKey>
@@ -328,6 +328,14 @@ function ExportActions({
   );
 }
 
+function ReportFailure({ view }: { readonly view: JiraReportView }): ReactNode {
+  const t = useTranslate();
+  if (view.status !== "incomplete" || view.failure === undefined) return null;
+  if (view.failure === "auth-unverified") return <JiraSignInCheck />;
+  const key = LOCAL_FAILURE_KEYS[view.failure];
+  return key === undefined ? null : <p>{t(key)}</p>;
+}
+
 /** The figures shown are the tool result's own; the model's wording cannot change them. */
 export function JiraReportCard({
   view,
@@ -337,11 +345,10 @@ export function JiraReportCard({
   readonly chatId: string | undefined;
 }): ReactNode {
   const t = useTranslate();
-  const localFailure = view.failure === undefined ? undefined : LOCAL_FAILURE_KEYS[view.failure];
   return (
     <>
       <ReportStatus view={view} />
-      {localFailure === undefined || view.status !== "incomplete" ? null : <p>{t(localFailure)}</p>}
+      <ReportFailure view={view} />
       {view.figures === undefined ? null : <Figures figures={view.figures} />}
       {view.effort === undefined ? null : <Effort effort={view.effort} />}
       {view.estimate === undefined ? null : <EstimateField estimate={view.estimate} />}

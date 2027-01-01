@@ -112,10 +112,21 @@ const ALLOWED_CHAT_MESSAGES_COLUMNS = new Set([
   "memory_learning_suppressed",
   // V101 keeps a single bit for whether the message is a Forget the pass applies (#4698).
   "memory_learning_erasure",
+  // V117 associates a user turn with the opaque composer write and the consumed draft revision.
+  "composer_write_id",
+  "composer_revision",
 ]);
 
-// V44 retains private per-chat composer text and its CAS revision, without provider metadata.
-const ALLOWED_CHAT_DRAFTS_COLUMNS = new Set(["chat_id", "text", "revision"]);
+// V44 retains private per-chat text and revision. V117 adds the write id and retained prefix length.
+const ALLOWED_CHAT_DRAFTS_COLUMNS = new Set([
+  "chat_id",
+  "text",
+  "revision",
+  "composer_write_id",
+  "retained_chars",
+]);
+// V117 keeps displaced private draft text under its conversation and user turn.
+const ALLOWED_CHAT_DRAFT_FALLBACKS_COLUMNS = new Set(["chat_id", "message_id", "text"]);
 const ALLOWED_CODING_WORKBENCH_DRAFTS_COLUMNS = new Set(["window_id", "text", "revision"]);
 
 const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
@@ -137,6 +148,7 @@ const ALLOWED_CODING_RUNTIME_SNAPSHOT_COLUMNS = new Set([
   "fresh_history_dispatched",
   "process_guard_unavailable",
   "windows_process_tracking",
+  "windows_sandbox_declined",
   "rollback_incomplete",
   // V115: whether a succeeded Build run called no tool at all. A closed flag only.
   "no_tools_used",
@@ -242,6 +254,12 @@ const ALLOWED_GITHUB_ISSUE_READER_AUTHORIZATION_COLUMNS = new Set([
 // table missing here still fails the forbidden-substring scan; this pin only guarantees the
 // human review happens too.
 const EXPECTED_TABLES = new Set([
+  "ask_human_context",
+  "ask_human_requests",
+  "ask_human_restart",
+  "ask_human_runs",
+  "ask_human_settings",
+  "ask_human_workbench",
   "browser_approvals",
   "browser_approval_installation",
   "chat_creation_intents",
@@ -261,8 +279,11 @@ const EXPECTED_TABLES = new Set([
   "chat_tool_jira_draft_receipts",
   "chat_tool_read_grants",
   "chat_drafts",
+  "chat_draft_fallbacks",
   // Which answers the model cut at its length limit: a fingerprint and a closed reason (#4885).
   "chat_answer_cuts",
+  // Redacted answer text, owned by a pending question until settlement or deletion.
+  "chat_answer_chunks",
   "coding_workbench_drafts",
   // V62 (#4213): how far each Chat has been learned, as a message position; no text.
   "chat_memory_learning",
@@ -271,6 +292,7 @@ const EXPECTED_TABLES = new Set([
   "coding_history_tasks",
   "coding_history_runs",
   "coding_history_message_bindings",
+  "coding_native_checks",
   "coding_patch_cleanup",
   "coding_patch_cleanup_intents",
   "coding_runtime_snapshots",
@@ -295,6 +317,7 @@ const EXPECTED_TABLES = new Set([
   "task_workspace_instances",
   "task_workspace_slot_place",
   "task_workspace_slot_pointer",
+  "windows_run_choice",
   "workspace_manifest_roots",
   "workspace_manifests",
   "workspace_trust_records",
@@ -818,6 +841,19 @@ describe("forbidden-fields — coding history identity tables", () => {
       ["run_id", "chat_id", "sequence", "active_native_turn_ref", "active_user_message_id"],
     ],
     ["coding_history_message_bindings", ["run_id", "source_id", "message_id"]],
+    [
+      "coding_native_checks",
+      [
+        "checkout_digest",
+        "reservation",
+        "run_id",
+        "host_uptime",
+        "boot_digest",
+        "owner_pid",
+        "owner_started",
+        "owner_unique",
+      ],
+    ],
   ] as const)("keeps %s free of conversation bodies and credentials", (table, expected) => {
     const inspector = openMigratedSchema(join(tmpDir, "coding-history-inventory.db"));
     try {
@@ -829,10 +865,13 @@ describe("forbidden-fields — coding history identity tables", () => {
 });
 
 describe("forbidden-fields — private chat drafts (ADR-0013 / ADR-0114)", () => {
-  it("limits persisted drafts to reviewed text, chat identity, and revision", () => {
+  it.each([
+    ["chat_drafts", ALLOWED_CHAT_DRAFTS_COLUMNS],
+    ["chat_draft_fallbacks", ALLOWED_CHAT_DRAFT_FALLBACKS_COLUMNS],
+  ] as const)("limits %s to reviewed draft content and ownership metadata", (table, expected) => {
     const inspector = openMigratedSchema(join(tmpDir, "chat-draft-inventory.db"));
     try {
-      expect(new Set(columnNames(inspector, "chat_drafts"))).toEqual(ALLOWED_CHAT_DRAFTS_COLUMNS);
+      expect(new Set(columnNames(inspector, table))).toEqual(expected);
     } finally {
       inspector.close();
     }

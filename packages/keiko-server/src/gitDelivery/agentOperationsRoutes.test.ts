@@ -500,6 +500,36 @@ function executeRequest(
   });
 }
 
+// A push or pull request marked as the person's own needs no accepted run, only their confirmed
+// click in the window. This facade is an agent's door, so the mark never passes it, in any spelling.
+describe("agent facade — the person's own way to send stays closed", () => {
+  it.each(
+    (["push", "pull-request"] as const).flatMap((operation) =>
+      [
+        { userInitiated: true },
+        { userInitiated: false },
+        { reviewDigest: "a".repeat(64) },
+        { userInitiated: true, reviewDigest: "a".repeat(64) },
+      ].map((mark) => ({ operation, mark })),
+    ),
+  )("refuses $operation with $mark as an unknown field", async ({ operation, mark }) => {
+    const runner = vi.fn<GitProcessRunner>(() => Promise.resolve(ok("")));
+    const body = request({
+      operation,
+      mode: "execute",
+      idempotencyKey: `person-${operation}`,
+      payload: {
+        ...EXECUTE_PAYLOADS[operation],
+        verifiedCommitSha: "a".repeat(40),
+        ...mark,
+      },
+    });
+    const result = await handleGitAgentOperation(ctx(body), deps(runner));
+    expect(result.status).toBe(400);
+    expect(runner).not.toHaveBeenCalled();
+  });
+});
+
 // The facade is the door an AGENT walks through to write to the user's repository. Before this gate
 // the only server-level admission for a state-changing POST was the loopback CSRF header: no autonomy
 // mode and no Authority Envelope was consulted anywhere on the git-delivery routes or on this facade,

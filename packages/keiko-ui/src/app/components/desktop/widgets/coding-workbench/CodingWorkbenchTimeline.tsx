@@ -1,5 +1,7 @@
 "use client";
 
+import { FileTypeIcon } from "../../files/FileTypeIcon";
+import { fileTypeOf } from "../../files/file-types";
 import { WorkbenchSection } from "./CodingWorkbenchPanelTitle";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import {
@@ -103,11 +105,14 @@ import {
   fileChangeStats,
   isFileChangeTool,
   changesetFiles,
-  toolArgumentSubject,
+  toolArgumentLabels,
+  shortenedFileDiff,
 } from "./codingWorkbenchToolSubject";
 import {
   CommandError,
   CommandOutput,
+  foldedEditGuidance,
+  isRefusedEdit,
   moveRowFocus,
   opensWithFailure,
   ToolDuration,
@@ -348,6 +353,18 @@ interface ShownTool {
 
 type ToolDetailDemand = "summary" | "disclosed" | "closed";
 
+function requestsToolDetail(tool: CodingSafeActivityTool, demand: ToolDetailDemand): boolean {
+  if (demand === "closed") return false;
+  return (
+    tool.presentation?.detailOmitted === true || (demand === "disclosed" && shortenedFileDiff(tool))
+  );
+}
+
+function toolDetailVersion(tool: CodingSafeActivityTool): string {
+  const revision = tool.presentation?.fullDiffRevision;
+  return revision === undefined ? tool.state : `${tool.state}:${String(revision)}`;
+}
+
 // A shed call's texts are read under the run that made the call: a call id is unique within one run.
 function useShownTool(
   feedTool: CodingSafeActivityTool,
@@ -355,19 +372,21 @@ function useShownTool(
   demand: ToolDetailDemand = "summary",
 ): ShownTool {
   const { details, read, cancelQueued } = useContext(ToolDetailsContext);
-  const omitted = feedTool.presentation?.detailOmitted === true;
-  const requested = omitted && demand !== "closed";
+  const requested = requestsToolDetail(feedTool, demand);
+  const version = toolDetailVersion(feedTool);
   // A call shed while it ran holds other texts once it settled: its state is the read's version.
   useEffect(() => {
-    if (requested) read(runId, feedTool.callId, feedTool.state);
-  }, [requested, read, runId, feedTool.callId, feedTool.state]);
+    if (requested) read(runId, feedTool.callId, version);
+  }, [requested, read, runId, feedTool.callId, version]);
   useEffect(() => {
-    if (!omitted || demand !== "disclosed") return;
+    if (!requested || demand !== "disclosed") return;
     return (): void => cancelQueued(runId, feedTool.callId);
-  }, [omitted, demand, cancelQueued, runId, feedTool.callId]);
-  const state = requested
-    ? (details.get(toolDetailKey(runId, feedTool.callId)) ?? READING)
-    : undefined;
+  }, [requested, demand, cancelQueued, runId, feedTool.callId]);
+  const cached = details.get(toolDetailKey(runId, feedTool.callId));
+  const shown = cached?.status === "read" && cached.version !== version ? READING : cached;
+  // The reader publishes "reading" synchronously, including queued demand. A
+  // missing entry after that means its metadata also aged out of the bounded cache.
+  const state = requested ? (shown ?? RELEASED) : undefined;
   return useMemo(
     () => ({
       tool: state?.status === "read" ? withToolDetail(feedTool, state.detail) : feedTool,
@@ -378,13 +397,14 @@ function useShownTool(
 }
 
 const READING: CodingWorkbenchToolDetailState = { status: "reading" };
+const RELEASED: CodingWorkbenchToolDetailState = { status: "evicted" };
 
 function withToolDetail(
   tool: CodingSafeActivityTool,
   detail: CodingSafeActivityToolDetail,
 ): CodingSafeActivityTool {
   const { detailOmitted: _omitted, ...facts } = tool.presentation ?? {};
-  const { schemaVersion: _version, runId: _run, callId: _call, ...texts } = detail;
+  const { schemaVersion: _version, runId: _run, callId: _call, fullDiff: _diff, ...texts } = detail;
   return { ...tool, presentation: { ...facts, ...texts } };
 }
 
@@ -494,7 +514,7 @@ export function Timeline({
   focusRef,
   awaitingApprovalCallId,
   pausedForTrust = false,
-  modelHeld = false,
+  modelHeld,
   hideFirstStepWait,
   technical,
   inCard = NOTHING_IN_CARD,
@@ -528,8 +548,8 @@ export function Timeline({
         <QuestionSummary questions={questions} />
         <TimelineMessages items={items} timeline={timeline} t={t} />
         <RunModelProgress
-          {...{ activity, events, t, hideWait: hideFirstStepWait }}
-          generating={generating && !modelHeld}
+          {...{ activity, events, t, generating, hideWait: hideFirstStepWait }}
+          held={modelHeld}
         />
       </WorkbenchSection>
     </TimelineContexts>
@@ -620,10 +640,12 @@ const WaitIcon = Icons.clock;
 // seconds that the model is slow, so a quiet stream never reads as a stuck Workbench. It follows the
 // request it answers, below the rows.
 function FirstStepWait({
+  held,
   waitKey,
   speed,
   t,
 }: {
+  readonly held: boolean;
   readonly waitKey: string | undefined;
   readonly speed: ModelSpeedView | undefined;
   readonly t: CodingWorkbenchTranslate;
@@ -636,11 +658,11 @@ function FirstStepWait({
     }, SLOW_FIRST_STEP_MS);
     return (): void => {
       clearTimeout(timer);
-      // A wait that pauses or moves on starts its slow notice afresh when it is awaited again.
+      // A new step, or a pause without an admitted call, starts a fresh wait.
       setSlowKey(null);
     };
   }, [waitKey]);
-  if (waitKey === undefined) return null;
+  if (waitKey === undefined || held) return null;
   return (
     <output className={styles.cmpFirstStepWait}>
       <WaitIcon size={14} aria-hidden="true" />
@@ -696,10 +718,12 @@ function readTextLength(own: boolean, texts: CodingWorkbenchAnswers, messageId: 
 // settled, so the time to the first token is the model's own, and text the run already showed is
 // the step's baseline. The wait for the first step is measured too, for its notice's clock.
 function modelStepKey(
-  feed: UseCodingWorkbenchSafeActivityResult["feed"],
+  { feed, modelProgress }: UseCodingWorkbenchSafeActivityResult,
   generating: boolean,
 ): string | undefined {
   if (!generating) return undefined;
+  if (modelProgress !== undefined)
+    return modelProgress.runId + ":provider:" + String(modelProgress.step);
   const turn = feed?.turns.at(-1);
   if (turn === undefined) return `${feed?.runId ?? "run"}:run-start`;
   const settled = turn.tools.filter((tool) => tool.state !== "pending" && tool.state !== "running");
@@ -729,10 +753,7 @@ function useRunModelSpeed(
 ): { readonly waitKey: string | undefined; readonly modelSpeed: ModelSpeedView | undefined } {
   const { feed, modelProgress } = activity;
   const waitKey = firstStepWaitKey(activity, generating);
-  const stepKey =
-    generating && modelProgress !== undefined
-      ? modelProgress.runId + ":provider:" + String(modelProgress.step)
-      : modelStepKey(feed, generating);
+  const stepKey = modelStepKey(activity, generating);
   const modelSpeed = useModelSpeed({
     active: stepKey !== undefined && !(mcpStarting && waitKey !== undefined),
     answerKey: stepKey,
@@ -741,31 +762,34 @@ function useRunModelSpeed(
   });
   // The run's speed shows on the composer's gauge (owner decision 2026-12-18).
   useReportModelSpeed(generating ? (feed?.runId ?? "run") : undefined, modelSpeed);
-  return { waitKey, modelSpeed };
+  return { waitKey: waitKey === undefined ? undefined : stepKey, modelSpeed };
 }
 
 // Below the rows: the wait for the model's first step; its speed shows on the composer's gauge.
 function RunModelProgress({
+  held = false,
   activity,
   events,
-  generating,
+  generating: running,
   hideWait,
   t,
 }: {
   readonly activity: UseCodingWorkbenchSafeActivityResult;
   readonly events: CodingWorkbenchTimelineProps["events"];
   readonly generating: boolean;
+  readonly held: boolean | undefined;
   readonly hideWait?: boolean | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   const texts = useContext(ModelTextsContext);
+  const generating = running && (!held || activity.modelProgress !== undefined);
   // Selected MCP servers still starting: the first prompt waits for them, not for the model.
   const startingMcp = generating ? runStartingMcpServers(events, events.at(-1)?.runId) : 0;
   const { waitKey, modelSpeed } = useRunModelSpeed(activity, texts, generating, startingMcp > 0);
-  if (hideWait) return null;
+  if (hideWait || (held && startingMcp > 0)) return null;
   if (waitKey !== undefined && startingMcp > 0)
     return <StartingMcpWait count={startingMcp} t={t} />;
-  return <FirstStepWait waitKey={waitKey} speed={modelSpeed} t={t} />;
+  return <FirstStepWait held={held} waitKey={waitKey} speed={modelSpeed} t={t} />;
 }
 
 // While the run's first prompt waits for the selected MCP servers to start, the wait says so: the
@@ -1540,6 +1564,7 @@ function ActivityStatus({
   readonly attention: boolean;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
+  const dropped = activity.feed?.droppedEventCount ?? 0;
   const truncated =
     activity.feed?.truncated === true ||
     activity.feed?.turns.some((turn) => turn.truncated) === true;
@@ -1551,13 +1576,7 @@ function ActivityStatus({
           so a changed status is an addition the log announces once. */}
       <p key={activity.status}>{t(`codingWorkbench.activity.status.${activity.status}`)}</p>
       {truncated ? <p>{t("codingWorkbench.activity.truncated")}</p> : null}
-      {(activity.feed?.droppedEventCount ?? 0) > 0 ? (
-        <p>
-          {t("codingWorkbench.activity.dropped", {
-            count: activity.feed?.droppedEventCount ?? 0,
-          })}
-        </p>
-      ) : null}
+      {dropped > 0 ? <p>{t("codingWorkbench.activity.dropped", { count: dropped })}</p> : null}
       {retryableActivity(activity.status) ? (
         <button className={styles.cmpActivityRetry} type="button" onClick={activity.retry}>
           {t("codingWorkbench.activity.retry")}
@@ -2314,6 +2333,11 @@ function failureOriginAttribute(origin: CodingSafeActivityToolFailureOrigin | un
   return origin === undefined ? {} : { "data-failure-origin": origin };
 }
 
+function toolDetailDemand(deferred: boolean, open: boolean): ToolDetailDemand {
+  if (!deferred) return "summary";
+  return open ? "disclosed" : "closed";
+}
+
 function useStepRow(props: ToolRowProps): ToolRowLayout &
   ShownTool & {
     readonly open: boolean;
@@ -2322,7 +2346,7 @@ function useStepRow(props: ToolRowProps): ToolRowLayout &
   } {
   const layout = useToolRowLayout(props);
   const { item } = props;
-  const deferred = isFileChangeTool(item.tool);
+  const deferred = isFileChangeTool(item.tool) || isRefusedEdit(item.tool);
   const automatic = opensWithFailure(layout.origin) || opensToReason(item.tool, layout.shownState);
   const fileAutoOpen = deferred && automatic;
   const [disclosure, setDisclosure] = useState({ automatic: fileAutoOpen, open: fileAutoOpen });
@@ -2330,9 +2354,7 @@ function useStepRow(props: ToolRowProps): ToolRowLayout &
     setDisclosure({ automatic: fileAutoOpen, open: fileAutoOpen });
   const manuallyOpened = disclosure.automatic === fileAutoOpen ? disclosure.open : fileAutoOpen;
   const open = deferred ? manuallyOpened : automatic;
-  let demand: ToolDetailDemand = "summary";
-  if (deferred) demand = open ? "disclosed" : "closed";
-  const shown = useShownTool(item.tool, item.runId, demand);
+  const shown = useShownTool(item.tool, item.runId, toolDetailDemand(deferred, open));
   return {
     ...layout,
     ...shown,
@@ -2364,7 +2386,12 @@ function StepRow(props: ToolRowProps): ReactNode {
           onClick={(event) => reportCodingWorkbenchSummaryActivated("tool", event)}
         >
           <ToolStateIcon state={shownState} />
-          <ToolRowTitle tool={tool} label={item.redeemedLabel} t={t} />
+          <ToolRowTitle
+            tool={tool}
+            label={item.redeemedLabel}
+            guidance={open ? undefined : foldedEditGuidance(tool, t)}
+            t={t}
+          />
           {item.count > 1 ? (
             <span className={styles.toolCount}>
               {t("codingWorkbench.activity.toolCount", { count: item.count })}
@@ -2665,19 +2692,24 @@ function ToolDetailReadStatus({
   readonly detail: CodingWorkbenchToolDetailState | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
-  const { retry } = useContext(ToolDetailsContext);
+  const { retry, read } = useContext(ToolDetailsContext);
   if (detail?.status === "gone") {
     return <p className={styles.cmpToolHint}>{t(DETAIL_READ_KEYS[kind].gone)}</p>;
   }
-  if (detail?.status !== "failed") return null;
+  if (detail?.status !== "failed" && detail?.status !== "evicted") return null;
+  const text =
+    detail.status === "evicted"
+      ? "codingWorkbench.activity.toolDetailReleased"
+      : DETAIL_READ_KEYS[kind].failed;
   return (
     <p className={styles.cmpToolHint}>
-      {t(DETAIL_READ_KEYS[kind].failed)}{" "}
+      {t(text)}{" "}
       <button
         type="button"
         className={styles.cmpCmdRetry}
         onClick={() => {
-          retry(runId, tool.callId);
+          if (detail.status === "evicted") read(runId, tool.callId, toolDetailVersion(tool));
+          else retry(runId, tool.callId);
         }}
       >
         {t("codingWorkbench.activity.commandRow.retry")}
@@ -2690,10 +2722,12 @@ function ToolDetailReadStatus({
 function ToolRowTitle({
   tool,
   label,
+  guidance,
   t,
 }: {
   readonly tool: CodingSafeActivityTool;
   readonly label: CodingWorkbenchMessageKey | undefined;
+  readonly guidance: string | undefined;
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
@@ -2702,6 +2736,7 @@ function ToolRowTitle({
         {humanizeToolName(tool, label, t)}
       </p>
       <ToolSubject tool={tool} />
+      {guidance === undefined ? null : <span className={styles.cmpEditGuidance}>{guidance}</span>}
     </div>
   );
 }
@@ -2734,12 +2769,22 @@ function ToolRowBody({
         </>
       )}
       <ToolDetailReadStatus kind="step" tool={tool} runId={runId} detail={detail} t={t} />
-      {detail === undefined || detail.status === "read" ? (
-        <ToolTextDetail tool={tool} t={t} />
+      {detail === undefined || detail.status === "read" || shortenedFileDiff(tool) ? (
+        <ToolTextDetail
+          tool={tool}
+          fullDiff={detail?.status === "read" ? detail.detail.fullDiff : undefined}
+          t={t}
+        />
       ) : null}
       <ToolPresentationDetails tool={tool} t={t} />
     </>
   );
+}
+
+// A step about one file shows its type. A folder or a pattern has no type Keiko knows, and none.
+function SubjectFileIcon({ path }: { readonly path: string | undefined }): ReactNode {
+  if (path === undefined || fileTypeOf(path).key === "other") return null;
+  return <FileTypeIcon name={path} size={14} inline />;
 }
 
 // What the row is about: the file a governed read returned, a subagent's agent and task, else the
@@ -2747,13 +2792,30 @@ function ToolRowBody({
 function ToolSubject({ tool }: { readonly tool: CodingSafeActivityTool }): ReactNode {
   const path = tool.presentation?.relativePath;
   const task = subagentSubject(tool);
-  const subject = path ?? task ?? toolArgumentSubject(tool);
-  if (subject === undefined) return null;
-  const Subject = path === undefined && task !== undefined ? "span" : "code";
+  const projected = path ?? task ?? mcpSubject(tool);
+  if (projected !== undefined) {
+    const Subject = path === undefined && task !== undefined ? "span" : "code";
+    return (
+      <Subject className={styles.toolName} title={projected} translate="no">
+        <SubjectFileIcon path={path} />
+        {projected}
+      </Subject>
+    );
+  }
+  const labels = toolArgumentLabels(tool);
+  if (labels === undefined) return null;
   return (
-    <Subject className={styles.toolName} title={subject} translate="no">
-      {subject}
-    </Subject>
+    <code className={styles.toolName} title={labels.full} translate="no">
+      <SubjectFileIcon path={labels.isPath ? labels.full : undefined} />
+      {labels.summary === labels.full ? (
+        labels.full
+      ) : (
+        <>
+          <span className={styles.cmpPathTail}>{labels.summary}</span>
+          <span className={styles.cmpFullPath}>{labels.full}</span>
+        </>
+      )}
+    </code>
   );
 }
 
@@ -2782,6 +2844,12 @@ function FileChangeStat({
       </span>
     </span>
   );
+}
+
+// An MCP action names the tool it called on the connected server, marked when the feed cut the list.
+function mcpSubject(tool: CodingSafeActivityTool): string | undefined {
+  const named = tool.presentation?.mcpTool;
+  return named?.truncated === true ? `${named.text}…` : named?.text;
 }
 
 // A subagent row names the agent it started and the task, as "explore — Count test files".
@@ -2896,6 +2964,8 @@ type UnrunVerificationOutcome = Extract<
   | "no-runnable-steps"
   | "not-run"
   | "isolation-unavailable"
+  | "runner-unavailable"
+  | "runner-refused"
   | "scripts-refused"
   | "dependencies-unavailable"
 >;
@@ -2934,6 +3004,8 @@ const UNRUN_VERIFICATION_OUTCOMES: ReadonlySet<CodingSafeActivityVerificationOut
   "no-runnable-steps",
   "not-run",
   "isolation-unavailable",
+  "runner-unavailable",
+  "runner-refused",
   "scripts-refused",
   "dependencies-unavailable",
 ]);
@@ -3232,13 +3304,15 @@ export function toolName(tool: CodingSafeActivityTool, t: CodingWorkbenchTransla
   return humanizeToolName(tool, toolLabelKey(tool.tool), t);
 }
 
-// A tool Keiko has no name for (an MCP server's, a newer runtime's) is a "Tool"; its raw id stays
-// in the row's tooltip, never in the row's text.
+// A tool of a connected MCP server is an "MCP action", and the row's subject names the tool. Any
+// other tool Keiko has no name for (a newer runtime's) is a "Tool"; its raw id stays in the row's
+// tooltip, never in the row's text.
 function humanizeToolName(
   tool: CodingSafeActivityTool,
   redeemed: CodingWorkbenchMessageKey | undefined,
   t: CodingWorkbenchTranslate,
 ): string {
+  if (tool.presentation?.mcpTool !== undefined) return t("codingWorkbench.timeline.tool.mcp");
   const files = changesetFiles(tool).length;
   if (files > 1) return t("codingWorkbench.timeline.tool.changeset_edit.many", { count: files });
   const key = redeemed ?? proposalLabelKey(tool);

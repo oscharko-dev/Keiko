@@ -5,12 +5,16 @@ import { join } from "node:path";
 import { createVerifiedCommitService } from "./verifiedCommitService.js";
 import { commitFacadeFixture } from "./verifiedCommitFacadeTestSupport.js";
 import { publishDraftDeliveryRecord } from "../coding-runtime/productionDraftDeliveryRuntime.js";
+import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
 import { redactLogFields } from "@oscharko-dev/keiko-activity-log";
 import { validateCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { bindApprovalRequest } from "../coding-runtime/approvalRequest.js";
 import { parseCodingToolRequest } from "../coding-runtime/codingToolIpc.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { CodingRuntimeDeliveryResult } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
+import {
+  isCodingRuntimeDeliveryResult,
+  type CodingRuntimeDeliveryResult,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-delivery";
 import { DraftDeliveryFixture } from "./draftDeliveryServiceTestSupport.js";
 import { DraftDeliveryController } from "./draftDeliveryService.js";
 import { DraftDeliveryFailure, type DraftDeliveryServiceOptions } from "./draftDeliveryTypes.js";
@@ -93,6 +97,28 @@ describe("issue-bound draft delivery controller", () => {
       expect(fixture.pushCount).toBe(0);
     },
   );
+
+  it("proposes nothing while the administrator switched sending off", async () => {
+    const { mutationDeps } = fixture.options;
+    let env: Readonly<Record<string, string>> = {};
+    const service = new DraftDeliveryController({
+      ...fixture.options,
+      mutationDeps: {
+        ...mutationDeps,
+        get env(): typeof env {
+          return env;
+        },
+      },
+    });
+    env = { KEIKO_GIT_PUSH: "off" };
+    const refused = { status: "unavailable", reason: "sending-switched-off" };
+    expect(await service.proposePush()).toEqual(refused);
+    env = {};
+    await execute(await service.proposePush(), service);
+    env = { KEIKO_GIT_PUSH: "off" };
+    expect(await service.proposePullRequest("Change")).toEqual(refused);
+    expect(fixture.pushCount).toBe(1);
+  });
 
   it("refuses a push whose approval expires inside the adapter before dispatch", async () => {
     const options = fixture.options;
@@ -359,6 +385,24 @@ describe("draft delivery hard boundaries", () => {
           op === "git.draft-delivery" && extra?.reason === "github-connection-required",
       ),
     ).toBeDefined();
+  });
+
+  // No record exists yet that could carry the reason, so the answer itself must.
+  it.each([
+    ["github-connection-required", "github-connection-required"],
+    ["remote-drift", "provider-unavailable"],
+  ] as const)("answers a first push refused for %s with %s", async (reason, answered) => {
+    const first = new DraftDeliveryFixture({ issueFree: true, githubOrigin: true });
+    await first.recordVerifiedCommit();
+    try {
+      first.branchTarget = { ok: false, reason };
+      const result = await first.service.proposePush();
+      expect(result).toEqual({ status: "unavailable", reason: answered });
+      expect(isCodingRuntimeDeliveryResult(result)).toBe(true);
+      expect(first.pushCount).toBe(0);
+    } finally {
+      first.close();
+    }
   });
 
   it("distinguishes unavailable provider facts from an observed base drift without publishing", async () => {
@@ -1031,6 +1075,41 @@ describe("draft delivery related issues (#3452)", () => {
     expect(fixture.events.find((event) => event.op === "git.draft-template")).toMatchObject({
       extra: { relatedIssueCount: 2 },
     });
+  });
+  it("names the run's Jira issues, and delivers without the line when the history read fails", async () => {
+    let fails = false;
+    const service = new DraftDeliveryController({
+      ...fixture.options,
+      resolveJiraIssueKeys: (): readonly string[] => {
+        if (fails) throw new Error("history unavailable");
+        return ["SHOP-12"];
+      },
+    });
+    const diagnosed = vi.spyOn(defaultServerDiagnosticSink, "record");
+    await execute(await service.proposePush(), service);
+    fails = true;
+    await execute(await service.proposePullRequest(relatedTitle), service);
+    expect(diagnosed).toHaveBeenCalledWith(
+      expect.objectContaining({
+        operation: "git.draft-jira-issues",
+        correlationId: "draft-delivery-test",
+      }),
+    );
+    diagnosed.mockRestore();
+    expect(fixture.createBody).not.toContain("Jira:");
+    fails = false;
+    expect(
+      fixture.events.filter((event) => event.op === "git.draft-template").at(-1),
+    ).toMatchObject({ extra: { jiraIssueCount: 0 } });
+  });
+  it("puts the Jira line into the created pull request body", async () => {
+    const service = new DraftDeliveryController({
+      ...fixture.options,
+      resolveJiraIssueKeys: (): readonly string[] => ["SHOP-12"],
+    });
+    await execute(await service.proposePush(), service);
+    await execute(await service.proposePullRequest(relatedTitle), service);
+    expect(fixture.createBody).toContain("Jira: SHOP-12\n\n");
   });
   // CodeRabbit review on PR #3452: a rejecting resolver escaped composeTemplate and moved the
   // delivery to recovery-required, against the port's best-effort contract.

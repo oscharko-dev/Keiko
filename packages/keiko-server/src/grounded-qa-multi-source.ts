@@ -1,3 +1,4 @@
+import { withGitHubPodReadRule } from "./github/chatSourceNotice.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import { folderDeliveryObserver } from "./chat-source-delivery.js";
 import { deploymentContentPolicy, currentContentRedactor } from "./content-redactor.js";
@@ -44,11 +45,7 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { persistConnectedContextEvidence } from "@oscharko-dev/keiko-evidence";
-import type {
-  ContentRedactionPolicy,
-  ContextBudgetPressure,
-  ContextLaneId,
-} from "@oscharko-dev/keiko-contracts";
+import type { ContextBudgetPressure, ContextLaneId } from "@oscharko-dev/keiko-contracts";
 import { CONTEXT_LANE_IDS } from "@oscharko-dev/keiko-contracts/runtime/context-engineering";
 
 import {
@@ -62,7 +59,6 @@ import {
   type SelectedScope,
 } from "@oscharko-dev/keiko-contracts/connected-context";
 import {
-  type MarkdownSkillDocument,
   buildGroundedAnswerContextPackSummary,
   chatConnectedScopeFingerprintInput,
   type ChatConnectedScope,
@@ -522,11 +518,11 @@ function buildRawMultiSourceGatewayMessages(
   question: string,
   labeledPacks: readonly LabeledPack[],
   redactor: Redactor,
-  omissionPathBytes?: number,
-  ownAssessmentPolicy: OwnAssessmentPolicy = "disabled",
-  protectedSkill?: MarkdownSkillDocument,
-  contentRedaction?: ContentRedactionPolicy,
+  omissionPathBytes: number | undefined,
+  options: GroundedGatewayPromptOptions,
 ): readonly GatewayChatMessage[] {
+  const { ownAssessmentPolicy, protectedSkill, contentRedaction, gitHubUnavailableNotice } =
+    options;
   const sections = labeledPacks.flatMap((entry, index) =>
     sourceSection(entry, index, redactor, omissionPathBytes),
   );
@@ -542,7 +538,10 @@ function buildRawMultiSourceGatewayMessages(
   return [
     {
       role: "system",
-      content: groundedSystemPrompt(ownAssessmentPolicy, "file", contentRedaction),
+      content: withGitHubPodReadRule(
+        groundedSystemPrompt(ownAssessmentPolicy, "file", contentRedaction),
+        gitHubUnavailableNotice,
+      ),
     },
     { role: "user", content: withMarkdownSkillInstructions(userContent, protectedSkill) },
   ];
@@ -656,15 +655,7 @@ function multiSourcePromptRenderer(
   options: GroundedGatewayPromptOptions,
 ): (packs: readonly LabeledPack[], pathBytes?: number) => readonly GatewayChatMessage[] {
   return (packs, bytes) =>
-    buildRawMultiSourceGatewayMessages(
-      question,
-      packs,
-      redactor,
-      bytes,
-      options.ownAssessmentPolicy,
-      options.protectedSkill,
-      options.contentRedaction,
-    );
+    buildRawMultiSourceGatewayMessages(question, packs, redactor, bytes, options);
 }
 
 function budgetedMultiSourceGatewayMessages(
@@ -754,15 +745,7 @@ function loggedMultiSourceFit(
     if (error instanceof ContextOverflowError || error instanceof CallerAttemptAdmissionError) {
       const empty = withMultiSourcePromptExcerptByteLimit(labeledPacks, 0);
       const promptTokens = tokens(
-        buildRawMultiSourceGatewayMessages(
-          question,
-          empty,
-          redactor,
-          0,
-          options.ownAssessmentPolicy,
-          options.protectedSkill,
-          options.contentRedaction,
-        ),
+        buildRawMultiSourceGatewayMessages(question, empty, redactor, 0, options),
       );
       const fit = { referenceCount, sentReferenceCount: 0, promptTokens, inputBudget };
       logPromptWindowFit({ state: "refused", ...fit }, correlationId);
@@ -805,9 +788,7 @@ export function fittedMultiSourcePrompt(
       fitted.packs.map((entry) => ({ ...entry, pack: { ...entry.pack, files: [] } })),
       redactor,
       -1,
-      options.ownAssessmentPolicy,
-      options.protectedSkill,
-      options.contentRedaction,
+      options,
     ),
     sentReferenceCount: promptExcerptCount(fitted.packs.map((entry) => entry.pack)),
     availableReferenceCount: promptExcerptCount(labeledPacks.map((entry) => entry.pack)),
@@ -1689,9 +1670,7 @@ function assembleMultiSourceAnswer(
   sources: readonly RetrievedSource[],
   skipped: readonly SkippedScope[],
   assistant: RepairedMultiSourceAnswer,
-  ids: {
-    readonly userMessageId: string;
-    readonly assistantMessageId: string;
+  ids: PersistedMultiSourceExchange & {
     // GEN-AI-GROUNDING-002/-003 (RB-4): the multi-source path abstained (no usable evidence across
     // any source). Suppress citations and skip per-source evidence persistence.
     readonly abstained: boolean;
@@ -1722,7 +1701,7 @@ function assembleMultiSourceAnswer(
     assistantMessageId: ids.assistantMessageId,
     ...(firstRunId === undefined ? {} : { evidenceRunId: firstRunId }),
     evidenceRunIds: runIds,
-    content: redactString(redactor, assistant.content),
+    content: ids.content,
     ...groundedAnswerEvidenceFields(assistant),
     citations,
     uncertainty: assessmentAwareUncertainty(assistant.content, [
@@ -1833,6 +1812,7 @@ async function applyMultiSourceEntailment(
 interface PersistedMultiSourceExchange {
   readonly userMessageId: string;
   readonly assistantMessageId: string;
+  readonly content: string;
 }
 
 function persistMultiSourceExchange(
@@ -1849,6 +1829,7 @@ function persistMultiSourceExchange(
   return {
     userMessageId: userMessage.id,
     assistantMessageId: assistantMessage.id,
+    content: assistantMessage.content,
   };
 }
 

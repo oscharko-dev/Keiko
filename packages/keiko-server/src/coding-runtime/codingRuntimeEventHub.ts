@@ -344,12 +344,9 @@ export class CodingRuntimeEventHub {
     const cursor = validateReplayCursor(runId, run, lastEventId);
     if ("reason" in cursor) return reset(cursor.reason);
     const { parsed, run: retainedRun } = cursor;
-    const earliest = retainedRun.events[0]?.event.sequence;
-    // Resume is valid only from a retained event. Treating a gap as replayable risks silently
-    // claiming continuity after a lossy eviction, even when all currently retained events follow it.
-    // A frame kept at the front (a critical one, a once-per-run fact) does not close the gap behind it.
+    // The client has already seen the cursor itself. Only a later eviction leaves a gap,
+    // even when an older critical frame is still at the front of the buffer.
     if (parsed.sequence < retainedRun.evictedThrough) return reset("cursor-evicted");
-    if (earliest !== undefined && parsed.sequence < earliest) return reset("cursor-evicted");
     return {
       ok: true,
       events: retainedRun.events

@@ -1,3 +1,4 @@
+import { unreadGitHubPodNotice } from "./github/chatSourceNotice.js";
 import type { GitHubChatReviewRequest } from "./github/reviewIntent.js";
 import { chatKnowledgeScopes } from "./requirement-inventory.js";
 import { createKnowledgeChatToolTurn } from "./knowledge-chat-turn.js";
@@ -6,12 +7,14 @@ import {
   type ConnectedFolderToolSourceAdmission,
 } from "./connected-folder-chat-turn.js";
 import type { UiHandlerDeps } from "./deps.js";
-import type { ChatMessage } from "./store/index.js";
+import type { Chat, ChatMessage } from "./store/index.js";
 import type { ChatToolTurnPort } from "./chat-tool-turn.js";
 import type { ChatToolTurnCancelReason } from "./chat-tool-turn-ending.js";
 import { createJiraChatToolTurn } from "./atlassian/jiraChatToolTurn.js";
 import { createMcpChatToolTurn } from "./mcp/mcpChatToolTurn.js";
 import { createChatSourcesToolTurn } from "./chat-tool-sources-turn.js";
+import { createAskHumanChatTurn } from "./ask-human/chat-turn.js";
+import { prepareChatAskHuman } from "./ask-human/chat-supplement.js";
 import { correlationIdOrUnknown } from "./correlation.js";
 import { chatTurnDeadlineSignal } from "./chat-tool-turn-deadline.js";
 import { openTraceSession } from "./requirement-trace.js";
@@ -29,15 +32,21 @@ export interface ChatToolTurnSources extends GitHubChatReviewRequest {
   readonly connectedFolder?: ConnectedFolderToolSourceAdmission | undefined;
   /** The Chat asks Pods alone, which the route searches itself: a model without tools can answer. */
   readonly searchesKnowledge?: boolean | undefined;
+  readonly onUnavailableGitHubPod?: () => void;
 }
 
 // Whether earlier GitHub content is before the model is decided from the stored history alone, so
 // it also holds once the GitHub Pod was unbound and no GitHub source exists for the turn.
-function gitHubTurnDeps(
+function scopeGitHubTurn(
   deps: UiHandlerDeps,
   message: ChatMessage,
   github: Awaited<ReturnType<typeof prepareGitHubChatSource>>,
+  chat: Chat | undefined,
+  sources: ChatToolTurnSources | undefined,
 ): UiHandlerDeps {
+  if (github === undefined && chat?.githubPodBinding !== undefined) {
+    sources?.onUnavailableGitHubPod?.();
+  }
   const guarded = {
     ...deps,
     chatRetainsGitHubObservations:
@@ -64,7 +73,8 @@ export async function createChatToolTurn(
     correlationId,
     sources,
   );
-  const turnDeps = gitHubTurnDeps(deps, message, github);
+  const prepared = scopeGitHubTurn(deps, message, github, chat, sources);
+  const turnDeps = withChatInformation(prepared, message);
   if (chat?.jiraPodBinding === undefined) {
     const turn = await createUnboundChatToolTurn(
       turnDeps,
@@ -74,7 +84,12 @@ export async function createChatToolTurn(
       correlationId,
       sources,
     );
-    return turn ?? standaloneGitHubTurn(github, deps, message, correlationId);
+    const standalone = { ...deps, chatAskHumanSupplement: turnDeps.chatAskHumanSupplement };
+    return (
+      turn ??
+      standaloneGitHubTurn(github, standalone, message, correlationId) ??
+      createAskHumanChatTurn(prepared, modelId, message, signal, correlationId)
+    );
   }
   const mcp = await deps.mcpChatCatalog?.get(
     correlationIdOrUnknown(correlationId),
@@ -91,6 +106,11 @@ export async function createChatToolTurn(
       )
     : createChatSourcesToolTurn(turnDeps, modelId, message, signal, correlationId, mcp);
 }
+function withChatInformation(deps: UiHandlerDeps, message: ChatMessage): UiHandlerDeps {
+  const source = prepareChatAskHuman(deps, message);
+  return source === undefined ? deps : { ...deps, chatAskHumanSupplement: source };
+}
+
 function standaloneGitHubTurn(
   github: Awaited<ReturnType<typeof prepareGitHubChatSource>>,
   deps: UiHandlerDeps,
@@ -151,10 +171,29 @@ async function createUnboundChatToolTurn(
       )
     : createChatSourcesToolTurn(deps, modelId, message, signal, correlationId, mcp, "knowledge");
 }
-export function scopeChatToolTurn(
-  deps: UiHandlerDeps,
-  turn: ChatToolTurnPort | undefined,
-): UiHandlerDeps {
+interface ScopedChatToolTurn {
+  readonly toolTurn: ChatToolTurnPort | undefined;
+  readonly deps: UiHandlerDeps;
+}
+
+export async function prepareScopedChatToolTurn(
+  ...[deps, modelId, message, signal, correlationId, sources]: Parameters<typeof createChatToolTurn>
+): Promise<ScopedChatToolTurn> {
+  let notice: string | undefined;
+  const toolTurn = await createChatToolTurn(deps, modelId, message, signal, correlationId, {
+    ...sources,
+    onUnavailableGitHubPod: () => {
+      notice = unreadGitHubPodNotice(sources?.uiLanguage, message.content);
+    },
+  });
+  const scoped = scopeChatToolTurn(deps, toolTurn);
+  return {
+    toolTurn,
+    deps: notice === undefined ? scoped : { ...scoped, chatGitHubUnavailableNotice: notice },
+  };
+}
+
+function scopeChatToolTurn(deps: UiHandlerDeps, turn: ChatToolTurnPort | undefined): UiHandlerDeps {
   if (turn === undefined) return deps;
   return {
     ...deps,

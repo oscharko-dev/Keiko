@@ -30,12 +30,18 @@ tag:
 
 A release never carries a lower bump than its content demands. When a planned patch turns out to
 contain a `feat`, it becomes the next minor. When a merge title does not describe its content, the
-release-cut author derives the bump from the content and corrects the catalog row. Pre-release
+release-cut author derives the bump from the content and corrects the catalog row. The current catalog row names the initial publication channel. Both next and latest require the same staging, approval and provenance. Pre-release
 suffixes (`-beta.N`, `-rc.N`) follow the existing prerelease workflow.
 
 The first release under this policy is 1.6.0, whatever its content; derivation applies from there.
 The release-cut pull request sets the version with `npm run set-version -- <version>`; after it
 merges, the release tag is assigned automatically, and nobody tags by hand.
+
+The README shows Latest and Next side by side. Both versions come from npm, and "Download Latest"
+follows GitHub. After a `next` publication, run `node scripts/update-readme-next-link.mjs` and take
+the change into the next pull request: it moves "Download Next" only to a release that is public and
+has its downloads. Give that GitHub Release the title `Keiko <version> (Next)`, and remove the suffix
+from the release it replaces.
 
 ## Release train
 
@@ -53,9 +59,15 @@ once, outside the weekly train. A `hotfix/` pull request that carries only the f
 cut takes the [hotfix lane](../qa/hotfix-lane.md): a lean CI proof with every security gate, which
 the `dev` run and the release reuse instead of measuring the merged tree again. A hotfix that commits a
 search-quality record does not get the lane. If `dev` already holds an unreleased `feat`, the release carries it
-and becomes the next minor, because the number must describe the content. A patch of an older
-released line is not available until a maintenance-branch procedure exists in the release
-workflow.
+and becomes the next minor, because the number must describe the content. While the higher minor is on next, a maintenance cut may place a patch of
+the preceding minor on latest through the protected dev procedure in the
+[runbook](release-publish-workflow.md#a-patch-during-the-test). Every normal gate applies.
+The version and the contents of that tree must describe just that patch.
+
+Reverting a merge is no rollback for an installation that already ran the newer version. The local UI
+database only migrates forward, and an older build refuses a newer schema (`UI_STORE_SCHEMA_NEWER`).
+A release that changes the schema is therefore repaired by a new version, never by asking people to
+install the previous one over the same data.
 
 ## Release criteria
 
@@ -80,6 +92,12 @@ A release is cut only when all of these hold:
    so auto-merge is enabled only once both are green, and the release button is pressed before
    anything else lands on `dev`: the release path then reuses the two runs for the identical tree.
    A qualification it cannot bind to such a run it runs itself, on a hosted macOS arm64 runner.
+
+   **Where the Mac evidence of the release run comes from** is one of two routes, never a mix. By
+   default the owner's Mac signs three statements. With the repository variable
+   `KEIKO_RELEASE_MAC_EVIDENCE` set to `hosted`, GitHub's Macs run the checks instead. Set it before
+   the tag build starts: that build reads it to decide whether the Macs admit the npm runtime. If it
+   changes afterwards, run npm qualification again as a whole. Any other value is refused.
 
 6. The release pull request, the release request and the publish job run the
    [search quality check](search-quality.md). It reports, without stopping the release, that search

@@ -1634,6 +1634,7 @@ describe("normal Chat Jira binding through authenticated PATCH", () => {
           return work;
         },
         controller,
+        "test-chat-turn",
       );
     });
     let requestCorrelation: string | null = null;
@@ -2739,6 +2740,7 @@ describe("invalidation of pending work and current grants (#4353 AC4)", () => {
       turn.signal,
       () => work,
       turn,
+      "test-chat-turn",
     );
     return { turn, release, done };
   }

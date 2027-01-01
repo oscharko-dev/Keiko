@@ -49,7 +49,7 @@ import {
 } from "./support-report-policy.js";
 import { MAX_SUPPORT_REPORT_BYTES } from "./support-report.js";
 import { isInPlaceWorkspaceId } from "./task-workspace-primitives.js";
-import { isGitWireUnavailableReason, type GitWireUnavailableReason } from "./git-repository.js";
+import { isGitReadUnavailableReason, type GitReadUnavailableReason } from "./git-repository.js";
 import { SELECTED_SCOPE_KINDS } from "./connected-context.js";
 import type { ChatConnectedScope } from "./bff-wire.js";
 
@@ -436,6 +436,12 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "workspace-sync-pull-pending",
   "literal-input-preserved",
   "draft-resynchronized",
+  // The saved draft was read behind text typed before it, and both were kept.
+  "saved-draft-joined",
+  "saved-draft-size-conflict",
+  "draft-size-refused",
+  "summary-draft-retained",
+  "summary-draft-recovery-shown",
   "context-details-expanded",
   "context-details-collapsed",
   "dictation-inserted",
@@ -466,6 +472,11 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "text-copied",
   "coding-task-submission",
   "coding-task-reset",
+  "coding-task-reset-deferred",
+  "coding-task-reset-superseded",
+  // "Clear" took the unsent task text out of the composer, and "Undo" brought it back.
+  "coding-task-draft-cleared",
+  "coding-task-draft-restored",
   "markdown-view-changed",
   "markdown-rich-unavailable",
 ] as const;
@@ -1175,11 +1186,20 @@ export const CLIENT_STAGE_IDS = [
   "files source reveal",
   "files directory navigation",
   "diff viewport focus",
+  "window recovery fit",
+  "window recovery unlock",
+  "window recovery full screen",
+  "window recovery workspace zoom",
   "files project selection",
+  "window folder suggestion",
   "editor project selection",
+  "debug frame navigation",
   "editor watch recovery",
+  "editor replace preview",
+  "editor replace buffer check",
   "git sync outcome",
   "git conflict controls blocked",
+  "git repository closed",
   "gateway catalog adoption",
   "gateway profile refresh",
   "model selection availability",
@@ -1188,6 +1208,7 @@ export const CLIENT_STAGE_IDS = [
   "modal focus restoration",
   "browser approval",
   "knowledge pod selection",
+  "knowledge pod count refresh",
   "jira human input",
   "jira starter draft",
   "chat connector selection",
@@ -1195,6 +1216,7 @@ export const CLIENT_STAGE_IDS = [
   "chat window limit",
   "workbench window limit",
   "workbench pane resize",
+  "damaged data notice",
   "diagnostic readiness notice",
 ] as const;
 export type ClientStageId = (typeof CLIENT_STAGE_IDS)[number];
@@ -1381,12 +1403,16 @@ const NAVIGATION_OUTCOME_STAGES: ReadonlySet<string> = new Set([
   "chat connector refresh",
   "knowledge pod selection",
   "editor project selection",
+  "debug frame navigation",
   "editor watch recovery",
+  "editor replace preview",
+  "editor replace buffer check",
   "files directory load",
   "files source preview",
   "files source reveal",
   "files directory navigation",
   "files project selection",
+  "window folder suggestion",
 ]);
 
 function hasValidNavigationOutcome(value: Record<string, unknown>): boolean {
@@ -1989,6 +2015,7 @@ export const CLIENT_GIT_CLIENT_OPERATION_KINDS = [
   "history-read",
   "diff-read",
   "blame-read",
+  "commit-preview",
 ] as const;
 export type ClientGitClientOperationKind = (typeof CLIENT_GIT_CLIENT_OPERATION_KINDS)[number];
 
@@ -2110,7 +2137,7 @@ export interface ClientDiagnosticGitClientOperation {
   // response gave for the read that failed, so a git-error retry failure is distinguishable from a
   // thrown/rejected one without the report ever carrying a message (PR #3625 review,
   // GitClientWindow.tsx finding). Never present on a discard, a recovery, or a superseded retry.
-  readonly reason?: GitWireUnavailableReason | undefined;
+  readonly reason?: GitReadUnavailableReason | undefined;
 }
 
 function isRepositoryAdditionOperation(operation: string): boolean {
@@ -2158,7 +2185,7 @@ export function isClientDiagnosticGitClientOperation(
   ) {
     return false;
   }
-  if (!isOptional(value.reason, isGitWireUnavailableReason)) return false;
+  if (!isOptional(value.reason, isGitReadUnavailableReason)) return false;
   return value.reason === undefined || value.outcome === "retry-failed";
 }
 
@@ -2195,6 +2222,7 @@ export const CLIENT_GIT_RETRY_OPERATION_KINDS = [
   "history-read",
   "diff-read",
   "blame-read",
+  "commit-preview",
 ] as const satisfies readonly ClientGitRetryOperation[];
 const GIT_RETRY_OPERATIONS: ReadonlySet<string> = new Set<ClientGitRetryOperation>(
   CLIENT_GIT_RETRY_OPERATION_KINDS,
@@ -2592,13 +2620,23 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   "progress-state",
   "agent-selected",
   "pending-decision-focused",
+  // A question left while the person typed its answer; the composer took over the focus, so the rest
+  // of that answer could not decide the next question (FU-1222-04.14).
+  "question-focus-kept",
+  // The person pressed Enter in that composer before clicking into it or leaving it; nothing was
+  // sent, queued, started or paused. Once for each time the composer took over (FU-1222-04.14).
+  "question-enter-ignored",
   "repository-trust-bound",
   "changeset-review-prepared",
   // The person gave up a start that had no run yet (#4271).
   "start-cancelled",
+  "start-deferred",
+  "start-deferred-ready",
   // The person pressed the one explicit action that checks an activated model's tool calling
   // (ADR-0171 D2, amended 2026-11-19).
   "tool-check-requested",
+  "model-menu-unavailable",
+  "composer-menu-press-kept",
   // A history task from another repository than the active one was returned and not activated: the
   // operator switched repositories, an ordinary transition and not a failure.
   "history-repository-switched",
@@ -2666,6 +2704,8 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // The mounted window settled where its repository came from: its own saved selection, the
   // folder the shell held, or none. The closed source only, never the path (#4068).
   "repository-resolved",
+  "repository-alias-verified",
+  "repository-alias-unavailable",
   // The Workbench asked the server to activate a workspace on its own, after a selection or a
   // refresh and not on a click: the closed trigger names where the repository it binds came from
   // (U-3). Once per request.
@@ -2891,6 +2931,18 @@ export type ClientCodingWorkbenchReadinessRetryOutcome =
 export const CLIENT_CODING_WORKBENCH_READINESS_RETRY_ATTEMPT_MAX = 16;
 
 /** The conditions that withhold Start, each with a sentence of its own in the composer (#4630). */
+/** Why a Start that was waiting for Keiko's checks was given up. */
+export const CLIENT_CODING_WORKBENCH_START_CANCEL_REASONS = [
+  "by-person",
+  "draft-changed",
+  "selection-changed",
+  "workspace-changed",
+  "blocked",
+  "window-closed",
+] as const;
+export type ClientCodingWorkbenchStartCancelReason =
+  (typeof CLIENT_CODING_WORKBENCH_START_CANCEL_REASONS)[number];
+
 export const CLIENT_CODING_WORKBENCH_START_BLOCKERS = [
   "action-pending",
   "pairing-checking",
@@ -2940,15 +2992,22 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
     }
   | { readonly interaction: "agent-selected"; readonly agent: ClientCodingWorkbenchAgentKind }
   | { readonly interaction: "pending-decision-focused" }
+  | { readonly interaction: "question-focus-kept" }
+  | { readonly interaction: "question-enter-ignored" }
   | {
       readonly interaction: "repository-trust-bound";
       readonly repositoryId: string;
       readonly workspaceId: string;
     }
   | { readonly interaction: "changeset-review-prepared"; readonly fileCount: number }
-  | { readonly interaction: "start-cancelled" }
+  | { readonly interaction: "start-deferred" | "start-deferred-ready" }
+  | {
+      readonly interaction: "start-cancelled";
+      readonly startCancelReason: ClientCodingWorkbenchStartCancelReason;
+    }
   | { readonly interaction: "run-read-superseded" }
-  | { readonly interaction: "tool-check-requested" }
+  | { readonly interaction: "tool-check-requested" | "model-menu-unavailable" }
+  | { readonly interaction: "composer-menu-press-kept" }
   | { readonly interaction: "history-repository-switched" }
   | { readonly interaction: "event-stream-reconnecting" }
   | { readonly interaction: "history-workspace-switched" }
@@ -2961,7 +3020,10 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
       readonly interaction:
         "worktree-choice-asked" | "worktree-choice-new" | "worktree-choice-local";
     }
-  | { readonly interaction: "repository-returned" }
+  | {
+      readonly interaction:
+        "repository-returned" | "repository-alias-verified" | "repository-alias-unavailable";
+    }
   | {
       readonly interaction: "repository-reconnected";
       readonly outcome: ClientCodingWorkbenchReconnectOutcome;
@@ -3081,9 +3143,17 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   },
   "agent-selected": { agent: (value) => isSetMember(value, CODING_WORKBENCH_AGENT_KIND_SET) },
   "pending-decision-focused": {},
-  "start-cancelled": {},
+  "question-focus-kept": {},
+  "question-enter-ignored": {},
+  "start-cancelled": {
+    startCancelReason: (value) => isSetMember(value, CODING_WORKBENCH_START_CANCEL_REASON_SET),
+  },
+  "start-deferred": {},
+  "start-deferred-ready": {},
   "run-read-superseded": {},
   "tool-check-requested": {},
+  "model-menu-unavailable": {},
+  "composer-menu-press-kept": {},
   "history-repository-switched": {},
   "event-stream-reconnecting": {},
   "history-workspace-switched": {},
@@ -3096,6 +3166,8 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   "worktree-choice-new": {},
   "worktree-choice-local": {},
   "repository-returned": {},
+  "repository-alias-verified": {},
+  "repository-alias-unavailable": {},
   "repository-reconnected": {
     outcome: (value) => isSetMember(value, CODING_WORKBENCH_RECONNECT_OUTCOME_SET),
   },
@@ -3157,6 +3229,9 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   },
 };
 
+const CODING_WORKBENCH_START_CANCEL_REASON_SET: ReadonlySet<string> = new Set(
+  CLIENT_CODING_WORKBENCH_START_CANCEL_REASONS,
+);
 const CODING_WORKBENCH_DELIVERY_STATE_SET: ReadonlySet<string> = new Set(
   CLIENT_CODING_WORKBENCH_DELIVERY_STATES,
 );

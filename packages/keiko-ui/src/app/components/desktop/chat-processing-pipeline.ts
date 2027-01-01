@@ -11,11 +11,13 @@ import {
   isGitHubCatalogLookup,
   isGitHubToolExchange,
 } from "./github-result-view";
+import { isDocumentSearch, knowledgeSearchStop } from "./knowledge-tool-failure";
 import { batchStepCount } from "./jira-tool-progress";
 import { connectedFolderStepLabel } from "./connected-folder-tool-presentation";
 import { connectedGitStepLabel } from "./connected-git-tool-presentation";
 
 export type ChatProcessingState =
+  | "stopped"
   | "done"
   | "active"
   | "upcoming"
@@ -30,6 +32,7 @@ export type ChatProcessingState =
 
 export interface ChatProcessingStep {
   readonly id: string;
+  readonly searchNumber?: number;
   readonly label: WidgetMessageKey;
   readonly state: ChatProcessingState;
   readonly toolName?: string;
@@ -43,6 +46,7 @@ export interface ChatProcessingStep {
 
 export const CHAT_PROCESSING_STATE_LABELS: Readonly<Record<ChatProcessingState, WidgetMessageKey>> =
   {
+    stopped: "chat.knowledge.search.stopped",
     done: "chat.processing.done",
     active: "chat.processing.active",
     upcoming: "chat.processing.upcoming",
@@ -309,6 +313,14 @@ function visibleExchanges(exchanges: readonly ChatToolExchange[]): readonly Chat
   return visible.reverse();
 }
 
+// While a decision is open, what would run next is shown as still to come.
+function heldState(
+  state: ChatProcessingState,
+  waitingForDecision: boolean | undefined,
+): ChatProcessingState {
+  return waitingForDecision && state === "active" ? "upcoming" : state;
+}
+
 /** Only observed calls and the turn lifecycle become steps; a draft never implies a Jira write. */
 export function chatProcessingSteps(
   transcript: ChatToolTranscript | undefined,
@@ -318,20 +330,25 @@ export function chatProcessingSteps(
 ): readonly ChatProcessingStep[] {
   const exchanges = visibleExchanges(transcript?.exchanges ?? []);
   if (exchanges.length === 0 && !(showPending && turnState === "pending")) return [];
+  let searchNumber = 0;
   const steps: ChatProcessingStep[] = [
     { id: "request", label: "chat.processing.request", state: "done" },
     ...exchanges.map((exchange): ChatProcessingStep => {
-      const state = exchangeState(exchange, turnState);
+      const stop = knowledgeSearchStop(exchange);
+      const state = stop === undefined ? exchangeState(exchange, turnState) : "stopped";
+      const search = isDocumentSearch(exchange);
+      if (search) searchNumber += 1;
       const progress = batchStepCount(exchange);
       return {
         ...(progress === undefined ? {} : { progress }),
         id: `tool:${exchange.call.id}`,
-        label: exchangeLabel(exchange),
+        label: stop ?? exchangeLabel(exchange),
+        ...(search ? { searchNumber } : {}),
         toolName: exchange.call.name,
         ...(isGitHubCatalogLookup(exchange) && exchange.result?.status === "completed"
           ? { githubResult: { args: exchange.call.arguments, result: exchange.result.data } }
           : {}),
-        state: waitingForDecision && state === "active" ? "upcoming" : state,
+        state: heldState(state, waitingForDecision),
       };
     }),
   ];

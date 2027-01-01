@@ -40,7 +40,19 @@ export type NativeDialogActivationRequest = "requested" | "policy-refused" | "fa
 /** Whether the macOS helper's legacy `app.activate()` call returned or threw (#4596). */
 export type NativeDialogLegacyActivation = "returned" | "failed";
 
+export interface DialogTiming {
+  readonly dialogBeforeSpawnMs: number;
+  readonly dialogHostMs: number;
+  readonly dialogShowCallMs: number;
+  readonly dialogConfigMs?: number;
+  readonly dialogFormsMs?: number;
+  readonly dialogCompileMs?: number;
+  readonly dialogSetupMs?: number;
+  readonly dialogVisibleMs?: number;
+}
+
 export interface NativeFileDialogAdapterResult {
+  readonly timing?: DialogTiming | undefined;
   readonly cancelled: boolean;
   readonly paths: readonly string[];
   // Whether the dialog helper was the active application at the moment the dialog returned (a
@@ -53,7 +65,10 @@ export interface NativeFileDialogAdapterResult {
 }
 
 export interface NativeFileDialogAdapter {
-  open(request: NativeFileDialogRequest): Promise<NativeFileDialogAdapterResult>;
+  open(
+    request: NativeFileDialogRequest,
+    routeStart?: number,
+  ): Promise<NativeFileDialogAdapterResult>;
   // #2906: cancels the in-flight open() call, if any -- a no-op when no open() is running or it
   // has already settled. Does not itself resolve/reject the open() promise; a real adapter's
   // cancel() causes the underlying platform process to be killed, which then settles open() (as
@@ -373,6 +388,7 @@ const ADAPTER_OUTPUT_KEYS = new Set([
   "activeAtClose",
   "activationRequest",
   "legacyActivation",
+  "timing",
 ]);
 const ACTIVATION_REQUESTS: ReadonlySet<unknown> = new Set<NativeDialogActivationRequest>([
   "requested",
@@ -408,7 +424,51 @@ function isPlainAdapterRecord(value: unknown): value is Record<string, unknown> 
   return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
+// JXA reports entry and the call into Standard Additions. PowerShell additionally marks
+// config, assembly load, compilation and the first visible owned popup (zero if unseen).
+type DialogMarks = [number, number] | [number, number, number, number, number, number];
+
+function isDialogMarks(value: unknown): value is DialogMarks {
+  return Array.isArray(value) && [2, 6].includes(value.length) && value.every(Number.isSafeInteger);
+}
+
+// Both processes share the host clock. Only differences within this invocation may reach the
+// projection. A clock adjustment can invalidate the sample without invalidating the selection.
+function dialogTiming(
+  marks: unknown,
+  routeStart: number,
+  spawnStart: number,
+): DialogTiming | undefined {
+  if (marks === undefined) return undefined;
+  if (!isDialogMarks(marks)) {
+    throw new NativeFileDialogAdapterError("failed", "native dialog timing shape was invalid");
+  }
+  const showAt = marks.length === 2 ? marks[1] : marks[4];
+  const end = Date.now();
+  const ordered = [routeStart, spawnStart, ...marks];
+  if (marks[5] === 0) ordered.pop();
+  ordered.push(end);
+  if (ordered.some((mark, i) => mark < (ordered[i - 1] ?? routeStart))) return undefined;
+  if (end - spawnStart > NATIVE_FILE_DIALOG_TIMEOUT_MS) return undefined;
+  const common = {
+    dialogBeforeSpawnMs: spawnStart - routeStart,
+    dialogHostMs: marks[0] - spawnStart,
+    dialogShowCallMs: showAt - routeStart,
+  };
+  if (marks.length === 2) return common;
+  const [started, configured, loaded, compiled, show, visible] = marks;
+  return {
+    ...common,
+    dialogConfigMs: configured - started,
+    dialogFormsMs: loaded - configured,
+    dialogCompileMs: compiled - loaded,
+    dialogSetupMs: show - compiled,
+    ...(visible === 0 ? {} : { dialogVisibleMs: visible - routeStart }),
+  };
+}
+
 interface RawAdapterOutput {
+  readonly timing: unknown;
   readonly cancelled: boolean;
   readonly paths: readonly unknown[];
   readonly activeAtClose: boolean | undefined;
@@ -434,6 +494,7 @@ function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
     throw new NativeFileDialogAdapterError("failed", "native dialog output shape was invalid");
   }
   return {
+    timing: parsed.timing,
     cancelled: parsed.cancelled,
     paths: parsed.paths,
     activeAtClose: parsed.activeAtClose,
@@ -442,7 +503,11 @@ function validateAdapterOutputShape(parsed: unknown): RawAdapterOutput {
   };
 }
 
-function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
+function parseAdapterOutput(
+  stdout: string,
+  routeStart: number,
+  spawnStart: number,
+): NativeFileDialogAdapterResult {
   let parsed: unknown;
   try {
     parsed = JSON.parse(stdout);
@@ -451,6 +516,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
   }
   const {
     cancelled,
+    timing: marks,
     paths: rawPaths,
     activeAtClose,
     activationRequest,
@@ -473,6 +539,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
   return {
     cancelled,
     paths,
+    timing: dialogTiming(marks, routeStart, spawnStart),
     ...(activeAtClose === undefined ? {} : { activeAtClose }),
     ...(activationRequest === undefined ? {} : { activationRequest }),
     ...(legacyActivation === undefined ? {} : { legacyActivation }),
@@ -480,6 +547,7 @@ function parseAdapterOutput(stdout: string): NativeFileDialogAdapterResult {
 }
 
 async function runAdapterScript(
+  routeStart: number,
   runProcess: NativeDialogProcessRunner,
   command: string,
   args: readonly string[],
@@ -487,6 +555,7 @@ async function runAdapterScript(
   signal?: AbortSignal,
   processOptions?: NativeDialogProcessOptions,
 ): Promise<NativeFileDialogAdapterResult> {
+  const spawnStart = Date.now();
   const result = await runProcess(
     command,
     args,
@@ -513,7 +582,7 @@ async function runAdapterScript(
       `native dialog helper failed (${processSummary(result)})`,
     );
   }
-  return parseAdapterOutput(result.stdout);
+  return parseAdapterOutput(result.stdout, routeStart, spawnStart);
 }
 
 // The flat extension list handed to the platform script. macOS `choose file` has no named filter
@@ -554,14 +623,15 @@ function cancellableAdapter(
   run: (
     signal: AbortSignal,
     request: NativeFileDialogRequest,
+    routeStart: number,
   ) => Promise<NativeFileDialogAdapterResult>,
 ): NativeFileDialogAdapter {
   let active: AbortController | undefined;
   return {
-    open(request): Promise<NativeFileDialogAdapterResult> {
+    open(request, routeStart = Date.now()): Promise<NativeFileDialogAdapterResult> {
       const controller = new AbortController();
       active = controller;
-      return run(controller.signal, request).finally(() => {
+      return run(controller.signal, request, routeStart).finally(() => {
         if (active === controller) active = undefined;
       });
     },
@@ -575,8 +645,9 @@ function cancellableAdapter(
 export function createMacosNativeFileDialogAdapter(
   runProcess: NativeDialogProcessRunner = runNativeDialogProcess,
 ): NativeFileDialogAdapter {
-  return cancellableAdapter((signal, request) =>
+  return cancellableAdapter((signal, request, routeStart) =>
     runAdapterScript(
+      routeStart,
       runProcess,
       "/usr/bin/osascript",
       ["-l", "JavaScript", "-e", MACOS_NATIVE_FILE_DIALOG_SCRIPT],
@@ -657,10 +728,11 @@ export function createWindowsNativeFileDialogAdapter(
   const encodedScript = Buffer.from(WINDOWS_NATIVE_FILE_DIALOG_SCRIPT, "utf16le").toString(
     "base64",
   );
-  return cancellableAdapter(async (signal, request) => {
+  return cancellableAdapter(async (signal, request, routeStart) => {
     const config = Buffer.from(JSON.stringify(stdinConfig(request)), "utf8").toString("base64");
     const system = windowsDialogSystem(systemOptions);
     return await runAdapterScript(
+      routeStart,
       runProcess,
       system.command,
       ["-NoProfile", "-STA", "-EncodedCommand", encodedScript],

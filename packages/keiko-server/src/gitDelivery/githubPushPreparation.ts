@@ -41,10 +41,12 @@ interface Options {
   readonly workspace: WorkspaceInfo;
   readonly correlationId?: string | undefined;
   readonly expectedRemoteUrl?: string | undefined;
-  // The push addresses a person approved on a Chat push card (#4615). The one read below decides
+  // The push addresses a person approved on a Chat push card (#4615) or in the Git window. The one read below decides
   // the destination Git pushes to, so a remote re-pointed after the card is refused here, not by a
   // second read before it.
   readonly reviewedPushUrls?: readonly string[] | undefined;
+  /** The connection the person confirmed (`connectionIdentity`): another one sends nothing. */
+  readonly reviewedConnection?: string | undefined;
   readonly current?: (() => boolean) | undefined;
 }
 
@@ -161,7 +163,7 @@ function configuredHostNames(deps: Deps, correlationId: string): ReadonlySet<str
   return hosts;
 }
 
-type Destination =
+export type GitHubPushDestination =
   | { readonly kind: "unconnected" }
   | { readonly kind: "refused"; readonly outcome: PreflightRefusal }
   | { readonly kind: "bound"; readonly binding: GitHubWorkspaceBinding };
@@ -170,7 +172,7 @@ function inspectDestination(
   deps: Deps,
   remote: string,
   knownHosts: ReadonlySet<string>,
-): Destination {
+): GitHubPushDestination {
   const host = classifyWorkspaceRemoteHost(remote);
   if (host.kind === "local") return { kind: "unconnected" };
   if (host.kind !== "host") return { kind: "refused", outcome: "invalid-remote" };
@@ -185,7 +187,30 @@ function inspectDestination(
   return { kind: "unconnected" };
 }
 
-function matchesTarget(binding: GitHubWorkspaceBinding, remote: string): boolean {
+/** What a push to this address would meet, for the person's review before anything is sent. */
+export function reviewGitHubPushDestination(
+  deps: Deps,
+  remote: string,
+  correlationId: string,
+): GitHubPushDestination {
+  const knownHosts = configuredHostNames(deps, correlationId);
+  return knownHosts === undefined
+    ? { kind: "refused", outcome: "storage-unavailable" }
+    : inspectDestination(deps, remote, knownHosts);
+}
+
+/**
+ * The connection a credential would come from, as one comparable value: replaced, renewed or
+ * pointing at another repository, a confirmation given for it is void.
+ */
+export function connectionIdentity(binding: GitHubWorkspaceBinding | undefined): string {
+  if (binding === undefined) return "none";
+  const { connection, repository } = binding;
+  return JSON.stringify([connection.id, connection.generation, repository.id]);
+}
+
+/** Whether this address names the repository the binding holds. */
+export function matchesTarget(binding: GitHubWorkspaceBinding, remote: string): boolean {
   const { owner, name } = binding.repository;
   const slug = githubWorkspaceRepository(remote, binding.endpoints.webUrl);
   return githubRepositorySlug(slug) === githubRepositorySlug(`${owner}/${name}`);
@@ -211,7 +236,7 @@ function prepareCredential(attempt: PushAttempt, binding: GitHubWorkspaceBinding
   // Keiko's governed proxy and CA (ADR-0038, ADR-0128): the push runs with no global Git
   // configuration, so they reach Git only here. An unusable value stops before the credential.
   const transport = gitConnectorTransportSettings(
-    gitConnectorTransport(deps, correlationId, binding.endpoints.webUrl),
+    gitConnectorTransport(deps, binding.endpoints.webUrl, correlationId),
   );
   if (transport === undefined) return refused("transport-unavailable");
   const credential = deps.githubConnections?.preparePushCredential?.(binding, {
@@ -271,6 +296,10 @@ async function decideDestination(
   const target = remotes
     .map((url) => inspectDestination(attempt.deps, url, knownHosts))
     .find((destination) => destination.kind !== "unconnected");
+  const bound = target?.kind === "bound" ? target.binding : undefined;
+  const { reviewedConnection } = attempt.options;
+  if (reviewedConnection !== undefined && reviewedConnection !== connectionIdentity(bound))
+    return refused("destination-changed");
   if (target === undefined)
     return attempt.options.expectedRemoteUrl === undefined
       ? { outcome: "unconnected", preparation: { kind: "unconnected", remoteUrls: remotes } }

@@ -8,31 +8,21 @@
 // - The expected content is kept in memory, never beside the copy. Before each step that uses it
 //   the install and the copy are read in full and compared with it, so an npm update, a changed
 //   copy or one Windows cleaned up is replaced first. A copy an ended process left is never
-//   used, and the next process that makes one removes it.
+//   used, and a later process needs a matching private receipt to remove it.
 // - No link is followed. npm's own `npmrc` may hold a registry login: only plain settings that hold
 //   none are carried over. Counts and closed values on the log, never a path.
 
 import { createHash } from "node:crypto";
-import type { Dirent } from "node:fs";
-import {
-  lstat,
-  mkdir,
-  mkdtemp,
-  readdir,
-  readFile,
-  realpath,
-  rm,
-  writeFile,
-} from "node:fs/promises";
+import { lstat, mkdir, readdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, isAbsolute, join, relative, sep } from "node:path";
+import { basename, dirname, isAbsolute, join, relative, sep } from "node:path";
 import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import type { WindowsStepNpmCopies } from "@oscharko-dev/keiko-contracts";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
-import { isProcessAlive, redact } from "@oscharko-dev/keiko-security";
+import { makeTempDirectory, sweepNpmCopies, redact } from "@oscharko-dev/keiko-security";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "../diagnostics-log.js";
 
@@ -91,7 +81,6 @@ const WINDOWS_STEP_NPM_OPERATION = defineActivityLogOperation({
 });
 
 const COPY_PREFIX = "keiko-step-npm-";
-const COPY_NAME = /^keiko-step-npm-([1-9]\d{0,9})-[A-Za-z0-9]{6}$/u;
 // npm 11 holds about 1,900 files and 12 MB. Far above that the folder is not an npm package.
 const MAX_FILES = 20_000;
 const MAX_BYTES = 256 * 1024 * 1024;
@@ -312,26 +301,17 @@ export interface NpmCopyHost {
   /** Whether a step can be granted this folder at all. */
   readonly grantable: (directory: string) => boolean;
   readonly processId: number;
-  readonly processAlive: (processId: number) => boolean;
   readonly now: () => number;
 }
 
 const NODE_NPM_COPY_HOST: NpmCopyHost = {
   parent: tmpdir,
-  makeDirectory: (prefix) => mkdtemp(prefix),
+  makeDirectory: (prefix) => Promise.resolve(makeTempDirectory(basename(prefix))),
   // The supervisor grants folders on a drive only, never one on a network share.
   grantable: (directory) => process.platform !== "win32" || /^[A-Za-z]:\\/u.test(directory),
   processId: process.pid,
-  processAlive: isProcessAlive,
   now: () => globalThis.performance.now(),
 };
-
-async function listedFolder(
-  folder: string,
-): Promise<{ readonly parent: string; readonly entries: readonly Dirent[] }> {
-  const parent = await realpath(folder);
-  return { parent, entries: await readdir(parent, { withFileTypes: true }) };
-}
 
 interface NpmCopy {
   readonly directory: string;
@@ -353,8 +333,6 @@ export class WindowsStepNpmStore {
   readonly #host: NpmCopyHost;
   readonly #copies = new Map<string, NpmCopy>();
   readonly #cured = new Map<string, { readonly count: number; readonly at: number }>();
-  /** Every folder this process made and still owns, replaced ones included: a step may read one. */
-  readonly #owned = new Set<string>();
   // One reader and writer at a time, so two checks never make or replace the same copy together.
   #last: Promise<unknown> = Promise.resolve();
 
@@ -399,7 +377,9 @@ export class WindowsStepNpmStore {
       this.#copies.delete(home);
       if (!intact) await this.#removeCounted(known.directory, cleanup);
     }
-    await this.#removeAbandoned(cleanup);
+    const recovery = sweepNpmCopies(this.#host.parent());
+    cleanup.removedCopyCount += recovery.removed;
+    cleanup.retainedCopyCount += recovery.failed;
     return { ...(await this.#make(home, source, cleanup)), outcome: "copied" };
   }
 
@@ -409,11 +389,10 @@ export class WindowsStepNpmStore {
     cleanup: Cleanup,
   ): Promise<NpmSource & { readonly directory: string }> {
     const prefix = `${COPY_PREFIX}${String(this.#host.processId)}-`;
-    const directory = await realpath(
-      await this.#host.makeDirectory(join(this.#host.parent(), prefix)),
-    );
-    this.#owned.add(directory);
+    const made = await this.#host.makeDirectory(join(this.#host.parent(), prefix));
+    let directory = made;
     try {
+      directory = await realpath(made);
       if (!this.#host.grantable(directory)) throw new NpmCopyRefusal("folder-unsupported");
       const installed = await readInstalledNpm(source, async (path, bytes) => {
         const target = join(directory, path);
@@ -435,7 +414,6 @@ export class WindowsStepNpmStore {
       () => true,
       () => false,
     );
-    if (removed) this.#owned.delete(directory);
     return removed;
   }
 
@@ -443,23 +421,6 @@ export class WindowsStepNpmStore {
   async #removeCounted(directory: string, cleanup: Cleanup): Promise<void> {
     if (await this.#remove(directory)) cleanup.removedCopyCount += 1;
     else cleanup.retainedCopyCount += 1;
-  }
-
-  // Copies of Keiko processes that ended, complete or not. Another running Keiko keeps its own.
-  async #removeAbandoned(cleanup: Cleanup): Promise<void> {
-    const { parent, entries } = await listedFolder(this.#host.parent()).catch(() => {
-      cleanup.retainedCopyCount += 1;
-      return { parent: "", entries: [] };
-    });
-    const abandoned = entries.filter((entry) => {
-      const owner = Number(COPY_NAME.exec(entry.name)?.[1]);
-      if (!entry.isDirectory() || Number.isNaN(owner)) return false;
-      if (this.#owned.has(join(parent, entry.name))) return false;
-      return owner === this.#host.processId || !this.#host.processAlive(owner);
-    });
-    await Promise.all(
-      abandoned.map((entry) => this.#removeCounted(join(parent, entry.name), cleanup)),
-    );
   }
 }
 

@@ -19,6 +19,7 @@
 // than `internal`, and offers the page reload that requests the current build; the workspace
 // restores every window after it.
 
+import { MissingPartMessage } from "../MissingPartNotice";
 import { SupportReportButton } from "../SupportReportButton";
 import { clientErrorEvidence, isChunkLoadFailure } from "@/lib/client-error-evidence";
 import { Component, type ReactNode } from "react";
@@ -98,12 +99,11 @@ class InnerWindowBodyBoundary extends Component<
   private renderChunkLoadFailure(): ReactNode {
     return (
       <div className="lk-empty" role="alert" data-window-body-crashed="chunk-load">
-        <p className="lk-empty-title">{this.props.t("window.error.chunkTitle")}</p>
-        <p className="lk-empty-body">{this.props.t("window.error.chunkBody")}</p>
-        <button type="button" className="lk-btn" onClick={this.reload}>
-          {this.props.t("shell.error.reload")}
-        </button>
-        <SupportReportButton correlationId={this.state.correlationId} />
+        <MissingPartMessage
+          role="group"
+          reload={this.reload}
+          more={<SupportReportButton correlationId={this.state.correlationId} />}
+        />
       </div>
     );
   }

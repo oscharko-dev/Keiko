@@ -30,6 +30,10 @@
   background: var(--button-secondary-surface-hover);
 }
 
+.cmpButton:active:not(:disabled, [aria-disabled="true"]) {
+  transform: translateY(0.5px);
+}
+
 .cmpButton:focus-visible {
   outline: 2px solid var(--focus-ring);
   outline-offset: 2px;
@@ -87,7 +91,7 @@
 
 .cmpButton_danger:hover:not(:disabled, [aria-disabled="true"]) {
   border-color: color-mix(in oklch, var(--feedback-danger) 45%, transparent);
-  background: color-mix(in oklch, var(--feedback-danger) 14%, transparent);
+  background: color-mix(in oklch, var(--feedback-danger) 10%, transparent);
 }
 
 /* A delete that is easy to find and does not shout: neutral at rest, red once the person is about to

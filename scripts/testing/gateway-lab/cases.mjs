@@ -26,6 +26,13 @@ async function load(ctx, relative) {
 
 export class CaseFailure extends Error {}
 
+// The report is an evidence artifact: a product value enters a failure reason only as a plain code,
+// never as free text that could carry a path or a server's answer.
+export function closedCode(value, missing = "none") {
+  if (value === undefined || value === null || value === "") return missing;
+  return typeof value === "string" && /^[a-z-]+$/u.test(value) ? value : "unrecognized";
+}
+
 function expectThat(condition, reason) {
   if (!condition) throw new CaseFailure(reason);
 }
@@ -59,7 +66,7 @@ function run(command, args, options) {
 async function updateCheck(ctx) {
   const since = Date.now();
   const registry = await load(ctx, "packages/keiko-server/dist/update-preflight-registry.js");
-  const { sink } = silentSink();
+  const { sink, events } = silentSink();
   const deps = { env: ctx.env, activityLog: sink, egress: await egressOf(ctx) };
   const outcome = await registry.fetchRegistryLatestVersion(
     deps,
@@ -67,7 +74,19 @@ async function updateCheck(ctx) {
     "gateway-lab-update-check",
   );
   const latest = await gatewayLatest(ctx.nexus, ctx.credentials, KEIKO_PACKAGE);
-  expectThat(outcome.status === "ok", `outcome-${outcome.status}:${outcome.failure ?? "none"}`);
+  // A build before #4877 selects the public registry. The gateway rejects a proxied host
+  // before CONNECT, so the proxy can stay silent even while the check took the wrong route.
+  const refused = events.some(
+    (event) =>
+      event.op === "http.gateway.fetch.failed" &&
+      event.extra?.policyReason === "undelegated-proxied-hostname" &&
+      event.errorKind === "permission-denied",
+  );
+  expectThat(!refused, "update-host-blocked-before-proxy");
+  expectThat(
+    outcome.status === "ok",
+    `outcome-${closedCode(outcome.status)}:${closedCode(outcome.failure)}`,
+  );
   expectThat(outcome.latestVersion === latest, "latest-version-differs-from-gateway");
   expectThat(ctx.tap.served("keiko", since) > 0, "gateway-did-not-serve-the-check");
   return { latestVersion: latest };
@@ -156,7 +175,7 @@ async function labUpdateManager(ctx, installation, target) {
     target,
     "gateway-lab-review",
   );
-  expectThat(review?.status === "reviewed", `review-${review?.code ?? "not-covered"}`);
+  expectThat(review?.status === "reviewed", `review-${closedCode(review?.code, "not-covered")}`);
   const { impact } = impacts.impactFromCatalog(review.catalog, LAB_CURRENT_VERSION, target);
   expectThat(impact !== undefined, "target-has-no-impact-entry");
   return session.createUpdateSessionManager({
@@ -213,7 +232,7 @@ async function inAppUpdate(ctx) {
   const settled = await settledUpdate(manager);
   expectThat(
     settled?.phase === "restart-required",
-    `update-phase-${String(settled?.phase)}:${String(settled?.failureReason ?? "")}`,
+    `update-phase-${closedCode(settled?.phase)}:${closedCode(settled?.failureReason)}`,
   );
   expectThat(installation.version() === LAB_CURRENT_VERSION, "changed-before-the-restart");
   await restartIntoUpdate(ctx, installation);
@@ -277,7 +296,7 @@ async function verifierInstall(ctx) {
     undefined,
     registry,
   );
-  expectThat(plan.kind !== "refused", `bootstrap-refused:${String(plan.reason)}`);
+  expectThat(plan.kind !== "refused", `bootstrap-refused:${closedCode(plan.reason)}`);
   const outcome = await dependencies.runDependencyBootstrap(plan, {
     workspace,
     fs,
@@ -287,7 +306,7 @@ async function verifierInstall(ctx) {
     ...(registry === undefined ? {} : { registry }),
   });
   const { state, reason } = outcome.summary;
-  expectThat(state === "installed", `bootstrap-${String(state)}:${String(reason ?? "")}`);
+  expectThat(state === "installed", `bootstrap-${closedCode(state)}:${closedCode(reason)}`);
   expectThat(
     existsSync(join(root, "node_modules", NPM_PACKAGE.name, "package.json")),
     "package-not-installed",

@@ -302,6 +302,7 @@ function guardMarkers(snapshot: CodingRuntimeSnapshot): Partial<PublicSnapshot> 
     ...(snapshot.processGuardUnavailable === true ? { processGuardUnavailable: true } : {}),
     ...(snapshot.windowsProcessTracking === true ? { windowsProcessTracking: true } : {}),
     ...(snapshot.processGuardUnanswered === true ? { processGuardUnanswered: true } : {}),
+    ...(snapshot.windowsSandboxDeclined === true ? { windowsSandboxDeclined: true } : {}),
   };
 }
 

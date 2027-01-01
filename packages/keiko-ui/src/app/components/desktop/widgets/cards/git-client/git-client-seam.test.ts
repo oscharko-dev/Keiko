@@ -41,15 +41,9 @@ import {
   reconnectProject,
 } from "@/lib/api";
 import type { GitDeliveryCommitPreviewResponse } from "@/lib/api";
-import {
-  DEFAULT_GIT_CLIENT,
-  STATUS_LABEL,
-  formatGitError,
-  useGitActions,
-  violationLabel,
-  warningLabel,
-} from "./git-client-seam";
+import { DEFAULT_GIT_CLIENT, formatGitError, useGitActions } from "./git-client-seam";
 import type { GitClientSeam, GitMutationOutcome } from "./git-client-seam";
+import type { GitReadRetryReport } from "./git-client-operation-diagnostics";
 import {
   GIT_REPOSITORY_STATE_INVALIDATED_EVENT,
   gitRepositoryStateInvalidationRoot,
@@ -217,78 +211,6 @@ describe("DEFAULT_GIT_CLIENT — wires correct api functions", () => {
   });
 });
 
-// ─── Label maps ───────────────────────────────────────────────────────────────
-
-describe("warningLabel", () => {
-  it("maps mixed-scope", () => {
-    expect(warningLabel("mixed-scope")).toContain("Mixed scope");
-  });
-
-  it("maps wip-marker", () => {
-    expect(warningLabel("wip-marker")).toContain("Work-in-progress");
-  });
-
-  it("maps large-change", () => {
-    expect(warningLabel("large-change")).toContain("Large change");
-  });
-
-  it("maps empty-body", () => {
-    expect(warningLabel("empty-body")).toBeTruthy();
-  });
-
-  it("maps non-conventional-subject", () => {
-    expect(warningLabel("non-conventional-subject")).toBeTruthy();
-  });
-});
-
-describe("violationLabel", () => {
-  it("maps empty-subject", () => {
-    expect(violationLabel("empty-subject")).toContain("empty");
-  });
-
-  it("maps missing-conventional-prefix", () => {
-    expect(violationLabel("missing-conventional-prefix")).toContain("conventional");
-  });
-
-  it("maps disallowed-type", () => {
-    expect(violationLabel("disallowed-type")).toBeTruthy();
-  });
-
-  it("maps message-too-large", () => {
-    expect(violationLabel("message-too-large")).toContain("too large");
-  });
-
-  it("maps subject-too-long", () => {
-    expect(violationLabel("subject-too-long")).toContain("too long");
-  });
-
-  it("maps missing-issue-key", () => {
-    expect(violationLabel("missing-issue-key")).toBeTruthy();
-  });
-
-  it("maps missing-signoff", () => {
-    expect(violationLabel("missing-signoff")).toContain("Signed-off-by");
-  });
-});
-
-describe("STATUS_LABEL", () => {
-  it("covers all five mutation statuses", () => {
-    expect(STATUS_LABEL["succeeded"]).toBeTruthy();
-    expect(STATUS_LABEL["blocked"]).toBeTruthy();
-    expect(STATUS_LABEL["approval-required"]).toBeTruthy();
-    expect(STATUS_LABEL["failed"]).toBeTruthy();
-    expect(STATUS_LABEL["recovery-required"]).toBeTruthy();
-  });
-
-  it("succeeded maps to a readable word", () => {
-    expect(STATUS_LABEL["succeeded"]).toBe("Succeeded");
-  });
-
-  it("blocked maps to a readable word", () => {
-    expect(STATUS_LABEL["blocked"]).toBe("Blocked");
-  });
-});
-
 // ─── formatGitError ───────────────────────────────────────────────────────────
 
 describe("formatGitError", () => {
@@ -323,6 +245,33 @@ describe("formatGitError", () => {
 describe("useGitActions", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+  });
+
+  it("ends a retried preview once: failed, or replaced by a newer preview or a reset", async () => {
+    const commitPreview = vi
+      .fn<GitClientSeam["commitPreview"]>()
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockReturnValue(new Promise(() => undefined));
+    const client = makeSeamClient({ commitPreview });
+    const { result } = renderHook(() => useGitActions(client, "/repo"));
+    const report = (): GitReadRetryReport => ({
+      correlationId: "retry",
+      recovered: vi.fn(),
+      failed: vi.fn(),
+      superseded: vi.fn(),
+    });
+    const [failed, replaced, dropped] = [report(), report(), report()];
+
+    await act(async () => result.current.runPreview("feat: a", 1, failed));
+    act(() => result.current.runPreview("feat: a", 1, replaced));
+    act(() => result.current.runPreview("feat: a", 2, dropped));
+    act(() => result.current.reset());
+
+    expect(failed.failed).toHaveBeenCalledOnce();
+    expect(failed.superseded).not.toHaveBeenCalled();
+    expect(replaced.superseded).toHaveBeenCalledOnce();
+    expect(dropped.superseded).toHaveBeenCalledOnce();
+    for (const each of [failed, replaced, dropped]) expect(each.recovered).not.toHaveBeenCalled();
   });
 
   function makeSeamClient(overrides: Partial<GitClientSeam> = {}): GitClientSeam {
@@ -664,11 +613,9 @@ describe("useGitActions", () => {
     await waitFor(() => expect(result.current.flow.busy).toBe(false));
 
     // Resolve the first (stale) mutation — its outcome must be ignored
-    act(() => resolveFirst());
-
-    // Allow microtasks to drain
     await act(async () => {
-      await new Promise((res) => setTimeout(res, 20));
+      resolveFirst();
+      await firstDone;
     });
 
     // The second outcome must win; the first stale outcome must NOT replace it
@@ -696,7 +643,7 @@ describe("useGitActions", () => {
 
     await act(async () => {
       resolveFirst(makePreview(1));
-      await new Promise((res) => setTimeout(res, 20));
+      await firstPreview;
     });
 
     expect(result.current.previewDraft).toBe("feat: new");
@@ -718,7 +665,7 @@ describe("useGitActions", () => {
 
     await act(async () => {
       resolvePreview(makePreview(1));
-      await new Promise((res) => setTimeout(res, 20));
+      await pendingPreview;
     });
 
     expect(result.current.preview).toBeNull();

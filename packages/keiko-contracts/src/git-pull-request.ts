@@ -35,6 +35,8 @@ import type {
 export const GIT_PULL_REQUEST_SCHEMA_VERSION = "1" as const;
 
 export {
+  gitPullRequestApiUrl,
+  gitPullRequestWebUrl,
   isGitPullRequestIdentity,
   type GitPullRequestIdentity,
 } from "./git-pull-request-identity.js";

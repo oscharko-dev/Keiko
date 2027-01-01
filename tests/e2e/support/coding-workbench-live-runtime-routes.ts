@@ -1,6 +1,7 @@
 import { expect, type Page, type Route } from "@playwright/test";
 import type {
   CodingWorkbenchMode,
+  CodingWorkbenchRuntimeQuestionsChannelPayload,
   CodingWorkbenchRuntimeReadiness,
   CodingWorkbenchValidationResult,
   EditorAgentSnapshotResponse,
@@ -149,10 +150,32 @@ async function handleAutonomyPolicy(
   await fulfillJson(route, policy);
 }
 
+async function handleProfileRoute(
+  route: Route,
+  pathname: string,
+  authStatus: FixtureAuthStatus,
+  modelBlocker: LiveRuntimeFixtureOptions["modelBlocker"],
+): Promise<boolean> {
+  if (pathname === "/api/coding-sidecar/gateway/profile") {
+    const profile =
+      modelBlocker === undefined
+        ? sourceProfile()
+        : { status: "unavailable", reason: modelBlocker };
+    await fulfillJson(route, profile);
+    return true;
+  }
+  if (pathname === "/api/coding-workbench/codex-subscription/profile") {
+    await fulfillJson(route, codexProfile(authStatus));
+    return true;
+  }
+  return false;
+}
+
 async function handleFoundationRoute(
   route: Route,
   pathname: string,
   authStatus: FixtureAuthStatus,
+  modelBlocker: LiveRuntimeFixtureOptions["modelBlocker"],
 ): Promise<boolean> {
   // Restore-time re-verification (release-audit F-09b): restoring surfaces run the #447
   // reconciliation pass before claiming a persisted binding, so the fixture must answer it the
@@ -167,7 +190,7 @@ async function handleFoundationRoute(
   }
   if (route.request().method() !== "GET") return false;
   if (pathname === "/api/models") {
-    await fulfillJson(route, modelCatalog());
+    await fulfillJson(route, modelCatalog(modelBlocker));
     return true;
   }
   // The pairing dimension of readiness (release-audit F-08/RG-12) reads the workspaces endpoint,
@@ -189,15 +212,7 @@ async function handleFoundationRoute(
     await fulfillJson(route, { instances: [activeWorkspace().instance] });
     return true;
   }
-  if (pathname === "/api/coding-sidecar/gateway/profile") {
-    await fulfillJson(route, sourceProfile());
-    return true;
-  }
-  if (pathname === "/api/coding-workbench/codex-subscription/profile") {
-    await fulfillJson(route, codexProfile(authStatus));
-    return true;
-  }
-  return false;
+  return handleProfileRoute(route, pathname, authStatus, modelBlocker);
 }
 
 async function handleRepositoryFixtureRead(route: Route, pathname: string): Promise<boolean> {
@@ -484,10 +499,39 @@ async function handleRuntimePost(
     else await refuseStart(route, options.startRefusalCode);
     return true;
   }
+  // The fixture run never asks. Unanswered, this read reached the real server, which knows no
+  // fixture run, and every running fixture Workbench said its questions could not be read. A spec
+  // that needs a question or a refused read routes the path itself after the install.
+  if (pathname.endsWith(`/runs/${FIXTURE_RUN_ID}/questions`)) {
+    await fulfillJson(route, {
+      session: "active",
+      questions: [],
+    } satisfies CodingWorkbenchRuntimeQuestionsChannelPayload);
+    return true;
+  }
   if (pathname.endsWith(`/${FIXTURE_RUN_ID}/approvals`))
     return handleApprovalCommand(route, fixture);
   if (await handleRunCommand(route, pathname, fixture)) return true;
   return handleRecoveryCommand(route, pathname, fixture, options);
+}
+
+// The window id of a mocked Workbench is the same in every journey, so a draft saved to the shared
+// server would be waiting in the next journey's composer whenever a test ends before the clear is
+// saved. Each page keeps its own drafts instead, which still survive a reload of that page.
+async function installDraftRoutes(page: Page): Promise<void> {
+  const drafts = new Map<string, { text: string; revision: number }>();
+  await page.route("**/api/coding-workbench/drafts/*", async (route) => {
+    const id = new URL(route.request().url()).pathname;
+    const current = drafts.get(id) ?? { text: "", revision: 0 };
+    if (route.request().method() !== "PUT") {
+      await route.fulfill({ json: current });
+      return;
+    }
+    const { text } = route.request().postDataJSON() as { readonly text: string };
+    const saved = { text, revision: current.revision + 1 };
+    drafts.set(id, saved);
+    await route.fulfill({ json: saved });
+  });
 }
 
 export async function installRuntimeRoutes(
@@ -516,7 +560,7 @@ export async function installRuntimeRoutes(
       await handleAutonomyPolicy(route, runtimeOptions.deploymentCeiling, autonomy);
       return;
     }
-    if (await handleFoundationRoute(route, pathname, authStatus)) return;
+    if (await handleFoundationRoute(route, pathname, authStatus, options.modelBlocker)) return;
     if (await handleEditorSnapshotRoute(route, pathname, fixture)) return;
     if (await handleCodexSetupRoute(route, pathname, fixture)) return;
     if (route.request().method() === "GET") {
@@ -527,4 +571,6 @@ export async function installRuntimeRoutes(
     }
     await route.continue();
   });
+  // Registered last, so no broader route above answers for a draft.
+  await installDraftRoutes(page);
 }

@@ -54,9 +54,10 @@ Windows npm runtime package's own supervisor (proposed 2026-11-09, pending repos
 
 1.10 — One-step Windows setup amends D19 (2026-11-17): a healthy `keiko start` installs or repairs
 the broker itself, at most one UAC prompt per helper pin, so installing and updating Keiko brings
-the service along; the Workbench offers Repair instead of a terminal command, and a full
-`keiko uninstall` removes the service in the same command. An installation managed outside the app
-(ADR-0121 D9) sets up no service and offers no Repair.
+the service along; the Workbench offers Repair instead of a terminal command. A full
+`keiko uninstall` leaves the machine-wide service in place and says so; its owner removes it with
+`keiko gateway-service uninstall`. An installation managed outside the app (ADR-0121 D9) sets up no
+service and offers no Repair.
 
 1.11 — #4068 adds D21 (2026-11-19): the runtime supervisor confines every Windows run itself, as
 the signed-in standard user, in an AppContainer without network capabilities whose only way out is
@@ -228,6 +229,50 @@ is recorded under its own request. A run whose own launch met the question never
 that, never the answer, so its task stands where the run before it left it, also after a restart.
 macOS is unchanged: its Seatbelt confinement stays in place without the process
 guard.
+
+1.25 — #4931 amends D21 (2026-12-23, owner decision): on Windows a person can decide per project
+whether its runs work inside the supervisor's sandbox, the default, or like OpenCode alone, without
+it and with the shell. The choice belongs to the repository, so every branch and every worktree
+Keiko manages for it follows. For an available folder, the panel and a run read the choice under the
+id the operating system gives that folder's current name. A workspace made under another name
+keeps the sandbox setting. Each choice carries the folder identity. A run uses the standalone
+setting only while it can prove that identity at the current location. When the folder is
+unavailable, the panel can display the saved preference under its exact project registration so
+the person can withdraw it. A Workbench holding the last verified checkout name can use that name
+for withdrawal when both paths are unavailable and the saved choice still belongs to that
+registration and checkout. Applying standalone still requires live folder identity and a current
+revision. The choice names the registered project it was made for and ends with that project's
+removal. A worktree does not name a project opened below its repository's folder, so while such a
+project is in the sandbox every managed worktree of the repository is. The choice is stored with a
+revision, read when a run starts and never changes a run that is working. A run started by choice
+records the reason `chosen-standalone` beside the same unavailable-guard marker, so no surface shows
+it as confined. The choice is offered only once the shell of such a run is released
+(`WINDOWS_RUN_CHOICE_RELEASED`); until then a stored one has no effect.
+
+1.26 — #3897 amends D21 (2026-12-24): when Keiko ends a live run without the supervisor, the end
+counts as proven only while the final process list shows no process that may be the run's and that no
+list linked to it. Otherwise the result is the existing root-only one, which releases the run in the
+same way. The check of an interrupted run at startup covers the processes observed for that run.
+
+1.27 — #3897 amends D21 (2026-12-25): on Windows a local MCP server configured in Settings stays
+available to a sandboxed native run through Keiko's relay, although its process runs outside the
+run's sandbox ("Local MCP servers" in D21).
+
+1.28 — D21 amendment (2026-12-28, owner decision, #4931). For native Windows Workbench
+tasks this replaces both 1.25 decisions. Admission and launch always select standalone execution.
+The model's commands have the signed-in user's Windows rights. The same modes, tools and approval
+rules as on macOS apply. The run does not consult the project choice or probe the supervisor.
+Old preferences and chat history are readable by older stores and have no effect on new runs.
+One information message per installation explains the rights and approvals. Run details retain
+the explanation. The installation's user preferences hold the display marker. Keiko's own check
+step of such a task follows the same decision, applied on 2027-01-01: where Windows does not start the
+supervisor or the step Node.js, it goes on without the sandbox and asks nobody. Trust in the
+project's scripts is still asked for. Windows project checks outside the Workbench keep their own
+protection rules.
+
+When the Workbench restores a finished Windows run from before standalone execution, the
+installation notice uses the current runtime's command policy. The run details keep the recorded
+protection of that run. A live run still reports a supervisor failure of its own.
 
 ## Context
 
@@ -440,7 +485,11 @@ by its filesystem boundary. These fixture facts do not certify Seatbelt command 
 assured execution route, FIPS certification or support for external provider modules.
 
 On macOS, approved npm scripts can invoke the npm distributed with the running Node.js.
-For Homebrew Node installed in a versioned keg in `/opt/homebrew` or `/usr/local`,
+For Homebrew Node installed in a versioned keg, Keiko derives the prefix from the runtime's
+own Cellar path. The environment and the project cannot select another prefix. With a custom
+prefix each component must contain only ASCII letters, digits, spaces, dots, underscores or
+hyphens and must be a canonical path component. Library reads cover direct dylibs, the OpenSSL
+3 legacy provider and versioned ICU little-endian data under the corresponding formulae.
 `executionRootSystemReadRoots` includes the relocated `lib/node_modules/npm` package under
 that same prefix. Other global packages remain outside this grant. The step retains its
 execution-root write restriction and network policy.
@@ -551,12 +600,18 @@ kill its target. Every gateway command runs in a PID namespace (`bwrap --unshare
 Bubblewrap's reaper as process 1, or `unshare --pid --fork`), without requiring a `/proc` remount.
 Commands therefore see the host's `/proc`, whose process numbers are not their own. Before it exits,
 the namespace launcher ends what the target left behind, so the run ends as a whole and nothing
-keeps the reaper waiting. Two gaps remain, both with Bubblewrap only and inside the isolated network
-namespace. Where the parent-death signal has no effect, a target that kills or suspends its own
-namespace launcher can leave processes behind; `--as-pid-1` would close this, but Node.js does not
-reap orphans, and a command that waits for its stopped background process would then wait forever.
-And a signal in the first milliseconds can end the outer Bubblewrap process before it has armed the
-parent-death signal, which leaves its waiting setup process behind before any target has started.
+keeps the reaper waiting. During launch the host puts Bubblewrap in a separate process group.
+A forwarded interrupt, hangup or termination, or a host relay failure before readiness, ends that
+group together. The waiting setup helper can already exist before the parent-death signal is armed.
+The group belongs to the host only until the first ready message. At that point the namespace
+launcher owns target shutdown through the existing private channel. The host signals the group at
+most once while the original child is live. It never signals a reaped leader's number.
+
+A direct kill of the outer process that bypasses the host during setup can still leave the helper
+behind. Where parent-death signals have no effect, a target that kills or suspends its own namespace
+launcher can leave processes in the isolated network namespace. The `--as-pid-1` alternative requires
+an orphan reaper. Node.js does not reap orphans, so a command waiting for stopped background work
+could then wait forever.
 
 The original V2 service launch additionally opts in to a bounded reverse route using
 `KEIKO_LINUX_GATEWAY_SERVICE=1`. Ordinary gateway commands do not opt in. The same anonymous IPC
@@ -899,6 +954,15 @@ apply to the host. A package that needs a disabled install script remains unsupp
 npm 11.16.0 control qualifies one Linux native binding and one exact-file Vitest test, not generic
 native-build or complete OpenCode parity.
 
+Both dependency consumers refuse a stale lockfile before running npm. The effective npm
+lockfile must cover the declared workspace packages at their npm locations, respect workspace
+exclusions and match their `dependencies`, `devDependencies`, `optionalDependencies` and
+`peerDependencies`. The check honours shrinkwrap precedence and rechecks the manifest, sources
+and pins at spawn. If the
+check fails, the verification report gives the closed `lockfile-mismatch` reason and asks
+the person to restore the matching declarations or update and review the lockfile. A project
+without a lockfile can still use the existing governed bootstrap.
+
 The installed tree is shared with whatever else runs in the workspace. The native coding runtime's
 shell runs on the host. A Linux container selected for verification on macOS needs Linux bindings,
 so an install for the measured Linux target replaced the host's native bindings and broke every
@@ -947,7 +1011,8 @@ missing; Seatbelt steps share the host's tree with the shell and install it unde
   written and still held to the approved-registry rule after npm exits;
 - keeps every other rule of this decision: the source checks, the project `.npmrc` admission, the
   empty HOME, the egress proxy to the approved registry, the limits and the receipt;
-- leaves a tree npm finished alone. npm writes its hidden lockfile
+- leaves a tree npm finished alone, and refuses one built for another operating system without
+  touching it (below). npm writes its hidden lockfile
   (`node_modules/.package-lock.json`) last in a completed install, so a hidden lockfile newer than
   `package.json` and the lockfiles marks a tree npm finished for them: the person's own install, one
   the shell made through the repository credential relay (ADR-0184), which names a registry this
@@ -965,15 +1030,25 @@ missing; Seatbelt steps share the host's tree with the shell and install it unde
   `install-scripts-required` (the root or a workspace member names `preinstall`, `install` or
   `postinstall`, or holds a `binding.gyp` without `gypfile: false`, for which npm runs `node-gyp
   rebuild`, and no tree exists, so a fresh tree would lack that script's output),
-  `lockfile-mismatch` (the root lockfile's own entry, or a member entry it records, no longer
-  records the manifest's `dependencies`, `devDependencies`, `optionalDependencies` or
-  `peerDependencies`; `npm ci` refuses the same state), and `package-manager-unsupported` (a Yarn
-  or pnpm project without its installed tree).
+  and `package-manager-unsupported` (a Yarn or pnpm project without its installed tree).
 
 The install scripts of the project's dependencies are not refused: many packages declare one they
 work without (esbuild checks its binary there), and refusing them would refuse most projects. A
 dependency that needs its script, such as a native addon built from source, is left incomplete; the
 project's check then fails in the shell and nothing is reported as verified.
+
+A tree built for another operating system (2026-12-25, FU-1219-52.3). An install inside a Linux
+container over a folder of this computer leaves a finished tree without this host's native packages.
+Left alone, the check ran on it and failed as if the project had. npm's hidden lockfile records each
+platform package it installed with its `os` and leaves out the variants it did not install, so the
+tree itself shows it (`installedPlatform.ts`): a package names optional packages of which none
+installed runs on this system, at least one is bound to another, and one it names is missing. Such a
+tree is refused as `installed-platform-foreign` before any step runs, and it stays untouched, because
+the container may be using it; the person installs again on this computer. The same check follows
+every install, for the measured target where there is one, because npm may exit 0 and leave the other
+system's packages in place. It proves an operating system only. Another CPU is not refused, since
+Rosetta and Windows on Arm run x64 packages, and neither is another libc, a tree without platform
+packages, or a Yarn or pnpm tree, which has no such record.
 
 Keeping npm's record of the sources (2026-12-24, #4967). npm trusts its hidden lockfile only while
 no `node_modules`, package or workspace member folder is newer. A check that writes a tool cache
@@ -1042,6 +1117,10 @@ where that is safe: a negated pattern is ignored, since it only removes members.
 cannot be enumerated cannot be checked, so a pattern that uses glob syntax other than `*` and `**`,
 that reaches a folder a symbolic link places outside the workspace, or whose search passes its
 bounds refuses the bootstrap (`refused`, `workspaces-unresolved`).
+A check of one member installs at the root whose `workspaces` name it, where npm keeps the one tree
+of all members. A root that declares nothing itself still installs what its members declare. A list
+that cannot be resolved does neither: the install stays in the member's folder, and such a root has
+nothing to install.
 Each entry of `package-lock.json`, `npm-shrinkwrap.json` and npm's hidden lockfile of the installed
 tree must be the workspace itself, a folder or link inside it, a package bundled in its parent's
 tarball, or a package fetched from the approved registry's origin, or over HTTPS from npm's public
@@ -1243,6 +1322,13 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   runtime's `PATH`. A managed task worktree is read the same way. Each capability is
   `keiko.workspace.<32 hex>`, derived from the directory's canonical path. The mapped tool profile
   changes files through Keiko's facade, so the confined runtime never writes the worktree itself.
+  The native profile's tools write files themselves (2026-12-23, #3897): its tree gets modify on the
+  workspace in place of that capability, revoked with the tree's other grants, and a linked
+  worktree's common Git directory becomes readable through a capability of its own. The relay still
+  reaches the gateway only, so a native run is admitted there with loopback-only egress in every
+  mode. These grants only add access, so they do not carry the write protection inside the workspace
+  that macOS and Linux have. The Windows native candidate requires installed-product qualification
+  under a standard desktop account before release.
   No other path is granted. The state directory is owner-private with inheritable entries, and a
   resumed run's database copy is handed back to that inherited DACL (ADR-0182), so the tree's grant
   reaches every file there.
@@ -1303,6 +1389,11 @@ packet and before the broker open (`native/runtime-supervisor/windows/gateway_gr
   that no tree existed, so the start reports the refusal and not `runtime-reap-unproven`; every
   refusal after the job exists, including `gateway-admit`, keeps its tree under the normal reap
   proof.
+  A direct Windows launch also settles with `runtime-supervisor-refused` when the operating
+  system refuses creation of the runtime itself. The typed creation error identifies the step.
+  The Workbench asks the person to have IT check whether OpenCode may start. The
+  `runtime.confinement.failed` line carries the closed `windowsRuntimeSpawn` outcome. A refused
+  helper alone cannot establish that the runtime was refused.
 - **Evidence.** `runtime.confinement.spawned` records `backend: windows-wfp`,
   `childExecutablePolicy: appcontainer-inherited`, the number of tree grants and whether a worktree
   capability applied. It never records a path or a capability name.
@@ -1395,8 +1486,7 @@ timed out (10060) before the exemption.
 Amended by D21 (2026-11-19): no launch uses this broker any more. `keiko start` no longer installs
 or repairs it, readiness no longer reads its state, and the Workbench offers no Repair; the bullets
 on automatic setup, visibility and Repair below describe the retired path. The explicit
-`keiko gateway-service` command and its removal by a full `keiko uninstall` remain, so a machine
-that carries the service from an earlier release can be cleaned up.
+`keiko gateway-service` command remains for an operator who administers the machine-wide service.
 
 Issue #4068 needs the D18 broker on a customer machine. `keiko gateway-service
 <status|install|repair|uninstall>` owns that lifecycle (proposed 2026-11-02, pending repository-owner approval):
@@ -1482,11 +1572,11 @@ Issue #4068 needs the D18 broker on a customer machine. `keiko gateway-service
   answers `gateway-service-managed-outside` for any broker state that is not ready, because Keiko
   installs no system service there; a broker an administrator installed is still used. The launch
   stays fail-closed regardless of the last reading.
-  A full `keiko uninstall` removes the service too, through the same `keiko gateway-service
-  uninstall` (one UAC prompt), before the installation's own helper is deleted. A declined approval
-  or a guard that still protects a live tree keeps the service, names the command that removes it
-  later, and lets the rest of the uninstall continue; `--scripts`/`--launchers` alone and
-  `--dry-run` never touch it.
+  The service registration and installed binary identify a machine-wide service. Without a binding
+  to one Keiko installation, `keiko uninstall` reports that any installed service stays in place.
+  An operator who owns the service can use
+  `keiko gateway-service uninstall` before removing the app. That command describes the bounded
+  wait and how to decline Windows approval.
 - **Standard users.** Status and launch read the running broker's image path from the service
   configuration. The default service DACL lets an interactive user read it, while the LocalSystem
   process itself denies that user `PROCESS_QUERY_LIMITED_INFORMATION`. On 2026-11-06 (#4068) a
@@ -1525,7 +1615,7 @@ execution-root boundary (D9) in this order:
    daemon permits reselection. A policy denial or inconclusive probe does not.
 2. without one, the pinned runtime supervisor's step backend (`windows-appcontainer`, D21);
 3. without a usable supervisor, only a live Windows Coding Workbench may use an approved
-   host step, and only after the person allowed checks without the sandbox (D21, 1.25). The editor, workflow checks and other callers retain the strict refusal.
+   host step, without a question (D21, 1.28). The editor, workflow checks and other callers retain the strict refusal.
 
 The Workbench probes a verified private copy before executing the plan. A missing or
 policy-refused optional image requires a verified runtime discovery. A bad pin never permits
@@ -1534,6 +1624,11 @@ including after waiting for a command slot. Project commands run on a private co
 temporary home. The person's file permissions and network policy apply. The report records
 inherited network access without OS enforcement. Keiko records the decision in
 `editor.verification.workspace` and the reason in `runtime.process-guard.unavailable`.
+
+A native Windows run (#3897) can also start without the supervisor when the composition reports, for
+that project, that the person chose the conditions of OpenCode alone. The run reads that answer at
+its start and records it as `chosen-standalone`. Until a composition supplies the choice, and
+whenever it reports none, the run uses the supervisor.
 
 A targeted test under enforced isolation keeps its synthesized invocation. On the Windows
 Workbench host, every mode including Full access requires a current human grant for package
@@ -1637,12 +1732,32 @@ standard user without administrator rights, in the npm, npm-folder and standalon
 confinement stays. The D18/D19 broker could not meet that order: its installation, its repair after
 every helper change and its loopback exemption each need an administrator.
 
+**Local MCP servers (decision of 2026-12-25, #3897).** On Windows Keiko starts a local MCP server
+from Settings itself, with the person's rights and in the lifetime scope ADR-0181 describes, not in
+a run's AppContainer. A native run in the sandbox reaches such a server only through Keiko's
+run-bound MCP relay, as the mapped profile already does, with the same approvals and grants:
+the person chooses the servers for each task, a Plan turn only reads, and server resources stay closed.
+Reason: the person chose the program in Settings, a run cannot configure another one, and each tool
+call passes the run's policy; leaving these servers out would take tools away that Windows runs have
+today. The sandbox therefore does not bound what such a program does. Settings
+says so in one line above the server list, and `coding-runtime.native-mcp-local.outside-sandbox`
+records the count at the start of the run. A local server without a bound relay stays out of every
+Windows run, and a sandboxed run on any other platform leaves every local server out. macOS runs have
+no such isolation mode, so nothing changes there.
+
+For the configured local server, keep the Windows Job Object whenever the verified helper
+works. The Workbench's decision to skip its own probe (1.28) concerns task commands. A local
+MCP connection has its own lifetime, often across tasks. When Windows refuses creation of the
+verified helper or its capability check gets no usable reply, the host owns the stdio worker
+directly and applies the process identity and cleanup checks of 1.26 (ADR-0181). This choice
+changes neither the relay nor which servers and tools a task may use.
+
 **Runtime selection (#4931).** The following relay guarantees apply to the guarded path.
 The Workbench verifies the sidecar, approval and declared native pins before deciding whether
 Windows can use its optional supervisor. On Windows x64, a missing or policy-refused supervisor
 leaves no executable binding for that image. If the private copy cannot be created or started
-for the same reasons, the Workbench asks the person, and only their yes selects the same governed
-plain-child path (1.25). This includes
+for the same reasons, the Workbench selects the same governed plain-child path without a question
+(1.28; from 1.25 to 1.27 only the person's yes did). This includes
 a prerequisite volume or owner inspection whose PowerShell host never identified itself with
 Keiko's start marker (ADR-0182 D7). The runtime and Workbench checks share this rule. Neither may
 execute the unverified copy. A refusal, a malformed answer or a timeout after that marker still
@@ -1658,6 +1773,14 @@ tree. A failed handshake or an interrupted start retains the notice on the recov
 A Start refused before launch adds no notice.
 Proof of tree cleanup requires the spawned root's exit, a readable final table, absence of the root
 identity and absence of known descendants, including descendants first observed in that table.
+The stop of a live run also checks for processes created no earlier than the root whose parent is
+gone or whose parent's PID belongs to a younger process. Two complete process tables can rule out
+such a process while its PID and creation time still match. Both tables must show the exact identities
+in a chain to a process that predates the root or was already established as foreign. Every parent must
+predate its child, and no known or possible run descendant can become a foreign anchor. This evidence
+lasts only while the same process identity remains visible. An unlinked process of unknown ancestry is
+never signalled. Keiko issues the `root-exited` receipt and records `unlinked-process` in the Activity
+Log, so the person can continue working or pairing a browser without a complete cleanup receipt.
 A tree-wide stop requires a fresh matching root identity. Otherwise Keiko can stop only the
 root through the original child handle and sweep independently identified descendants.
 Force shares a pending root observation or samples once more before the handle stop while
@@ -1738,7 +1861,8 @@ Stream drain, disposal and authority revocation must still complete before relea
 never proves descendant absence. Unobserved children may survive. A missing root exit or a known
 descendant excludes these paths. The graceful and forced shutdown deadlines are unchanged.
 Process snapshots cannot establish membership through an intermediate parent that was never
-observed. The cleanup receipt describes the observed process tree. D20 governs checks separately.
+observed. Without the supervisor, a stop therefore does not reach a process whose parent ended
+between two lists, while the runtime's own background jobs end with it. The cleanup receipt describes the observed process tree. D20 governs checks separately.
 
 **After an interrupted plain run (#4931).** The private run ledger records the child PID at
 spawn and binds its creation time on the first direct-child observation, with boot time when
@@ -1747,7 +1871,8 @@ process beside later work (#4966). An absent root or a changed boot time complet
 time match on an unambiguous tree permits an immediate `taskkill /T /F`. A fresh list checks
 the observed family afterwards. A missing identity, refused query, mismatch or uncertain
 stop leaves a note at that run that files may still change. The note offers a new worktree and
-holds nothing. Every later start checks again until the end is proven.
+holds nothing. New browser pairings alone wait for this check, for at most 60 seconds (ADR-0141 D2).
+Every later start checks again until the end is proven.
 
 Keiko saves a pending check before querying Windows. If saving the result fails, the
 bootstrap actor retries the same result once and retains it for later status reads in
@@ -1792,6 +1917,13 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   directory, an inheritable one for its content and no deny entry for that group, writes nothing:
   a runtime an administrator installed under `Program Files` cannot take a user's entry and does
   not need one. Write grants always take the tree's own entry.
+- **Program search path.** Before encoding a relayed launch, Keiko keeps absolute, resolved
+  `PATH` entries covered by the launch's filesystem grants or an existing `ALL APPLICATION
+  PACKAGES` read-and-execute ACL for the directory and its contents. The inbox PowerShell probe
+  reads this ACL in either language mode. Windows still decides file access and executable
+  admission when a child opens or starts a program. This prevents a per-user installation outside
+  those grants from raising an access error during OpenCode's executable search. The launch
+  records the omitted entry count through `runtime.confinement.spawned`.
 - **Evidence.** The supervisor pin, its size and its source-tree digest are built by the
   `relay-confinement` job of `windows-gateway-confinement.yml` (MSVC, `/Brepro`) and shared by the
   npm runtime package and the portable payload. That job also runs the relay rules
@@ -1916,17 +2048,16 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   Keiko starts the Windows start checks of the supervisor and the workspace reader when it starts
   to listen, and again on a Workbench open. A check also runs on first use; the supervisor's also
   before a start that has no good answer from the last one, unless the person has already allowed
-  runs (1.25). It sends no project
+  runs (1.25 of 2026-12-24). It sends no project
   input. A slow start is no refusal: no caller receives a verdict, and no run goes
   on without its guard, until the program has answered or has stayed silent for 60 seconds. A
   program silent that long is treated like the message program application control puts in its
-  place: Keiko asks the person first (1.25), after a yes the run takes the governed plain-child
-  path, and later callers are told at once. Asked again after a refusal, it gets 5 seconds
+  place: a Workbench check goes on without the sandbox (1.28), and later callers are told at once. Asked again after a refusal, it gets 5 seconds
   before that refusal answers. Keiko keeps watching that one program and accepts a
   late reply for later runs after rechecking the installed file. The time each verdict took is
   recorded (`runtime.windows-start-check.completed`). A project check waits for the same verdict:
   no execution path starts before it, and a supervisor silent for 60 seconds takes the check to the
-  governed host route only after the person's yes (1.25). A late reply brings the next check back
+  governed host route without a question (1.28). A late reply brings the next check back
   into its boundary. A check outside the Workbench's host route
   (`keiko verify`, the editor, workflow stages, governed commands) asks the same start check before
   it frames a step: a supervisor that could not be started, did not identify itself or stayed silent
@@ -1985,7 +2116,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     create the private Node.js probe, or the probe exits without identifying itself or gives no
     answer within the startup bound, a Workbench project check with a confirmed supervisor can
     select the existing host route for that check. The host route still requires the person's script
-    trust in every mode and, since 1.25, the person's yes to checks without the sandbox. A creation
+    trust in every mode; since 1.28 nobody is asked about the missing sandbox. A creation
     refusal is evaluated again for the next check. A probe without
     an answer is not ended: later checks share it, so no second program starts, and a slow but
     genuine Node.js that identifies itself late brings the next check back into its boundary.
@@ -2196,13 +2327,18 @@ supervisor cannot start, reports that the monitor was unavailable before creatin
 process, or cannot carry the validated Seatbelt profile within the native launch wire's size bound.
 The fallback launches through `/usr/bin/sandbox-exec` and retains the same run
 policy, authority and workspace checks. Seatbelt owns the fallback tree's shutdown and reap proof.
-The fallback also applies to gateway runs when the supervisor or the system extension does not
-start. It has **no Endpoint Security process-exit proof**: the Endpoint Security process guard is
-absent, so no native monitor attests that every descendant has exited, and the run's confinement
-rests on the Seatbelt profile alone. On the `keiko-native` profile the fallback keeps the native resource monitor's sampled bounds: resident memory at a quarter of host memory and 1,024 processes, sampled once per second, after which the member's processes are ended. The `keiko-gateway` profile has no such monitor on the fallback; the gap is tracked in #4947. The run records the missing process guard and the UI shows a
-calm hint (no red, no blocked colour), worded to be true during and after the run. The packaged runtime's
-signature, seal and qualification receipt still verify before any run is offered. A missing Seatbelt
-backend or an ambiguous supervisor outcome leaves the launch fail-closed. The gateway-only
-profile still requires proof that its entire tree ended. Where Seatbelt cannot provide that proof,
-the run moves to `recovery-required`.
+Only the `keiko-native` profile admits the sandbox member that samples resident memory and
+process counts once per second. It ends the member's processes above a quarter of host memory or
+1,024 processes. The run records the missing process guard and the UI shows a calm hint during
+and after the run. The packaged runtime's signature, seal and qualification receipt still verify
+before any run is offered. A missing Seatbelt backend or an ambiguous supervisor outcome leaves
+the launch fail-closed.
 
+The `keiko-gateway` profile requires the native guard. If the guard cannot start or cannot carry
+the profile, Keiko records a confinement failure and refuses the fallback before spawning the
+runtime. Allowing the member's shell and Perl interpreter would widen the executable policy.
+
+The same restriction applies to direct macOS development and evaluation starts. The gateway
+profile cannot run the member that proves an empty sandbox after the root exits. These lanes
+refuse that profile before creating a tree. A native run that loses its member still requires
+recovery until the entire tree is proven gone.

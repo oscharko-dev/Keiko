@@ -1,3 +1,4 @@
+import { withGitHubPodReadRule } from "./github/chatSourceNotice.js";
 import { githubChatReviewRequest, type GitHubChatReviewRequest } from "./github/reviewIntent.js";
 import { browserChatMessages } from "./chat-message-projection.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
@@ -7,7 +8,7 @@ import {
   buildMemoryResult,
   catalogDispatchErrorResult,
   chatClosedResult,
-  parseClientTurnId,
+  parseChatTurnAdmission,
   parseMemoryRequest,
   logChatRejection,
   rememberRequestRefusedIn,
@@ -16,11 +17,7 @@ import {
   type ParsedConversationMemoryRequest,
 } from "./chat-handlers.js";
 import { memoryOffRememberNoticeFor, withMemoryPromptAdmission } from "./memory-turn-enablement.js";
-import {
-  chatToolTurnCancellationSignal,
-  createChatToolTurn,
-  scopeChatToolTurn,
-} from "./chat-tool-runtime.js";
+import { chatToolTurnCancellationSignal, prepareScopedChatToolTurn } from "./chat-tool-runtime.js";
 import { connectedFolderConfigurationDigest } from "./connected-folder-chat-authority.js";
 import type { ConnectedFolderToolSource } from "./connected-folder-chat-turn.js";
 import { answerEvidencePacks } from "./connected-folder-tool-evidence.js";
@@ -40,6 +37,7 @@ import {
 } from "./content-redactor.js";
 import { withChatOutageWindow } from "./chat-model-wait.js";
 import { bufferedChatRequestDeps } from "./chat-buffered-model-status.js";
+import { withChatTurnBrowserSession } from "./chat-browser-session-authority.js";
 import { releaseSourceDeliveryReporter } from "./chat-source-delivery-store.js";
 import { folderDeliveryObserver, withSourceDeliveryRequest } from "./chat-source-delivery.js";
 import { promptFitRedactor } from "./grounded-prompt-redactor.js";
@@ -144,6 +142,7 @@ import {
   connectedContextOmittedCounts,
   CONNECTED_CONTEXT_SCHEMA_VERSION,
   DEFAULT_EXPLORATION_BUDGET,
+  hasSemanticContext,
   isValidScopePath,
   type ConnectedContextPack,
   type ContextExcerpt,
@@ -158,6 +157,7 @@ import {
   MAX_DESKTOP_CHAT_INPUT_BYTES,
   MAX_DESKTOP_CHAT_INPUT_CHARS,
   type ConversationMemoryResultWire,
+  type ChatDraftSubmission,
   type GroundedAnswer,
   type GroundedAnswerContextPackSummary,
   type GroundedEvidenceCitation,
@@ -305,6 +305,7 @@ import {
 import { persistGroundedExchange } from "./grounded-message-persistence.js";
 import { awaitInitializedConversationReadiness } from "./gateway-readiness.js";
 import {
+  invalidConversationModelResult,
   captureConversationReadinessAdmission,
   mappedConversationReadinessError,
   validateConversationReadinessAdmission,
@@ -530,6 +531,7 @@ export interface AskInput extends GroundedRetrievalContinuityInput, GitHubChatRe
   readonly retrievalContent?: string | undefined;
   readonly chatId: string;
   readonly content: string;
+  readonly draftSubmission?: ChatDraftSubmission | undefined;
   readonly clientTurnId?: string | undefined;
   readonly expectedGroundingScopeIdentity?: string | undefined;
   readonly expectedSkillSelectionRevision?: number | null | undefined;
@@ -572,6 +574,7 @@ function parseGroundedExtras(
   Pick<
     AskInput,
     | "clientTurnId"
+    | "draftSubmission"
     | "expectedGroundingScopeIdentity"
     | "expectedSkillSelectionRevision"
     | "memory"
@@ -589,8 +592,8 @@ function parseGroundedExtras(
     return { kind: "err", result: expectedSkillSelectionRevision };
   const memory = parseMemoryRequest(obj.memory);
   if (isRouteResult(memory)) return { kind: "err", result: memory };
-  const clientTurnId = parseClientTurnId(obj.clientTurnId);
-  if (isRouteResult(clientTurnId)) return { kind: "err", result: clientTurnId };
+  const admission = parseChatTurnAdmission(obj);
+  if (isRouteResult(admission)) return { kind: "err", result: admission };
   const expectedGroundingScopeIdentity = parseExpectedGroundingScopeIdentity(
     obj.expectedGroundingScopeIdentity,
   );
@@ -603,7 +606,7 @@ function parseGroundedExtras(
       ...(memory === undefined ? {} : { memory }),
       ...review,
       ...(expectedSkillSelectionRevision === undefined ? {} : { expectedSkillSelectionRevision }),
-      ...(clientTurnId === undefined ? {} : { clientTurnId }),
+      ...admission,
       ...(expectedGroundingScopeIdentity === undefined ? {} : { expectedGroundingScopeIdentity }),
     },
   };
@@ -880,10 +883,7 @@ function resolveGroundedModelId(
   const modelId = requestedModelId ?? chat.selectedModel;
   const capability = chatCapability(deps, modelId);
   if (capability?.kind !== "chat") {
-    return {
-      status: 400,
-      body: errorBody("BAD_REQUEST", "modelId must be a configured chat model id."),
-    };
+    return invalidConversationModelResult(capability !== undefined);
   }
   return modelId;
 }
@@ -988,6 +988,7 @@ export interface GroundedGatewayPromptOptions {
   readonly ownAssessmentPolicy?: OwnAssessmentPolicy | undefined;
   /** #4098: the Chat content policy the system prompt states; absent keeps the default prompt. */
   readonly contentRedaction?: ContentRedactionPolicy | undefined;
+  readonly gitHubUnavailableNotice?: string | undefined;
   readonly modelInputTokensMax?: number | undefined;
   readonly callerInputTokensMax?: number | undefined;
   readonly tokenAccounting?: ContextProfile["tokenAccounting"];
@@ -1487,9 +1488,7 @@ export function fittedGroundedGatewayPrompt(
       { ...fitted.pack, files: [] },
       redactor,
       -1,
-      options?.ownAssessmentPolicy,
-      options?.protectedSkill,
-      options?.contentRedaction,
+      options,
     ),
     sentReferenceCount: promptExcerptCount([fitted.pack]),
     availableReferenceCount: promptExcerptCount([pack]),
@@ -1558,10 +1557,9 @@ export function evidenceProvenanceLine(
   provenance: EvidenceAtom["provenance"],
   redactor: Redactor,
 ): string {
-  const label =
-    provenance.kind === "semantic-search" || provenance.tool.startsWith("repo.semanticSearch:")
-      ? "Related semantic context (not verified as an exact literal match)"
-      : "Retrieval provenance";
+  const label = hasSemanticContext(provenance)
+    ? "Related semantic context (not verified as an exact literal match)"
+    : "Retrieval provenance";
   return `${label}: ${provenance.kind}; tool: ${redactedString(redactor, provenance.tool)}.`;
 }
 
@@ -1672,11 +1670,11 @@ function buildRawGroundedGatewayMessages(
   question: string,
   pack: ConnectedContextPack,
   redactor: Redactor,
-  omissionPathBytes?: number,
-  ownAssessmentPolicy: OwnAssessmentPolicy = "disabled",
-  protectedSkill?: MarkdownSkillDocument,
-  contentRedaction?: ContentRedactionPolicy,
+  omissionPathBytes: number | undefined,
+  options: GroundedGatewayPromptOptions = {},
 ): readonly GatewayChatMessage[] {
+  const { ownAssessmentPolicy, protectedSkill, contentRedaction, gitHubUnavailableNotice } =
+    options;
   const safeQuestion = redactedString(redactor, question);
   const userContent = [
     "Connected repository context pack:",
@@ -1701,7 +1699,10 @@ function buildRawGroundedGatewayMessages(
   return [
     {
       role: "system",
-      content: groundedSystemPrompt(ownAssessmentPolicy, "file", contentRedaction),
+      content: withGitHubPodReadRule(
+        groundedSystemPrompt(ownAssessmentPolicy, "file", contentRedaction),
+        gitHubUnavailableNotice,
+      ),
     },
     { role: "user", content: withMarkdownSkillInstructions(userContent, protectedSkill) },
   ];
@@ -1718,15 +1719,7 @@ export function buildGroundedGatewayMessages(
 
 function groundedPromptBuilder(options?: GroundedGatewayPromptOptions): GroundedPromptBuilder {
   return (question, pack, redactor, omissionPathBytes): readonly GatewayChatMessage[] =>
-    buildRawGroundedGatewayMessages(
-      question,
-      pack,
-      redactor,
-      omissionPathBytes,
-      options?.ownAssessmentPolicy,
-      options?.protectedSkill,
-      options?.contentRedaction,
-    );
+    buildRawGroundedGatewayMessages(question, pack, redactor, omissionPathBytes, options);
 }
 
 interface GroundedGatewayAnswerContext {
@@ -2027,6 +2020,7 @@ export function groundedPromptOptions(
   return {
     ownAssessmentPolicy: currentOwnAssessmentPolicy(deps),
     contentRedaction: deploymentContentPolicy(deps),
+    gitHubUnavailableNotice: deps.chatGitHubUnavailableNotice,
     ...(modelInputTokensMax === undefined ? {} : { modelInputTokensMax }),
     ...(tokenAccounting === undefined ? {} : { tokenAccounting }),
   };
@@ -2675,7 +2669,7 @@ function finalizeGroundedAnswer(workerCtx: AskWorkerCtx, output: OrchestratorOut
       userMessageId: userMessage.id,
       assistantMessageId: assistantMessage.id,
       ...(evidenceRunId === undefined ? {} : { evidenceRunId }),
-      content: assistantContent,
+      content: assistantMessage.content,
       ...singleAnswerEvidenceDeclaration(output),
       citations,
       uncertainty: buildUncertainty(output.pack, currentContentRedactor(deps)),
@@ -3245,6 +3239,8 @@ function admitGroundedUser(
   const commitTurnId = prepared.input.clientTurnId ?? randomUUID();
   const admission = deps.store.admitChatTurn(commitTurnId, newUserMessage, {
     identityContent: frozenGroundedTurnIdentity(prepared),
+    draftSubmission: prepared.input.draftSubmission,
+    correlationId: prepared.correlationId,
   });
   if (admission.kind === "admitted") {
     prepared.onAdmitted?.(admission.userMessage);
@@ -3741,9 +3737,9 @@ async function runAdmittedGroundedAsk(
 async function admitGroundedJiraTurn(
   admitted: PreparedGroundedAsk,
   deps: UiHandlerDeps,
-): Promise<Awaited<ReturnType<typeof createChatToolTurn>> | RouteResult> {
+): Promise<Awaited<ReturnType<typeof prepareScopedChatToolTurn>> | RouteResult> {
   try {
-    return await createChatToolTurn(
+    return await prepareScopedChatToolTurn(
       deps,
       groundedModelId(admitted),
       admittedGroundedUser(admitted),
@@ -3796,9 +3792,9 @@ async function executeGroundedAskInTurn(
     surface: "grounded-chat",
   });
   try {
-    const toolTurn = await admitGroundedJiraTurn(admitted, deps);
-    if (isRouteResult(toolTurn)) return toolTurn;
-    const scoped = scopeChatToolTurn(deps, toolTurn);
+    const scope = await admitGroundedJiraTurn(admitted, deps);
+    if (isRouteResult(scope)) return scope;
+    const { toolTurn, deps: scoped } = scope;
     return await runAdmittedGroundedAsk(
       toolTurn === undefined
         ? admitted
@@ -4170,7 +4166,10 @@ export async function handleGroundedAsk(
 ): Promise<RouteResult> {
   // Every grounded answer resolves its model through `modelPortFactory`, so the window's status
   // key reaches the synthesis and repair calls of every grounded path (Codex review #4).
-  const deps = withSourceDeliveryRequest(bufferedChatRequestDeps(ctx, requestDeps), ctx);
+  const deps = withSourceDeliveryRequest(
+    withChatTurnBrowserSession(bufferedChatRequestDeps(ctx, requestDeps), ctx.req),
+    ctx,
+  );
   const cancellation = createChatApprovalRequest(ctx, deps, "grounded request cancelled");
   try {
     const prepared = await prepareGroundedAsk(ctx, deps, cancellation.signal);

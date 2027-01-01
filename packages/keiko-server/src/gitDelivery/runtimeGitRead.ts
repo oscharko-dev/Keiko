@@ -39,15 +39,17 @@ import {
   type NodeGitWorktreeReaderDeps,
   readGitIndexEntries,
   readGitTreeEntries,
-  readGitBlobTextsWithin,
+  readGitBlobBytesWithin,
+  scrubGitBlobText,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { parseGitEditorUnifiedDiff } from "../gitDiffParser.js";
 import {
-  lineChangeCounts,
+  countLineChanges,
   lineDiffSide,
   searchLineChanges,
   unifiedDiffHunks,
-  type LineChangeBlock,
+  type LineCountResult,
+  type LineDiffBound,
   type LineDiffSide,
 } from "./lineDiff.js";
 import { errorKindOf } from "@oscharko-dev/keiko-activity-log";
@@ -271,25 +273,27 @@ interface DiffSearchLog {
 }
 /**
  * A diff search that stopped at a bound shows its region as one replaced block: correct, never
- * minimal. The line names the bound and the sides' line counts, so a whole-file hunk in the editor or
- * a whole-file count in a stage review is reconstructable from the log alone (AGENTS.md §8).
+ * minimal. A count that stopped there is unavailable, never the size of that block. The line names the
+ * bound and the sides' line counts, so a whole-file hunk in the editor or a stage review without
+ * numbers is reconstructable from the log alone (AGENTS.md §8).
  */
-function searchLoggedLineChanges(
+function searchLoggedLineChanges<Result extends { readonly bound?: LineDiffBound | undefined }>(
   log: DiffSearchLog,
   before: LineDiffSide,
   after: LineDiffSide,
-): readonly LineChangeBlock[] {
-  const search = searchLineChanges(before, after);
-  if (search.bound !== undefined) {
+  search: (before: LineDiffSide, after: LineDiffSide) => Result,
+): Result {
+  const result = search(before, after);
+  if (result.bound !== undefined) {
     (log.seams.activityLog ?? processServerLogSink()).write(
       activityLogEvent(
         DIFF_SEARCH_BOUNDED_OPERATION,
         { correlationId: correlationIdOrUnknown(log.correlationId) },
-        { bound: search.bound, oldLines: before.lines.length, newLines: after.lines.length },
+        { bound: result.bound, oldLines: before.lines.length, newLines: after.lines.length },
       ),
     );
   }
-  return search.blocks;
+  return result;
 }
 // The structured failure path (AGENTS.md section 8): the closed error class and the bounded frames and
 // cause chain of the failure, never its message.
@@ -404,14 +408,29 @@ export function runtimeGitStatusOfRaw(
  */
 export const RUNTIME_GIT_SIDE_MAX_BYTES = 8 * 1024 * 1024;
 
+/**
+ * The content of one side. Sides are compared and counted by their exact bytes, one character per
+ * byte (`bytes`, latin1), whatever their encoding; `shown` is the text a rendered hunk may carry. A
+ * blob is shown scrubbed, so comparing what is shown counted every masked line of an unchanged file as
+ * changed: a Java text block after a credential-like name masks the rest of the file (FU-1231-01.4).
+ */
+interface SideContent {
+  readonly bytes: string;
+  readonly shown: () => string;
+}
+const NO_CONTENT: SideContent = { bytes: "", shown: () => "" };
+
 interface DiffSides {
   readonly tooLarge: boolean;
   readonly path: string;
-  readonly before: string;
-  readonly after: string;
+  readonly before: SideContent;
+  readonly after: SideContent;
   readonly added: boolean;
   readonly deleted: boolean;
+  // Not UTF-8 text, so no hunk can show it.
   readonly binary: boolean;
+  // Binary by Git's own rule, so Git counts no lines for it.
+  readonly uncounted: boolean;
   // The worktree side holds line breaks Git's staging would convert and the conversion could not be
   // judged: the counts are unavailable, never a guess (#4491).
   readonly conversionUnknown: boolean;
@@ -422,13 +441,17 @@ interface DiffSides {
 // The patch the editor's diff parser reads: Git's own headers for the change, then the hunks of the
 // in-process line diff of the two raw sides, so a one-line edit is one hunk inside its context and
 // not a whole-file replacement (CodeRabbit review, PR #3452; lineDiff.ts says why not `git diff`).
-function unifiedPatch(sides: DiffSides, log: DiffSearchLog): string {
+function unifiedPatch(sides: DiffSides, log: DiffSearchLog): string | undefined {
   const a = JSON.stringify(`a/${sides.path}`);
   const b = JSON.stringify(`b/${sides.path}`);
   const headers = patchHeaders(sides, a, b);
-  const before = lineDiffSide(sides.before);
-  const after = lineDiffSide(sides.after);
-  const hunks = unifiedDiffHunks(before, after, searchLoggedLineChanges(log, before, after));
+  const before = lineDiffSide(sides.before.bytes);
+  const after = lineDiffSide(sides.after.bytes);
+  const shownBefore = shownSide(sides.before, before);
+  const shownAfter = shownSide(sides.after, after);
+  if (shownBefore === undefined || shownAfter === undefined) return undefined;
+  const { blocks } = searchLoggedLineChanges(log, before, after, searchLineChanges);
+  const hunks = unifiedDiffHunks(shownBefore, shownAfter, blocks);
   if (hunks.length === 0) return `${headers.join("\n")}\n`;
   return [
     ...headers,
@@ -437,6 +460,19 @@ function unifiedPatch(sides: DiffSides, log: DiffSearchLog): string {
     ...hunks,
     "",
   ].join("\n");
+}
+// The lines a hunk may show for one compared side. The scrub keeps every line break; should it ever
+// not, the changed regions would name other lines, so there is no patch rather than a wrong one.
+function shownSide(content: SideContent, compared: LineDiffSide): LineDiffSide | undefined {
+  const lines = shownLines(content.shown(), compared);
+  return lines.length === compared.lines.length
+    ? { lines, missingFinalNewline: compared.missingFinalNewline }
+    : undefined;
+}
+// Split by the compared side's ending, not the shown text's own: a masked span that ends a file
+// without a final newline is shown with its line breaks behind the marker.
+function shownLines(text: string, compared: LineDiffSide): readonly string[] {
+  return compared.missingFinalNewline && text !== "" ? text.split("\n") : lineDiffSide(text).lines;
 }
 function patchHeaders(sides: DiffSides, a: string, b: string): readonly string[] {
   return [
@@ -454,33 +490,31 @@ function diffFile(
   log: DiffSearchLog,
 ): GitEditorDiffFile | undefined {
   if ((sides.added && sides.deleted) || sides.same) return undefined;
-  if (sides.tooLarge || sides.conversionUnknown)
-    return {
-      path: sides.path,
-      layer: scope === "staged" ? "staged" : "worktree",
-      status: binaryStatus(sides),
-      binary: false,
-      hunks: [],
-      addedLines: 0,
-      removedLines: 0,
-      truncated: true,
-    };
-  if (sides.binary)
-    return {
-      path: sides.path,
-      layer: scope === "staged" ? "staged" : "worktree",
-      status: binaryStatus(sides),
-      binary: true,
-      hunks: [],
-      addedLines: 0,
-      removedLines: 0,
-      truncated: false,
-    };
-  return parseGitEditorUnifiedDiff(unifiedPatch(sides, log), {
+  if (sides.tooLarge) return fileWithoutHunks(sides, scope, "truncated");
+  if (sides.binary) return fileWithoutHunks(sides, scope, "binary");
+  const patch = sides.conversionUnknown ? undefined : unifiedPatch(sides, log);
+  if (patch === undefined) return fileWithoutHunks(sides, scope, "truncated");
+  return parseGitEditorUnifiedDiff(patch, {
     scope,
     selectedRootPrefix: "",
     processTruncated: false,
   }).files[0];
+}
+function fileWithoutHunks(
+  sides: DiffSides,
+  scope: GitEditorDiffScope,
+  why: "truncated" | "binary",
+): GitEditorDiffFile {
+  return {
+    path: sides.path,
+    layer: scope === "staged" ? "staged" : "worktree",
+    status: binaryStatus(sides),
+    binary: why === "binary",
+    hunks: [],
+    addedLines: 0,
+    removedLines: 0,
+    truncated: why === "truncated",
+  };
 }
 function binaryStatus(sides: DiffSides): GitEditorDiffFile["status"] {
   if (sides.added) return "added";
@@ -492,13 +526,13 @@ type SideEntry = Awaited<ReturnType<typeof readGitIndexEntries>>[number];
 
 /**
  * What the sides of a whole selection are read from, gathered once: the index, HEAD's tree and the
- * text of every blob the selection names. Reading them per path started three or four Git processes
+ * content of every blob the selection names. Reading them per path started three or four Git processes
  * for each path, so a stage proposal of 300 files took fifteen seconds (PERF-GIT-1).
  */
 interface SideSources {
   readonly index: ReadonlyMap<string, SideEntry>;
   readonly head: ReadonlyMap<string, SideEntry>;
-  readonly blobs: ReadonlyMap<string, string | undefined>;
+  readonly blobs: ReadonlyMap<string, Uint8Array | undefined>;
   // The repository's object-id length: what a path the index does not hold is hashed with.
   readonly hashLength: number;
 }
@@ -534,7 +568,7 @@ async function readSideSources(
     index.get(path)?.objectId,
     ...(scope === "staged" ? [head.get(path)?.objectId] : []),
   ]);
-  const blobs = await readGitBlobTextsWithin(
+  const blobs = await readGitBlobBytesWithin(
     deps,
     wanted.filter((id): id is string => id !== undefined),
     RUNTIME_GIT_SIDE_MAX_BYTES,
@@ -558,11 +592,12 @@ async function readSides(
       : await workingSide(context, path, index?.objectId.length ?? sources.hashLength, conversions);
   return {
     path,
-    before: before.text,
-    after: after.text,
+    before: before.content,
+    after: after.content,
     added: before.missing,
     deleted: after.missing,
     binary: before.binary || after.binary,
+    uncounted: before.uncounted || after.uncounted,
     tooLarge: before.tooLarge || after.tooLarge,
     conversionUnknown: after.conversionUnknown,
     same: before.objectId === after.objectId && before.mode === after.mode,
@@ -573,46 +608,49 @@ async function readSides(
 interface FileSide {
   readonly mode: string;
   readonly objectId: string;
-  readonly text: string;
+  readonly content: SideContent;
   readonly missing: boolean;
   readonly binary: boolean;
+  readonly uncounted: boolean;
   readonly tooLarge: boolean;
   readonly conversionUnknown: boolean;
 }
+const EMPTY_SIDE: FileSide = {
+  mode: "0",
+  objectId: "",
+  content: NO_CONTENT,
+  missing: false,
+  binary: false,
+  uncounted: false,
+  tooLarge: false,
+  conversionUnknown: false,
+};
+// Git looks for a NUL in the first 8000 bytes only (`buffer_is_binary`).
+const GIT_BINARY_PROBE_BYTES = 8000;
+function gitBinary(bytes: Uint8Array): boolean {
+  return bytes.subarray(0, GIT_BINARY_PROBE_BYTES).includes(0);
+}
+function contentSide(
+  bytes: Uint8Array,
+  shown: (text: string) => string,
+): Pick<FileSide, "content" | "binary" | "uncounted"> {
+  const buffer = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+  return {
+    content: { bytes: buffer.toString("latin1"), shown: () => shown(buffer.toString("utf8")) },
+    binary: !isUtf8(bytes) || bytes.includes(0),
+    uncounted: gitBinary(bytes),
+  };
+}
+const shownAsIs = (text: string): string => text;
 function objectSide(
-  blobs: ReadonlyMap<string, string | undefined>,
+  blobs: ReadonlyMap<string, Uint8Array | undefined>,
   entry: { readonly objectId: string; readonly mode: string } | undefined,
 ): FileSide {
-  if (entry === undefined)
-    return {
-      text: "",
-      missing: true,
-      binary: false,
-      tooLarge: false,
-      conversionUnknown: false,
-      objectId: "",
-      mode: "0",
-    };
-  const text = blobs.get(entry.objectId);
-  if (text === undefined)
-    return {
-      text: "",
-      missing: false,
-      binary: false,
-      tooLarge: true,
-      conversionUnknown: false,
-      mode: entry.mode,
-      objectId: entry.objectId,
-    };
-  return {
-    text,
-    missing: false,
-    tooLarge: false,
-    conversionUnknown: false,
-    binary: text.includes("\0") || text.includes("\uFFFD"),
-    mode: entry.mode,
-    objectId: entry.objectId,
-  };
+  if (entry === undefined) return { ...EMPTY_SIDE, missing: true };
+  const side = { ...EMPTY_SIDE, mode: entry.mode, objectId: entry.objectId };
+  const bytes = blobs.get(entry.objectId);
+  if (bytes === undefined) return { ...side, tooLarge: true };
+  return { ...side, ...contentSide(bytes, (text) => scrubGitBlobText(text)) };
 }
 async function workingSide(
   context: VerifiedCommitRunContext,
@@ -631,29 +669,17 @@ async function workingSide(
     const { objectId, hasNul } = await blobIdOfLargeFile(context.workspace.root, file, hashLength, {
       fs,
     });
-    return {
-      tooLarge: true,
-      conversionUnknown: false,
-      objectId,
-      mode: file.mode,
-      text: "",
-      missing: false,
-      binary: hasNul,
-    };
+    return { ...EMPTY_SIDE, tooLarge: true, objectId, mode: file.mode, binary: hasNul };
   }
-  const tooLarge = file.bytes.length > RUNTIME_GIT_SIDE_MAX_BYTES;
-  const raw: FileSide = {
-    tooLarge,
-    conversionUnknown: false,
-    objectId: file.mode === "0" ? "" : gitBlobObjectId(file.bytes, hashLength),
-    mode: file.mode,
-    text: tooLarge ? "" : Buffer.from(file.bytes).toString("utf8"),
-    missing: file.mode === "0",
-    binary: !isUtf8(file.bytes) || file.bytes.includes(0),
-  };
+  const { bytes, mode } = file;
+  if (mode === "0") return { ...EMPTY_SIDE, missing: true };
+  const objectId = gitBlobObjectId(bytes, hashLength);
+  if (bytes.length > RUNTIME_GIT_SIDE_MAX_BYTES)
+    return { ...EMPTY_SIDE, tooLarge: true, objectId, mode };
+  const raw: FileSide = { ...EMPTY_SIDE, objectId, mode, ...contentSide(bytes, shownAsIs) };
   // Staging stores CRLF as LF under `core.autocrlf`, `core.eol` or a `text`/`eol` attribute, so a
   // CRLF worktree file is compared with its index blob as it would be stored, not byte for byte.
-  return conversionCandidate(raw) ? sideStagedAs(raw, conversions.get(path), hashLength) : raw;
+  return conversionCandidate(bytes) ? sideStagedAs(raw, conversions.get(path), hashLength) : raw;
 }
 
 /**
@@ -669,10 +695,14 @@ type WorkingConversions = ReadonlyMap<string, WorkingConversion>;
 const NO_WORKING_CONVERSIONS: WorkingConversions = new Map();
 const CONVERSION_UNKNOWN: WorkingConversion = { kind: "unknown" };
 
-// A readable, regular, in-bound UTF-8 text side that holds a CR: the only worktree content staging
-// can change, since it turns CRLF into LF and never the other way on add.
-function conversionCandidate(side: FileSide): boolean {
-  return !side.missing && !side.binary && !side.tooLarge && side.text.includes("\r");
+// In-bound content Git counts lines of that holds a CR, whatever its encoding: the only worktree
+// content staging can change, since it turns CRLF into LF and never the other way on add.
+function conversionCandidate(bytes: Uint8Array): boolean {
+  return bytes.length <= RUNTIME_GIT_SIDE_MAX_BYTES && bytes.includes(0x0d) && !gitBinary(bytes);
+}
+// The bytes Git stores when it converts: every CRLF becomes LF, a lone CR stays.
+function withLfLineEnds(bytes: string): Buffer {
+  return Buffer.from(bytes.replaceAll("\r\n", "\n"), "latin1");
 }
 function sideStagedAs(
   raw: FileSide,
@@ -681,10 +711,11 @@ function sideStagedAs(
 ): FileSide {
   if (conversion?.kind === "as-is") return raw;
   if (conversion?.kind === "converted") {
-    const text = raw.text.replaceAll("\r\n", "\n");
-    const objectId = gitBlobObjectId(Buffer.from(text, "utf8"), hashLength);
+    const bytes = withLfLineEnds(raw.content.bytes);
+    const objectId = gitBlobObjectId(bytes, hashLength);
     // The file may have changed since Git answered: only the content Git hashed is counted.
-    if (objectId === conversion.objectId) return { ...raw, text, objectId };
+    if (objectId === conversion.objectId)
+      return { ...raw, ...contentSide(bytes, shownAsIs), objectId };
   }
   return { ...raw, conversionUnknown: true };
 }
@@ -697,14 +728,6 @@ interface ConversionCandidate {
 }
 // The worktree files of one review or diff call that hold a CR, each with the two object ids Git
 // could store for it. The bytes are dropped at once: the port hashes the files from the worktree.
-function crTextBytes(bytes: Uint8Array): boolean {
-  return (
-    bytes.length <= RUNTIME_GIT_SIDE_MAX_BYTES &&
-    bytes.includes(0x0d) &&
-    !bytes.includes(0) &&
-    isUtf8(bytes)
-  );
-}
 async function conversionCandidates(
   context: VerifiedCommitRunContext,
   paths: readonly string[],
@@ -723,14 +746,14 @@ async function conversionCandidates(
     // A file above the side bound is streamed elsewhere and never rendered, so it cannot be a CRLF candidate.
     if (isGitStageLargeFile(file)) return;
     const bytes = file.bytes;
-    if (file.mode === "0" || !crTextBytes(bytes)) return;
+    if (file.mode === "0" || !conversionCandidate(bytes)) return;
     const length = hashLengths.get(path) ?? repositoryLength;
-    const converted = Buffer.from(bytes).toString("utf8").replaceAll("\r\n", "\n");
+    const converted = withLfLineEnds(Buffer.from(bytes).toString("latin1"));
     candidates.push({
       path,
       mode: file.mode,
       rawObjectId: gitBlobObjectId(bytes, length),
-      convertedObjectId: gitBlobObjectId(Buffer.from(converted, "utf8"), length),
+      convertedObjectId: gitBlobObjectId(converted, length),
     });
   });
   return candidates;
@@ -906,7 +929,7 @@ export interface StageSelectionReview {
   readonly fileCount: number;
   readonly addedLines: number;
   readonly deletedLines: number;
-  /** True when a side was too large to count: the line counts then cover only the other files. */
+  /** True when a file could not be counted: the line counts then cover only the other files. */
   readonly countsUnavailable?: true;
 }
 
@@ -1036,24 +1059,26 @@ function admitPath(
     : below.map((change) => ({ path: change.path, pending: true }));
 }
 
-// The changed lines of one path's two sides; `undefined` when there is nothing to count (binary or
-// unchanged) and "unavailable" when a side was too large to read within its bound.
+// The changed lines of one path's two sides; `undefined` when there is nothing to count (binary for
+// Git, or unchanged) and "unavailable" when the number cannot be known: a side too large to read
+// within its bound, a conversion Git did not settle, or a search that stopped at its bound.
 function sideCounts(
   sides: DiffSides,
   execution: GitDeliveryExecutionSeams,
   correlationId: string | undefined,
-): { readonly added: number; readonly deleted: number } | "unavailable" | undefined {
+): LineCountResult | "unavailable" | undefined {
   if (sides.tooLarge || sides.conversionUnknown) return "unavailable";
-  if (sides.binary || sides.same) return undefined;
-  const before = lineDiffSide(sides.before);
-  const after = lineDiffSide(sides.after);
+  if (sides.uncounted || sides.same) return undefined;
+  const before = lineDiffSide(sides.before.bytes);
+  const after = lineDiffSide(sides.after.bytes);
   const log = { seams: execution, correlationId };
-  return lineChangeCounts(before, after, searchLoggedLineChanges(log, before, after));
+  const counts = searchLoggedLineChanges(log, before, after, countLineChanges);
+  return counts.bound === undefined ? counts : "unavailable";
 }
 
 /**
- * Line counts for an admitted selection: the changed lines of each pending path's two sides, from
- * the same line diff the diff reader renders but never limited by its response budget. A one-line
+ * Line counts for an admitted selection: the changed lines of each pending path's two sides, compared
+ * by their exact bytes and never limited by the diff reader's response budget. A one-line
  * edit counts 1/1, not every line of both sides (CodeRabbit review, PR #3452). A fully staged path
  * contributes nothing to a stage review: there is no index-to-worktree change left to count. An
  * unstage review counts the staged side (HEAD to index) its proposal gives back.

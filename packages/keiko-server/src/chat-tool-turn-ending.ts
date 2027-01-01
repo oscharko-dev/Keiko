@@ -18,6 +18,19 @@ import {
   GatewayToolCatalogError,
   TimeoutError,
 } from "@oscharko-dev/keiko-model-gateway";
+import { JIRA_CATALOG_DISCOVERY_TOOLS } from "@oscharko-dev/keiko-connectors/jira-discovery";
+import { foldToolOperationName } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
+import { JIRA_MANAGED_READ_TOOLS } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
+import {
+  CONNECTED_FOLDER_FILES_TOOL,
+  CONNECTED_FOLDER_GIT_READ_TOOL,
+  CONNECTED_FOLDER_GIT_WRITE_TOOL,
+} from "./connectedFolderToolName.js";
+import {
+  KNOWLEDGE_DOCUMENTS_TOOL,
+  KNOWLEDGE_REQUIREMENTS_TOOL,
+  KNOWLEDGE_REVIEW_TOOL,
+} from "./requirementsToolName.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import type { ServerLogSink } from "./observability/index.js";
 import { CatalogDispatchFault } from "./tool-catalog/catalogToolErrors.js";
@@ -132,12 +145,42 @@ function countDraft(result: Tally, exchange: ChatToolExchange): boolean {
   }
   return true;
 }
+// The connected folder's and the GitHub write tool record no mutation outcome.
+const UNRECORDED_WRITE_TOOLS: ReadonlySet<string> = new Set(
+  [CONNECTED_FOLDER_GIT_WRITE_TOOL, "github.write"].map(foldToolOperationName),
+);
+function completedUnrecordedWrite(exchange: ChatToolExchange): boolean {
+  return (
+    exchange.result?.status === "completed" &&
+    UNRECORDED_WRITE_TOOLS.has(foldToolOperationName(exchange.call.name))
+  );
+}
+/**
+ * A Git or GitHub write that may have happened: GitHub names it `outcome-unknown`, and the connected
+ * folder's Git write settles `failed` only after its approved command started. Calling it failed
+ * would invite the person to repeat it.
+ */
+function uncertainUnrecordedWrite(exchange: ChatToolExchange): boolean {
+  const data = exchange.result?.data as
+    { readonly outcome?: unknown; readonly reason?: unknown } | undefined;
+  if (data?.reason === "outcome-unknown") return true;
+  return (
+    data?.outcome === "failed" &&
+    foldToolOperationName(exchange.call.name) ===
+      foldToolOperationName(CONNECTED_FOLDER_GIT_WRITE_TOOL)
+  );
+}
 function count(result: Tally, exchange: ChatToolExchange): void {
   const outcome = exchange.mutationOutcome;
   if (exchange.result === undefined) result.unsettled.push({ tool: exchange.call.name });
   else if (countDraft(result, exchange)) return;
-  else if (outcome === "succeeded") result.succeeded.push(receipt(exchange));
-  else if (outcome === "succeeded-unconfirmed" || outcome === "unknown")
+  else if (outcome === "succeeded" || completedUnrecordedWrite(exchange))
+    result.succeeded.push(receipt(exchange));
+  else if (
+    outcome === "succeeded-unconfirmed" ||
+    outcome === "unknown" ||
+    uncertainUnrecordedWrite(exchange)
+  )
     result.unconfirmed.push(receipt(exchange));
   else if (outcome === undefined && exchange.result.status === "completed") result.reads++;
   else result.refused++;
@@ -158,6 +201,35 @@ function tally(exchanges: readonly ChatToolExchange[]): Tally {
 export function chatToolTurnHoldsWrite(exchanges: readonly ChatToolExchange[]): boolean {
   const { succeeded, unconfirmed } = tally(exchanges);
   return succeeded.length + unconfirmed.length > 0;
+}
+// The tools that are known to change nothing, by their one folded spelling. Git, GitHub and MCP
+// writes leave no mutation outcome, so a turn is never judged by what it recorded: any name not
+// listed here may have written.
+const READ_ONLY_CHAT_TOOLS: ReadonlySet<string> = new Set(
+  [
+    ...JIRA_MANAGED_READ_TOOLS.filter((name) => !name.startsWith("jira.draft")),
+    ...JIRA_CATALOG_DISCOVERY_TOOLS,
+    CONNECTED_FOLDER_FILES_TOOL,
+    CONNECTED_FOLDER_GIT_READ_TOOL,
+    KNOWLEDGE_DOCUMENTS_TOOL,
+    KNOWLEDGE_REQUIREMENTS_TOOL,
+    KNOWLEDGE_REVIEW_TOOL,
+    "github.describe",
+    "github.discover",
+    "github.pull-request",
+    "github.pull-requests",
+    "github.read",
+    "github.review-queue",
+  ].map(foldToolOperationName),
+);
+/** Every call of the turn settled as a known read; false as soon as one may have changed something. */
+export function chatToolTurnOnlyRead(exchanges: readonly ChatToolExchange[]): boolean {
+  return exchanges.every(
+    (exchange) =>
+      exchange.result !== undefined &&
+      exchange.mutationOutcome === undefined &&
+      READ_ONLY_CHAT_TOOLS.has(foldToolOperationName(exchange.call.name)),
+  );
 }
 /** One receipt line of the English answer; a keyless draft item is named by its position. */
 function receiptLine(entry: ChatTurnEndReceipt): string {
@@ -215,8 +287,8 @@ export function chatToolTurnPartialAnswer(
     `This request was not finished: ${REASON_TEXT[reason]}.`,
     "",
     ...bullets("Completed in this turn:", counts.succeeded),
-    ...bullets("Sent but not confirmed — check these in Jira before retrying:", counts.unconfirmed),
-    ...bullets("Started but not settled — check these in Jira before retrying:", counts.unsettled),
+    ...bullets("Sent but not confirmed — check these before retrying:", counts.unconfirmed),
+    ...bullets("Started but not settled — check these before retrying:", counts.unsettled),
     ...bullets(
       "Not done — refused by Jira, blocked by an earlier item, or not started in time:",
       counts.notDone,
@@ -329,6 +401,49 @@ export function recordChatToolTurnEnded(
           completeness: "complete",
           loss: "none",
         },
+      ),
+    );
+  } catch {
+    recordActivityLogLoss("port-sink-failed");
+  }
+}
+
+const INTERRUPTED_ANSWER = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "chat.stream.answer-retained",
+  category: "process",
+  owner: "keiko-server",
+  emitter: "chat-tool-turn-ending.recordInterruptedChatAnswer",
+  fields: {
+    state: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: true,
+      values: ["cancelled", "failed"],
+    },
+    retainedChars: COUNT_FIELD,
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["chat-turn"],
+  proofIds: ["chat.stream.answer-retained.line"],
+  releaseImpact: "patch",
+});
+
+export function recordInterruptedChatAnswer(
+  log: ServerLogSink,
+  correlationId: string,
+  state: "cancelled" | "failed",
+  retainedChars: number,
+): void {
+  try {
+    log.write(
+      activityLogEvent(
+        INTERRUPTED_ANSWER,
+        { level: "info", correlationId },
+        { state, retainedChars },
       ),
     );
   } catch {

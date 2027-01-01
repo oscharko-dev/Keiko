@@ -508,7 +508,7 @@ export function classifySyncVerdict(text: string): SyncVerdict {
   if (text.startsWith("Diverged:")) {
     throw new Error(`the controlled base has diverged and cannot be fast-forwarded: ${text}`);
   }
-  if (/^\d+ ahead of /u.test(text)) {
+  if (text.startsWith("Your branch is ahead of ")) {
     throw new Error(
       `the controlled base carries local commits its upstream does not have, so a pull cannot make it the remote base: ${text}`,
     );
@@ -543,15 +543,30 @@ async function controlledBaseIsBehind(page: Page, sync: Locator): Promise<boolea
   return classifySyncVerdict(text) === "behind";
 }
 
+export async function renderedMergeIsReady(
+  readiness: Locator,
+  strategy: Locator,
+): Promise<boolean> {
+  await readiness.waitFor({ state: "visible" });
+  // A linear base can refuse the provider default while still offering squash. Pick it only
+  // from the visible preview's actual options, then get readiness for the selected method.
+  if ((await strategy.locator('option[value="squash"]').count()) === 0) return false;
+  if ((await strategy.inputValue()) !== "squash") {
+    await strategy.selectOption("squash");
+    return false;
+  }
+  const readyNotice = readiness
+    .getByText("The pull request is ready to merge.", { exact: true })
+    .or(readiness.getByText("Confirm the merge below to continue.", { exact: true }));
+  return readyNotice.isVisible();
+}
+
 /**
  * Previews until the provider has actually decided mergeability.
  *
  * GitHub computes it ASYNCHRONOUSLY and answers `null` until it has -- routinely so right after the
- * base moved, which is exactly what this lane does for every flow after the first. The card renders
- * that undecided answer as "Mergeable: no" (`preview.readiness.mergeable ? "yes" : "no"`), so a
- * single preview followed by a text assertion read a verdict the provider had not given yet, and
- * failed 30 seconds later against a DOM nothing was refreshing -- after the human rubric review had
- * already been paid for. Re-previewing is what an operator does, and what makes the answer real.
+ * base moved, which is exactly what this lane does for every flow after the first.
+ * Re-preview until the card offers the merge or its final confirmation.
  */
 async function previewUntilMergeable(page: Page, card: Locator): Promise<void> {
   const readiness = card.getByTestId("gm-readiness");
@@ -570,7 +585,7 @@ async function previewUntilMergeable(page: Page, card: Locator): Promise<void> {
       expect(response.ok(), `merge preview failed with HTTP ${String(response.status())}`).toBe(
         true,
       );
-      return ((await readiness.textContent()) ?? "").includes("Mergeable: yes");
+      return renderedMergeIsReady(readiness, card.getByTestId("gm-strategy"));
     },
     { timeoutMs: 10 * 60_000, intervalMs: 15_000 },
   );
@@ -609,23 +624,22 @@ async function executeGovernedMerge(
   await card.getByLabel("Pull Request number").fill(String(delivered.number));
   await card.getByLabel("Base branch").fill(delivered.baseRef);
   await previewUntilMergeable(page, card);
-  // The controlled base requires linear history, so a merge-commit-shaped strategy is not offered
-  // (deriveEligibleMergeStrategies). Name squash explicitly, as an operator merging into such a
-  // branch does, instead of leaving the provider to choose the method.
-  await card.getByTestId("gm-strategy").selectOption("squash");
+  await expect(card.getByTestId("gm-strategy")).toHaveValue("squash");
   // The high-risk confirmation is rendered from the same preview response as the strategy control,
   // so a one-shot `count()` here could miss a checkbox that paints a tick later -- after which
   // `gm-submit` never enables and the failure reads as a bare timeout instead of naming the
   // unchecked confirmation. Settle on the submit control first, then require the checkbox whenever
   // the submit is still blocked.
   const submit = card.getByTestId("gm-submit");
-  const confirmation = card.getByLabel("I confirm this high-risk merge");
   if (!(await submit.isEnabled())) {
+    const approval = card.getByTestId("gm-approval");
+    const confirmation = "I confirm this high-risk merge";
     await expect(
-      confirmation,
+      approval,
       "the governed merge is blocked and offers no high-risk confirmation to give",
     ).toBeVisible({ timeout: 60_000 });
-    await confirmation.check();
+    await approval.getByText(confirmation, { exact: true }).click();
+    await expect(approval.getByRole("checkbox", { name: confirmation })).toBeChecked();
   }
   await expect(submit).toBeEnabled({ timeout: 60_000 });
   const executed = page.waitForResponse(
@@ -641,8 +655,9 @@ async function executeGovernedMerge(
     executeResponse.ok(),
     `governed merge failed with HTTP ${String(executeResponse.status())}`,
   ).toBe(true);
-  await expect(card.getByTestId("gm-outcome")).toContainText("merge: succeeded");
-  await expect(card.getByTestId("gm-outcome")).toContainText("merged: yes");
+  await expect(
+    card.getByTestId("gm-outcome").getByText("GitHub merged the pull request."),
+  ).toBeVisible();
 }
 
 // Real production affordance for observing the journey outcome. The Coding Workbench's own "Issue

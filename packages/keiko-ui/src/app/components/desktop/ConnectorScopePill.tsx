@@ -1,5 +1,6 @@
 "use client";
 
+import { Icons } from "./Icons";
 import scopeNoticeStyles from "./ChatScopeNotice.module.css";
 import { replaceGroundingScopeList } from "@/lib/chat-grounding-mutation";
 
@@ -19,6 +20,7 @@ import { replaceGroundingScopeList } from "@/lib/chat-grounding-mutation";
 //  - stable keys derived from kind+id, not array indices
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useTranslate } from "@/lib/i18n";
 import { updateChatLocalKnowledgeScopes } from "@/lib/api";
 import {
   useLocalKnowledgeTranslate,
@@ -29,6 +31,9 @@ import { restoreScopeHeaderFocus } from "./ConnectedScopePill";
 import { formatUserError } from "./format-error";
 import { effectiveLocalKnowledgeScopes } from "./hooks/workspaceActions";
 import type { Chat, ChatLocalKnowledgeScope } from "@/lib/types";
+
+const PodIcon = Icons.localKnowledge;
+const CloseIcon = Icons.close;
 
 export interface ConnectorScopePillProps {
   readonly chat: Chat;
@@ -133,7 +138,7 @@ function ConnectorPillItem(props: ConnectorPillItemProps): ReactNode {
   return (
     <span className={`scope-pill-wrap ${scopeNoticeStyles.cmpPillWrap}`}>
       <span className="scope-pill scope-pill--connector">
-        <span aria-hidden="true">◆</span>
+        <PodIcon size={14} />
         {/* GEN-UI-STATE-001 (WCAG 4.1.3): plain label span — NOT a live region. A per-pill
             role="status" re-announced the unchanged label on every routine re-render / chat switch.
             The genuine binding-change announcement lives in one always-mounted sr-only region at the
@@ -152,7 +157,7 @@ function ConnectorPillItem(props: ConnectorPillItemProps): ReactNode {
             void handleDisconnect();
           }}
         >
-          <span aria-hidden="true">×</span>
+          <CloseIcon size={14} />
         </button>
       </span>
     </span>
@@ -195,9 +200,11 @@ export function ConnectorScopePill({
   labelsSettled = true,
 }: ConnectorScopePillProps): ReactNode {
   const t = useLocalKnowledgeTranslate();
+  const translate = useTranslate();
   const { error, setError } = useScopePillError(chat);
   const scopes = effectiveLocalKnowledgeScopes(chat);
   const signature = connectorScopesSignature(scopes);
+  const missing = labelsSettled && scopes.some((scope) => !labels.get(scopeKey(scope)));
 
   // GEN-UI-STATE-001 (WCAG 4.1.3): ONE always-mounted sr-only polite region announces a genuine
   // binding change. It stays empty until the connector signature actually changes after mount, so a
@@ -224,6 +231,7 @@ export function ConnectorScopePill({
     <span className="scope-pill-group scope-pill-group--connector">
       {announcer}
       <ScopePillError error={error} />
+      {missing ? <output>{translate("chat.grounding.chooseSource")}</output> : null}
       {scopes.map((scope) => (
         <ConnectorPillItem
           key={scopeKey(scope)}

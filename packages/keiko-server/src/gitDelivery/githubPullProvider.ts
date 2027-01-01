@@ -7,6 +7,7 @@ import {
   type GitHubReviewWriteRequest,
   type GitHubReviewWriteResult,
 } from "@oscharko-dev/keiko-connectors/github-provider";
+import { gitPullRequestWebUrl } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import { redactCredentialShapes } from "@oscharko-dev/keiko-security";
 import {
   type GitPullRequestProvider,
@@ -117,15 +118,26 @@ function makePlan(
   };
 }
 
-function pullIdentity(value: unknown): Readonly<Record<string, unknown>> {
+// A pull request address on any other server than the bound one is dropped, which leaves the identity
+// unreadable: nothing is adopted, opened or stored from it. An address that names no pull request at
+// all stays as sent, so the checks that follow can still say what is wrong with it.
+function boundPullUrl(url: unknown, repository: unknown, number: unknown, webUrl: string): unknown {
+  if (typeof url !== "string" || typeof repository !== "string" || typeof number !== "number")
+    return url;
+  const server = gitPullRequestWebUrl(url, repository, number);
+  return server === undefined || server === webUrl ? url : undefined;
+}
+
+function pullIdentity(value: unknown, webUrl: string): Readonly<Record<string, unknown>> {
   const pull = row(value) ?? EMPTY;
   const base = row(pull.base) ?? EMPTY;
   const head = row(pull.head) ?? EMPTY;
+  const repository = row(base.repo)?.full_name;
   return {
     number: pull.number,
     externalId: pull.node_id,
-    url: pull.html_url,
-    repository: row(base.repo)?.full_name,
+    url: boundPullUrl(pull.html_url, repository, pull.number, webUrl),
+    repository,
     headRepository: row(head.repo)?.full_name,
     headRef: head.ref,
     headSha: head.sha,
@@ -139,8 +151,10 @@ function pullIdentity(value: unknown): Readonly<Record<string, unknown>> {
 function headProjection(
   call: Extract<GitPullRequestProviderCall, { kind: "head" }>,
   value: unknown,
+  webUrl: string,
 ): unknown {
-  if (call.view === "open-pulls") return Array.isArray(value) ? value.map(pullIdentity) : undefined;
+  if (call.view === "open-pulls")
+    return Array.isArray(value) ? value.map((pull) => pullIdentity(pull, webUrl)) : undefined;
   const ref = row(value);
   const target = row(ref?.object);
   return { ref: ref?.ref, sha: target?.sha, type: target?.type };
@@ -149,18 +163,19 @@ function headProjection(
 function pullProjection(
   call: Extract<GitPullRequestProviderCall, { kind: "pull" }>,
   value: unknown,
+  webUrl: string,
 ): unknown {
   const pull = row(value);
   if (call.view === "node-id") return pull?.node_id;
-  if (call.view === "identity") return pullIdentity(value);
-  return { identity: pullIdentity(value), body: pull?.body, updatedAt: pull?.updated_at };
+  if (call.view === "identity") return pullIdentity(value, webUrl);
+  return { identity: pullIdentity(value, webUrl), body: pull?.body, updatedAt: pull?.updated_at };
 }
 
-function project(call: GitPullRequestProviderCall, value: unknown): unknown {
-  if (call.kind === "head") return headProjection(call, value);
-  if (call.kind === "pull") return pullProjection(call, value);
+function project(call: GitPullRequestProviderCall, value: unknown, webUrl: string): unknown {
+  if (call.kind === "head") return headProjection(call, value, webUrl);
+  if (call.kind === "pull") return pullProjection(call, value, webUrl);
   if (call.kind === "create" && call.request.canonicalGitHubIdentity === true)
-    return pullIdentity(value);
+    return pullIdentity(value, webUrl);
   return row(value)?.number;
 }
 
@@ -198,13 +213,14 @@ function responseResult(
   call: GitPullRequestProviderCall,
   response: GitHubReviewWriteResult,
   started: number,
+  webUrl: string,
 ): CommandResult {
   if (response.kind !== "response") return result(1, "", "HTTP 503", started);
   if (response.truncated === true) {
     const error = statusSucceeded(response.status) ? "" : `HTTP ${String(response.status)}`;
     return result(1, "", error, started, true);
   }
-  return completeResponse(call, response, started);
+  return completeResponse(call, response, started, webUrl);
 }
 
 function statusSucceeded(status: number): boolean {
@@ -220,10 +236,11 @@ function completeResponse(
   call: GitPullRequestProviderCall,
   response: Extract<GitHubReviewWriteResult, { kind: "response" }>,
   started: number,
+  webUrl: string,
 ): CommandResult {
   const body = response.body;
   const success = statusSucceeded(response.status) && !graphRejected(call, body);
-  const raw = serialized(success ? project(call, body) : body);
+  const raw = serialized(success ? project(call, body, webUrl) : body);
   const error = success ? "" : `HTTP ${String(response.status)}`;
   if (response.exposesCredential?.(raw) === true || redactCredentialShapes(raw) !== raw) {
     // The output is withheld, never passed on scrubbed, but the status stays: GitHub may have
@@ -249,10 +266,37 @@ async function dispatchPlan(
   return await connections.write(binding.connection, plan.operation, context);
 }
 
+/** The connection ended between the check and the request, or while GitHub answered a read. */
+function connectionEnded(
+  response: Awaited<ReturnType<typeof dispatchPlan>>,
+  binding: GitHubDeliveryScope["binding"],
+): boolean {
+  const unsent = response.kind === "stale-connection" || response.notDispatched === true;
+  return unsent && !binding.current();
+}
+
+interface PullProviderOptions extends GitHubDeliveryProviderOptions {
+  /** The write reached dispatch and may have happened. */
+  readonly onWrite?: (() => void) | undefined;
+  /** The transport proved a write never left the computer. */
+  readonly onUnsentWrite?: (() => void) | undefined;
+}
+
+function noteDispatch(
+  options: PullProviderOptions,
+  plan: Plan,
+  response: GitHubReviewWriteResult,
+  binding: GitHubDeliveryScope["binding"],
+): void {
+  if (plan.kind === "write" && response.notDispatched !== true) options.onWrite?.();
+  if (connectionEnded(response, binding)) options.reviewedConnection?.onReplaced();
+  else if (plan.kind === "write" && response.notDispatched === true) options.onUnsentWrite?.();
+}
+
 /** Reuse the existing approval and live-head orchestration with a workspace-bound connector. */
 export function createGitHubPullProvider(
   deps: GitHubDeliveryTransportDeps,
-  options: GitHubDeliveryProviderOptions,
+  options: PullProviderOptions,
 ): GitPullRequestProvider {
   const acquire = createGitHubDeliveryScope(deps, options);
   return async (call, signal): Promise<CommandResult> => {
@@ -264,6 +308,7 @@ export function createGitHubPullProvider(
     const plan = makePlan(call, binding.repository);
     if (plan === undefined) return result(1, "", "HTTP 403", started);
     const response = await dispatchPlan(connections, binding, plan, context);
-    return responseResult(call, response, started);
+    noteDispatch(options, plan, response, binding);
+    return responseResult(call, response, started, binding.endpoints.webUrl);
   };
 }

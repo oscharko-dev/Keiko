@@ -40,9 +40,11 @@ function filesDenial(root: string, files: readonly string[]): SourceDenial | und
   // A connector pod's pages live under a root that is not on disk: the root answers for all of them.
   if (!existsSync(root)) return installationDenialCause(root);
   // Only the listed files are read, so a folder that merely holds one of Keiko's folders is fine.
-  return files
-    .map((file) => installationDenialCause(join(root, file)))
-    .find((cause) => cause !== undefined);
+  for (const file of files) {
+    const cause = installationDenialCause(join(root, file));
+    if (cause !== undefined) return cause;
+  }
+  return undefined;
 }
 
 /** Why Keiko does not read this source, or undefined when it does. */
@@ -68,6 +70,24 @@ export function recordedSourceDenial(
   const cause = sourceScopeDenial(scope);
   if (cause !== undefined) recordDenial(cause, correlationId);
   return cause;
+}
+
+/**
+ * Whether the deny list refuses one of the selected files itself, a credential file for example, in a
+ * folder that is allowed. A link is judged by its own name and by the file it leads to, as indexing
+ * does. A refusal is recorded like that of a location; neither names the file.
+ */
+export function recordedSelectedFileDenial(
+  root: string,
+  files: readonly string[],
+  correlationId: string | undefined,
+): boolean {
+  const denied = files.some((file) => {
+    const selected = join(root, file);
+    return isDenied(selected) || isDenied(canonicalPath(selected));
+  });
+  if (denied) recordDenial("deny-list", correlationId);
+  return denied;
 }
 
 // Undefined when the stored form of a source cannot be read, so none can be judged.
@@ -143,11 +163,52 @@ export function withRefusedSources(
   return { ...capsule, lifecycleState: "stale" };
 }
 
-/** The pod and pod-set summaries of a list, under the same rule as the pods themselves. */
+// A list returns two views of the same pods. Judge each once for this synchronous projection.
+// Retrieval, later requests and any summary without a corresponding row still check their own sources.
+export function projectPodList(
+  store: KnowledgeStore,
+  capsules: readonly KnowledgeCapsule[],
+  summaries: readonly KnowledgePodSummary[],
+  correlationId?: string,
+): {
+  readonly capsules: readonly KnowledgeCapsule[];
+  readonly summaries: readonly KnowledgePodSummary[];
+} {
+  const refusals = new Map<KnowledgeCapsuleId, boolean>();
+  const rows = capsules.map((stored) => {
+    const row = withRefusedSources(store, stored, correlationId);
+    if (stored.lifecycleState !== "draft" && stored.lifecycleState !== "stale") {
+      refusals.set(stored.id, row !== stored);
+    }
+    return row;
+  });
+  return {
+    capsules: rows,
+    summaries: projectSummaries(
+      summaries,
+      (id) => refusals.get(id) ?? offeredPodRefused(store, id, correlationId),
+    ),
+  };
+}
+
 export function withRefusedPods(
   store: KnowledgeStore,
   summaries: readonly KnowledgePodSummary[],
   correlationId?: string,
+): readonly KnowledgePodSummary[] {
+  const refusedIds = new Set<KnowledgeCapsuleId>();
+  return projectSummaries(summaries, (id) => {
+    if (refusedIds.has(id)) return true;
+    if (getCapsule(store, id) === undefined || !offeredPodRefused(store, id, correlationId))
+      return false;
+    refusedIds.add(id);
+    return true;
+  });
+}
+
+function projectSummaries(
+  summaries: readonly KnowledgePodSummary[],
+  refusedPod: (id: KnowledgeCapsuleId) => boolean,
 ): readonly KnowledgePodSummary[] {
   return summaries.map((summary) => {
     const offered =
@@ -155,10 +216,7 @@ export function withRefusedPods(
       summary.readiness === "degraded" ||
       summary.readiness === "indexing";
     if (!offered) return summary;
-    const refused = summary.compatibility.capsuleIds.some((id) => {
-      const capsule = getCapsule(store, id);
-      return capsule !== undefined && offeredPodRefused(store, capsule.id, correlationId);
-    });
+    const refused = summary.compatibility.capsuleIds.some(refusedPod);
     if (!refused) return summary;
     const { answersWhileIndexing: _withheld, ...rest } = summary;
     return { ...rest, readiness: "stale" as const };

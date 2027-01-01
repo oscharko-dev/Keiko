@@ -23,6 +23,7 @@ import {
 
 import { ChatSessionProvider } from "../context/ChatSessionContext";
 import { ErrorNoticeFromError } from "../ErrorNotice";
+import { Icons } from "../Icons";
 import {
   usePublishChatWindowRuntime,
   type ChatWindowRuntimeTarget,
@@ -66,7 +67,11 @@ import { isManagedTaskWorkspaceRoot, managedTaskWorkspaceAccess } from "./Manage
 import { MultiRootEditorHost } from "./MultiRootEditorHost";
 import { useEditorAgentTranslate, type EditorAgentMessageKey } from "./cards/editor-agent-i18n";
 import { createWindowChunkFallback } from "./WindowChunkFallback";
+import { Button } from "./shared/Button";
+import { InlineMessage } from "./shared/InlineMessage";
 import { StagePlaceholder } from "./StagePlaceholder";
+
+const ErrorIcon = Icons.error;
 
 // Named for the same reason as the outer window chunk: `ChatWindow` is its own lazy chunk behind
 // the session bind, and an anonymous "Loading…" here would let a journey read "both named
@@ -1500,7 +1505,6 @@ function BoundChatBody({
       minimalChat={ctx.minimalChat === true}
       compact={ctx.compact === true}
       controlsNarrow={ctx.controlsNarrow === true}
-      barCompact={ctx.barCompact === true}
       workflowCompact={ctx.workflowCompact === true}
       linkedRoot={ctx.activeRoot ?? ctx.linkedRoot}
       linkedRoots={ctx.linkedRoots}
@@ -1547,9 +1551,13 @@ function ChatHostAlert({
 }): ReactNode {
   const agentT = useEditorAgentTranslate();
   return messageKey === null ? null : (
-    <p className="lk-alert" role="alert">
-      {agentT(messageKey)}
-    </p>
+    <InlineMessage
+      compact
+      announce="now"
+      tone="danger"
+      icon={<ErrorIcon size={16} />}
+      title={agentT(messageKey)}
+    />
   );
 }
 
@@ -1727,11 +1735,7 @@ function ChatCreationRetry({
 }): ReactNode {
   const t = useTranslate();
   if (!chatCreationFailed(controls.creating)) return null;
-  return (
-    <button type="button" className="lk-btn" onClick={controls.retryCreation}>
-      {t("common.retry")}
-    </button>
-  );
+  return <Button onClick={controls.retryCreation}>{t("common.retry")}</Button>;
 }
 
 function useBoundChatWindowRuntime(
@@ -2105,11 +2109,14 @@ function editorSessionBaseProps(
 // The server may answer with another spelling of the same folder (/var is /private/var on macOS), so
 // the window also stores the root it asked for: the selection belongs to that request, whatever its
 // canonical spelling. Windows saved without it fall back to comparing the spellings.
-function ownsFilesSelection(cfg: Record<string, unknown>, root: string | undefined): boolean {
-  if (root === undefined) return false;
+function ownsFilesSelection(cfg: Record<string, unknown>, root: string): boolean {
   const resolvedRoot = str(cfg, "resolvedRoot");
   const configuredRoot = str(cfg, "root");
-  if ((resolvedRoot ?? configuredRoot) === root || str(cfg, "selectionRoot") === root) return true;
+  const storedRoot = resolvedRoot ?? configuredRoot;
+  const selectionRoot = str(cfg, "selectionRoot");
+  // A window that stored no folder at all has nothing to compare the bound one with.
+  if (storedRoot === undefined && selectionRoot === undefined) return true;
+  if (storedRoot === root || selectionRoot === root) return true;
   return (
     str(cfg, "rootBinding") === "coding-repository" &&
     root === configuredRoot &&
@@ -2172,14 +2179,11 @@ function useFilesSelection(
   readonly initialDirectoryPath?: string | undefined;
 } {
   const resolvedRoot = str(cfg, "resolvedRoot");
-  const replaced = !ownsFilesSelection(cfg, root);
+  const replaced = root !== undefined && !ownsFilesSelection(cfg, root);
   const activeFilePath = str(cfg, "activeFilePath");
   const initialDirectoryPath = str(cfg, "activeDirectoryPath");
-  // Without a root there is nothing the selection could have been replaced by.
   const discarded =
-    root !== undefined &&
-    replaced &&
-    (activeFilePath !== undefined || initialDirectoryPath !== undefined);
+    replaced && (activeFilePath !== undefined || initialDirectoryPath !== undefined);
   useReplacedSelectionReport(root, discarded, accessible, workspace);
   return replaced ? {} : { resolvedRoot, activeFilePath, initialDirectoryPath };
 }

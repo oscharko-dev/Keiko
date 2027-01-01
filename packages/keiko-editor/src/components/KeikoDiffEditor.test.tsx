@@ -13,6 +13,8 @@ import { baseDiffProps } from "./test-harness.js";
 // ─── Monaco DiffEditor mock: renders both sides and drives onMount with a fake diff editor. ───────
 
 interface CapturedDiff {
+  originalOptions: ReturnType<typeof vi.fn>;
+  modifiedOptions: ReturnType<typeof vi.fn>;
   goToDiff: ReturnType<typeof vi.fn>;
 }
 const captured: { diff: CapturedDiff | null } = { diff: null };
@@ -32,13 +34,17 @@ vi.mock("@monaco-editor/react", () => {
     if (!mounted.current) {
       mounted.current = true;
       const goToDiff = vi.fn();
-      captured.diff = { goToDiff };
+      const originalOptions = vi.fn();
+      const modifiedOptions = vi.fn();
+      captured.diff = { goToDiff, originalOptions, modifiedOptions };
       queueMicrotask(() => {
         props.onMount?.(
           {
             getContainerDomNode: (): HTMLElement =>
               container.current ?? document.createElement("div"),
             goToDiff,
+            getOriginalEditor: () => ({ updateOptions: originalOptions }),
+            getModifiedEditor: () => ({ updateOptions: modifiedOptions }),
           },
           fakeMonaco,
         );
@@ -76,6 +82,33 @@ afterEach(() => {
 });
 
 describe("KeikoDiffEditor — file list and selection", () => {
+  it("reapplies both pane names after Monaco initializes its inner editors", async () => {
+    render(<KeikoDiffEditor {...baseDiffProps()} />);
+    await flushMount();
+    expect(captured.diff?.originalOptions).toHaveBeenCalledWith({
+      ariaLabel: "Original — Diff: keiko://doc/new.ts",
+    });
+    expect(captured.diff?.modifiedOptions).toHaveBeenCalledWith({
+      ariaLabel: "Modified — Diff: keiko://doc/new.ts",
+    });
+  });
+
+  it("reapplies the host's localized pane names with the selected path", async () => {
+    render(
+      <KeikoDiffEditor
+        {...baseDiffProps()}
+        paneLabels={{ original: "Originalfassung", modified: "Geänderte Fassung" }}
+      />,
+    );
+    await flushMount();
+    expect(captured.diff?.originalOptions).toHaveBeenCalledWith({
+      ariaLabel: "Originalfassung — Diff: keiko://doc/new.ts",
+    });
+    expect(captured.diff?.modifiedOptions).toHaveBeenCalledWith({
+      ariaLabel: "Geänderte Fassung — Diff: keiko://doc/new.ts",
+    });
+  });
+
   it("lists one entry per changed file with its status label", () => {
     render(<KeikoDiffEditor {...baseDiffProps()} />);
     const list = screen.getByTestId("keiko-diff-file-list");

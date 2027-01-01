@@ -222,7 +222,7 @@ describe("SourceRebindControl", () => {
     await user.click(screen.getByRole("button", { name: /save root/i }));
 
     const question = await screen.findByRole("region", {
-      name: "“Desktop” is a whole user or drive folder",
+      name: "“Desktop” is a whole top-level folder",
     });
     expect(question).toHaveTextContent("With all its subfolders that is 40 files.");
     // The editor stays open and nothing reports a move until the server saved the new root.
@@ -257,7 +257,7 @@ describe("SourceRebindControl", () => {
     await user.type(input, "/Users/olli/Desktop");
     await user.click(screen.getByRole("button", { name: /save root/i }));
     const question = await screen.findByRole("region", {
-      name: "“Desktop” is a whole user or drive folder",
+      name: "“Desktop” is a whole top-level folder",
     });
     await user.click(within(question).getByRole("button", { name: "Cancel" }));
 
@@ -284,7 +284,7 @@ describe("SourceRebindControl", () => {
     await user.click(screen.getByRole("button", { name: /save root/i }));
 
     const question = await screen.findByRole("region", {
-      name: "“export” holds a great many files",
+      name: "Keiko could only check part of “export”",
     });
     expect(question).toHaveTextContent("too large to count its files quickly");
     expect(question).not.toHaveTextContent("more than 0 files");

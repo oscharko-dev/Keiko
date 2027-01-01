@@ -684,6 +684,8 @@ export function parseCodingWorkbenchMcpAuthorizationRequest(
 }
 
 export interface McpServerConnectionView {
+  /** Connected through Coding's Windows process tracker after application control refused the helper. */
+  readonly windowsTracked?: true;
   readonly authentication?: "none" | "required" | "authorized";
   readonly name: string;
   readonly state: "disabled" | "idle" | "connecting" | "connected" | "failed" | "unsupported";
@@ -695,6 +697,11 @@ export interface McpServerConnectionView {
    */
   readonly refusedTools?: readonly ExternalMcpRefusedTool[];
   readonly refusedToolCount?: number;
+  /**
+   * A usable local server on Windows: its program runs with the person's rights, outside the sandbox
+   * Coding tasks work in (ADR-0043 D21). Absent on every other server and system.
+   */
+  readonly outsideSandbox?: true;
 }
 
 /** Shared Settings projection. Secret values are write-only and never part of this document. */

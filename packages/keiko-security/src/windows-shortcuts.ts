@@ -1,3 +1,4 @@
+import { lendTempDirectories, makeTempDirectory } from "./temp-ownership.js";
 // Governed Windows Start Menu shortcut integration (issue #3072). The one home of the `.lnk`
 // create/read layer that the portable CLI registration (keiko-cli/portable-maintenance) and the
 // server update activation (keiko-server/update-portable-activation-files) both consume — the
@@ -11,8 +12,7 @@
 // document stands in for the binary `.lnk` so behaviour stays testable everywhere.
 
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
+import { readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { join, win32 as win32Path } from "node:path";
 import {
   activityLogEvent,
@@ -249,10 +249,11 @@ export function runWindowsShortcutCommand(
   options: WindowsShortcutCommandOptions = {},
 ): string {
   const spawnFn = options.spawnFn ?? spawnSync;
-  const scriptRoot = mkdtempSync(join(tmpdir(), "keiko-shortcut-"));
+  const scriptRoot = makeTempDirectory("keiko-shortcut-");
   const scriptPath = join(scriptRoot, "shortcut.js");
   try {
     writeFileSync(scriptPath, WINDOWS_SHORTCUT_SCRIPT, "utf8");
+    lendTempDirectories([scriptRoot]);
     const result = spawnFn(
       windowsCscriptExecutable(env, options.existsAsFile, options.systemDirectoryIdentity),
       windowsShortcutArgs(mode, scriptPath, path, definition),

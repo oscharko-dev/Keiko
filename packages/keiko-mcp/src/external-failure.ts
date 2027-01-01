@@ -37,14 +37,24 @@ const SPAWN_CODES: ReadonlySet<string> = new Set([
   "EPERM",
   "ENOEXEC",
   "EMFILE",
+  "UNKNOWN",
+  "ENOMEM",
+  "EAGAIN",
+  "ENFILE",
 ]);
 
 export type ConnectCause = "timeout" | "spawn" | "aborted" | "closed" | "protocol" | "unknown";
 
+function spawnFailure(error: unknown): boolean {
+  const code = (error as { readonly code?: unknown } | null)?.code;
+  return typeof code === "string" && SPAWN_CODES.has(code);
+}
+
 /** Why a connection attempt failed, in closed words; never a path, a message or a server name. */
 export function connectCause(error: unknown, signal: AbortSignal): ConnectCause {
-  const code = (error as { readonly code?: unknown } | null)?.code;
-  if (typeof code === "string" && SPAWN_CODES.has(code)) return "spawn";
+  if (error instanceof ManagedMcpError && error.connectCause !== undefined)
+    return error.connectCause;
+  if (spawnFailure(error)) return "spawn";
   const reason = failureReason(error, signal);
   if (reason === "deadline-exceeded") return "timeout";
   if (reason === "closed") return "closed";

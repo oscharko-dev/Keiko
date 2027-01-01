@@ -285,12 +285,15 @@ const HTTP_STATUS_ERROR_KINDS: Readonly<Record<number, ActivityLogErrorKind>> = 
   500: "internal",
 };
 
+const GIT_READ_TIMEOUT = "GIT_READ_TIMEOUT";
+
 // Serialized/streamed notices lack an HTTP status. Classify only explicit stable codes; keep
 // previously accepted generic aliases readable in stored errors. This map never parses prose.
 const BFF_CODE_ERROR_KINDS: ReadonlyMap<string, ActivityLogErrorKind> = new Map([
   ["GATEWAY_TIMEOUT", "timeout"],
   ["GATEWAY_CALLER_DEADLINE", "timeout"],
   ["DESKTOP_CHAT_STREAM_STALLED", "timeout"],
+  [GIT_READ_TIMEOUT, "timeout"],
   ["REQUEST_CANCELLED", "cancelled"],
   ["GROUNDING_SCOPE_CHANGED", "conflict"],
   ["JIRA_AUTHENTICATION_FAILED", "authority-denied"],
@@ -321,11 +324,13 @@ const BFF_CODE_ERROR_KINDS: ReadonlyMap<string, ActivityLogErrorKind> = new Map(
 
 /** Classifies serialized BFF notices without guessing from their human-readable message. */
 export function bffCodeErrorKind(code: string | undefined): ActivityLogErrorKind {
-  if (code === GIT_READ_TIMEOUT) return "timeout";
   return code === undefined ? "unknown" : (BFF_CODE_ERROR_KINDS.get(code) ?? "unknown");
 }
 
-const GIT_READ_TIMEOUT = "GIT_READ_TIMEOUT";
+/** A failed Git process or a spent deadline can recover on Retry. */
+export function isFailedGitRead(reason: string | undefined): boolean {
+  return reason === "git-error" || reason === "timeout";
+}
 
 /** A Git deadline can arrive in an unavailable read, a correlated HTTP failure,
  * or the browser's own deadline while waiting for the server. */

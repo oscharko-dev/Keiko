@@ -175,6 +175,7 @@ inputs in section 1/2 above), a qualification run follows this sequence.
      into the launched production process's own environment
      (`tests/e2e/servers/coding-issue-journey-server.mts`) and always recorded on the manifest, but
      see "Budget note" below for exactly what it does and does not enforce.
+     The ceiling counts model calls of chats and runs, not embedding or rerank requests.
    - `KEIKO_CODING_DEPLOYMENT_CEILING` — the server reads its deployment ceiling once at process
      start (`packages/keiko-server/src/deps.ts`) and defaults to `governed-assist` when unset.
      `playwright.coding-issue-journey.config.ts`'s own `webServer.env` block now resolves this to

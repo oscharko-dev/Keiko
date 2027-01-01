@@ -921,9 +921,9 @@ function nativeFolderOutcome(plan, { asset, native }) {
 const publicationSizes = new Map([
   ["LAB-0128", [5, 0, 0]],
   // A published release counts twice: its tag build and the dispatch that qualified it.
-  ["LAB-0129", [2, 4, 1]],
+  ["LAB-0129", [2, 2, 1]],
   ["LAB-0131", [6, 0, 0]],
-  ["LAB-0132", [6, 12, 3]],
+  ["LAB-0132", [6, 6, 3]],
 ]);
 
 function publicationHex(value, digits) {
@@ -977,12 +977,7 @@ function publicationOutcome({ id }, { publication }) {
     observed.releaseCommit = releaseCommit;
   }
   if (id === "LAB-0129") {
-    check(
-      producers?.length === 3 &&
-        producers.includes(2) &&
-        producers.filter((attempt) => attempt === 1).length === 2,
-      "publication-producing-attempts",
-    );
+    check(producers?.length === 1 && producers[0] === 2, "publication-producing-attempts");
     observed.producers = producers;
   }
   return { publication: observed };

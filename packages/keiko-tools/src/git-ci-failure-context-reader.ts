@@ -1,6 +1,7 @@
 import type { GitDeliveryObservationRead } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import type { CommandResult } from "./types.js";
 import { canonicalise } from "@oscharko-dev/keiko-security/hashing";
+import { gitPullRequestApiUrl } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import {
   gitDeliveryObservationFailure,
   type GitDeliveryObservationFailureReason,
@@ -79,7 +80,10 @@ export class GitCiFailureReader {
   public async source(source: GitCiFailureSource): Promise<Record<string, unknown>> {
     const value = await this.value(this.operation(source.kind, source, 1));
     const kind = source.kind === "check-run" ? "check-runs" : "actions/runs";
-    const url = `https://api.github.com/repos/${this.input.facts.identity.repository}/${kind}/${String(source.id)}`;
+    const { identity } = this.input.facts;
+    const api = gitPullRequestApiUrl(identity);
+    if (api === undefined) failure("malformed-response");
+    const url = `${api}/repos/${identity.repository}/${kind}/${String(source.id)}`;
     if (value.url !== url) failure("revision-changed");
     for (const key of sourceKeys(source.kind)) {
       if (canonicalise(value[key]) !== canonicalise(source.metadata[key]))

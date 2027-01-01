@@ -1,3 +1,4 @@
+import { withGitHubPodReadRule } from "./github/chatSourceNotice.js";
 import { withToolResultsAsSource } from "./chat-tool-turn-ending.js";
 import { knowledgeSourceRef, reportKnowledgeDelivery } from "./chat-source-delivery.js";
 import {
@@ -32,6 +33,7 @@ import {
   reconcileAndLogInlineCitations,
   type CitationReconciliationMetadata,
 } from "./grounded-citation-log.js";
+import { splitOwnAssessment } from "@oscharko-dev/keiko-contracts/runtime/grounded-assessment";
 import { isNoEvidenceAnswerText } from "@oscharko-dev/keiko-contracts/runtime/no-evidence-answer";
 import {
   resolveCostClass,
@@ -41,7 +43,8 @@ import {
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import { persistConnectedContextEvidence } from "@oscharko-dev/keiko-evidence";
 import {
-  readRedactedCitationExcerpt,
+  readCappedRedactedCitationExcerpt,
+  type CappedExcerpt,
   resolveScopeModelUsePolicy,
   runLocalKnowledgeRetrieval,
   type KnowledgeStore,
@@ -49,7 +52,11 @@ import {
   type VectorIndexOptions,
   type ExcerptRedactor,
 } from "@oscharko-dev/keiko-local-knowledge";
-import type { KnowledgeCapsule, RetrievalReference } from "@oscharko-dev/keiko-contracts";
+import type {
+  KnowledgeCapsule,
+  KnowledgeCapsuleId,
+  RetrievalReference,
+} from "@oscharko-dev/keiko-contracts";
 import {
   rerankAndSelect,
   withFinalMarkers,
@@ -87,6 +94,7 @@ import {
   type CitationRepairDisposition,
   type LocalKnowledgeEvidenceCitation,
   type LocalKnowledgeGroundedAnswerContextSummary,
+  KNOWLEDGE_PASSAGE_MAX_CHARS,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 
 import { type RouteResult, errorBody } from "./routes.js";
@@ -113,11 +121,21 @@ import {
   currentRedactionSecrets,
 } from "./deps.js";
 import { withAdoptedContextWindowRetry } from "./gateway-context-window.js";
+import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import {
-  countGatewayPromptTokens,
-  type GatewayPromptTokenInput,
-} from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
-import { fitKnowledgePrompt, logPromptWindowFit } from "./knowledge-prompt-window.js";
+  fitKnowledgePrompt,
+  logPromptWindowFit,
+  type KnowledgePromptInput,
+} from "./knowledge-prompt-window.js";
+import { shortenedKnowledgeCapsules } from "./knowledge-retrieval-turn.js";
+import {
+  ANSWER_PASSAGE_CHARS_MIN,
+  capPromptPassage,
+  passagePromptLabel,
+  shortenedAnswerIsGerman,
+  SHORTENED_PASSAGES_PROMPT_RULE,
+  qualifiedShortenedRefusal,
+} from "./knowledge-passage-budget.js";
 import type { Chat, ChatMessage } from "./store/index.js";
 import {
   ClarificationNeededError,
@@ -299,6 +317,9 @@ export interface HybridAnswerer {
 
 interface RepairedHybridAnswer extends GroundedAnswerResult {
   readonly citationRepairDisposition?: CitationRepairDisposition;
+  /** A source passage in the prompt or a follow-up result was shortened. */
+  readonly passagesShortened?: true;
+  readonly shortenedRefusal?: true;
 }
 
 export interface HybridGroundedAskCtx extends GroundedRetrievalContinuityInput {
@@ -396,6 +417,7 @@ interface ConnectorPayload {
   readonly kind: "connector";
   readonly reference: RetrievalReference;
   readonly lookup: ReturnType<typeof buildSelectedScopeSourceLookup>;
+  readonly shortened?: boolean;
 }
 
 type HybridPayload = FolderPayload | ConnectorPayload;
@@ -516,15 +538,14 @@ function connectorRerankInput(
   // The external reranker needs every preliminary candidate's text, but decrypting EVERY raw
   // candidate up front (up to maxLocalKnowledgeSources * topK, before the shared budget below has
   // truncated anything) is the cost this estimate removes: rank/truncate on the cheap proxy first,
-  // then hydrateConnectorSelections fills in real text for the survivors only.
+  // then only the survivors need their real text.
   const estimatedBytes = estimateConnectorExcerptBytes(reference, maxExcerptChars);
+  if (estimatedBytes !== undefined) return { ...shared, redactedText: "", estimatedBytes };
+  const excerpt = connectorRedactedText(store, reference, redact, maxExcerptChars);
   return {
     ...shared,
-    redactedText:
-      estimatedBytes === undefined
-        ? connectorRedactedText(store, reference, redact, maxExcerptChars)
-        : "",
-    ...(estimatedBytes === undefined ? {} : { estimatedBytes }),
+    redactedText: excerpt.text,
+    payload: { ...shared.payload, shortened: excerpt.shortened },
   };
 }
 
@@ -561,8 +582,8 @@ function connectorRedactedText(
   reference: RetrievalReference,
   redact: ExcerptRedactor,
   maxExcerptChars: number,
-): string {
-  return readRedactedCitationExcerpt(
+): CappedExcerpt {
+  return readCappedRedactedCitationExcerpt(
     store,
     reference.capsuleId,
     reference.citation,
@@ -605,41 +626,48 @@ function hydrateConnectorSelection(
   // Already-hydrated candidates (connectorRerankInput's eager-fallback branch) are a no-op here —
   // only a deferred ("") excerpt needs the real read.
   if (!isConnectorCandidate(candidate) || candidate.redactedText.length > 0) return candidate;
-  const redactedText = connectorRedactedText(
+  const excerpt = connectorRedactedText(
     store,
     candidate.payload.reference,
     redact,
     maxExcerptChars,
   );
-  return { ...candidate, redactedText, bytes: Buffer.byteLength(redactedText, "utf8") };
+  return {
+    ...candidate,
+    redactedText: excerpt.text,
+    payload: { ...candidate.payload, shortened: excerpt.shortened },
+  };
 }
 
-function hydrateConnectorSelections(
-  store: KnowledgeStore,
-  selected: readonly SelectedCandidate<HybridPayload>[],
-  redact: ExcerptRedactor,
-  maxExcerptChars: number,
-): readonly SelectedCandidate<HybridPayload>[] {
-  return selected.map((candidate) =>
-    hydrateConnectorSelection(store, candidate, redact, maxExcerptChars),
-  );
-}
-
-interface HybridRerankedSelection {
-  readonly selected: readonly SelectedCandidate<HybridPayload>[];
+interface HybridRerankedSelection<P = HybridPayload> {
+  readonly selected: readonly SelectedCandidate<P>[];
   readonly diagnostics: GroundedRerankerDiagnostics;
 }
 
-async function rerankHybridSelection(
-  ctx: HybridGroundedAskCtx,
-  preliminary: readonly SelectedCandidate<HybridPayload>[],
-  limits: ReturnType<typeof currentGroundingLimits>,
+export async function rerankHybridSelection<P>(
+  ctx: Pick<
+    HybridGroundedAskCtx,
+    "deps" | "content" | "signal" | "retrievalContent" | "assertEvidenceCurrent" | "correlationId"
+  >,
+  preliminary: readonly SelectedCandidate<P>[],
+  limits: Pick<
+    ReturnType<typeof currentGroundingLimits>,
+    "maxPromptReferences" | "hybridMaxExcerptBytes"
+  >,
   externalRerankingDenied: boolean,
-): Promise<HybridRerankedSelection> {
-  const result = await rerankSelection({
+  hydrate: (candidate: SelectedCandidate<P>) => SelectedCandidate<P>,
+): Promise<HybridRerankedSelection<P>> {
+  // Only hydrated passages may reach the reranker. Local-only selection defers
+  // reading until after top-N and continuity, then uses the same byte check.
+  const fit = (pool: readonly SelectedCandidate<P>[]): readonly SelectedCandidate<P>[] => {
+    ensureNotCancelled(ctx.signal);
+    ctx.assertEvidenceCurrent?.();
+    return withFinalMarkers(pool.map(hydrate), limits.hybridMaxExcerptBytes);
+  };
+  return rerankSelection<SelectedCandidate<P>>({
     deps: ctx.deps,
     query: ctx.retrievalContent ?? ctx.content,
-    candidates: preliminary,
+    candidates: externalRerankingDenied ? preliminary : fit(preliminary),
     documentFor: (candidate) => candidate.redactedText,
     topN: limits.maxPromptReferences,
     signal: ctx.signal,
@@ -652,8 +680,8 @@ async function rerankHybridSelection(
     applyScore: withModelRerankScore,
     fallbackMode: "slice-topN",
     requiredCandidateKey: (candidate) => candidate.continuityReferenceKey,
+    finalizeSelection: externalRerankingDenied ? fit : withFinalMarkers,
   });
-  return { selected: withFinalMarkers(result.selected), diagnostics: result.diagnostics };
 }
 
 function connectorsDenyExternalReranking(connectors: readonly RetrievedConnector[]): boolean {
@@ -1034,12 +1062,71 @@ async function retrieveOneConnector(
 
 // ─── Merged prompt ────────────────────────────────────────────────────────────
 
-// The hybrid topology shares the folder prompt and deterministic localized abstention producer.
-function hybridSystemPrompt(deps: UiHandlerDeps): string {
-  return (
-    `${groundedSystemPrompt(currentOwnAssessmentPolicy(deps), "numeric", deploymentContentPolicy(deps))} Connector excerpts are indexed-document citations: attribute every ` +
-    "connector claim to its source label and the matching [n] marker in addition to any file reference."
+function connectorPassagesShortened(
+  selected: readonly SelectedCandidate<HybridPayload>[],
+): boolean {
+  return selected.some(
+    (candidate) => isConnectorCandidate(candidate) && candidate.payload.shortened === true,
   );
+}
+
+// Keep partial answers and declarations. Only a bare refusal gets the more precise sentence.
+function qualifiedRefusal(
+  ctx: HybridGroundedAskCtx,
+  assistant: RepairedHybridAnswer,
+  { sent }: FittedPassages,
+): RepairedHybridAnswer {
+  const shortened =
+    connectorPassagesShortened(sent) ||
+    ctx.deps.chatToolTurn?.knowledgeCitations?.shortened?.() === true;
+  if (!shortened || ctx.deps.chatToolTurn?.reportsToolAction === true) return assistant;
+  const marked = { ...assistant, passagesShortened: true as const };
+  if (assistant.answerKind !== "refusal") return marked;
+  const german = shortenedAnswerIsGerman(
+    ctx.content,
+    splitOwnAssessment(assistant.content).grounded,
+  );
+  const content = qualifiedShortenedRefusal(assistant.content, german);
+  return content === undefined ? marked : { ...marked, content, shortenedRefusal: true };
+}
+
+// Folder excerpts are line windows with their own bounds; only stored Pod passages are cut here.
+function withPassageChars(
+  selected: readonly SelectedCandidate<HybridPayload>[],
+  passageChars: number,
+): readonly SelectedCandidate<HybridPayload>[] {
+  return selected.map((candidate) => {
+    if (!isConnectorCandidate(candidate) || candidate.redactedText.length <= passageChars)
+      return candidate;
+    const cut = capPromptPassage(candidate.redactedText, passageChars);
+    return {
+      ...candidate,
+      redactedText: cut.text,
+      bytes: Buffer.byteLength(cut.text, "utf8"),
+      payload: {
+        ...candidate.payload,
+        shortened: cut.shortened || candidate.payload.shortened === true,
+      },
+    };
+  });
+}
+
+// What a fit sends: the candidates, and the longest length it allowed a Pod passage.
+interface FittedPassages {
+  readonly sent: readonly SelectedCandidate<HybridPayload>[];
+  readonly passageChars: number;
+}
+
+const NO_PASSAGES: FittedPassages = { sent: [], passageChars: KNOWLEDGE_PASSAGE_MAX_CHARS };
+
+// The hybrid topology shares the folder prompt and deterministic localized abstention producer.
+function hybridSystemPrompt(deps: UiHandlerDeps, { sent }: FittedPassages = NO_PASSAGES): string {
+  const rule = connectorPassagesShortened(sent) ? ` ${SHORTENED_PASSAGES_PROMPT_RULE}` : "";
+  const prompt =
+    `${groundedSystemPrompt(currentOwnAssessmentPolicy(deps), "numeric", deploymentContentPolicy(deps))} Connector excerpts are indexed-document citations: attribute every ` +
+    "connector claim to its source label and the matching [n] marker in addition to any file reference." +
+    rule;
+  return withGitHubPodReadRule(prompt, deps.chatGitHubUnavailableNotice);
 }
 
 function hybridCandidateExcerpt(candidate: SelectedCandidate<HybridPayload>): string {
@@ -1052,8 +1139,12 @@ function renderHybridCandidateBlock(candidate: SelectedCandidate<HybridPayload>)
   const kindLabel = candidate.kind === "folder" ? "Folder" : "Connector";
   const excerpt = hybridCandidateExcerpt(candidate);
   const provenance = isFolderCandidate(candidate) ? `${candidate.payload.provenanceLine}\n` : "";
+  const label = passagePromptLabel(
+    candidate.sourceLabel,
+    isConnectorCandidate(candidate) && candidate.payload.shortened === true,
+  );
   return (
-    `[${String(candidate.marker)}] ### ${kindLabel} source: ${candidate.sourceLabel}\n` +
+    `[${String(candidate.marker)}] ### ${kindLabel} source: ${label}\n` +
     provenance +
     `\`\`\`text\n${excerpt}\n\`\`\``
   );
@@ -1472,13 +1563,14 @@ function buildHybridRetrievalActivity(
   knowledgeCitations: readonly LocalKnowledgeEvidenceCitation[],
   reranker: GroundedRerankerDiagnostics,
   ctx: HybridGroundedAskCtx,
+  shortenedCapsuleIds: ReadonlySet<KnowledgeCapsuleId>,
 ): HybridGroundedAnswer["retrievalActivity"] {
   return tryBuildKnowledgePodRetrievalActivity({
     store,
     sources: connectors.map((connector) => ({
       selected: connector.selected,
       result: retrievalActivityResultFromRetrieval(
-        connector.result,
+        { ...connector.result, shortenedCapsuleIds },
         knowledgeCitationsForConnector(knowledgeCitations, connector),
         reranker,
       ),
@@ -1699,9 +1791,9 @@ function hybridNumericReconciliation(
       referenceCount: supportedMarkers.size,
       attachedIndices: [...reconciliation.citedMarkers],
       refusal: isNoEvidenceAnswerText(answer),
-      ...metadata,
     },
     correlationId,
+    metadata,
   );
   return reconciliation;
 }
@@ -1712,6 +1804,8 @@ function hybridCitationMetadata(assistant: RepairedHybridAnswer): CitationReconc
     answerKind: assistant.answerKind,
     citationBehaviour: assistant.citationBehaviour,
     citationRepairDisposition: assistant.citationRepairDisposition,
+    passagesShortened: assistant.passagesShortened,
+    shortenedRefusal: assistant.shortenedRefusal,
     ...(counts === undefined
       ? {}
       : {
@@ -2021,7 +2115,7 @@ function hybridEvidenceForAnswer(
 function hybridUncertaintyForAnswer(
   sources: RetrievedSources,
   selected: readonly SelectedCandidate<HybridPayload>[],
-  assistant: GroundedAnswerResult,
+  assistant: RepairedHybridAnswer,
   ctx: HybridGroundedAskCtx,
   sourceEvidenceAvailable: boolean,
   nowMs: number,
@@ -2044,7 +2138,21 @@ function hybridUncertaintyForAnswer(
           correlationId,
         ),
       ];
-  return assessmentAwareUncertainty(assistant.content, markers);
+  return qualifiedUncertainty(assistant, assessmentAwareUncertainty(assistant.content, markers));
+}
+
+// A replaced refusal carries its own marker: a plain "no evidence" marker would contradict it.
+function qualifiedUncertainty(
+  assistant: RepairedHybridAnswer,
+  markers: readonly GroundedUncertainty[],
+): readonly GroundedUncertainty[] {
+  if (assistant.passagesShortened !== true) return markers;
+  return [
+    ...markers.filter(
+      (marker) => assistant.shortenedRefusal !== true || marker.kind !== "no-evidence",
+    ),
+    { kind: "passages-shortened", claim: "Some passages were shortened." },
+  ];
 }
 
 interface HybridAnswerProjection {
@@ -2056,12 +2164,25 @@ interface HybridAnswerProjection {
   readonly uncertainty: readonly GroundedUncertainty[];
 }
 
+function shortenedHybridCapsules(
+  selected: readonly SelectedCandidate<HybridPayload>[],
+  ctx: HybridGroundedAskCtx,
+  passagesShortened: true | undefined,
+): ReadonlySet<KnowledgeCapsuleId> {
+  if (passagesShortened !== true) return new Set();
+  const initial = selected.flatMap((candidate) =>
+    isConnectorCandidate(candidate) && candidate.payload.shortened === true
+      ? [candidate.payload.reference.capsuleId]
+      : [],
+  );
+  return shortenedKnowledgeCapsules(initial, ctx.deps.chatToolTurn?.knowledgeCitations);
+}
 function projectHybridAnswer(
   ctx: HybridGroundedAskCtx,
   sources: RetrievedSources,
   store: KnowledgeStore,
   selected: readonly SelectedCandidate<HybridPayload>[],
-  assistant: GroundedAnswerResult,
+  assistant: RepairedHybridAnswer,
   reranker: GroundedRerankerDiagnostics,
   sourceEvidenceAvailable: boolean,
 ): HybridAnswerProjection {
@@ -2079,6 +2200,7 @@ function projectHybridAnswer(
     knowledgeCitations,
     reranker,
     ctx,
+    shortenedHybridCapsules(selected, ctx, assistant.passagesShortened),
   );
   return {
     cited,
@@ -2116,6 +2238,8 @@ interface AssembleHybridAnswerInput {
   readonly sourceEvidenceAvailable?: boolean;
   /** Candidates before the window fit; defaults to `selected.length` (nothing trimmed). */
   readonly availableReferenceCount?: number;
+  /** The longest length the window fit allowed a Pod passage in `selected`. */
+  readonly passageChars?: number;
 }
 
 // The context meter's view of a hybrid prompt: the exact system and user messages the answerer sent
@@ -2123,11 +2247,14 @@ interface AssembleHybridAnswerInput {
 // (grounded-prompt-context.ts). The selected set is already capped, so every candidate is sent.
 function hybridPromptContext(
   ctx: HybridGroundedAskCtx,
-  selected: readonly SelectedCandidate<HybridPayload>[],
+  { sent: selected, passageChars }: FittedPassages,
   assistant: GroundedAnswerResult,
   availableReferenceCount: number,
 ): GroundedPromptContextWire {
-  const system = { role: "system" as const, content: hybridSystemPrompt(ctx.deps) };
+  const system = {
+    role: "system" as const,
+    content: hybridSystemPrompt(ctx.deps, { sent: selected, passageChars }),
+  };
   return sentPromptContext(
     {
       messages: [
@@ -2222,7 +2349,12 @@ function hybridPromptContextField(
   if (!modelInvoked) return {};
   const available = input.availableReferenceCount ?? input.selected.length;
   return {
-    promptContext: hybridPromptContext(input.ctx, input.selected, input.assistant, available),
+    promptContext: hybridPromptContext(
+      input.ctx,
+      { sent: input.selected, passageChars: input.passageChars ?? KNOWLEDGE_PASSAGE_MAX_CHARS },
+      input.assistant,
+      available,
+    ),
   };
 }
 
@@ -2687,38 +2819,17 @@ async function selectHybridPromptCandidates(
     store,
     !externalRerankingDenied,
   );
-  // The external reranker below scores every preliminary candidate's TEXT, so any candidate whose
-  // hydration connectorRerankInput deferred to a cheap byte estimate must be filled in first —
-  // hydrateConnectorSelection is a no-op for candidates that were already eagerly hydrated. The
-  // policy-denied path skips this: it never calls the external reranker, so hydration stays
-  // deferred until the final prompt-sized `selected` below (unchanged from before).
-  const rerankable = externalRerankingDenied
-    ? preliminary
-    : hydrateConnectorSelections(
-        store,
-        preliminary,
-        providerExcerptRedactor(ctx.deps),
-        limits.maxExcerptChars,
-      );
-  const { selected, diagnostics } = await rerankHybridSelection(
+  const redact = providerExcerptRedactor(ctx.deps);
+  const result = await rerankHybridSelection(
     ctx,
-    rerankable,
+    preliminary,
     limits,
     externalRerankingDenied,
+    (candidate) => hydrateConnectorSelection(store, candidate, redact, limits.maxExcerptChars),
   );
   ensureNotCancelled(ctx.signal);
   ctx.assertEvidenceCurrent?.();
-  return {
-    selected: externalRerankingDenied
-      ? hydrateConnectorSelections(
-          store,
-          selected,
-          providerExcerptRedactor(ctx.deps),
-          limits.maxExcerptChars,
-        )
-      : selected,
-    diagnostics,
-  };
+  return result;
 }
 
 async function answerAndAssemble(
@@ -2742,11 +2853,16 @@ async function answerAndAssemble(
   }
   const answerer = resolveHybridAnswerer(ctx, store);
   if ("status" in answerer) return answerer;
-  const { assistant, sent, promptCtx } = await answerHybridWithinWindow(ctx, answerer, selected);
+  const { assistant, sent, passageChars, promptCtx } = await answerHybridWithinWindow(
+    ctx,
+    answerer,
+    selected,
+  );
   ensureNotCancelled(ctx.signal);
   // Citations and the prompt share follow the candidates the model was actually shown.
   return finalizeHybridAnswer(promptCtx, store, meta, {
     selected: sent,
+    passageChars,
     availableReferenceCount: selected.length,
     limits,
     assistant,
@@ -2756,13 +2872,13 @@ async function answerAndAssemble(
 
 function hybridPromptMessages(
   ctx: HybridGroundedAskCtx,
-  selected: readonly SelectedCandidate<HybridPayload>[],
+  passages: FittedPassages,
 ): readonly GatewayChatMessage[] {
   return [
-    { role: "system", content: hybridSystemPrompt(ctx.deps) },
+    { role: "system", content: hybridSystemPrompt(ctx.deps, passages) },
     {
       role: "user",
-      content: hybridUserMessage(ctx, selected),
+      content: hybridUserMessage(ctx, passages.sent),
     },
   ];
 }
@@ -2773,9 +2889,13 @@ function hybridContextWithinWindow(
 ): HybridGroundedAskCtx {
   const profile = hybridSynthesisProfile(ctx);
   if (profile === undefined || ctx.folderOmissionPacks === undefined) return ctx;
+  const shortest = {
+    sent: withPassageChars(selected, ANSWER_PASSAGE_CHARS_MIN),
+    passageChars: ANSWER_PASSAGE_CHARS_MIN,
+  };
   const tokens = (messages: readonly GatewayChatMessage[]): number =>
     countGatewayPromptTokens({ messages }, profile.tokenAccounting);
-  if (tokens(hybridPromptMessages(ctx, selected)) <= profile.effectiveInputBudget) return ctx;
+  if (tokens(hybridPromptMessages(ctx, shortest)) <= profile.effectiveInputBudget) return ctx;
   const withMetadata = (bytes: number): HybridGroundedAskCtx => ({
     ...ctx,
     folderOmissionMetadata: folderOmissionMetadata(
@@ -2785,7 +2905,7 @@ function hybridContextWithinWindow(
     ),
   });
   const fitted = fitPromptOmissionMetadata(
-    (bytes) => hybridPromptMessages(withMetadata(bytes), selected),
+    (bytes) => hybridPromptMessages(withMetadata(bytes), shortest),
     (messages) => tokens(messages) <= profile.effectiveInputBudget,
     modelInputPromptByteLimit(profile.effectiveInputBudget),
   );
@@ -2809,21 +2929,32 @@ function hybridContextWithinWindow(
 function hybridCandidatesWithinWindow(
   ctx: HybridGroundedAskCtx,
   selected: readonly SelectedCandidate<HybridPayload>[],
-): readonly SelectedCandidate<HybridPayload>[] {
-  const render = (count: number): GatewayPromptTokenInput => ({
-    messages: [
-      { role: "system", content: hybridSystemPrompt(ctx.deps) },
-      {
-        role: "user",
-        content: hybridUserMessage(ctx, selected.slice(0, count)),
-      },
-    ],
+): FittedPassages {
+  const ceiling = currentGroundingLimits(ctx.deps).maxExcerptChars;
+  const completePassageChars = selected.map((candidate) =>
+    isConnectorCandidate(candidate) && candidate.payload.shortened !== true
+      ? candidate.redactedText.length
+      : 0,
+  );
+  const render = (count: number, passageChars: number): KnowledgePromptInput => ({
+    messages: hybridPromptMessages(ctx, {
+      sent: withPassageChars(selected.slice(0, count), passageChars),
+      passageChars,
+    }),
+    completePassageChars,
   });
-  const fitted = fitKnowledgePrompt(selected.length, render, hybridSynthesisProfile(ctx), {
-    correlationId: ctx.correlationId,
-    diagnostics: ctx.deps.diagnostics,
-  });
-  return selected.slice(0, fitted.referenceCount);
+  const fitted = fitKnowledgePrompt(
+    selected.length,
+    render,
+    hybridSynthesisProfile(ctx),
+    { correlationId: ctx.correlationId, diagnostics: ctx.deps.diagnostics },
+    { floor: ANSWER_PASSAGE_CHARS_MIN, ceiling },
+  );
+  const { passageChars } = fitted;
+  return {
+    sent: withPassageChars(selected.slice(0, fitted.referenceCount), passageChars),
+    passageChars,
+  };
 }
 
 // Like the folder, multi-source and Knowledge Pod answerers: each attempt fits the candidates to the
@@ -2832,6 +2963,7 @@ function hybridCandidatesWithinWindow(
 interface FittedHybridAnswer {
   readonly assistant: GroundedAnswerResult;
   readonly sent: readonly SelectedCandidate<HybridPayload>[];
+  readonly passageChars: number;
   readonly promptCtx: HybridGroundedAskCtx;
 }
 
@@ -2877,16 +3009,14 @@ async function answerHybridWithinWindow(
     conversationOnlyHybridAnswer(fitted),
   );
   const validated = validatedHybridEvidence(fitted.promptCtx, normalized, fitted.sent);
-  return {
-    ...fitted,
-    assistant: await repairHybridAnswer(
-      fitted.promptCtx,
-      answerer,
-      validated,
-      fitted.sent,
-      observe,
-    ),
-  };
+  const repaired = await repairHybridAnswer(
+    fitted.promptCtx,
+    answerer,
+    validated,
+    fitted.sent,
+    observe,
+  );
+  return { ...fitted, assistant: qualifiedRefusal(ctx, repaired, fitted) };
 }
 
 function fitHybridWithinWindow(
@@ -2952,12 +3082,13 @@ async function hybridAnswerAttempt(
     },
     selected,
   );
-  const sent = hybridCandidatesWithinWindow(promptCtx, selected);
+  const passages = hybridCandidatesWithinWindow(promptCtx, selected);
+  const { sent, passageChars } = passages;
   const user = hybridUserMessage(promptCtx, sent);
-  const system = hybridSystemPrompt(ctx.deps);
+  const system = hybridSystemPrompt(ctx.deps, passages);
   ctx.assertEvidenceCurrent?.();
   logFittedHybridSelection(promptCtx, sent, system, user);
-  observePlan({ sent, promptCtx });
+  observePlan({ sent, passageChars, promptCtx });
   const observeContextDispatch =
     answerer.knowledgeStore === undefined
       ? undefined
@@ -2979,7 +3110,7 @@ async function hybridAnswerAttempt(
     }),
   );
   if (assistant.modelInvoked !== false) observeContextDispatch?.();
-  return { assistant, sent, promptCtx };
+  return { assistant, sent, passageChars, promptCtx };
 }
 
 function logFittedHybridSelection(
@@ -3142,6 +3273,7 @@ function recordHybridGroundedAnswer(
 
 interface HybridFinalizeInput {
   readonly selected: readonly SelectedCandidate<HybridPayload>[];
+  readonly passageChars: number;
   /** Candidates selected before the window fit; more than `selected` means the window trimmed. */
   readonly availableReferenceCount: number;
   readonly limits: ReturnType<typeof currentGroundingLimits>;
@@ -3194,9 +3326,11 @@ function publishHybridAnswer(
     currentContentRedactor(ctx.deps),
   );
   const completedAnswer = withHybridAnswerDuration(
-    uncertainty.length === 0
-      ? answer
-      : { ...answer, uncertainty: [...answer.uncertainty, ...uncertainty] },
+    {
+      ...answer,
+      content: message.content,
+      uncertainty: [...answer.uncertainty, ...uncertainty],
+    },
     ctx,
   );
   ctx.deps.store.attachGroundedAnswer(message.id, completedAnswer, previewCitations);

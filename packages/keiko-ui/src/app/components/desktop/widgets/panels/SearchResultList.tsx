@@ -1,5 +1,6 @@
 "use client";
 
+import { FileTypeIcon } from "../../files/FileTypeIcon";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 
 import { useMemo, useRef, type KeyboardEvent, type ReactNode } from "react";
@@ -114,6 +115,7 @@ export function SearchResultList({
         >
           <div className={`${styles.fileHeader} mono`}>
             {showRootLabels ? <span className={styles.rootLabel}>{group.rootLabel}</span> : null}
+            <FileTypeIcon name={group.path} size={14} inline />
             {group.path}
           </div>
           {group.matches.map((match) => {

@@ -46,6 +46,7 @@ import {
   codingRuntimeReleasesForPublishTest,
 } from "./coding-runtime-releases-fixture.mjs";
 import { npmRuntimeCandidateIdentity } from "../../lib/customer-shape-evidence.mjs";
+import { signedReleaseFixture } from "./release-mac-fixture.mjs";
 import { sha256 } from "../../lib/digest.mjs";
 import { platformRuntimePackages } from "../../release-workspace-policy.mjs";
 import { EXPECTED_NODE_BASELINE } from "../../check-runtime-toolchain.mjs";
@@ -574,7 +575,7 @@ function stubPrologue(logFile, stateFile) {
     `import { writeZipArchiveEntries } from ${JSON.stringify(ZIP_ARCHIVE_LIB_URL)};`,
     `const LOG = ${JSON.stringify(logFile)};`,
     `const STATE = ${JSON.stringify(stateFile)};`,
-    `const VERSION = ${JSON.stringify(RELEASE_VERSION)};`,
+    `const VERSION = ${JSON.stringify(RELEASE_VERSION)} + (state().betaFixture ? "-beta.0" : "");`,
     "const argv = process.argv.slice(2);",
     // The `sh` stub already recorded a bounded call (see makeShStub); under its file-size limit a
     // Linux append to the shared log fails with EFBIG, so the limited stub writes no log line.
@@ -720,7 +721,7 @@ function ghReleaseApiStubLines() {
     "    process.exit(0);",
     "  }",
     '  if (argv[1] && argv[1].endsWith("/releases/987654321")) {',
-    `    writeFileSync(1, JSON.stringify({ id: 987654321, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().publisherDraft === true, body: state().snapshotBody ?? state().releaseBody, prerelease: false, assets: state().uploadedAssets || [] }));`,
+    `    writeFileSync(1, JSON.stringify({ id: 987654321, tag_name: state().swappedAfterUpload && state().uploadedAssets?.length ? "v99.0.0" : "v"+VERSION, target_commitish: ${JSON.stringify(HEAD_SHA)}, created_at: ${JSON.stringify(RELEASE_CREATED_AT)}, draft: state().publisherDraft === true, body: state().snapshotBody ?? state().releaseBody, prerelease: false, assets: state().uploadedAssets || [] }));`,
     "    process.exit(0);",
     "  }",
     '  if (argv[1] && argv[1].includes("/git/ref/tags/")) {',
@@ -732,7 +733,7 @@ function ghReleaseApiStubLines() {
     // answers with; a test can hand the badge to another release to prove the refusal. The
     // release-alignment gate (issue #3252) reads `tag_name` off this same endpoint; a test can
     // point it at a different tag to prove a real, post-publish alignment divergence.
-    "    writeFileSync(1, JSON.stringify({ id: state().latestBadgeElsewhere ? 111 : 987654321, tag_name: state().alignmentGithubLatestTag || `v${VERSION}` }));",
+    "    writeFileSync(1, JSON.stringify({ id: state().previousLatest ? 987654320 : state().latestBadgeElsewhere ? 111 : 987654321, tag_name: state().previousLatest || state().alignmentGithubLatestTag || `v${VERSION}` }));",
     "    process.exit(0);",
     "  }",
   ];
@@ -800,7 +801,7 @@ function ghReleaseViewStubLines() {
     "  if (state().releaseViewUnreadable) { process.stderr.write('HTTP 502'); process.exit(1); }",
     "  if (state().existingReleaseIsDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, assets: [] })); process.exit(0); }",
     "  if (state().existingEvaluationRelease) { writeFileSync(1, JSON.stringify({ isDraft: false, assets: [{ name: 'keiko-portable-evaluation-manifest.json' }] })); process.exit(0); }",
-    "  if (state().releasePublished) { writeFileSync(1, JSON.stringify({ isDraft: false, body: state().releaseBody, assets: state().uploadedAssets || [] })); process.exit(0); }",
+    "  if (state().releasePublished) { writeFileSync(1, JSON.stringify({ isDraft: false, databaseId: 987654321, body: state().releaseBody, assets: state().uploadedAssets || [] })); process.exit(0); }",
     // A draft an interrupted run of this publisher left behind: resumed under its own title and id.
     "  if (state().resumableDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, name: 'Keiko ' + VERSION, databaseId: 987654321, assets: state().uploadedAssets || [] })); process.exit(0); }",
     "  if (state().publisherDraft) { writeFileSync(1, JSON.stringify({ isDraft: true, assets: state().uploadedAssets || [] })); process.exit(0); }",
@@ -894,8 +895,11 @@ function gitStubBody() {
   return [
     'log("git");',
     "const sub = argv[0];",
+    'if (sub === "show" && argv[1] === "HEAD:docs/qa/mac-proof.json") { process.stdout.write(JSON.stringify(state().macRegister)); process.exit(0); }',
     'if (sub === "show" && argv[1] === "HEAD:CHANGELOG.md") { process.stdout.write(state().changelog ?? readFileSync("CHANGELOG.md", "utf8")); process.exit(0); }',
+    'if (sub==="show" && argv[1].startsWith("HEAD:")){writeFileSync(1,readFileSync(argv[1].slice(5)));process.exit(0);}',
     'if (sub === "diff") { process.exit(0); }',
+    'if (sub === "rev-parse" && argv[1] === "HEAD^{tree}") { process.stdout.write("c".repeat(40)); process.exit(0); }',
     'if (sub === "rev-parse") { process.stdout.write(' +
       JSON.stringify(HEAD_SHA) +
       ' + "\\n"); process.exit(0); }',
@@ -956,11 +960,16 @@ function makeStub(binDir, name, body, logFile, stateFile) {
   const registryFacts =
     name === "npm"
       ? [
+          'if (argv[0] === "view" && argv[2] === "dist-tags.next" && argv.includes("--prefer-online")) {',
+          '  log("npm");',
+          '  process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3");',
+          "  process.exit(0);",
+          "}",
           'if (argv[0] === "view" && argv[2] === "dist-tags.latest" && argv.includes("--prefer-online")) {',
           '  log("npm");',
           "  const facts = state();",
           '  if (facts.publicationObservedLatest === null) { process.stderr.write("registry HTTP 503"); process.exit(1); }',
-          '  process.stdout.write(facts.publicationObservedLatest ?? (facts.tagged ? VERSION : ""));',
+          '  process.stdout.write(facts.publicationObservedLatest ?? (facts.tagged && facts.publishedTag !== "next" ? VERSION : ""));',
           "  process.exit(0);",
           "}",
           'if (argv[0] === "view" && argv[2] === "dist.integrity") {',
@@ -990,7 +999,14 @@ const PUBLICATION_CALL_PREFIXES = [
   'npm ["dist-tag"',
 ];
 
+// The publisher creates its draft through the REST API, not through `gh release create`.
+const writesReleaseOverRest = (line) =>
+  line.startsWith('gh ["api"') &&
+  /"(?:POST|PATCH|PUT|DELETE)"/u.test(line) &&
+  line.includes("/releases");
+
 export function expectNoPublicationSideEffect(calls) {
+  expect(calls.filter(writesReleaseOverRest)).toEqual([]);
   for (const prefix of PUBLICATION_CALL_PREFIXES) {
     expect(calls.filter((line) => line.startsWith(prefix))).toEqual([]);
   }
@@ -1004,6 +1020,7 @@ export function registryVersionBody() {
     '    process.stdout.write(VERSION + "\\n");',
     "    process.exit(0);",
     "  }",
+    '  if (argv.includes("dist-tags.next")) { process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3"); process.exit(0); }',
     '  if (argv.some((a) => a.startsWith("dist-tags."))) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
   ].join("\n");
 }
@@ -1011,6 +1028,7 @@ export function registryVersionBody() {
 export function passthroughViewBody() {
   return [
     '  if (argv.includes("version")) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
+    '  if (argv.includes("dist-tags.next")) { process.stdout.write(state().publishedTag === "next" ? VERSION : "0.3.3"); process.exit(0); }',
     '  if (argv.some((a) => a.startsWith("dist-tags."))) { process.stdout.write(VERSION + "\\n"); process.exit(0); }',
   ].join("\n");
 }
@@ -1393,15 +1411,19 @@ function writePortableEvidence(targetRoot, manifest, provenanceText) {
   writeFileSync(join(targetRoot, "evidence", "provenance.intoto.jsonl"), provenanceText);
 }
 
-function releaseImpactCatalogForPublishTest() {
+function releaseImpactCatalogForPublishTest(channel) {
   return {
     ...RELEASE_IMPACT_CATALOG,
     entries: RELEASE_IMPACT_CATALOG.entries.map((entry) =>
       entry.packageName === RELEASE_NAME && entry.packageVersion === RELEASE_VERSION
         ? {
             ...entry,
+            publicationChannel: channel,
             review: {
               ...entry.review,
+              reviewedAt: "2026-12-29",
+              status: "reviewed",
+              humanApproved: true,
               approvalReference: "github-pr-review:oscharko-dev/Keiko#999#888",
             },
           }
@@ -1478,7 +1500,7 @@ function publishEnvironment({
 
 // The directory one orchestrator run puts first on PATH: the npm/gh/git/curl/sh stubs, their call
 // log and state, and the catalogs the run reads in place of the repository's.
-function prepareStubDirectory({ npmBody, initState, codingRuntimeReleases }) {
+function prepareStubDirectory({ npmBody, initState, codingRuntimeReleases, channel }) {
   const binDir = mkdtempSync(join(tmpdir(), "keiko-release-publish-stub-"));
   const logFile = join(binDir, "calls.log");
   const stateFile = join(binDir, "state.json");
@@ -1486,7 +1508,7 @@ function prepareStubDirectory({ npmBody, initState, codingRuntimeReleases }) {
   const runtimeReleasesFile = join(binDir, "coding-runtime-npm-packages.json");
   writeFileSync(logFile, "", "utf8");
   writeFileSync(stateFile, JSON.stringify(initState), "utf8");
-  writeFileSync(catalogFile, JSON.stringify(releaseImpactCatalogForPublishTest()), "utf8");
+  writeFileSync(catalogFile, JSON.stringify(releaseImpactCatalogForPublishTest(channel)), "utf8");
   writeFileSync(runtimeReleasesFile, JSON.stringify(codingRuntimeReleases), "utf8");
   makeStub(binDir, "npm", npmBody, logFile, stateFile);
   makeStub(binDir, "gh", ghStubBody(), logFile, stateFile);
@@ -1496,10 +1518,51 @@ function prepareStubDirectory({ npmBody, initState, codingRuntimeReleases }) {
   return { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile };
 }
 
+// Only real prereleases exercise the legacy body checks without stable assets.
+// On this child process give every workspace and its catalog the same beta identity.
+function configureBetaFixture(env, dir, catalogFile) {
+  const version = RELEASE_VERSION + "-beta.0";
+  const catalog = JSON.parse(readFileSync(catalogFile, "utf8"));
+  for (const row of catalog.entries.filter((item) => item.packageVersion === RELEASE_VERSION)) {
+    row.packageVersion = version;
+    row.releaseTag = "v" + version;
+    row.distTag = "beta";
+    row.oneClickEligible = false;
+    delete row.publicationChannel;
+  }
+  writeFileSync(catalogFile, JSON.stringify(catalog));
+  const setup = join(dir, "beta-fixture.mjs");
+  writeFileSync(
+    setup,
+    [
+      'import fs from "node:fs";',
+      'import {syncBuiltinESMExports} from "node:module";',
+      "const read=fs.readFileSync;",
+      "fs.readFileSync=function(file,...args) {",
+      "  const value=read(file,...args);",
+      '  if(!String(file).endsWith("package.json") || typeof value!=="string") return value;',
+      "  const spec=JSON.parse(value);",
+      '  if(spec.name?.startsWith("@oscharko-dev/keiko") && spec.version===' +
+        JSON.stringify(RELEASE_VERSION) +
+        ") return value.replaceAll(JSON.stringify(spec.version),JSON.stringify(" +
+        JSON.stringify(version) +
+        "));",
+      "  return value;",
+      "};",
+      "syncBuiltinESMExports();",
+    ].join("\n"),
+  );
+  env.NODE_OPTIONS = "--import=" + JSON.stringify(pathToFileURL(setup).href);
+}
+
 function runOrchestrator(env, extraArgs, logFile, stateFile) {
   const result = spawnSync(
     process.execPath,
-    ["scripts/release-publish.mjs", "--tag", "latest", ...extraArgs],
+    [
+      "scripts/release-publish.mjs",
+      ...(extraArgs.includes("--tag") ? [] : ["--tag", "latest"]),
+      ...extraArgs,
+    ],
     {
       cwd: REPO_ROOT,
       encoding: "utf8",
@@ -1620,7 +1683,7 @@ function fixtureTagBuildRun(attempt, overrides) {
     npmTagBuildRunId,
     attempt,
     {
-      path: ".github/workflows/portable-assets.yml",
+      path: ".github/workflows/npm-qualification.yml",
       event: "push",
       status: "completed",
       conclusion: "success",
@@ -1654,15 +1717,28 @@ function releaseJob(name, attempt, overrides) {
   return npmQualificationJob(name, attempt, overrides, npmReleaseRunId);
 }
 
-function fixtureReleaseQualificationJobs(options) {
-  const jobs = [
+// What the release run shows on the hosted route: both Mac checks ran, the admission did not.
+function hostedReleaseQualificationJobs(options) {
+  return [
     releaseJob("Authorize the publish of this tag", 1, options.jobs?.authorization),
-    releaseJob("Qualify staged Coding Workbench on customer shape", 1, options.jobs?.customerShape),
+    releaseJob("Verify the three signed Mac release checks", 1, {
+      conclusion: "skipped",
+      ...options.jobs?.signedMac,
+    }),
+    releaseJob("Qualify staged Coding Workbench on customer shape", 1, options.jobs?.shape),
     releaseJob(
       "Prove the macOS native boundary / macOS native boundary from the model's shell",
       1,
-      options.jobs?.nativeBoundary,
+      options.jobs?.boundary,
     ),
+  ];
+}
+
+function fixtureReleaseQualificationJobs(options) {
+  if (options.macEvidence === "hosted") return hostedReleaseQualificationJobs(options);
+  const jobs = [
+    releaseJob("Authorize the publish of this tag", 1, options.jobs?.authorization),
+    releaseJob("Verify the three signed Mac release checks", 1, options.jobs?.signedMac),
   ];
   if (options.laterFailedAuthorization === true) {
     jobs.push(releaseJob("Authorize the publish of this tag", 2, { conclusion: "failure" }));
@@ -1805,9 +1881,16 @@ function qualifiedNpmReceiptBytes(
   );
 }
 
-function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptions) {
+// The qualified package includes the version's catalog. Switching its publication
+// decision changes the staged bytes bound by both ownership and delivery evidence.
+function stagedNpmFixture(channel) {
+  return Buffer.from("synthetic staged npm root bytes " + channel);
+}
+
+function qualifiedNpmRootFixture(root, receiptOverrides, qualificationOptions) {
+  const { binDir: directory, channel } = root;
   const tarballPath = join(directory, "keiko-root.tgz");
-  const artifactBytes = Buffer.from("synthetic staged npm root bytes");
+  const artifactBytes = stagedNpmFixture(channel);
   writeFileSync(tarballPath, artifactBytes);
   const receiptsPath = join(directory, "npm-runtime-receipts");
   mkdirSync(receiptsPath);
@@ -1831,7 +1914,8 @@ function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptio
       packageFacts,
       receiptOverrides[target],
     );
-    receipts[target] = receipt;
+    if (target === "windows-x64" || qualificationOptions.macEvidence === "hosted")
+      receipts[target] = receipt;
     writeFileSync(join(targetDirectory, "npm-runtime-receipt.json"), receipt);
   }
   const qualification = writeNpmQualificationFixture(
@@ -1841,6 +1925,7 @@ function qualifiedNpmRootFixture(directory, receiptOverrides, qualificationOptio
     qualificationOptions,
   );
   return {
+    RUNNER_TEMP: directory,
     KEIKO_NPM_RELEASE_RUN_ID: String(npmReleaseRunId),
     KEIKO_TEST_NPM_QUALIFICATION_FIXTURE: qualification.path,
     KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT: String(qualification.authorizedAttempt),
@@ -1905,52 +1990,149 @@ function resetFixtureBuild() {
   fixtureTagBuiltTargets = [];
 }
 
-// Run the real scripts/release-publish.mjs with stub npm/gh/git prepended to PATH.
+function setReleaseAuthority({
+  binDir,
+  stateFile,
+  initState,
+  channel,
+  releaseProofDamage: damage,
+}) {
+  const admission = signedReleaseFixture(
+    binDir,
+    "c".repeat(40),
+    sha256(stagedNpmFixture(channel)),
+    damage,
+    JSON.parse(
+      readFileSync(
+        join(binDir, "npm-runtime-receipts", "macos-arm64", "npm-runtime-receipt.json"),
+        "utf8",
+      ),
+    ),
+  );
+  writeFileSync(stateFile, JSON.stringify({ ...initState, macRegister: admission.register }));
+  return admission.path;
+}
+
+// Which build and attempt made the portable files:
+// `stageAttempt` staged the targets, by default the one authorize names; `restagedAttempts` names
+// targets staged again later; with `pullRequestBuild` a release pull request built the files
+// (`runAttempt` is that run's latest attempt), except for the `tagBuiltTargets`.
 // `npmBody` is the stub-`npm` behaviour under test; `initState` seeds the publish state.
 // Returns the exit status, stdout/stderr, and the ordered list of intercepted calls.
-export function runPublish({
-  npmBody,
-  initState,
-  portableAssets = true,
-  portableFixtureOptions = {},
-  qualificationEnv = {},
-  npmReceiptOverrides = {},
-  npmQualificationOptions = {},
-  extraArgs = [],
-  codingRuntimeReleases = codingRuntimeReleasesForPublishTest(),
-  signingKeyPair = generateKeyPairSync("ed25519"),
-  // Which build and attempt made the portable files:
-  // `stageAttempt` staged the targets, by default the one authorize names; `restagedAttempts` names
-  // targets staged again later; with `pullRequestBuild` a release pull request built the files
-  // (`runAttempt` is that run's latest attempt), except for the `tagBuiltTargets`.
-  ...build
-}) {
+function bindNpmWorkflow(env, extraArgs, npmFixture) {
+  if (
+    extraArgs.some((arg) => ["--reserve-draft", "--npm-first", "--complete-portable"].includes(arg))
+  ) {
+    env.KEIKO_NPM_BUILD_RUN_ID = String(npmTagBuildRunId);
+    env.KEIKO_NPM_BUILD_RUN_ATTEMPT = npmFixture.KEIKO_PORTABLE_ASSETS_RUN_ATTEMPT;
+  }
+}
+
+function publishWithReceipt(
+  env,
+  extraArgs,
+  logFile,
+  stateFile,
+  binDir,
+  { draftReceipt, draftOwnership },
+) {
+  const ownership = join(binDir, "portable-ownership.json");
+  if (draftOwnership) writeFileSync(ownership, JSON.stringify(draftOwnership));
+  const path = join(binDir, "portable-handoff.json");
+  if (draftReceipt) writeFileSync(path, JSON.stringify(draftReceipt));
+  const observation = runOrchestrator(env, extraArgs, logFile, stateFile);
+  if (existsSync(ownership))
+    observation.draftOwnership = JSON.parse(readFileSync(ownership, "utf8"));
+  if (existsSync(path)) observation.draftReceipt = JSON.parse(readFileSync(path, "utf8"));
+  return observation;
+}
+
+function configureArtifact(env, present, directory, settings) {
+  if (present) env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(directory, settings);
+}
+
+function initialPublicationState(initState, prereleaseFixture) {
+  if (prereleaseFixture)
+    initState = {
+      ...initState,
+      betaFixture: true,
+      changelog: readFileSync("CHANGELOG.md", "utf8").replace(
+        "## " + RELEASE_VERSION + "\n",
+        "## " + RELEASE_VERSION + "-beta.0\n",
+      ),
+    };
+  return initState;
+}
+
+function publishOptions(options) {
+  return {
+    portableAssets: true,
+    portableFixtureOptions: {},
+    qualificationEnv: {},
+    npmReceiptOverrides: {},
+    npmQualificationOptions: {},
+    prereleaseFixture: false,
+    channel: "latest",
+    extraArgs: [],
+    codingRuntimeReleases: options.codingRuntimeReleases ?? codingRuntimeReleasesForPublishTest(),
+    signingKeyPair: options.signingKeyPair ?? generateKeyPairSync("ed25519"),
+    ...options,
+  };
+}
+
+function qualifiedEnvironment(publication, npmFixture, macFixture, qualificationEnv) {
+  return publishEnvironment({
+    ...publication,
+    qualificationEnv: {
+      ...npmFixture,
+      KEIKO_RELEASE_MAC_PROOFS: macFixture,
+      ...qualificationEnv,
+    },
+  });
+}
+
+export function runPublish(options) {
+  const {
+    npmBody,
+    initState: rawState,
+    portableAssets,
+    portableFixtureOptions,
+    qualificationEnv,
+    releaseProofDamage,
+    draftReceipt,
+    draftOwnership,
+    npmReceiptOverrides,
+    npmQualificationOptions,
+    prereleaseFixture,
+    channel,
+    extraArgs,
+    codingRuntimeReleases,
+    signingKeyPair,
+    ...build
+  } = publishOptions(options);
+  const initState = initialPublicationState(rawState, prereleaseFixture);
   const { binDir, logFile, stateFile, catalogFile, runtimeReleasesFile } = prepareStubDirectory({
+    channel,
     npmBody,
     initState,
     codingRuntimeReleases,
   });
+  const root = { binDir, stateFile, initState, channel, releaseProofDamage };
+  const npmFixture = qualifiedNpmRootFixture(root, npmReceiptOverrides, npmQualificationOptions);
+  const macFixture = setReleaseAuthority(root);
   const portableDir = mkdtempSync(join(tmpdir(), "keiko-portable-assets-fixture-"));
-  const env = publishEnvironment({
-    binDir,
-    catalogFile,
-    runtimeReleasesFile,
-    signingKeyPair,
-    qualificationEnv: {
-      ...qualifiedNpmRootFixture(binDir, npmReceiptOverrides, npmQualificationOptions),
-      ...qualificationEnv,
-    },
-  });
+  const publication = { binDir, catalogFile, runtimeReleasesFile, signingKeyPair };
+  const env = qualifiedEnvironment(publication, npmFixture, macFixture, qualificationEnv);
+  if (prereleaseFixture) configureBetaFixture(env, binDir, catalogFile);
+  bindNpmWorkflow(env, extraArgs, npmFixture);
   useFixtureBuild(env, build);
-  if (portableAssets) {
-    env.KEIKO_PORTABLE_ASSETS_MANIFEST = writePortableAssetsFixture(
-      portableDir,
-      portableFixtureOptions,
-    );
-  }
+  configureArtifact(env, portableAssets, portableDir, portableFixtureOptions);
 
   try {
-    return runOrchestrator(env, extraArgs, logFile, stateFile);
+    return publishWithReceipt(env, extraArgs, logFile, stateFile, binDir, {
+      draftReceipt,
+      draftOwnership,
+    });
   } finally {
     resetFixtureBuild();
     rmSync(binDir, { recursive: true, force: true });
@@ -1992,6 +2174,7 @@ export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchiv
     'if (sub === "view") {',
     viewBody,
     "}",
+    'if (sub === "publish" && argv.includes("--dry-run")) process.exit(0);',
     'if (sub === "publish") {',
     '  logCwd("npm");',
     recordPublishedArchive
@@ -1999,7 +2182,7 @@ export function npmStub(viewBody, { failOnPublish = false, recordPublishedArchiv
       : "",
     failOnPublish
       ? '  process.stderr.write("stub npm: publish must not run when the version already exists\\n"); process.exit(97);'
-      : "  setState({ published: true }); process.exit(0);",
+      : "  setState({ published: true, publishedTag: argv[argv.indexOf('--tag') + 1] }); process.exit(0);",
     "}",
     'if (sub === "dist-tag" && argv[1] === "add") { setState({ tagged: true }); process.exit(0); }',
     'process.stderr.write("stub npm: unhandled " + JSON.stringify(argv) + "\\n");',

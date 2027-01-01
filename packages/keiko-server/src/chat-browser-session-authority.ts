@@ -6,7 +6,11 @@ import { correlationIdOrUnknown } from "./correlation.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { bindDepsRoot } from "./request-deps-root.js";
 import { errorBody, type RouteResult } from "./routes.js";
-import { isRequestAuthorityEnded } from "./sse-write.js";
+import {
+  isRequestAuthorityEnded,
+  requestStreamAuthority,
+  requestStreamOwner,
+} from "./sse-write.js";
 
 export type ChatTurnOperation =
   "POST /api/desktop/chat" | "POST /api/desktop/chat/regenerate" | "POST /api/desktop/chat/stream";
@@ -23,7 +27,12 @@ export function withChatTurnBrowserSession(
   req: IncomingMessage,
 ): UiHandlerDeps {
   return bindDepsRoot(
-    { ...deps, chatTurnBrowserSessionEnded: (): boolean => isRequestAuthorityEnded(req) },
+    {
+      ...deps,
+      chatTurnBrowserSessionEnded: (): boolean => isRequestAuthorityEnded(req),
+      chatAskHumanBrowserCurrent:
+        requestStreamOwner(req) === undefined ? undefined : requestStreamAuthority(req),
+    },
     deps,
   );
 }

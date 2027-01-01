@@ -29,6 +29,7 @@ import { recordContextTelemetry } from "./productionOpenCodeBackend.js";
 import { recordCompactionActivity } from "./opencodeRuntimeAdapter.js";
 import { projectNativeParentHistory } from "./opencodeNativeSessionTree.js";
 import { codingRunWorks } from "./codingRuntimeSnapshotStore.js";
+import * as toolDetails from "./codingSafeActivityToolDetail.js";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -97,6 +98,210 @@ function failedIdleHistory(error: unknown): readonly Record<string, unknown>[] {
     },
   ];
 }
+
+describe("OpenCode file change details", () => {
+  it("materializes complete diffs only for new tool events beside their shortened output", ({
+    onTestFinished,
+  }) => {
+    const runId = "run-diff";
+    const projection = createCodingSafeActivityProjection({ now: () => 1_800_000_000_000 });
+    projection.open({
+      runId,
+      workspaceId: "workspace-diff",
+      authorityExpiresAt: "2099-01-01T00:00:00.000Z",
+      workspaceIsCurrent: () => true,
+    });
+    const diff = [
+      "--- a/src/example.ts",
+      "+++ b/src/example.ts",
+      "@@ -1,0 +1,100 @@",
+      ...Array.from({ length: 100 }, (_, index) => `+line ${String(index + 1)}`),
+    ].join("\n");
+    const history = createOpenCodeV2HistoryProjection({
+      runId,
+      activityLog: undefined,
+      toolProfile: "native",
+    });
+    const fullDiff = vi.spyOn(toolDetails, "openCodeFullToolDiff");
+    onTestFinished(() => {
+      fullDiff.mockRestore();
+    });
+    let checkpoint: number | undefined;
+    const project = (diff: string, updated: number): void => {
+      const events = history.project(
+        "session-diff",
+        [
+          { id: "msg_user", type: "user", time: { created: 1 }, text: "Add the lines." },
+          {
+            id: "msg_assistant",
+            type: "assistant",
+            time: { created: 2, updated },
+            content: [
+              {
+                type: "tool",
+                id: "call_edit",
+                name: "edit",
+                time: { created: 2 },
+                state: {
+                  status: "completed",
+                  input: { filePath: "src/example.ts" },
+                  metadata: { diff },
+                },
+              },
+            ],
+          },
+        ],
+        checkpoint,
+      );
+      for (const event of events) {
+        const signal = history.takeSignal(event);
+        if (signal !== undefined) expect(projection.ingest(runId, signal)).toBe(true);
+      }
+      checkpoint = events.at(-1)?.sequence ?? checkpoint;
+    };
+
+    project(diff, 2);
+    expect(projection.toolDetail(runId, "call_edit")).toMatchObject({
+      output: { hiddenLineCount: 78 },
+      fullDiff: diff,
+    });
+    const shown = (): string => JSON.stringify(projection.currentContent()?.feed);
+    expect(shown()).not.toContain('"fullDiff":');
+    expect(shown()).toContain('"fullDiffRevision":1');
+    expect(projection.toolDetail(runId, "call_elsewhere")).toBeNull();
+    expect(fullDiff).toHaveBeenCalledOnce();
+    project(diff, 3);
+    expect(fullDiff).toHaveBeenCalledOnce();
+    const before = projection.toolDetail(runId, "call_edit")?.output;
+    const corrected = diff.replace("+line 42", "+corrected");
+    project(corrected, 4);
+    expect(projection.toolDetail(runId, "call_edit")).toMatchObject({
+      output: before,
+      fullDiff: corrected,
+    });
+    expect(shown()).toContain('"fullDiffRevision":2');
+  });
+});
+
+describe("OpenCode V2 scheduled wake history", () => {
+  const wake = {
+    id: "msg_wake",
+    type: "synthetic",
+    time: { created: 1 },
+    metadata: { source: "automation", automation: { id: "aut_1" } },
+    text: "PRIVATE_WAKE",
+  };
+  const answer = {
+    id: "msg_answer",
+    type: "assistant",
+    time: { created: 2 },
+    content: [{ type: "text", text: "Done." }],
+  };
+  const idle = { id: "msg_idle", type: "idle", time: { created: 3 }, outcome: "succeeded" };
+
+  it("completes a wake with no earlier user in the resumed run", () => {
+    const history = createOpenCodeV2HistoryProjection();
+    const events = history.project("ses_wake", [wake, answer, idle], undefined);
+    expect(events.at(-1)?.kind).toBe("terminal");
+    expect(events.flatMap((event) => history.takeSignal(event) ?? [])).toContainEqual(
+      expect.objectContaining({ role: "assistant", parentMessageId: wake.id }),
+    );
+  });
+
+  it("anchors the live turn without disclosing the schedule or repeating the private prompt", () => {
+    const activityLog = createBufferedServerLogSink();
+    const history = createOpenCodeV2HistoryProjection({ runId: "run-wake", activityLog });
+    const events = history.project("ses_wake", [wake, answer, idle], undefined);
+    const signals = events.flatMap((event) => history.takeSignal(event) ?? []);
+    expect(signals).toContainEqual(
+      expect.objectContaining({ kind: "message", role: "user", messageId: wake.id }),
+    );
+    expect(JSON.stringify({ signals, events })).not.toMatch(/PRIVATE_WAKE|aut_1/u);
+    const event = activityLog.events[0];
+    if (event === undefined) throw new Error("Missing wake projection evidence");
+    const line = formatActivityLogProofLine(event);
+    expect(
+      expectActivityLogProof("coding-runtime.history-projection.emitted-line", line),
+    ).toMatchObject({
+      correlationId: "run-wake",
+      automationPromptCount: 1,
+    });
+    expect(line).not.toMatch(/PRIVATE_WAKE|aut_1|msg_wake|Done\./u);
+  });
+
+  it("preserves the runtime's failure even after an answer", () => {
+    const history = createOpenCodeV2HistoryProjection();
+    const events = history.project(
+      "ses_wake",
+      [wake, answer, { ...idle, outcome: "failed" }],
+      undefined,
+    );
+    expect(events.at(-1)?.kind).toBe("terminal-failure");
+  });
+
+  it("uses the wake across compaction, tail sync and a full reconnect without replaying it", () => {
+    const history = createOpenCodeV2HistoryProjection(undefined, { tailMargin: 1 });
+    const first = [
+      { id: "msg_prior", type: "user", time: { created: 0 }, text: "Earlier task" },
+      wake,
+      nativeCompaction("completed"),
+    ];
+    const checkpoint = history.project("ses_wake", first, undefined).at(-1)?.sequence;
+    const plan = history.readPlan(checkpoint);
+    expect(plan.anchorId).toBe(first.at(-1)?.id);
+    const tail = [...first.slice(-1), answer, idle];
+    const events = history.project("ses_wake", tail, checkpoint, {
+      anchored: true,
+      truncated: false,
+    });
+    expect(events.flatMap((event) => history.takeSignal(event) ?? [])).toContainEqual(
+      expect.objectContaining({ role: "assistant", parentMessageId: wake.id }),
+    );
+    expect(history.project("ses_wake", [...first, answer, idle], events.at(-1)?.sequence)).toEqual(
+      [],
+    );
+  });
+
+  it.each([
+    { ...wake, metadata: { source: "automation" } },
+    { ...wake, text: null },
+    { ...wake, type: "user", text: null },
+  ])("never borrows a previous task for an invalid turn start %j", (bad) => {
+    const history = createOpenCodeV2HistoryProjection();
+    const prior = { id: "msg_prior", type: "user", time: { created: 0 }, text: "Earlier task" };
+    expect(() => history.project("ses_wake", [prior, bad, answer], undefined)).toThrow(
+      expect.objectContaining({ permanent: true }),
+    );
+  });
+
+  it("names a truly missing parent when the reconnect loses the anchor", () => {
+    const history = createOpenCodeV2HistoryProjection();
+    const checkpoint = history.project("ses_wake", [wake], undefined).at(-1)?.sequence;
+    expect(history.readPlan(checkpoint).anchorId).toBe(wake.id);
+    expect(() => history.project("ses_wake", [answer, idle], checkpoint)).toThrow(
+      expect.objectContaining({
+        safeCode: "reason=opencode-v2-parent-message-missing",
+        permanent: true,
+      }),
+    );
+  });
+
+  it.each([
+    {},
+    { source: "subagent", childID: "ses_child" },
+    { source: "shell", shellID: "sh_1" },
+    { source: "automation" },
+    { source: "automation", automation: { id: "PRIVATE_INVALID" } },
+  ])("rejects orphan answers after unrelated or malformed metadata %j", (metadata) => {
+    const history = createOpenCodeV2HistoryProjection();
+    expect(() => history.project("ses_wake", [{ ...wake, metadata }, answer], undefined)).toThrow(
+      expect.objectContaining({
+        safeCode: "reason=opencode-v2-parent-message-missing",
+        permanent: true,
+      }),
+    );
+  });
+});
 
 describe("OpenCode 2.1.4 idle structured error (#3897)", () => {
   const structuredError = {
@@ -462,6 +667,138 @@ describe("OpenCode V2 native tool history", () => {
         "opencode-v2-tool-invalid",
       );
     }
+  });
+
+  // FU-1221-31.19: a read-only MCP call reached the feed as a bare tool id (mapped) or as an
+  // anonymous Code Mode program (native), so its row could only read "Tool" or "Ran a tool".
+  describe("the MCP tool a call ran", () => {
+    const MCP_TOOLS = ["docs_lookup", "my-wiki_page_list"];
+    const nested = (...tools: readonly string[]): unknown => ({
+      status: "completed",
+      input: { code: "return 1;" },
+      metadata: { toolCalls: tools.map((tool) => ({ tool, status: "completed", input: {} })) },
+    });
+
+    function presentation(
+      toolProfile: "direct" | "native",
+      name: string,
+      state?: unknown,
+      mcpToolNames: readonly string[] = MCP_TOOLS,
+    ): unknown {
+      const projection = createOpenCodeV2HistoryProjection({
+        runId: "mcp-tool-rows",
+        activityLog: undefined,
+        toolProfile,
+        mcpToolNames,
+        ...(toolProfile === "direct" ? { mappedMcpToolNames: MCP_TOOLS } : {}),
+      });
+      const [user = {}, assistant = {}] = toolHistory(name);
+      const part = { type: "tool", id: "call_1", name, time: { created: 2 }, state };
+      const messages =
+        state === undefined ? [user, assistant] : [user, { ...assistant, content: [part] }];
+      const tool = projection
+        .project("ses_mcp_rows", messages, undefined)
+        .map((event) => projection.takeSignal(event))
+        .find((signal) => signal?.kind === "tool");
+      if (tool?.kind !== "tool") throw new Error("Expected the tool row");
+      return tool.presentation;
+    }
+
+    it("names a call the mapped profile makes directly", () => {
+      expect(presentation("direct", "docs_lookup")).toMatchObject({
+        mcpTool: { text: "docs_lookup", truncated: false },
+      });
+    });
+
+    it("names the calls a native Code Mode program is reported to have made", () => {
+      expect(presentation("native", "execute", nested("docs.lookup"))).toMatchObject({
+        programKind: "tool",
+        mcpTool: { text: "docs_lookup", truncated: false },
+      });
+      expect(
+        presentation(
+          "native",
+          "execute",
+          nested("docs.lookup", "my-wiki.page_list", "docs.lookup"),
+        ),
+      ).toMatchObject({ mcpTool: { text: "docs_lookup, my-wiki_page_list", truncated: false } });
+    });
+
+    it.each([
+      ["a shell call", "shell", undefined],
+      ["a program that also ran a command", "execute", nested("docs.lookup", "shell")],
+      [
+        "a program that also changed a schedule",
+        "execute",
+        nested("docs.lookup", "automation.create"),
+      ],
+      ["a program that called no server's tool", "execute", nested("opencode.models")],
+      ["a server the run does not have", "execute", nested("other.lookup")],
+      [
+        "a program whose source only mentions the tool",
+        "execute",
+        {
+          status: "completed",
+          input: { code: 'return "tools.docs.lookup(";' },
+        },
+      ],
+    ] as const)("names no MCP tool for %s", (_label, name, state) => {
+      expect(presentation("native", name, state) ?? {}).not.toHaveProperty("mcpTool");
+    });
+
+    // Review round 1: the runtime reports a growing call list while a program runs. The name an
+    // earlier update carried stayed on the row after a later one said the program ran a command.
+    it.each([
+      ["a command", "command", ["docs.lookup", "shell"]],
+      ["a schedule change", "schedule", ["docs.lookup", "automation.create"]],
+      ["a memory recall, whose row stays generic", "tool", ["docs.lookup", "keiko-memory.recall"]],
+    ] as const)("drops an earlier MCP name once the program made %s", (_label, kind, calls) => {
+      const runId = "mcp-growing-program";
+      const feed = createCodingSafeActivityProjection({ now: () => 1_721_323_200_000 });
+      feed.open({
+        runId,
+        workspaceId: "ws",
+        authorityExpiresAt: "2099-01-01T00:00:00.000Z",
+        workspaceIsCurrent: () => true,
+      });
+      const history = createOpenCodeV2HistoryProjection({
+        runId,
+        activityLog: undefined,
+        toolProfile: "native",
+        mcpToolNames: MCP_TOOLS,
+      });
+      let checkpoint: number | undefined;
+      const update = (status: string, tools: readonly string[]): unknown => {
+        const [user = {}, assistant = {}] = toolHistory("execute");
+        const state = { ...(nested(...tools) as Record<string, unknown>), status };
+        const part = { type: "tool", id: "call_1", name: "execute", time: { created: 2 }, state };
+        const messages = [user, { ...assistant, content: [part] }];
+        for (const event of history.project("ses_mcp_growing", messages, checkpoint)) {
+          checkpoint = event.sequence;
+          const signal = history.takeSignal(event);
+          if (signal !== undefined) feed.ingest(runId, signal);
+        }
+        const content = feed.currentContent();
+        const turns = content?.feed.availability === "available" ? content.feed.turns : [];
+        return turns.flatMap((turn) => turn.tools)[0];
+      };
+
+      expect(update("running", ["docs.lookup"])).toMatchObject({
+        state: "running",
+        presentation: { programKind: "tool", mcpTool: { text: "docs_lookup" } },
+      });
+      const running = update("running", calls);
+      const completed = update("completed", calls);
+      expect(completed).toMatchObject({ state: "succeeded", presentation: { programKind: kind } });
+      for (const row of [running, completed])
+        expect(row).not.toHaveProperty("presentation.mcpTool");
+    });
+
+    it("names none when the run has no MCP tools", () => {
+      expect(presentation("native", "execute", nested("docs.lookup"), [])).not.toHaveProperty(
+        "mcpTool",
+      );
+    });
   });
 
   it.each(["keiko_undeclared", "bash", "todowrite"])(
@@ -1550,15 +1887,18 @@ describe("OpenCode V2 actual compaction history", () => {
       undefined,
     );
     const activity = events.flatMap((event) => event.compaction ?? []);
-    expect(activity).toEqual([expect.objectContaining({ retainedTail: retained })]);
+    expect(activity).toEqual([
+      expect.objectContaining({ event: "started", retainedTail: false }),
+      expect.objectContaining({ event: "completed", retainedTail: retained }),
+    ]);
     expect(JSON.stringify(activity)).not.toMatch(/PRIVATE_/u);
   });
 
-  it("records failed compaction without exposing error text or turning it into task settlement", () => {
+  it("records the start and failure when history first sees a settled compaction", () => {
     const sink = createBufferedServerLogSink();
     const projection = createOpenCodeV2HistoryProjection();
     const events = projection.project("ses_compaction", [nativeCompaction("failed")], undefined);
-    const compaction = events.find((event) => event.compaction !== undefined);
+    const compaction = events.find((event) => event.compaction?.event === "failed");
     expect(compaction).toMatchObject({
       kind: "observation",
       compaction: { event: "failed", finishReason: "error" },
@@ -1570,11 +1910,23 @@ describe("OpenCode V2 actual compaction history", () => {
       { activityLog: sink, correlationId: "run-v2-compaction" },
       applied.projections,
     );
-    const failure = sink.events.find((line) => line.op === "coding-runtime.compaction");
+    const lines = sink.events.filter((line) => line.op === "coding-runtime.compaction");
+    expect(lines).toHaveLength(2);
+    const [started, failure] = lines;
+    const compactionId = started?.extra?.compactionIdSha256;
+    expect(compactionId).toMatch(/^[a-f0-9]{64}$/u);
+    expect(started).toMatchObject({
+      extra: {
+        event: "started",
+        auto: true,
+        retainedTail: false,
+      },
+    });
     expect(failure).toMatchObject({
       errorKind: "internal",
       extra: {
         event: "failed",
+        compactionIdSha256: compactionId,
         compactionErrorKind: "OpenCodeCompactionFailure",
         finishReason: "error",
       },
@@ -1945,7 +2297,10 @@ describe("OpenCode 2.1.4 compaction history (#3897)", () => {
       summary: "",
     };
     const events = projection.project("ses_bare", [bare], undefined);
-    expect(events.flatMap((event) => event.compaction?.event ?? [])).toEqual(["completed"]);
+    expect(events.flatMap((event) => event.compaction ?? [])).toEqual([
+      expect.objectContaining({ event: "started", auto: false, retainedTail: false }),
+      expect.objectContaining({ event: "completed", retainedTail: false }),
+    ]);
     const running = createOpenCodeV2HistoryProjection().project(
       "ses_manual",
       [compaction214("running", { reason: "manual" })],
@@ -1960,7 +2315,7 @@ describe("OpenCode 2.1.4 compaction history (#3897)", () => {
     const sink = createBufferedServerLogSink();
     const projection = createOpenCodeV2HistoryProjection();
     const events = projection.project("ses_compaction", [compaction214("failed")], undefined);
-    expect(events.find((event) => event.compaction !== undefined)).toMatchObject({
+    expect(events.find((event) => event.compaction?.event === "failed")).toMatchObject({
       kind: "observation",
       compaction: { event: "failed", finishReason: "error" },
     });
@@ -3377,6 +3732,55 @@ describe("OpenCode 2.4.1 background shell commands (#4546)", () => {
     };
   }
 
+  it("pairs a timeout with its terminal shell report on the committed history lane", () => {
+    const sink = createBufferedServerLogSink();
+    const history = createOpenCodeV2HistoryProjection({
+      toolProfile: "native",
+      runId: "run",
+      activityLog: sink,
+    });
+    const events = history.project(
+      "ses_parent",
+      [user("msg_u1"), moved("msg_a1"), user("msg_u2"), ended("sh_job")],
+      undefined,
+    );
+    expect(events.flatMap((event) => history.shellLifecycle(event) ?? [])).toEqual([
+      { state: "running", shellId: "sh_job", messageId: "msg_a1", callId: "call_msg_a1" },
+      { state: "ended", shellId: "sh_job" },
+    ]);
+    const line = sink.events.find((event) => event.op === "coding-runtime.history-projection");
+    expect(line?.extra).toMatchObject({ shellLaunchCount: 1, shellEndCount: 1 });
+    expect(JSON.stringify(sink.events)).not.toMatch(/sh_job|npm test|PRIVATE_/u);
+  });
+
+  it.each(["running", "unknown", "completed", "cancelled", "failed"])(
+    "ignores a %s shell notice that carries no proof of exit",
+    (state) => {
+      const history = createOpenCodeV2HistoryProjection();
+      const report = {
+        ...ended("sh_job"),
+        metadata: { source: "shell", shellID: "sh_job", state },
+      };
+      const events = history.project("ses_parent", [user("msg_u1"), report], undefined);
+      expect(events.flatMap((event) => history.shellLifecycle(event) ?? [])).toEqual([]);
+    },
+  );
+
+  it("ignores a report naming the right job from a different source", () => {
+    const history = createOpenCodeV2HistoryProjection({
+      toolProfile: "native",
+      runId: "run",
+      activityLog: undefined,
+    });
+    const movedJob = moved("msg_a1");
+    const report = {
+      ...ended("sh_job"),
+      metadata: { source: "subagent", shellID: "sh_job", state: "completed", exit: 0 },
+    };
+    const events = history.project("ses_parent", [user("msg_u1"), movedJob, report], undefined);
+    expect(events.flatMap((event) => history.shellLifecycle(event) ?? [])).toHaveLength(1);
+  });
+
   it("holds the idle message while a command of the current prompt runs, and counts the hold", () => {
     const { kinds, sink } = project([user("msg_u1"), moved("msg_a1"), idle("msg_idle1")]);
     expect(kinds).not.toContain("terminal");
@@ -3933,7 +4337,11 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
     expect(signal({ workdir: "." })).not.toHaveProperty("ownWorkdir");
     expect(signal({ workdir: "  " })).not.toHaveProperty("ownWorkdir");
     expect(signal({ workdir: "packages/web" })).toEqual(
-      expect.objectContaining({ exitStatusCheck: "test", ownWorkdir: true }),
+      expect.objectContaining({
+        exitStatusCheck: "test",
+        ownWorkdir: true,
+        workdir: "packages/web",
+      }),
     );
     // A line that is no check carries no evidence, wherever it ran.
     const listing = toolSignals(
@@ -3988,6 +4396,13 @@ describe("OpenCode V2 native shell exit status (#3901)", () => {
     expect(target("cd packages/a && npm test")).not.toBe(target("cd packages/b && npm test"));
     expect(target("npm test -- test/a.js")).not.toBe(target("npm test -- test/b.js"));
     expect(target("ls")).toBeUndefined();
+  });
+
+  it("ignores a placeholder zero on a running or timed out shell", () => {
+    for (const metadata of [{ status: "running" }, { timeout: true }]) {
+      const fixture = { ...completed(0), metadata: { ...metadata, exit: 0 } };
+      expect(toolSignals(shellHistory(fixture))[0]).not.toHaveProperty("exitCode");
+    }
   });
 
   it("carries no exit status for a job moved to the background or a malformed one", () => {

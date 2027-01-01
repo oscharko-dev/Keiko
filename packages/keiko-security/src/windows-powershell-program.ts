@@ -159,6 +159,7 @@ const WATCHDOG_EXIT_STATUS = 0xffffffff;
 export const WINDOWS_PROGRAM_SLOW_MS = 2_000;
 
 const WINDOWS_PROGRAM_NAMES = [
+  "appcontainer-directory-read",
   "local-volume",
   "owner-private",
   "process-identity",

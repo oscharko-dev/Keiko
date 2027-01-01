@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync } from "node:fs";
-import { homedir, tmpdir } from "node:os";
-import { join, posix, win32 } from "node:path";
+import { makeTempDirectory } from "@oscharko-dev/keiko-security";
+import { rmSync } from "node:fs";
+import { homedir } from "node:os";
+import { posix, win32 } from "node:path";
 import type { OutboundHttpEgressConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { CommandResult, SandboxPolicy } from "@oscharko-dev/keiko-tools";
 import { DEFAULT_SANDBOX_POLICY, runCommand } from "@oscharko-dev/keiko-tools";
@@ -201,7 +202,7 @@ export class NpmRunFolderError extends Error {
 
 function newRunFolder(): string {
   try {
-    return mkdtempSync(join(tmpdir(), "keiko-update-"));
+    return makeTempDirectory("keiko-update-");
   } catch (error) {
     throw new NpmRunFolderError(error);
   }

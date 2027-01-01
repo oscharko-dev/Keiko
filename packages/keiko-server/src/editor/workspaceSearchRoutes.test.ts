@@ -1,9 +1,14 @@
 import { mkdtemp, mkdir, readFile, realpath, rm, writeFile } from "node:fs/promises";
 import { mkdirSync, realpathSync } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import {
+  expectActivityLogProof,
+  formatActivityLogProofLine,
+} from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 import { Readable } from "node:stream";
@@ -16,7 +21,10 @@ import {
 } from "../coding-runtime/nativeWriteGate.js";
 import type { WorkspaceInstance } from "@oscharko-dev/keiko-contracts";
 import {
+  WORKSPACE_REPLACE_APPLY_MAX_BODY_BYTES,
+  WORKSPACE_REPLACE_MAX_FILES,
   WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES,
+  WORKSPACE_REPLACE_MAX_RESULT_BYTES,
   WORKSPACE_REPLACE_PREVIEW_MAX_BODY_BYTES,
 } from "@oscharko-dev/keiko-contracts/runtime/workspace-search";
 import { createInMemoryEvidenceStore } from "@oscharko-dev/keiko-evidence";
@@ -101,6 +109,28 @@ function replaceBody(overrides: Record<string, unknown> = {}): Record<string, un
     replacement: "readConfig",
     maxFiles: 20,
     ...overrides,
+  };
+}
+
+interface PreviewedFile {
+  readonly path: string;
+  readonly baseContentHash: string;
+}
+
+/** The apply request the browser sends for `files` of the preview `replaceBody(terms)` returned. */
+function applyBody(
+  files: readonly PreviewedFile[],
+  terms: Record<string, unknown> = {},
+): Record<string, unknown> {
+  const { query, mode, caseSensitive, wholeWord, replacement } = replaceBody(terms);
+  return {
+    root,
+    query,
+    mode,
+    caseSensitive,
+    wholeWord,
+    replacement,
+    files: files.map(({ path, baseContentHash }) => ({ path, baseContentHash })),
   };
 }
 
@@ -465,9 +495,15 @@ describe("POST /api/editor/workspace-search", () => {
       ),
       deps(),
     );
-    const previewBody = preview.body as { files: readonly unknown[] };
+    const previewBody = preview.body as { files: readonly PreviewedFile[] };
     const apply = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: previewBody.files }, "/api/editor/workspace-search/replace-apply"),
+      postContext(
+        applyBody(previewBody.files, {
+          query: "excludedNeedle",
+          replacement: "replacementNeedle",
+        }),
+        "/api/editor/workspace-search/replace-apply",
+      ),
       deps(),
     );
 
@@ -695,6 +731,44 @@ describe("POST /api/editor/workspace-search/replace-preview", () => {
     ]);
   });
 
+  it("checks a capture expansion against the remaining result budget before joining it", async ({
+    onTestFinished,
+  }) => {
+    vi.resetModules();
+    vi.doMock("@oscharko-dev/keiko-contracts/runtime/workspace-search", async (importOriginal) => ({
+      ...(await importOriginal<
+        typeof import("@oscharko-dev/keiko-contracts/runtime/workspace-search")
+      >()),
+      WORKSPACE_REPLACE_MAX_RESULT_BYTES: 16,
+    }));
+    onTestFinished(() => {
+      vi.doUnmock("@oscharko-dev/keiko-contracts/runtime/workspace-search");
+      vi.resetModules();
+    });
+    const bounded = await import("./workspaceSearchRoutes.js");
+    const path = "src/capture.txt";
+    await writeFile(join(root, path), "hello\n", "utf8");
+    const measured = vi.spyOn(Buffer, "byteLength");
+    onTestFinished(() => {
+      measured.mockRestore();
+    });
+    const result = await bounded.handleEditorWorkspaceReplacePreview(
+      postContext(
+        replaceBody({
+          query: "(hello)",
+          mode: "regex",
+          replacement: "$1, project notes",
+          includeGlobs: [path],
+        }),
+        "/api/editor/workspace-search/replace-preview",
+      ),
+      deps(),
+    );
+
+    expect(result.body).toMatchObject({ fileCount: 0, omittedFileCount: 1 });
+    expect(measured.mock.calls.some(([value]) => value === "hello, project notes")).toBe(false);
+  });
+
   it("expands only numeric capture references and keeps expression-like text literal", async () => {
     await writeFile(join(root, "src", "bounded-replace.ts"), "safe();\n", "utf8");
     const replacement = "$1:${globalThis.compromised = true}:$&:$`:$'";
@@ -851,10 +925,8 @@ describe("POST /api/editor/workspace-search/replace-preview", () => {
   });
 
   it("accepts a validator-approved regex containing an unescaped quantifier-like character instead of crashing", async () => {
-    // "items{" is valid, non-ReDoS Annex-B regex syntax without the unicode ("u") flag but throws
-    // a SyntaxError under it ("Incomplete quantifier"); `regexSafetyIssue` and the sibling search
-    // route's matcher both validate/match without "u", so this route's own RegExp construction
-    // must not add "u" either, or a validator-approved query would crash instead of previewing.
+    // The shared compiler quotes the unmatched brace before Unicode compilation.
+    // Preview must use that same grammar even when the raw pattern would throw.
     await writeFile(join(root, "src", "flags.ts"), 'export const label = "items{";\n', "utf8");
 
     const result = await handleEditorWorkspaceReplacePreview(
@@ -991,10 +1063,38 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     return file;
   }
 
+  it.each([
+    { before: "a\\n+b", after: "sum", ending: "\n" },
+    { before: "old", after: "a\\n-b", ending: "" },
+    { before: "a\\n b", after: "c\\n+d", ending: "\r\n" },
+  ])("applies a reviewed literal backslash-n beside a diff marker ($before)", async (row) => {
+    const path = "src/literal.ts";
+    const original = `const value = "${row.before}";${row.ending}`;
+    await writeFile(join(root, path), original, "utf8");
+    const terms = { query: row.before, replacement: row.after, includeGlobs: [path] };
+    const preview = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody(terms), "/api/editor/workspace-search/replace-preview"),
+      deps(),
+    );
+    expect(preview.status).toBe(200);
+    const file = (preview.body as { files: (PreviewedFile & { edits: readonly unknown[] })[] })
+      .files[0];
+    if (file === undefined) throw new Error("Missing literal preview");
+    expect(file.edits).toMatchObject([{ originalText: row.before, newText: row.after }]);
+
+    const result = await handleEditorWorkspaceReplaceApply(
+      postContext(applyBody([file], terms), "/api/editor/workspace-search/replace-apply"),
+      deps(),
+    );
+
+    expect(result.body).toMatchObject({ appliedCount: 1, conflictCount: 0 });
+    expect(await readFile(join(root, path), "utf8")).toBe(original.replace(row.before, row.after));
+  });
+
   it("applies closed-file edits through the governed replace apply route", async () => {
     const file = await previewForApply();
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps(),
     );
     const content = await readFile(join(root, "src", "a.ts"), "utf8");
@@ -1024,7 +1124,7 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     await entered;
 
     const applying = handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps(),
     );
     for (let turn = 0; turn < 5; turn += 1) await new Promise<void>((done) => setImmediate(done));
@@ -1066,7 +1166,7 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     try {
       const applying = handleEditorWorkspaceReplaceApply(
         {
-          ...postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+          ...postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
           correlationId: "req-replace-gate-busy-01",
         },
         deps(),
@@ -1117,7 +1217,7 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     if (file === undefined) throw new Error("missing preview file");
 
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps(),
     );
     const content = await readFile(join(root, "src", "no-newline.ts"), "utf8");
@@ -1127,12 +1227,90 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     expect(content).toBe('export const value = "readConfig";');
   });
 
+  it("checks the exact reviewed insertion base before applying to a closed file", async () => {
+    const path = "src/insertion.ts";
+    await writeFile(join(root, path), "const value = true;\n", "utf8");
+    const insertion = {
+      mode: "regex",
+      query: "z*",
+      replacement: "// reviewed ",
+      includeGlobs: [path],
+    };
+    const preview = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody(insertion), "/api/editor/workspace-search/replace-preview"),
+      deps(),
+    );
+    expect(preview.status).toBe(200);
+    const file = (preview.body as { files: (PreviewedFile & { edits: readonly unknown[] })[] })
+      .files[0];
+    if (file === undefined) throw new Error("missing reviewed insertion");
+    expect(file.edits[0]).toMatchObject({ originalText: "", newText: "// reviewed " });
+
+    const changed = "// typed after review\nconst value = true;\n";
+    await writeFile(join(root, path), changed, "utf8");
+    const result = await handleEditorWorkspaceReplaceApply(
+      postContext(applyBody([file], insertion), "/api/editor/workspace-search/replace-apply"),
+      deps(),
+    );
+    expect(result.status).toBe(200);
+    expect(result.body).toMatchObject({
+      appliedCount: 0,
+      conflicts: [{ path, reason: "write-conflict" }],
+    });
+    expect(await readFile(join(root, path), "utf8")).toBe(changed);
+  });
+
+  it.each([
+    { name: "LF", ending: "\n" },
+    { name: "CRLF", ending: "\r\n" },
+    { name: "CR", ending: "\r" },
+  ])("keeps reviewed insertion ranges outside $name terminators", async ({ ending }) => {
+    const path = "src/insertion.ts";
+    await writeFile(join(root, path), `ab${ending}bc${ending}`, "utf8");
+    const insertion = {
+      mode: "regex",
+      query: "z*",
+      replacement: "|",
+      includeGlobs: [path],
+    };
+    const preview = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody(insertion), "/api/editor/workspace-search/replace-preview"),
+      deps(),
+    );
+    expect(preview.status).toBe(200);
+    const file = (preview.body as { files: (PreviewedFile & { edits: readonly unknown[] })[] })
+      .files[0];
+    if (file === undefined) throw new Error("missing reviewed insertion");
+
+    const result = await handleEditorWorkspaceReplaceApply(
+      postContext(applyBody([file], insertion), "/api/editor/workspace-search/replace-apply"),
+      deps(),
+    );
+
+    expect(result.body).toMatchObject({ appliedCount: 1, conflictCount: 0 });
+    expect(await readFile(join(root, path), "utf8")).toBe(`|a|b|${ending}|b|c|${ending}|`);
+    expect(file.edits).toEqual([
+      ...[1, 2].flatMap((line) =>
+        [1, 2, 3].map((column) => ({
+          range: { startLine: line, startColumn: column, endLine: line, endColumn: column },
+          originalText: "",
+          newText: "|",
+        })),
+      ),
+      {
+        range: { startLine: 3, startColumn: 1, endLine: 3, endColumn: 1 },
+        originalText: "",
+        newText: "|",
+      },
+    ]);
+  });
+
   it("reports a structured conflict when the file changed after preview", async () => {
     const file = await previewForApply();
     await writeFile(join(root, "src", "a.ts"), "export const changed = true;\n", "utf8");
 
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps(),
     );
     const content = await readFile(join(root, "src", "a.ts"), "utf8");
@@ -1150,7 +1328,7 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     const file = await previewForApply();
     const result = await handleEditorWorkspaceReplaceApply(
       postContext(
-        { root, files: [{ ...file, path: "../escape.ts" }] },
+        applyBody([{ ...file, path: "../escape.ts" }]),
         "/api/editor/workspace-search/replace-apply",
       ),
       deps(),
@@ -1187,7 +1365,7 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     if (file === undefined) throw new Error("missing preview file");
 
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps(),
     );
     const content = await readFile(join(root, "src", "large.ts"), "utf8");
@@ -1209,7 +1387,7 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     const before = await readFile(join(root, "src", "a.ts"), "utf8");
 
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps({
         workspaceRootAccessResolver: (): WorkspaceRootAccessOutcome => ({ decision: "denied" }),
       }),
@@ -1238,7 +1416,7 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     const proofs: string[] = [];
 
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: previewed }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody(previewed), "/api/editor/workspace-search/replace-apply"),
       deps({
         workspaceRootAccessResolver: (requestedRoot: string): WorkspaceRootAccessOutcome => {
           proofs.push(requestedRoot);
@@ -1250,6 +1428,259 @@ describe("POST /api/editor/workspace-search/replace-apply", () => {
     expect(result.status).toBe(200);
     expect(result.body).toMatchObject({ appliedCount: 2, conflictCount: 0 });
     expect(proofs).toEqual([root, root]);
+  });
+});
+
+// FU-1222-13.29: the apply request once repeated every edit of the preview under a fixed 2 MiB body
+// limit. These fixtures cover long replacements and many matches on sources that meet the
+// existing patch-source bound.
+describe("applying replace previews with long replacements and many matches", () => {
+  const PREVIEW_PATH = "/api/editor/workspace-search/replace-preview";
+  const APPLY_PATH = "/api/editor/workspace-search/replace-apply";
+  const GLOBS = { includeGlobs: ["src/bulk-*.txt"], maxFiles: WORKSPACE_REPLACE_MAX_FILES };
+
+  interface PreviewBody {
+    readonly files: readonly (PreviewedFile & { readonly edits: readonly unknown[] })[];
+    readonly fileCount: number;
+    readonly editCount: number;
+    readonly omittedFileCount: number;
+    readonly truncated: boolean;
+  }
+
+  async function previewed(terms: Record<string, unknown>): Promise<PreviewBody> {
+    const preview = await handleEditorWorkspaceReplacePreview(
+      postContext(replaceBody({ ...GLOBS, ...terms }), PREVIEW_PATH),
+      deps(),
+    );
+    expect(preview.status).toBe(200);
+    return preview.body as PreviewBody;
+  }
+
+  async function bulkFiles(count: number, content: string): Promise<readonly string[]> {
+    const paths = Array.from({ length: count }, (_, index) =>
+      join(root, "src", `bulk-${String(index)}.txt`),
+    );
+    await Promise.all(paths.map((path) => writeFile(path, content, "utf8")));
+    return paths;
+  }
+
+  it.each([
+    [1_000_000, 1],
+    [1_000_001, 0],
+  ])("previews only applicable patch sources at %i bytes", async (bytes, count) => {
+    const prefix = `needle\n${"é".repeat(499_996)}`;
+    const source = prefix + "x".repeat(bytes - Buffer.byteLength(prefix));
+    await bulkFiles(1, source);
+    const preview = await previewed({ query: "needle", replacement: "x" });
+    expect(preview).toMatchObject({
+      fileCount: count,
+      omittedFileCount: 1 - count,
+      truncated: count === 0,
+    });
+  });
+
+  const LONGEST = "x".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES);
+  it("bounds the encoded preview across files and omits the entire next file", async () => {
+    // Each file grows to less than 2 MiB on disk, but its escaped edits cost over 11 MiB on the wire.
+    await bulkFiles(3, "needle".repeat(30));
+    const replacement = "\u0001".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES);
+    const sink = createBufferedServerLogSink();
+    const result = await handleEditorWorkspaceReplacePreview(
+      {
+        ...postContext(replaceBody({ ...GLOBS, query: "needle", replacement }), PREVIEW_PATH),
+        correlationId: "replace-preview-budget",
+      },
+      deps({ activityLog: sink }),
+    );
+    expect(result.status).toBe(200);
+    const preview = result.body as PreviewBody;
+    expect(preview).toMatchObject({
+      fileCount: 2,
+      editCount: 60,
+      truncated: true,
+      omittedFileCount: 1,
+    });
+    expect(preview.files.map((file) => file.edits.length)).toEqual([30, 30]);
+    expect(Buffer.byteLength(JSON.stringify(preview))).toBeLessThanOrEqual(32 * 1024 * 1024);
+    expect(sink.events).toMatchObject([
+      {
+        correlationId: "replace-preview-budget",
+        extra: {
+          phase: "preview",
+          fileCount: 2,
+          editCount: 60,
+          omittedFileCount: 1,
+          oversizedFileCount: 0,
+        },
+      },
+    ]);
+  });
+
+  // Every character of this one is a line break: the most changed lines a replacement can make.
+  const LINES = "\n".repeat(WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES);
+
+  it.each([
+    ["the longest replacement in many files", 40, 1, LONGEST],
+    ["the longest replacement many times in one file", 1, 40, LONGEST],
+    ["the longest replacement of line breaks", 1, 40, LINES],
+    ["a short replacement with very many matches", 1, 60_000, "thread"],
+  ])("%s", async (_name, fileCount, matchCount, replacement) => {
+    const paths = await bulkFiles(fileCount, "needle\n".repeat(matchCount));
+    const terms = { query: "needle", replacement };
+    const preview = await previewed(terms);
+    expect(preview).toMatchObject({ fileCount, editCount: fileCount * matchCount });
+
+    const result = await handleEditorWorkspaceReplaceApply(
+      postContext(applyBody(preview.files, terms), APPLY_PATH),
+      deps(),
+    );
+
+    expect(result).toMatchObject({
+      status: 200,
+      body: { appliedCount: fileCount, conflictCount: 0, conflicts: [] },
+    });
+    const expected = `${replacement}\n`.repeat(matchCount);
+    for (const path of paths) expect(await readFile(path, "utf8")).toBe(expected);
+  });
+
+  it.each([
+    ["regex", "(.)", "<$1>", "a😀b", "<a><😀><b>", 3, false],
+    ["regex", "[\\B](.)", "<$1>", "B😀", "<😀>", 1, false],
+    ["regex", "z*", "|", "a😀b", "|a|😀|b|", 4, false],
+    ["literal", "cat", "dog", "cat catalog cat", "dog catalog dog", 2, true],
+    ["regex", "(cat)", "<$1>", "cat catalog cat", "<cat> catalog <cat>", 2, true],
+  ] as const)(
+    "reviews and writes character-safe whole matches for %s %s",
+    async (mode, query, replacement, before, after, count, wholeWord) => {
+      const [path = ""] = await bulkFiles(1, before);
+      const terms = { mode, query, replacement, wholeWord };
+      const preview = await previewed(terms);
+      expect(preview.editCount).toBe(count);
+      const result = await handleEditorWorkspaceReplaceApply(
+        postContext(applyBody(preview.files, terms), APPLY_PATH),
+        deps(),
+      );
+      expect(result.body).toMatchObject({ appliedCount: 1, conflictCount: 0 });
+      await expect(readFile(path, "utf8")).resolves.toBe(after);
+    },
+  );
+
+  it("writes exactly the edits a regex preview showed, captures and empty matches included", async () => {
+    const [path = ""] = await bulkFiles(1, "ab-12 é cd-3\r\n\nlast ef-45");
+    for (const terms of [
+      { mode: "regex", query: String.raw`(\w+)-(\d+)`, replacement: "$2:$1:$9\n" },
+      { mode: "regex", query: "z*", replacement: "|" },
+    ]) {
+      const before = await readFile(path, "utf8");
+      const lines = before.split("\n");
+      const { files } = await previewed(terms);
+      const edits = (files[0]?.edits ?? []) as readonly {
+        range: { startLine: number; startColumn: number; endColumn: number };
+        originalText: string;
+        newText: string;
+      }[];
+      expect(edits.length).toBeGreaterThan(1);
+      // The reviewed edits, applied from the end so that earlier columns stay valid.
+      for (const { range, originalText, newText } of [...edits].reverse()) {
+        const line = lines[range.startLine - 1] ?? "";
+        expect(line.slice(range.startColumn - 1, range.endColumn - 1)).toBe(originalText);
+        lines[range.startLine - 1] =
+          line.slice(0, range.startColumn - 1) + newText + line.slice(range.endColumn - 1);
+      }
+
+      const result = await handleEditorWorkspaceReplaceApply(
+        postContext(applyBody(files, terms), APPLY_PATH),
+        deps(),
+      );
+
+      expect(result.body).toMatchObject({ appliedCount: 1, conflictCount: 0 });
+      await expect(readFile(path, "utf8")).resolves.toBe(lines.join("\n"));
+    }
+  });
+
+  it("leaves a file out of the preview, and refuses it on apply, beyond the result bound", async () => {
+    const fitting = WORKSPACE_REPLACE_MAX_RESULT_BYTES / WORKSPACE_REPLACE_MAX_REPLACEMENT_BYTES;
+    const [atBound = "", beyond = ""] = await bulkFiles(2, "needle".repeat(fitting));
+    const content = "needle".repeat(fitting + 1);
+    await writeFile(beyond, content, "utf8");
+    const terms = { query: "needle", replacement: LONGEST };
+    const sink = createBufferedServerLogSink();
+    const observed = deps({ activityLog: sink });
+
+    const preview = await handleEditorWorkspaceReplacePreview(
+      {
+        ...postContext(replaceBody({ ...GLOBS, ...terms }), PREVIEW_PATH),
+        correlationId: "replace-preview-line",
+      },
+      observed,
+    );
+    expect(preview.body).toMatchObject({
+      files: [{ path: "src/bulk-0.txt" }],
+      fileCount: 1,
+      omittedFileCount: 1,
+      truncated: true,
+    });
+
+    const { files } = preview.body as PreviewBody;
+    const baseContentHash = createHash("sha256").update(content, "utf8").digest("hex");
+    const result = await handleEditorWorkspaceReplaceApply(
+      {
+        ...postContext(
+          applyBody([...files, { path: "src/bulk-1.txt", baseContentHash }], terms),
+          APPLY_PATH,
+        ),
+        correlationId: "replace-apply-line",
+      },
+      observed,
+    );
+
+    expect(result.body).toMatchObject({
+      appliedCount: 1,
+      conflictCount: 1,
+      conflicts: [{ path: "src/bulk-1.txt", reason: "invalid-patch" }],
+    });
+    expect((await readFile(atBound)).byteLength).toBe(WORKSPACE_REPLACE_MAX_RESULT_BYTES);
+    await expect(readFile(beyond, "utf8")).resolves.toBe(content);
+
+    expect(sink.events.map(({ correlationId }) => correlationId)).toEqual([
+      "replace-preview-line",
+      "replace-apply-line",
+    ]);
+    const [previewLine, applyLine] = sink.events.map((event) =>
+      expectActivityLogProof(
+        "editor.workspace-replace.completed.line",
+        formatActivityLogProofLine(event),
+      ),
+    );
+    expect(previewLine).toMatchObject({
+      phase: "preview",
+      fileCount: 1,
+      editCount: fitting,
+      omittedFileCount: 1,
+      oversizedFileCount: 1,
+    });
+    expect(applyLine).toMatchObject({ phase: "apply", fileCount: 1, conflictCount: 1 });
+  });
+
+  it("refuses an apply whose terms no longer match, and one beyond the body limit", async () => {
+    const [path = ""] = await bulkFiles(1, "needle\n");
+    const { files } = await previewed({ query: "needle" });
+
+    const other = await handleEditorWorkspaceReplaceApply(
+      postContext(applyBody(files, { query: "absent" }), APPLY_PATH),
+      deps(),
+    );
+    expect(other.body).toMatchObject({
+      appliedCount: 0,
+      conflicts: [{ path: "src/bulk-0.txt", reason: "write-conflict" }],
+    });
+    await expect(readFile(path, "utf8")).resolves.toBe("needle\n");
+
+    const oversized = await handleEditorWorkspaceReplaceApply(
+      rawPostContext(" ".repeat(WORKSPACE_REPLACE_APPLY_MAX_BODY_BYTES + 1), APPLY_PATH),
+      deps(),
+    );
+    expect(oversized.status).toBe(413);
   });
 });
 
@@ -1376,7 +1807,7 @@ describe("workspace search & replace over secret-shaped source text", () => {
 
     const file = await previewFile(replaceBody({ includeGlobs: ["src/secret-apply.ts"] }));
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps(),
     );
     const content = await readFile(join(root, "src", "secret-apply.ts"), "utf8");
@@ -1399,7 +1830,7 @@ describe("workspace search & replace over secret-shaped source text", () => {
 
     const file = await previewFile(replaceBody({ includeGlobs: ["src/same-line.ts"] }));
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps(),
     );
     const content = await readFile(join(root, "src", "same-line.ts"), "utf8");
@@ -1416,7 +1847,7 @@ describe("workspace search & replace over secret-shaped source text", () => {
     const file = await previewFile(replaceBody({ includeGlobs: ["src/pem.ts"] }));
     const previewEdits = file.edits as { range: { startLine: number } }[];
     const result = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(applyBody([file]), "/api/editor/workspace-search/replace-apply"),
       deps(),
     );
     const content = await readFile(join(root, "src", "pem.ts"), "utf8");
@@ -1433,18 +1864,20 @@ describe("workspace search & replace over secret-shaped source text", () => {
 // The raw-read lane fixed the SERVER half: match ranges, the base hash and the write preflight all
 // read the file RAW. The residual was the WIRE half — the preview response was re-serialized
 // through the live-payload redactor, and `deepRedactStrings` rewrites each string leaf on its own.
-// A leaf that is ITSELF secret-shaped therefore came back masked, and the client echoes the payload
-// straight back into replace-apply:
+// A leaf that is ITSELF secret-shaped therefore came back masked, and the client then echoed or
+// uses the payload to change an open Editor buffer:
 //
-//   * a masked `originalText` fails the apply-side equality check against the raw file, so a
-//     secret-shaped string could not be replaced at all ("preview edits no longer match current
-//     content");
-//   * a masked `newText` is what apply WRITES, so a secret-shaped replacement silently landed
+//   * a masked `originalText` fails the equality check against the raw text, so a secret-shaped
+//     string could not be replaced at all;
+//   * a masked `newText` is what gets WRITTEN, so a secret-shaped replacement silently landed
 //     "[REDACTED]" in the user's source with status 200 and appliedCount 1.
 //
 // These fixtures use redaction PATTERNS only; none of them is a real credential.
 describe("replace preview payload crosses the wire verbatim", () => {
-  const SECRET_ASSIGNMENT = 'const password = "hunter2placeholder";';
+  // Assembled here, so that no scanner reads a credential assignment in this file.
+  const PLACEHOLDER = ["hunter2", "placeholder"].join("");
+  const QUERY = `password = "${PLACEHOLDER}"`;
+  const SECRET_ASSIGNMENT = `const ${QUERY};`;
   const SECRET_SHAPED_REPLACEMENT = '"sk-placeholder0123456789abcdef"';
 
   async function previewResponse(body: Record<string, unknown>): Promise<{
@@ -1503,7 +1936,7 @@ describe("replace preview payload crosses the wire verbatim", () => {
 
     const preview = await previewResponse(
       replaceBody({
-        query: 'password = "hunter2placeholder"',
+        query: QUERY,
         replacement: "PASSWORD_FROM_ENV",
         includeGlobs: ["src/secret-match.ts"],
       }),
@@ -1516,7 +1949,13 @@ describe("replace preview payload crosses the wire verbatim", () => {
     expect(before).toContain(edit.originalText);
 
     const applied = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(
+        applyBody([file], {
+          query: QUERY,
+          replacement: "PASSWORD_FROM_ENV",
+        }),
+        "/api/editor/workspace-search/replace-apply",
+      ),
       deps(),
     );
     const after = await readFile(target, "utf8");
@@ -1545,7 +1984,13 @@ describe("replace preview payload crosses the wire verbatim", () => {
     expect(edit.newText).toBe(SECRET_SHAPED_REPLACEMENT);
 
     const applied = await handleEditorWorkspaceReplaceApply(
-      postContext({ root, files: [file] }, "/api/editor/workspace-search/replace-apply"),
+      postContext(
+        applyBody([file], {
+          query: "PLACEHOLDER_VALUE",
+          replacement: SECRET_SHAPED_REPLACEMENT,
+        }),
+        "/api/editor/workspace-search/replace-apply",
+      ),
       deps(),
     );
     const after = await readFile(target, "utf8");
@@ -1561,7 +2006,7 @@ describe("replace preview payload crosses the wire verbatim", () => {
 
     const preview = await previewResponse(
       replaceBody({
-        query: 'password = "hunter2placeholder"',
+        query: QUERY,
         replacement: "PASSWORD_FROM_ENV",
         includeGlobs: ["src/secret-hash.ts"],
       }),
@@ -1578,7 +2023,7 @@ describe("replace preview payload crosses the wire verbatim", () => {
 
     const preview = await previewResponse(
       replaceBody({
-        query: 'password = "hunter2placeholder"',
+        query: QUERY,
         replacement: "PASSWORD_FROM_ENV",
         includeGlobs: ["src/leaf-shape.ts"],
       }),

@@ -1,3 +1,4 @@
+import { ACTIVITY_LOG_DIAGNOSTIC_FIELDS } from "@oscharko-dev/keiko-contracts/runtime/activity-log-diagnostic-fields";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -7,11 +8,24 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 
 import {
+  EMBEDDING_LOG_REGISTRATION_DEFAULTS,
   emitKnowledgeLogEvent,
+  knowledgeFailureEvidence,
   knowledgeLogCorrelationId,
   type KnowledgeLogSink,
 } from "../knowledge-log.js";
 import type { IndexingLogContext } from "./types.js";
+
+const PREFLIGHT_ACTIVITY_LOG_DEFAULTS = {
+  ...EMBEDDING_LOG_REGISTRATION_DEFAULTS,
+  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
+  causal: "correlation",
+} as const;
+
+const PREFLIGHT_CAPABILITY_ACTIVITY_LOG_DEFAULTS = {
+  ...PREFLIGHT_ACTIVITY_LOG_DEFAULTS,
+  analyzerProjection: "capability",
+} as const;
 
 const PREFLIGHT_CACHED_FIELD_CONTRACTS = {
   capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
@@ -40,28 +54,17 @@ const PREFLIGHT_IDENTITY_STATE_FIELD_CONTRACTS = {
 } as const satisfies Readonly<Record<string, ActivityLogFieldContract>>;
 
 const PREFLIGHT_STARTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...PREFLIGHT_CAPABILITY_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.preflight.started",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
   fields: PREFLIGHT_CACHED_FIELD_CONTRACTS,
-  causal: "correlation",
   lifecycle: "start",
-  analyzerProjection: "capability",
   failureClasses: ["embedding-preflight-stall"],
   proofIds: ["embedding.preflight.started.profile"],
-  releaseImpact: "patch",
 });
 
 const PREFLIGHT_FAILED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...PREFLIGHT_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.preflight.failed",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
   fields: {
     capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     providerDigest: { type: "string", dataClass: "digest", required: false, maxLength: 16 },
@@ -80,98 +83,63 @@ const PREFLIGHT_FAILED_OPERATION = defineActivityLogOperation({
       values: ["result", "throw"],
     },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
+    ...ACTIVITY_LOG_DIAGNOSTIC_FIELDS,
   },
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-preflight"],
   proofIds: ["embedding.preflight.failed.kind"],
-  releaseImpact: "patch",
 });
 
 const PREFLIGHT_COMPLETED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...PREFLIGHT_CAPABILITY_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.preflight.completed",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
   fields: PREFLIGHT_COMPLETED_FIELD_CONTRACTS,
-  causal: "correlation",
   lifecycle: "end",
-  analyzerProjection: "capability",
   failureClasses: ["embedding-preflight-identity"],
   proofIds: ["embedding.preflight.completed.dimensions"],
-  releaseImpact: "patch",
 });
 
 const PREFLIGHT_CACHE_HIT_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...PREFLIGHT_CAPABILITY_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.preflight.cache-hit",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
   fields: PREFLIGHT_CACHED_FIELD_CONTRACTS,
-  causal: "correlation",
   lifecycle: "state",
-  analyzerProjection: "capability",
   failureClasses: ["embedding-preflight-cache"],
   proofIds: ["embedding.preflight.cache-hit.profile"],
-  releaseImpact: "patch",
 });
 
 const PREFLIGHT_IDENTITY_REJECTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...PREFLIGHT_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.preflight.identity-rejected",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
   fields: {
     capsuleIdDigest: { type: "string", dataClass: "digest", required: true, maxLength: 64 },
     pinnedDimensions: { type: "integer", dataClass: "count", required: true },
     observedDimensions: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
   },
-  causal: "correlation",
   lifecycle: "failure",
   analyzerProjection: "failure-cluster",
   failureClasses: ["embedding-identity-mismatch"],
   proofIds: ["embedding.preflight.identity-rejected.dimensions"],
-  releaseImpact: "patch",
 });
 
 const PREFLIGHT_IDENTITY_ADOPTED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...PREFLIGHT_CAPABILITY_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.preflight.identity-adopted",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
   fields: PREFLIGHT_IDENTITY_STATE_FIELD_CONTRACTS,
-  causal: "correlation",
   lifecycle: "state",
-  analyzerProjection: "capability",
   failureClasses: ["embedding-identity-adoption"],
   proofIds: ["embedding.preflight.identity-adopted.dimensions"],
-  releaseImpact: "patch",
 });
 
 const PREFLIGHT_IDENTITY_REFRESHED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...PREFLIGHT_CAPABILITY_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.preflight.identity-refreshed",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
   fields: PREFLIGHT_IDENTITY_STATE_FIELD_CONTRACTS,
-  causal: "correlation",
   lifecycle: "state",
-  analyzerProjection: "capability",
   failureClasses: ["embedding-identity-refresh"],
   proofIds: ["embedding.preflight.identity-refreshed.dimensions"],
-  releaseImpact: "patch",
 });
 
 export interface PreflightProbeFields {
@@ -188,6 +156,7 @@ export type PreflightActivity =
       readonly op: "embedding.preflight.failed";
       readonly failureKind: string;
       readonly failureSource: "result" | "throw";
+      readonly cause?: unknown;
       readonly durationMs?: number;
     } & Partial<PreflightProbeFields>)
   | ({
@@ -330,6 +299,7 @@ function emitPreflightFailure(
           ...(event.endpointDigest === undefined ? {} : { endpointDigest: event.endpointDigest }),
           failureSource: event.failureSource,
           failureKind: event.failureKind,
+          ...knowledgeFailureEvidence(sink, event.cause),
         },
       ),
     );
@@ -355,19 +325,12 @@ function emitPreflightFailure(
 }
 
 const PREFLIGHT_IDENTITY_SETTLED_OPERATION = defineActivityLogOperation({
-  contractKind: "activity-log-operation",
-  schemaVersion: 1,
+  ...PREFLIGHT_CAPABILITY_ACTIVITY_LOG_DEFAULTS,
   op: "embedding.preflight.identity-settled",
-  category: "embedding",
-  owner: "keiko-local-knowledge",
-  emitter: "indexing/preflight-activity-log.emitPreflightActivity",
   fields: PREFLIGHT_IDENTITY_STATE_FIELD_CONTRACTS,
-  causal: "correlation",
   lifecycle: "state",
-  analyzerProjection: "capability",
   failureClasses: ["embedding-identity-refresh"],
   proofIds: ["embedding.preflight.identity-settled.dimensions"],
-  releaseImpact: "patch",
 });
 
 function emitIdentityState(

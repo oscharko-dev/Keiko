@@ -10,8 +10,12 @@ import {
   type RefObject,
 } from "react";
 import type {
+  CodingWorkbenchRuntimeInterruptedRevertAction,
   CodingWorkbenchRuntimeRevertAction,
   CodingWorkbenchRuntimeRevertState,
+  CodingWorkbenchRuntimeRevertUnavailable,
+  CodingWorkbenchRuntimeRevertRunUnavailable,
+  CodingWorkbenchRuntimeUnattributedFiles,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import { Icons } from "../../Icons";
@@ -22,6 +26,12 @@ import {
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
 import type { CodingWorkbenchMessageKey } from "./coding-workbench-i18n.en";
+import {
+  CodingWorkbenchTurnFiles,
+  type TurnChanges,
+  type TurnFileSelection,
+} from "./CodingWorkbenchTurnFiles";
+import { InterruptedRevertNotice } from "./CodingWorkbenchInterruptedRevert";
 import styles from "./CodingWorkbenchRevert.module.css";
 
 export interface CodingWorkbenchRevertBarProps {
@@ -40,11 +50,14 @@ export interface CodingWorkbenchRevertBarProps {
    * mutation, a new turn's start for one, only waits the control and never reads "Applying…".
    */
   readonly applying?: boolean;
-  readonly onRevert: (action: CodingWorkbenchRuntimeRevertAction) => void;
+  readonly onRevert: (
+    action: CodingWorkbenchRuntimeInterruptedRevertAction,
+    includePaths?: readonly string[],
+  ) => void;
   /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
   readonly sendRefused?: boolean;
-  /** The newest turn changed files and the system offers no Undo for them. */
-  readonly unavailable?: boolean;
+  /** The reason Undo ended for this run, shown beside changed files. */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertRunUnavailable | undefined;
 }
 
 // What an undo of an index-only turn did, said as it happened: the paths it put back, and the
@@ -93,6 +106,12 @@ function summaryText(
   settled: boolean,
   t: CodingWorkbenchTranslate,
 ): string {
+  if (revert.restoreUnavailable === true) {
+    const details = [t("codingWorkbench.revert.staged.restoreUnavailable")];
+    if (revert.index !== undefined) details.push(t(`codingWorkbench.revert.index.${revert.index}`));
+    if (!settled) details.push(t("codingWorkbench.revert.staged.keepUndo"));
+    return details.join(" ");
+  }
   const done = turnSummary(revert, t);
   if (!revert.staged) return done;
   const next = t(`codingWorkbench.revert.staged.${phaseOf(settled)}`);
@@ -222,10 +241,24 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
   );
 }
 
-// Where the system has no Undo (design-system/messages.html#mapping).
-function UndoUnavailableNotice(): ReactNode {
+type UndoReason =
+  CodingWorkbenchRuntimeRevertRunUnavailable | CodingWorkbenchRuntimeRevertUnavailable;
+
+function UndoUnavailableNotice({
+  reason,
+  busy,
+  onRevert,
+}: Pick<CodingWorkbenchRevertBarProps, "busy" | "onRevert"> & {
+  readonly reason: UndoReason;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const InfoIcon = Icons.info;
+  const damaged = reason === "undo-record-damaged";
+  const NoticeIcon = damaged ? Icons.alert : Icons.info;
+  const singleLine =
+    reason === "windows" || reason === "keiko-restarted" || reason === "run-stopped";
+  const title = damaged
+    ? t("codingWorkbench.revert.damaged.title")
+    : t("codingWorkbench.revert.unavailable.title");
   return (
     <section
       className={styles.cmpRevert}
@@ -233,14 +266,31 @@ function UndoUnavailableNotice(): ReactNode {
       aria-label={t("codingWorkbench.revert.region")}
     >
       <InlineMessage
-        tone="info"
+        tone={damaged ? "warn" : "info"}
         compact
         announce
-        icon={<InfoIcon size={18} />}
-        title={t("codingWorkbench.revert.unavailable.windows")}
+        {...(damaged && !busy
+          ? {
+              close: {
+                label: t("codingWorkbench.revert.interrupted.close"),
+                onClose: (): void => onRevert("dismiss"),
+              },
+            }
+          : {})}
+        icon={<NoticeIcon size={18} />}
+        title={singleLine ? t(`codingWorkbench.revert.unavailable.${reason}`) : title}
+        body={singleLine ? undefined : t(`codingWorkbench.revert.unavailable.${reason}`)}
       />
     </section>
   );
+}
+
+function undoUnavailableReason(
+  revert: CodingWorkbenchRuntimeRevertState | null,
+  unavailable: CodingWorkbenchRuntimeRevertRunUnavailable | undefined,
+): UndoReason | undefined {
+  if (revert?.interrupted !== undefined) return undefined;
+  return revert === null ? unavailable : revert.unavailable;
 }
 
 /**
@@ -255,12 +305,26 @@ export function CodingWorkbenchRevertBar({
   unavailable,
   ...row
 }: CodingWorkbenchRevertBarProps): ReactNode {
-  if (row.revert === null && unavailable === true) return <UndoUnavailableNotice />;
+  const reason = undoUnavailableReason(row.revert, unavailable);
+  if (reason !== undefined)
+    return <UndoUnavailableNotice reason={reason} busy={row.busy} onRevert={row.onRevert} />;
+  if (row.revert?.interrupted !== undefined)
+    return (
+      <InterruptedRevertNotice
+        interrupted={row.revert.interrupted}
+        busy={row.busy}
+        onAnswer={row.onRevert}
+      />
+    );
   // Nothing is offered while the files settle neither state: the notice names the two ways out.
   return row.revert?.unsettled === true ? (
     <UnsettledNotice sendRefused={sendRefused === true} />
   ) : (
-    <RevertRow {...row} />
+    <RevertRow
+      {...row}
+      action={row.revert?.staged === true ? "restore" : "undo"}
+      canAct={row.revert !== null && row.revert.restoreUnavailable !== true}
+    />
   );
 }
 
@@ -272,10 +336,14 @@ function RevertRow({
   busy,
   applying = busy,
   onRevert,
-}: Omit<CodingWorkbenchRevertBarProps, "sendRefused" | "unavailable">): ReactNode {
+  canAct,
+  action,
+}: Omit<CodingWorkbenchRevertBarProps, "sendRefused" | "unavailable"> & {
+  readonly canAct: boolean;
+  readonly action: CodingWorkbenchRuntimeRevertAction;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const action: CodingWorkbenchRuntimeRevertAction = revert?.staged === true ? "restore" : "undo";
-  const confirmation = useRevertConfirmation(action, scope, revert !== null, busy);
+  const confirmation = useRevertConfirmation(action, scope, canAct, busy);
   const engaged = applying || confirmation.open !== null;
   if (revert === null || !isRevertRowShown(revert, engaged)) return null;
   const summary = rowText(revert, { applying, inCard, settled }, t);
@@ -286,15 +354,17 @@ function RevertRow({
       aria-label={t("codingWorkbench.revert.region")}
     >
       <output className={styles.cmpRevertSummary}>{summary}</output>
-      <RevertControl
-        action={action}
-        revert={revert}
-        settled={settled}
-        inCard={inCard}
-        busy={busy}
-        confirmation={confirmation}
-        onRevert={onRevert}
-      />
+      {canAct ? (
+        <RevertControl
+          action={action}
+          revert={revert}
+          settled={settled}
+          inCard={inCard}
+          busy={busy}
+          confirmation={confirmation}
+          onRevert={onRevert}
+        />
+      ) : null}
     </section>
   );
 }
@@ -330,12 +400,16 @@ function RevertControl({
     );
   return (
     <RevertConfirmation
+      key={JSON.stringify(revert.unattributed?.paths)}
       action={open}
       text={confirmationText(open, revert, settled, t)}
+      unattributed={open === "undo" ? revert.unattributed : undefined}
       busy={busy}
-      onConfirm={() => {
+      requiresChoice={revert.fileCount === revert.unattributed?.count}
+      onConfirm={(paths) => {
         close();
-        onRevert(open);
+        if (paths.length > 0) onRevert(open, paths);
+        else onRevert(open);
       }}
       onCancel={close}
       t={t}
@@ -395,28 +469,78 @@ function confirmationText(
   t: CodingWorkbenchTranslate,
 ): string {
   if (action === "restore") return t("codingWorkbench.revert.restore.confirm");
+  const lead =
+    revert.unattributed === undefined
+      ? undoLead(revert, t)
+      : t("codingWorkbench.revert.undo.selection");
+  // No promise of a Restore beside files Keiko may not be able to restore.
+  if (revert.unattributed !== undefined)
+    return settled ? lead : `${lead} ${t("codingWorkbench.revert.undo.confirm.stops")}`;
   const next = t(`codingWorkbench.revert.undo.confirm.${phaseOf(settled)}`);
-  return `${undoLead(revert, t)} ${next}`;
+  return `${lead} ${next}`;
+}
+
+// The question only names the files; the lists around it open them.
+const NOTHING_TO_OPEN: TurnChanges = { status: "idle", files: [], totalFiles: 0 };
+
+/** Only an explicit choice on this confirmation can include an uncertain path. */
+function UnattributedFiles({
+  selection,
+  files,
+  textId,
+  listId,
+}: {
+  readonly selection: TurnFileSelection;
+  readonly files: CodingWorkbenchRuntimeUnattributedFiles;
+  readonly textId: string;
+  readonly listId: string;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  const { count, paths } = files;
+  return (
+    <div className={styles.cmpRevertUnattributed}>
+      <p id={textId} className={styles.cmpRevertConfirmText}>
+        {t("codingWorkbench.revert.undo.unattributed")}
+      </p>
+      <div id={listId}>
+        {paths.length === 0 ? (
+          t("codingWorkbench.turnSummary.files.unlisted", { count })
+        ) : (
+          <CodingWorkbenchTurnFiles
+            selection={selection}
+            list={{ kind: "request", files: paths.map((path) => ({ path })), count }}
+            changes={NOTHING_TO_OPEN}
+            onOpen={() => undefined}
+          />
+        )}
+      </div>
+    </div>
+  );
 }
 
 interface RevertConfirmationProps {
   readonly action: CodingWorkbenchRuntimeRevertAction;
   readonly text: string;
+  readonly unattributed: CodingWorkbenchRuntimeUnattributedFiles | undefined;
   readonly busy: boolean;
-  readonly onConfirm: () => void;
+  readonly requiresChoice: boolean;
+  readonly onConfirm: (paths: readonly string[]) => void;
   readonly onCancel: () => void;
   readonly t: CodingWorkbenchTranslate;
 }
 
-function RevertConfirmation({
-  action,
-  text,
-  busy,
-  onConfirm,
-  onCancel,
-  t,
-}: RevertConfirmationProps): ReactNode {
-  const textId = useId();
+function useRevertSelection(onCancel: () => void): {
+  readonly paths: readonly string[];
+  readonly toggle: (path: string) => void;
+  readonly cancelRef: RefObject<HTMLButtonElement | null>;
+  readonly onKeyDown: (event: KeyboardEvent<HTMLFieldSetElement>) => void;
+} {
+  const [paths, setPaths] = useState<readonly string[]>([]);
+  function toggle(path: string): void {
+    setPaths((previous) =>
+      previous.includes(path) ? previous.filter((file) => file !== path) : [...previous, path],
+    );
+  }
   const cancelRef = useRef<HTMLButtonElement>(null);
   // The safe choice takes focus, so a stray Enter or Space never rewrites the workspace.
   useEffect(() => {
@@ -427,17 +551,51 @@ function RevertConfirmation({
     event.stopPropagation();
     onCancel();
   };
+  return { paths, toggle, cancelRef, onKeyDown };
+}
+
+function RevertConfirmation({
+  action,
+  text,
+  unattributed,
+  busy,
+  requiresChoice,
+  onConfirm,
+  onCancel,
+  t,
+}: RevertConfirmationProps): ReactNode {
+  const textId = useId();
+  const namedId = useId();
+  const listId = useId();
+  const named = unattributed !== undefined;
+  const { paths, toggle, cancelRef, onKeyDown } = useRevertSelection(onCancel);
   return (
     // eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions -- Escape cancels from any control inside the group; the buttons are the interactive elements.
-    <fieldset className={styles.cmpRevertConfirm} aria-labelledby={textId} onKeyDown={onKeyDown}>
+    <fieldset
+      className={styles.cmpRevertConfirm}
+      aria-labelledby={named ? `${textId} ${namedId}` : textId}
+      aria-describedby={named ? listId : undefined}
+      onKeyDown={onKeyDown}
+    >
       <p id={textId} className={styles.cmpRevertConfirmText}>
-        {text}
+        {text} {action === "undo" ? t("codingWorkbench.revert.sessionOnly") : null}
       </p>
+      {named ? (
+        <UnattributedFiles
+          selection={{ paths, toggle }}
+          files={unattributed}
+          textId={namedId}
+          listId={listId}
+        />
+      ) : null}
       <div className={styles.cmpRevertActions}>
         <Button ref={cancelRef} onClick={onCancel}>
           {t("codingWorkbench.revert.cancel")}
         </Button>
-        <Button disabled={busy} onClick={onConfirm}>
+        <Button
+          disabled={busy || (requiresChoice && paths.length === 0)}
+          onClick={() => onConfirm(paths)}
+        >
           {t(`codingWorkbench.revert.${action}.confirmAction`)}
         </Button>
       </div>

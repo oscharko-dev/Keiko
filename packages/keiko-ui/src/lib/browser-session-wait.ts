@@ -17,6 +17,16 @@ export function isBrowserSessionWait(error: unknown): boolean {
   return error === translate("en", KEY) || error === translate("de", KEY);
 }
 
+/**
+ * Whether Keiko gave no answer at all: it was not running, or this browser has to connect again. Both
+ * happen when Keiko is restarted, and neither says anything about what was asked.
+ */
+export function wentUnanswered(error: unknown): boolean {
+  // `fetch` rejects a refused or lost connection with a TypeError.
+  if (error instanceof TypeError || isBrowserSessionWait(error)) return true;
+  return error instanceof Error && error.cause !== undefined && wentUnanswered(error.cause);
+}
+
 /** The code a person may see beside a message: none for a browser that has to connect again. */
 export function shownErrorCode(code: string): string | undefined {
   return code === BROWSER_SESSION_LOST_CODE ? undefined : code;

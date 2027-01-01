@@ -1,6 +1,13 @@
+import type { ReactNode } from "react";
+import {
+  clearKnowledgeCatalogCacheForTests,
+  loadKnowledgeCatalog,
+  useKnowledgeCatalog,
+} from "./knowledge-catalog";
+import { deleteCapsule } from "@/lib/local-knowledge-api";
 // Epic #189 Slice 3 M4 — unit tests for the connector-scope pills (mixed N).
 
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, expect, it, vi } from "vitest";
 import { ConnectorScopePill } from "./ConnectorScopePill";
@@ -31,7 +38,7 @@ function makeChat(overrides: Partial<Chat> = {}): Chat {
   };
 }
 
-function makeCapsule(id: string, ms = 1): ChatLocalKnowledgeScope {
+function makeCapsule(id: string, ms = 1): Extract<ChatLocalKnowledgeScope, { kind: "capsule" }> {
   return {
     kind: "capsule",
     capsuleId: id as Extract<ChatLocalKnowledgeScope, { kind: "capsule" }>["capsuleId"],
@@ -141,6 +148,105 @@ describe("ConnectorScopePill", () => {
       expect(screen.getByRole("alert")).toHaveTextContent("offline");
     });
   });
+
+  it("replaces a deleted pod in a mounted chat without changing its binding", async () => {
+    const scope = makeCapsule("gone");
+    const chat = makeChat({ localKnowledgeScopes: [scope] });
+    const updateScopes = vi.fn();
+    function BoundSource(): ReactNode {
+      const catalog = useKnowledgeCatalog([scope]);
+      const labels = new Map(catalog.capsules.map((pod) => [`capsule:${pod.id}`, pod.displayName]));
+      return (
+        <ConnectorScopePill
+          chat={chat}
+          labels={labels}
+          labelsSettled={catalog.loaded}
+          updateScopes={updateScopes}
+        />
+      );
+    }
+    const pod = { id: scope.capsuleId, displayName: "Original", lifecycleState: "ready" };
+    let finishRead: () => void = () => {
+      throw new Error("Read did not start");
+    };
+    const late = new Promise<Response>((resolve) => {
+      finishRead = (): void => resolve(Response.json({ capsules: [pod] }));
+    });
+    const responses = [
+      { capsules: [pod] },
+      { capsuleSets: [] },
+      { capsuleSets: [] },
+      { ok: true },
+      { capsules: [] },
+      { capsuleSets: [] },
+    ];
+    clearKnowledgeCatalogCacheForTests();
+    const fetch = vi.fn(() => Promise.resolve(Response.json(responses.shift())));
+    vi.stubGlobal("fetch", fetch);
+    try {
+      render(<BoundSource />);
+      expect(await screen.findByText("Original")).toBeVisible();
+      fetch.mockRejectedValueOnce(new Error("Delete failed"));
+      await expect(deleteCapsule(scope.capsuleId)).rejects.toThrow();
+      expect(fetch).toHaveBeenCalledTimes(3);
+      expect(screen.queryByText("Choose a source")).toBeNull();
+
+      // The list requested before deletion must not win when it answers last.
+      fetch.mockReturnValueOnce(late);
+      const previous = loadKnowledgeCatalog(0);
+      await act(async () => {
+        await deleteCapsule(scope.capsuleId);
+      });
+      expect(await screen.findByText("Choose a source")).toBeVisible();
+      finishRead();
+      expect((await previous).capsules).toHaveLength(0);
+      expect(screen.getByText("Knowledge Pod (unavailable)")).toBeVisible();
+      expect(screen.getByRole("button", { name: /disconnect knowledge pod/i })).toBeEnabled();
+      expect(screen.queryByText("Original")).toBeNull();
+      expect(updateScopes).not.toHaveBeenCalled();
+    } finally {
+      vi.unstubAllGlobals();
+      clearKnowledgeCatalogCacheForTests();
+    }
+  });
+
+  it.each([
+    [makeCapsule("gone"), "Knowledge Pod (unavailable)"],
+    [makeSet("gone"), "Knowledge Pod Set (unavailable)"],
+  ] as const)(
+    "prompts for a source and can disconnect after the catalog loses %s",
+    async (scope, label) => {
+      const kept = makeCapsule("c1");
+      const chat = makeChat({ localKnowledgeScopes: [scope, kept] });
+      const updated = makeChat({ localKnowledgeScopes: [kept] });
+      const updateScopes = vi.fn().mockResolvedValue({ chat: updated });
+      const onDisconnect = vi.fn();
+      const view = (labels: ReadonlyMap<string, string>, settled: boolean): ReactNode => (
+        <ConnectorScopePill
+          chat={chat}
+          updateScopes={updateScopes}
+          onDisconnect={onDisconnect}
+          labels={labels}
+          labelsSettled={settled}
+        />
+      );
+      const { rerender } = render(
+        view(new Map([...LABELS, ["capsule:gone", "Old"], ["set:gone", "Old"]]), true),
+      );
+      expect(screen.getByText("Old")).toBeVisible();
+      rerender(view(LABELS, false));
+      expect(screen.queryByText("Choose a source")).toBeNull();
+      rerender(view(LABELS, true));
+      const action = screen.getByRole("button", { name: `Disconnect ${label} from chat` });
+      expect(screen.getByText("Choose a source")).toBeVisible();
+      expect(screen.getByText(label)).toBeVisible();
+      expect(screen.queryByText("Old")).toBeNull();
+      expect(updateScopes).not.toHaveBeenCalled();
+      await userEvent.setup().click(action);
+      await waitFor(() => expect(onDisconnect).toHaveBeenCalledWith(updated));
+      expect(updateScopes).toHaveBeenCalledWith(chat.id, [kept]);
+    },
+  );
 
   it("announces removal once the last connector is disconnected via a prop change", async () => {
     const chat = makeChat({ localKnowledgeScopes: [makeCapsule("c1")] });

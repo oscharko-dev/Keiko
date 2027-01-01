@@ -193,6 +193,23 @@ describe("settled verification in the live announcement", () => {
     expect(await axe(container, AXE_OPTIONS)).toHaveNoViolations();
   });
 
+  it("says that a script of the check changed during the run", () => {
+    const changed = {
+      verifierId: "test",
+      status: "passed",
+      passedCount: 1,
+      failedCount: 0,
+      skippedCount: 0,
+      durationMs: 40,
+      scriptChanged: true,
+    } as const;
+    const state = runState(snapshot("succeeded", { latestChecks: [changed] }), []);
+    render(<CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} />);
+    expect(screen.getByTestId("coding-runtime-announcement")).toHaveTextContent(
+      "Run finished. Tests: Passed (script definition differed from run start)",
+    );
+  });
+
   it("keeps the latest result per check in this run and clears it on a new start", () => {
     const events: CodingWorkbenchRuntimeSseEvent[] = [
       result,
@@ -327,8 +344,22 @@ describe("CodingWorkbenchRunStatus", () => {
       "Little memory is free. The run starts as soon as there is enough, after one minute at the latest.",
     );
 
-    view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);
+    const pressure = runState(
+      snapshot("starting", { startupMemoryWait: "os-memory-pressure" }),
+      [],
+    );
+    view.rerender(
+      <CodingWorkbenchRunStatus
+        state={{ ...pressure, mutation }}
+        researchGrant={null}
+        phase={null}
+        starting
+      />,
+    );
+    expect(announcement).toHaveTextContent("The operating system reports memory pressure");
     expect(announcement).not.toHaveTextContent("Little memory is free");
+    view.rerender(<CodingWorkbenchRunStatus state={RUNNING} researchGrant={null} phase={null} />);
+    expect(announcement).not.toHaveTextContent("memory pressure");
   });
 
   it("records human readiness disclosure activation without publishing its facts", () => {

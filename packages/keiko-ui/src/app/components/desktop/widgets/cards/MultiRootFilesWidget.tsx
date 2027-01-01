@@ -20,6 +20,7 @@ import type {
 import { fetchProjects } from "../../../../../lib/api";
 
 import type { WorkspaceManifestView } from "../../hooks/useWorkspaceManifest";
+import { BrowserSessionWait } from "../../BrowserSessionWait";
 import { Icons } from "../../Icons";
 import { startingProjects } from "../../windows/startingProjectRoot";
 
@@ -28,6 +29,8 @@ import { useWorkspaceTrust } from "../../workspace-trust/useWorkspaceTrust";
 import type { OpenEditorFileResult } from "../../hooks/useWorkspace.types";
 import { FilesWidget } from "./FilesWidget";
 import styles from "./MultiRootFilesWidget.module.css";
+
+const ArrowUpIcon = Icons.arrowUp;
 
 const ChevronRightIcon = Icons.chevronR;
 const CloseIcon = Icons.close;
@@ -91,7 +94,9 @@ function RootGroup({
   onOpenGitDelivery,
   rovingTabIndex,
   onRovingFocus,
+  onSessionWait,
 }: MultiRootFilesWidgetProps & {
+  readonly onSessionWait: () => () => void;
   readonly root: WorkspaceRootDescriptor;
   readonly index: number;
   readonly rovingTabIndex: 0 | -1;
@@ -212,7 +217,7 @@ function RootGroup({
           aria-label={t("filesWidget.multiRoot.moveUp", { name: root.displayName })}
           onClick={() => move(-1)}
         >
-          ↑
+          <ArrowUpIcon size={14} />
         </button>
         <button
           type="button"
@@ -221,7 +226,9 @@ function RootGroup({
           aria-label={t("filesWidget.multiRoot.moveDown", { name: root.displayName })}
           onClick={() => move(1)}
         >
-          ↓
+          <span className={styles.cmpDown}>
+            <ArrowUpIcon size={14} />
+          </span>
         </button>
         <button
           type="button"
@@ -238,6 +245,7 @@ function RootGroup({
           <FilesWidget
             root={root.canonicalRoot}
             watchActive={focused}
+            onSessionWait={onSessionWait}
             onActiveFileChange={reportActiveFile}
             onOpenFile={(fileRoot, path) => {
               const result = onOpenFile(fileRoot, path);
@@ -313,6 +321,11 @@ function AddRootToolbar({
 
 export function MultiRootFilesWidget(props: MultiRootFilesWidgetProps): ReactNode {
   const t = useTranslate();
+  const [waitingRoots, setWaitingRoots] = useState(0);
+  const onSessionWait = useCallback(() => {
+    setWaitingRoots((count) => count + 1);
+    return (): void => setWaitingRoots((count) => count - 1);
+  }, []);
   const fallbackRootRef = props.manifest.focusedRootRef ?? props.manifest.roots[0]?.rootRef ?? null;
   const [rovingRootRef, setRovingRootRef] = useState<WorkspaceRootRef | null>(fallbackRootRef);
   const [lastFallbackRootRef, setLastFallbackRootRef] = useState(fallbackRootRef);
@@ -336,6 +349,7 @@ export function MultiRootFilesWidget(props: MultiRootFilesWidgetProps): ReactNod
           {t("filesWidget.multiRoot.error")}
         </p>
       )}
+      {waitingRoots > 0 ? <BrowserSessionWait holds /> : null}
       <div className={styles.cmpRootList} role="list" aria-label={t("filesWidget.multiRoot.label")}>
         {props.manifest.roots.map((root, index) => (
           <RootGroup
@@ -345,6 +359,7 @@ export function MultiRootFilesWidget(props: MultiRootFilesWidgetProps): ReactNod
             key={root.rootRef}
             rovingTabIndex={root.rootRef === activeRootRef ? 0 : -1}
             onRovingFocus={setRovingRootRef}
+            onSessionWait={onSessionWait}
           />
         ))}
       </div>

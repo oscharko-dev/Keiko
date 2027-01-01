@@ -33,6 +33,7 @@
       JSX spec mirror; scripts/check-lift-icon-parity.mjs pins its geometry against
       lift-glyphs.js so the two cannot silently drift (KEIKO-0477).
     -->
+    <link rel="stylesheet" href="reference-layout.css" />
   </head>
   <body class="ds">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -53,47 +54,45 @@
             lifted. Calm, precise, distinct. This page is the binding spec &mdash; today and in four
             years.
           </p>
+          <p class="key">Window control icon samples</p>
           <div class="hero-controls">
             <div class="pill">
-              <button
-                type="button"
+              <span
+                aria-hidden="true"
                 class="kx-ctl"
                 data-dir="lift"
                 data-act="min"
                 style="width: 28px; height: 28px; border-radius: 8px"
-                aria-label="Minimize"
               >
                 <span class="kx-chip"></span>
                 <span data-licon="min" data-size="17"></span>
-              </button>
+              </span>
               Minimize
             </div>
             <div class="pill">
-              <button
-                type="button"
+              <span
+                aria-hidden="true"
                 class="kx-ctl"
                 data-dir="lift"
                 data-act="max"
                 style="width: 28px; height: 28px; border-radius: 8px"
-                aria-label="Full screen"
               >
                 <span class="kx-chip"></span>
                 <span data-licon="max" data-size="17"></span>
-              </button>
+              </span>
               Full screen
             </div>
             <div class="pill">
-              <button
-                type="button"
+              <span
+                aria-hidden="true"
                 class="kx-ctl"
                 data-dir="lift"
                 data-act="close"
                 style="width: 28px; height: 28px; border-radius: 8px"
-                aria-label="Close"
               >
                 <span class="kx-chip"></span>
                 <span data-licon="close" data-size="17"></span>
-              </button>
+              </span>
               Close
             </div>
           </div>
@@ -289,39 +288,36 @@
                 </span>
                 <span style="flex: 1"></span>
                 <div class="kx-controls">
-                  <button
-                    type="button"
+                  <span
+                    aria-hidden="true"
                     class="kx-ctl"
                     data-dir="lift"
                     data-act="min"
                     style="width: 28px; height: 28px; border-radius: 8px"
-                    aria-label="Minimize"
                   >
                     <span class="kx-chip"></span>
                     <span data-licon="min" data-size="17"></span>
-                  </button>
-                  <button
-                    type="button"
+                  </span>
+                  <span
+                    aria-hidden="true"
                     class="kx-ctl"
                     data-dir="lift"
                     data-act="max"
                     style="width: 28px; height: 28px; border-radius: 8px"
-                    aria-label="Full screen"
                   >
                     <span class="kx-chip"></span>
                     <span data-licon="max" data-size="17"></span>
-                  </button>
-                  <button
-                    type="button"
+                  </span>
+                  <span
+                    aria-hidden="true"
                     class="kx-ctl"
                     data-dir="lift"
                     data-act="close"
                     style="width: 28px; height: 28px; border-radius: 8px"
-                    aria-label="Close"
                   >
                     <span class="kx-chip"></span>
                     <span data-licon="close" data-size="17"></span>
-                  </button>
+                  </span>
                 </div>
               </div>
               <div style="padding: 16px; display: flex; flex-direction: column; gap: 9px">
@@ -549,7 +545,7 @@
               currentColor SVG.
             </p>
           </div>
-          <div class="code">
+          <section class="code c-scroll-region" aria-label="Lift implementation" tabindex="0">
             <pre>
 // Keiko &middot; Lift &mdash; drop-in for packages/keiko-ui/.../Icons.tsx
 // Only addition vs. today's Ico base: the seam in closed
@@ -578,7 +574,7 @@ export const maximize = (
   &lt;Ico&gt;&lt;path d="M14.5 7 H15 a2 2 0 0 1 2 2 V15 a2 2 0 0 1 -2 2
     H9 a2 2 0 0 1 -2 -2 V9 a2 2 0 0 1 2 -2 H9.5" /&gt;&lt;/Ico&gt;
 );</pre>
-          </div>
+          </section>
         </section>
       </div>
     </main>
@@ -658,23 +654,20 @@ export const maximize = (
             var chip = '<span class="kx-chip" style="inset: 5px; border-radius: 9px"></span>';
             function ctl(force) {
               var attrs =
-                'type="button" class="kx-ctl" data-dir="lift" data-act="' +
+                'aria-hidden="true" class="kx-ctl" data-dir="lift" data-act="' +
                 act +
                 '"' +
                 (force ? ' data-force="' + force + '"' : "") +
                 " " +
-                big +
-                ' aria-label="' +
-                title +
-                '"';
+                big;
               return (
-                "<button " +
+                "<span " +
                 attrs +
                 ">" +
                 chip +
                 '<span data-licon="' +
                 act +
-                '" data-size="26"></span></button>'
+                '" data-size="26"></span></span>'
               );
             }
             out +=
@@ -920,5 +913,6 @@ export const maximize = (
     </script>
 
     <script src="theme-control.js"></script>
+    <script src="reference-reading.js"></script>
   </body>
 </html>

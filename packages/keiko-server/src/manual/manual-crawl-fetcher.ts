@@ -28,6 +28,7 @@
 
 import {
   gatewayFetch,
+  OutboundHttpEgressError,
   type OutboundHttpEgressConfig,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import type {
@@ -117,6 +118,14 @@ function concatChunks(chunks: readonly Uint8Array[], total: number): Uint8Array 
   return out;
 }
 
+function failedHttpPage(status: number): ManualFetchResult {
+  if (status === 404 || status === 410)
+    return { ok: false, reason: "fetch-failed", sourceRefusal: "not-found" };
+  if (status === 401 || status === 403)
+    return { ok: false, reason: "fetch-failed", sourceRefusal: "access-denied" };
+  return { ok: false, reason: "fetch-failed" };
+}
+
 async function classifyResponse(response: Response, maxBytes: number): Promise<ManualFetchResult> {
   const contentType = response.headers.get("content-type");
   if (response.status >= 300 && response.status < 400) {
@@ -131,9 +140,8 @@ async function classifyResponse(response: Response, maxBytes: number): Promise<M
     };
   }
   if (response.status < 200 || response.status >= 300) {
-    // A 4xx/5xx error page must never be indexed; classifyFetch does not inspect status codes.
     await response.body?.cancel().catch(() => undefined);
-    return { ok: false, reason: "fetch-failed" };
+    return failedHttpPage(response.status);
   }
   const { bytes, truncated } = await readBytesBounded(response, maxBytes);
   return { ok: true, bytes, contentType, status: response.status, truncated };
@@ -156,10 +164,10 @@ async function fetchHttpPage(
       ...(config.fetchImpl === undefined ? {} : { fetchImpl: config.fetchImpl }),
     });
     return await classifyResponse(response, options.maxBytes);
-  } catch {
-    // Timeout, DNS/connection/TLS failure, blocked SSRF/rebinding target, or a refused redirect
-    // target — the error text is deliberately dropped so no upstream detail can ride into a
-    // diagnostic or wire response.
+  } catch (error) {
+    // Keep the trust decision distinct from transient transport without carrying error text.
+    if (error instanceof OutboundHttpEgressError && error.code === "PROXY_BLOCKED_BY_POLICY")
+      return { ok: false, reason: "fetch-failed", sourceRefusal: "access-denied" };
     return { ok: false, reason: "fetch-failed" };
   }
 }

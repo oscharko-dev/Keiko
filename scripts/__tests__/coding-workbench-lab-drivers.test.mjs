@@ -7,6 +7,7 @@
 // with the product's own pairing port, and the HTTP session against a stubbed fetch). Nothing here
 // talks to a dev server: its two checkout routes are modelled by `devServer` below.
 
+import { spawnSync } from "node:child_process";
 import {
   mkdirSync,
   mkdtempSync,
@@ -56,6 +57,23 @@ import {
 } from "../testing/coding-workbench-lab/wb-ui.mjs";
 
 const TEMP_PATHS = [];
+
+it.each([
+  [[], 2, "Usage:"],
+  [["--help"], 0, "Usage:"],
+  [[REPO_ROOT, REPO_ROOT], 1, "expected the new checkout to pin a newer OpenCode version"],
+])("reports the upgrade driver's exit status for %j", (args, status, message) => {
+  const command = join(
+    REPO_ROOT,
+    "scripts",
+    "testing",
+    "coding-workbench-lab",
+    "wb-upgrade-followup.mjs",
+  );
+  const result = spawnSync(process.execPath, [command, ...args], { encoding: "utf8" });
+  expect(result.status).toBe(status);
+  expect(result.stdout + result.stderr).toContain(message);
+});
 
 afterEach(() => {
   vi.restoreAllMocks();
@@ -430,7 +448,7 @@ describe("wb-ui.mjs: switching the Jira Pod on in the Connectors menu (#4359)", 
           ? {
               last: () => ({
                 click: async () => {
-                  events.push("open");
+                  events.push(selector.includes("plus") ? "plus" : "open");
                 },
               }),
             }
@@ -450,7 +468,7 @@ describe("wb-ui.mjs: switching the Jira Pod on in the Connectors menu (#4359)", 
       { name: "Lab Pod 2", on: false },
     ]);
     await switchJiraPodOn(page, "Lab Pod");
-    expect(events).toEqual(["open", "toggle Lab Pod", "Escape"]);
+    expect(events).toEqual(["plus", "open", "toggle Lab Pod", "Escape"]);
     expect(state.get("Lab Pod")).toBe(true);
     expect(state.get("Lab Pod 2")).toBe(false);
   });
@@ -458,7 +476,7 @@ describe("wb-ui.mjs: switching the Jira Pod on in the Connectors menu (#4359)", 
   it("leaves a Pod that is already on alone", async () => {
     const { page, events } = connectorsPage([{ name: "Lab Pod", on: true }]);
     await switchJiraPodOn(page, "Lab Pod");
-    expect(events).toEqual(["open", "Escape"]);
+    expect(events).toEqual(["plus", "open", "Escape"]);
   });
 
   it("stops the lab when no Pod carries the name, instead of running without Jira", async () => {
@@ -466,7 +484,7 @@ describe("wb-ui.mjs: switching the Jira Pod on in the Connectors menu (#4359)", 
     await expect(switchJiraPodOn(page, "Lab Pod")).rejects.toThrow(
       /no Jira Pod is named "Lab Pod"/u,
     );
-    expect(events).toEqual(["open"]);
+    expect(events).toEqual(["plus", "open"]);
   });
 });
 

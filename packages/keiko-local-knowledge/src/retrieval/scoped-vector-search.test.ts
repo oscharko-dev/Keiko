@@ -36,15 +36,22 @@ import {
 import { updateCapsuleDetails } from "../capsule-lifecycle.js";
 import type { ComposedRetrievalScope } from "../composition.js";
 import type { KnowledgeLogEvent } from "../knowledge-log.js";
-import { DEFAULT_EMBEDDING, freshStore, sampleSourceInput } from "../_support.js";
+import { DEFAULT_EMBEDDING, freshStore, sampleSourceInput, secondConnection } from "../_support.js";
 import { addSourceToCapsule } from "../source-lifecycle.js";
-import { toScopeInput, type RetrievalScopeInput } from "./scoped-vector-search.js";
+import {
+  toScopeInput,
+  type RetrievalScopeInput,
+  type SearchOutcome,
+} from "./scoped-vector-search.js";
+import type { RetrievalEmbeddingLaneDiagnostics } from "./types.js";
 import type { VectorIndexAdapter } from "./vector-index.js";
 import { embeddingIdentityMatchesCentralModel } from "./central-embedding-model.js";
 import { QWEN3_QUERY_INSTRUCTION_TASK } from "./embedding-query-shaping.js";
 import {
   searchVectorsForScope,
   deterministicVector,
+  questionAdapter,
+  seedPod,
   scriptedAdapter,
   seedCapsuleWithVectors,
   type ParsedUnitWithoutDocId,
@@ -855,6 +862,39 @@ describe("searchVectorsForScope — composed capsule set", () => {
 });
 
 describe("searchVectorsForScope — decoded vector cache", () => {
+  it("uses a covering vector stamp when the Pod has no unpublished index", async () => {
+    const { store } = getFixture();
+    const { capsuleId } = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-covering-stamp",
+      text: "alpha beta gamma delta",
+    });
+    const db = store._internal.db;
+    const prepared = vi.spyOn(db, "prepare");
+    try {
+      const result = await searchVectorsForScope(
+        store,
+        scriptedAdapter(),
+        { capsuleIds: [capsuleId] },
+        "unmatched covering probe",
+        { topK: 1 },
+      );
+      expect(result.references).toHaveLength(1);
+      const stamp = prepared.mock.calls
+        .map(([sql]) => sql)
+        .find((sql) => sql.includes("COUNT(*)") && sql.includes("MAX(created_at)"));
+      if (stamp === undefined)
+        throw new Error("The in-process search did not query its cache stamp.");
+      const plan = db.prepare(`EXPLAIN QUERY PLAN ${stamp}`).all({ capsule_id: capsuleId });
+      expect(plan.map((row) => row.detail)).toEqual(
+        expect.arrayContaining([
+          expect.stringContaining("COVERING INDEX idx_vectors_capsule_created"),
+        ]),
+      );
+    } finally {
+      prepared.mockRestore();
+    }
+  });
+
   it("invalidates cached decoded vectors when a reindex changes the vector stamp", async () => {
     const { store } = getFixture();
     const seeded = await seedCapsuleWithVectors(store, {
@@ -2567,6 +2607,136 @@ describe("searchVectorsForScope — citation fields", () => {
     expect(outcome.references[0]?.citation.documentId).toBe("doc-semantic-target");
   });
 
+  function loggedSearchStore(): { store: KnowledgeStore; proof: () => Record<string, unknown> } {
+    const events: KnowledgeLogEvent[] = [];
+    const store = openKnowledgeStore({
+      dbPath: ":memory:",
+      logSink: {
+        write: (event): void => {
+          events.push(event);
+        },
+      },
+    });
+    const proof = (): Record<string, unknown> => {
+      const line = events.find((event) => event.op === "search.knowledge-pod.ranked");
+      if (line === undefined) throw new Error("expected a ranked search");
+      return expectActivityLogProof(
+        "search.knowledge-pod.ranked.line",
+        formatActivityLogProofLine(line),
+      );
+    };
+    return { store, proof };
+  }
+
+  it.each([true, false])(
+    "protects the second leg's identifier only while rare (rare=%s)",
+    async (rare) => {
+      const { store, proof } = loggedSearchStore();
+      try {
+        await seedPod(store, "pod-ranked", [
+          { id: "doc-dense", text: "harbour", similarity: 0.99 },
+          { id: "doc-a", text: "rollout plan", similarity: 0.9 },
+          { id: "doc-b", text: "rollout plan ZX-9", similarity: 0.8 },
+          { id: "doc-c", text: "harbour archive", similarity: 0.85 },
+          { id: "doc-d", text: "plan of", similarity: 0.1 },
+          ...Array.from({ length: 3 }, (_, index) => ({
+            id: `background-${String(index)}`,
+            text: `${rare ? "unrelated" : "ZX-9"} background ${String(index)}`,
+            similarity: 0.01,
+          })),
+        ]);
+        // Both rollout passages match the first query. Only the rewrite adds the identifier
+        // to the fourth dense hit. The three background copies put it just over the rarity limit.
+        const result = await searchVectorsForScope(
+          store,
+          questionAdapter("up"),
+          { capsuleIds: ["pod-ranked" as KnowledgeCapsuleId] },
+          "rollout plan",
+          {
+            topK: 5,
+            strategy: "broad",
+            queryTransformer: { rewrite: () => Promise.resolve(["rollout plan ZX-9"]) },
+          },
+        );
+        expect(result.diagnostics.queryVariantCount).toBe(2);
+        expect(proof()).toMatchObject({
+          exactTermPassageCount: rare ? 1 : 4,
+          denseLeaderLiftWithheldCount: rare ? 1 : 0,
+        });
+        const ids = result.references.map((ref) => String(ref.citation.documentId));
+        // Dense rank one would pass the shared rollout document on its way to position two.
+        expect(ids.slice(0, 3)).toEqual(
+          rare ? ["doc-a", "doc-b", "doc-dense"] : ["doc-a", "doc-dense", "doc-b"],
+        );
+      } finally {
+        store.close();
+      }
+    },
+  );
+
+  async function seedWeightScope(store: KnowledgeStore): Promise<{
+    capsuleIds: KnowledgeCapsuleId[];
+    sourceFilter: KnowledgeSourceId[];
+    chunkFilter: string[];
+  }> {
+    const orchard = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-west",
+      sourceId: "src-fruit",
+      documentId: "doc-fruit",
+      text: "orchard harvest",
+    });
+    const lamp = await seedCapsuleWithVectors(store, {
+      capsuleId: "cap-east",
+      sourceId: "src-light",
+      documentId: "doc-light",
+      text: "lantern light",
+    });
+    for (let i = 0; i < 7; i += 1) {
+      await seedCapsuleWithVectors(store, {
+        capsuleId: "cap-east",
+        sourceId: "src-spare",
+        documentId: "doc-spare-" + String(i),
+        text: "lantern spare " + String(i),
+        skipCapsule: true,
+        skipSource: i > 0,
+        unitId: "unit-spare-" + String(i),
+        contentHash: String(i).repeat(64),
+      });
+    }
+    return {
+      capsuleIds: [orchard.capsuleId, lamp.capsuleId],
+      sourceFilter: [orchard.sourceId, lamp.sourceId],
+      chunkFilter: [...orchard.chunkIds, ...lamp.chunkIds].map(String),
+    };
+  }
+
+  it.each([
+    ["unfiltered", 1],
+    ["source", 2],
+    ["chunk", 2],
+  ] as const)("pools question term weights over two pods (%s)", async (filter, raised) => {
+    const { store, proof } = loggedSearchStore();
+    try {
+      const { capsuleIds, sourceFilter, chunkFilter } = await seedWeightScope(store);
+      await searchVectorsForScope(
+        store,
+        scriptedAdapter(),
+        { capsuleIds, ...(filter === "source" ? { sourceFilter } : {}) },
+        "orchard lantern",
+        { topK: 5, ...(filter === "chunk" ? { chunkFilter } : {}) },
+      );
+      // Each pod holds just one query word. Only orchard is rare across the whole set.
+      // Either restriction removes seven lanterns and gives both words equal weight.
+      expect(proof()).toMatchObject({
+        admittedPodCount: 2,
+        weighedPassageCount: filter === "unfiltered" ? 9 : 2,
+        weightRaisedPassageCount: raised,
+      });
+    } finally {
+      store.close();
+    }
+  });
+
   // #4797 measurement: an exact identifier inside a whole question must keep its passage near the
   // top. A group's share of the question is its specificity in the pod, not one equal vote: words
   // every passage shares say little, the identifier only one passage holds says most.
@@ -3152,14 +3322,15 @@ describe("searchVectorsForScope — citation fields", () => {
   // CodeRabbit on #4831: an identifier past the keyword group limit was found by the exact-term
   // reader but measured against the limited groups, so it counted as no coverage and fusion dropped
   // the verified match.
-  it("credits a verified identifier match past the keyword group limit", async () => {
+  it.each([13, 25, 64])("credits a verified identifier match at position %i", async (position) => {
+    const code = "ABC" + String(position).padStart(3, "0");
     const { store } = getFixture();
     const identifier = await seedCapsuleWithVectors(store, {
       capsuleId: "cap-many-ids",
       sourceId: "src-many-ids",
       documentId: "doc-abc013",
       safeDisplayName: "abc013.md",
-      text: "Ticket ABC013 tracks the migration.",
+      text: `Ticket ${code} tracks the migration.`,
       chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
     });
     const leader = await seedCapsuleWithVectors(store, {
@@ -3191,7 +3362,7 @@ describe("searchVectorsForScope — citation fields", () => {
         fixedQueryVectorOutcome(req, new Float32Array(vectorBlob(1, 0).buffer)),
     });
     const ids = Array.from(
-      { length: 13 },
+      { length: position },
       (_, index) => `ABC${String(index + 1).padStart(3, "0")}`,
     );
 
@@ -3418,6 +3589,53 @@ describe("searchVectorsForScope — citation fields", () => {
       new Set(["doc-a", "doc-b"]),
     );
   });
+
+  it.each([null, "l2", "none", "unknown"])(
+    "ranks non-unit v37 cosine vectors after reopen with normalization %s",
+    async (normalization) => {
+      const { store } = getFixture();
+      const id = "release-pod" as KnowledgeCapsuleId;
+      await seedPod(store, id, [
+        { id: "closer", text: "First document" },
+        { id: "larger", text: "Second document" },
+      ]);
+      const { db } = store._internal;
+      db.prepare("UPDATE capsules SET embedding_normalization = ? WHERE id = ?").run(
+        normalization,
+        id,
+      );
+      // A release writer could leave a missing Pod label beside an L2-labelled row.
+      const update = db.prepare(
+        "UPDATE vectors SET embedding = ?, embedding_normalization = ? WHERE document_id = ?",
+      );
+      update.run(vectorBlob(3, 4), normalization ?? "l2", "closer");
+      update.run(vectorBlob(5, 12), normalization ?? "l2", "larger");
+      const reopened = secondConnection(store);
+      try {
+        const outcome = await searchVectorsForScope(
+          reopened,
+          questionAdapter("up"),
+          { capsuleIds: [id] },
+          normalization === "l2" ? "unrelated query" : "First document",
+          { topK: 2 },
+        );
+        if (normalization !== "l2") {
+          expect(outcome.diagnostics.denseCandidateCount).toBe(0);
+          expect(outcome.diagnostics.mode).toBe("lexical-degraded");
+          expect(outcome.references[0]?.citation.documentId).toBe("closer");
+          return;
+        }
+        // Cosine prefers 3/5 over 5/13 even though the second dot product is larger.
+        expect(outcome.diagnostics.denseCandidateCount).toBe(2);
+        expect(outcome.references.map((ref) => ref.citation.documentId)).toEqual([
+          "closer",
+          "larger",
+        ]);
+      } finally {
+        reopened.close();
+      }
+    },
+  );
 
   it("computes cosine scores bit-identically to the reference single-pass formula", async () => {
     // Locks the cosine fast path (precomputed row norms, `denseRowScore`) to the same ordering
@@ -3980,16 +4198,25 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
   it("does not name re-indexing for a refused pod an empty chunk scope leaves out", async () => {
     const { store } = getFixture();
     await seedPair(store);
+    const requests: string[] = [];
+    const adapter = scriptedAdapter({
+      responder: (request): OpenAIEmbeddingOutcome => {
+        requests.push(request.input);
+        return { ok: false, kind: "timeout" };
+      },
+    });
 
     const outcome = await searchVectorsForScope(
       store,
-      scriptedAdapter(),
+      adapter,
       {
         capsuleIds: ["cap-central" as KnowledgeCapsuleId, "cap-foreign" as KnowledgeCapsuleId],
       },
       "zebra rollout owner",
       { topK: 5, centralEmbeddingModel: CENTRAL, chunkFilter: [] },
     );
+    expect(requests).toEqual([]);
+    expect(outcome.diagnostics.queryVariantCount).toBe(0);
 
     expect(outcome.references).toEqual([]);
     expect(outcome.noEvidenceReason).not.toBe("incompatible-embedding-identity");
@@ -4275,5 +4502,123 @@ describe("searchVectorsForScope — one central embedding model (#4821)", () => 
         CENTRAL,
       ),
     ).toBe(false);
+  });
+});
+
+// FU-1217-03.3: pods on the same embedding model share one lane, and one pod with vectors makes the
+// whole lane "searched". The lane names the pods beside it that only keywords could reach.
+describe("searchVectorsForScope — pods without vectors in a shared lane", () => {
+  const WITH_VECTORS = "cap-with-vectors";
+  const WITHOUT_VECTORS = "cap-without-vectors";
+
+  async function sharedLane(
+    change: (store: KnowledgeStore) => void,
+    options: {
+      readonly strategy?: "broad";
+      readonly policy?: KnowledgePodModelUsePolicy;
+      readonly limited?: true;
+    } = {},
+  ): Promise<SearchOutcome> {
+    const { store } = getFixture();
+    for (const capsuleId of [WITH_VECTORS, WITHOUT_VECTORS]) {
+      await seedCapsuleWithVectors(store, {
+        capsuleId,
+        sourceId: `src-${capsuleId}`,
+        documentId: `doc-${capsuleId}`,
+        text:
+          options.limited === true && capsuleId === WITHOUT_VECTORS
+            ? "Facilities issue access cards."
+            : "treasury controls evidence",
+        chunkingOptions: { maxTokens: 400, minTokens: 0, overlapTokens: 0 },
+        ...(capsuleId === WITHOUT_VECTORS && options.policy !== undefined
+          ? { modelUsePolicy: options.policy }
+          : {}),
+      });
+    }
+    change(store);
+    return searchVectorsForScope(
+      store,
+      scriptedAdapter(),
+      { capsuleIds: [WITH_VECTORS, WITHOUT_VECTORS].map((id) => id as KnowledgeCapsuleId) },
+      "treasury controls",
+      {
+        topK: 5,
+        ...(options.limited === true
+          ? { maxExactVectorScanRows: 1, minScore: 2, vectorIndex: { mode: "disabled" as const } }
+          : {}),
+        ...(options.strategy === undefined
+          ? {}
+          : {
+              strategy: options.strategy,
+              queryTransformer: { rewrite: () => Promise.resolve(["controls evidence"]) },
+            }),
+      },
+    );
+  }
+
+  function remove(store: KnowledgeStore, table: "vectors" | "chunk_lexical_index"): void {
+    store._internal.db.prepare(`DELETE FROM ${table} WHERE capsule_id = ?`).run(WITHOUT_VECTORS);
+  }
+
+  function onlyLane(outcome: SearchOutcome): RetrievalEmbeddingLaneDiagnostics {
+    const lanes = outcome.diagnostics.embeddingLanes ?? [];
+    expect(lanes).toHaveLength(1);
+    const [lane] = lanes;
+    if (lane === undefined) throw new Error("Expected one shared lane.");
+    expect(lane.status).toBe("searched");
+    return lane;
+  }
+
+  it("names the pod once, however many wordings of the question ran", async () => {
+    const outcome = await sharedLane(
+      (store) => {
+        remove(store, "vectors");
+      },
+      { strategy: "broad" },
+    );
+
+    expect(outcome.diagnostics.queryVariantCount).toBeGreaterThan(1);
+    expect(onlyLane(outcome).keywordOnlyCapsuleIds).toEqual([WITHOUT_VECTORS]);
+  });
+
+  it("names no pod when every pod has vectors", async () => {
+    const outcome = await sharedLane(() => undefined);
+
+    expect(onlyLane(outcome).keywordOnlyCapsuleIds).toBeUndefined();
+  });
+
+  it("reports a completed search by meaning with no matches beside a skipped dense scan", async () => {
+    const outcome = await sharedLane(
+      (store) => {
+        duplicateFirstVectorRows(store, WITHOUT_VECTORS as KnowledgeCapsuleId, 1);
+      },
+      { limited: true },
+    );
+
+    expect(outcome.diagnostics.embeddingLanes).toMatchObject([
+      { status: "degraded", denseCandidateCount: 0, denseSearchRan: true },
+    ]);
+  });
+
+  it("does not name an empty pod, which holds nothing to miss", async () => {
+    const outcome = await sharedLane((store) => {
+      remove(store, "vectors");
+      remove(store, "chunk_lexical_index");
+    });
+
+    expect(onlyLane(outcome).keywordOnlyCapsuleIds).toBeUndefined();
+  });
+
+  it("does not name a pod whose policy keeps its keywords from being searched", async () => {
+    const outcome = await sharedLane(
+      (store) => {
+        remove(store, "vectors");
+      },
+      {
+        policy: sealedLocalPodModelUsePolicy(),
+      },
+    );
+
+    expect(onlyLane(outcome).keywordOnlyCapsuleIds).toBeUndefined();
   });
 });

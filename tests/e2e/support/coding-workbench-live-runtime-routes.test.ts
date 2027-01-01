@@ -10,8 +10,13 @@ import {
   parseEditorAgentSnapshotRequest,
   type EditorAgentSessionSnapshot,
 } from "@oscharko-dev/keiko-contracts/editor-agent";
+import { validateCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 
-import { activeWorkspace, createRuntimeFixture } from "./coding-workbench-live-runtime-fixtures.js";
+import {
+  activeWorkspace,
+  createRuntimeFixture,
+  FIXTURE_RUN_ID,
+} from "./coding-workbench-live-runtime-fixtures.js";
 import {
   handleEditorSnapshotRoute,
   installRuntimeRoutes,
@@ -147,15 +152,17 @@ describe("parseFixtureEditorSnapshotRequest", (): void => {
 
 type FixtureRouteHandler = (route: Route) => Promise<void>;
 
-async function installedRuntimeHandler(): Promise<FixtureRouteHandler> {
+async function installedRuntimeHandler(
+  options: Parameters<typeof installRuntimeRoutes>[1] = {},
+): Promise<FixtureRouteHandler> {
   let handler: FixtureRouteHandler | undefined;
   const page = {
-    route: (_pattern: string, installed: FixtureRouteHandler): Promise<void> => {
-      handler = installed;
+    route: (pattern: string, installed: FixtureRouteHandler): Promise<void> => {
+      if (pattern === "**/api/**") handler = installed;
       return Promise.resolve();
     },
   } as unknown as Page;
-  await installRuntimeRoutes(page, {}, createRuntimeFixture({}));
+  await installRuntimeRoutes(page, options, createRuntimeFixture(options));
   if (handler === undefined) throw new Error("Runtime fixture did not install its API handler");
   return handler;
 }
@@ -183,6 +190,32 @@ function capturedApiRoute(
 }
 
 describe("installed live runtime model catalog", (): void => {
+  it.each(["missing-config", "conversation-not-ready"] as const)(
+    "keeps Chat configured while the Workbench reports %s",
+    async (modelBlocker): Promise<void> => {
+      const handler = await installedRuntimeHandler({ modelBlocker });
+      const profile = capturedApiRoute(
+        "/api/coding-sidecar/gateway/profile?modelId=e2e-chat-model",
+      );
+      const catalog = capturedApiRoute("/api/models?refresh=1");
+      await handler(profile.route);
+      await handler(catalog.route);
+
+      expect(JSON.parse(profile.fulfillment()?.body as string)).toEqual({
+        status: "unavailable",
+        reason: modelBlocker,
+      });
+      const body = JSON.parse(catalog.fulfillment()?.body as string) as {
+        models: ModelCapability[];
+      };
+      expect(body.models).toHaveLength(1);
+      expect(body.models[0]).toMatchObject({
+        id: "e2e-chat-model",
+        conversationReady: modelBlocker === "missing-config",
+      });
+    },
+  );
+
   it.each(["", "?refresh=1"])(
     "serves a freshly verified ready model for GET /api/models%s",
     async (suffix): Promise<void> => {
@@ -263,4 +296,37 @@ describe("installed live runtime repository reads", (): void => {
       expect(route.fulfillment()).toBeUndefined();
     },
   );
+});
+
+// Every run read the fixture does not answer goes to the real server, which knows no fixture run and
+// refuses it: the Workbench then said its questions could not be read (FU-1220-11.8).
+describe("installed live runtime questions", (): void => {
+  const questionsPath = `/api/coding-workbench/runtime/runs/${FIXTURE_RUN_ID}/questions`;
+
+  it("answers the fixture run's questions as a paired window without one", async (): Promise<void> => {
+    const route = capturedApiRoute(questionsPath, "POST");
+    await (
+      await installedRuntimeHandler()
+    )(route.route);
+    expect(route.continued()).toBe(false);
+    expect(route.fulfillment()?.status).toBe(200);
+    const payload: unknown = JSON.parse(route.fulfillment()?.body as string);
+    expect(validateCodingWorkbenchRuntimeQuestionsChannelPayload(payload)).toEqual({
+      ok: true,
+      value: { session: "active", questions: [] },
+    });
+  });
+
+  it.each([
+    ["GET", questionsPath],
+    ["POST", `${questionsPath}/answer`],
+    ["POST", "/api/coding-workbench/runtime/runs/other-run/questions"],
+  ])("leaves %s %s to the real server", async (method, path): Promise<void> => {
+    const route = capturedApiRoute(path, method);
+    await (
+      await installedRuntimeHandler()
+    )(route.route);
+    expect(route.continued()).toBe(true);
+    expect(route.fulfillment()).toBeUndefined();
+  });
 });

@@ -1,13 +1,14 @@
+import { openComposerConnectors } from "./chat-composer.js";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { readFileSync, writeFileSync } from "node:fs";
 import { expect, type CDPSession, type Locator, type Page, type TestInfo } from "@playwright/test";
 import { formatViolations, runAxe } from "./axe.js";
 import { evidenceArtifactPath, evidenceScreenshotPath } from "./evidence.js";
+import { settleAnimations } from "./settle-animations.js";
 import {
   closeConnectors,
   connectorsPanel,
-  connectorsTrigger,
   counts,
   createAndConnect,
   fixture,
@@ -105,19 +106,7 @@ async function presentation(
   // a surface inside a window has a window to maximize.
   if (!modal) await windowPresentation(surface, mode);
   await surface.scrollIntoViewIfNeeded();
-  await page.evaluate(async () => {
-    await new Promise<void>((resolve) =>
-      requestAnimationFrame(() => {
-        resolve();
-      }),
-    );
-    await Promise.allSettled(
-      document
-        .getAnimations()
-        .filter((animation) => Number.isFinite(animation.effect?.getComputedTiming().iterations))
-        .map((animation) => animation.finished),
-    );
-  });
+  await settleAnimations(page.locator("html"));
 }
 
 async function windowPresentation(surface: Locator, mode: Presentation): Promise<void> {
@@ -348,7 +337,8 @@ async function captureMatrix(
 async function formEvidence(session: EvidenceSession, form: Locator): Promise<void> {
   const copy = JIRA_BROWSER_COPY[session.locale];
   const label = form.getByLabel(copy.label, { exact: true });
-  await label.focus();
+  // The dialog puts the focus on its first field itself; the journey asserts that before it types.
+  await expect(label).toBeFocused();
   await session.page.keyboard.press("Tab");
   await expect(form.getByLabel(copy.url, { exact: true })).toBeFocused();
   await session.page.keyboard.press("Tab");
@@ -396,18 +386,16 @@ async function connectorsEvidence(
   pod: string,
 ): Promise<void> {
   const { page, locale } = session;
-  const trigger = connectorsTrigger(region, locale);
   const panel = connectorsPanel(page, locale);
   const prepare = async (): Promise<void> => {
-    if ((await trigger.getAttribute("aria-expanded")) !== "true") await keyboardActivate(trigger);
-    await expect(trigger).toHaveAttribute("aria-expanded", "true");
+    if (!(await panel.isVisible())) await openComposerConnectors(region, keyboardActivate);
     await expect(panel.getByRole("switch", { name: pod, exact: true })).toHaveAttribute(
       "aria-checked",
       "true",
     );
   };
   await captureMatrix(session, panel, "confirmed-chat-binding", { window: region, prepare });
-  await closeConnectors(region, locale);
+  await closeConnectors(region);
 }
 
 async function readEvidence(session: EvidenceSession, region: Locator): Promise<void> {

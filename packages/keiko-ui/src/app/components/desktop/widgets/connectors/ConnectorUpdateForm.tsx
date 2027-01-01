@@ -62,7 +62,10 @@ function useUpdateEntry({ connector, mode, busy, submit, close, unconfirmed }: P
   return {
     form,
     value,
-    setValue,
+    setValue: (next): void => {
+      setError(undefined);
+      setValue(next);
+    },
     error,
     save,
     cancel: (): void => {
@@ -117,9 +120,6 @@ export function ConnectorUpdateForm(props: Props): ReactNode {
       )}
       onSubmit={entry.save}
     >
-      {mode === "rotate" ? (
-        <p className="acx-hint">{t("atlassianConnectors.live.rotateHint")}</p>
-      ) : null}
       <TextField
         id={id}
         labelKey={
@@ -131,6 +131,7 @@ export function ConnectorUpdateForm(props: Props): ReactNode {
         value={entry.value}
         onChange={entry.setValue}
         errorKey={entry.error}
+        hintKey={mode === "rotate" ? "atlassianConnectors.live.rotateHint" : undefined}
         disabled={busy}
         autoComplete="off"
       />

@@ -18,6 +18,8 @@ import {
   cliControlStateConflictsWithTarget,
   resolveCliControlStateDir,
 } from "./cli-control-state.js";
+import type { ShortcutDataFolders } from "./launcher-location.js";
+import { assertShortcutDataContained } from "./launcher-paths.js";
 
 /** Builds the existing activity-log sink for the state directory selected by one CLI command. */
 export type CliSecurityLogSinkFactory = (stateDir: string) => SecurityLogSink;
@@ -360,19 +362,51 @@ export function createIndependentCliControlLogSink(
   factory: CliSecurityLogSinkFactory | undefined,
   correlationId?: string,
 ): SecurityLogSink | undefined {
+  return createGuardedCliControlLogSink(
+    home,
+    factory,
+    correlationId,
+    (control) => !cliControlStateConflictsWithTarget(control, targetStateDir),
+  );
+}
+
+/** A shortcut's control evidence must leave both remembered data folders alone. */
+export function createShortcutControlLogSink(
+  folders: ShortcutDataFolders | undefined,
+  home: string,
+  factory: CliSecurityLogSinkFactory | undefined,
+  correlationId?: string,
+): SecurityLogSink | undefined {
+  return createGuardedCliControlLogSink(home, factory, correlationId, (control) => {
+    if (folders === undefined) return false;
+    assertShortcutDataContained(home, control);
+    assertShortcutDataContained(home, folders.stateDir);
+    if (cliControlStateConflictsWithTarget(control, folders.stateDir)) return false;
+    if (folders.uiDataDir === null) return true;
+    assertShortcutDataContained(home, folders.uiDataDir);
+    return !cliControlStateConflictsWithTarget(control, folders.uiDataDir);
+  });
+}
+
+function createGuardedCliControlLogSink(
+  home: string,
+  factory: CliSecurityLogSinkFactory | undefined,
+  correlationId: string | undefined,
+  mayWrite: (controlStateDir: string) => boolean,
+): SecurityLogSink | undefined {
   const controlStateDir = resolveCliControlStateDir(process.platform, home);
   const sink = createCliSecurityLogSink(controlStateDir, factory, correlationId);
   if (sink === undefined) return undefined;
   return {
     write(event): void {
-      let overlaps: boolean;
+      let independent: boolean;
       try {
-        overlaps = cliControlStateConflictsWithTarget(controlStateDir, targetStateDir);
+        independent = mayWrite(controlStateDir);
       } catch {
         recordActivityLogLoss("collector-dropped");
         return;
       }
-      if (overlaps) {
+      if (!independent) {
         recordActivityLogLoss("collector-dropped");
         return;
       }

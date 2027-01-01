@@ -1,4 +1,6 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
+import { activeTaskFeed, paceWorkbenchActivity } from "./support/workbench-speed-stream.js";
+import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 
 async function dropFirstWorkbenchLauncherClick(page: Page): Promise<void> {
@@ -131,11 +133,16 @@ test("autonomous closeout narrow viewport has no horizontal overflow @smoke", as
 test.describe("slow MCP servers", () => {
   test.use({ deviceScaleFactor: 2 });
 
-  test("says calmly that the run waits for a selected MCP server to start", async ({ page }) => {
+  test("says calmly that the run waits for a selected MCP server to start @smoke", async ({
+    page,
+  }) => {
     const fixture = await installLiveCodingWorkbenchRuntime(page, {
       initialState: "running",
       startingMcpServerCount: 1,
     });
+    const questionsRead = page.waitForResponse((response) =>
+      new URL(response.url()).pathname.endsWith(`/runs/${FIXTURE_RUN_ID}/questions`),
+    );
     await fixture.open();
     await expect(fixture.workbench).toHaveAttribute("data-state", "running");
     // The transcript's wait line says it, once and in place of the wait for the model.
@@ -143,14 +150,71 @@ test.describe("slow MCP servers", () => {
       fixture.workbench.getByRole("log").getByText("Waiting for 1 MCP server to start"),
     ).toBeVisible();
     await expect(fixture.workbench.getByText(/Waiting for the model/u)).toHaveCount(0);
-    // A calm fact, never an alert. This fixture serves no questions channel, whose own failure is one.
-    await expect(
-      fixture.workbench.getByRole("alert").filter({ hasNotText: /^Questions could not/u }),
-    ).toHaveCount(0);
+    // A calm fact, never an alert, also once the run's questions were read: it has none to show.
+    expect((await questionsRead).ok()).toBe(true);
+    await expect(fixture.workbench.getByTestId("coding-workbench-questions")).toHaveCount(0);
+    await expect(fixture.workbench.getByRole("alert")).toHaveCount(0);
     const directory = process.env.KEIKO_E2E_SCREENSHOT_DIR;
     if (directory !== undefined && directory !== "") {
       await fixture.workbench.screenshot({ path: `${directory}/workbench-mcp-starting.png` });
     }
     fixture.assertValidRequests();
   });
+});
+
+// #4887: both model actions cross the Workbench's window boundary. Verify the destination
+// in the existing Settings window, even when the person left a different pane open.
+async function openModelsFromWorkbench(page: Page, action: Locator): Promise<Locator> {
+  const settings = page.getByRole("region", { name: /^Settings/u });
+  await expect(action).toBeVisible();
+  await page.getByRole("button", { name: "Settings", exact: true }).click();
+  await settings.getByRole("button", { name: "Security", exact: true }).click();
+  const models = settings.getByRole("button", { name: "Models", pressed: true, exact: true });
+  await expect(models).toBeHidden();
+  await settings.getByRole("button", { name: "Minimize Settings window" }).click();
+  await expect(settings).toBeHidden();
+  await action.click();
+  await expect(models).toBeVisible();
+  return settings;
+}
+
+test("Workbench setup opens Models for an unconfigured gateway @smoke", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page, {
+    authStatus: "missing",
+    modelBlocker: "missing-config",
+  });
+  await fixture.open();
+  const hint = fixture.workbench.getByTestId("coding-workbench-setup-hint");
+  await openModelsFromWorkbench(page, hint.getByRole("button", { name: "Set up a model" }));
+  fixture.assertValidRequests();
+});
+
+test("Workbench opens Models for details of a failed model check @smoke", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page, {
+    authStatus: "missing",
+    modelBlocker: "conversation-not-ready",
+  });
+  await fixture.open();
+  const notice = fixture.workbench.getByTestId("coding-workbench-model-activation-failed");
+  const settings = await openModelsFromWorkbench(
+    page,
+    notice.getByRole("button", { name: "Details in Settings > Models" }),
+  );
+  await expect(settings.locator('li[data-model-row="e2e-chat-model"]')).toBeVisible();
+  fixture.assertValidRequests();
+});
+
+test("the Workbench composer measures output from its running task", async ({ page }) => {
+  const fixture = await installLiveCodingWorkbenchRuntime(page, { initialState: "running" });
+  await page.addInitScript(paceWorkbenchActivity, activeTaskFeed(FIXTURE_RUN_ID));
+  await fixture.open();
+  const gauge = fixture.workbench.locator("[data-model-speed]");
+  await expect(gauge).toBeVisible();
+  await expect(gauge).toHaveAttribute("data-level", "slow", { timeout: 15_000 });
+  await expect(gauge.getByRole("button")).toHaveAttribute(
+    "aria-label",
+    /Slow, about (2\.[5-9]|3(\.[0-5])?) tokens per second/u,
+  );
+  await expect(fixture.workbench).toHaveAttribute("data-state", "running");
+  fixture.assertValidRequests();
 });

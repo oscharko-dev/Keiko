@@ -18,7 +18,7 @@ import { basename, dirname, extname, isAbsolute, join, relative, resolve, sep } 
 import { clearTimeout, setTimeout } from "node:timers";
 import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath, URL } from "node:url";
-import { resolveDevUiStaticRoot } from "./lib/dev-bff-env.mjs";
+import { resolveDevBffStateDir, resolveDevUiStaticRoot } from "./lib/dev-bff-env.mjs";
 import {
   launcherSecretHandoff,
   takeLauncherSecret,
@@ -35,7 +35,7 @@ const publicBrowserHost = "localhost";
 const publicPort = Number(process.env.KEIKO_DEV_UI_PORT ?? process.env.KEIKO_UI_PORT ?? "1983");
 const bffPort = Number(process.env.KEIKO_DEV_BFF_PORT ?? "1984");
 let nextPort = Number(process.env.KEIKO_DEV_NEXT_PORT ?? "3000");
-const stateDir = resolve(process.env.KEIKO_STATE_DIR ?? join(repoRoot, ".keiko", "dev"));
+const stateDir = resolveDevBffStateDir({ repoRoot, processEnv: process.env });
 const pidFile = resolve(process.env.KEIKO_DEV_PID_FILE ?? join(stateDir, "dev-ui.pid.json"));
 const bffScript = join(repoRoot, "scripts", "dev-bff.mjs");
 const nextBin = requireFromUi.resolve("next/dist/bin/next");
@@ -285,6 +285,7 @@ export function createChildSupervisor(hooks) {
       const { input, ...spawnOptions } = options;
       const child = (hooks.spawnProcess ?? spawn)(command, args, {
         ...spawnOptions,
+        windowsHide: true,
         // A child handed the pairing secret reads it from a fresh pipe (ADR-0141 D2).
         stdio: input === undefined ? "inherit" : ["pipe", "inherit", "inherit"],
         env: { ...process.env, ...options.env },

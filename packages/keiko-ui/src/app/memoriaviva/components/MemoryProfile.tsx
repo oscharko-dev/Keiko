@@ -1,7 +1,6 @@
 "use client";
 
 import { useEffect, useRef, useState, type ReactNode, type RefObject } from "react";
-import Link from "next/link";
 import type { PersonalMemoryProfileEntryWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type { MemoryId } from "@oscharko-dev/keiko-contracts";
 import { pinMemory, unpinMemory } from "@/lib/memory-api";
@@ -23,9 +22,7 @@ function ProfileFact({
   readonly onOpenDetail: MemoryProfileProps["onOpenDetail"];
 }): ReactNode {
   return onOpenDetail === undefined ? (
-    <Link className="mc-row" href={`/memoriaviva/detail?id=${encodeURIComponent(entry.memoryId)}`}>
-      {entry.text}
-    </Link>
+    <div className="mc-row">{entry.text}</div>
   ) : (
     <button
       type="button"

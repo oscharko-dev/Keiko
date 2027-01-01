@@ -123,6 +123,17 @@ describe("pushOutcomePresentation", () => {
     expect(view.message).toBe("Push: failed — the server's certificate is not trusted");
   });
 
+  it("says a push may have arrived when the server's answer is missing", () => {
+    const view = pushOutcomePresentation(
+      "Push",
+      outcome("failed", { publishRejectionReason: "no-answer" }),
+      t,
+    );
+    expect(view.message).toBe(
+      "Push: failed — the server's answer didn't arrive. Fetch before you push again",
+    );
+  });
+
   it("points a refused GitHub push to the Knowledge Pods connection settings", () => {
     const view = pushOutcomePresentation(
       "Push",

@@ -15,6 +15,7 @@ import { prepareCanonicalVoiceHasher } from "./canonical-voice-hasher";
 import {
   clearChatSessionBootstrapCacheForTests,
   clearCanonicalVoicePageOutboxForTests,
+  type ChatSessionApi,
   useChatSession,
 } from "./useChatSession";
 
@@ -173,10 +174,20 @@ function expectModuleFailure(moduleLoadFailure: string, correlationId?: string):
   );
 }
 
-it("refuses a stream before dispatch and keeps the private draft if tool events are unavailable", async () => {
+async function renderSendReadySession(): Promise<
+  ReturnType<typeof renderHook<ChatSessionApi, unknown>>
+> {
   setupModel();
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const view = renderHook(() => useChatSession({ autoCreate: false }));
+  await waitFor(() => {
+    expect(view.result.current.loading).toBe(false);
+    expect(view.result.current.markdownSkill?.view?.availability).toBe("none");
+  });
+  return view;
+}
+
+it("refuses a stream before dispatch and keeps the private draft if tool events are unavailable", async () => {
+  const { result } = await renderSendReadySession();
   act(() => result.current.setDraft("Synthetic question"));
   await act(async () => {
     await result.current.sendMessage({ correlationId: "synthetic-tools" });
@@ -191,9 +202,7 @@ it("refuses a stream before dispatch and keeps the private draft if tool events 
 });
 
 it("keeps the first spoken turn queued until explicit action when its delivery module fails", async () => {
-  setupModel();
-  const { result } = renderHook(() => useChatSession({ autoCreate: false }));
-  await waitFor(() => expect(result.current.loading).toBe(false));
+  const { result } = await renderSendReadySession();
   act(() => {
     void result.current.enqueueCanonicalVoiceTurn?.({
       text: "Synthetic question",

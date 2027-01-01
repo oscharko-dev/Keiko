@@ -142,6 +142,22 @@ describe("buildHtmlManualIndexingProgress", () => {
     expect(progress.phase).toBe("ready");
   });
 
+  it("offers a retry and support report for an internal indexing failure without its details", () => {
+    const progress = buildHtmlManualIndexingProgress(
+      crawlResult("completed"),
+      indexingResult({
+        status: "failed",
+        processedDocuments: 0,
+        vectorsPersisted: 0,
+        lastError: { code: "INDEXING_INTERNAL_ERROR", message: "private parser detail" },
+      }),
+    );
+    expect(progress.phase).toBe("degraded");
+    expect(progress.remediations.map((entry) => entry.reason)).toEqual(["INDEXING_INTERNAL_ERROR"]);
+    expect(progress.remediations[0]?.guidance).toMatch(/retry indexing.*support report/u);
+    expect(JSON.stringify(progress)).not.toContain("private parser detail");
+  });
+
   it("maps an indexing policy denial to remediation guidance", () => {
     const progress = buildHtmlManualIndexingProgress(
       crawlResult("completed"),

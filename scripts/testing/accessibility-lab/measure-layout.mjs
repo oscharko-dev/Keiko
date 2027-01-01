@@ -160,7 +160,7 @@ function clippedObservations(zoom, clipped) {
     outcome: "review",
     rule: "clipped-control",
     element,
-    detail: `At ${String(zoom)} % a part of this control is visible, but even after scrolling one dimension stays below its size up to 24 CSS pixels. Can a person identify and operate it?`,
+    detail: `At ${String(zoom)} % scrolling still leaves the centre covered or too little of the control visible. Can you read its label and operate it?`,
   }));
 }
 

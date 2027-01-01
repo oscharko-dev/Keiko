@@ -51,7 +51,7 @@
     "path-free and credential-free browser evidence"
   ],
   "assertions": {
-    "workspaceReads": 3,
+    "workspaceReads": 4,
     "fileContentReads": 1,
     "stageCalls": 1,
     "commitPreviewsForTypedSummary": 1,

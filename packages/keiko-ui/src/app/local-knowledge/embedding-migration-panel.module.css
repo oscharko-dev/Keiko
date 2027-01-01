@@ -1,6 +1,11 @@
 /* #4821 — the central embedding-model change in the Knowledge Pods hub. Component-scoped, tokens
    only (docs/design-system/design-agent.md); state is always given in words, never colour alone. */
 
+/* Only watches where the keyboard focus is; its children are laid out as if it were not there. */
+.cmpMigrationFocus {
+  display: contents;
+}
+
 .cmpMigrationBanner {
   margin: var(--space-2) 0;
 }
@@ -146,6 +151,11 @@
   padding-right: var(--space-1);
   font-size: var(--text-body-sm);
   cursor: pointer;
+}
+
+.cmpMigrationChoiceOption[data-choice="delete"] {
+  color: var(--feedback-danger);
+  font-weight: 600;
 }
 
 .cmpMigrationDelete {

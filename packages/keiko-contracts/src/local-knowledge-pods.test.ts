@@ -10,6 +10,7 @@ import {
   isKnowledgePodEvidenceSafeText,
   validateKnowledgePodSummary,
   type KnowledgePodSummary,
+  derivedSourceNameShape,
 } from "./local-knowledge-pods.js";
 import { resolveKnowledgePodModelUsePolicy } from "./local-knowledge-model-use-policy.js";
 import { HTML_MANUAL_REFRESH_SCHEMA_VERSION } from "./html-manual-refresh.js";
@@ -777,5 +778,12 @@ describe("KnowledgePodSummary connectorSource projection (Issue #2240)", () => {
     expect(invalidErrors(result)).toContain(
       "summary.connectorSource.changeSummary.fingerprintSetDigest must be a 64-character lowercase hex digest",
     );
+  });
+});
+
+describe("derivedSourceNameShape", () => {
+  it("normalises, turns dots into single spaces and bounds the length", () => {
+    expect(derivedSourceNameShape("  Pru\u0308f.bericht..v2  ")).toBe("Pr\u00fcf bericht v2");
+    expect(Array.from(derivedSourceNameShape("\u{1F4C4}".repeat(120)))).toHaveLength(100);
   });
 });

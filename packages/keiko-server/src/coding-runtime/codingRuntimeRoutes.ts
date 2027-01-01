@@ -47,7 +47,7 @@ import {
   unpairedCodingWorkbenchRuntimeInboxChannelPayload,
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
-import { codingUndoUnavailable } from "./codingRuntimeRevert.js";
+import { codingUndoUnavailable, publicRevertState } from "./codingRuntimeRevert.js";
 import { unpairedCodingWorkbenchRuntimeApprovalReviewChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-approval-review";
 import { unpairedCodingWorkbenchRuntimeQuestionsChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-questions";
 import { unpairedCodingWorkbenchRuntimeMcpChannelPayload } from "@oscharko-dev/keiko-contracts/runtime/mcp-servers";
@@ -70,7 +70,7 @@ import {
 } from "../coding-app-session/appSessionReadAuthority.js";
 import { holdAppSessionForCodingRun } from "../coding-app-session/codingRunSessionLease.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
-import type { UiHandlerDeps } from "../deps.js";
+import { productionOpenCodeToolProfile, type UiHandlerDeps } from "../deps.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   errorBody,
@@ -160,6 +160,7 @@ const RUNTIME_REFUSAL_REASONS = [
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
   "unprotected-choice-required",
+  "git-unavailable",
   "knowledge-pod-unavailable",
   "pod-runtime-unsupported",
   "jira-pod-unavailable",
@@ -262,6 +263,7 @@ const RUNTIME_REFUSAL_ERROR_KINDS: Partial<
   "workspace-location-unsupported": "conflict",
   "workspace-volume-unsupported": "conflict",
   "unprotected-choice-required": "conflict",
+  "git-unavailable": "unavailable",
   "knowledge-pod-unavailable": "unavailable",
   "pod-runtime-unsupported": "conflict",
   "jira-pod-unavailable": "unavailable",
@@ -434,6 +436,7 @@ const CONFLICT_START_FAILURES: ReadonlySet<CodingWorkbenchRuntimeStartFailureCod
   "workspace-location-unsupported",
   "workspace-volume-unsupported",
   "unprotected-choice-required",
+  "git-unavailable",
   "knowledge-pod-unavailable",
   "pod-runtime-unsupported",
   "jira-pod-unavailable",
@@ -875,6 +878,13 @@ async function readCodingRuntimeStatus(
     : { ...snapshot, startupMemoryWait: undefined };
 }
 
+function windowsCommandsReadiness(
+  target: UiHandlerDeps["codingRuntimePortableTarget"],
+  profile: CodingWorkbenchRuntimeReadiness["toolProfile"],
+): Pick<CodingWorkbenchRuntimeReadiness, "windowsNativeCommands"> {
+  return target === "windows-x64" && profile === "native" ? { windowsNativeCommands: true } : {};
+}
+
 /**
  * What the composed OpenCode tool profile can honour, from the same registry the backend takes its
  * profile from. An unthreaded registry fails closed to the baseline: `plan` is never advertised for
@@ -888,12 +898,15 @@ function composedProfileReadiness(
   | "selectableAgents"
   | "promptInputs"
   | "toolProfile"
+  | "windowsNativeCommands"
   | "podTools"
   | "knowledgePodTools"
   | "configuredMcpSelection"
 > {
   const configured = deps.openCodeGatewayReadinessRegistry?.toolProfile;
   const profile = configured ?? "direct";
+  // A mapped profile is never labeled native (#4068 W12).
+  const toolProfile = profile === "native" ? "native" : "mapped";
   const target =
     deps.codingRuntimeHostQualified === true && configured !== undefined
       ? deps.codingRuntimePortableTarget
@@ -901,8 +914,8 @@ function composedProfileReadiness(
   return {
     selectableAgents: openCodeSelectableAgents(profile, target),
     promptInputs: openCodePromptInputs(profile),
-    // A mapped profile is never labeled native (#4068 W12).
-    toolProfile: profile === "native" ? "native" : "mapped",
+    toolProfile,
+    ...windowsCommandsReadiness(target, toolProfile),
     // The same rule the resolver binds Pods by (`runtimeServesPods`), for Keiko's sidecar, the
     // runtime this profile composes; a Codex subscription run never serves Pods, and the browser
     // offers none for it (`offeredCodingWorkbenchPodTools`) (#4698 review).
@@ -1186,11 +1199,21 @@ export const handleCodingRuntimeInbox = runChannelProjection(
  */
 export const handleCodingRuntimeRevertState = runChannelProjection(
   unpairedCodingWorkbenchRuntimeRevertChannelPayload,
-  async ({ operations, runId }, _ctx, deps) => ({
-    revert: await operations.revertState(runId),
-    git: await settledTurnGit(operations, deps, runId),
-    unavailable: codingUndoUnavailable(),
-  }),
+  async ({ operations, runId }, _ctx, deps) => {
+    const state = await operations.revertState(runId);
+    const git = await settledTurnGit(operations, deps, runId);
+    const reason = state?.unavailable;
+    const unavailable =
+      reason === "keiko-restarted" || reason === "run-stopped"
+        ? reason
+        : codingUndoUnavailable(process.platform, productionOpenCodeToolProfile());
+    return {
+      revert: publicRevertState(state, git),
+      git,
+      // A pending write always takes precedence over a run-wide reason.
+      unavailable: state?.interrupted === undefined ? unavailable : undefined,
+    };
+  },
 );
 
 /**

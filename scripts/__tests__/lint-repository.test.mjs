@@ -1,9 +1,18 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import {
+  existsSync,
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  readFileSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
+import { ESLint } from "eslint";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
@@ -12,6 +21,7 @@ import {
   FIRST_LEG_PARTITIONS,
   PEAK_RSS_BUDGET_BYTES,
   SPLIT_PACKAGE_DIRECTORIES,
+  SPLIT_ROOT_DIRECTORIES,
   forwardedArgs,
   globalIgnores,
   legPartitions,
@@ -20,6 +30,7 @@ import {
   peakBudgetFailures,
   peakSummary,
   runPartitions,
+  touchedPartitions,
   workspacePackages,
 } from "../lint-repository.mjs";
 import { installPeakReporter } from "../lib/peak-rss-reporter.mjs";
@@ -35,8 +46,22 @@ const REPORTER = pathToFileURL(
 // covered, and that a failing partition fails the lint without hiding the others.
 
 describe("lint partitions", () => {
+  it("includes the standalone public site in the typed root partition", async () => {
+    const partitions = lintPartitions(workspacePackages(process.cwd()), globalIgnores(config));
+    const { args } = partitions.find(({ label }) => label === "repository root");
+    expect(args[0]).toBe(".");
+    const ignorePatterns = args.filter((_, index) => args[index - 1] === "--ignore-pattern");
+    const eslint = new ESLint({ ignorePatterns });
+    const files = readdirSync("site").filter((file) => file.endsWith(".ts"));
+    expect(files).toContain("demos.ts");
+    for (const file of files) {
+      const resolved = await eslint.calculateConfigForFile(join("site", file));
+      expect(resolved?.languageOptions.parserOptions.projectService, file).toBe(true);
+    }
+  });
+
   it("gives every package its own partition and lints the rest of the repository once", () => {
-    const partitions = lintPartitions(["keiko-tools", "keiko-contracts"], []);
+    const partitions = lintPartitions(["keiko-tools", "keiko-contracts"], [], []);
 
     expect(partitions).toStrictEqual([
       { label: "packages/keiko-contracts", args: ["packages/keiko-contracts"] },
@@ -55,7 +80,7 @@ describe("lint partitions", () => {
   });
 
   it("skips a package the root config ignores as a whole and does not exclude it a second time", () => {
-    const partitions = lintPartitions(["keiko-ui", "keiko-server"], ["packages/keiko-ui/**"]);
+    const partitions = lintPartitions(["keiko-ui", "keiko-server"], ["packages/keiko-ui/**"], []);
 
     expect(partitions.map((partition) => partition.label)).toStrictEqual([
       "packages/keiko-server/src/coding-runtime",
@@ -87,6 +112,38 @@ describe("lint partitions", () => {
     ]);
   });
 
+  // a8afea41: the root partition peaked at 12,886,700,032 bytes, above its budget. The end-to-end
+  // servers load a type program of their own size, so they are linted apart. Whatever is not carved,
+  // a folder added later included, stays in the root partition.
+  it("carves directories out of the root partition and leaves everything else in it", () => {
+    const partitions = lintPartitions(["keiko-tools"], [], ["tests/e2e/servers"]);
+
+    expect(partitions.slice(1)).toStrictEqual([
+      { label: "tests/e2e/servers", args: ["tests/e2e/servers"] },
+      {
+        label: "repository root",
+        args: [
+          ".",
+          "--ignore-pattern",
+          "packages/keiko-tools/**",
+          "--ignore-pattern",
+          "tests/e2e/servers/**",
+        ],
+      },
+    ]);
+  });
+
+  it("lints the end-to-end servers of this repository apart from the root partition", () => {
+    const partitions = lintPartitions(workspacePackages(process.cwd()), globalIgnores(config));
+
+    expect(SPLIT_ROOT_DIRECTORIES).toStrictEqual(["tests/e2e/servers"]);
+    for (const dir of SPLIT_ROOT_DIRECTORIES) {
+      expect(existsSync(join(process.cwd(), dir))).toBe(true);
+      expect(partitions.map(({ label }) => label)).toContain(dir);
+      expect(partitions.at(-1)?.args).toContain(`${dir}/**`);
+    }
+  });
+
   it("carves only directories that exist, so a rename cannot silently drop a split", () => {
     for (const [dir, carved] of Object.entries(SPLIT_PACKAGE_DIRECTORIES))
       for (const sub of carved) expect(existsSync(join(process.cwd(), dir, sub))).toBe(true);
@@ -110,14 +167,15 @@ describe("lint partitions", () => {
     expect(labels).toContain("packages/keiko-server (remainder)");
     expect(labels).not.toContain("packages/keiko-server");
     expect(labels).not.toContain("packages/keiko-ui");
-    const extraPartitions = Object.values(SPLIT_PACKAGE_DIRECTORIES).flat().length;
+    const extraPartitions =
+      Object.values(SPLIT_PACKAGE_DIRECTORIES).flat().length + SPLIT_ROOT_DIRECTORIES.length;
     expect(labels).toHaveLength(names.length + extraPartitions);
     expect(new Set(labels).size).toBe(labels.length);
   });
 
   it("runs every partition and names each one that failed", () => {
     const seen = [];
-    const failed = runPartitions(lintPartitions(["a", "b"], []), (args) => {
+    const failed = runPartitions(lintPartitions(["a", "b"], [], []), (args) => {
       seen.push(args[0]);
       return args[0] === "packages/a" ? 1 : 0;
     });
@@ -486,5 +544,39 @@ describe("installPeakReporter", () => {
     } finally {
       rmSync(directory, { recursive: true, force: true });
     }
+  });
+});
+
+// The quick check before a push lints only what a change grows, and asks for room to spare.
+describe("parts a change grows", () => {
+  const partitions = lintPartitions(["keiko-server", "keiko-tools"], [], ["tests/e2e/servers"]);
+  const touched = (files) => touchedPartitions(partitions, files).map(({ label }) => label);
+
+  it("takes the part that owns each file, and always the root, which sees every type", () => {
+    expect(touched(["packages/keiko-tools/src/a.ts"])).toEqual([
+      "packages/keiko-tools",
+      "repository root",
+    ]);
+    expect(touched(["packages/keiko-server/src/coding-runtime/a.ts"])).toEqual([
+      "packages/keiko-server/src/coding-runtime",
+      "repository root",
+    ]);
+    expect(touched(["packages/keiko-server/src/a.ts", "tests/e2e/servers/b.mjs"])).toEqual([
+      "packages/keiko-server (remainder)",
+      "tests/e2e/servers",
+      "repository root",
+    ]);
+  });
+
+  it("takes nothing for a change without code", () => {
+    expect(touched(["docs/a.md", "package.json"])).toEqual([]);
+  });
+
+  it("names a part that leaves less room than asked for", () => {
+    const peaks = [{ label: "repository root", peakBytes: 11.6 * GIB }];
+    expect(peakBudgetFailures(peaks, PEAK_RSS_BUDGET_BYTES, 95)).toStrictEqual([
+      "repository root: peaked at 11.6 GiB, above 95 % of the 12.0 GiB budget",
+    ]);
+    expect(peakBudgetFailures(peaks)).toStrictEqual([]);
   });
 });

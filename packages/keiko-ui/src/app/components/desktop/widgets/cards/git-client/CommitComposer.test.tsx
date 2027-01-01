@@ -18,6 +18,7 @@ import {
 } from "./CommitComposer";
 import type { ReactNode } from "react";
 import { formatCommitDraftRevision } from "./commitDraftRevision";
+import styles from "./GitClient.module.css";
 
 type CommitComposerFixtureProps = Omit<
   Parameters<typeof RepositoryCommitComposer>[0],
@@ -66,6 +67,7 @@ function renderComposer(props: Partial<Parameters<typeof CommitComposer>[0]> = {
       previewError={null}
       previewRevision={0}
       onPreview={onPreview}
+      onRetryPreview={vi.fn()}
       onCommit={onCommit}
       {...props}
     />,
@@ -93,6 +95,15 @@ describe("CommitComposer — commit gate", () => {
   it("exposes a visible Commit heading", () => {
     renderComposer();
     expect(screen.getByRole("heading", { name: "Commit" })).toBeInTheDocument();
+  });
+
+  it("lets a long Commit action wrap without losing the standard control height or frame", () => {
+    renderComposer();
+
+    const button = screen.getByRole("button", { name: /^Commit/ });
+    expect(button).toHaveAttribute("data-variant", "primary");
+    expect(button).toHaveAttribute("data-size", "md");
+    expect(Array.from(button.classList)).toContain(styles.cmpWide);
   });
 
   it("disables Commit until a summary is entered", async () => {
@@ -193,6 +204,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewDraft: null,
       previewError: null,
       onPreview,
+      onRetryPreview: vi.fn(),
       onCommit: vi.fn(),
     } as const;
     const view = render(<CommitComposer {...props} previewRevision={1} />);
@@ -223,14 +235,14 @@ describe("CommitComposer — preview and outcomes", () => {
 
   it("retries with the currently composed message when Retry preview is clicked", async () => {
     const user = userEvent.setup();
-    const { onPreview } = renderComposer({ previewError: "preview route unavailable" });
+    const onRetryPreview = vi.fn();
+    renderComposer({ previewError: "preview route unavailable", onRetryPreview });
     await user.type(screen.getByLabelText("Summary"), "feat: x");
-    onPreview.mockClear();
 
     await user.click(screen.getByRole("button", { name: "Retry preview" }));
 
-    expect(onPreview).toHaveBeenCalledOnce();
-    expect(onPreview).toHaveBeenCalledWith("feat: x");
+    expect(onRetryPreview).toHaveBeenCalledOnce();
+    expect(onRetryPreview).toHaveBeenCalledWith("feat: x");
   });
 
   it("hides stale draft, policy, and preview errors when the staged selection becomes empty", () => {
@@ -244,6 +256,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewError: "stale preview error",
       previewRevision: 1,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onCommit: vi.fn(),
     } as const;
     const view = render(<CommitComposer {...props} stagedFileCount={2} />);
@@ -303,7 +316,7 @@ describe("CommitComposer — preview and outcomes", () => {
       expect(screen.getByTestId("git-commit-message-preview")).toHaveTextContent("Commit draft");
       await user.click(screen.getByRole("button", { name: "Copy commit draft" }));
       await waitFor(() => expect(writeText).toHaveBeenCalledWith(suggestedMessage));
-      expect(screen.getByText("Copied")).toBeInTheDocument();
+      expect(await screen.findByText("Copied")).toBeInTheDocument();
 
       await waitFor(() => expect(onPreview).toHaveBeenCalledWith(suggestedMessage));
     } finally {
@@ -361,6 +374,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewRequestRevision: 1,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: vi.fn(async () => suggestedMessage),
       onCommit: vi.fn(),
     } as const;
@@ -395,6 +409,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewRequestRevision: 1,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: vi.fn(async () => suggestedMessage),
       onCommit: vi.fn(),
     } as const;
@@ -462,6 +477,7 @@ describe("CommitComposer — preview and outcomes", () => {
         previewDraft: null,
         previewError: null,
         onPreview: vi.fn(),
+        onRetryPreview: vi.fn(),
         onGenerateDraft: (): Promise<string> =>
           new Promise((resolve) => {
             resolveDraft = resolve;
@@ -507,6 +523,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewDraft: null,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
       onCommit: vi.fn(),
     } as const;
@@ -552,6 +569,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewDraft: null,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
       onCommit: vi.fn(),
     } as const;
@@ -579,6 +597,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewDraft: null,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: (): Promise<string> => new Promise(() => undefined),
       onCommit: vi.fn(),
     } as const;
@@ -614,6 +633,7 @@ describe("CommitComposer — preview and outcomes", () => {
       previewRequestRevision: 1,
       previewError: null,
       onPreview: vi.fn(),
+      onRetryPreview: vi.fn(),
       onGenerateDraft: vi.fn(async () => rawSuggested),
       onCommit: vi.fn(),
     } as const;
@@ -1003,6 +1023,20 @@ describe("CommitComposer — commit action", () => {
     expect(onMerge).toHaveBeenCalledTimes(1);
   });
 
+  // FU-1220-11.14: without a remote neither action can lead anywhere.
+  it("disables delivery actions and says why when the repository has no remote", () => {
+    renderComposer({ remoteMissing: true, onCreatePullRequest: vi.fn(), onMerge: vi.fn() });
+
+    const reason =
+      "This repository has no server yet. Add a Git remote named origin, then try again.";
+    for (const name of ["Create pull request", "Merge…"]) {
+      const button = screen.getByRole("button", { name });
+      expect(button).toBeDisabled();
+      expect(button).toHaveAccessibleDescription(reason);
+    }
+    expect(screen.getByText(reason)).toBeVisible();
+  });
+
   it("disables delivery actions when no repository is selected", () => {
     renderComposer({
       projectId: null,
@@ -1066,6 +1100,7 @@ describe("CommitComposer — unresolved conflicts (#4445)", () => {
             summaryValue="fix: retained"
             bodyValue="Retained detail."
             onPreview={onPreview}
+            onRetryPreview={vi.fn()}
             onGenerateDraft={onGenerateDraft}
             onCommit={onCommit}
           />

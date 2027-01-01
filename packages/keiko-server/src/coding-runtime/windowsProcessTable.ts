@@ -16,6 +16,18 @@ export interface UnguardedProcessEntry {
   readonly createdAt: string;
 }
 
+export function childrenByParent(
+  rows: readonly UnguardedProcessEntry[],
+): ReadonlyMap<number, readonly UnguardedProcessEntry[]> {
+  const children = new Map<number, UnguardedProcessEntry[]>();
+  for (const row of rows) {
+    const siblings = children.get(row.parentPid);
+    if (siblings) siblings.push(row);
+    else children.set(row.parentPid, [row]);
+  }
+  return children;
+}
+
 type Snapshot = readonly UnguardedProcessEntry[] | undefined;
 const MAX_BYTES = 16 * 1024 * 1024;
 const QUERY_MS = 30_000;
@@ -111,6 +123,11 @@ function wmiFileTime(value: string): string | undefined {
   return String(BigInt(utc - FILETIME_EPOCH_MS) * 10_000n + BigInt(value.slice(15, 21)) * 10n);
 }
 
+/** A moment of this host's clock in the unit of the process table's creation times. */
+export function fileTimeAt(epochMs: number): string {
+  return String(BigInt(Math.floor(epochMs) - FILETIME_EPOCH_MS) * 10_000n);
+}
+
 export function decimalFileTime(value: string): string | undefined {
   return /^(0|[1-9]\d{0,18})$/u.test(value) && BigInt(value) <= 0x7fffffffffffffffn
     ? value
@@ -151,7 +168,7 @@ function parseRows(body: string, separator: "\n" | "|", readTime: ReadTime): Sna
   return [...entries.values()];
 }
 
-function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined): Snapshot {
+export function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined): Snapshot {
   const text = bytes.toString("latin1");
   const start = text.indexOf("|");
   const end = text.lastIndexOf("|");
@@ -166,7 +183,7 @@ function decodeFrame(bytes: Buffer, sequence: number, reader: number | undefined
 }
 
 // The first word of every reply of our own program. A program that ends without one never ran it.
-const OWN_REPLY = /^(?:snapshot|boot|denied) /u;
+export const OWN_REPLY = /^(?:snapshot|boot|denied) /u;
 
 /** What the readers of one run tell about the machine's PowerShell; see `ProcessTableHost`. */
 interface ReaderObserver {

@@ -118,7 +118,8 @@ other starts are in flight, the set-aside quarter and one such share for each of
 available too. A start waits while that memory is missing or the host cannot observe it. macOS
 keeps little memory unused even when it is not short, so its own pressure level decides there: warn
 or critical holds a start, and at the normal level a start goes ahead whatever the amount while no
-other start is in flight. Without a readable level the amounts above decide alone.
+other start is in flight. Without a readable level the amounts above decide alone. The queue reports a system
+warning or critical reading as `os-memory-pressure` and a byte shortage as `memory-pressure`.
 
 No start waits without end for an amount. The person asked for the run and the operating system
 pages, so once a start has waited one minute and no other start is in flight, it goes ahead. Only
@@ -136,8 +137,12 @@ later and holds nothing.
 The requesting Workbench shows the current reason on Start and Retry until the queue admits or
 cancels the request. Stop, shutdown or a disconnected start request can cancel the wait.
 The reservation ends when startup settles, and later samples
-account for memory then visible to the OS. On Windows this startup sample measures physical
-availability while the per-tree Job Object accounts for committed memory. Growth after admission
+account for memory then visible to the OS. On Windows the per-tree Job Object accounts for committed memory.
+The host checks both physical
+availability and recent virtual memory exhaustion. A System event 2004 from the Windows Resource
+Exhaustion Detector in the preceding minute holds new starts under the existing warning rule.
+All waiting starts share one asynchronous query per sample. A quiet or unavailable event channel
+leaves the byte checks in force. Growth after admission
 and other OS activity can still put the machine under pressure.
 
 A process-wide scheduler resolves each retained task through its latest run and its re-proven
@@ -153,8 +158,17 @@ one and stays addressable by ID. Manual and scheduled continuations consult the 
 record: a person's message starts at once, a schedule waits until the person has gone on. The workspace, scheduling and automatic model-check guards use the same
 occupancy rule: a run holds its slot until it ends (ADR-0137 D5). Startup closes open rows before
 restoring the windows. Continuing the task can still link the run as a predecessor. A refusal
-names the hold in the Workbench and the Activity Log. Changing the branch of a shared
-Local checkout writes the new binding and clears matching peer selections in one SQLite transaction.
+names the hold in the Workbench and the Activity Log. A direct Local selection in Workbench writes
+the new branch binding and clears matching peer selections in one SQLite transaction.
+When the operator changes the branch in Keiko's Git window, the Git mutation retains the checkout
+claim through the update of its proved Local binding. The same transaction moves only that
+operator's tasks of the previous branch and same checkout. The Git window keeps matching peer
+selections as it follows their checkout. A checkout changed outside Keiko stays readable in Coding History with its original
+branch. Opening History does not switch Git back. Continuing on the new branch requires an explicit
+choice against the checkout's current branch and unchanged Git directory identity.
+Tasks with active retained schedules stay bound to the branch that received their consent.
+An operator can pause those schedules, confirm the branch in Workbench, and resume the schedules
+explicitly. A retained entry that cannot be verified blocks the branch update.
 The Local switch protects ignored files. If selection fails after Git reaches the verified target,
 Keiko returns to the proved original branch and HEAD using a non-forcing switch. If the switch
 outcome cannot be proved, Keiko reports checkout drift and preserves the index and files for review.

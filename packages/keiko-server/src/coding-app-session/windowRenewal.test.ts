@@ -126,6 +126,59 @@ describe("open window renewal (ADR-0141 D5)", () => {
     expect(renew()).toBeDefined();
   });
 
+  it("ends the sampler with the last signed-out window", () => {
+    const working = vi.fn(() => false);
+    const { channel, cookie, renewalToken } = fixture(working);
+    expect(channel.signOut(cookie, undefined, renewalToken)).toBe(true);
+    working.mockClear();
+    vi.advanceTimersByTime(MINUTE);
+    expect(working).not.toHaveBeenCalled();
+  });
+
+  it("refuses a late management call before consulting an expired remembered session", () => {
+    const { registry, browserApproval } = fixture();
+    const remembered = registry.mintForApproval("browser", {
+      approvalId: `bra_${"d".repeat(32)}`,
+      expiresAtMs: Date.now() + 1,
+    });
+    const verify = vi.spyOn(registry, "verify");
+    const inspect = vi.spyOn(registry, "inspect");
+    browserApproval.dispose();
+    vi.advanceTimersByTime(MINUTE);
+    expect(browserApproval.snapshot(remembered.cookieToken)).toBeUndefined();
+    expect(browserApproval.revoke(remembered.cookieToken, "inactive")).toBe(false);
+    expect(inspect).not.toHaveBeenCalled();
+    expect(verify).not.toHaveBeenCalled();
+    inspect.mockRestore();
+    verify.mockRestore();
+  });
+
+  it("ends renewal on disposal even with a late operation and a late pairing", () => {
+    const working = vi.fn(() => false);
+    const { browserApproval, channel, renewalToken, events, subjectId } = fixture(working);
+    expect(browserApproval.challenge({ subjectId, purpose: "renew" }, ORIGIN).state).toBe(
+      "challenge",
+    );
+    browserApproval.dispose();
+    browserApproval.dispose();
+    working.mockClear();
+    browserApproval.noteUse("late");
+    expect(browserApproval.challenge({ subjectId, purpose: "renew" }, ORIGIN).state).toBe(
+      "unavailable",
+    );
+    const paired = channel.pair(
+      { requestId: "pair-2", issuedAtMs: Date.now(), claim: "b".repeat(64) },
+      undefined,
+      { key: keyPair().publicKey, origin: ORIGIN },
+      renewalToken,
+    );
+    expect(paired.paired && paired.windowRenewal !== undefined).toBe(false);
+    vi.advanceTimersByTime(2 * MINUTE);
+    expect(working).not.toHaveBeenCalled();
+    const grants = events.filter((event) => event.op === "coding-app-session.window-grant.state");
+    expect(grants.map((event) => event.extra?.state)).toEqual(["granted"]);
+  });
+
   it("does not count the time the computer slept as quiet time", () => {
     const { browserApproval, registry, renew, events } = fixture();
     vi.advanceTimersByTime(HOUR);

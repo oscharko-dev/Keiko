@@ -1,3 +1,4 @@
+import { ERASED_CHAT_IDS } from "./chatErasure.js";
 import { CHAT_CUT_ANSWERS_COLUMN } from "./chatCutAnswers.js";
 import { decodeStoredDocumentContext, encodeStoredDocumentContext } from "./chatDocumentContext.js";
 import { projectChatToolMutationHistory } from "./chatToolMutationProjection.js";
@@ -283,7 +284,13 @@ const SQL_LATEST_MESSAGE_ID = `
   ORDER BY timestamp DESC, rowid DESC
   LIMIT 1
 `;
-const SQL_FIND_BY_ID = `SELECT ${COLUMNS} FROM chat_messages WHERE id = ? LIMIT 1`;
+const SQL_LATEST_DIALOGUE_MESSAGE_ID = `
+  SELECT id FROM chat_messages
+  WHERE chat_id = ? AND role IN ('user', 'assistant')
+  ORDER BY timestamp DESC, rowid DESC
+  LIMIT 1
+`;
+const SQL_FIND_BY_ID = `SELECT ${COLUMNS} FROM chat_messages WHERE id = ? AND chat_id NOT IN ${ERASED_CHAT_IDS} LIMIT 1`;
 const SQL_FIND_BY_CLIENT_TURN = `
   SELECT ${COLUMNS}
   FROM chat_messages
@@ -349,9 +356,14 @@ export function validateMessage(msg: NewChatMessage): void {
   if (msg.taskType !== undefined) validateTaskType(msg.taskType);
 }
 
-export function isLatestChatMessage(db: DatabaseSync, chatId: string, messageId: string): boolean {
-  const row = db.prepare(SQL_LATEST_MESSAGE_ID).get(chatId) as unknown as
-    { readonly id: string } | undefined;
+export function isLatestChatMessage(
+  db: DatabaseSync,
+  chatId: string,
+  messageId: string,
+  scope: "all" | "dialogue" = "all",
+): boolean {
+  const sql = scope === "dialogue" ? SQL_LATEST_DIALOGUE_MESSAGE_ID : SQL_LATEST_MESSAGE_ID;
+  const row = db.prepare(sql).get(chatId) as unknown as { readonly id: string } | undefined;
   return row?.id === messageId;
 }
 
@@ -712,7 +724,7 @@ function legacyGatewayUnit(
   currentUserMessageId: string,
 ): readonly GatewayMessageRow[] {
   if (row.role === "assistant") {
-    state.legacyAssistant = row;
+    state.legacyAssistant = row.client_turn_state === null ? row : undefined;
     return [];
   }
   if (row.role !== "user") return [];
@@ -720,6 +732,12 @@ function legacyGatewayUnit(
   state.legacyAssistant = undefined;
   if (assistant !== undefined) return [row, assistant];
   return row.id === currentUserMessageId ? [row] : [];
+}
+
+function gatewayAssistantStatement(db: DatabaseSync): StatementSync {
+  return db.prepare(`SELECT ${COLUMNS}, rowid AS __rowid FROM chat_messages
+    WHERE chat_id = ? AND client_turn_id = ? AND role = 'assistant'
+      AND client_turn_state IS NULL LIMIT 1`);
 }
 
 // Visit by the user row's stable chronological anchor. Looking up canonical partners by their
@@ -731,8 +749,7 @@ function visitGatewayRows(
   visit: (unit: readonly GatewayMessageRow[]) => boolean | undefined,
 ): void {
   const state: GatewayScanState = { legacyAssistant: undefined };
-  const assistant = db.prepare(`SELECT ${COLUMNS}, rowid AS __rowid FROM chat_messages
-    WHERE chat_id = ? AND client_turn_id = ? AND role = 'assistant' LIMIT 1`);
+  const assistant = gatewayAssistantStatement(db);
   let cursor: GatewayScanCursor | undefined;
   for (;;) {
     const page = listGatewayScanPage(db, chatId, cursor);
@@ -862,13 +879,15 @@ export function gatewaySearchAdmissionSql(): string {
     SELECT 1 FROM chat_messages u WHERE u.chat_id = m.chat_id AND u.client_turn_id = m.client_turn_id
       AND u.role = 'user' AND u.client_turn_state = 'completed'
       AND EXISTS (SELECT 1 FROM chat_messages a WHERE a.chat_id = u.chat_id
-        AND a.client_turn_id = u.client_turn_id AND a.role = 'assistant')))
-    OR (m.client_turn_id IS NULL AND (
-      (m.role = 'user' AND 'assistant' = (${legacyNeighborQuery("role", anchor, "ASC")}))
+        AND a.client_turn_id = u.client_turn_id AND a.role = 'assistant'
+        AND a.client_turn_state IS NULL)))
+    OR (m.client_turn_id IS NULL AND m.client_turn_state IS NULL AND (
+      (m.role = 'user' AND 'assistant' = (${legacyNeighborQuery("CASE WHEN n.client_turn_state IS NULL THEN n.role END", anchor, "ASC")}))
       OR (m.role = 'assistant' AND 'user' = (${legacyNeighborQuery("role", anchor, "DESC")})))))`;
 }
 
 function legacySearchUnit(db: DatabaseSync, row: GatewayMessageRow): readonly GatewayMessageRow[] {
+  if (row.client_turn_state !== null) return [];
   const following = row.role === "user";
   const neighbor = db
     .prepare(
@@ -880,7 +899,8 @@ function legacySearchUnit(db: DatabaseSync, row: GatewayMessageRow): readonly Ga
     )
     .get({ ":chatId": row.chat_id, ":at": row.timestamp, ":rowid": row.__rowid }) as unknown as
     GatewayMessageRow | undefined;
-  if (following && neighbor?.role === "assistant") return [row, neighbor];
+  if (following && neighbor?.role === "assistant" && neighbor.client_turn_state === null)
+    return [row, neighbor];
   return !following && neighbor?.role === "user" ? [neighbor, row] : [];
 }
 
@@ -897,9 +917,7 @@ function searchUnit(db: DatabaseSync, row: GatewayMessageRow): readonly GatewayM
           )
           .get(row.chat_id, row.client_turn_id) as unknown as GatewayMessageRow | undefined);
   if (user === undefined) return [];
-  const assistant = db.prepare(`SELECT ${COLUMNS}, rowid AS __rowid FROM chat_messages
-    WHERE chat_id = ? AND client_turn_id = ? AND role = 'assistant' LIMIT 1`);
-  return canonicalGatewayUnit(assistant, user, "");
+  return canonicalGatewayUnit(gatewayAssistantStatement(db), user, "");
 }
 
 /** Resolve bounded index hits through the same completed-turn admission as ordinary history. */
@@ -958,7 +976,7 @@ type InsertMessage = (
   id: string,
   msg: NewChatMessage,
   clientTurnId?: string,
-  clientTurnState?: "pending",
+  clientTurnState?: ChatTurnState,
   clientTurnContentDigest?: string,
 ) => ChatMessage;
 
@@ -1000,7 +1018,7 @@ export function insertMessage(
   msg: NewChatMessage,
   redactors: MessageRedactors,
   clientTurnId?: string,
-  clientTurnState?: "pending",
+  clientTurnState?: ChatTurnState,
   clientTurnContentDigest?: string,
 ): ChatMessage {
   return messageInserter(db, redactors)(

@@ -17,8 +17,9 @@ import {
 } from "@oscharko-dev/keiko-contracts";
 
 import { assertSafeDisplayField, assertSafeOptionalDisplayField } from "./display-validation.js";
-import { KnowledgeNotFoundError, KnowledgeStoreError } from "./errors.js";
+import { KnowledgeNotFoundError, KnowledgeStoreError, refusedInsertError } from "./errors.js";
 import type { KnowledgeStore } from "./store.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 export interface CreateCapsuleSetInput {
   readonly id: CapsuleSetId;
@@ -139,12 +140,11 @@ export function createCapsuleSet(store: KnowledgeStore, input: CreateCapsuleSetI
     createCapsuleSetWithinTxn(store, input, now);
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
-    const msg = error instanceof Error ? error.message : String(error);
-    if (/UNIQUE|PRIMARY KEY/i.test(msg)) {
-      throw new KnowledgeStoreError("capsule set already exists", { cause: error });
-    }
-    throw new KnowledgeStoreError("failed to create capsule set", { cause: error });
+    rollBackFailedTransaction(db);
+    throw refusedInsertError(error, {
+      exists: "capsule set already exists",
+      failed: "failed to create capsule set",
+    });
   }
   const fetched = getCapsuleSet(store, input.id);
   if (fetched === undefined) {
@@ -192,15 +192,12 @@ export function deleteCapsuleSet(store: KnowledgeStore, id: CapsuleSetId): void 
   try {
     const result = db.prepare("DELETE FROM schema_meta WHERE key = :k").run({ k: metaKey(id) });
     if (Number(result.changes) === 0) {
-      db.exec("ROLLBACK");
       throw new KnowledgeNotFoundError(`Capsule set not found: ${String(id)}`);
     }
     db.prepare("DELETE FROM capsule_set_members WHERE set_id = :s").run({ s: id });
     db.exec("COMMIT");
   } catch (error) {
-    if (!(error instanceof KnowledgeNotFoundError)) {
-      db.exec("ROLLBACK");
-    }
+    rollBackFailedTransaction(db);
     throw error;
   }
 }

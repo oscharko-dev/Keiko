@@ -5,14 +5,14 @@
   "appPath": "packaged-cli-ui",
   "route": "/",
   "evidencePath": "docs/git-delivery/evidence/478",
-  "generatedAt": "2026-10-26T16:53:26.768Z",
+  "generatedAt": "2026-12-28T06:01:22.274Z",
   "governedRoutes": [
     "/api/git-delivery/merge/preview",
     "/api/git-delivery/merge/approve",
     "/api/git-delivery/merge/execute"
   ],
   "windowRegistration": {
-    "kind": "governedMerge",
+    "kind": "governedGit",
     "seededVia": "keiko.workspace.v4",
     "renderedBy": "GovernedMergeCard"
   },
@@ -37,9 +37,9 @@
     "executeRequests": 1
   },
   "notes": [
-    "Real packaged CLI UI; governedMerge window rendered through the real WindowsRegistry.",
+    "The packaged Git window opens GovernedMergeCard from its Merge toolbar action.",
     "Merge routes intercepted with governed JSON for determinism; routing enforcement is proven by the integration/route/contract suites.",
-    "The UI exposes no merge-anyway escape: the Merge button is disabled when not mergeable, and gated behind the eligible-strategy + high-risk confirmation otherwise; it mints the server-issued approval claim via /merge/approve, then always routes through /merge/execute with that claim and renders its governed response verbatim."
+    "The Merge button stays disabled while readiness blocks the action. An eligible strategy and explicit high-risk confirmation enable it. The browser sends the server-issued approval from /merge/approve to /merge/execute and shows a plain-language result with the original values in Technical details."
   ],
   "artifacts": ["manifest.json", "governed-merge-block.png"]
 }

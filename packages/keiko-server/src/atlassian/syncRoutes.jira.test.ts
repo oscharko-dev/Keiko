@@ -780,26 +780,32 @@ describe("Jira sync — a pod left on an older search model", () => {
     }
   });
 
-  // Atlassian answered; no configured model can index the pod any more. The reason says so.
-  it("names indexing, not Atlassian, when the central model cannot be used", async () => {
-    const jira = (): ReturnType<typeof createInMemoryJiraFixture> =>
-      createInMemoryJiraFixture({
-        baseUrl: BASE_URL,
-        projects: [{ key: "PLAT", issues: [plainIssue(7)] }],
-      });
-    const { deps, credential } = depsFor(jira());
+  it("reports an indexing failure when the configured model disappears during a Jira sync", async () => {
+    const jira = {
+      baseUrl: BASE_URL,
+      projects: [{ key: "PLAT", issues: [plainIssue(7)] }],
+    };
+    const { deps, credential } = depsFor(createInMemoryJiraFixture(jira));
     const started = await startSync(deps, credential, { projectKeys: ["PLAT"] });
     await awaitTerminal(started.job.jobId);
     const connectors = deps.atlassianConnectorCredentials;
     if (connectors === undefined) throw new Error("connector deps missing");
+    let activeConfig = gatewayConfig();
+    const onRequest = vi.fn(() => {
+      activeConfig = { ...activeConfig, providers: [] };
+    });
+    const resyncPort = createInMemoryJiraFixture({ ...jira, onRequest });
+    const diagnostics = { record: vi.fn() };
     const resyncDeps: UiHandlerDeps = {
       ...deps,
-      config: { ...gatewayConfig(), providers: [] },
-      atlassianConnectorCredentials: { ...connectors, httpBodyPortFactory: jira },
+      diagnostics,
+      get config(): GatewayConfig {
+        return activeConfig;
+      },
+      atlassianConnectorCredentials: { ...connectors, httpBodyPortFactory: () => resyncPort },
     };
 
-    const diagnostics = { record: vi.fn() };
-    const again = await startSync({ ...resyncDeps, diagnostics }, credential, {
+    const again = await startSync(resyncDeps, credential, {
       capsuleId: started.capsuleId,
     });
 
@@ -807,6 +813,7 @@ describe("Jira sync — a pod left on an older search model", () => {
       status: "failed",
       failureReason: "indexing-failed",
     });
+    expect(onRequest).toHaveBeenCalled();
     // What was indexed before stays, and so does the pod that answers from it.
     expect(vectorModels(resyncDeps)).toEqual([OLDER]);
     const opened = openKnowledgeStoreForDeps(resyncDeps);

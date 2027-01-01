@@ -1,12 +1,6 @@
 {
   "$schema": "https://unpkg.com/knip@6/schema.json",
-  "ignoreDependencies": [
-    "axe-core",
-    "@oscharko-dev/keiko-memory-consolidation",
-    "@oscharko-dev/keiko-sandbox",
-    "fallow",
-    "ws"
-  ],
+  "ignoreDependencies": ["axe-core", "@oscharko-dev/keiko-memory-consolidation", "fallow", "ws"],
   "ignoreBinaries": ["pwsh", "ldd", "sqlite3", "attrib", "icacls", "sandbox-exec"],
   "workspaces": {
     ".": {
@@ -17,6 +11,13 @@
         "scripts/*.mjs!",
         "scripts/testing/accessibility-lab/{run,playwright.config,*.spec}.mjs",
         "scripts/testing/coding-workbench-lab/*.mjs",
+        "scripts/testing/windows-run-choice/entry.mjs",
+        "scripts/testing/windows-run-choice/matrix.mjs",
+        // Installed-build proof drivers, started by hand on the machine under test.
+        "scripts/testing/installed-stream-overlap{,-proof}.mjs",
+        "scripts/testing/installed-windows/commit-delivery.mjs",
+        "scripts/testing/release-lab/models/installed-readiness.mjs",
+        "scripts/testing/release-lab/verification/{installed,installed-egress,windows-copy}.mjs",
         "scripts/testing/chat-skills-lab/run.mjs",
         "scripts/testing/chat-skills-lab/serve.mjs",
         "scripts/testing/chat-skills-lab/verify-tests.mjs",
@@ -24,6 +25,7 @@
         "scripts/testing/test-windows-gateway-service.mjs",
         "scripts/testing/probe-windows-project-commands.mjs",
         "scripts/testing/test-windows-step-confinement.mjs",
+        "scripts/testing/document-corpus-lab/{cli,job-child}.mjs",
         "tests/e2e/**/*.spec.ts!",
         "tests/e2e/**/*.mts!",
         "tests/e2e/config/**/*.ts!",

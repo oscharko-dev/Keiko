@@ -111,6 +111,7 @@ function ConsequenceList({ target }: { readonly target: DeletePodTarget }): Reac
 function useDeleteDialogFocus(
   busy: boolean,
   onCancel: () => void,
+  confirmed: () => HTMLElement | null,
 ): {
   readonly dialogRef: RefObject<HTMLDialogElement | null>;
   readonly cancelRef: RefObject<HTMLButtonElement | null>;
@@ -118,7 +119,12 @@ function useDeleteDialogFocus(
   const dialogRef = useRef<HTMLDialogElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useDialogTabTrap(dialogRef);
-  useModalInteractionLock({ initialFocusRef: cancelRef });
+  // With the dialog as the scope, a focus the confirmed step put on the page stays there.
+  useModalInteractionLock({
+    initialFocusRef: cancelRef,
+    modalFocusScopeRef: dialogRef,
+    returnFocusOverride: confirmed,
+  });
   useEscape(dialogRef, busy, onCancel);
   // Focus moves at once, so a key pressed before the lock's next frame cannot delete.
   useEffect(() => {
@@ -181,18 +187,28 @@ export function DeletePodDialog({
   target,
   busy = false,
   error = null,
+  confirmedFocusRef,
   onCancel,
   onConfirm,
 }: {
   readonly target: DeletePodTarget;
   readonly busy?: boolean;
   readonly error?: string | null;
+  /** Takes the focus once a confirmed dialog has closed, where the trigger cannot. */
+  readonly confirmedFocusRef?: RefObject<HTMLElement | null>;
   readonly onCancel: () => void;
   readonly onConfirm: () => void;
 }): ReactNode {
   const t = useTranslate();
   const descriptionId = useId();
-  const { dialogRef, cancelRef } = useDeleteDialogFocus(busy, onCancel);
+  const confirmed = useRef(false);
+  const { dialogRef, cancelRef } = useDeleteDialogFocus(busy, onCancel, () =>
+    confirmed.current ? (confirmedFocusRef?.current ?? null) : null,
+  );
+  const confirm = (): void => {
+    confirmed.current = true;
+    onConfirm();
+  };
 
   return (
     <KnowledgePodDialog
@@ -212,7 +228,7 @@ export function DeletePodDialog({
         busy={busy}
         cancelRef={cancelRef}
         onCancel={onCancel}
-        onConfirm={onConfirm}
+        onConfirm={confirm}
       />
     </KnowledgePodDialog>
   );

@@ -65,3 +65,9 @@ export {
   openNodeUiDatabase,
   UI_DB_BUSY_TIMEOUT_MS,
 } from "./db.js";
+export {
+  DATA_FOLDER_HOLD_SUFFIX,
+  DATA_FOLDER_HOLD_WAIT_MS,
+  holdDataFolder,
+  type DataFolderHold,
+} from "./data-folder-hold.js";

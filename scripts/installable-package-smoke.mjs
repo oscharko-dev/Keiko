@@ -2871,15 +2871,20 @@ function samePath(a, b) {
   return [...left].some((candidate) => right.has(candidate));
 }
 
-/**
- * The npm folder holds Keiko's own `.keiko`, so `keiko ui` started there must not offer it as a
- * project: Keiko never works inside its own data folders (#4847).
- */
-async function assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch) {
-  const launchFolder = realpathSync(tmp);
-  if (!existsSync(join(launchFolder, ".keiko"))) {
+function assertUiStateLayout(launchFolder, stateDir) {
+  const local = existsSync(join(launchFolder, ".keiko"));
+  if (stateDir === undefined && !local) {
     throw smokeGateFailure("keiko ui started in the npm folder but created no .keiko there");
   }
+  if (stateDir !== undefined && (local || !existsSync(stateDir))) {
+    throw smokeGateFailure("keiko ui did not keep its state outside the launch folder");
+  }
+}
+
+/** Local state excludes the launch folder. External state leaves it available as a project. */
+async function assertUiLaunchFolder(baseUrl, cwd, uiFetch, stateDir) {
+  const launchFolder = realpathSync(cwd);
+  assertUiStateLayout(launchFolder, stateDir);
   const projectsRes = await uiFetch(`${baseUrl}/api/projects`);
   if (!projectsRes.ok) {
     throw smokeGateFailure(
@@ -2890,7 +2895,11 @@ async function assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch) {
   if (!Array.isArray(projectsPayload.projects)) {
     throw smokeGateFailure("keiko ui GET /api/projects returned no project list");
   }
-  if (projectsPayload.projects.some((project) => samePath(project?.path, launchFolder))) {
+  const offered = projectsPayload.projects.some((project) => samePath(project?.path, launchFolder));
+  if (stateDir !== undefined && !offered) {
+    throw smokeGateFailure("keiko ui did not offer the launch project with external state");
+  }
+  if (stateDir === undefined && offered) {
     throw smokeGateFailure("keiko ui preselected the npm folder that holds its own .keiko");
   }
 }
@@ -2949,6 +2958,13 @@ export async function assertPackagedUi(tmp) {
   const packageRoot = join(tmp, "node_modules", "@oscharko-dev", "keiko");
   assertPackagedUiAssets(packageRoot);
   const bin = join(packageRoot, "dist", "cli", "index.js");
+  const launchFolder = mkdtempSync(join(tmp, "launch-project-"));
+  writeFileSync(join(launchFolder, "package.json"), '{"name":"launch-project"}\n');
+  await smokeUiLaunch(bin, launchFolder, join(tmp, "external-state"));
+  await smokeUiLaunch(bin, tmp);
+}
+
+async function smokeUiLaunch(bin, cwd, stateDir) {
   // The minter loads before the UI starts: no module evaluation may stall this process between
   // requests that share a keep-alive socket with the launched server (#4673).
   const { mintAttestation, port } = await prepareSmokeUiLaunch(repoRoot);
@@ -2958,13 +2974,14 @@ export async function assertPackagedUi(tmp) {
   // The browser API answers a paired person only (ADR-0141). The smoke pairs the way the launcher
   // does: it hands the server a one-process pairing secret on stdin and redeems an attestation.
   const pairingSecret = randomBytes(32).toString("hex");
-  // The packaged checks prove the defaults: Keiko's data in the launch folder and no operator
-  // memory value, whatever the shell running the smoke has set.
+  // Choose the state layout independently of the shell that invoked the package check.
   const inherited = { ...process.env };
   delete inherited.KEIKO_MEMORY;
   delete inherited.KEIKO_STATE_DIR;
+  delete inherited.KEIKO_UI_DATA_DIR;
+  if (stateDir !== undefined) inherited.KEIKO_STATE_DIR = stateDir;
   const child = spawn(process.execPath, [bin, "ui", "--port", String(port)], {
-    cwd: tmp,
+    cwd,
     env: {
       ...inherited,
       KEIKO_OS_KEYCHAIN: "off",
@@ -2979,10 +2996,11 @@ export async function assertPackagedUi(tmp) {
   try {
     await waitForHealth(baseUrl, child, stdoutChunks, stderrChunks);
     const uiFetch = await pairedSmokeFetch(baseUrl, pairingSecret, mintAttestation);
-    await assertUiLaunchFolderNotPreselected(baseUrl, tmp, uiFetch);
+    await assertUiLaunchFolder(baseUrl, cwd, uiFetch, stateDir);
+    if (stateDir !== undefined) return;
     await assertInstalledMemoryDefault(baseUrl, uiFetch);
     await assertQiRouteReachable(baseUrl, uiFetch);
-    await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, tmp, uiFetch);
+    await assertRepositoryPickerSearchRebasesNestedRepo(baseUrl, cwd, uiFetch);
     const home = await globalThis.fetch(`${baseUrl}/`);
     if (!home.ok) {
       throw smokeGateFailure(`keiko ui GET / exited with HTTP ${String(home.status)}`);

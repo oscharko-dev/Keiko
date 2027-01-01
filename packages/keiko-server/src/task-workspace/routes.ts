@@ -18,6 +18,7 @@ import type {
   WorkspaceRecoveryStrategy,
 } from "@oscharko-dev/keiko-contracts";
 import { errorBody, type RouteContext, type RouteResult } from "../routes.js";
+import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { FilesError, resolveRoot } from "../files.js";
 import {
@@ -45,6 +46,7 @@ import { resolveAppSessionReadAuthority } from "../coding-app-session/appSession
 import { reserveLocalWorkspaceSelection } from "../workspace-write-guard.js";
 import type {
   ActiveWorkspaceView,
+  BoundWorkspaceView,
   SetActiveWorkspaceRequest,
   WorkspaceCleanupService,
   WorkspaceHealthService,
@@ -261,22 +263,21 @@ function parseProvisionBody(body: Record<string, unknown>): {
   readonly taskId: string;
   readonly baseBranch: string;
   readonly requestedBy: string;
+  readonly resumeOnly: boolean;
 } {
   const root = boundedString(body.root);
   const taskId = boundedString(body.taskId);
   const baseBranch = boundedString(body.baseBranch);
   const requestedBy = boundedString(body.requestedBy);
-  const missing: string[] = [];
-  if (root === undefined) missing.push("root");
-  if (taskId === undefined) missing.push("taskId");
-  if (baseBranch === undefined) missing.push("baseBranch");
-  if (requestedBy === undefined) missing.push("requestedBy");
   if (
     root === undefined ||
     taskId === undefined ||
     baseBranch === undefined ||
     requestedBy === undefined
   ) {
+    const missing = Object.entries({ root, taskId, baseBranch, requestedBy })
+      .filter(([, value]) => value === undefined)
+      .map(([field]) => field);
     throw new TaskWorkspaceError(
       "INVALID_REQUEST",
       `missing or invalid fields: ${missing.join(", ")}`,
@@ -285,7 +286,10 @@ function parseProvisionBody(body: Record<string, unknown>): {
   // The free-form identity fields additionally reject control / zero-width / bidi code points.
   assertSafeFieldValue(taskId, "taskId");
   assertSafeFieldValue(requestedBy, "requestedBy");
-  return { root, taskId, baseBranch, requestedBy };
+  if (body.resumeOnly !== undefined && body.resumeOnly !== true) {
+    throw new TaskWorkspaceError("INVALID_REQUEST", "resumeOnly must be true when supplied");
+  }
+  return { root, taskId, baseBranch, requestedBy, resumeOnly: body.resumeOnly === true };
 }
 
 async function resolveProvisionBody(
@@ -325,6 +329,7 @@ async function provisionRequestFor(
     taskId: parsed.taskId,
     baseBranch: parsed.baseBranch,
     requestedBy: parsed.requestedBy,
+    resumeOnly: parsed.resumeOnly,
     correlationId: ctx.correlationId,
   };
 }
@@ -473,6 +478,7 @@ export async function handleSetActiveTaskWorkspace(
         workspaceId,
         requestedBy,
         acquireLock: body.acquireLock === true,
+        preserveCheckout: body.preserveCheckout === true,
         placeChosen: placeChosen(body),
         correlationId: ctx.correlationId,
       });
@@ -489,17 +495,12 @@ async function setAdmittedActiveWorkspace(
   lifecycle: WorkspaceLifecycleService,
   request: SetActiveWorkspaceRequest,
 ): Promise<ActiveWorkspaceView> {
-  const { workspaceId, acquireLock, correlationId } = request;
+  const { workspaceId, correlationId } = request;
   assertRepositoryRegistered(deps, workspaceId, correlationId);
   const target = deps.workspaceProvisioning?.getInstance(workspaceId);
   if (target?.executionLocation === "local")
     lifecycle.assertOwnFolder?.(target.repositoryRoot, request.placeChosen === true);
-  const checkoutRelease = await reserveStoredLocalSelection(
-    deps,
-    workspaceId,
-    acquireLock,
-    correlationId,
-  );
+  const checkoutRelease = await reserveStoredLocalSelection(deps, request);
   return withAdmittedSelection(
     deps,
     correlationId,
@@ -510,9 +511,7 @@ async function setAdmittedActiveWorkspace(
 
 async function reserveStoredLocalSelection(
   deps: UiHandlerDeps,
-  workspaceId: string,
-  acquireLock: boolean,
-  correlationId: string | undefined,
+  { workspaceId, acquireLock, correlationId, preserveCheckout }: SetActiveWorkspaceRequest,
 ): Promise<(() => void) | undefined> {
   const instance = deps.workspaceProvisioning?.getInstance(workspaceId);
   if (instance?.executionLocation !== "local") return undefined;
@@ -524,7 +523,7 @@ async function reserveStoredLocalSelection(
   if (instance.workspaceKind === "folder") return undefined;
   return reserveLocalWorkspaceSelection(
     deps,
-    { root: instance.repositoryRoot, branch: instance.taskBranch },
+    { root: instance.repositoryRoot, branch: instance.taskBranch, preserveCheckout },
     correlationId,
     workspaceId,
   );
@@ -541,10 +540,15 @@ function assertRepositoryRegistered(
   correlationId: string | undefined,
 ): void {
   const instance = deps.workspaceProvisioning?.getInstance(workspaceId);
-  if (
-    instance !== undefined &&
-    !isRegisteredLocalRoot(deps.store, instance.repositoryRoot, correlationId)
-  ) {
+  if (instance !== undefined) assertRegisteredRoot(deps, instance.repositoryRoot, correlationId);
+}
+
+function assertRegisteredRoot(
+  deps: UiHandlerDeps,
+  root: string,
+  correlationId: string | undefined,
+): void {
+  if (!isRegisteredLocalRoot(deps.store, root, correlationId)) {
     throw new TaskWorkspaceError("MISSING_REPOSITORY", "Select a registered repository.");
   }
 }
@@ -659,12 +663,8 @@ function recordUnchangedSelection(
   );
 }
 
-/**
- * The active view when a switch names the in-place (Local or folder) workspace that already is the
- * active, running one; a managed worktree always goes through its own activation:
- * nothing changes, so no undo window ends and no activity is purged (U-3). A request that takes
- * the workspace lock is never a repeat.
- */
+// The live active read proves the binding for both Local and managed selections. A managed
+// activation can acquire or release a lock, so only a lock-free repeat leaves Undo intact.
 function alreadyActiveWorkspace(
   deps: UiHandlerDeps,
   guard: WorkspaceLifecycleService,
@@ -676,10 +676,12 @@ function alreadyActiveWorkspace(
   const current = activeForRepeatCheck(guard, ctx.correlationId);
   if (
     current?.instance.workspaceId !== workspaceId ||
-    current.instance.executionLocation !== "local" ||
-    current.instance.lifecycleState !== "active"
+    current.instance.lifecycleState !== "active" ||
+    current.instance.lock !== null
   )
     return undefined;
+  if (current.instance.executionLocation !== "local")
+    assertRegisteredRoot(deps, current.instance.repositoryRoot, ctx.correlationId);
   recordUnchangedSelection(deps, current, ctx.correlationId);
   return {
     status: 200,
@@ -708,6 +710,8 @@ interface InPlaceSelectionRequest {
   readonly body: Record<string, unknown>;
   readonly withBranch: boolean;
   readonly readmit?: (() => void) | undefined;
+  readonly preserveCheckout?: true | undefined;
+  readonly confirmTaskBranch?: boolean | undefined;
 }
 
 // Reads an in-place selection (Local checkout, folder) and admits it against the coding runtime.
@@ -717,18 +721,21 @@ async function readInPlaceSelection(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   guard: WorkspaceLifecycleService,
-  { body, withBranch, readmit }: InPlaceSelectionRequest,
+  { body, withBranch, readmit, preserveCheckout, confirmTaskBranch }: InPlaceSelectionRequest,
 ): Promise<InPlaceSelection> {
   const root = requireSafeField(body.root, "root");
   const requestedBy = requireSafeField(body.requestedBy, "requestedBy");
   const resolved = await resolveRoot(deps.store, root, deps.redactor, ctx.correlationId);
   readmit?.();
   const branch = withBranch ? requireSafeField(body.branch, "branch") : undefined;
-  const current = alreadyActiveSelection(
-    activeForRepeatCheck(guard, ctx.correlationId),
-    resolved.realRoot,
-    branch,
-  );
+  const current =
+    confirmTaskBranch === true
+      ? undefined
+      : alreadyActiveSelection(
+          activeForRepeatCheck(guard, ctx.correlationId),
+          resolved.realRoot,
+          branch,
+        );
   if (current !== undefined) {
     recordUnchangedSelection(deps, current, ctx.correlationId);
     return { body, realRoot: resolved.realRoot, requestedBy, current, release: noReservation };
@@ -739,7 +746,7 @@ async function readInPlaceSelection(
       ? undefined
       : await reserveLocalWorkspaceSelection(
           deps,
-          { root: resolved.realRoot, branch },
+          { root: resolved.realRoot, branch, preserveCheckout },
           ctx.correlationId,
         );
   const release = await admitWorkspaceSelection(deps, ctx.correlationId, checkoutRelease, readmit);
@@ -764,20 +771,58 @@ export async function handleSelectLocalCheckout(
       correlationId: ctx.correlationId,
     },
     async () => {
+      const body = await readJsonObject(ctx.req);
+      const confirmTaskBranch = localBranchConfirmation(ctx, deps, body);
+      const preserveCheckout = body.preserveCheckout === true || confirmTaskBranch !== undefined;
       const selection = await readInPlaceSelection(ctx, deps, guard, {
-        body: await readJsonObject(ctx.req),
+        body,
         withBranch: true,
+        preserveCheckout: preserveCheckout ? true : undefined,
+        confirmTaskBranch: confirmTaskBranch !== undefined,
       });
       try {
         if (selection.current !== undefined)
           return { status: 200, body: redacted(deps, { active: selection.current }) };
-        const active = selectLocalCheckout(ctx, selectLocal, selection);
+        const active = selectLocalCheckout(ctx, selectLocal, selection, {
+          preserveCheckout,
+          confirmTaskBranch,
+        });
         return { status: 200, body: redacted(deps, { active }) };
       } finally {
         selection.release();
       }
     },
   );
+}
+
+function localBranchConfirmation(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  body: Readonly<Record<string, unknown>>,
+): ((workspace: BoundWorkspaceView) => void) | undefined {
+  if (body.continueTaskId === undefined && body.previousTaskBranch === undefined) return undefined;
+  const history = deps.codingHistory;
+  const requireSession = (): void => {
+    if (resolveAppSessionReadAuthority(deps, ctx.req, { refreshInactivity: false }) === undefined)
+      throw new TaskWorkspaceError(
+        "BROWSER_SESSION_REQUIRED",
+        "Connect a browser to use this route.",
+      );
+  };
+  requireSession();
+  if (history === undefined)
+    throw new TaskWorkspaceError("WORKSPACE_NOT_FOUND", "Task unavailable.");
+  const id = requireSafeField(body.continueTaskId, "continueTaskId");
+  const previous = requireSafeField(body.previousTaskBranch, "previousTaskBranch");
+  return (view): void => {
+    requireSession();
+    history.confirmCheckoutTaskBranch(
+      id,
+      previous,
+      view,
+      ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
+    );
+  };
 }
 
 /**
@@ -788,6 +833,10 @@ function selectLocalCheckout(
   ctx: RouteContext,
   selectLocal: NonNullable<WorkspaceLifecycleService["selectLocal"]>,
   selection: InPlaceSelection,
+  binding: Pick<
+    Parameters<NonNullable<WorkspaceLifecycleService["selectLocal"]>>[0],
+    "preserveCheckout" | "confirmTaskBranch"
+  >,
 ): ActiveWorkspaceView {
   const { body, realRoot, requestedBy } = selection;
   const branch = requireSafeField(body.branch, "branch");
@@ -798,6 +847,7 @@ function selectLocalCheckout(
       requestedBy,
       placeChosen: placeChosen(body),
       checkoutRelease: selection.checkoutRelease,
+      ...binding,
       ...(ctx.correlationId === undefined ? {} : { correlationId: ctx.correlationId }),
     });
   } catch (error) {

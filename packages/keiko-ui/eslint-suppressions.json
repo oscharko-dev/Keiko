@@ -66,9 +66,6 @@
     "@typescript-eslint/explicit-function-return-type": {
       "count": 3
     },
-    "complexity": {
-      "count": 1
-    },
     "max-lines-per-function": {
       "count": 4
     }
@@ -90,16 +87,6 @@
     "complexity": {
       "count": 1
     },
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
-  "src/app/components/desktop/VoiceDialogMode.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
-    }
-  },
-  "src/app/components/desktop/VoiceDialogMode.tsx": {
     "max-lines-per-function": {
       "count": 1
     }
@@ -234,7 +221,7 @@
       "count": 9
     },
     "max-lines-per-function": {
-      "count": 11
+      "count": 10
     }
   },
   "src/app/components/desktop/hooks/useDialogTabTrap.ts": {
@@ -258,12 +245,7 @@
   },
   "src/app/components/desktop/hooks/useEditorThemeVariant.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 5
-    }
-  },
-  "src/app/components/desktop/hooks/useEditorThemeVariant.ts": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
+      "count": 3
     }
   },
   "src/app/components/desktop/hooks/useModalInteractionLock.ts": {
@@ -483,9 +465,6 @@
     }
   },
   "src/app/components/desktop/modals/GatewaySetupDialog.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    },
     "complexity": {
       "count": 4
     },
@@ -641,16 +620,6 @@
       "count": 3
     }
   },
-  "src/app/components/desktop/widgets/cards/EditorDiffSurface.test.ts": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 3
-    }
-  },
-  "src/app/components/desktop/widgets/cards/EditorDiffSurface.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/widgets/cards/EditorEmptyState.tsx": {
     "max-lines-per-function": {
       "count": 1
@@ -705,7 +674,7 @@
       "count": 19
     },
     "complexity": {
-      "count": 15
+      "count": 13
     },
     "max-lines-per-function": {
       "count": 9
@@ -803,7 +772,7 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 2
+      "count": 1
     }
   },
   "src/app/components/desktop/widgets/cards/MultiRootFilesWidget.a11y.test.tsx": {
@@ -920,11 +889,6 @@
       "count": 1
     }
   },
-  "src/app/components/desktop/widgets/cards/git-client/ConnectPanel.tsx": {
-    "max-lines-per-function": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/widgets/cards/git-client/DiffPane.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
       "count": 1
@@ -934,9 +898,6 @@
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/GitClientWindow.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
-    },
     "complexity": {
       "count": 2
     },
@@ -949,7 +910,7 @@
       "count": 1
     },
     "max-lines-per-function": {
-      "count": 2
+      "count": 1
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/NewBranchDialog.tsx": {
@@ -969,9 +930,6 @@
     }
   },
   "src/app/components/desktop/widgets/cards/git-client/git-client-ui.tsx": {
-    "complexity": {
-      "count": 1
-    },
     "max-lines-per-function": {
       "count": 1
     }
@@ -1311,10 +1269,10 @@
   },
   "src/app/components/desktop/widgets/panels/SearchPanel.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
+      "count": 1
     },
     "complexity": {
-      "count": 2
+      "count": 1
     },
     "max-lines-per-function": {
       "count": 1

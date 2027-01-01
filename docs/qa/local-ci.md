@@ -41,11 +41,38 @@ The headline says `PASSED: every job` only when nothing was left unchecked. Othe
 CHECKED`, never under `PASSED`. A job whose condition is false is listed under `SKIPPED`, so every job of
 the triggered workflows is accounted for. With `--job`, the jobs left out are one line with their number.
 
+## Standalone analysis before a push
+
+Run from a clean committed checkout with dependencies installed.
+
+```bash
+npm run check:before-push -- --group analysis
+npm run check:before-push -- --group workflows origin/dev
+npm run check:before-push -- --group codeql origin/dev
+```
+
+The first invocation runs both groups. The optional last argument supplies the base revision.
+The analysis group also judges changed lines for two PowerShell rules that only SonarCloud measures
+(negation with `!`, function complexity) and fails on them. A command-line value that reaches a
+process, path, database or address unchecked is named as a warning
+(`node scripts/check-sonarcloud-only-rules.mjs <base> [head]` lists both).
+
+The workflow group checks the CI actionlint version on PATH and runs the pinned offline zizmor
+audit over the checkout. The checkout check examines every job in a changed workflow with a
+privileged trigger, even a job whose own condition rules out that event. CodeQL uses the default
+bundle pinned for the two CI languages, materializes tracked sources, tests included, and times
+each selected language. A missing tool, analysis error, incomplete SARIF or reported alert
+stops the command. The actions analysis reads every tracked workflow and action. The
+javascript-typescript analysis reads only the changed scripts, because the whole tree took more
+than 50 minutes on a four-core machine: a data flow that runs through an unchanged file is seen
+on GitHub only, and the command says so. The hosted comparison can distinguish older alerts. These groups can run before the independent
+review. Each group reports only its own verdict.
+
 ## The quick check
 
 `npm run check:before-push` is red unless the local review of exactly the pushed content is recorded
 ([`pre-push-review.md`](pre-push-review.md), "The record"; a listed contributor's clone gets a hint). It also runs in this checkout the repository checks
-of the same workflows that need no container, except lint, then their secret scan, the tests that only read the repository and the
+of the same workflows that need no container, then their secret scan, the tests that only read the repository and the
 tests of every package the change reaches. On a 16-core Mac a run takes a quarter of an hour or more. A caller that runs the complete package and interface tests itself adds `-- --without-suites`: the run then names those tests as not run. The tests that only read the repository are the test files in
 `scripts/__tests__`, `tests/architecture`, `tests/design-system`, `tests/qa` and `tests/scripts` that
 themselves import no socket module and start no program but Git (a helper they import may), so a new guard
@@ -53,24 +80,39 @@ is included by itself, and every test file whose head says `// quick-check: guar
 needs a program or lives in a package. The guards of `keiko-ui` are not among them; they run with its
 package tests. On Windows these tests are not proven and therefore not run. It builds the packages and the UI once, because evidence such as
 the editor release evidence can only be judged on a fresh build. It finds stale generated files, stale
-evidence, type errors and SonarJS findings. `-- --list` shows what it runs and what it leaves out, with the
+evidence, type errors and the findings of the SonarJS lint plugin, which has only part of the analyzer's rules
+([`local-sonar.md`](local-sonar.md)). Where Docker runs it also runs `gates:sonar` against the merge base,
+so a finding on any line of a changed file is red, an old one included. It lints the parts of the repository lint
+the change grows (the ones owning its files, and the root part) and is red above 95 % of their memory budget.
+A machine without Docker or with less than 14 GiB of memory ends incomplete (exit status 3), never green.
+The package and interface tests measure as the coverage jobs do, a changed script is measured by the
+tests that import it, and new code below 85 % is red, a renamed file counted as new.
+`keiko-ui`'s own lint is not among them. `-- --list` shows what it runs and what it leaves out, with the
 reason. A command added to a step of a Linux job is included without a change here when its name says that it
 is a check: `npm run check:…`, `verify:…`, `typecheck`, `format:check` or `node scripts/check-…`. Commands of
-macOS and Windows jobs and of repository actions are not read. Coverage, package surface, the latency
+macOS and Windows jobs and of repository actions are not read. The repository's coverage floors, package surface, the latency
 and scale checks and checks that need a token stay out; `-- --list` names each. The context quality check
 holds time limits of its own, so it runs with nothing beside it. The secret scan is the job
 `secret-scan` of `ci.yml`: the same Gitleaks release, `.gitleaks.toml` and both scans, over the branch's
 commits and over the one commit a squash merge would add, in a fresh checkout with none of your Git
 settings. Its archive is downloaded once, checked against the pinned SHA-256 and kept in
 `~/.cache/keiko/gitleaks`. A scan that cannot run, reports an error or reads fewer commits than add
-text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. Commit first: it refuses uncommitted
+text or a new binary file is red, and so is a shallow clone, which may lack history the job scans. The workflow
+scan is the zizmor step of `workflow-hygiene.yml`: the version and configuration it pins, run with `uvx` or an
+installed `zizmor` of that version, without the audits that ask GitHub. A finding is red; a machine with
+neither program is told that the run is incomplete. The check runs the pinned actionlint binary from PATH, and needs
+`shellcheck` there too: without it actionlint skips every finding in a `run` step and says nothing. A change
+under `design-system/`, to the interface or editor sources, or to the interface's tokens and public assets also
+runs the design-system reference tests in Chromium, which GitHub runs only inside its browser smoke jobs (their
+WebKit run is left to GitHub); without Playwright's Chromium the run is incomplete. The SHA search runs in the local CI job. Commit first: it refuses uncommitted
 work, because that is not what you push. It also refuses a clone whose release tags differ from those of
 the repository the root manifest names, which in a fork is not `origin`: the support registry history and what takes it over are derived from them, so a missing tag
 leaves them stale without anything looking stale. It asks that repository for the tags; no answer is a refusal too.
 The release-only checks (`check-release-pr-evidence.mjs`) run here with the branch's base, so a release
 cut whose committed performance evidence fails them is red before the push (on other branches they
 warn); the evidence itself is renewed on its reference environment
-([`perf-evidence.md`](perf-evidence.md)). It runs in two stages: first what has turned pull requests red,
+([`perf-evidence.md`](perf-evidence.md)). The performance evidence gates, which CI runs on `dev` only,
+run here with the branch's base: a change that touched a measurement and left its evidence stale is red. It runs in two stages: first what has turned pull requests red,
 then the slow checks that have not (formatting, the supply chain, the native type check).
 After the first stage it says what is red and what is still unchecked.
 
@@ -153,12 +195,16 @@ the memory and processor seconds of each Linux job.
 
 ## What it cannot check
 
-- Windows and Intel Mac jobs, and jobs whose subject is a Linux x64 binary on Apple silicon.
+- Windows jobs and jobs whose subject is a Linux x64 binary on Apple silicon.
+- Intel Mac jobs. CI's portable secure-read Intel leg exists only in nightly full control,
+  on its schedule or when started by hand. The local pull-request plan has three secure-read
+  legs. Nightly full control can surface an Intel-only failure after integration. The portable
+  release workflow keeps its Intel checks.
 - Published actions other than checkout, Node.js, cache and artifacts, among them zizmor, the OSV scanner
   and CodeQL.
 - macOS jobs that need administrator rights.
 - Steps that need a secret or the workflow token: the SonarCloud analysis, attestations, dependency
-  review. Run `npm run gates:sonar` as well ([`local-sonar.md`](local-sonar.md)).
+  review. The quick check runs `gates:sonar` where Docker runs ([`local-sonar.md`](local-sonar.md)).
 - The aggregate `ci` job, because it judges jobs that did not run here.
 - Repository variables. They read as empty here. While `KEIKO_CI_FULL_TESTS` is set on GitHub, the pull
   request runs every test and this command only those the change selects.
@@ -221,26 +267,15 @@ The red one must fail in the same job for the same reason.
 ## Signed proofs from the project's Mac
 
 Two checks behind the required `ci` check are answered by the project's own Mac:
-`Portable secure-read smoke (macos-arm64)` and `Cross-platform smoke (macos-latest)`. An answered leg
-keeps its name, runs on a Linux runner and passes only with a signed proof for this exact tree. Keys,
-checks and calibrations are in [`docs/qa/mac-proof.json`](mac-proof.json). The repository variable
-`KEIKO_MAC_PROOF=off` puts both legs back on a hosted Mac, after "Re-run all jobs": a re-run of failed
-jobs keeps who answers.
-
-The Mac proves a head after its push, so on a pull request a leg our Mac answers waits for the
-proof: the smoke leg at most 30 minutes, the secure-read leg at most 20. Without a proof by then the
-leg is red. Prove the head and re-run the failed jobs, or take a hosted Mac with the switch above.
-The legs for Linux and Windows do not wait for it, and each check keeps one name, carried by one job.
-
-The push run of `dev` does not wait: without a proof that counts then, a hosted Mac does the check.
-A proof that stops counting between that question and the leg's own turns the leg red; "Re-run all
-jobs" asks anew. A release, a change of the version in `package.json`, always runs the smoke leg on a
-hosted Mac, and no proof of it is signed.
-
-A leg stays on a hosted Mac where no proof could count: a pull request from a fork or a Dependabot
-branch, whose code must not run on our Mac; one that touches a check or its verification; a check
-that `dev` has no key, macOS or step for, or whose proof is there and refused for anything but its
-age; and the nightly and dispatched runs.
+`Portable secure-read smoke (macos-arm64)` and `Cross-platform smoke (macos-latest)`. A pull request into `dev` and an integration push there allocate Linux for these
+two Apple Silicon decisions. The verifier of dev still checks the registered
+identity, signing key, tree, workflow, runtime and every required step. An
+accepted proof is required a second time in the leg. A refusal, fork, disabled
+verification (`KEIKO_MAC_PROOF=off`), or missing proof produces a summary
+saying the head was not measured on macOS. A new measurement needs its own
+decision on a new run. Linux and Windows keep their native work. Scheduled full
+control runs the Apple Silicon and Intel measurements on GitHub every night.
+The register and calibrations are in [mac-proof.json](mac-proof.json).
 
 ```bash
 node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <program> \
@@ -264,21 +299,28 @@ The command needs a macOS VM it can clone:
 
 Without these the command answers `NOT CHECKED` and publishes nothing.
 
+For the release boundary, the isolated guest must also allow the SSH account to
+run noninteractive `sudo -n` and start without the `keikoqa` user or home. The host checks both before
+installing tools. Only the guest creates that standard account. Keep the signing key on the host.
+
+See [the release operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root) for the staging digest, separate purposes and signature transport.
+
 Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`) must lie inside
 the working directory, the home folder or the temporary folder, after links are followed.
 
 Sign from a clean checkout of the current `dev`, best a clone used for nothing else: the command
 refuses any other. It takes nothing from the checkout's installed packages: the one parser it needs is
 downloaded as `dev`'s lockfile pins it and checked against that digest. It starts no VM while one of
-an earlier run is still running, and none for a `dependabot/` head. To have the pull request's run
-green at once, push the commit to a branch of its own first, prove it, and then push it to the pull
-request's branch. A proof made later counts too, as long as `dev` has not moved since the run started:
-re-run the failed job. Once it has, update the branch, which starts a new run.
+an earlier run is still running, and none for a `dependabot/` head. To attach the measurement to a pull request's current head, publish its proof
+before the verifier decides. If it arrives later, use “Re-run all jobs” so both
+decision jobs and both summaries see it. Once `dev` has moved, update the branch
+and sign its current candidate.
 
 For the push run of `dev` give the commit of that run as `--head`. A commit `dev` holds is proven as
 its own change on the commit before it, also after `dev` has moved on, as long as `ci.yml` is still
-the one that commit has. Once `ci.yml` of `dev` differs, no proof can count for that run: "Re-run all
-jobs" moves its leg to a hosted Mac.
+the one that commit has. Once `ci.yml` on `dev` differs,
+the deferred result identifies the missing measurement. Nightly full control
+uses the current workflow.
 
 The command clones the base VM, fetches `dev` and the head from the public repository inside it, and
 runs the job's steps one after another over SSH, with the pinned Node.js and only the variables of the
@@ -308,11 +350,9 @@ for the proof:
   pull request cannot bring its own, and taking a key or a check off `dev` counts at once.
 - Nothing of the pull request runs for this: no setup action that starts tools inside the checkout and
   no script of its tree. The verifier runs on the Node.js of the runner image.
-- On a pull request into `dev` from a branch of this repository that is no Dependabot branch, each
-  job hands its leg to our Mac while a proof counts or can still come. That includes a release for
-  the secure-read leg and never for the smoke leg. The push run of `dev` hands a leg over only while a
-  signed proof counts at that moment, unless it reuses a result of a hosted Mac. If a job cannot tell,
-  for example while `dev` has no verifier yet or no key, the leg runs on a hosted Mac.
+- A pull request into `dev` from this repository may present a signed proof where
+  the decision permits it. The summary distinguishes an absent measurement from
+  a valid proof. A fork or a Dependabot branch never runs on the project's Mac.
 - A push run of `dev` judges what `dev` already holds, so there a change to the verification is
   answered under its own rules, and only for one commit on the previous `dev`. The same tree as a
   proven merge needs no new proof. The tag and publish workflows run their own jobs and read no proof,
@@ -324,8 +364,11 @@ for the proof:
 
 What stays open:
 
-- The Mac signs what it observed. Whoever controls that account can sign anything, also for a release,
-  so only a head that the coordinator or the pull request's thread named is proven there.
+- The Mac signs what it observed. Whoever controls that account can sign anything a pull request is
+  judged by, so only a head that the coordinator or the pull request's thread named is proven there. A
+  release has a key of its own, which the release owner must create so that each use asks for
+  their confirmation
+  ([operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root)).
 - The VM has the network access of the Mac's NAT: code in it can reach services the Mac or the local
   network offers.
 - The workflow is the pull request's own, as for every check of `ci.yml`: a change that removes a job
@@ -334,8 +377,7 @@ What stays open:
   proof states the guest's versions; the nightly run keeps the hosted side in view.
 - The `dev` run after the merge reuses, for the identical tree, the successful jobs and matrix legs
   that ADR-0178 lists, also from a pull request run that failed elsewhere. A leg answered by a proof
-  is not among them: it is checked against the key and the signer of that moment, and after a switch to
-  `off` it runs on a hosted Mac.
+  is not among them: it is checked against the key and the signer of that moment, and disabling local proof defers measurement to nightly full control.
 
 ## Coverage jobs proven while GitHub runs (built, switched off)
 
@@ -435,3 +477,97 @@ What stays open:
   needs a virtual machine of its own, which the runner does not use yet. On that Mac, run `ci:local`
   only on code you would run there directly.
 - Nothing compares Mac and GitHub regularly after the switch-on.
+
+## Pull-request step parity and first failures
+
+Actionlint, CodeQL, the workflow guard and the CLI review describe the target preflight below.
+Inventory at the head of #5039. Read a row by job id, then count the workflow's
+`steps` from one, including conditional and unnamed steps. The ranges cover every step of every
+PR job, including each matrix leg. A job condition can still remove a leg. See
+`npm run ci:local -- --list` for the current plan and the run report for actual omissions.
+The [required contexts](../../CONTRIBUTING.md) are a subset. For a PR into dev, use the following
+tool, version and input comparisons for **each** step in the range, applying the specific exceptions first.
+
+| Code | Local counterpart                                                                                        | Same tool                                                | Same version                                                                        | Same input                                                                                                                       |
+| ---- | -------------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ----------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------- |
+| R    | `ci:local` executes the checked-in run block or supported composite, including the same matrix arguments | Yes                                                      | Same lock and governed Node for npm commands. System tools depend on image and host | Local merge candidate, equivalent files only with current base. Local event, refs, cache, history, runner and network can differ |
+| A    | Local checkout, setup-node, cache, upload and download in `scripts/lib/ci-local/actions.mjs`             | Substitute                                               | No action binary. Prepared dependency image uses the lock                           | Local Git and artifacts, no hosted proof or service state                                                                        |
+| G    | GitHub event, permissions, proof, results, attestation, token, hosted action or service                  | No local verdict                                         | No                                                                                  | No                                                                                                                               |
+| W    | Windows runner commands                                                                                  | Same repository commands on a matching Windows host only | Host dependent                                                                      | Neither the Mac nor Linux reproduces that host                                                                                   |
+| M    | Native runner or matrix                                                                                  | R on supported legs, W on Windows                        | CPU and installed system tools can differ                                           | Native file system, sandbox and timing can differ                                                                                |
+| S    | Local SonarQube via `npm run gates:sonar` and the local new-code coverage calculation                    | Partial                                                  | Local plugins can differ from Cloud                                                 | Changed source and local coverage, separate quality profile and baseline                                                         |
+
+Every range below inherits A for every occurrence of the six supported action names above
+(including cache/restore). Other published actions inherit G. Repository shell and composite steps
+inherit R only where the local runner understands their settings and inputs. A skipped prerequisite,
+unsupported expression or unsupported action input removes parity from its consumers. The local
+runner reports these as unchecked. Run `npm run check:before-push -- --list` for the smaller checkout
+plan, including each extracted command and reason for omission. It uses HEAD against the merge base.
+
+| [ci.yml](../../.github/workflows/ci.yml) job              | Steps and exceptions                                                                                                                                                    |
+| --------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| protected-branch-gate                                     | 1 G                                                                                                                                                                     |
+| change-scope                                              | 1–12 R, 5, 9 and 10 G for candidate fetch and reproduction metadata                                                                                                     |
+| verified-tree                                             | 1–8 R, 4–8 G for hosted proofs and reuse decisions. Local jobs measure again                                                                                            |
+| measurement-records                                       | 1–11 R, 7–9 push only, 3 depends on merge identity                                                                                                                      |
+| semantic-duplication, repository-lint, sonar-rules-engine | 1–6 R each, including lint shards and full rule scan                                                                                                                    |
+| secret-scan                                               | 1–8 R. Quick scan also uses the pinned Gitleaks and checks history and squash                                                                                           |
+| core-quality                                              | 1–39 R, including repository gates and generation. Runner enforcement and timed measurements depend on host                                                             |
+| sonar-early                                               | 1–7 R, 8 S                                                                                                                                                              |
+| mac-coverage, mac-smoke-proof, mac-proof                  | 1–2 G each for the proof, measure locally without reuse                                                                                                                 |
+| coverage-first                                            | 1 R                                                                                                                                                                     |
+| coverage-packages, coverage-ui                            | 1–15 R each, hosted proof restoration G, run fresh shards                                                                                                               |
+| coverage-scripts                                          | 1–16 R, same proof exception                                                                                                                                            |
+| coverage-sonar                                            | 1–37 R, 7 and 9 G for hosted failures and job outcomes, 20–22 need shard evidence, 27–28 R, 29–36 use S for analysis and G for Cloud evidence, 37 push or dispatch only |
+| portable-secure-read                                      | 1–14 M, 1 and 3–4 G, 9 W                                                                                                                                                |
+| hotfix-lane                                               | 1–12 R when selected, admission depends on event                                                                                                                        |
+| plan-checks                                               | 1–11 R, 6 and 8 G for hosted shard disposition and proof                                                                                                                |
+| ci                                                        | 1 G, aggregate of required outcomes                                                                                                                                     |
+| build-scan-sbom-smoke                                     | 1–34 R, including static export and install smoke. Registry audit uses live data. The initial page ceiling stays 349184 B                                               |
+| cross-platform-smoke                                      | 1–35 M, 2–3 G, 16 and Windows-specific legs W                                                                                                                           |
+| firefox-smoke, webkit-smoke                               | 1–11 R each, both shards per engine                                                                                                                                     |
+| ui                                                        | 1–21 R, 1 and 19 G, 17–18 and 20 push only. Chromium smoke at 15                                                                                                        |
+| ui-journeys                                               | 1–15 R, 1 G                                                                                                                                                             |
+| sbom-provenance                                           | Push only, 1–6 G for hosted artifact provenance                                                                                                                         |
+
+| Other workflow and job                                                                                                                                                                                                                                                                                            | Steps and exceptions                                                                                                                                                                                                                                                                                              |
+| ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [workflow-hygiene](../../.github/workflows/workflow-hygiene.yml)                                                                                                                                                                                                                                                  | 1 A, 2–3 actionlint 1.7.12 on all workflow yml files (Linux download digest in CI, local binary version check), 4 R SHA grep, 5–6 R anchors and branch parity, 7 zizmor 1.26.1 with the same config offline (network audits differ), 8 G OSV v2.7.1 action and live database, 9–10 G event text and measured base |
+| [codeql](../../.github/workflows/codeql.yml) Analyze                                                                                                                                                                                                                                                              | 1 A, 2–3 init and analyze v4.39.7 for actions and javascript-typescript, build mode none, default suite. Local CLI database and default queries cover source. Action version alone does not establish CLI or pack equality. GitHub compares alerts with its own baseline                                          |
+| [dependency-review](../../.github/workflows/dependency-review.yml) dependency-review                                                                                                                                                                                                                              | 1 A, 2 R reviewed licenses, 3 G dependency graph diff v5.0.1                                                                                                                                                                                                                                                      |
+| [main-promotion](../../.github/workflows/main-promotion.yml) only-dev-may-merge-to-main                                                                                                                                                                                                                           | PRs into main only, 1 G source repository and branch                                                                                                                                                                                                                                                              |
+| [portable-assets](../../.github/workflows/portable-assets.yml), [windows-governed-checks](../../.github/workflows/windows-governed-checks.yml), [windows-native-toolchain](../../.github/workflows/windows-native-toolchain.yml), [workbench-journeys](../../.github/workflows/workbench-journeys.yml) input-plan | 1–5 R each, 4–5 G for the hosted merge ref and token                                                                                                                                                                                                                                                              |
+| portable-assets release-files                                                                                                                                                                                                                                                                                     | 1–9 R, 4–9 G, depend on the workflow token, artifacts, attestation and prior hosted review                                                                                                                                                                                                                        |
+| portable-assets attest-release-files, attest-npm-root                                                                                                                                                                                                                                                             | 1–9 and 1–6 respectively, R preparation and G attestation                                                                                                                                                                                                                                                         |
+| portable-assets stage, stage-npm-root                                                                                                                                                                                                                                                                             | 1–21 M and 1–10 R respectively. Windows toolchain W, PR artifact identities G                                                                                                                                                                                                                                     |
+| windows-governed-checks governed-checks, windows-native-toolchain verify                                                                                                                                                                                                                                          | 1–8 and 1–9 W respectively                                                                                                                                                                                                                                                                                        |
+| workbench-journeys publish, review, code-task                                                                                                                                                                                                                                                                     | 1–9, 1–11 and 1–14 R respectively, including browser setup and each selected journey                                                                                                                                                                                                                              |
+| [coding-workbench-customer-shape](../../.github/workflows/coding-workbench-customer-shape.yml) pr-status                                                                                                                                                                                                          | 1 R informational shell step. Published qualification runs on other events                                                                                                                                                                                                                                        |
+| SonarCloud Code Analysis                                                                                                                                                                                                                                                                                          | S plus the local workflow checkout guard for githubactions:S7631. Local SonarJS misses Actions, PowerShell, shell and Compose. Cloud profile, evidence and final verdict G                                                                                                                                        |
+| Socket Security project report and PR alerts                                                                                                                                                                                                                                                                      | G, hosted dependency data and policy. Local lockfile, license and supply-chain checks cover only part                                                                                                                                                                                                             |
+| CodeRabbit reviews and conversations                                                                                                                                                                                                                                                                              | Local CLI on approved content of the exact diff, human verdict per finding. Hosted context, model, quota and responses may differ. Conversation resolution G                                                                                                                                                      |
+
+The PR trigger files also contain jobs for other events. The portable rehearsal, secure-read
+harness, release inputs and assembly, nightly Windows selection and the published or qualification
+jobs of customer shape have no PR step to run. The job-level conditions in the linked workflows
+decide this before checkout.
+
+### Four pull requests used as regression cases
+
+The head links open the checks at the measured revision. The entries cover failed checks and their
+dependent reds. A cancellation can make the aggregate red even when its preceding steps passed.
+
+| Pull request and head                                                                                                                                                                       | Red result and local reproduction                                                                                                                                                                                                                                                                                                                                                                                                                                                      |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| [5033, 5b7a233a](https://github.com/oscharko-dev/Keiko/pull/5033/checks?sha=5b7a233a5dd75346e13c5ffeb4d4401e7b911e18)                                                                       | ui, Firefox and WebKit shard 1, then ci. Git window axe label mismatch in both themes. Run the three `test:e2e:smoke` scripts in workflow order, including Firefox and WebKit                                                                                                                                                                                                                                                                                                          |
+| [5033, 524d6531](https://github.com/oscharko-dev/Keiko/pull/5033/checks?sha=524d653127fd0ddde265830d994ad6a513cce1ed)                                                                       | Package coverage 2/6, missing suite in Coverage and SonarCloud, then ci. Run `npm run test:coverage:packages:shard -- --shard=2/6`. The catalog digest contained the fixture sentinel in `codingRuntimeHistory.test.ts`                                                                                                                                                                                                                                                                |
+| [5034, 357cfd78](https://github.com/oscharko-dev/Keiko/pull/5034/checks?sha=357cfd787ac1ce2dc33239d7aab94b133a7c21dd)                                                                       | ci aggregation while Coverage and SonarCloud was cancelled. No failed source check in that snapshot. Only hosted job settlement can predict this verdict                                                                                                                                                                                                                                                                                                                               |
+| [5038, a164f581](https://github.com/oscharko-dev/Keiko/pull/5038) and [fca61c56](https://github.com/oscharko-dev/Keiko/pull/5038/checks?sha=fca61c568bed10f6d612313e966a589021c8d175)       | ui release smoke, then ci on both. Run `npm run test:e2e:smoke` including design-system references. The author also reports the scripts coverage failure on the first head, reproduced by `npm run test:coverage:scripts` against the customer-shape evidence list. The public job snapshot marks that shard cancelled. The final head added the missing surface and token entries                                                                                                     |
+| [5039, 44914559](https://github.com/oscharko-dev/Keiko/pull/5039/checks?sha=4491455935bb6bc36bee48671d4fe80e65c2e87b)                                                                       | Workflow hygiene failed on the two workflow_run triggers in release alignment and customer shape. Run pinned zizmor with the candidate's anchors. SonarCloud, Coverage and SonarCloud and ci failed on the three explicit checkout refs in customer shape (141, 179, 365). Run the workflow guard on the entire file. CodeQL flagged incomplete URL substring sanitization in `scripts/__tests__/release-publish-pipeline.test.mjs`. Analyze the entire JS/TS database including tests |
+| [5033](https://github.com/oscharko-dev/Keiko/pull/5033/files), [5034](https://github.com/oscharko-dev/Keiko/pull/5034/files), [5039](https://github.com/oscharko-dev/Keiko/pull/5039/files) | CodeRabbit comments on two UI files, five CI and documentation files and two rounds on the release package respectively. Demand CLI coverage and dispositions on every revised head, including the final test and document correction. No inline review found for 5038. A fresh review cannot guarantee identical findings                                                                                                                                                             |
+
+The old hook ran generated-file verification and SonarJS only. The quick check already read the
+zizmor pin after the first repair in #5039, but an optional hook never demanded that run. Neither
+path required the browser smokes, CodeQL or a completed CLI review. Even a perfect local record
+can only attest to locally measurable inputs. Later base changes, remote service state, cancellations
+and new reviewer judgments remain possible.

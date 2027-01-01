@@ -193,6 +193,7 @@ export const MEMORY_LEARN_RELATION_LABELS = [
 ] as const satisfies readonly FactRelationLabel[];
 
 export const MEMORY_LEARN_CHANGE_BASES = [
+  // Historical values retained to read Activity Log reports from before #4205.
   "reversed",
   "number-changed",
   "polarity-changed",
@@ -200,6 +201,7 @@ export const MEMORY_LEARN_CHANGE_BASES = [
   "stated-change",
   "completed-change",
   "validity-changed",
+  // Current learning records an added reason or a model-labelled replacement.
   "details-added",
   "labelled-change",
 ] as const satisfies readonly FactChangeBasis[];

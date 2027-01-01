@@ -33,6 +33,26 @@ function capsule(overrides: Partial<CapsuleListEntry> = {}): CapsuleListEntry {
 describe("capsuleRowState", () => {
   it.each([
     [{ lifecycleState: "indexing" }, "processing", "run", "pause"],
+    [
+      {
+        lifecycleState: "ready",
+        knowledgePod: {
+          readiness: "degraded",
+          queryEmbeddingAllowed: false,
+          reindexRecommended: false,
+          counts: {
+            capsuleCount: 1,
+            sourceCount: 1,
+            documentCount: 0,
+            chunkCount: 0,
+            vectorCount: 0,
+          },
+        },
+      },
+      "needs-processing",
+      "warn",
+      "process-now",
+    ],
     [{ lifecycleState: "ready" }, "ready", "ok", "use-in-chat"],
     [{ lifecycleState: "draft" }, "needs-processing", "warn", "process-now"],
     [{ lifecycleState: "stale" }, "needs-processing", "warn", "process-now"],
@@ -43,6 +63,21 @@ describe("capsuleRowState", () => {
     const state = capsuleRowState(capsule(overrides));
     expect(state).toMatchObject({ kind, tone, next });
   });
+
+  it.each(["ready", "error"] as const)(
+    "shows an abandoned %s Pod as Interrupted",
+    (lifecycleState) => {
+      const interrupted = capsule({
+        lifecycleState,
+        latestRun: run({ status: "failed", lastErrorCode: "INDEXING_INTERRUPTED" }),
+      });
+      expect(capsuleRowState(interrupted)).toMatchObject({
+        kind: "interrupted",
+        tone: "warn",
+        next: "continue",
+      });
+    },
+  );
 
   it("asks for processing again, in amber, when the search model changed under the run", () => {
     const stopped = capsule({
@@ -102,6 +137,35 @@ describe("capsuleRowState", () => {
   });
 });
 
+// A pod filled from Jira or Confluence has no folder: a run over its files cannot read anything.
+describe("capsuleRowState — a pod filled by a connector", () => {
+  const connectorPod = (overrides: Partial<CapsuleListEntry>): CapsuleListEntry =>
+    capsule({ connectorAuthRef: "atlassian-cred:wiki", ...overrides });
+
+  it.each([
+    [{ lifecycleState: "stale" }, "needs-processing", "warn"],
+    [{ lifecycleState: "draft" }, "needs-processing", "warn"],
+    [{ lifecycleState: "draft", sourceCount: 0 }, "empty", "hint"],
+    [{ lifecycleState: "error" }, "failed", "danger"],
+    [{ lifecycleState: "stale", latestRun: run({ status: "cancelled" }) }, "paused", "hint"],
+    [
+      { lifecycleState: "indexing", latestRun: run({ resumeJobId: "job-1" }) },
+      "interrupted",
+      "warn",
+    ],
+  ] as const)("offers the sync for %o and keeps the state %s (%s)", (overrides, kind, tone) => {
+    expect(capsuleRowState(connectorPod(overrides))).toMatchObject({ kind, tone, next: "sync" });
+  });
+
+  it.each([
+    [{ lifecycleState: "ready" }, "use-in-chat"],
+    [{ lifecycleState: "indexing", latestRun: run() }, "pause"],
+    [{ lifecycleState: "deleting" }, undefined],
+  ] as const)("leaves a step that reads no folder alone for %o", (overrides, next) => {
+    expect(capsuleRowState(connectorPod(overrides)).next).toBe(next);
+  });
+});
+
 describe("capsuleRowState — long runs (knowledge-pods.html#mock-long-states)", () => {
   it("reads a run Keiko stopped by being closed as Interrupted, amber, with Continue", () => {
     const state = capsuleRowState(
@@ -135,6 +199,28 @@ describe("capsuleRowState — long runs (knowledge-pods.html#mock-long-states)",
       capsule({ latestRun: run({ status: "succeeded", finishedAt: 2, failedDocuments: 1 }) }),
     );
     expect(state).toMatchObject({ kind: "partly-read", tone: "warn", next: "show" });
+  });
+
+  it.each([
+    [0, 1, "ready", "use-in-chat"],
+    [1, 0, "partly-read", "show"],
+  ] as const)(
+    "uses %i current unreadable documents instead of the run's count of %i",
+    (failedDocuments, historicalCount, kind, next) => {
+      const current = {
+        ...capsule({ latestRun: run({ status: "succeeded", failedDocuments: historicalCount }) }),
+        failedDocuments,
+      };
+      expect(capsuleRowState(current)).toMatchObject({ kind, next });
+    },
+  );
+
+  it("reads a pod that still answers after a failed run with unreadable files as Partly read", () => {
+    const current = {
+      ...capsule({ latestRun: run({ status: "failed", failedDocuments: 1 }) }),
+      failedDocuments: 1,
+    };
+    expect(capsuleRowState(current)).toMatchObject({ kind: "partly-read", tone: "warn" });
   });
 
   it("keeps a failed run red with Try again, and a clean run Ready", () => {

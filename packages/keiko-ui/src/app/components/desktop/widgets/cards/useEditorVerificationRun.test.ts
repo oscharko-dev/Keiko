@@ -503,6 +503,11 @@ describe("useEditorVerificationRun", () => {
         await result.current.revokeWorkspaceScriptTrust();
       });
       await tick();
+      expect(result.current.statusBarRun).toMatchObject({
+        label: "Verification: workspace trust update failed",
+        busy: true,
+      });
+      expect(result.current.verificationRunning).toBe(true);
       await act(async () => {
         FakeEventSource.instances[0]?.emit("step-started", {
           runId: "run-1",
@@ -1132,7 +1137,7 @@ describe("useEditorVerificationRun", () => {
     expect(result.current.statusBarRun?.label).toBe("Verification: cancelled");
   });
 
-  it("keeps an acknowledged cancellation visible when the terminal SSE was dismissed before DELETE returns", async () => {
+  it.each([false, true])("scopes a late DELETE to its run (restart: %s)", async (restart) => {
     vi.useFakeTimers();
     let resolveDelete: ((value: Response) => void) | undefined;
     const pendingDelete = new Promise<Response>((resolve) => {
@@ -1186,13 +1191,21 @@ describe("useEditorVerificationRun", () => {
       });
       expect(result.current.statusBarRun).toBeNull();
 
+      if (restart) {
+        fetchMock.mockImplementationOnce(() => deferredResponse().promise);
+        act(() => result.current.runWorkspaceVerification("build"));
+        await tick();
+        expect(result.current.statusBarRun?.label).toBe("Verification: starting…");
+      }
       await act(async () => {
         resolveDelete?.(response({ ok: true }));
         await Promise.resolve();
         await Promise.resolve();
       });
-      expect(result.current.verificationRunning).toBe(false);
-      expect(result.current.statusBarRun?.label).toBe("Verification: cancelled");
+      expect(result.current.verificationRunning).toBe(restart);
+      expect(result.current.statusBarRun?.label).toBe(
+        restart ? "Verification: starting…" : "Verification: cancelled",
+      );
     } finally {
       vi.useRealTimers();
     }
@@ -2110,6 +2123,36 @@ describe("useEditorVerificationRun waiting status", () => {
       await vi.advanceTimersByTimeAsync(ms);
     });
   }
+
+  it.each(["before", "after"])(
+    "restores progress when a trust warning closes %s admission",
+    async (order) => {
+      const held = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));
+      await advance(0);
+      const { result } = render();
+      await advance(0);
+      act(() => result.current.runWorkspaceVerification("typecheck"));
+      await advance(60_000);
+      expect(result.current.statusBarRun?.label).toBe(
+        "Verification: waiting for a free connection",
+      );
+      fetchMock.mockRejectedValueOnce(new Error("offline"));
+      await act(async () => {
+        await result.current.revokeWorkspaceScriptTrust();
+      });
+      expect(result.current.statusBarRun).toMatchObject({ tone: "warn", busy: true });
+      const dismiss = async (): Promise<void> => {
+        act(() => result.current.dismissStatus());
+        await advance(0);
+      };
+      if (order === "before") await dismiss();
+      held[0]?.release();
+      await advance(2_000);
+      if (order === "after") await dismiss();
+      expect(result.current.statusBarRun?.label).toBe("Verification: starting…");
+      held.forEach((admission) => admission.release());
+    },
+  );
 
   it("shows the wait only for the root that started, and puts its status back when admitted", async () => {
     const held = Array.from({ length: 4 }, () => admitDirectBrowserStream(() => undefined));

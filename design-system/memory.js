@@ -14,8 +14,8 @@
   const announce = (text) => {
     part("announcement").textContent = text;
   };
-  const scenario = get("#memory-scenario", window.HTMLSelectElement);
-  const scope = get("#memory-scope", window.HTMLSelectElement);
+  const scenario = get("#memory-scenario", window.ReferenceSelect);
+  const scope = get("#memory-scope", window.ReferenceSelect);
   const search = input("search");
   const selectAll = input("select-all");
   const keepUndo = input("keep-undo");
@@ -418,7 +418,7 @@
     part("confirm-title").textContent = all
       ? "Forget everything in every space?"
       : "Forget " + countLabel(ids.length) + "?";
-    const where = all ? "across all spaces" : "in " + scope.selectedOptions[0].textContent;
+    const where = all ? "across all spaces" : "in " + scope.selectedLabel;
     part("confirm-help").textContent =
       "This removes " +
       countLabel(ids.length) +
@@ -523,13 +523,7 @@
     link.download = "memory-" + scope.value + ".json";
     link.click();
     window.setTimeout(() => window.URL.revokeObjectURL(link.href), 1000);
-    announce(
-      "Export prepared for " +
-        scope.selectedOptions[0].textContent +
-        " · " +
-        countLabel(rows.length) +
-        ".",
-    );
+    announce("Export prepared for " + scope.selectedLabel + " · " + countLabel(rows.length) + ".");
   };
 
   scenario.onchange = () => {
@@ -610,7 +604,7 @@
     for (const chip of document.querySelectorAll(".mem-privacy")) {
       if (!(chip instanceof window.HTMLButtonElement)) continue;
       chip.disabled = !allowed;
-      chip.title = allowed
+      chip.dataset.referenceTip = allowed
         ? "Choose whether Keiko may learn from this conversation"
         : "Memory is off";
       get(".cmp-name", window.HTMLElement, chip).textContent = allowed

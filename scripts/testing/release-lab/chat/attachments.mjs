@@ -8,7 +8,10 @@ import { URL } from "node:url";
 import { ACTIVITY_LOG_UNKNOWN_CORRELATION_ID } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import { parseGatewayConfig } from "@oscharko-dev/keiko-model-gateway";
 import { expect } from "@playwright/test";
-import { openChatComposer } from "../../../../tests/e2e/support/chat-composer.ts";
+import {
+  openChatComposer,
+  pressComposerEntry,
+} from "../../../../tests/e2e/support/chat-composer.ts";
 import { startInstalledDesktop, startModel } from "../desktop/installed-desktop.mjs";
 import {
   check,
@@ -26,7 +29,7 @@ import { activate, activeSession, openChat } from "./session.mjs";
 export async function stagePicker(chat, files) {
   const [chooser] = await Promise.all([
     chat.page.waitForEvent("filechooser"),
-    chat.region.getByRole("button", { name: "Attach file", exact: true }).click(),
+    pressComposerEntry(chat.region, "attach"),
   ]);
   await chooser.setFiles(files);
 }
@@ -499,7 +502,7 @@ function posted(response, route, baseURL) {
 }
 
 function dictationAlert(page) {
-  return page.getByRole("alert").filter({ hasText: "Dictation could not be completed." });
+  return page.getByRole("alert").filter({ hasText: /^(Recording|Transcription) failed\./u });
 }
 
 function lastProviderCall(stt, count) {
@@ -551,7 +554,7 @@ export async function verifyDictationNormalization(page, stt, baseURL, composer)
   await composer.fill(SYNTHETIC_DRAFT);
   stt.state.status = 422;
   const rejected = await observedRecording(page, stt, baseURL, { count: 2, status: 502, composer });
-  await expect(dictationAlert(page)).toBeVisible();
+  await expect(dictationAlert(page).filter({ hasText: "Transcription failed." })).toBeVisible();
   check(
     !(await rejected.response.text()).includes(PROVIDER_ERROR_CANARY),
     "dictation-provider-body-in-bff",
@@ -575,7 +578,7 @@ export async function verifyDictationRejection(page, stt, baseURL, composer) {
       ),
       completeRecording(page, true),
     ]);
-    await expect(dictationAlert(page)).toBeVisible();
+    await expect(dictationAlert(page).filter({ hasText: "Recording failed." })).toBeVisible();
     await expect(composer).toHaveText(SYNTHETIC_DRAFT);
     await verifyMicrophoneReleased(page, true);
     check(uploads === 0, "dictation-invalid-audio-uploaded");

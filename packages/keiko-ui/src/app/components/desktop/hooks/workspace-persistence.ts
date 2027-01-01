@@ -38,6 +38,8 @@ import { isConnectedScopeFingerprint } from "./workspaceScopeIdentity";
 import {
   chatHandoffReferenceOf,
   codingWindowSlot,
+  followedWorktreeOf,
+  followedWorktreeText,
   isCodingWorkbenchSlot,
 } from "./codingWorkbenchSlots";
 import {
@@ -142,7 +144,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   files: ["activeFilePath", "activeDirectoryPath", "resolvedRoot", "selectionRoot", "rootBinding"],
   // The Coding Workbench can explicitly open the user-selected repository rather than an active
   // task worktree. Retain only this closed marker, never an arbitrary binding instruction.
-  governedGit: ["rootBinding"],
+  // `repositoryClosed` keeps a window whose repository the person closed on its start page.
+  governedGit: ["rootBinding", "repositoryClosed"],
   // #4271: the Workbench's own repository, branch and location selection. Without it a reload left
   // the window to whichever of the shell's project and the active task binding loaded first. A
   // Coding History pick (`historySelection`) is consumed once and stays out.
@@ -152,6 +155,7 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
   // would report the pin as the person's own pick.
   coding: [
     "repositoryPath",
+    "repositoryAliasBinding",
     "repositoryPinned",
     "targetBranch",
     "targetBranchRoot",
@@ -161,6 +165,8 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     // was created: after a reload it never moves to the person's own checkout by itself (#4931).
     "workPlacesRecorded",
     "followedWorktreeRoots",
+    // Which worktree that was: the repository alone would lead back to the branch's own.
+    "followedWorktreeTasks",
     "localWorkRoots",
     "openWorkRoots",
     "leftRunId",
@@ -172,6 +178,9 @@ const INTERNAL_CFG_KEYS: Readonly<Partial<Record<WindowType, readonly string[]>>
     // reload reconnects each window to its own runs and active workspace.
     "workbenchSlot",
   ],
+  // The pod page the window shows, by reference only; without one it shows the list. The pod itself
+  // is read again after a reload, so a deleted pod is reported and never shown from the layout.
+  localKnowledge: ["openPodId"],
   // Epic #3384 (#3401 "Review description"): the governed pull request window carries the exact
   // server-held retained description proposal it must review. Each key has a closed value shape
   // (owner/repo, positive integer, opaque reference, sha256 digest) so a reload restores the same
@@ -247,14 +256,19 @@ function sanitizeCodingRoot(value: unknown): AppWindow["cfg"][string] {
   return isLocalAbsolutePath(text) ? text : undefined;
 }
 
-function sanitizeCodingRoots(value: unknown): AppWindow["cfg"][string] {
+function sanitizeCodingRoots(value: unknown): string[] | undefined {
   if (!Array.isArray(value)) return undefined;
   const roots = value
     .slice(0, 16)
     .map(sanitizeCodingRoot)
     .filter((root): root is string => typeof root === "string");
-  // An empty list says that there is none; a list that lost an entry says nothing for certain.
-  return roots.length < value.length ? undefined : roots;
+  return roots.length === 0 && value.length > 0 ? undefined : roots;
+}
+
+// An alias binding is one identity. Its components must survive together.
+function sanitizeAliasBinding(value: unknown): string[] | undefined {
+  const roots = sanitizeCodingRoots(value);
+  return Array.isArray(value) && roots?.length === value.length ? roots : undefined;
 }
 
 // A restored branch keeps a git ref-name shape: no control character, space, `..`, leading `-`,
@@ -266,6 +280,32 @@ function sanitizeCodingBranch(value: unknown): AppWindow["cfg"][string] {
   if (typeof text !== "string" || CONTROL_CHARACTER.test(text)) return undefined;
   if (text.startsWith("-") || text.startsWith("/") || text.startsWith(".")) return undefined;
   return GIT_REF_FORBIDDEN.test(text) ? undefined : text;
+}
+
+// Local and worktree roots together: the record names no worktree of another repository.
+const MAX_CODING_WORKTREES = 32;
+const MAX_CODING_TASK_LENGTH = 512;
+
+function sanitizeCodingWorktree(value: unknown): string | undefined {
+  const worktree = followedWorktreeOf(value);
+  if (worktree === undefined) return undefined;
+  const { root, taskId, baseBranch } = worktree;
+  const task = boundedSecretFreeText(taskId, MAX_CODING_TASK_LENGTH);
+  const intact =
+    typeof task === "string" &&
+    !CONTROL_CHARACTER.test(task) &&
+    sanitizeCodingRoot(root) !== undefined &&
+    sanitizeCodingBranch(baseBranch) !== undefined;
+  return intact ? followedWorktreeText(worktree) : undefined;
+}
+
+// Keep the presence of the newer record so a missing identity still needs confirmation.
+function sanitizeCodingWorktrees(value: unknown): AppWindow["cfg"][string] {
+  if (!Array.isArray(value)) return value === undefined ? undefined : [];
+  return value
+    .slice(0, MAX_CODING_WORKTREES)
+    .map(sanitizeCodingWorktree)
+    .filter((entry) => entry !== undefined);
 }
 
 const SHA256_HEX_DIGEST = /^[a-f0-9]{64}$/u;
@@ -370,7 +410,9 @@ function sanitizeChatHandoffReference(value: unknown): string | undefined {
 
 const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueSanitizer>> = {
   "governedGit:rootBinding": sanitizeCodingRepositoryBinding,
+  "governedGit:repositoryClosed": sanitizeSetMarker,
   "coding:repositoryPath": sanitizeCodingRoot,
+  "coding:repositoryAliasBinding": sanitizeAliasBinding,
   "coding:repositoryPinned": sanitizeSetMarker,
   "coding:targetBranch": sanitizeCodingBranch,
   "coding:targetBranchRoot": sanitizeCodingRoot,
@@ -378,6 +420,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:executionLocationRoot": sanitizeCodingRoot,
   "coding:workPlacesRecorded": sanitizeSetMarker,
   "coding:followedWorktreeRoots": sanitizeCodingRoots,
+  "coding:followedWorktreeTasks": sanitizeCodingWorktrees,
   "coding:localWorkRoots": sanitizeCodingRoots,
   "coding:openWorkRoots": sanitizeCodingRoots,
   "coding:leftRunId": sanitizeOpaqueReferenceValue,
@@ -387,6 +430,7 @@ const CLOSED_CONFIG_VALUE_SANITIZERS: Readonly<Record<string, ClosedConfigValueS
   "coding:taskSeedReference": sanitizeChatHandoffReference,
   "files:rootBinding": sanitizeCodingRepositoryBinding,
   "editor:rootBinding": sanitizeCodingRepositoryBinding,
+  "localKnowledge:openPodId": sanitizeOpaqueReferenceValue,
   "governedPullRequest:descriptionOwnerAndRepo": sanitizeGitHubOwnerAndRepo,
   "governedPullRequest:descriptionPrNumber": sanitizePullRequestNumber,
   "governedPullRequest:descriptionProposalId": sanitizeOpaqueReferenceValue,
@@ -1010,6 +1054,21 @@ function persistableConfigKeys(type: WindowType): ReadonlySet<string> {
   ]);
 }
 
+// A missing root cannot establish that the window never left the person's own checkout.
+function dropUnprovenWorkPlaces(
+  type: WindowType,
+  cfg: Record<string, unknown>,
+  saved: AppWindow["cfg"],
+): void {
+  if (type !== "coding") return;
+  const lost = ["followedWorktreeRoots", "openWorkRoots", "localWorkRoots"].some((key) => {
+    const original = cfg[key];
+    const roots = saved[key];
+    return Array.isArray(original) && (!Array.isArray(roots) || roots.length !== original.length);
+  });
+  if (lost) delete saved["workPlacesRecorded"];
+}
+
 function sanitizeCfgForPersistence(type: WindowType, cfg: unknown): AppWindow["cfg"] {
   if (!isRecord(cfg)) return {};
   const persistence = WIN_META[type].persistence;
@@ -1026,6 +1085,7 @@ function sanitizeCfgForPersistence(type: WindowType, cfg: unknown): AppWindow["c
     if (out["projectPathPrivacy"] === "omit") delete out["projectPath"];
     dropPlaceholderProjectPath(cfg, out);
   }
+  dropUnprovenWorkPlaces(type, cfg, out);
   blockInvalidChatCreationModel(type, cfg, out);
   return out;
 }

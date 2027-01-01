@@ -59,6 +59,15 @@ describe("a read sent outside the shared transports' cache", () => {
     },
   );
 
+  it("repairs a refused sent picture read and checks the same address once more", async () => {
+    const { sent } = refusedOnce();
+    const { chatPictureAddress, chatPictureHeld } = await import("./chatSentPicture");
+    const address = chatPictureAddress("question", "picture");
+    await expect(chatPictureHeld(address)).resolves.toBe(true);
+    expect(sent.filter((path) => path === address)).toHaveLength(2);
+    expect(sent.filter((path) => path.endsWith("/local-session"))).toHaveLength(1);
+  });
+
   it("leaves a request that changes something to its caller", async () => {
     const { sent } = refusedOnce();
     const { sessionRead } = await import("./inflight-reads");
@@ -76,7 +85,7 @@ const OWN_FETCH: Readonly<Record<string, number>> = {
   "app/components/desktop/widgets/cards/useEditorVerificationRun.ts": 2,
   "app/relationships/api.ts": 4,
   "lib/api.ts": 1,
-  "lib/chat-turn-transport.ts": 5,
+  "lib/chat-turn-transport.ts": 4, // Turns and cancellation write. Opening the page uses sessionRead.
   "lib/clone-repository-stream.ts": 1,
   "lib/inflight-reads.ts": 5,
   "lib/quality-intelligence-api.ts": 1,

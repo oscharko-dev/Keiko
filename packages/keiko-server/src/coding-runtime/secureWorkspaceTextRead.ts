@@ -64,6 +64,7 @@ import {
   type SecureWorkspaceReadPlatform,
   type SecureWorkspaceTextReadProcessFactory,
 } from "./secureWorkspaceTextReadProcess.js";
+import { SOURCE_DIRECTORIES } from "./codingRuntimeRepositoryItemSanitizer.js";
 
 /** Same bound as the native path component scope, sufficient for one complete ancestor load. */
 export const SECURE_WORKSPACE_NATIVE_MAX_WAITERS = 64;
@@ -167,6 +168,23 @@ export interface SecureWorkspaceNativeFileIO {
   list(request: SecureWorkspaceNativeIORequest): Promise<SecureWorkspaceNativeListResult>;
 }
 
+type SecureWorkspaceDirectoryEntriesResult =
+  | { readonly ok: true; readonly entries: readonly SecureWorkspaceNativeDirEntry[] }
+  | { readonly ok: false; readonly reason: SecureWorkspaceNativeIOFailure["reason"] };
+
+export type SecureWorkspaceDirectoryEntriesRead = (
+  request: SecureWorkspaceNativeIORequest,
+) => Promise<SecureWorkspaceDirectoryEntriesResult>;
+
+const REPOSITORY_ITEM_DIRECTORIES: ReadonlySet<string> = new Set(
+  Object.values(SOURCE_DIRECTORIES).flat(),
+);
+
+interface SecureWorkspaceRepositoryItemCandidates {
+  readonly list: SecureWorkspaceDirectoryEntriesRead;
+  readonly readText: SecureWorkspaceTextReadPort["readText"];
+}
+
 export interface SecureWorkspaceTextReadPort {
   readonly forRun?: (runId: string) => SecureWorkspaceTextReadPort;
   /**
@@ -184,6 +202,10 @@ export interface SecureWorkspaceTextReadPort {
    * folder itself, under the checks of its other contained reads.
    */
   readonly listNames?: SecureWorkspaceNativeFileIO["list"];
+  /** A verified Windows text reader for one repository Markdown scan. */
+  readonly repositoryItemCandidates?: (
+    signal: AbortSignal,
+  ) => Promise<SecureWorkspaceRepositoryItemCandidates | undefined>;
   /**
    * The text of one workspace-relative file, or the closed reason it could not be read.
    *
@@ -232,19 +254,30 @@ export function exactWorkspaceRead(
   const port = runId === undefined ? source : workspaceReadForRun(source, runId);
   const readSnapshot = port.readTextSnapshot?.bind(port);
   const nativeIO = port.nativeFileIO;
-  const { listNames } = port;
+  const { listNames, repositoryItemCandidates } = port;
   return {
     ...(listNames === undefined
       ? {}
       : { listNames: exactListing(listNames.bind(port), isRunWorkspace, refusal) }),
+    ...(repositoryItemCandidates === undefined
+      ? {}
+      : {
+          repositoryItemCandidates: async (
+            signal,
+          ): Promise<SecureWorkspaceRepositoryItemCandidates | undefined> => {
+            if (!isRunWorkspace()) return undefined;
+            const source = await repositoryItemCandidates.call(port, signal);
+            if (source === undefined || !isRunWorkspace()) return undefined;
+            return {
+              list: exactListing(source.list, isRunWorkspace, refusal),
+              readText: exactTextRead(source.readText, isRunWorkspace, refusal),
+            };
+          },
+        }),
     ...(nativeIO === undefined
       ? {}
       : { nativeFileIO: exactNativeFileIO(nativeIO, isRunWorkspace, refusal) }),
-    readText: async (request): Promise<SecureWorkspaceTextReadResult> => {
-      if (!isRunWorkspace()) return { ok: false, reason: refusal };
-      const result = await port.readText(request);
-      return isRunWorkspace() ? result : { ok: false, reason: refusal };
-    },
+    readText: exactTextRead(port.readText.bind(port), isRunWorkspace, refusal),
     ...(readSnapshot === undefined
       ? {}
       : {
@@ -652,10 +685,12 @@ export function createContainedWorkspaceTextReadPort(
   return { ...bind(), forRun: bind };
 }
 
-/** `namesOnly` is set by `listNames` alone: a caller's own request never carries it. */
+/** The listing purpose is set by the server port, before a request reaches the reader. */
 interface CapturedNativeRequest extends SecureWorkspaceNativeBytesRequest {
-  readonly namesOnly?: true;
+  readonly containedListing?: "notice" | "repository-candidates";
 }
+
+type TextReadMode = "text" | "verified-text" | "snapshot";
 
 interface NativeSlotWaiter {
   readonly signal: AbortSignal;
@@ -723,6 +758,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
         list: (request) => this.nativeFileIO.list({ ...request, runId }),
       },
       listNames: (request) => this.listNames({ ...request, runId }),
+      repositoryItemCandidates: (signal) => this.prepareRepositoryItemCandidates(runId, signal),
     };
   }
 
@@ -749,9 +785,49 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   public readonly listNames = async (
     request: SecureWorkspaceNativeIORequest,
   ): Promise<SecureWorkspaceNativeListResult> => {
-    const captured = { ...captureNativeRequest(request), namesOnly: true } as const;
-    return nativeListResult(await this.nativeRead(captured, "list"), captured);
+    return this.listForPurpose(request, "notice");
   };
+
+  private async prepareRepositoryItemCandidates(
+    runId: string,
+    signal: AbortSignal,
+  ): Promise<SecureWorkspaceRepositoryItemCandidates | undefined> {
+    if (
+      this.deps.allowContainedReadOnLaunchRefusal !== true ||
+      this.deps.artifact.target !== "win32-x64" ||
+      this.deps.processFactory.probeWindowsStart === undefined ||
+      callerCancelled(signal)
+    )
+      return undefined;
+    const material = await resolveVerifiedReadMaterial(this.deps, runId);
+    if (
+      !material.ok ||
+      material.verifiedArtifact.nativeProtocol !== undefined ||
+      callerCancelled(signal)
+    )
+      return undefined;
+    const refusal = await readerStartRefusal(this.deps, material.verifiedArtifact, signal, runId);
+    if (refusal !== undefined || callerCancelled(signal)) return undefined;
+    return {
+      list: async (request): Promise<SecureWorkspaceDirectoryEntriesResult> => {
+        if (!REPOSITORY_ITEM_DIRECTORIES.has(request.relativePath))
+          return { ok: false, reason: "denied" };
+        const result = await this.listForPurpose({ ...request, runId }, "repository-candidates");
+        return result.ok
+          ? { ok: true, entries: result.entries }
+          : { ok: false, reason: result.reason };
+      },
+      readText: (request) => this.read({ ...request, runId }, "verified-text"),
+    };
+  }
+
+  private async listForPurpose(
+    request: SecureWorkspaceNativeIORequest,
+    containedListing: NonNullable<CapturedNativeRequest["containedListing"]>,
+  ): Promise<SecureWorkspaceNativeListResult> {
+    const captured = { ...captureNativeRequest(request), containedListing };
+    return nativeListResult(await this.nativeRead(captured, "list"), captured);
+  }
 
   private async nativeRead(
     request: CapturedNativeRequest,
@@ -823,12 +899,15 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     const budget = readSignal(request.signal);
     if (budget.aborted || start === "probe-failed")
       return processRunFailure(undefined, budget, request.signal);
-    if (start !== undefined)
+    if (start !== undefined) {
+      if (request.containedListing === "repository-candidates")
+        return { ok: false, reason: "native-io-unavailable" };
       return this.nativeContainedRead(request, operation, budget, root, verified, start);
+    }
     if (verified.nativeProtocol !== "KSR3/KSS3")
-      return request.namesOnly === true
-        ? this.nativeContainedRead(request, operation, budget, root, verified, "no-listing")
-        : { ok: false, reason: "native-io-unavailable" };
+      return request.containedListing === undefined
+        ? { ok: false, reason: "native-io-unavailable" }
+        : this.nativeContainedRead(request, operation, budget, root, verified, "no-listing");
     return this.nativeRequest(request, operation, budget, root, verified);
   }
 
@@ -997,26 +1076,26 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   }
 
   public readText(request: SecureWorkspaceTextReadRequest): Promise<SecureWorkspaceTextReadResult> {
-    return this.read(request, false);
+    return this.read(request, "text");
   }
 
   public readTextSnapshot(
     request: SecureWorkspaceTextReadRequest,
   ): Promise<SecureWorkspaceTextSnapshotResult> {
-    return this.read(request, true);
+    return this.read(request, "snapshot");
   }
 
   private read(
     request: SecureWorkspaceTextReadRequest,
-    snapshot: false,
+    mode: "text" | "verified-text",
   ): Promise<SecureWorkspaceTextReadResult>;
   private read(
     request: SecureWorkspaceTextReadRequest,
-    snapshot: true,
+    mode: "snapshot",
   ): Promise<SecureWorkspaceTextSnapshotResult>;
   private async read(
     request: SecureWorkspaceTextReadRequest,
-    snapshot: boolean,
+    mode: TextReadMode,
   ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
     // The always-on deny list (ADR-0005 D3) is the wrapper's own, not only its callers': the helper
     // has no policy and reads a `.env` it can open, and the read-only child passes the model's path
@@ -1038,7 +1117,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
     try {
       const captured =
         this.deps.allowContainedReadOnLaunchRefusal === true ? { ...request } : request;
-      return await this.readTextGuarded(captured, snapshot);
+      return await this.readTextGuarded(captured, mode);
     } finally {
       this.releaseSlot();
     }
@@ -1046,14 +1125,16 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
 
   private async readTextGuarded(
     request: SecureWorkspaceTextReadRequest,
-    snapshot: boolean,
+    mode: TextReadMode,
   ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
-    const workspaceRoot = await resolveLiveWorkspaceRoot(
-      this.deps.resolveWorkspaceRoot,
-      request.runId,
-    );
+    const snapshot = mode === "snapshot";
+    const verifiedOnly = mode === "verified-text";
+    const deps = verifiedOnly
+      ? { ...this.deps, allowContainedReadOnLaunchRefusal: false }
+      : this.deps;
+    const workspaceRoot = await resolveLiveWorkspaceRoot(deps.resolveWorkspaceRoot, request.runId);
     if (workspaceRoot === undefined) return { ok: false, reason: "workspace-unavailable" };
-    const verifiedArtifact = await resolveTextReader(this.deps, request.signal);
+    const verifiedArtifact = await resolveTextReader(deps, request.signal);
     if (request.signal?.aborted === true) return { ok: false, reason: "cancelled" };
     if (verifiedArtifact === undefined) return { ok: false, reason: "artifact-unverified" };
     if (verifiedArtifact === "missing")
@@ -1063,19 +1144,18 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
         unavailable: "missing",
       });
     // The start check has its own limit; the time a read may take begins with its verdict.
-    const refusal = await readerStartRefusal(
-      this.deps,
-      verifiedArtifact,
-      request.signal,
-      request.runId,
-    );
+    const refusal = await readerStartRefusal(deps, verifiedArtifact, request.signal, request.runId);
     const signal = readSignal(request.signal);
     const read = { signal, snapshot };
     if (signal.aborted || refusal === "probe-failed")
       return processRunFailure(undefined, signal, request.signal);
     if (refusal !== undefined)
       return this.readAfterProbeRefusal(request, workspaceRoot, { ...read, unavailable: refusal });
-    return this.readWithHelper(request, { workspaceRoot, verifiedArtifact }, read);
+    return this.readWithHelper(
+      request,
+      { workspaceRoot, verifiedArtifact },
+      { ...read, verifiedOnly },
+    );
   }
 
   private async readAfterProbeRefusal(
@@ -1095,7 +1175,7 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
   private async readWithHelper(
     request: SecureWorkspaceTextReadRequest,
     material: { workspaceRoot: string; verifiedArtifact: SecureWorkspaceTextReadArtifact },
-    read: { signal: AbortSignal; snapshot: boolean },
+    read: { signal: AbortSignal; snapshot: boolean; verifiedOnly: boolean },
   ): Promise<SecureWorkspaceTextReadResult | SecureWorkspaceTextSnapshotResult> {
     const { workspaceRoot, verifiedArtifact } = material;
     const { signal, snapshot } = read;
@@ -1116,7 +1196,9 @@ class SecureWorkspaceTextReadPortImpl implements SecureWorkspaceTextReadPort {
           .create(verifiedArtifact)
           .run({ stdin: frame, signal, correlationId: request.runId });
       } catch (error) {
-        return await this.readAfterLoss(request, workspaceRoot, read, error);
+        return read.verifiedOnly
+          ? processRunFailure(error, signal, request.signal)
+          : await this.readAfterLoss(request, workspaceRoot, read, error);
       }
       return await this.finishTextRead(request, material, { response, ...read });
     } finally {
@@ -1565,11 +1647,25 @@ function exactNativeFileIO(
   });
 }
 
-function exactListing(
-  list: SecureWorkspaceNativeFileIO["list"],
+function exactTextRead(
+  read: SecureWorkspaceTextReadPort["readText"],
   current: () => boolean,
   refusal: SecureWorkspaceTextReadFailure,
-): SecureWorkspaceNativeFileIO["list"] {
+): SecureWorkspaceTextReadPort["readText"] {
+  return async (request) => {
+    if (!current()) return { ok: false, reason: refusal };
+    const result = await read(request);
+    return current() ? result : { ok: false, reason: refusal };
+  };
+}
+
+function exactListing<Result>(
+  list: (request: SecureWorkspaceNativeIORequest) => Promise<Result>,
+  current: () => boolean,
+  refusal: SecureWorkspaceTextReadFailure,
+): (
+  request: SecureWorkspaceNativeIORequest,
+) => Promise<Result | { readonly ok: false; readonly reason: SecureWorkspaceTextReadFailure }> {
   return async (request) => {
     if (!current()) return { ok: false, reason: refusal };
     const result = await list(captureNativeRequest(request, current));

@@ -102,6 +102,8 @@ import {
 } from "./chat-handlers.js";
 import { handleSendDesktopChatStream } from "./chat-stream-handlers.js";
 import {
+  handleReadGitCommitDraft,
+  handleSaveGitCommitDraft,
   handleReadChatDraft,
   handleReadCodingWorkbenchDraft,
   handleSaveChatDraft,
@@ -198,6 +200,7 @@ import {
   WORKBENCH_STREAM_MULTIPLEX_PATH,
 } from "./workbench-stream-multiplex.js";
 import { CHAT_TURN_PAGE_ROUTES } from "./chat-turn-page.js";
+import { ASK_HUMAN_ROUTES } from "./ask-human/routes.js";
 import { BROWSER_APPROVAL_ROUTES } from "./coding-app-session/browserApprovalRoutes.js";
 import { handleGetUpdatePreflight, handlePostUpdatePreflightCheck } from "./update-preflight.js";
 import {
@@ -384,6 +387,7 @@ import {
   handleListLocalKnowledgeCapsules,
   handleListLocalKnowledgeCapsuleSets,
   handleRebindLocalKnowledgeCapsuleSource,
+  handleRemoveLocalKnowledgeCapsuleSource,
   handleReindexLocalKnowledgeCapsule,
   handleStartLocalKnowledgeCapsuleIndexing,
   handleUpdateLocalKnowledgeCapsule,
@@ -492,6 +496,7 @@ import { handleDownloadSupportReport } from "./support-report-download.js";
 import { handleCreateSupportReport } from "./support-report-routes.js";
 import { handleClientDiagnosticIngest } from "./client-diagnostics-routes.js";
 import { handleGetCodingModelChoice, handlePutCodingModelChoice } from "./model-choice-handlers.js";
+import { closeDamagedDataNotice, readDamagedData } from "./damaged-data.js";
 import { createProtectionNoticeHandlers } from "./protection-notice.js";
 import { handlePutUnprotectedChoice } from "./unprotected-choice.js";
 
@@ -664,11 +669,23 @@ function dispatchGitChangeApplyDescription(
   return gitChangeApplyDescriptionHandler(ctx, deps);
 }
 
+const GIT_COMMIT_DRAFT_ROUTE_GROUP: readonly HumanRouteTableEntry[] = [
+  { method: "GET", pattern: "/api/git/commit-drafts/:id", handler: handleReadGitCommitDraft },
+  { method: "PUT", pattern: "/api/git/commit-drafts/:id", handler: handleSaveGitCommitDraft },
+];
+
+const LOCAL_KNOWLEDGE_SOURCE_REMOVAL_ROUTE: HumanRouteTableEntry = {
+  method: "DELETE",
+  pattern: "/api/local-knowledge/capsules/:capsuleId/sources/:sourceId",
+  handler: handleRemoveLocalKnowledgeCapsuleSource,
+};
+
 // The full route contract: the twelve original (ADR-0011 D5), the first-run gateway setup
 // endpoint, the 10 additive UI-store routes (ADR-0013 D7), three Issue #66 run-summary routes,
 // two desktop chat routes, desktop terminal JSON routes, and read-only Files widget routes.
 // Terminal byte I/O uses a token-scoped WebSocket upgrade path.
 export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
+  LOCAL_KNOWLEDGE_SOURCE_REMOVAL_ROUTE,
   {
     method: "POST",
     pattern: "/api/mcp/servers/:serverName/authorization",
@@ -1942,7 +1959,9 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/diagnostics/report/download/:downloadId",
     handler: handleDownloadSupportReport,
   },
+  ...GIT_COMMIT_DRAFT_ROUTE_GROUP,
   ...CHAT_WRITE_APPROVAL_ROUTE_GROUP,
+  ...ASK_HUMAN_ROUTES,
   ...JIRA_REPORT_ROUTE_GROUP,
   ...JIRA_DRAFT_ROUTE_GROUP,
   // #4351: a person's explicit pick of a chat model starts the one check of that model.
@@ -1969,8 +1988,10 @@ export const API_ROUTES: readonly RouteDefinition[] = humanRouteTable([
     pattern: "/api/coding-workbench/model-choice",
     handler: handlePutCodingModelChoice,
   },
-  // #4931: the notice about a run without its process guard is closed once per program start, for
-  // every window, task and browser tab together.
+  // Databases Keiko could not read and put aside: shown until the person closes the message.
+  { method: "GET", pattern: "/api/workspace/damaged-data", handler: readDamagedData },
+  { method: "PUT", pattern: "/api/workspace/damaged-data", handler: closeDamagedDataNotice },
+  // The native Windows notice belongs to the installation. Fallback notices last one start.
   {
     method: "GET",
     pattern: "/api/coding-workbench/protection-notice",

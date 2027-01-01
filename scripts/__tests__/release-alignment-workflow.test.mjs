@@ -28,18 +28,31 @@ const EXIT = {
 
 describe("release alignment lane", () => {
   it("runs on a schedule and on demand, never on a push or a pull request", () => {
-    expect(Object.keys(workflow.on).sort()).toEqual(["schedule", "workflow_dispatch"]);
-    expect(workflow.on.schedule).toHaveLength(1);
+    expect(Object.keys(workflow.on).sort()).toEqual([
+      "schedule",
+      "workflow_dispatch",
+      "workflow_run",
+    ]);
+    expect(workflow.on.workflow_run).toEqual({ workflows: ["Release"], types: ["completed"] });
+    expect(workflow.on.schedule).toEqual([
+      { cron: "40 4 * * *" },
+      { cron: "7,17,27,37,47,57 * * * *" },
+    ]);
     expect(workflow.permissions).toEqual({});
     expect(workflow.concurrency).toEqual({
       group: "release-alignment",
       "cancel-in-progress": false,
     });
-    expect(Object.keys(workflow.jobs)).toEqual(["alignment"]);
+    expect(Object.keys(workflow.jobs)).toEqual(["mac-audit", "confirm-draft", "alignment"]);
   });
 
   it("holds exactly the read grants the check needs and the one write grant its report needs", () => {
-    expect(job.permissions).toEqual({ contents: "read", deployments: "read", issues: "write" });
+    expect(job.permissions).toEqual({
+      actions: "read",
+      contents: "read",
+      deployments: "read",
+      issues: "write",
+    });
     expect(job.environment).toBeUndefined();
   });
 
@@ -60,6 +73,7 @@ describe("release alignment lane", () => {
     expect(new Set(Object.values(EXIT)).size).toBe(3);
     expect(check.run).toContain(`${String(EXIT.aligned)}) status=aligned ;;`);
     expect(check.run).toContain(`${String(EXIT.diverged)}) status=diverged ;;`);
+    expect(check.run).toContain("3) status=pending ;;");
     // Every other exit leaves the step before a status is written, so no report step can run.
     const unanswered = check.run.indexOf("*)");
     expect(unanswered).toBeGreaterThan(0);
@@ -87,6 +101,19 @@ describe("release alignment lane", () => {
     expect(report.run).toContain('--title "Release alignment diverged"');
     expect(close.run).toContain("gh issue close");
     expect(close.run).not.toContain("gh issue create");
+  });
+
+  it("closes the Mac alarm only on a pass and keeps one issue per finding", () => {
+    const { steps } = workflow.jobs["mac-audit"];
+    const raise = steps.find((step) => step.name === "Raise one native measurement alarm");
+    const close = steps.find((step) => step.name === "Close the native measurement alarm");
+    expect(close.if).toBe("steps.control.outputs.status == 'passed'");
+    expect(close.run).toContain("gh issue close");
+    expect(close.run).not.toContain("gh issue create");
+    for (const step of [raise, close]) {
+      expect(step.run).toContain(".title == ");
+      expect(step.run).not.toContain("${{");
+    }
   });
 
   it("passes no expression into a shell script", () => {

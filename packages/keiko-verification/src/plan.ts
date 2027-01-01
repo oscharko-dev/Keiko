@@ -108,6 +108,8 @@ function toPosix(path: string): string {
   return sep === "/" ? path : path.split(sep).join("/");
 }
 
+const TEST_FILE = /\.(?:test|spec)\.[cm]?[jt]sx?$/u;
+
 // Derives candidate test paths for a changed source file: a sibling `X.test.ts`/`X.spec.ts`
 // (and .tsx/.js/.jsx variants), and the same basename mirrored under each configured testDir.
 function candidateTestPaths(workspace: WorkspaceInfo, changedFile: string): readonly string[] {
@@ -115,6 +117,10 @@ function candidateTestPaths(workspace: WorkspaceInfo, changedFile: string): read
   const ext = posix.extname(file);
   if (ext === "") {
     return [];
+  }
+  // A changed test is the thing to run; it has no sibling named after itself.
+  if (TEST_FILE.test(file)) {
+    return [file];
   }
   const dir = posix.dirname(file);
   const stem = posix.basename(file, ext);

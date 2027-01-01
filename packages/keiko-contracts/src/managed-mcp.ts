@@ -224,6 +224,8 @@ export interface ExternalMcpRefusedTool {
   readonly reason: ExternalMcpRefusedToolReason;
 }
 export interface ExternalMcpConnection {
+  /** Connected through Coding's Windows process tracker after application control refused the helper. */
+  readonly windowsTracked?: true | undefined;
   /** Server-owned adapter identity; an external server named Jira cannot set this marker. */
   readonly localProvider?: "jira" | "github";
   /** Server-owned local catalog reads only; never populated from external MCP metadata. */

@@ -17,7 +17,7 @@ import { localConnectorPodOwnerDigest } from "../connector-pod-lifecycle.js";
 import type { AcceptedJiraChatTurn } from "../atlassian/jiraChatAuthority.js";
 import { chatApprovalContinuationIsLive } from "../chat-approval-continuation-state.js";
 import { admitChatToolModelCall } from "../chat-tool-approvals.js";
-import { bindChatToolCatalog, ChatToolTurn, chatModelSupportsTools } from "../chat-tool-turn.js";
+import { bindChatToolCatalog, ChatToolTurn, requireChatToolModel } from "../chat-tool-turn.js";
 import { chatTurnDeadlineSignal } from "../chat-tool-turn-deadline.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import type { ManagedProviderCatalog } from "../tool-catalog/managedProviderCatalog.js";
@@ -694,7 +694,12 @@ function textAllowance(deps: GitHubTurnDeps, modelId: string): number {
   return Math.min(48_000, Math.floor((profile?.effectiveInputBudget ?? 8192) / 3));
 }
 
-/** Prepare the projection; register the GitHub scope only once the real source turn is accepted. */
+/**
+ * Prepare the projection; register the GitHub scope only once the real source turn is accepted.
+ * Every Chat turn passes here before its other sources are chosen. GitHub content is reachable only
+ * through tools, so the Chat's binding alone decides: a model without them is refused with the
+ * reason, whatever else the Chat is connected to, and never answers as if GitHub had been read.
+ */
 export async function prepareGitHubChatSource(
   deps: UiHandlerDeps,
   modelId: string,
@@ -703,12 +708,22 @@ export async function prepareGitHubChatSource(
   correlationId: string | undefined,
   reviewRequest?: GitHubChatReviewRequest,
 ): Promise<GitHubChatSource | undefined> {
-  if (deps.githubChatCatalog === undefined || !chatModelSupportsTools(deps, modelId))
+  if (deps.store.findChatById(message.chatId)?.githubPodBinding === undefined) return undefined;
+  const catalog = deps.githubChatCatalog;
+  if (catalog === undefined) {
+    recordGitHubChatSourceError(
+      deps.diagnostics,
+      correlationIdOrUnknown(correlationId),
+      "prepare",
+      new Error("The selected GitHub catalog is unavailable."),
+    );
     return undefined;
+  }
+  requireChatToolModel(deps, modelId, correlationIdOrUnknown(correlationId));
   try {
     const pod = currentPod(deps, message.chatId);
-    if (pod === undefined) return undefined;
-    const managed = await deps.githubChatCatalog.get();
+    if (pod === undefined) throw new Error("The selected GitHub Pod is unavailable.");
+    const managed = await catalog.get();
     const reference = explicitPull(message.content, pod);
     const sourceAuthority = createGitHubChatAuthority(
       deps.diagnostics,

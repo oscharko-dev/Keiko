@@ -1,3 +1,4 @@
+import { connectedFetchUrl } from "./fetchedBranchHeads.js";
 import type { GitSyncPreview } from "@oscharko-dev/keiko-contracts";
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
@@ -295,7 +296,7 @@ async function scopedFetch(
       remoteUrl: connectedFetchUrl(binding),
       credential,
       scratchRoot: deps.githubConnections?.nativeFetchScratch,
-      transport: gitConnectorTransport(deps, correlationId, binding.endpoints.webUrl),
+      transport: gitConnectorTransport(deps, binding.endpoints.webUrl, correlationId),
       fetchIsCurrent: current,
       joinIsCurrent: () => joinMayStart(options, binding),
       reviewed: invocation.reviewed,
@@ -331,12 +332,6 @@ async function fetchWithoutConnection(
     failure === "repository-not-found"
     ? "github-connection-required"
     : result;
-}
-
-/** The repository address the connected fetch contacts: the one the GitHub Pod binds. */
-function connectedFetchUrl(binding: GitHubWorkspaceBinding): string {
-  const { owner, name } = binding.repository;
-  return `${binding.endpoints.webUrl}/${owner}/${name}.git`;
 }
 
 type SyncRoute =

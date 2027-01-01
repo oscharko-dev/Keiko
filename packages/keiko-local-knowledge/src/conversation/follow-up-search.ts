@@ -24,6 +24,7 @@ import type {
   FollowUpSearchOutcome,
   FollowUpSearchSummary,
 } from "./types.js";
+import { compareStrings } from "@oscharko-dev/keiko-contracts/runtime/comparators";
 
 export const FOLLOW_UP_SEARCH_QUERY_MAX_CHARS = 200;
 
@@ -55,46 +56,55 @@ export const FOLLOW_UP_SEARCH_SPENT_UNCITED_INSTRUCTION =
 const EMPHASIS = new Set(["*", "_", "`"]);
 const WRAPPING_QUOTES = new Set(['"', "'", "`", "„", "“", "”", "«", "»"]);
 
-const SEARCH_SHAPED = /^search\s*:/iu;
+const SEARCH_SHAPED = /^search\s*:[*_]*/iu;
 // Every ECMAScript line terminator: a request is one line, so a reply holding one is no request.
 const LINE_TERMINATOR = /[\n\r\u2028\u2029]/u;
 
 // Strips runs of `marks` from both ends in one pass over the text. A model reply is hostile input,
 // so this never backtracks: an end-anchored regex over a long run of marks takes quadratic time.
 function trimMarks(text: string, marks: ReadonlySet<string>): string {
-  const chars = Array.from(text);
+  // All supported marks occupy one UTF-16 code unit.
   let start = 0;
-  let end = chars.length;
-  while (start < end && marks.has(chars[start] ?? "")) start += 1;
-  while (end > start && marks.has(chars[end - 1] ?? "")) end -= 1;
-  return chars.slice(start, end).join("");
+  let end = text.length;
+  while (start < end && marks.has(text.charAt(start))) start += 1;
+  while (end > start && marks.has(text.charAt(end - 1))) end -= 1;
+  return text.slice(start, end);
 }
 
 function searchLine(text: string): string {
-  return trimMarks(text.trim(), EMPHASIS).trim();
+  // Accept one Markdown wrapper. A second line still belongs to the answer.
+  const unwrapped = text.trim().replace(/^(?:>|[-+*][ \t])[ \t]*/u, "");
+  return trimMarks(unwrapped, EMPHASIS).trim();
 }
 
 /** A reply that is one line asking for a search, whatever its words: it is never an answer. */
 export function isFollowUpSearchShaped(text: string): boolean {
+  return requestedSuffix(text) !== undefined;
+}
+
+function requestedSuffix(text: string): string | undefined {
   const line = searchLine(text);
-  return !LINE_TERMINATOR.test(line) && SEARCH_SHAPED.test(line);
+  if (LINE_TERMINATOR.test(line)) return undefined;
+  const prefix = SEARCH_SHAPED.exec(line);
+  return prefix === null ? undefined : line.slice(prefix[0].length);
 }
 
 /** The search words of a reply that is exactly one `SEARCH:` line, or undefined. */
 export function parseFollowUpSearchRequest(text: string): string | undefined {
-  const line = searchLine(text);
-  if (LINE_TERMINATOR.test(line)) return undefined;
-  const unmarked = line.replace(/^(search\s*:)[*_]+/iu, "$1");
-  const prefix = SEARCH_SHAPED.exec(unmarked)?.[0];
-  if (prefix === undefined) return undefined;
+  const line = requestedSuffix(text);
+  return line === undefined ? undefined : searchWords(line);
+}
+
+function searchWords(suffix: string): string | undefined {
   // The words after the prefix, sliced rather than captured: a capture after `\s*` would let the
   // regex engine split a long whitespace run every way before it fails.
-  const words = trimMarks(unmarked.slice(prefix.length).trimStart(), WRAPPING_QUOTES).trim();
+  const words = trimMarks(suffix.trimStart(), WRAPPING_QUOTES).trim();
   if (words.length < 2) return undefined;
   return words.length > FOLLOW_UP_SEARCH_QUERY_MAX_CHARS ? undefined : words;
 }
 
 export interface FollowUpSearchPorts {
+  readonly onSearch?: ((active: boolean) => void) | undefined;
   readonly maxSearches: number;
   readonly generate: (input: AnswerGeneratorInput) => Promise<string>;
   readonly search: (text: string) => Promise<RetrievalResult>;
@@ -138,12 +148,14 @@ interface FollowUpProgress {
 }
 
 function normalizedQuery(text: string): string {
-  return text
+  const normalized = text
     .normalize("NFKC")
     .toLowerCase()
     .replace(/[\p{P}\p{S}]+/gu, " ")
     .replace(/\s+/gu, " ")
     .trim();
+  // Only the repeat key ignores order. Retrieval receives the original phrase.
+  return normalized.split(" ").sort(compareStrings).join(" ");
 }
 
 function referenceKey(reference: RetrievalReference): string {
@@ -221,8 +233,13 @@ function unseenPassages(
   found: readonly RetrievalReference[],
   shown: ReadonlySet<string>,
 ): readonly RetrievalReference[] {
-  const unique = new Map(found.map((reference) => [referenceKey(reference), reference]));
-  return [...unique].filter(([key]) => !shown.has(key)).map(([, reference]) => reference);
+  const seen = new Set(shown);
+  return found.filter((reference) => {
+    const key = referenceKey(reference);
+    if (seen.has(key)) return false;
+    seen.add(key);
+    return true;
+  });
 }
 
 function withSent(ports: FollowUpSearchPorts, progress: FollowUpProgress): FollowUpProgress {
@@ -302,6 +319,7 @@ async function searchOutcome(
   shown: ReadonlySet<string>,
 ): Promise<readonly RetrievalReference[] | "search-failed"> {
   try {
+    ports.onSearch?.(true);
     const { references } = await ports.search(words);
     const unseen = unseenPassages(references, shown);
     if (ports.rerank === undefined || unseen.length === 0) return unseen;
@@ -309,6 +327,8 @@ async function searchOutcome(
   } catch (error) {
     if (ports.aborted()) throw error;
     return "search-failed";
+  } finally {
+    ports.onSearch?.(false);
   }
 }
 
@@ -348,8 +368,10 @@ async function nextStep(
   progress: FollowUpProgress,
   text: string,
 ): Promise<SearchStep | undefined> {
-  if (ports.aborted() || !isFollowUpSearchShaped(text)) return undefined;
-  const words = parseFollowUpSearchRequest(text);
+  if (ports.aborted()) return undefined;
+  const line = requestedSuffix(text);
+  if (line === undefined) return undefined;
+  const words = searchWords(line);
   if (words === undefined) return { stopped: "search-rejected", progress };
   return searchedFurther(ports, progress, words);
 }

@@ -40,6 +40,8 @@ import {
   type RepositoryContext,
 } from "./gitRoutes.js";
 import { containsPath, GIT_BASE_ARGS } from "@oscharko-dev/keiko-git";
+import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import { readPullUpstream, plannedUpstream } from "./gitDelivery/syncDestinationPin.js";
 import { parsePorcelainV2Branch } from "./gitPorcelainStatus.js";
 import { isCapTerminatedTruncation, stderrHoldsOnlyGitWarnings } from "./gitProcessActivity.js";
 import {
@@ -52,6 +54,8 @@ import { processServerLogSink } from "./process-log-sink.js";
 import { FilesError, runFilesHandler } from "./files.js";
 import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { unreadableConnectionRecorder } from "./coding-context/githubIssueReaderAuthorization.js";
+import { inspectGitHubRepositoryOrigin } from "./github/repositoryOrigin.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 
 type UnavailableReason = NonNullable<GitRepositoryStatusResponse["reason"]>;
@@ -484,6 +488,43 @@ function unavailableSummaryResult(
   };
 }
 
+// A slash can belong to either the alias or the branch. Even the longest matching alias can
+// point at a different server. Reconcile ambiguous tracking names with Git before offering sync.
+async function resolveTrackingRemote(
+  summary: GitRepositorySummary,
+  repo: RepositoryContext,
+  options: NormalizedGitRouteOptions,
+): Promise<GitRepositorySummary | undefined> {
+  const { remotes } = summary;
+  const candidate = remotes.find(({ name }) => name.includes("/"));
+  if (candidate === undefined) return summary;
+  return configuredTrackingRemote(summary, repo, options, candidate.name);
+}
+
+async function configuredTrackingRemote(
+  summary: GitRepositorySummary,
+  repo: RepositoryContext,
+  options: NormalizedGitRouteOptions,
+  candidate: string,
+): Promise<GitRepositorySummary | undefined> {
+  const { upstream, branch, remotes } = summary;
+  if (upstream === undefined) return summary;
+  if (branch === undefined || !isSafeGitRefName(branch)) return undefined;
+  const live = await readPullUpstream(options.runner, candidate, branch, {
+    cwd: repo.repositoryRoot,
+    timeoutMs: options.timeoutMs,
+    maxBytes: options.maxStatusBytes,
+    abortSignal: options.abortSignal,
+  });
+  const remote = live?.remote;
+  if (remote === undefined || !remotes.some(({ name }) => name === remote)) return undefined;
+  const tracking = plannedUpstream(live, upstream.ref, remote);
+  if (!tracking?.ref.startsWith("refs/heads/")) return undefined;
+  const remoteBranch = tracking.ref.slice("refs/heads/".length);
+  if (!isSafeGitRefName(remoteBranch)) return undefined;
+  return { ...summary, upstream: { ...upstream, remote, branch: remoteBranch } };
+}
+
 async function computeGitSummary(
   ctx: GitReadRequest,
   deps: UiHandlerDeps,
@@ -526,13 +567,30 @@ async function computeGitSummary(
   )
     return unavailableSummaryResult(deps, repo, classifyFailure(remotesResult));
   const remotes = parseRemotes(remotesResult.stdout);
-  return {
-    status: 200,
-    body: redacted(deps, buildSummary(repo, status, remotes, lastSync, operationInProgress)),
-  };
+  const summary = buildSummary(repo, status, remotes, lastSync, operationInProgress);
+  const resolved = await resolveTrackingRemote(summary, repo, options);
+  if (resolved === undefined) return unavailableSummaryResult(deps, repo, "unknown");
+  return { status: 200, body: redacted(deps, resolved) };
 }
 
 // --- remotes route ----------------------------------------------------------
+
+// The browser never decides from an address what is GitHub: it is told, by the same rule every
+// delivery step follows.
+function withGitHubRepository(
+  deps: UiHandlerDeps,
+  remote: GitRemoteSummary,
+  recorderFor: ReturnType<typeof unreadableConnectionRecorder>,
+): GitRemoteSummary {
+  const url = remote.fetchUrl ?? remote.pushUrl;
+  if (url === undefined) return remote;
+  const inspected = inspectGitHubRepositoryOrigin(deps, url);
+  if ("webUrl" in inspected) return { ...remote, github: inspected };
+  recorderFor(url)(inspected);
+  return inspected.unrecognised === "connection-store-unreadable"
+    ? { ...remote, githubUnavailable: true }
+    : remote;
+}
 
 export const handleGitRemotes = gitHttpReadHandler(readGitRemotes);
 /** Not the summary: clients share its cached read, so one that leaves must not end it. */
@@ -559,6 +617,10 @@ export async function readGitRemotes(
         body: redacted(deps, { ...body, truncated: result.truncated }),
       };
     }
+    const recorderFor = unreadableConnectionRecorder({
+      activityLog: (rawOptions ?? deps.gitRouteOptions)?.activityLog ?? processServerLogSink(),
+      correlationId: ctx.correlationId,
+    });
     return {
       status: 200,
       body: redacted(deps, {
@@ -567,7 +629,9 @@ export async function readGitRemotes(
         repositoryRoot: repo.repositoryRoot,
         state: "available",
         available: true,
-        remotes: parseRemotes(result.stdout),
+        remotes: parseRemotes(result.stdout).map((remote) =>
+          withGitHubRepository(deps, remote, recorderFor),
+        ),
         truncated: result.truncated,
       } satisfies GitRemotesResponse),
     };

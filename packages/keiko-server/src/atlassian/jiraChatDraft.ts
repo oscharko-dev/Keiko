@@ -159,6 +159,8 @@ export interface DraftItemResult {
    * projected into a row.
    */
   readonly refusedBy?: "jira" | "keiko";
+  /** Only the person can settle this refused item (#4885). A closed fact, never projected. */
+  readonly needsPerson?: true;
   /** What of the requested trace reached the created issue. */
   readonly trace?: CatalogJsonObject;
 }
@@ -185,6 +187,7 @@ const DETAIL_KEYS = [
   "validation",
   "fieldErrors",
   "messages",
+  "identityConflict",
   "unchanged",
   "violations",
   "replayed",
@@ -230,6 +233,7 @@ function failedItem(
     ...linkRecovery(result.data),
     detail: failureDetail(result.data),
     ...(refusedBy === undefined ? {} : { refusedBy }),
+    ...(attempt?.ok === false && attempt.detail?.needsPerson === true ? { needsPerson: true } : {}),
   };
 }
 /** Journal outcome first; the attempt only names the key a reconciliation found. */
@@ -384,6 +388,15 @@ function unwrittenSettlement(
 }
 
 function recoveredItem(prior: DraftItemResult, found: JiraMutationAttempt): DraftItemResult {
+  if (!found.ok && found.detail?.needsPerson === true) {
+    const result = jiraMutationToolResult("not-dispatched", found.reason, {}, true, found.detail);
+    return {
+      ...prior,
+      recovery: "identity",
+      needsPerson: true,
+      detail: failureDetail(result.data),
+    };
+  }
   const issueKey = keyOf(found.receipt?.issueKey);
   if (!issueKey) return prior;
   if (found.ok) return { ref: prior.ref, state: prior.state, issueKey };
@@ -498,6 +511,10 @@ function timeIsUp(
 function settledCount(results: readonly DraftItemResult[]): number {
   return results.filter((result) => SETTLED_STATES.has(result.state)).length;
 }
+/** Items a person must settle: Jira may already hold them, or could not be asked. */
+function identityConflictCount(results: readonly DraftItemResult[]): number {
+  return results.filter((item) => item.detail?.identityConflict !== undefined).length;
+}
 function pendingCount(results: readonly DraftItemResult[]): number {
   return results.filter((result) => result.state === "pending").length;
 }
@@ -518,6 +535,7 @@ function reportRun(
     unresolvedRefCount: 0,
     violationCount: 0,
     settledCount: settledCount(results),
+    identityConflictCount: identityConflictCount(results),
     // Before the end, every item not yet looked at counts as still to do.
     pendingCount: phase === "executed" ? pendingCount(results) : total - results.length,
     ...(input.createReads === undefined
@@ -807,6 +825,10 @@ export const JIRA_DRAFT_UNKNOWN_SOURCE_REFUSAL_GUIDANCE =
   "Do what each failed item's fieldErrors or messages say, then send the corrected draft once: " +
   "issues already in Jira are recognised, so nothing is created twice. " +
   "Tell the user in plain language what was created, if anything, and which item was refused and why.";
+/** An item only the person can settle: resending the draft would repeat it or duplicate (#4885). */
+export const JIRA_DRAFT_NEEDS_PERSON_GUIDANCE =
+  "At least one Jira item needs the user's decision. Report the saved state of each draft item and explain any refusals in plain language. " +
+  "Name the possible Jira issue keys recorded in identityConflict and ask the user what to do. Do not send the draft again until the user has answered. If the user wants an item created beside an equally titled issue, send the draft again with that key in the item's distinctFrom.";
 /**
  * The words for failed items that carry an explanation, by who refused them. Keiko's share counts
  * over every failed item: a template refusal explains itself through violations, not messages.
@@ -835,10 +857,19 @@ function recoveryGuidance(items: readonly DraftItemResult[]): string | undefined
   return undefined;
 }
 
+function needsPersonGuidance(items: readonly DraftItemResult[]): string | undefined {
+  if (!items.some((item) => item.needsPerson === true)) return undefined;
+  return items.some((item) => item.state === "pending")
+    ? `${JIRA_DRAFT_NEEDS_PERSON_GUIDANCE} Some other items were not started yet.`
+    : JIRA_DRAFT_NEEDS_PERSON_GUIDANCE;
+}
+
 /** An uncertain item outranks a refused one: the model must stop and tell the user first. */
 export function jiraDraftGuidance(items: readonly DraftItemResult[]): string | undefined {
   if (items.some((item) => item.state === "uncertain")) return JIRA_UNCERTAIN_GUIDANCE;
   const recovery = recoveryGuidance(items);
+  const person = needsPersonGuidance(items);
+  if (person !== undefined) return recovery === undefined ? person : `${recovery} ${person}`;
   if (recovery !== undefined) return recovery;
   const failed = items.filter((item) => item.state === "failed");
   const explained = failed.filter((item) => item.detail?.fieldErrors ?? item.detail?.messages);
@@ -940,6 +971,9 @@ export function draftResult(
   const complete = items.every((item) => !item.recovery && SETTLED_STATES.has(item.state));
   const projected = projectRows(baseUrl, items);
   const compact = projected.compact ? compactData(baseUrl, items, projected) : {};
+  // The card links the possible matches of an identity conflict, which carry keys without addresses.
+  const conflicted = projected.rows.some((row) => row.identityConflict !== undefined);
+  const prefix = conflicted ? browsePrefix(baseUrl) : undefined;
   const guidance =
     jiraDraftGuidance(items) ??
     (compact.rangesTruncated === true ? JIRA_DRAFT_UNLISTED_GUIDANCE : undefined);
@@ -948,6 +982,7 @@ export function draftResult(
       outcome,
       ...(guidance === undefined ? {} : { guidance }),
       items: [...projected.rows],
+      ...(prefix === undefined ? {} : { browseUrlPrefix: prefix }),
       ...compact,
       ...counts,
     },

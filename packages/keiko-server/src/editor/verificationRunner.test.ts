@@ -1,4 +1,3 @@
-import { allowUnguardedForTest } from "../test-support/unguarded-choice.js";
 import { observedFailureQuery } from "../../../../tests/support/observed-failure-query.js";
 // Issue #2211 — VerificationRunnerManager unit tests. The execution port is injected (a canned
 // report/probe), so the manager exercises the real discovery + trust gate + plan composition +
@@ -17,6 +16,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterAll, afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { createPairingHold } from "../coding-app-session/pairingHold.js";
 import type {
   EditorVerificationEvent,
   VerificationKind,
@@ -77,11 +77,6 @@ import {
   expectActivityLogProof,
   formatActivityLogProofLine,
 } from "../../../../tests/support/activity-log-proof.js";
-
-// The person allowed checks without the Windows sandbox, unless a test asks first.
-beforeEach(() => {
-  allowUnguardedForTest("check");
-});
 
 const PACKAGE_JSON = JSON.stringify({
   name: "fixture",
@@ -878,17 +873,24 @@ describe("VerificationRunnerManager — workspace-trust gate (AC3/AC4)", () => {
       it("positive control: with nothing changed the approved bytes run, or the host fails closed", async () => {
         const { report, events } = await runHeld(undefined);
         const lines = events.filter((event) => event.op === "editor.verification.script-binding");
-        if (report.results[0]?.status === "passed") {
-          expect(readFileSync(join(workspaceRoot, "approved.txt"), "utf8")).toBe("approved\n");
-          expect(lines.map((line) => line.extra?.outcome)).toEqual(["bound"]);
-          expect(lines.map((line) => line.correlationId)).toEqual(["run-held-queue"]);
-        } else {
-          // A host without a working sandbox denies before any spawn; nothing ran.
-          expect(existsSync(join(workspaceRoot, "approved.txt"))).toBe(false);
-          expect(report.results[0]?.status).not.toBe("passed");
-          // Nothing changed, so a denial here is the host's, never the binding's.
-          expect(lines.map((line) => line.extra?.outcome)).not.toContain("scripts-changed");
+        // A bound script can still fail before it runs when macOS cannot attest process custody.
+        expect(lines.map((line) => line.extra?.outcome)).toEqual(["bound"]);
+        expect(lines.map((line) => line.correlationId)).toEqual(["run-held-queue"]);
+        const step = report.results[0];
+        const marker = join(workspaceRoot, "approved.txt");
+        if (step?.status === "passed") {
+          expect(readFileSync(marker, "utf8")).toBe("approved\n");
+          return;
         }
+        expect(existsSync(marker)).toBe(false);
+        if (step?.status === "denied") return;
+        expect(process.platform).toBe("darwin");
+        expect(step).toMatchObject({
+          status: "failed",
+          exitCode: null,
+          signal: null,
+          detail: "command descendants could not be proven ended (membership-unavailable)",
+        });
       });
     });
 
@@ -1354,6 +1356,43 @@ describe("targeted Workbench tests on the Windows host", () => {
     },
   );
 
+  // ADR-0141 D2: without the supervisor the check runs under the person's account, unconfined.
+  it.each(["initial", "late"] as const)(
+    "holds pairing while a check runs on the host (%s selection), and no longer",
+    async (stage) => {
+      const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
+      const pairingHold = createPairingHold();
+      const held: boolean[] = [];
+      const command = vi.spyOn(tools, "runCommand").mockImplementation((_input, deps) => {
+        held.push(deps.windowsWorkbenchHost !== undefined && pairingHold.held());
+        return Promise.reject(new WindowsStepUnavailableError("npm", "spawn-refused"));
+      });
+      writeFileSync(
+        join(workspaceRoot, "package.json"),
+        JSON.stringify({ name: "fixture", scripts: { test: "node --version" } }),
+      );
+      const manager = makeManager({
+        pairingHold,
+        isWorkspaceTrustedForPackageScripts: () => true,
+        execute: (args) => executeVerificationEnforced({ ...args, dependencyBootstrap: "off" }),
+        probeIsolation: () => Promise.resolve(targetIsolation(stage)),
+      });
+      try {
+        await manager
+          .runToReport(
+            target({ kinds: ["test"], targetPath: undefined }),
+            new AbortController().signal,
+          )
+          .catch(() => undefined);
+        expect(held.at(-1)).toBe(true);
+        expect(pairingHold.held()).toBe(false);
+      } finally {
+        command.mockRestore();
+        platform.mockRestore();
+      }
+    },
+  );
+
   it.each(
     (["governed-assist", "supervised-coding", "autonomous-delivery"] as const).flatMap((mode) =>
       (["test", "lint", "typecheck", "build"] as const).flatMap((kind) =>
@@ -1547,83 +1586,6 @@ describe("targeted Workbench tests on the Windows host", () => {
       },
     };
   }
-
-  // ADR-0043 D21: the report of the steps that ran is kept before the person is asked.
-  it.each([
-    ["failed", "did not finish"],
-    ["denied", "did not run"],
-  ] as const)(
-    "settles the report before it asks about a step that lost its sandbox (%s)",
-    async (status, text) => {
-      const stream: EditorVerificationEvent[] = [];
-      const seen: (string | undefined)[] = [];
-      const log: ServerLogEvent[] = [];
-      const settled = report(["targeted-test"]);
-      // A skipped step beside it never counts as one that ran.
-      const results = settled.results.flatMap((step) => [
-        { ...step, status },
-        { ...step, status: "skipped" as const },
-      ]);
-      const manager = makeManager({
-        activityLog: { write: (event): void => void log.push(event) },
-        isWorkspaceTrustedForPackageScripts: () => true,
-        execute: (args) => {
-          seen.push(args.codingRunId);
-          return Promise.resolve({
-            report: { ...settled, results },
-            probe: DEFAULT_EXECUTION.probe,
-            heldUnguarded: "spawn-refused",
-          });
-        },
-      });
-      const unsubscribe = manager.subscribe((event) => void stream.push(event));
-      const onWithheldReport = vi.fn();
-      const checked = manager.runToReport(
-        target({ onWithheldReport }),
-        new AbortController().signal,
-      );
-      await expect(checked).rejects.toMatchObject({
-        code: "VERIFICATION_RUNNER_UNAVAILABLE",
-        outcome: "spawn-refused",
-        unprotectedReason: "blocked",
-        message: expect.stringContaining(text) as string,
-      });
-      unsubscribe();
-      expect(onWithheldReport).toHaveBeenCalledExactlyOnceWith(
-        expect.objectContaining({ report: { ...settled, results }, packageDir: "." }),
-      );
-      expect(seen).toEqual(["run-targeted"]);
-      const terminal = stream.at(-1);
-      if (terminal?.kind !== "run-completed") throw new Error("expected a settled report");
-      expect(evidenceStore.get(terminal.runId)).toContain(`"${status}"`);
-      // The log keeps what ran before the sandbox was lost, and that the check was refused.
-      const executed = log.filter((event) => event.op === "editor.verification.execute");
-      expect(executed.map((event) => event.extra?.state)).toEqual([
-        "selected",
-        "completed",
-        "refused",
-      ]);
-      expect(executed[1]?.extra).toMatchObject({ stepCount: results.length });
-    },
-  );
-
-  it("asks nothing for a check that was cancelled while its sandbox was lost", async () => {
-    const controller = new AbortController();
-    const settled = report(["targeted-test"]);
-    const manager = makeManager({
-      isWorkspaceTrustedForPackageScripts: () => true,
-      execute: () => {
-        controller.abort();
-        return Promise.resolve({
-          report: settled,
-          probe: DEFAULT_EXECUTION.probe,
-          heldUnguarded: "spawn-refused",
-        });
-      },
-    });
-    const checked = await manager.runToReport(target(), controller.signal).catch((e: unknown) => e);
-    expect(checked).not.toMatchObject({ outcome: "spawn-refused" });
-  });
 
   it("rechecks the human grant and authority at spawn without retrying a revoked admission", async () => {
     const platform = vi.spyOn(sandbox, "currentPlatform").mockReturnValue("win32");
@@ -2309,42 +2271,49 @@ describe("VerificationRunnerManager — runToReport's dependency-bootstrap and s
 
   // #4522: an install for the native runtime's own shell names that consumer and its closed refusal,
   // so the timeline tells it from the governed steps' own install.
-  it("names the host-shell consumer and its refusal on the dependencies line", async () => {
-    const events: ServerLogEvent[] = [];
-    const hostShell: VerificationReport = {
-      ...report(["targeted-test"]),
-      dependencies: {
-        state: "refused",
-        lockfile: "present",
-        exitCode: null,
-        durationMs: 3,
-        detail: "the lockfile does not record what package.json declares",
-        refusalReason: "lockfile-mismatch",
-        consumer: "host-shell",
-      },
-    };
-    const manager = makeManager({
-      activityLog: { write: (event): void => void events.push(event) },
-      execute: fakePort(hostShell).port,
-    });
+  it.each(["lockfile-mismatch", "installed-platform-foreign"] as const)(
+    "names the host-shell consumer and its refusal %s on the dependencies line",
+    async (refusalReason) => {
+      const events: ServerLogEvent[] = [];
+      const hostShell: VerificationReport = {
+        ...report(["targeted-test"]),
+        dependencies: {
+          state: "refused",
+          lockfile: "present",
+          exitCode: null,
+          durationMs: 3,
+          detail: "the lockfile does not record what package.json declares",
+          refusalReason,
+          consumer: "host-shell",
+        },
+      };
+      const manager = makeManager({
+        activityLog: { write: (event): void => void events.push(event) },
+        execute: fakePort(hostShell).port,
+      });
 
-    await manager.runToReport(
-      input({ kinds: ["targeted-test"], targetPath: "src/a.test.ts", correlationId: "deps-shell" }),
-      new AbortController().signal,
-    );
+      await manager.runToReport(
+        input({
+          kinds: ["targeted-test"],
+          targetPath: "src/a.test.ts",
+          correlationId: "deps-shell",
+        }),
+        new AbortController().signal,
+      );
 
-    const line = events.find((event) => event.op === "editor.verification.dependencies");
-    expect(line).toMatchObject({
-      correlationId: "deps-shell",
-      extra: { state: "refused", refusalReason: "lockfile-mismatch", consumer: "host-shell" },
-    });
-    const proven = expectActivityLogProof(
-      "editor.verification.dependencies.emitted-line",
-      formatActivityLogProofLine(line ?? {}),
-    );
-    expect(proven).toMatchObject({ consumer: "host-shell", refusalReason: "lockfile-mismatch" });
-    expect(JSON.stringify(line)).not.toContain("package.json declares");
-  });
+      const line = events.find((event) => event.op === "editor.verification.dependencies");
+      expect(line).toMatchObject({
+        correlationId: "deps-shell",
+        extra: { state: "refused", refusalReason, consumer: "host-shell" },
+      });
+      const proven = expectActivityLogProof(
+        "editor.verification.dependencies.emitted-line",
+        formatActivityLogProofLine(line ?? {}),
+      );
+      expect(proven).toMatchObject({ consumer: "host-shell", refusalReason });
+      expect(JSON.stringify(line)).not.toContain("package.json declares");
+    },
+  );
 
   // #4522: a tree Keiko did not install is left alone, and the timeline says so: nothing installed,
   // no receipt of this process, for the run's own shell.

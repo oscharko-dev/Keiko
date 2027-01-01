@@ -24,6 +24,7 @@ import {
   toSafeObject,
   trimTrailingAzureOpenAiSegment,
   type ParseGatewayConfigOptions,
+  isEgressOnlyConfigFile,
 } from "./config.js";
 import { resolveCodingSafeSidecarGatewayProfile } from "./model-selection.js";
 import type { ModelCapability } from "./types.js";
@@ -3742,5 +3743,24 @@ describe("exclusive native and shared reasoning owners", () => {
         })),
       ),
     ).toThrow(/cannot be combined/u);
+  });
+});
+
+describe("isEgressOnlyConfigFile", () => {
+  it.each([
+    ['{"egress":{}}', true],
+    ['{"egress":{},"providers":[]}', false],
+    ['{"egress":"proxy"}', false],
+    ["[]", false],
+    ["not json", false],
+  ])("answers %s with %s", (content, expected) => {
+    const directory = mkdtempSync(join(tmpdir(), "keiko-egress-only-"));
+    try {
+      const path = join(directory, "keiko.config.json");
+      writeFileSync(path, content);
+      expect(isEgressOnlyConfigFile(path)).toBe(expected);
+    } finally {
+      rmSync(directory, { recursive: true, force: true });
+    }
   });
 });

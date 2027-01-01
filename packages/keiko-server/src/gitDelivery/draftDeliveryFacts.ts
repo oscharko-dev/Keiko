@@ -11,6 +11,7 @@ import {
   type VerifiedCommitResult,
 } from "@oscharko-dev/keiko-contracts/runtime/verified-commit";
 import {
+  gitPullRequestWebUrl,
   isGitPullRequestIdentity,
   type GitPullRequestIdentity,
 } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
@@ -24,7 +25,7 @@ import {
   activityLogEvent,
   defineActivityLogOperation,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { codingWorkbenchRemoteDigest } from "../coding-context/githubIssueResolution.js";
+import { githubOriginDigest, type GitHubRepositoryOrigin } from "../github/repositoryOrigin.js";
 import {
   hasVerifiedCommitParent,
   readVerifiedCommitFacts,
@@ -133,9 +134,9 @@ export function draftDeliveryId(prefix: "delivery" | "recovery"): string {
   return mintProposalId(prefix);
 }
 
-export function assertDraftAuthority(context: DraftDeliveryRunContext): void {
+export function assertDraftAuthority(context: DraftDeliveryRunContext, cause?: unknown): void {
   if (!context.stillAuthorized() || context.signal?.aborted === true)
-    throw new DraftDeliveryFailure("authority-denied");
+    throw new DraftDeliveryFailure("authority-denied", undefined, { cause });
 }
 
 // Which of the four identity facts a refused delivery actually failed on. One `remote-drift` code
@@ -148,14 +149,14 @@ type DraftRepositoryDrift =
   | "base-ref-mismatch"
   | "head-equals-base";
 
-// An issue-bound run is held to its frozen issue on every fact. An issue-free run on a github.com
+// An issue-bound run is held to its frozen issue on every fact. An issue-free run on a GitHub
 // origin has no issue: its target must be the repository it was admitted with, and its base is the
 // branch the task was cut from.
 function issueBoundDrift(
-  target: string,
+  target: GitHubRepositoryOrigin,
   context: IssueBoundDraftDeliveryRunContext,
 ): DraftRepositoryDrift | undefined {
-  if (codingWorkbenchRemoteDigest(target) !== context.issueBinding.remoteDigest) {
+  if (githubOriginDigest(target) !== context.issueBinding.remoteDigest) {
     return "target-repository-mismatch";
   }
   if (context.repositoryDigest !== context.issueBinding.remoteDigest) {
@@ -165,16 +166,16 @@ function issueBoundDrift(
 }
 
 function issueFreeDrift(
-  target: string,
+  target: GitHubRepositoryOrigin,
   context: DraftDeliveryRunContext,
 ): DraftRepositoryDrift | undefined {
-  return codingWorkbenchRemoteDigest(target) === context.repositoryDigest
+  return githubOriginDigest(target) === context.repositoryDigest
     ? undefined
     : "target-repository-mismatch";
 }
 
 function draftRepositoryDrift(
-  target: string,
+  target: GitHubRepositoryOrigin,
   context: DraftDeliveryRunContext,
 ): DraftRepositoryDrift | undefined {
   const drift = isIssueBoundContext(context)
@@ -188,11 +189,18 @@ export async function resolveDraftRepository(
   options: DraftDeliveryDependencies,
   context: DraftDeliveryRunContext,
 ): Promise<string> {
+  return (await resolveDraftOrigin(options, context)).ownerAndRepo.toLowerCase();
+}
+
+export async function resolveDraftOrigin(
+  options: DraftDeliveryDependencies,
+  context: DraftDeliveryRunContext,
+): Promise<GitHubRepositoryOrigin> {
   assertDraftAuthority(context);
   const target = await options.resolveTarget(context);
   assertDraftAuthority(context);
   if (!target.ok) throw new DraftDeliveryFailure(target.reason);
-  const drift = draftRepositoryDrift(target.repository, context);
+  const drift = draftRepositoryDrift(target.origin, context);
   if (drift !== undefined) {
     (options.execution?.activityLog ?? processServerLogSink()).write(
       activityLogEvent(
@@ -203,7 +211,7 @@ export async function resolveDraftRepository(
     );
     throw new DraftDeliveryFailure("remote-drift");
   }
-  return target.repository.toLowerCase();
+  return target.origin;
 }
 
 function succeededCommit(
@@ -251,7 +259,7 @@ export function initialDraftBinding(
 /**
  * The durable intent of an issue-free run: the verified commit, pushed to the run's own task branch
  * on `origin`. On a foreign remote there is no repository, issue or pull request fact to bind
- * (ADR-0085 D1b); on a verified github.com origin the binding also names the repository a draft
+ * (ADR-0085 D1b); on a verified GitHub origin the binding also names the repository a draft
  * pull request opens in, still with no issue (ADR-0086 D13).
  */
 export function initialBranchBinding(
@@ -282,19 +290,19 @@ export function initialBranchBinding(
 
 /**
  * Re-verifies an issue-free run's `origin` immediately before a proposal or an effect. Answers the
- * live `owner/repository` when `origin` is a verified github.com repository.
+ * live server and `owner/repository` when `origin` is a verified GitHub repository.
  */
 export async function assertDraftBranchTarget(
   options: DraftDeliveryDependencies,
   context: DraftDeliveryRunContext,
-): Promise<string | undefined> {
+): Promise<GitHubRepositoryOrigin | undefined> {
   assertDraftAuthority(context);
   const resolve = options.resolveBranchTarget;
   if (resolve === undefined) throw new DraftDeliveryFailure("provider-failed");
   const target = await resolve(context);
   assertDraftAuthority(context);
   if (!target.ok) throw new DraftDeliveryFailure(target.reason);
-  return target.repository;
+  return target.origin;
 }
 
 // Full access pushes the verified commit while untracked files lie beside it, exactly as it
@@ -443,6 +451,19 @@ export async function readDraftRemoteState(
   return { headSha: head.ok ? head.value : undefined, pullRequest };
 }
 
+// The same `owner/repository` on another server is another repository: the address of the pull
+// request has to give the digest the run was admitted with.
+function onBoundServer(
+  pr: GitPullRequestIdentity,
+  binding: DraftDeliveryPullRequestBinding,
+): boolean {
+  const webUrl = gitPullRequestWebUrl(pr.url, pr.repository, pr.number);
+  return (
+    webUrl !== undefined &&
+    githubOriginDigest({ webUrl, ownerAndRepo: pr.repository }) === binding.remoteDigest
+  );
+}
+
 export function prTargetMatches(
   pr: GitPullRequestIdentity,
   binding: DraftDeliveryPullRequestBinding,
@@ -450,6 +471,7 @@ export function prTargetMatches(
   return (
     isGitPullRequestIdentity(pr) &&
     sameGitHubOwnerAndRepo(pr.repository, binding.repository) &&
+    onBoundServer(pr, binding) &&
     sameGitHubOwnerAndRepo(pr.headRepository, binding.repository) &&
     pr.headRef === binding.headRef &&
     pr.baseRef === binding.baseRef &&

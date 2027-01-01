@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
-import { existsSync, readFileSync } from "node:fs";
+import { accessSync, constants, existsSync, readFileSync, statSync } from "node:fs";
 import { dirname, isAbsolute, join, resolve } from "node:path";
+import { parsePackageManifestJson } from "./package-manifest-json.js";
 import { environmentVariableValue } from "@oscharko-dev/keiko-contracts/runtime/process-environment";
 import {
   activityLogEvent,
@@ -184,7 +185,9 @@ function readRootPackageName(cwd: string): string | undefined {
   const packageJsonPath = join(cwd, "package.json");
   if (!existsSync(packageJsonPath)) return undefined;
   try {
-    const parsed = JSON.parse(readFileSync(packageJsonPath, "utf8")) as RootPackageJson;
+    const parsed = parsePackageManifestJson(
+      readFileSync(packageJsonPath, "utf8"),
+    ) as RootPackageJson;
     return typeof parsed.name === "string" ? parsed.name : undefined;
   } catch {
     return undefined;
@@ -286,6 +289,23 @@ export function absoluteExistingPath(value: unknown): string | undefined {
   return typeof value === "string" && isAbsolute(value) && existsSync(value) ? value : undefined;
 }
 
+function isPathCommand(candidate: string, platform: NodeJS.Platform): boolean {
+  if (platform === "win32") return existsSync(candidate);
+  try {
+    if (!statSync(candidate, { throwIfNoEntry: false })?.isFile()) return false;
+    accessSync(candidate, constants.X_OK);
+    return true;
+  } catch (error) {
+    // A shell moves on to the next PATH folder when the file system refuses one, a dead mount too.
+    if (isFileSystemError(error)) return false;
+    throw error;
+  }
+}
+
+function isFileSystemError(error: unknown): boolean {
+  return error instanceof Error && "code" in error && typeof error.code === "string";
+}
+
 function resolveKeikoBinaryFromPath(
   platform: NodeJS.Platform,
   pathValue: unknown,
@@ -296,5 +316,5 @@ function resolveKeikoBinaryFromPath(
   return pathValue
     .split(delimiter)
     .flatMap((directory) => names.map((name) => join(directory, name)))
-    .find((candidate) => existsSync(candidate));
+    .find((candidate) => isPathCommand(candidate, platform));
 }

@@ -8,12 +8,20 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-large-document";
 import {
+  DEFAULT_INDEXING_BATCH_SIZE,
+  DEFAULT_INDEXING_CONCURRENCY,
+  POD_INDEX_TEXT_UNAVAILABLE_CODE,
   createDefaultParserRegistry,
   createSqliteAuditSink,
   getCapsule,
+  holdPodForIndexing,
+  isPodBeingIndexed,
   listCapsuleSources,
   listCapsules,
   readActiveCentralEmbeddingEpoch,
+  replacePodIndexModel,
+  resolveCapsuleModelUsePolicy,
+  SEARCH_MODEL_CHANGE_RUNNING_CODE,
   runIndexingJob,
   type KnowledgeStore,
   type KnowledgeStoreKeyProvider,
@@ -22,6 +30,7 @@ import {
   requestOpenAIEmbedding,
   requestOpenAIEmbeddingBatch,
   verifyEmbeddingCapability,
+  type EnvSource,
   type GatewayConfig,
   type ModelProviderConfig,
   type OpenAIEmbeddingAdapter,
@@ -34,16 +43,21 @@ import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import { localKnowledgeIndexingRegistry } from "./local-knowledge-indexing-registry.js";
 import {
   activeCentralEmbeddingProvider,
-  latestRunningJobId,
+  admitIndexingRun,
+  capsuleLogDigest,
+  endIndexingRun,
+  indexingRouteLog,
   searchModelChangeOwnsPod,
   searchModelReader,
 } from "./local-knowledge-handlers.js";
+import { localOcrAdapterFromEnv } from "./local-knowledge-ocr-runtime.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import {
   inspectRemediationStore,
   openRemediationStore,
   type LocalKnowledgeRemediationScope,
 } from "./local-knowledge-remediation-store.js";
+import { hasOnlyConnectorSources } from "./atlassian/connectorPodSource.js";
 import { sourceScopeDenial } from "./local-knowledge-source-access.js";
 import {
   DEFAULT_SERVER_DIAGNOSTIC_SUMMARY,
@@ -57,6 +71,8 @@ export interface LocalKnowledgeRemediationRunResult {
   readonly status: "completed" | "failed";
   readonly scope: LocalKnowledgeRemediationScope;
   readonly failedCapsules: number;
+  readonly blockedByModelChange?: number;
+  readonly needsConnectorSync?: number;
   readonly message: string;
 }
 
@@ -69,6 +85,8 @@ export interface CreateLocalKnowledgeRemediationPortOptions {
   readonly diagnostics?: ServerDiagnosticSink | undefined;
   readonly runtimeStateDir?: string | undefined;
   readonly currentConfig: () => GatewayConfig | undefined;
+  /** Names the text recognition. Required: without it the repair could not read a changed scan. */
+  readonly env: EnvSource;
   readonly keyProvider?: KnowledgeStoreKeyProvider | undefined;
   readonly embeddingRequest?:
     ((request: OpenAIEmbeddingRequest) => Promise<OpenAIEmbeddingOutcome>) | undefined;
@@ -89,6 +107,11 @@ function embeddingProviderIdentity(provider: ModelProviderConfig): string {
   return `openai-compatible:${normalizedEndpointFingerprint(provider.baseUrl)}`;
 }
 
+interface ResolvedProvider {
+  readonly identity: EmbeddingModelIdentity;
+  readonly provider: ModelProviderConfig;
+}
+
 // A pod is re-indexed with the central search model: retrieval answers only from pods of that model,
 // so keeping an older one would leave the pod as unanswerable as before (#4885). The verified
 // identity is published by the run itself, together with a complete index.
@@ -96,10 +119,10 @@ async function resolveProviderForCapsule(
   options: CreateLocalKnowledgeRemediationPortOptions,
   store: KnowledgeStore,
   capsule: KnowledgeCapsule,
-): Promise<
-  { readonly identity: EmbeddingModelIdentity; readonly provider: ModelProviderConfig } | undefined
-> {
-  const provider = activeCentralEmbeddingProvider(options.currentConfig(), store);
+): Promise<ResolvedProvider | "search-model-change-open" | undefined> {
+  const provider = activeCentralEmbeddingProvider(options.currentConfig(), store, {
+    correlationId: undefined,
+  });
   const identity =
     provider === undefined ? undefined : await probeProvider(options, provider, capsule);
   if (provider === undefined || identity === undefined) {
@@ -111,7 +134,7 @@ async function resolveProviderForCapsule(
   }
   if (searchModelChangeOwnsPod(store, capsule, identity)) {
     recordPodLeftAlone(options, "SearchModelChangeOpen");
-    return undefined;
+    return "search-model-change-open";
   }
   return { identity, provider };
 }
@@ -195,46 +218,202 @@ function assertSourcesAllowed(store: KnowledgeStore, capsule: KnowledgeCapsule):
   }
 }
 
+// The repair reads a changed scan with the same text recognition as every other indexing run.
+function remediationParsers(env: EnvSource): ReturnType<typeof createDefaultParserRegistry> {
+  return createDefaultParserRegistry({ ocrAdapter: localOcrAdapterFromEnv(env) });
+}
+
+type PodOutcome = "completed" | "failed" | "search-model-change-open" | "connector-sync-required";
+
+// Connector roots are virtual. Rebuild only from the last sync and keep the live index until
+// every stored document has a replacement. Missing text leaves the old index in place.
+async function reindexConnector(
+  options: CreateLocalKnowledgeRemediationPortOptions,
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+  resolved: ResolvedProvider,
+  modelEpoch: number,
+  signal: AbortSignal,
+): Promise<PodOutcome> {
+  if (resolveCapsuleModelUsePolicy(capsule).operations.externalEmbeddings === "deny") {
+    recordPodLeftAlone(options, "PolicyDenied");
+    return "failed";
+  }
+  if (signal.aborted || isPodBeingIndexed(capsule.id)) {
+    recordPodLeftAlone(options, "ConnectorIndexBusy");
+    return "failed";
+  }
+  const release = holdPodForIndexing(capsule.id);
+  try {
+    return await publishConnectorVectors(options, store, capsule, resolved, modelEpoch, signal);
+  } finally {
+    release();
+  }
+}
+
+async function publishConnectorVectors(
+  options: CreateLocalKnowledgeRemediationPortOptions,
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+  resolved: ResolvedProvider,
+  modelEpoch: number,
+  signal: AbortSignal,
+): Promise<PodOutcome> {
+  const result = await replacePodIndexModel(
+    store,
+    capsule.id,
+    { identity: resolved.identity, modelEpoch },
+    {
+      adapter: createEmbeddingAdapter(options, resolved.provider),
+      batchSize: DEFAULT_INDEXING_BATCH_SIZE,
+      concurrency: DEFAULT_INDEXING_CONCURRENCY,
+      now: Date.now,
+      idSource: randomUUID,
+      signal,
+      requireAllDocuments: true,
+      logSink: processServerLogSink(),
+      logContext: { jobId: randomUUID(), capsuleIdDigest: capsuleLogDigest(capsule.id) },
+    },
+  );
+  if (result.ok) return "completed";
+  if (result.code === SEARCH_MODEL_CHANGE_RUNNING_CODE) return "search-model-change-open";
+  if (result.code === POD_INDEX_TEXT_UNAVAILABLE_CODE) {
+    recordPodLeftAlone(options, "ConnectorSyncRequired");
+    return "connector-sync-required";
+  }
+  recordPodLeftAlone(options, "ConnectorReindexFailed");
+  return "failed";
+}
+
 async function reindexCapsule(
   options: CreateLocalKnowledgeRemediationPortOptions,
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
-): Promise<boolean> {
+): Promise<PodOutcome> {
   const capsule = getCapsule(store, capsuleId);
-  if (capsule === undefined || capsule.sourceIds.length === 0) return true;
-  if (latestRunningJobId(store, capsule.id) !== undefined) return false;
+  if (capsule === undefined || capsule.sourceIds.length === 0) return "completed";
+  const admission = admitIndexingRun(store, capsule.id, indexingRouteLog(capsule.id, undefined));
+  if (admission.refusal !== undefined) return "failed";
+  try {
+    return await reindexAdmittedCapsule(options, store, capsule, admission.signal);
+  } finally {
+    endIndexingRun(capsule.id);
+  }
+}
+
+async function reindexAdmittedCapsule(
+  options: CreateLocalKnowledgeRemediationPortOptions,
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+  signal: AbortSignal,
+): Promise<PodOutcome> {
   const modelEpoch = readActiveCentralEmbeddingEpoch(store);
   const resolved = await resolveProviderForCapsule(options, store, capsule);
-  if (resolved === undefined) return false;
+  if (resolved === undefined) return "failed";
+  if (resolved === "search-model-change-open") return resolved;
   assertSourcesAllowed(store, capsule);
-  const controller = localKnowledgeIndexingRegistry.start(String(capsule.id));
-  let completed = false;
-  try {
-    for await (const event of runIndexingJob({
-      capsuleId: capsule.id,
-      parserRegistry: createDefaultParserRegistry(),
-      workspaceFs: nodeWorkspaceFs,
-      embeddingAdapter: createEmbeddingAdapter(options, resolved.provider),
-      auditSink: createSqliteAuditSink(store),
-      logSink: processServerLogSink(),
-      store,
-      force: true,
-      replacementIdentity: { identity: resolved.identity, modelEpoch, reembedOnly: false },
-      searchModel: searchModelReader(options.currentConfig, store),
-      resume: true,
-      largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
-      signal: controller.signal,
-    })) {
-      if (event.kind === "job-started") {
-        localKnowledgeIndexingRegistry.attachJobId(String(capsule.id), event.jobId);
-      }
-      if (event.kind === "job-completed") completed = true;
-      if (event.kind === "job-failed" || event.kind === "job-cancelled") completed = false;
-    }
-  } finally {
-    localKnowledgeIndexingRegistry.complete(String(capsule.id));
+  if (hasOnlyConnectorSources(store, capsule)) {
+    return reindexConnector(options, store, capsule, resolved, modelEpoch, signal);
   }
-  return completed;
+  return reembedCapsule(options, store, capsule, resolved, modelEpoch, signal);
+}
+
+async function reembedCapsule(
+  options: CreateLocalKnowledgeRemediationPortOptions,
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+  resolved: ResolvedProvider,
+  modelEpoch: number,
+  signal: AbortSignal,
+): Promise<PodOutcome> {
+  let completed = false;
+  for await (const event of runIndexingJob({
+    capsuleId: capsule.id,
+    parserRegistry: remediationParsers(options.env),
+    workspaceFs: nodeWorkspaceFs,
+    embeddingAdapter: createEmbeddingAdapter(options, resolved.provider),
+    auditSink: createSqliteAuditSink(store),
+    logSink: processServerLogSink(),
+    store,
+    force: true,
+    // Rebuild passages and vectors from stored text. A new read uses the configured recognizer.
+    replacementIdentity: { identity: resolved.identity, modelEpoch, reembedOnly: true },
+    searchModel: searchModelReader(options.currentConfig, store),
+    resume: true,
+    largeDocumentPolicy: DEFAULT_LARGE_DOCUMENT_RESOURCE_POLICY,
+    signal,
+  })) {
+    if (event.kind === "job-started") {
+      localKnowledgeIndexingRegistry.attachJobId(String(capsule.id), event.jobId);
+    }
+    if (event.kind === "job-completed") completed = true;
+    if (event.kind === "job-failed" && event.error.code === SEARCH_MODEL_CHANGE_RUNNING_CODE) {
+      return "search-model-change-open";
+    }
+    if (event.kind === "job-failed" || event.kind === "job-cancelled") completed = false;
+  }
+  return completed ? "completed" : "failed";
+}
+
+async function reindexStore(
+  options: CreateLocalKnowledgeRemediationPortOptions,
+  store: KnowledgeStore,
+): Promise<LocalKnowledgeRemediationRunResult> {
+  const before = inspectRemediationStore(store);
+  let failedCapsules = 0;
+  let blocked = 0;
+  let syncRequired = 0;
+  for (const capsule of listCapsules(store)) {
+    const outcome = await reindexCapsule(options, store, capsule.id); // NOSONAR typescript:S9382 -- one pod at a time, each run writes the same store
+    if (outcome !== "completed") failedCapsules += 1;
+    if (outcome === "search-model-change-open") blocked += 1;
+    if (outcome === "connector-sync-required") syncRequired += 1;
+  }
+  const scope = inspectRemediationStore(store);
+  return reindexResult(
+    before.capsules === 0 ? before : scope,
+    failedCapsules,
+    blocked,
+    syncRequired,
+  );
+}
+
+function reindexResult(
+  scope: LocalKnowledgeRemediationScope,
+  failedCapsules: number,
+  blocked: number,
+  syncRequired: number,
+): LocalKnowledgeRemediationRunResult {
+  if (syncRequired > 0 && blocked === 0) {
+    return {
+      status: "failed",
+      scope,
+      failedCapsules,
+      needsConnectorSync: syncRequired,
+      message:
+        "A connected Pod is missing saved text. Use the same connection to sync a new Pod. Check its answers before removing the old Pod.",
+    };
+  }
+  if (blocked > 0) {
+    return {
+      status: "failed",
+      scope,
+      failedCapsules,
+      blockedByModelChange: blocked,
+      ...(syncRequired > 0 ? { needsConnectorSync: syncRequired } : {}),
+      message:
+        "Finish, retry or discard the search model change in Knowledge Pods, then run this action again.",
+    };
+  }
+  return {
+    status: failedCapsules === 0 ? "completed" : "failed",
+    scope,
+    failedCapsules,
+    message:
+      failedCapsules === 0
+        ? "Local Knowledge reindex completed."
+        : "One or more Local Knowledge capsules could not be reindexed.",
+  };
 }
 
 export function createLocalKnowledgeRemediationPort(
@@ -252,22 +431,7 @@ export function createLocalKnowledgeRemediationPort(
     reindexAll: async (): Promise<LocalKnowledgeRemediationRunResult> => {
       const env = openRemediationStore(options);
       try {
-        const before = inspectRemediationStore(env.store);
-        let failedCapsules = 0;
-        for (const capsule of listCapsules(env.store)) {
-          const ok = await reindexCapsule(options, env.store, capsule.id); // NOSONAR typescript:S9382 -- one pod at a time, each run writes the same store
-          failedCapsules += ok ? 0 : 1;
-        }
-        const scope = inspectRemediationStore(env.store);
-        return {
-          status: failedCapsules === 0 ? "completed" : "failed",
-          scope: before.capsules === 0 ? before : scope,
-          failedCapsules,
-          message:
-            failedCapsules === 0
-              ? "Local Knowledge reindex completed."
-              : "One or more Local Knowledge capsules could not be reindexed.",
-        };
+        return await reindexStore(options, env.store);
       } finally {
         env.close();
       }

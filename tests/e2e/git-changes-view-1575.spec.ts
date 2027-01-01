@@ -1,3 +1,4 @@
+import { gitStatus } from "./support/git-status.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { evidenceArtifactPath } from "./support/evidence.js";
 import { expect, test, type Locator, type Page } from "@playwright/test";
@@ -18,7 +19,7 @@ import { isAbsolute, join, relative, resolve } from "node:path";
 // file states against a REAL local git fixture. The spec proves (#2485 realigned the assertions
 // with the shipped UI copy and the structured diff contract):
 //   • Changed-file list (nav[aria-label="Changed files"]) shows one row per change; each row
-//     button's accessible name carries "path, status" (status word also present sr-only), and the
+//     button's accessible name carries "name folder, status" in the order the row shows them, and the
 //     stage/unstage checkboxes carry their aria-labels.
 //   • The summary strip shows both counts and keeps bulk controls visible at minimum sidebar width.
 //   • An unresolved conflict blocks staging and commit actions.
@@ -134,86 +135,69 @@ function buildGitFixture(): string {
 
 // The six change states as a deterministic /api/git/status fixture.  indexStatus / worktreeStatus
 // follow git's XY short-format codes: index=X, worktree=Y (space = unchanged side).
-const FIXTURE_REPO_PATH = "/tmp/keiko-e2e-git-changes-1575-fixture";
-const STATUS_FIXTURE = {
-  schemaVersion: "1",
-  root: FIXTURE_REPO_PATH,
-  repositoryRoot: FIXTURE_REPO_PATH,
-  state: "available",
-  available: true,
-  branch: "main",
-  detached: false,
-  clean: false,
-  stagedCount: 3, // new-feature.ts (A), legacy.ts (D), README→OVERVIEW.md (R) are staged
-  unstagedCount: 1, // app.ts modified in worktree
-  untrackedCount: 1, // notes.txt
-  conflictedCount: 1,
-  changes: [
-    // MODIFIED — tracked file edited in worktree, not staged
-    {
-      path: "src/app.ts",
-      indexStatus: " ",
-      worktreeStatus: "M",
-      staged: false,
-      unstaged: true,
-      untracked: false,
-      conflicted: false,
-    },
-    // ADDED — new file staged (index=A, worktree=clean)
-    {
-      path: "src/new-feature.ts",
-      indexStatus: "A",
-      worktreeStatus: " ",
-      staged: true,
-      unstaged: false,
-      untracked: false,
-      conflicted: false,
-    },
-    // DELETED — staged removal (index=D, worktree=clean)
-    {
-      path: "src/legacy.ts",
-      indexStatus: "D",
-      worktreeStatus: " ",
-      staged: true,
-      unstaged: false,
-      untracked: false,
-      conflicted: false,
-    },
-    // RENAMED — staged rename (index=R)
-    {
-      path: "docs/OVERVIEW.md",
-      oldPath: "docs/README.md",
-      indexStatus: "R",
-      worktreeStatus: " ",
-      staged: true,
-      unstaged: false,
-      untracked: false,
-      conflicted: false,
-    },
-    // UNTRACKED — file written but never added
-    {
-      path: "notes.txt",
-      indexStatus: "?",
-      worktreeStatus: "?",
-      staged: false,
-      unstaged: false,
-      untracked: true,
-      conflicted: false,
-    },
-    // CONFLICTED — unresolved merge conflict
-    {
-      path: "src/shared.ts",
-      indexStatus: "U",
-      worktreeStatus: "U",
-      staged: false,
-      unstaged: false,
-      untracked: false,
-      conflicted: true,
-    },
-  ],
-  truncated: false,
-  maxChanges: 500,
-} as const;
+const STATUS_CHANGES = [
+  // MODIFIED — tracked file edited in worktree, not staged
+  {
+    path: "src/app.ts",
+    indexStatus: " ",
+    worktreeStatus: "M",
+    staged: false,
+    unstaged: true,
+    untracked: false,
+    conflicted: false,
+  },
+  // ADDED — new file staged (index=A, worktree=clean)
+  {
+    path: "src/new-feature.ts",
+    indexStatus: "A",
+    worktreeStatus: " ",
+    staged: true,
+    unstaged: false,
+    untracked: false,
+    conflicted: false,
+  },
+  // DELETED — staged removal (index=D, worktree=clean)
+  {
+    path: "src/legacy.ts",
+    indexStatus: "D",
+    worktreeStatus: " ",
+    staged: true,
+    unstaged: false,
+    untracked: false,
+    conflicted: false,
+  },
+  // RENAMED — staged rename (index=R)
+  {
+    path: "docs/OVERVIEW.md",
+    oldPath: "docs/README.md",
+    indexStatus: "R",
+    worktreeStatus: " ",
+    staged: true,
+    unstaged: false,
+    untracked: false,
+    conflicted: false,
+  },
+  // UNTRACKED — file written but never added
+  {
+    path: "notes.txt",
+    indexStatus: "?",
+    worktreeStatus: "?",
+    staged: false,
+    unstaged: false,
+    untracked: true,
+    conflicted: false,
+  },
+  // CONFLICTED — unresolved merge conflict
+  {
+    path: "src/shared.ts",
+    indexStatus: "U",
+    worktreeStatus: "U",
+    staged: false,
+    unstaged: false,
+    untracked: false,
+    conflicted: true,
+  },
+] as const;
 
 // #2485: the shipped diff pane requests /api/git/diff/structured and validates the response
 // against the keiko-contracts GitEditorDiffResponse shape (unknown fields fail closed), so the
@@ -273,16 +257,12 @@ function jsonBody(body: unknown): { status: number; contentType: string; body: s
 }
 
 async function interceptStatusRoute(page: Page, withConflict: boolean): Promise<void> {
-  const fixture = withConflict
-    ? STATUS_FIXTURE
-    : {
-        ...STATUS_FIXTURE,
-        conflictedCount: 0,
-        changes: STATUS_FIXTURE.changes.filter((change) => !change.conflicted),
-      };
+  const changes = withConflict
+    ? STATUS_CHANGES
+    : STATUS_CHANGES.filter((change) => !change.conflicted);
   await page.route("**/api/git/status**", async (route) => {
     const rootParam = new URL(route.request().url()).searchParams.get("root") ?? "";
-    await route.fulfill(jsonBody({ ...fixture, root: rootParam, repositoryRoot: rootParam }));
+    await route.fulfill(jsonBody(gitStatus(rootParam, "main", changes)));
   });
 }
 
@@ -603,11 +583,13 @@ async function assertChangedFileList(gitWindow: Locator): Promise<Locator> {
 
   // Word indicators (never colour alone) for the staged / untracked / conflicted states.
   // #2485: the shipped rows carry the status word in the row button's accessible name
-  // ("path, status") plus an sr-only word next to the visible glyph — assert the accessible
-  // name instead of the pre-ship visible badge copy.
-  await expect(nav.getByRole("button", { name: "src/new-feature.ts, staged added" })).toBeVisible();
+  // ("name folder, status") next to the visible glyph — assert the accessible name instead of
+  // the pre-ship visible badge copy.
+  await expect(
+    nav.getByRole("button", { name: "new-feature.ts src/, staged added" }),
+  ).toBeVisible();
   await expect(nav.getByRole("button", { name: "notes.txt, untracked" })).toBeVisible();
-  await expect(nav.getByRole("button", { name: "src/shared.ts, conflicted" })).toBeVisible();
+  await expect(nav.getByRole("button", { name: "shared.ts src/, conflicted" })).toBeVisible();
   return nav;
 }
 
@@ -621,9 +603,9 @@ async function assertDiffAndCommitComposer(
   await expect(gitWindow.getByRole("group", { name: "Diff scope" })).toHaveCount(0);
 
   // Select the MODIFIED file → scope toggle + a rendered hunk ("+export const version = 2;").
-  // #2485: the row's visible text is "status name dir" — the full path lives in the accessible
-  // name ("path, status"), so target that instead of a hasText innerText filter.
-  await nav.getByRole("button", { name: "src/app.ts, modified" }).click();
+  // #2485: the row shows the name above its folder; the accessible name ("name folder, status")
+  // carries both and the status, so target that instead of a hasText innerText filter.
+  await nav.getByRole("button", { name: "app.ts src/, modified" }).click();
   const scopeGroup = gitWindow.getByRole("group", { name: "Diff scope" });
   await expect(scopeGroup).toBeVisible();
   await expect(scopeGroup.getByRole("button", { name: "Worktree", exact: true })).toBeVisible();
@@ -640,7 +622,7 @@ async function assertDiffAndCommitComposer(
   await expect(revealedEditor).toHaveCount(0);
 
   // Select the RENAMED file (no text diff) → the no-diff empty state.
-  await nav.getByRole("button", { name: "docs/OVERVIEW.md, staged renamed" }).click();
+  await nav.getByRole("button", { name: "OVERVIEW.md docs/, staged renamed" }).click();
   await expect(gitWindow.getByText("No diff content for this change.")).toBeVisible();
 
   // Commit composer remains visible during a conflict and correctly blocks commit.
@@ -766,7 +748,7 @@ test("Issue #1575 — Switching diff scope from Worktree to Staged changes aria-
 
   // Select the modified file so the diff pane activates.
   const nav = gitWindow.locator('nav[aria-label="Changed files"]');
-  await nav.getByRole("button", { name: "src/app.ts, modified" }).click();
+  await nav.getByRole("button", { name: "app.ts src/, modified" }).click();
 
   const scopeGroup = gitWindow.getByRole("group", { name: "Diff scope" });
   const worktreeBtn = scopeGroup.getByRole("button", { name: "Worktree", exact: true });

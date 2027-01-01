@@ -96,7 +96,7 @@ function sourceDatabase(path: string, rows: readonly Row[]): void {
       database.exec(`CREATE TABLE "${table}" (${columns.map((name) => `"${name}"`).join(", ")})`);
     }
     database
-      .prepare("INSERT INTO session_v2 (id, directory, version) VALUES (?, ?, ?)")
+      .prepare("INSERT INTO session_v2 (id, directory, version, doorbell) VALUES (?, ?, ?, 0)")
       .run(SESSION_ID, WORKSPACE, VERSION);
     for (const [index, row] of rows.entries()) {
       database
@@ -910,10 +910,10 @@ describe("process-wide scheduled wakes", () => {
     expect(h.starts).toEqual([]);
     expect(wakes.list(TASK, "corr-recovery")).toMatchObject({
       ok: true,
-      schedules: [{ id: "aut_due", status: "active", wait: "run-active" }],
+      schedules: [{ id: "aut_due", status: "active", wait: "new-message" }],
     });
     expect(lines(h, "coding-runtime.schedule.wake")).toMatchObject([
-      { outcome: "waiting", wait: "run-active" },
+      { outcome: "waiting", wait: "new-message" },
     ]);
     expect(wakes.control(TASK, "aut_due", "pause", "corr-pause")).toEqual({
       ok: true,

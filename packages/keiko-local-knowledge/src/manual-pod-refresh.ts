@@ -33,7 +33,9 @@ import {
 } from "@oscharko-dev/keiko-contracts/runtime/html-manual-source";
 import type { OpenAIEmbeddingAdapter } from "@oscharko-dev/keiko-model-gateway";
 
-import { getCapsule } from "./capsule-lifecycle.js";
+import { getCapsule, writeCapsuleState } from "./capsule-lifecycle.js";
+import { inTransaction } from "./embedding-migration-record.js";
+import { PUBLISHED_INDEX_EXISTS_SQL } from "./capsule-answerability.js";
 import {
   crawlManual,
   createManualPageWorkspaceFs,
@@ -42,7 +44,9 @@ import {
   type ManualCrawlResult,
 } from "./crawl/index.js";
 import { KnowledgeStoreError } from "./errors.js";
-import { inPodRefreshTurn } from "./indexing/pod-refresh-turn.js";
+import { deleteDocumentRow, readExistingDocumentRow } from "./discovery/persist.js";
+import { documentIdFor } from "./discovery/types.js";
+import { inPodRefreshTurn, whenNoRunWritesPod } from "./indexing/pod-refresh-turn.js";
 import type { SearchModelReader } from "./indexing/active-runs.js";
 import { runIndexingJob, type IndexingEvent, type IndexingResult } from "./indexing/index.js";
 import { givenRunPorts } from "./indexing/run-ports.js";
@@ -165,7 +169,9 @@ function runRefreshIndexing(
   deps: RefreshHtmlManualPodDeps,
   rootPath: string,
   crawl: ManualCrawlResult,
-): Promise<DrainedIndexing> {
+  prior: ReadonlyMap<string, ManualPageFingerprint>,
+  crawlRunId: string,
+): Promise<AppliedRefresh> {
   const workspaceFs = createManualPageWorkspaceFs(rootPath, crawl.pages);
   const events = runIndexingJob({
     capsuleId: deps.capsuleId,
@@ -173,12 +179,74 @@ function runRefreshIndexing(
     parserRegistry: deps.parserRegistry,
     workspaceFs,
     retainUndiscoveredOnFailure: true,
+    ...(crawl.removalCoverageIncomplete ? { retainUndiscoveredDocuments: true } : {}),
     embeddingAdapter: deps.embeddingAdapter,
     store: deps.store,
     searchModel: deps.searchModel,
     ...givenRunPorts(deps),
   });
-  return drainIndexingRun(events, deps.onIndexEvent);
+  return drainIndexingRun(events, deps.onIndexEvent, (indexed) => {
+    if (indexed.result?.status === "succeeded") {
+      deleteManualPages(deps, crawl.withdrawnPages ?? []);
+    }
+    // A mixed run can commit individual pages while retaining every undiscovered document.
+    // Keep those pages in the baseline so a clean retry can still detect their removal.
+    const found = pagesToFingerprints(crawl);
+    const newPages =
+      crawl.removalCoverageIncomplete || (indexed.result?.failedDocuments ?? 0) > 0
+        ? retainUnverifiedPages(found, prior, crawl)
+        : found;
+    publishIndexedManualPages(deps, newPages, indexed, crawlRunId);
+    return { ...indexed, newPages };
+  });
+}
+
+function deleteManualPages(
+  deps: RefreshHtmlManualPodDeps,
+  paths: readonly string[],
+): readonly string[] {
+  const { store, capsuleId, sourceId } = deps;
+  const { db } = store._internal;
+  const removed: string[] = [];
+  for (const relativePath of paths) {
+    const id = documentIdFor({ capsuleId, sourceId, relativePath });
+    if (readExistingDocumentRow(db, capsuleId, id) === undefined) continue;
+    deleteDocumentRow(db, capsuleId, id);
+    removed.push(relativePath);
+  }
+  return removed;
+}
+
+async function withdrawConfirmedPages(
+  deps: RefreshHtmlManualPodDeps,
+  rootPath: string,
+  crawl: ManualCrawlResult,
+  crawlRunId: string,
+): Promise<readonly string[]> {
+  const paths = crawl.confirmedWithdrawals;
+  if (paths === undefined || crawl.status === "cancelled") return [];
+  return whenNoRunWritesPod({ ...deps, runId: crawlRunId }, deps.signal, () => {
+    if (deps.signal?.aborted) return [];
+    if (resolveRefreshSource(deps).rootPath !== rootPath)
+      throw new KnowledgeStoreError("manual source changed while its pages were fetched");
+    const { store, capsuleId, sourceId } = deps;
+    const { db, now } = store._internal;
+    return inTransaction(db, () => {
+      const removed = deleteManualPages(deps, paths);
+      db.prepare(
+        "DELETE FROM html_manual_page_fingerprints WHERE capsule_id = :c AND source_id = :s " +
+          "AND relative_path IN (SELECT value FROM json_each(:paths))",
+      ).run({ c: capsuleId, s: sourceId, paths: JSON.stringify(paths) });
+      if (
+        removed.length > 0 &&
+        getCapsule(store, capsuleId)?.lifecycleState === "ready" &&
+        db.prepare(PUBLISHED_INDEX_EXISTS_SQL).get({ capsule_id: capsuleId }) === undefined
+      ) {
+        writeCapsuleState(db, capsuleId, "stale", now());
+      }
+      return removed;
+    });
+  });
 }
 
 interface ResolvedSource {
@@ -205,8 +273,7 @@ function resolveRefreshSource(deps: RefreshHtmlManualPodDeps): ResolvedSource {
   };
 }
 
-interface AppliedRefresh {
-  readonly indexing: IndexingResult | undefined;
+interface AppliedRefresh extends DrainedIndexing {
   readonly newPages: readonly ManualPageFingerprint[];
 }
 
@@ -219,8 +286,8 @@ async function applyRefresh(
   rootPath: string,
   crawl: ManualCrawlResult,
   crawlRunId: string,
+  prior: ReadonlyMap<string, ManualPageFingerprint>,
 ): Promise<AppliedRefresh> {
-  const newPages = pagesToFingerprints(crawl);
   const newScope = htmlManualReachableFilesScope(
     rootPath,
     crawl.pages.map((page) => page.relativePath),
@@ -229,9 +296,20 @@ async function applyRefresh(
     throw new KnowledgeStoreError("refreshed manual produced an unsafe indexing scope");
   }
   updateSourceScopeInCapsule(deps.store, deps.capsuleId, deps.sourceId, newScope);
-  const indexed = await runRefreshIndexing(deps, rootPath, crawl);
-  publishIndexedManualPages(deps, newPages, indexed, crawlRunId);
-  return { indexing: indexed.result, newPages };
+  return runRefreshIndexing(deps, rootPath, crawl, prior, crawlRunId);
+}
+
+function retainUnverifiedPages(
+  found: readonly ManualPageFingerprint[],
+  prior: ReadonlyMap<string, ManualPageFingerprint>,
+  crawl: ManualCrawlResult,
+): readonly ManualPageFingerprint[] {
+  const accountedFor = new Set([
+    ...found.map((page) => page.relativePath),
+    ...(crawl.withdrawnPages ?? []),
+    ...(crawl.confirmedWithdrawals ?? []),
+  ]);
+  return [...found, ...[...prior.values()].filter((page) => !accountedFor.has(page.relativePath))];
 }
 
 // A crawl that completed within budget and produced pages is the only case a refresh applies. A
@@ -249,6 +327,36 @@ export async function refreshHtmlManualPod(
   );
 }
 
+function crawlRefreshSource(
+  deps: RefreshHtmlManualPodDeps,
+  source: HtmlManualSource,
+): Promise<ManualCrawlResult> {
+  const { fetcher, signal, now, onCrawlEvent } = deps;
+  return crawlManual(
+    {
+      fetcher,
+      ...(signal === undefined ? {} : { signal }),
+      ...(now === undefined ? {} : { now }),
+      ...(onCrawlEvent === undefined ? {} : { onEvent: onCrawlEvent }),
+    },
+    source,
+  );
+}
+
+function recordRefresh(
+  deps: RefreshHtmlManualPodDeps,
+  crawlRunId: string,
+  input: Parameters<typeof computeManualRefreshChangeSummary>[0],
+): ReturnType<typeof computeManualRefreshChangeSummary> {
+  const changeSummary = computeManualRefreshChangeSummary(input);
+  updateHtmlManualRefreshState(deps.store, deps.capsuleId, deps.sourceId, {
+    lastRefreshedAt: input.refreshedAt,
+    lastCrawlRunId: crawlRunId,
+    changeSummaryJson: JSON.stringify(changeSummary),
+  });
+  return changeSummary;
+}
+
 async function refreshHtmlManualPodInTurn(
   deps: RefreshHtmlManualPodDeps,
 ): Promise<RefreshHtmlManualPodResult> {
@@ -258,34 +366,33 @@ async function refreshHtmlManualPodInTurn(
   const now = (deps.now ?? store._internal.now)();
   const crawlRunId = deps.idSource?.() ?? randomUUID();
 
-  const crawl = await crawlManual(
-    {
-      fetcher: deps.fetcher,
-      ...(deps.signal !== undefined ? { signal: deps.signal } : {}),
-      ...(deps.now !== undefined ? { now: deps.now } : {}),
-      ...(deps.onCrawlEvent !== undefined ? { onEvent: deps.onCrawlEvent } : {}),
-    },
-    resolved.source,
-  );
+  const crawl = await crawlRefreshSource(deps, resolved.source);
 
   const willApply = shouldApply(crawl);
+  const confirmedWithdrawals = await withdrawConfirmedPages(
+    deps,
+    resolved.rootPath,
+    crawl,
+    crawlRunId,
+  );
   const applied: AppliedRefresh = willApply
-    ? await applyRefresh(deps, resolved.rootPath, crawl, crawlRunId)
-    : { indexing: undefined, newPages: pagesToFingerprints(crawl) };
+    ? await applyRefresh(deps, resolved.rootPath, crawl, crawlRunId, priorFingerprints)
+    : {
+        result: undefined,
+        failedRelativePaths: new Set<string>(),
+        newPages: pagesToFingerprints(crawl),
+      };
 
-  const changeSummary = computeManualRefreshChangeSummary({
+  const changeSummary = recordRefresh(deps, crawlRunId, {
     priorFingerprints,
     newPages: applied.newPages,
     crawl,
-    indexing: applied.indexing,
+    indexing: applied.result,
+    failedRelativePaths: applied.failedRelativePaths,
     sourceKind: resolved.source.scope.kind,
     applied: willApply,
+    confirmedWithdrawals,
     refreshedAt: now,
-  });
-  updateHtmlManualRefreshState(store, capsuleId, sourceId, {
-    lastRefreshedAt: now,
-    lastCrawlRunId: crawlRunId,
-    changeSummaryJson: JSON.stringify(changeSummary),
   });
 
   const capsule = getCapsule(store, capsuleId);
@@ -296,9 +403,9 @@ async function refreshHtmlManualPodInTurn(
     capsuleId,
     sourceId,
     crawl,
-    ...(applied.indexing !== undefined ? { indexing: applied.indexing } : {}),
+    ...(applied.result !== undefined ? { indexing: applied.result } : {}),
     summary: buildKnowledgePodSummary(store, capsule),
-    progress: buildHtmlManualIndexingProgress(crawl, applied.indexing),
+    progress: buildHtmlManualIndexingProgress(crawl, applied.result),
     changeSummary,
     applied: willApply,
   };

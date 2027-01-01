@@ -11,8 +11,15 @@ import { randomUUID } from "node:crypto";
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  recordActivityLogLoss,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
-import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
+import {
+  causeChain,
+  getServerLogger,
+  keikoStackFrames,
+  type ServerLogSink,
+} from "@oscharko-dev/keiko-activity-log";
+import { passedOverEngineNotice } from "./container-engine-notice.js";
 import type {
   VerificationDeps,
   VerificationKind,
@@ -20,7 +27,6 @@ import type {
   VerificationReport,
 } from "@oscharko-dev/keiko-verification";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
-import { cliActivityLogSink } from "./cli-activity-log.js";
 // GEN-PERF-CLI-001 — workspace/verification graphs load on dispatch, not CLI parse.
 import { loadServer, loadVerification, loadWorkspaceModule } from "./lazy-modules.js";
 import type { CliIo } from "./runner.js";
@@ -98,19 +104,22 @@ export interface VerifyHost {
   readonly stepScope: (correlationId: string, signal: AbortSignal) => Promise<StepScope>;
   /** Ends a start check still waiting for its program, so the command can exit. */
   readonly releaseStartChecks: () => Promise<void>;
-  readonly activityLog: () => Promise<
-    Pick<Awaited<ReturnType<typeof cliActivityLogSink>>, "write">
-  >;
+  readonly activityLog: () => Promise<Pick<ServerLogSink, "write">>;
 }
 
 export const NODE_VERIFY_HOST: VerifyHost = {
   platform: process.platform,
   stepScope: async (correlationId, signal) =>
-    (await loadServer()).workflowVerificationStepScope(correlationId, signal),
+    (await loadWindowsVerificationServer()).workflowVerificationStepScope(correlationId, signal),
   releaseStartChecks: async () => {
     (await loadServer()).releaseWindowsProgramProbes();
   },
-  activityLog: cliActivityLogSink,
+  activityLog: () =>
+    Promise.resolve({
+      write(event): void {
+        getServerLogger().log(event.level ?? "warn", event);
+      },
+    }),
 };
 
 interface VerifyArgs {
@@ -190,6 +199,17 @@ function parseArgs(args: readonly string[]): VerifyArgs | null {
 // The Windows step scope itself failed, for example because application control blocks the step's
 // Node.js: no step ran, which is neither a pass nor a failed check.
 class StepScopeError extends Error {}
+
+async function loadWindowsVerificationServer(): ReturnType<typeof loadServer> {
+  try {
+    return await loadServer();
+  } catch (cause) {
+    throw new StepScopeError(
+      "Keiko's Windows verification support could not load. Repair or reinstall Keiko and try again.",
+      { cause },
+    );
+  }
+}
 
 // The run was left on Ctrl+C: nothing about the scope failed.
 class InterruptedError extends Error {}
@@ -273,15 +293,24 @@ async function runInHostScope(
       }
     });
   } catch (error) {
-    // The CLI's own typed errors and a programming error keep their ordinary reporting.
-    const { WorkspaceError } = await loadWorkspaceModule();
-    if (error instanceof VerificationError || error instanceof WorkspaceError) throw error;
-    if (error instanceof TypeError || error instanceof ReferenceError) throw error;
-    if (interrupt?.aborted === true) throw new InterruptedError("interrupted", { cause: error });
-    throw new StepScopeError(error instanceof Error ? error.message : "unknown error", {
-      cause: error,
-    });
+    throw await windowsScopeFailure(error, interrupt, VerificationError);
   }
+}
+
+async function windowsScopeFailure(
+  error: unknown,
+  interrupt: AbortSignal | undefined,
+  VerificationError: Awaited<ReturnType<typeof loadVerification>>["VerificationError"],
+): Promise<Error> {
+  // The CLI's own typed errors and a programming error keep their ordinary reporting.
+  const { WorkspaceError } = await loadWorkspaceModule();
+  if (error instanceof VerificationError || error instanceof WorkspaceError) return error;
+  if (error instanceof TypeError || error instanceof ReferenceError) return error;
+  if (interrupt?.aborted === true) return new InterruptedError("interrupted", { cause: error });
+  if (error instanceof StepScopeError) return error;
+  return new StepScopeError(error instanceof Error ? error.message : "unknown error", {
+    cause: error,
+  });
 }
 
 async function runPlan(
@@ -308,13 +337,7 @@ async function runPlan(
   const deps: VerificationDeps = {
     workspace,
     networkEnforcement: "enforce-or-degrade",
-    onContainerEnginePassedOver: (engine) => {
-      const name = engine === "docker" ? "Docker" : "Podman";
-      io.err(
-        `Note: ${name} is installed but does not answer on this computer or does not run Linux ` +
-          "containers, so the checks do not use it.\n",
-      );
-    },
+    onContainerEnginePassedOver: passedOverEngineNotice(io),
   };
   return runInHostScope(plan, deps, host, io, correlationId);
 }
@@ -342,22 +365,25 @@ async function logNotVerified(
   const frames = failure === undefined ? [] : keikoStackFrames(failure.cause);
   // The wrapper's chain starts with the failure itself, so its own class is named as well.
   const causes = failure === undefined ? [] : causeChain(failure);
-  (await host.activityLog()).write(
-    activityLogEvent(
-      CLI_VERIFY_NOT_VERIFIED_OPERATION,
-      {
-        level: "warn",
-        errorKind: stage === "interrupted" ? "cancelled" : "unavailable",
-        correlationId,
-      },
-      {
-        notVerifiedStage: stage,
-        deniedCount,
-        ...(frames.length === 0 ? {} : { frames }),
-        ...(causes.length === 0 ? {} : { causeChain: causes }),
-      },
-    ),
+  const event = activityLogEvent(
+    CLI_VERIFY_NOT_VERIFIED_OPERATION,
+    {
+      level: "warn",
+      errorKind: stage === "interrupted" ? "cancelled" : "unavailable",
+      correlationId,
+    },
+    {
+      notVerifiedStage: stage,
+      deniedCount,
+      ...(frames.length === 0 ? {} : { frames }),
+      ...(causes.length === 0 ? {} : { causeChain: causes }),
+    },
   );
+  try {
+    (await host.activityLog()).write(event);
+  } catch {
+    recordActivityLogLoss("logger-unavailable");
+  }
 }
 
 // The planner's "no backend" refusals and the unusable step supervisor.

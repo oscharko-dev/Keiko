@@ -20,6 +20,7 @@ import { PassThrough } from "node:stream";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WORKSPACE_MEMBERSHIP_READ_ATTEMPTS } from "@oscharko-dev/keiko-workspace/internal/fs";
 
+import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { deferred } from "../_support.js";
 import * as diagnostics from "../diagnostics-log.js";
 import type { DevLaneSecureReadBinding } from "./devLanePortableCodingRuntime.js";
@@ -42,6 +43,7 @@ import {
   type SecureWorkspaceReadNodeSpawn,
 } from "./secureWorkspaceTextReadNodeProcess.js";
 import {
+  decodeSecureWorkspaceReadRequest,
   encodeSecureWorkspaceReadResponse,
   SECURE_WORKSPACE_TEXT_READ_MAX_BYTES,
   SECURE_WORKSPACE_TEXT_READ_LEGACY_MAX_BYTES,
@@ -510,6 +512,7 @@ function readerProbeChild(
   noise?: string,
 ): {
   child: ChildProcessWithoutNullStreams;
+  stdout: PassThrough;
   input: ReturnType<typeof vi.fn>;
   kill: ReturnType<typeof vi.fn>;
 } {
@@ -536,7 +539,7 @@ function readerProbeChild(
       child.emit("exit", exitCode);
     });
   }
-  return { child, input, kill };
+  return { child, stdout, input, kill };
 }
 
 describe("Windows Workbench reader identification before the request", () => {
@@ -809,6 +812,299 @@ describe("Windows Workbench reader identification before the request", () => {
     });
   });
 
+  const repositoryDefinitions = [
+    {
+      kind: "agent",
+      path: ".opencode/agents/reviewer.md",
+      copy: "agents/reviewer.md",
+      text: "---\ndescription: Check changes\nmode: subagent\n---\nReview the sample.",
+    },
+    {
+      kind: "command",
+      path: ".opencode/commands/document.md",
+      copy: "commands/document.md",
+      text: "Document the sample.",
+    },
+    {
+      kind: "skill",
+      path: ".claude/skills/demo/SKILL.md",
+      copy: "skills/demo/SKILL.md",
+      text: "---\nname: demo\ndescription: Demo skill\n---\nUse the sample.",
+    },
+  ] as const;
+
+  function workingTextReader(
+    replies: ReadonlyMap<string, string>,
+    beforeRead?: (path: string) => void,
+  ): { readonly port: SecureWorkspaceTextReadPort; readonly asked: readonly string[] } {
+    const asked: string[] = [];
+    const start = (): ChildProcessWithoutNullStreams => {
+      const { child, stdout } = readerProbeChild();
+      const requestBytes: Buffer[] = [];
+      child.stdin.on("data", (chunk: Buffer) => requestBytes.push(chunk));
+      child.stdin.on("end", () => {
+        const { relativePath } = decodeSecureWorkspaceReadRequest(Buffer.concat(requestBytes));
+        asked.push(relativePath);
+        beforeRead?.(relativePath);
+        const text = replies.get(relativePath);
+        const reply =
+          text === undefined
+            ? { status: "access-denied" as const }
+            : { status: "ok" as const, bytes: Buffer.from(text) };
+        stdout.end(encodeSecureWorkspaceReadResponse(reply));
+        child.emit("close", 0);
+      });
+      return child;
+    };
+    const started = encodeSecureWorkspaceReadResponse({ status: "malformed-request" });
+    return {
+      port: windowsPort(start, undefined, true, () => readerProbeChild(started).child),
+      asked,
+    };
+  }
+
+  it.each(repositoryDefinitions)(
+    "admits a Windows repository $kind through the verified text-only reader",
+    async ({ path, copy, text }) => {
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), text);
+      const { port, asked } = workingTextReader(new Map([[path, text]]));
+      const discoveryRoot = mkdtempSync(join(tmpdir(), "keiko-contained-repository-items-"));
+      const activityLog = createBufferedServerLogSink();
+      try {
+        await createCodingRuntimeRepositoryItemsPort({
+          enabled: true,
+          source: port,
+          isRunWorkspace: () => true,
+          activityLog,
+        }).admitForRun({ runId: "reader-candidate-admission", discoveryRoot });
+
+        const event = activityLog.events.find(
+          ({ op }) => op === "coding-runtime.repository-items.admitted",
+        );
+        expect(event).toMatchObject({ extra: { state: "completed" } });
+        expect(readFileSync(join(discoveryRoot, copy), "utf8")).toContain(text.split("\n").at(-1));
+        expect(asked).toContain(path);
+      } finally {
+        rmSync(discoveryRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
+  it("keeps project restrictions without importing JSON definitions on the Windows Markdown path", async () => {
+    const { path, copy, text } = repositoryDefinitions[0];
+    const activityLog = createBufferedServerLogSink();
+    const files = new Map([
+      [path, text],
+      [".opencode/agents/inspector.md", text],
+      [repositoryDefinitions[1].path, repositoryDefinitions[1].text],
+      [
+        "opencode.json",
+        JSON.stringify({
+          agents: {
+            reviewer: { disable: true },
+            inspector: { system: "Use the Markdown definition." },
+            guarded: { permission: { edit: "deny" }, system: "Guard." },
+            build: { model: "lab/small" },
+            "config-agent": { description: "Sample agent", mode: "subagent", system: "Check it." },
+          },
+          agent: { guarded: { prompt: "Another definition." } },
+          commands: {
+            "config-command": { template: "Check the sample." },
+            document: { template: "Use Markdown instead." },
+            "bad name": { template: "Invalid." },
+          },
+          command: { "config-command": { template: "Another command." } },
+        }),
+      ],
+    ]);
+    for (const [file, body] of files) {
+      mkdirSync(dirname(join(root, file)), { recursive: true });
+      writeFileSync(join(root, file), body);
+    }
+    const { port, asked } = workingTextReader(files);
+    const discoveryRoot = mkdtempSync(join(tmpdir(), "keiko-markdown-repository-items-"));
+    try {
+      const admission = await createCodingRuntimeRepositoryItemsPort({
+        enabled: true,
+        source: port,
+        isRunWorkspace: () => true,
+        activityLog,
+      }).admitForRun({ runId: "reader-markdown-only", discoveryRoot });
+      expect(asked).toContain("opencode.json");
+      expect(admission.agents).toEqual(new Set(["inspector"]));
+      expect(admission.unsupportedCommands).toEqual(["config-command"]);
+      expect(admission.withheldAgents).toEqual(new Set(["reviewer", "guarded"]));
+      expect(admission.refusedAgents).toEqual([
+        { name: "guarded", reason: "restriction-unrepresentable" },
+        { name: "config-agent", reason: "items-unsupported" },
+      ]);
+      const event = activityLog.events.find(
+        ({ op }) => op === "coding-runtime.repository-items.admitted",
+      );
+      expect(event).toMatchObject({
+        extra: {
+          agentAdmittedCount: 1,
+          // The reserved agent's settings count as a refusal but add no notice.
+          agentRefusedCount: 3,
+          commandAdmittedCount: 1,
+          commandRefusedCount: 2,
+          refusalReasons: expect.arrayContaining(["items-unsupported"]) as unknown,
+        },
+      });
+      expect(JSON.stringify(event)).not.toContain("config-agent");
+      expect(JSON.stringify(event)).not.toContain("config-command");
+      expect(JSON.stringify(event)).not.toContain("Check it.");
+      expect(fs.existsSync(join(discoveryRoot, copy))).toBe(false);
+      expect(fs.existsSync(join(discoveryRoot, "agents/config-agent.md"))).toBe(false);
+      expect(fs.existsSync(join(discoveryRoot, "commands/config-command.md"))).toBe(false);
+    } finally {
+      rmSync(discoveryRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses linked, denied, outside and unreadable Windows repository candidates", async () => {
+    const denied = ".env";
+    const unreadable = ".opencode/commands/unreadable.md";
+    mkdirSync(dirname(join(root, unreadable)), { recursive: true });
+    mkdirSync(join(root, "unrelated"));
+    writeFileSync(join(root, denied), "Denied text");
+    writeFileSync(join(root, unreadable), "Unreadable definition");
+    symlinkSync(join(root, "unrelated"), join(root, ".opencode/agents"), "junction");
+    const { port, asked } = workingTextReader(new Map());
+    const run = workspaceReadForRun(port, "reader-candidate-scope");
+    const source = await run.repositoryItemCandidates?.(new AbortController().signal);
+    if (source === undefined) throw new Error("Missing verified candidate source");
+    await expect(source.list({ relativePath: ".opencode/agents" })).resolves.toMatchObject({
+      ok: false,
+      reason: "denied",
+    });
+    await expect(source.list({ relativePath: "unrelated" })).resolves.toEqual({
+      ok: false,
+      reason: "denied",
+    });
+    await expect(source.readText({ relativePath: denied })).resolves.toEqual({
+      ok: false,
+      reason: "denied",
+    });
+    expect(asked).toEqual([]);
+
+    const discoveryRoot = mkdtempSync(join(tmpdir(), "keiko-refused-repository-items-"));
+    const activityLog = createBufferedServerLogSink();
+    try {
+      await createCodingRuntimeRepositoryItemsPort({
+        enabled: true,
+        source: port,
+        isRunWorkspace: () => true,
+        activityLog,
+      }).admitForRun({ runId: "reader-refuses-candidate", discoveryRoot });
+      expect(asked).toContain(unreadable);
+      expect(fs.existsSync(join(discoveryRoot, "commands", "unreadable.md"))).toBe(false);
+      const event = activityLog.events.find(
+        ({ op }) => op === "coding-runtime.repository-items.admitted",
+      );
+      expect(event).toMatchObject({ extra: { commandAdmittedCount: 0, commandRefusedCount: 1 } });
+    } finally {
+      rmSync(discoveryRoot, { recursive: true, force: true });
+    }
+  });
+
+  it("refuses a Windows candidate if its verified reader becomes unavailable", async () => {
+    const { path, text } = repositoryDefinitions[1];
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+    const started = encodeSecureWorkspaceReadResponse({ status: "malformed-request" });
+    const spawn = vi.fn((): never => {
+      const error = Object.assign(new Error("Fixture program refused"), { code: "EPERM" });
+      throw new HelperNotCreated(Promise.resolve(error));
+    });
+    const port = windowsPort(spawn, undefined, true, () => readerProbeChild(started).child);
+    const run = workspaceReadForRun(port, "reader-candidate-failure");
+    const source = await run.repositoryItemCandidates?.(new AbortController().signal);
+    if (source === undefined) throw new Error("Missing verified candidate source");
+    await expect(source.list({ relativePath: ".opencode/commands" })).resolves.toEqual({
+      ok: true,
+      entries: [{ name: "document.md", type: "file" }],
+    });
+    await expect(source.readText({ relativePath: path })).resolves.toEqual({
+      ok: false,
+      reason: "process-failed",
+    });
+    expect(spawn).toHaveBeenCalledOnce();
+  });
+
+  it("discards a verified Windows definition when its run ends during the read", async () => {
+    const { path, copy, text } = repositoryDefinitions[1];
+    let current = true;
+    const { port, asked } = workingTextReader(new Map([[path, text]]), (relativePath) => {
+      if (relativePath === path) current = false;
+    });
+    mkdirSync(dirname(join(root, path)), { recursive: true });
+    writeFileSync(join(root, path), text);
+    const discoveryRoot = mkdtempSync(join(tmpdir(), "keiko-ended-repository-items-"));
+    const activityLog = createBufferedServerLogSink();
+    try {
+      await createCodingRuntimeRepositoryItemsPort({
+        enabled: true,
+        source: port,
+        isRunWorkspace: () => current,
+        activityLog,
+      }).admitForRun({ runId: "reader-candidate-ended", discoveryRoot });
+      expect(asked).toContain(path);
+      expect(fs.existsSync(join(discoveryRoot, copy))).toBe(false);
+      const event = activityLog.events.find(
+        ({ op }) => op === "coding-runtime.repository-items.admitted",
+      );
+      expect(event).toMatchObject({
+        extra: { state: "unavailable", reason: "workspace-unavailable" },
+      });
+    } finally {
+      rmSync(discoveryRoot, { recursive: true, force: true });
+    }
+  });
+
+  it.each(["workspace-unavailable", "cancelled"] as const)(
+    "refuses to publish a verified Windows definition after %s",
+    async (reason) => {
+      const { path, copy, text } = repositoryDefinitions[0];
+      const definition = text.replace("mode: subagent", "mode: subagent\nmodel: lab/small");
+      mkdirSync(dirname(join(root, path)), { recursive: true });
+      writeFileSync(join(root, path), definition);
+      const { port } = workingTextReader(new Map([[path, definition]]));
+      const controller = new AbortController();
+      let current = true;
+      const agentModel = vi.fn(() => {
+        if (reason === "workspace-unavailable") current = false;
+        else controller.abort();
+        return "keiko-runtime/small";
+      });
+      const discoveryRoot = mkdtempSync(join(tmpdir(), "keiko-ended-repository-items-"));
+      const activityLog = createBufferedServerLogSink();
+      try {
+        const admission = await createCodingRuntimeRepositoryItemsPort({
+          enabled: true,
+          source: port,
+          isRunWorkspace: () => current,
+          activityLog,
+          agentModel,
+        }).admitForRun({
+          runId: "reader-candidate-publication",
+          discoveryRoot,
+          signal: controller.signal,
+        });
+        expect(agentModel).toHaveBeenCalledWith("lab/small");
+        expect(admission.agents.size).toBe(0);
+        expect(fs.existsSync(join(discoveryRoot, copy))).toBe(false);
+        const event = activityLog.events.find(
+          ({ op }) => op === "coding-runtime.repository-items.admitted",
+        );
+        expect(event).toMatchObject({ extra: { reason, agentAdmittedCount: 0 } });
+      } finally {
+        rmSync(discoveryRoot, { recursive: true, force: true });
+      }
+    },
+  );
+
   // On a usual Windows computer the reader starts, but it has no folder listing (#4974).
   it("names the project's items for the notice when a started reader lists no folder", async () => {
     const probe = readerProbeChild(
@@ -839,7 +1135,6 @@ describe("Windows Workbench reader identification before the request", () => {
         correlationId: "reader-lists-nothing",
       }),
     );
-    // A run's own scan, and every other operation, stay with the reader.
     const io = port.nativeFileIO;
     const unavailable = { ok: false, reason: "native-io-unavailable" };
     await expect(io?.list({ relativePath: ".opencode/commands" })).resolves.toEqual(unavailable);

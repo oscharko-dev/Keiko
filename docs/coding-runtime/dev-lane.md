@@ -163,10 +163,11 @@ answer for the first 3,200 lines, cut at a line boundary to 65,536 bytes and to 
 prompt budget (a cut file ends with one explicit truncation line naming the total line count),
 inside a nonce-framed `repository-instructions` block of the initial turn that grants no authority
 and cannot change the tool rules or the autonomy mode. That block is re-sent with every turn; the
-context line records its estimated tokens. A native run gets the whole credential-masked file as the
-copy its own instruction plugin loads, as a standalone run does, bounded by the helper's 1 MiB
-ceiling and by half the model's input window (`limitByteCount`, `omittedByteCount`), and its initial
-turn carries no block.
+context line records its estimated tokens. Before each Workbench turn, Keiko refreshes the
+credential-masked copy in the run's private configuration. The generated OpenCode prompt hook
+awaits installation of that copy in the session's instruction entries before the model request.
+A native run gets the whole file up to the helper's 1 MiB ceiling and half the model's input
+window (`limitByteCount`, `omittedByteCount`).
 
 - The loader is on by default. `KEIKO_CODING_REPOSITORY_INSTRUCTIONS_ENABLED=false` disables it
   before the server starts; `true` is the default. Any other explicit value fails composition

@@ -1,7 +1,7 @@
 import { mkdtempSync, realpathSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -223,6 +223,7 @@ describe("memory enablement", () => {
   // The proof through the product's own wiring: a stored fact reaches a Coding run only once allowed.
   it("gives a Coding run no stored memory until the person allows it", async () => {
     const { deps } = start(stateDirectory());
+    const counts = vi.spyOn(deps.store, "messageWordCounts");
     try {
       if (deps.memoryVault === undefined) throw new Error("Missing memory vault");
       addProjectFact(deps.memoryVault, "/repo", PROJECT_FACT_ID, PROJECT_FACT_BODY);
@@ -238,11 +239,15 @@ describe("memory enablement", () => {
       const nothing = { text: "", includedMemoryIds: [] };
       expect(await coding.getContextForRun(request)).toEqual(nothing);
       expect(await coding.recallForRun?.(request)).toEqual(nothing);
+      expect(counts).not.toHaveBeenCalled();
 
       await handlePutMemoryEnablement(enablementRequest('{"enabled":true}'), deps);
       expect((await coding.getContextForRun(request)).includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+      expect(counts).not.toHaveBeenCalled();
       expect((await coding.recallForRun?.(request))?.includedMemoryIds).toEqual([PROJECT_FACT_ID]);
+      expect(counts).toHaveBeenCalledOnce();
     } finally {
+      counts.mockRestore();
       await deps.dispose?.();
     }
   });

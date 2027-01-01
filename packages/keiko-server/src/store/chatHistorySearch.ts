@@ -1,4 +1,4 @@
-import type { DatabaseSync } from "node:sqlite";
+import type { DatabaseSync, StatementSync } from "node:sqlite";
 import type {
   GatewayHistorySearchResult,
   GatewayHistorySearchTerm,
@@ -96,18 +96,15 @@ function statesWord(content: string, word: string): boolean {
   return content.normalize("NFC").toLocaleLowerCase("und").split(WORD_SEPARATOR).includes(word);
 }
 
-// Memory recall's background (#4841): how many of the person's own messages the word index holds,
-// and how many of them state a word. Assistant answers are not how the person writes, so only user
-// messages count, and of those only what the person typed: the index also holds the text of attached
-// documents, which other people wrote (#4842). A hit in a message with an attachment is therefore
-// checked against the typed text. So is every hit for a word with combining marks (Devanagari, Thai,
-// Hebrew points): the index splits such a word at its marks and also finds words that only share its
-// letters. Only counts leave the database; a word outside the index's word form counts as unseen, and
-// each word is counted once per read.
-export function messageWordCounts(db: DatabaseSync): MessageWordCounts {
-  const total = db.prepare("SELECT count(*) AS n FROM chat_messages WHERE role = 'user'").get() as {
-    n: number;
-  };
+interface WordQueries {
+  readonly total: StatementSync;
+  readonly withoutAttachment: StatementSync;
+  readonly withAttachment: StatementSync;
+  readonly all: StatementSync;
+}
+
+function prepareWordCounts(db: DatabaseSync): WordQueries {
+  const total = db.prepare("SELECT count(*) AS n FROM chat_messages WHERE role = 'user'");
   const hitsOf = (columns: string, attached: string): string =>
     `SELECT ${columns} FROM chat_history_words
        JOIN chat_messages ON chat_messages.rowid = chat_history_words.rowid
@@ -120,6 +117,27 @@ export function messageWordCounts(db: DatabaseSync): MessageWordCounts {
     hitsOf(contents, "AND chat_messages.document_context_json IS NOT NULL"),
   );
   const all = db.prepare(hitsOf(contents, ""));
+  return { total, withoutAttachment, withAttachment, all };
+}
+
+const wordQueries = new WeakMap<DatabaseSync, WordQueries>();
+
+// Memory recall's background (#4841): how many of the person's own messages the word index holds,
+// and how many of them state a word. Assistant answers are not how the person writes, so only user
+// messages count, and of those only what the person typed: the index also holds the text of attached
+// documents, which other people wrote (#4842). A hit in a message with an attachment is therefore
+// checked against the typed text. So is every hit for a word with combining marks (Devanagari, Thai,
+// Hebrew points): the index splits such a word at its marks and also finds words that only share its
+// letters. Only counts leave the database; a word outside the index's word form counts as unseen, and
+// each word is counted once per read.
+export function messageWordCounts(db: DatabaseSync): MessageWordCounts {
+  let queries = wordQueries.get(db);
+  if (queries === undefined) {
+    queries = prepareWordCounts(db);
+    wordQueries.set(db, queries);
+  }
+  const { withoutAttachment, withAttachment, all } = queries;
+  const total = queries.total.get() as { n: number };
   const typed = (statement: typeof all, word: string): number => {
     let count = 0;
     for (const row of statement.iterate(`"${word}"`)) {

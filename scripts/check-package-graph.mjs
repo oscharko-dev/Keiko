@@ -7,7 +7,7 @@ const UI_PACKAGE = "@oscharko-dev/keiko-ui";
 const NATIVE_TSC = "node node_modules/@typescript/native/bin/tsc";
 const BUILD_PACKAGES_SCRIPT =
   "npm run check:typescript-toolchain && node scripts/build-packages.mjs";
-const TYPECHECK_SCRIPT = `npm run build:packages && npm run check:package-graph && ${NATIVE_TSC} -p tsconfig.json --noEmit`;
+const TYPECHECK_SCRIPT = `npm run build:packages && npm run check:package-graph && ${NATIVE_TSC} -p tsconfig.json --noEmit && ${NATIVE_TSC} -p site/tsconfig.json --noEmit`;
 const ALLOWED_WORKSPACE_DEPENDENCIES = new Map([
   [
     "@oscharko-dev/keiko-cli",
@@ -59,6 +59,21 @@ const ALLOWED_WORKSPACE_DEPENDENCIES = new Map([
     ],
   ],
   ["@oscharko-dev/keiko-mcp", ["@oscharko-dev/keiko-contracts", "@oscharko-dev/keiko-security"]],
+  // ADR-0188 D1: the Ask Human owner receives its store, channel and log as ports.
+  [
+    "@oscharko-dev/keiko-ask-human",
+    ["@oscharko-dev/keiko-contracts", "@oscharko-dev/keiko-security"],
+  ],
+  [
+    "@oscharko-dev/keiko-ask-human-mcp",
+    [
+      "@oscharko-dev/keiko-activity-log",
+      "@oscharko-dev/keiko-ask-human",
+      "@oscharko-dev/keiko-contracts",
+      "@oscharko-dev/keiko-mcp",
+      "@oscharko-dev/keiko-security",
+    ],
+  ],
   ["@oscharko-dev/keiko-contracts", []],
   [
     "@oscharko-dev/keiko-activity-log",
@@ -178,6 +193,7 @@ const ALLOWED_WORKSPACE_DEPENDENCIES = new Map([
   [
     "@oscharko-dev/keiko-server",
     [
+      "@oscharko-dev/keiko-ask-human",
       "@oscharko-dev/keiko-connector-runtime",
       "@oscharko-dev/keiko-connectors",
       "@oscharko-dev/keiko-activity-log",

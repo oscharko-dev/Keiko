@@ -9,6 +9,11 @@ export interface RpcResult {
   readonly isError?: boolean;
 }
 
+interface RpcEnvelope {
+  readonly result?: RpcResult;
+  readonly error?: { readonly code: number };
+}
+
 // `responseSent` stands for a transport that tells whether the response finished sending;
 // `sendChecks` collects what the transport would ask again right before each byte it sends.
 function invocationContext(
@@ -38,7 +43,7 @@ function invocationContext(
   };
 }
 
-export async function invokeRunTool(
+export async function invokeRunToolEnvelope(
   native: CodingJiraConnections,
   serverName: string,
   method: string,
@@ -46,7 +51,7 @@ export async function invokeRunTool(
   correlationId: string,
   responseSent?: boolean,
   sendChecks?: (() => boolean)[],
-): Promise<RpcResult> {
+): Promise<RpcEnvelope> {
   const context = invocationContext(correlationId, responseSent, sendChecks);
   const response = await native.serve(
     serverName,
@@ -69,6 +74,12 @@ export async function invokeRunTool(
         .find((line) => line.startsWith("data: "))
         ?.slice(6);
   if (encoded === undefined) throw new Error("Expected an MCP response frame.");
-  const { result } = JSON.parse(encoded) as { readonly result?: RpcResult };
+  return JSON.parse(encoded) as RpcEnvelope;
+}
+
+export async function invokeRunTool(
+  ...args: Parameters<typeof invokeRunToolEnvelope>
+): Promise<RpcResult> {
+  const { result } = await invokeRunToolEnvelope(...args);
   return result ?? { isError: true };
 }

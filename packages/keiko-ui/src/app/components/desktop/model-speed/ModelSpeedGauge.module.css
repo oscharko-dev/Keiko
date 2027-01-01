@@ -16,11 +16,11 @@
 .cmpSpeedFace {
   display: inline-grid;
   place-items: center;
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   padding: 0;
-  border: 0;
-  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
   background: transparent;
   color: inherit;
   cursor: default;

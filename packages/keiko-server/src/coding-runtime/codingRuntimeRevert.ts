@@ -5,10 +5,15 @@ import type {
 import {
   CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES,
   isCodingWorkbenchTurnFilePath,
+  type CodingWorkbenchRuntimeGitOutcome,
+  type CodingWorkbenchRuntimeInterruptedRevert,
   type CodingWorkbenchRuntimeRevertIndexOutcome,
+  type CodingWorkbenchRuntimeRevertState,
   type CodingWorkbenchRuntimeRevertUnavailable,
   type CodingWorkbenchRuntimeTurnFile,
+  type CodingWorkbenchRuntimeUnattributedFiles,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { OpenCodeToolProfile } from "./opencodeToolSchemas.js";
 
 /**
  * The turn-revert vocabulary every layer of the Workbench shares (B3, S04): the runtime port that
@@ -24,6 +29,7 @@ import {
  */
 export const CODING_RUNTIME_REVERT_REFUSALS = [
   "already-staged",
+  "checkout-busy",
   "index-changed",
   "interrupt-failed",
   "not-admitted",
@@ -34,6 +40,7 @@ export const CODING_RUNTIME_REVERT_REFUSALS = [
   "run-unavailable",
   "turn-blocked",
   "turn-boundary-missing",
+  "turn-not-recorded",
   "unsupported",
   "workspace-changed",
   "write-gate-busy",
@@ -64,10 +71,26 @@ export interface CodingRuntimeRevertCounts {
   readonly deletions: number;
 }
 
+/**
+ * `no-record-possible`: the run's folder is too deep for any record of the runtime, and no edit of
+ * the turn proves a change. Whether a command or a subagent changed files is Git's word, so the
+ * window is told only once Git said so (`publicRevertState`).
+ * `keiko-restarted`: the run ended under an earlier Keiko process, which alone could undo it.
+ */
+export type CodingRuntimeUndoUnavailable =
+  | CodingWorkbenchRuntimeRevertUnavailable
+  | "no-record-possible"
+  | "keiko-restarted"
+  | "run-stopped";
+
 export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly staged: boolean;
+  /** A staged Undo whose file witness cannot support Restore. */
+  readonly restoreUnavailable?: true | undefined;
   /** The first files of the newest turn a list can name; absent for a staged undo. */
   readonly files?: readonly CodingWorkbenchRuntimeTurnFile[] | undefined;
+  /** Files of the turn its own edits do not explain; absent when none, and for a staged undo. */
+  readonly unattributed?: CodingWorkbenchRuntimeUnattributedFiles | undefined;
   /** What the undo did to the Git index of the paths the turn staged; absent when none (U-34b). */
   readonly index?: CodingWorkbenchRuntimeRevertIndexOutcome | undefined;
   /** Index paths of the newest turn an undo can still take back; absent when none. */
@@ -76,6 +99,33 @@ export interface CodingRuntimeRevertState extends CodingRuntimeRevertCounts {
   readonly indexIncomplete?: boolean | undefined;
   /** An Undo or Restore the files could not settle holds the next turn back; absent otherwise. */
   readonly unsettled?: boolean | undefined;
+  /** What a crash left of this run's last Undo or Restore; absent when none was cut off. */
+  readonly interrupted?: CodingWorkbenchRuntimeInterruptedRevert | undefined;
+  /** The newest turn changed files and the run offers no Undo for them; absent otherwise. */
+  readonly unavailable?: CodingRuntimeUndoUnavailable | undefined;
+}
+
+/** The state as the window gets it. */
+export function publicRevertState(
+  state: CodingRuntimeRevertState | undefined,
+  git: CodingWorkbenchRuntimeGitOutcome | undefined,
+): CodingWorkbenchRuntimeRevertState | undefined {
+  // No count is known for it either, so the payload says it beside the run, not as a revert state.
+  if (
+    state === undefined ||
+    state.unavailable === "keiko-restarted" ||
+    state.unavailable === "run-stopped"
+  )
+    return undefined;
+  const { unavailable, ...counts } = state;
+  if (unavailable === undefined) return counts;
+  if (unavailable !== "no-record-possible") return { ...counts, unavailable };
+  return turnChangedFiles(git) ? { ...counts, unavailable: "state-path-too-long" } : counts;
+}
+
+function turnChangedFiles(git: CodingWorkbenchRuntimeGitOutcome | undefined): boolean {
+  if (git?.state === "uncounted") return git.commit !== undefined;
+  return git?.state === "read" && git.changed;
 }
 
 /** The files of a turn as the browser lists them: bounded, and none whose path hides something. */
@@ -90,6 +140,13 @@ export function listedTurnFiles(
     .filter(({ file }) => isCodingWorkbenchTurnFilePath(file))
     .slice(0, CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES)
     .map(({ file, additions, deletions }) => ({ path: file, additions, deletions }));
+}
+
+/** The same bounds for files that are only named. */
+export function listedPaths(files: readonly string[]): readonly string[] {
+  return files
+    .filter(isCodingWorkbenchTurnFilePath)
+    .slice(0, CODING_WORKBENCH_RUNTIME_REVERT_MAX_FILES);
 }
 
 export type CodingRuntimeRevertResult =
@@ -109,6 +166,7 @@ type RevertFailureCode = Extract<
  */
 const REVERT_REFUSAL_FAILURE_CODES = {
   "already-staged": "invalid-intent",
+  "checkout-busy": "invalid-intent",
   "interrupt-failed": "runtime-failed",
   "not-admitted": "authority-resolution-failed",
   "nothing-staged": "invalid-intent",
@@ -121,6 +179,7 @@ const REVERT_REFUSAL_FAILURE_CODES = {
   unsupported: "invalid-intent",
   "workspace-changed": "invalid-intent",
   "index-changed": "invalid-intent",
+  "turn-not-recorded": "runtime-failed",
   "write-gate-busy": "runtime-failed",
   "write-gate-timeout": "runtime-failed",
 } as const satisfies Record<CodingRuntimeRevertRefusal, RevertFailureCode>;
@@ -132,6 +191,7 @@ export function revertRefusalFailureCode(reason: CodingRuntimeRevertRefusal): Re
 /** What the person is told for each refusal answered with `invalid-intent`; `null` for the rest. */
 const REVERT_REFUSAL_REASONS = {
   "already-staged": "nothing-left",
+  "checkout-busy": "checkout-busy",
   "interrupt-failed": null,
   "not-admitted": null,
   "nothing-staged": "nothing-left",
@@ -144,6 +204,7 @@ const REVERT_REFUSAL_REASONS = {
   unsupported: "not-possible",
   "workspace-changed": "files-changed",
   "index-changed": "index-changed",
+  "turn-not-recorded": null,
   "write-gate-busy": null,
   "write-gate-timeout": null,
 } as const satisfies Record<CodingRuntimeRevertRefusal, CodingWorkbenchRevertRefusalReason | null>;
@@ -154,13 +215,11 @@ export function revertRefusalReason(
   return REVERT_REFUSAL_REASONS[reason] ?? undefined;
 }
 
-/**
- * Why no run on this delivered system offers Undo. Windows runs have the direct tool set, which
- * records no snapshots (#74); a test pins this to `productionOpenCodeToolProfile`. Linux, the
- * community tier, has the same tool set and is left out: nothing is delivered for it (ADR-0183).
- */
+// LEGACY-WINDOWS-TOOLS: the Windows direct profile records no snapshots (#74). Native runs report
+// the reason in the run's revert state. Linux has no platform-wide notice (ADR-0183).
 export function codingUndoUnavailable(
-  platform: NodeJS.Platform = process.platform,
-): CodingWorkbenchRuntimeRevertUnavailable | undefined {
-  return platform === "win32" ? "windows" : undefined;
+  platform: NodeJS.Platform,
+  profile: OpenCodeToolProfile,
+): "windows" | undefined {
+  return platform === "win32" && profile === "direct" ? "windows" : undefined;
 }

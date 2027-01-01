@@ -6,12 +6,14 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { LOCAL_KNOWLEDGE_DOCX_FILE_EXTENSIONS } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-file-selection";
 
+import { withFailureCause } from "../failure-cause.js";
 import {
   diagnostic,
   emptyResult,
   encryptedOoxmlRefusal,
   objectLimitDiagnostic,
   oversizeDiagnostic,
+  oversizedOoxmlDiagnostic,
   parserIdentity,
   shouldStop,
 } from "./_internal.js";
@@ -26,7 +28,6 @@ import { parseStyleCatalog, type StyleCatalog } from "./docx-styles.js";
 import { countWordElements, readWordPart, type WordPartRead } from "./docx-xml.js";
 import {
   classifyOoxmlZipError,
-  isOoxmlEntryOversized,
   ooxmlEntryInflatedLimit,
   readOoxmlZipEntries,
   type OoxmlZipReadPlan,
@@ -598,51 +599,31 @@ function docxParseResult(
 
 // ─── Failures ────────────────────────────────────────────────────────────────
 
-function oversizedPartDiagnostic(input: ParserSelectionInput): ParserDiagnostic {
-  return diagnostic(
-    "OVERSIZED_FILE",
-    "docx part exceeds the inflated size limit of the parser",
-    input.documentId,
-    "info",
-  );
-}
-
 // KEIKO-0428: the catch surface distinguishes the scan-budget stop from every other reject
 // path so the diagnostic code matches the shared shouldStop deadline outcome. Kept as its own
 // helper so asyncParse's cyclomatic complexity stays within the repo bar.
-function docxAsyncParseError(
-  capability: ParserCapability,
-  input: ParserSelectionInput,
-  options: ParserOptions,
-  error: unknown,
-): ParserResult {
+function docxFailureDiagnostic(input: ParserSelectionInput, error: unknown): ParserDiagnostic {
   const failure = classifyOoxmlZipError(error);
   if (failure === "cancelled") {
-    return emptyResult(capability, input.documentId, options, [
-      diagnostic("PARSER_CANCELLED", "caller aborted parser", input.documentId, "info"),
-    ]);
+    return diagnostic("PARSER_CANCELLED", "caller aborted parser", input.documentId, "info");
   }
   if (failure === "budget") {
-    return emptyResult(capability, input.documentId, options, [
-      diagnostic(
-        "PARSER_TIMEOUT",
-        "docx zip scan exceeded budget before word/document.xml was reached",
-        input.documentId,
-        "info",
-      ),
-    ]);
+    return diagnostic(
+      "PARSER_TIMEOUT",
+      "docx zip scan exceeded budget before word/document.xml was reached",
+      input.documentId,
+      "info",
+    );
   }
-  if (isOoxmlEntryOversized(error)) {
-    return emptyResult(capability, input.documentId, options, [oversizedPartDiagnostic(input)]);
-  }
-  return emptyResult(capability, input.documentId, options, [
+  return (
+    oversizedOoxmlDiagnostic(error, input.documentId, "docx") ??
     diagnostic(
       "MALFORMED_INPUT",
       "docx parser rejected malformed or unsupported document",
       input.documentId,
       "error",
-    ),
-  ]);
+    )
+  );
 }
 
 function docxPreflightRefusal(
@@ -694,7 +675,9 @@ async function asyncParse(
       startedAt,
     );
   } catch (error) {
-    return docxAsyncParseError(capability, input, options, error);
+    return emptyResult(capability, input.documentId, options, [
+      withFailureCause(docxFailureDiagnostic(input, error), error),
+    ]);
   }
 }
 

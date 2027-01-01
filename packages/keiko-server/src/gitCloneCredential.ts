@@ -2,6 +2,7 @@ import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
 import {
   gatewayTrustedCaCertificates,
   gatewayTrustsAddedCaCertificates,
+  proxyForTarget,
 } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import {
   classifyWorkspaceRemoteHost,
@@ -15,6 +16,7 @@ import {
 import { nodeSpawnFn } from "@oscharko-dev/keiko-tools/internal/exec";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { UiHandlerDeps } from "./deps.js";
+import { gitConnectorDispatch } from "./gitConnectorDispatch.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { inspectGitHubWorkspaceRemote } from "./github/workspaceBinding.js";
 import { currentGatewayEgressConfig } from "./redaction-secrets.js";
@@ -146,8 +148,8 @@ interface TransportReport {
  */
 export function gitConnectorTransport(
   deps: Partial<Pick<UiHandlerDeps, "config" | "gatewayConfig" | "egress" | "env" | "diagnostics">>,
+  target: string,
   correlationId: string = UNKNOWN_CORRELATION_ID,
-  target?: string,
 ): GitConnectorTransport | undefined {
   const { env } = deps;
   // Every production caller knows its environment; a narrow test seam that does not has none.
@@ -171,35 +173,28 @@ function transportOf(
   egress: NonNullable<ReturnType<typeof currentGatewayEgressConfig>>,
   stateDir: string,
   report: TransportReport,
-  target: string | undefined,
+  target: string,
 ): GitConnectorTransport | undefined {
-  const { noProxy, caBundlePath } = egress;
-  // Git's target is always HTTPS, and the gateway sends an HTTPS target through the HTTPS proxy, or
-  // through the HTTP proxy when only that one is configured.
-  const httpsProxy = egress.httpsProxy ?? egress.httpProxy;
+  const { caBundlePath } = egress;
   // Git trusts what the gateway trusts: a configured bundle, and the authorities
   // `NODE_EXTRA_CA_CERTS` added, which Git would not read by itself.
   const ca = gatewayTrustsAddedCaCertificates(caBundlePath)
     ? (writeCombinedCaFile(stateDir, caBundlePath, report) ?? "")
     : undefined;
-  if (httpsProxy === undefined && ca === undefined) return undefined;
-  return {
-    ...(httpsProxy === undefined ? {} : { httpsProxy }),
-    ...(ca === undefined ? {} : { caBundlePath: ca }),
-    ...bypassFields(noProxy, target),
-  };
+  const route = proxyRoute(egress, target);
+  if (route === undefined && ca === undefined) return undefined;
+  return { ...route, ...(ca === undefined ? {} : { caBundlePath: ca }) };
 }
 
-// The bypass list and the address the transfer talks to: a `host:port` NO_PROXY rule survives only
-// for this target.
-function bypassFields(
-  noProxy: readonly string[] | undefined,
-  target: string | undefined,
-): Pick<GitConnectorTransport, "noProxy" | "target"> {
-  return {
-    ...(noProxy === undefined || noProxy.length === 0 ? {} : { noProxy }),
-    ...(target === undefined ? {} : { target }),
-  };
+// The gateway's own decision for this one target, so a transfer never leaves by another way than
+// Keiko's requests to the same host. Undefined when no proxy is configured at all.
+function proxyRoute(
+  egress: Parameters<typeof transportOf>[0],
+  target: string,
+): Pick<GitConnectorTransport, "httpsProxy" | "direct"> | undefined {
+  if (egress.httpsProxy === undefined && egress.httpProxy === undefined) return undefined;
+  const httpsProxy = proxyForTarget(new URL(target), egress);
+  return httpsProxy === undefined ? { direct: true } : { httpsProxy };
 }
 
 export function planCloneCredential(
@@ -220,7 +215,7 @@ export function planCloneCredential(
   if (credential === undefined) return { kind: "unavailable" };
   const { owner, name } = binding.repository;
   const spawn = credential.wrapSpawn(nodeSpawnFn);
-  const transport = gitConnectorTransport(deps, scope.correlationId, binding.endpoints.webUrl);
+  const transport = gitConnectorTransport(deps, binding.endpoints.webUrl, scope.correlationId);
   return {
     kind: "connection",
     repositoryUrl: `${binding.endpoints.webUrl}/${owner}/${name}.git`,
@@ -229,19 +224,7 @@ export function planCloneCredential(
       observe(
         createGitConnectorCloneRunner(
           credential.configArgs,
-          (command, args, cwd, environment) => {
-            const env: Record<string, string> = {};
-            for (const [key, value] of Object.entries(environment)) {
-              if (value !== undefined) env[key] = value;
-            }
-            return spawn(command, args, {
-              cwd,
-              env,
-              shell: false,
-              windowsHide: true,
-              detached: false,
-            });
-          },
+          gitConnectorDispatch(spawn),
           transport,
         ),
       ),

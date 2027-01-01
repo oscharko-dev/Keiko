@@ -287,13 +287,17 @@ describe("model activation memory (owner decisions 2026-11-28, 2026-12-18)", () 
   });
 
   it.skipIf(process.platform === "win32")(
-    "names a record that is not owner-private unreadable and restores nothing from it",
+    "keeps a record that is not owner-private and restores nothing from it",
     () => {
       activate(memory(), provider());
       chmodSync(join(dir, MODEL_ACTIVATION_FILE), 0o666);
       events.length = 0;
       expect(restoredIds(memory(), provider())).toEqual([]);
-      expect(changeLines().map((line) => line.reason)).toContain("unreadable");
+      expect(changeLines()).toContainEqual(
+        expect.objectContaining({ change: "kept", count: 0, completeness: "unknown" }),
+      );
+      chmodSync(join(dir, MODEL_ACTIVATION_FILE), 0o600);
+      expect(restoredIds(memory(), provider())).toEqual(["chat-a"]);
     },
   );
 

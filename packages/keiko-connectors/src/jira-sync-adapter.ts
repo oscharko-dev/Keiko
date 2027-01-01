@@ -44,8 +44,10 @@
 import type { AtlassianSyncFailureReason } from "@oscharko-dev/keiko-contracts";
 import {
   ATLASSIAN_JQL_MAX_CHARS,
+  atlassianSyncItemPath,
   hasBalancedJqlNesting,
   isSafeAtlassianIdentifier,
+  isSafeAtlassianItemId,
   isSafeJiraProjectKey,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { AtlassianCredentialCustodyError } from "./atlassian-credential-custody.js";
@@ -87,7 +89,7 @@ export const JIRA_LIST_RESPONSE_MAX_BYTES = 1_000_000;
 export const JIRA_SEARCH_PAGE_SIZE = 100;
 // Incremental safety overlap: re-fetch anything updated within this window before the persisted
 // watermark, so provider-side commit-order jitter can never lose an update. Overlap re-fetches
-// are deduplicated by fingerprints downstream.
+// are reconciled by stable item id after fetching.
 export const JIRA_INCREMENTAL_SYNC_OVERLAP_MS = 300_000;
 // KEIKO-0435: absorb small provider/local clock skew, but treat an `updated` timestamp more than
 // this far in the future as poisoned. Folding a `9999-01-01` entry into the watermark would
@@ -100,7 +102,6 @@ export const JIRA_WATERMARK_FUTURE_SKEW_MS = 300_000;
 const MAX_SEARCH_REQUESTS = 500;
 const MAX_COMMENT_PAGES_PER_ITEM = 10;
 const MAX_PAGE_TOKEN_CHARS = 4_096;
-const NUMERIC_ID_PATTERN = /^\d{1,32}$/u;
 
 const JIRA_API_ROOT = "/rest/api/3/";
 // The full sync fetch list: the shared citation-metadata fields (#2243/#2248 parity source)
@@ -232,7 +233,7 @@ function searchEntryToIssue(entry: unknown): JiraEnumeratedIssue | undefined {
   const issueId = asString(record?.id);
   const key = asString(record?.key);
   if (record === undefined || issueId === undefined || key === undefined) return undefined;
-  if (!NUMERIC_ID_PATTERN.test(issueId) || !isSafeAtlassianIdentifier(key)) return undefined;
+  if (!isSafeAtlassianItemId(issueId) || !isSafeAtlassianIdentifier(key)) return undefined;
   return { issueId, key, updated: asString(asRecord(record.fields)?.updated) };
 }
 
@@ -377,16 +378,19 @@ function partitionForIncremental(
   const cutoffBaseMs = resolveWatermarkCutoffMs(incremental, now);
   const known = new Set(incremental?.knownItemKeys ?? []);
   const fetchRefs: JiraIssueRef[] = [];
-  const carriedItemKeys: string[] = [];
+  const carried = new Set<string>();
   for (const entry of entries) {
     const itemKey = `jira:${connectorId}:${entry.issueId}`;
     if (entryIsCarried(itemKey, entry.updated, cutoffBaseMs, known)) {
-      carriedItemKeys.push(itemKey);
+      carried.add(itemKey);
     } else {
       fetchRefs.push({ itemKey, issueId: entry.issueId });
     }
   }
-  return { fetchRefs, carriedItemKeys };
+  // Jira can repeat an issue across pages with a different updated timestamp. A fetch disposition
+  // for that id takes precedence over carrying the previous reading.
+  const fetching = new Set(fetchRefs.map(({ itemKey }) => itemKey));
+  return { fetchRefs, carriedItemKeys: [...carried].filter((key) => !fetching.has(key)) };
 }
 
 // KEIKO-0435: skip entries whose `updated` value lies more than JIRA_WATERMARK_FUTURE_SKEW_MS in
@@ -534,7 +538,7 @@ function buildJiraItem(
     item: {
       itemKey: ref.itemKey,
       title,
-      relativePath: `issues/${ref.issueId}.html`,
+      relativePath: atlassianSyncItemPath("jira", ref.issueId),
       contentHtml: document.contentHtml,
       byteLength: document.byteLength,
       webuiPath: `/browse/${key}`,

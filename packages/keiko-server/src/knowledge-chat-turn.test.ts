@@ -25,6 +25,7 @@ import {
 import {
   createDefaultChatCapability,
   createDefaultEmbeddingCapability,
+  EMBEDDING_NORMALIZATION,
   findConfiguredCapability,
   CallerAttemptAdmissionError,
   ProviderError,
@@ -194,6 +195,7 @@ const CUTOVER_REPLACEMENT: EmbeddingModelIdentity = {
   provider: "openai",
   vectorDimensions: 1536,
   vectorMetric: "cosine",
+  normalization: EMBEDDING_NORMALIZATION,
 };
 const CUTOVER_ORIGINAL: EmbeddingModelIdentity = {
   ...CUTOVER_REPLACEMENT,
@@ -228,6 +230,19 @@ function configureCutoverEmbeddings(deps: UiHandlerDeps): void {
     true,
   );
   holder.recordVerifiedCapability(MODEL, { conversationReady: true }, new Date().toISOString());
+}
+
+/** Opens the Pod store as the server does: server startup may already have encrypted it. */
+function withPodStore(
+  deps: UiHandlerDeps,
+  change: (store: ReturnType<typeof openKnowledgeStoreForDeps>["store"]) => void,
+): void {
+  const opened = openKnowledgeStoreForDeps(deps);
+  try {
+    change(opened.store);
+  } finally {
+    opened.close();
+  }
 }
 
 async function prepareSingleSetCutover(
@@ -593,8 +608,8 @@ it("sends the runtime inventory as the same prompt prefix in consecutive turns",
   expect(second).toEqual(first);
 });
 /** Gives the first Pod `total` documents: registered copies of its one seeded document. */
-function growPod(pod: PodFixture, total: number): void {
-  pod.withStore((store) => {
+function growPod(deps: UiHandlerDeps, total: number): void {
+  withPodStore(deps, (store) => {
     const { db } = store._internal;
     const seeded = db.prepare("SELECT * FROM documents LIMIT 1").get();
     if (seeded === undefined) throw new Error("Expected a seeded document");
@@ -627,7 +642,7 @@ it.each([5, 20, 21, 600])(
   "answers an ordinary question about a Pod of %i documents in one model call",
   async (documentCount) => {
     const { pod, deps } = await fixture(1, 1024, 32768);
-    growPod(pod, documentCount);
+    growPod(deps, documentCount);
     const accepted = deps.store.admitChatTurn("ordinary-question", {
       chatId: pod.chatId,
       role: "user",
@@ -693,6 +708,8 @@ it("accounts for Knowledge tool definitions without admitting a host", async () 
     reservedOutputTokens: 2000,
     safetyMarginTokens: 1000,
   });
+  // The count follows the chat's selected model, so select the one this fixture verified for tools.
+  deps.store.updateChat(pod.chatId, { selectedModel: MODEL });
   const tools = chatConnectorTools(
     deps,
     deps.store.findChatById(pod.chatId),
@@ -821,7 +838,7 @@ it.each([
       diagnostics: { record: () => undefined },
     });
     let reviewArguments: Record<string, string> = {};
-    pod.withStore((store) => {
+    withPodStore(deps, (store) => {
       const document = knowledgeDocumentSnapshot(deps, store, pod.chatId).documents[0];
       if (document === undefined) throw new Error("Expected source document");
       reviewArguments = {
@@ -1136,7 +1153,7 @@ it.each([
     });
     if (external) installSemanticExternalCatalog(deps);
     let argumentsByDocument: Record<string, string>[] = [];
-    pod.withStore((store) => {
+    withPodStore(deps, (store) => {
       argumentsByDocument = knowledgeDocumentSnapshot(deps, store, pod.chatId).documents.map(
         (document) => ({
           documentScope: knowledgeDocumentScope(document),

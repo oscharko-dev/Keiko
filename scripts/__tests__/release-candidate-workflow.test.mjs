@@ -160,7 +160,7 @@ describe("event-driven publish start", () => {
     expect(advance.on).toStrictEqual({
       workflow_run: {
         types: ["completed"],
-        workflows: ["Release", "Portable assets", "CI", "CodeQL", "Workflow hygiene"],
+        workflows: ["Release", "npm qualification", "CI", "CodeQL", "Workflow hygiene"],
       },
     });
     expect(advance.permissions).toStrictEqual({});

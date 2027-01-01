@@ -59,9 +59,10 @@ export function SourceRebindControl({
   const [ownEditing, setOwnEditing] = useState(false);
   const editing = opened ?? ownEditing;
   const inputRef = useRef<HTMLInputElement>(null);
-  // Opened from the row's menu: the path field takes focus once, so the keyboard lands in the form.
+  // Opened from the row's menu: the path field takes focus once, so the keyboard lands in the
+  // form. The focus scrolls to it: the last row's form opens below the window's edge.
   useEffect(() => {
-    if (opened === true) inputRef.current?.focus({ preventScroll: true });
+    if (opened === true) inputRef.current?.focus();
   }, [opened]);
   const [rootPath, setRootPath] = useState(currentRoot);
   const [busy, setBusy] = useState(false);

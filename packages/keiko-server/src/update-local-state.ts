@@ -107,6 +107,10 @@ import {
   processIdentityField,
   PROCESS_START_IDENTITY,
 } from "./process-identity.js";
+import {
+  readPortableHandoffReceipts,
+  validatePortableHandoffReceiptSequence,
+} from "./update-portable-handoff-receipts.js";
 import { digestUpdateCandidate } from "./update-candidate-authority.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 
@@ -409,15 +413,37 @@ function pathExistsFailClosed(path: string): boolean {
   }
 }
 
+// A finished update keeps its folder. Only its own validated journal proves that it finished; anything
+// that cannot be read counts as an update in progress.
+function handoffFinished(stateDir: string, activationId: string): boolean {
+  try {
+    const receipts = readPortableHandoffReceipts(stateDir, activationId);
+    const planSha256 = receipts[0]?.planSha256;
+    if (planSha256 === undefined) return false;
+    validatePortableHandoffReceiptSequence({ activationId, planSha256, receipts });
+    const last = receipts.at(-1);
+    return (
+      last?.outcome === "completed" && (last.kind === "complete" || last.kind === "restored-verify")
+    );
+  } catch {
+    return false;
+  }
+}
+
 function handoffArtifactsExist(stateDir: string): boolean {
   const root = join(stateDir, UPDATE_DIR, PORTABLE_HANDOFF_DIR);
   let directory: ReturnType<typeof opendirSync> | undefined;
-  let artifactFound: boolean;
+  let artifactFound = false;
   try {
     const supplied = lstatSync(root);
     if (!supplied.isDirectory() || supplied.isSymbolicLink()) return true;
     directory = opendirSync(root);
-    artifactFound = directory.readSync() !== null;
+    for (let entry = directory.readSync(); entry !== null; entry = directory.readSync()) {
+      if (!handoffFinished(stateDir, entry.name)) {
+        artifactFound = true;
+        break;
+      }
+    }
   } catch (error) {
     artifactFound = (error as NodeJS.ErrnoException).code !== "ENOENT";
   } finally {
@@ -1582,8 +1608,14 @@ function validRemediation(value: unknown): boolean {
     enumValue(UPDATE_STATE_STORES, value.store) &&
     enumValue(UPDATE_REMEDIATION_STATUSES, value.status) &&
     validIso(value.updatedAt) &&
-    validOptional(value.warningCode, (entry): entry is string =>
-      enumValue(UPDATE_RUNTIME_WARNING_CODES, entry),
+    validOptional(
+      value.warningCode,
+      (entry): entry is string =>
+        enumValue(UPDATE_RUNTIME_WARNING_CODES, entry) ||
+        ((entry === "search-model-change-open" || entry === "connector-sync-required") &&
+          value.store === "local-knowledge" &&
+          value.remediation === "local-knowledge-reindex-required" &&
+          (value.status === "pending" || value.status === "failed")),
     )
   );
 }
@@ -1714,8 +1746,24 @@ function parseInspectedRuntimeState(
     : { status: "corrupt" };
 }
 
-// eslint-disable-next-line complexity
+/**
+ * What the runtime state says about an update in progress. A record that is gone or damaged says
+ * nothing: beside a trace of an unfinished update it stays an error, because what that update did is
+ * then unknown. Without one there is nothing to lose, and Keiko starts as if no update had ever run.
+ * Reading changes nothing; the next write puts a damaged record aside (`publishRuntimeState`).
+ */
 function inspectRuntimeState(context: ManagerContext): UpdateRuntimeStateInspection {
+  const stored = inspectStoredRuntimeState(context);
+  if (stored.status !== "absent" && stored.status !== "corrupt") return stored;
+  return interruptedUpdateArtifactsExist(context.stateDir)
+    ? { status: "corrupt" }
+    : { status: "missing", state: initialRuntimeState(context) };
+}
+
+// eslint-disable-next-line complexity
+function inspectStoredRuntimeState(
+  context: ManagerContext,
+): UpdateRuntimeStateInspection | { readonly status: "absent" } {
   const path = runtimeStatePath(context.stateDir);
   let raw: string;
   let rawBytes: Buffer;
@@ -1739,12 +1787,7 @@ function inspectRuntimeState(context: ManagerContext): UpdateRuntimeStateInspect
     if (!Buffer.from(raw, "utf8").equals(rawBytes)) return { status: "corrupt" };
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    if (code === "ENOENT") {
-      return interruptedUpdateArtifactsExist(context.stateDir)
-        ? { status: "corrupt" }
-        : { status: "missing", state: initialRuntimeState(context) };
-    }
-    return { status: "unwritable" };
+    return { status: code === "ENOENT" ? "absent" : "unwritable" };
   } finally {
     if (descriptor !== undefined) closeSync(descriptor);
   }
@@ -1799,9 +1842,23 @@ function durableReplace(path: string, content: string): void {
   }
 }
 
+/** Keeps the bytes of a damaged record: it may still say what an earlier update did. */
+function putDamagedRuntimeStateAside(context: ManagerContext, correlationId?: string): void {
+  const path = runtimeStatePath(context.stateDir);
+  if (!pathExistsFailClosed(path)) return;
+  const time = nowIso(context.now).replace(/[:.]/gu, "-");
+  atomicPublishRename(path, `${path}.corrupt.${time}`, { rename: renameSync });
+  emitLocalStateActivity(
+    context,
+    updateRuntimeStateWriteEvent(correlationId, randomUUID(), "damaged-put-aside"),
+    "update.runtime.state-write",
+  );
+}
+
 function publishRuntimeState(
   context: ManagerContext,
   state: UpdateRuntimeState,
+  correlationId?: string,
 ): UpdateRuntimeState {
   const persisted = inspectRuntimeState(context);
   if (!("state" in persisted)) throw new UpdateRuntimeStateError(persisted.status);
@@ -1821,6 +1878,7 @@ function publishRuntimeState(
     recovery: state.recovery,
   };
   try {
+    if (persisted.status === "missing") putDamagedRuntimeStateAside(context, correlationId);
     durableReplace(runtimeStatePath(context.stateDir), `${JSON.stringify(next, null, 2)}\n`);
   } catch {
     throw new UpdateRuntimeStateError("unwritable");
@@ -1842,7 +1900,7 @@ function writeRuntimeState(
       outcome = "busy";
       throw new UpdateRuntimeStateError("unwritable");
     }
-    const next = publishRuntimeState(context, state);
+    const next = publishRuntimeState(context, state, correlationId);
     guard.close();
     outcome = "written";
     return next;

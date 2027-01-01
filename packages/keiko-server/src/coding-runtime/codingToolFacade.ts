@@ -1,3 +1,4 @@
+import { isolationWithholdsShell, type OpenCodeToolIsolation } from "./opencodeToolIsolation.js";
 import { toolOutputPreview } from "./codingSafeActivityToolDetail.js";
 import {
   CODING_RUNTIME_DELIVERY_UNAVAILABLE_REASONS,
@@ -149,6 +150,7 @@ const GOVERNED_VERIFICATION_REASON_CODES = [
   "verification-authority-revoked",
   "verification-verifier-unsupported",
   "verification-plan-changed",
+  "checkout-busy",
   "VERIFICATION_FAILED",
   "VERIFICATION_TIMED_OUT",
   "VERIFICATION_RESOURCE_EXCEEDED",
@@ -223,7 +225,10 @@ import {
 export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
   /** Server-selected catalog and shell capability used for verification and delivery guidance. */
   readonly toolProfile?: OpenCodeToolProfile | undefined;
+  /** LEGACY-WINDOWS-TOOLS: the mapped command runner may bind the Windows shell. */
   readonly windowsMappedShell?: boolean | undefined;
+  /** The run's isolation on Windows; a sandboxed native run has no shell (step 1). */
+  readonly toolIsolation?: OpenCodeToolIsolation | undefined;
   /** Resolves a catalog binding per covered tool call and settles it around the existing handler
    * execution (descriptor, disposition, budget, tool-catalog.* lifecycle log lines). Actions the
    * catalog does not cover dispatch exactly as before -- no behaviour change, no log line. */
@@ -234,10 +239,13 @@ export interface CodingToolFacadeCreateOptions extends CodingToolFacadeOptions {
 
 /** The facade's guidance, verification evidence and host dependency checks share this decision. */
 export function runHasShell(
-  input: Pick<CodingToolFacadeCreateOptions, "toolProfile" | "windowsMappedShell">,
+  input: Pick<
+    CodingToolFacadeCreateOptions,
+    "toolProfile" | "windowsMappedShell" | "toolIsolation"
+  >,
 ): boolean {
   return (
-    input.toolProfile === "native" ||
+    (input.toolProfile === "native" && !isolationWithholdsShell(input.toolIsolation)) ||
     (input.toolProfile === "direct" &&
       input.windowsMappedShell === true &&
       windowsWorkbenchShellEnabled())
@@ -594,14 +602,19 @@ const WINDOWS_STEP_EXPLANATIONS = new WeakMap<CodingToolResult, string>();
 // operator's package-script decision, a repository without a runnable step, and a run whose steps
 // were skipped, denied or cancelled. A failed dependency install is distinguished below from a
 // failed check even though both fail the verification report.
-// A timeout, a resource ceiling or a refusal before the runner stay out: they claim no more than
-// the card's generic failure.
+// Only reasons proving that the runner did not start can say it refused to run. Authority
+// revocation can also withhold a result after the runner has already executed.
 const VERIFICATION_OUTCOME_BY_REASON: ReadonlyMap<string, CodingSafeActivityVerificationOutcome> =
   new Map([
     ["WORKSPACE_TRUST_REQUIRED", "waiting-for-trust"],
     ["NO_RUNNABLE_STEPS", "no-runnable-steps"],
     ["VERIFICATION_NOT_RUN", "not-run"],
     ["VERIFICATION_ISOLATION_UNAVAILABLE", "isolation-unavailable"],
+    ["VERIFICATION_RUNNER_UNAVAILABLE", "runner-unavailable"],
+    ["PROJECT_NOT_FOUND", "runner-refused"],
+    ["verification-verifier-unsupported", "runner-refused"],
+    ["verification-plan-changed", "runner-refused"],
+    ["checkout-busy", "runner-refused"],
     ["VERIFICATION_FAILED", "failed-check"],
   ]);
 
@@ -1403,7 +1416,10 @@ const HOST_SHELL_DEPENDENCY_GUIDANCE: Readonly<
   "package-manager-unsupported":
     "Keiko did not install this project's dependencies: they belong to Yarn or pnpm, and Keiko installs npm dependencies only. Nothing was verified. Do not retry keiko_verification unchanged and do not convert the project to npm. Explain that the dependencies need the project's own package manager.",
   "lockfile-mismatch":
-    "Keiko did not install this project's dependencies: the lockfile no longer records what package.json declares, and Keiko installs only what the lockfile records. Nothing was verified. Do not retry keiko_verification unchanged and do not edit package.json or the lockfile only to make the installation pass. Explain that the lockfile is out of date with package.json.",
+    "Keiko did not install this project's dependencies: the lockfile no longer records what package.json declares, and Keiko installs only what the lockfile records. Nothing was verified. Do not retry keiko_verification unchanged and do not edit package.json or the lockfile only to make the installation pass. Tell the person to restore the matching declarations or update and review the lockfile, then run verification again.",
+  // FU-1219-52.3: the tree belongs to the person and may be in use by the container that built it.
+  "installed-platform-foreign":
+    "Keiko ran no check: node_modules holds packages installed for another operating system than this computer's, for example by an install inside a container, so a check would fail for that reason and not because of the project. Nothing was verified. Do not retry keiko_verification unchanged, do not read a failure on a missing native package as a failure of the project, and do not remove or replace node_modules unasked. Explain that the dependencies must be installed again on this computer.",
   // #4491 Nexus lab: the general sentence told the model to stop, although a registry the person
   // configured for npm answers its shell through the repository credential relay (ADR-0184).
   "unapproved-source":
@@ -1479,6 +1495,8 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
   verification: {
     // ADR-0124 D6: the person approved the command lines the card showed; the project planned
     // something else when the call ran, so nothing ran.
+    "checkout-busy":
+      "A commit is in progress in this checkout. Wait for it to finish, then retry verification.",
     "verification-plan-changed":
       "The project changed after the person approved this verification, so the commands it would run are no longer the ones they saw, and nothing ran. Call the same verifier again so the person can approve the current commands; do not work around it or run the check another way.",
     WORKSPACE_TRUST_REQUIRED:
@@ -1525,11 +1543,15 @@ const GOVERNED_FAILURE_GUIDANCE: Readonly<Record<string, Readonly<Record<string,
     "remote-required":
       "This repository has no 'origin' remote, so there is nowhere to push. Report this blocker to the operator; do not add a remote or push to any other URL.",
     "github-origin-required":
-      "A draft pull request can only be opened where this repository's 'origin' is a github.com repository, and it is not. The branch push is the complete delivery here: report the pushed branch name and do not retry the pull request. This is not about an issue: no issue is needed for a pull request.",
+      "A draft pull request can only be opened where this repository's 'origin' is on github.com or on a GitHub server connected in Knowledge Pods whose Pod holds it, and when this run started it was not. The branch push is this run's complete delivery: when the push succeeded, report the pushed branch name, and do not retry the pull request in this run. Where the server has been connected since, a new task can open one. This is not about an issue: no issue is needed for a pull request.",
+    "github-connection-required":
+      "Keiko has no usable GitHub connection for this repository right now: exactly one current connection must hold it in a GitHub Pod. Report this blocker: the person can check that in Knowledge Pods. Do not retry before that, and do not push to any other remote or URL.",
     "issue-binding-required":
       "Observing a delivered pull request's CI needs a run that is bound to an issue, and this run has none. The pull request itself is delivered: report it and do not retry the observation.",
     "task-branch-required":
       "This run stands on the branch its pull request would merge into, so the pull request would have nothing to compare. Do not retry it unchanged. While the change is not pushed, create a task branch with keiko_git_branch (it starts at the current commit), push that branch and propose the pull request again. When the change is already pushed to this branch, report that the push delivered it there and that a pull request needs the work on a branch of its own.",
+    "sending-switched-off":
+      "The administrator has switched off pushing and new pull requests in Keiko. Do not retry and do not push another way. The committed work stays in this checkout: report that and that the administrator can allow it again.",
   },
   git: {
     "repository-required": REPOSITORY_REQUIRED_GUIDANCE,

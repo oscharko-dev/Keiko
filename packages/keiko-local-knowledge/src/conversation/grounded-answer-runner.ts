@@ -68,6 +68,8 @@ export interface GroundedAnswerDependencies {
   readonly followUpSearch?:
     | {
         readonly maxSearches: number;
+        /** Only the phase leaves the search loop. The model's words stay within the turn. */
+        readonly onSearch?: FollowUpSearchPorts["onSearch"];
         /** The owner's content redactor: the model's search words leave only through it. */
         readonly redactQuery: (text: string) => string;
         /** The most passages one answer request carries. */
@@ -270,6 +272,7 @@ function followUpSearchPorts(
   });
   return {
     maxSearches: offered.maxSearches,
+    onSearch: offered.onSearch,
     generate: (input) => deps.answerGenerator.generate(input),
     search: (text) => retrieveGroundingEvidence(deps, retrieval, searchedFor(text)),
     rerank: async (text, references): Promise<readonly RetrievalReference[]> => {

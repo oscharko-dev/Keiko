@@ -137,20 +137,34 @@ function styledSourcePaths(directory: string): readonly string[] {
 // `font: var(--text-…)` and the text keeps whatever size it inherits.
 function isSizeTokenAlone(value: string): boolean {
   const text = value.replace(/!important\s*$/u, "").trim();
-  if (!/^var\(\s*--text-/u.test(text)) return false;
+  const start = text.search(/var\(\s*--text-/u);
+  if (start < 0) return false;
   let depth = 0;
-  for (const [index, character] of [...text].entries()) {
-    if (character === "(") depth += 1;
-    if (character === ")") depth -= 1;
-    if (character === ")" && depth === 0) return index === text.length - 1;
+  for (let index = start + 3; index < text.length; index += 1) {
+    if (text[index] === "(") depth += 1;
+    if (text[index] === ")") depth -= 1;
+    if (depth === 0) {
+      const rest = text.slice(index + 1).trim();
+      return rest === "" || /^\/\s*(?:[^\s()]+|var\([^)]+\))$/u.test(rest);
+    }
   }
   return false;
 }
 
 function stylesheetFonts(source: string): readonly string[] {
   const values: string[] = [];
-  postcss.parse(source).walkDecls(/^font$/iu, ({ value }) => {
-    values.push(value.replace(/\/\*[^]*?\*\//gu, ""));
+  const sheet = postcss.parse(source);
+  const aliases = new Set<string>();
+  sheet.walkDecls(/^--/u, ({ prop, value }) => {
+    if (isSizeTokenAlone(value)) aliases.add(prop);
+  });
+  sheet.walkDecls(/^font$/iu, ({ value }) => {
+    const clean = value.replace(/\/\*[^]*?\*\//gu, "");
+    values.push(
+      clean.replace(/var\(\s*(--[\w-]+)\s*\)/gu, (match: string, name: string) =>
+        aliases.has(name) ? "var(--text-alias)" : match,
+      ),
+    );
   });
   return values;
 }
@@ -191,20 +205,59 @@ function answers(entry: ts.ObjectLiteralElementLike, key: string | undefined): b
   return name.text === key;
 }
 
-function valuesOfList(node: ts.ArrayLiteralExpression, key: string | undefined): readonly string[] {
-  const known = key !== undefined && !node.elements.some(ts.isSpreadElement);
-  const element = known ? node.elements[Number(key)] : undefined;
-  return element === undefined ? node.elements.flatMap(valuesOf) : valuesOf(element);
-}
-
-// What a table in place offers: the entry a known key names, else any of its entries.
-function valuesOfTable(node: ts.Expression, key: string | undefined): readonly string[] {
-  if (isWrapped(node)) return valuesOfTable(node.expression, key);
-  if (ts.isArrayLiteralExpression(node)) return valuesOfList(node, key);
-  if (!ts.isObjectLiteralExpression(node)) return ["x"];
+function lookup(node: ts.Expression, key: string | undefined): readonly ts.Expression[] {
+  if (ts.isArrayLiteralExpression(node)) {
+    const known = key !== undefined && !node.elements.some(ts.isSpreadElement);
+    const entry = known ? node.elements[Number(key)] : undefined;
+    return entry === undefined ? [...node.elements] : [entry];
+  }
+  if (!ts.isObjectLiteralExpression(node)) return [];
   return node.properties
     .filter((entry) => answers(entry, key))
-    .flatMap((entry) => (ts.isPropertyAssignment(entry) ? valuesOf(entry.initializer) : ["x"]));
+    .flatMap((entry) => (ts.isPropertyAssignment(entry) ? [entry.initializer] : []));
+}
+
+// null means shadowed, undefined means keep looking in the enclosing scope.
+function constantIn(
+  statements: readonly ts.Statement[],
+  node: ts.Identifier,
+): ts.Expression | null | undefined {
+  for (const statement of statements) {
+    if (!ts.isVariableStatement(statement)) continue;
+    const list = statement.declarationList;
+    const entry = list.declarations.find((item) => item.name.getText() === node.text);
+    if (entry !== undefined) {
+      return entry.end < node.pos && (list.flags & ts.NodeFlags.Const) !== 0
+        ? entry.initializer
+        : null;
+    }
+  }
+  return undefined;
+}
+
+// Follow earlier local constants only. Each lookup moves backwards, including through nested tables.
+function constantValue(node: ts.Identifier): ts.Expression | undefined {
+  for (let scope: ts.Node | undefined = node.parent; scope !== undefined; scope = scope.parent) {
+    if (
+      ts.isFunctionLike(scope) &&
+      scope.parameters.some((param) => param.name.getText() === node.text)
+    )
+      return undefined;
+    if (!ts.isSourceFile(scope) && !ts.isBlock(scope)) continue;
+    const match = constantIn(scope.statements, node);
+    if (match !== undefined) return match ?? undefined;
+  }
+  return undefined;
+}
+
+function resolveValues(node: ts.Expression): readonly ts.Expression[] {
+  if (isWrapped(node)) return resolveValues(node.expression);
+  if (ts.isIdentifier(node)) {
+    const binding = constantValue(node);
+    return binding === undefined ? [node] : resolveValues(binding);
+  }
+  if (!ts.isElementAccessExpression(node) && !ts.isPropertyAccessExpression(node)) return [node];
+  return resolveValues(node.expression).flatMap((table) => lookup(table, knownKey(node)));
 }
 
 function isWrapped(node: ts.Expression): node is ts.Expression & { expression: ts.Expression } {
@@ -220,9 +273,10 @@ function isWrapped(node: ts.Expression): node is ts.Expression & { expression: t
 // Every text an expression can become. What only the running program knows counts as "x".
 function valuesOf(node: ts.Expression): readonly string[] {
   if (ts.isStringLiteralLike(node)) return [node.text];
-  if (isWrapped(node)) return valuesOf(node.expression);
-  if (ts.isElementAccessExpression(node) || ts.isPropertyAccessExpression(node))
-    return valuesOfTable(node.expression, knownKey(node));
+  const resolved = resolveValues(node);
+  if (resolved.length !== 1 || resolved[0] !== node) {
+    return resolved.length === 0 ? ["x"] : resolved.flatMap(valuesOf);
+  }
   if (ts.isConditionalExpression(node))
     return [...valuesOf(node.whenTrue), ...valuesOf(node.whenFalse)];
   if (ts.isBinaryExpression(node)) return valuesOfPair(node);
@@ -234,15 +288,30 @@ function valuesOf(node: ts.Expression): readonly string[] {
   return joined([[node.head.text], ...spans]);
 }
 
+function setFontArgument(node: ts.CallExpression): ts.Expression | undefined {
+  if (!ts.isPropertyAccessExpression(node.expression)) return undefined;
+  const [key, value] = node.arguments;
+  if (node.expression.name.text !== "setProperty" || key === undefined) return undefined;
+  return valuesOf(key).includes("font") ? value : undefined;
+}
+
 function fontValueOf(node: ts.Node): ts.Expression | undefined {
   if (ts.isPropertyAssignment(node))
     return /^["']?font["']?$/u.test(node.name.getText()) ? node.initializer : undefined;
-  const assignsFont =
-    ts.isBinaryExpression(node) &&
-    node.operatorToken.kind === ts.SyntaxKind.EqualsToken &&
-    ts.isPropertyAccessExpression(node.left) &&
-    node.left.name.text === "font";
-  return assignsFont ? node.right : undefined;
+  if (ts.isCallExpression(node)) return setFontArgument(node);
+  if (!ts.isBinaryExpression(node) || node.operatorToken.kind !== ts.SyntaxKind.EqualsToken)
+    return undefined;
+  const target = node.left;
+  const access = ts.isPropertyAccessExpression(target) || ts.isElementAccessExpression(target);
+  return access && knownKey(target) === "font" ? node.right : undefined;
+}
+
+function embeddedFonts(node: ts.Node): readonly string[] {
+  if (!ts.isStringLiteralLike(node) && !ts.isTemplateExpression(node)) return [];
+  if (!/\bfont\s*:/iu.test(node.getText())) return [];
+  return valuesOf(node).flatMap((text) =>
+    [...text.matchAll(/(?:^|[;{"])\s*font\s*:\s*([^;}"]+)/giu)].map((match) => match[1] ?? ""),
+  );
 }
 
 function scriptFonts(path: string, source: string): readonly string[] {
@@ -250,6 +319,7 @@ function scriptFonts(path: string, source: string): readonly string[] {
   const visit = (node: ts.Node): void => {
     const value = fontValueOf(node);
     if (value !== undefined) values.push(...valuesOf(value));
+    values.push(...embeddedFonts(node));
     ts.forEachChild(node, visit);
   };
   // The parser tells a generic arrow from an element by the extension.
@@ -283,6 +353,9 @@ describe("Type scale", () => {
     ["var(--text-caption, calc(var(--a, min(1px, 2px)) * 2))", 1],
     ["var(--text-label) var(--font-mono)", 0],
     ["var(--text-body, 14px) / 1.5 var(--font-ui)", 0],
+    ["600 var(--text-caption)", 1],
+    ["var(--weight-semibold) var(--text-caption) / 1.5", 1],
+    ["var(--text-caption) / var(--leading-tight)", 1],
     ["inherit", 0],
   ])("reads the stylesheet value %s", (value, count) => {
     const source = `.a { font :\n  ${value}; color: var(--text-body) }`;
@@ -330,6 +403,25 @@ describe("Type scale", () => {
     expect(sizeOnlyFonts("a.tsx", `export const a = ${value};`)).toHaveLength(count);
     const generic = `const id = <T>(value: T): T => value;\nexport const a = ${value};`;
     expect(sizeOnlyFonts("a.ts", generic)).toHaveLength(count);
+  });
+
+  it.each([
+    ['const size = "var(--text-caption)"; element.style.font = size;', 1],
+    ['element.style.setProperty("font", "var(--text-caption)");', 1],
+    ['element.style["font"] = "var(--text-caption)";', 1],
+    ['const css = "font: var(--text-caption); color: blue";', 1],
+    ['const size = "var(--text-caption)"; style.cssText = `font: ${size}`;', 1],
+    ['const table = { row: { sm: "var(--text-caption)" } }; style.font = table.row.sm;', 1],
+    ['const size = "var(--text-caption)"; style.font = size + " monospace";', 0],
+    ['const size = "var(--text-caption)"; function set(size) { style.font = size; }', 0],
+    ['style.setProperty("font-size", "var(--text-caption)");', 0],
+  ])("detects indirect font assignments in %s", (source, count) => {
+    expect(sizeOnlyFonts("a.ts", source)).toHaveLength(count);
+  });
+
+  it("follows a local size alias in the font shorthand", () => {
+    const source = ".a { --alias: var(--text-caption); font: var(--alias); }";
+    expect(sizeOnlyFonts("a.css", source)).toHaveLength(1);
   });
 
   it("follows a key inside an angle-bracket assertion, which only a .ts file can hold", () => {

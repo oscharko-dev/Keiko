@@ -103,7 +103,10 @@ export interface UpdateSessionRecoveryOwnershipOptions {
 export interface UpdateSessionRecoveryLockInspection extends UpdateSessionRecoveryOwnership {
   readonly ownerPid: number;
   readonly childPid?: number | undefined;
+  readonly readyForForegroundLaunch: boolean;
 }
+
+const FOREGROUND_RECOVERY_OWNER_PREFIX = "portable-recovered-launch:";
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -821,8 +824,21 @@ export function inspectStateDirUpdateSessionLockForRecovery(
     targetVersion: inspection.record.targetVersion,
     lockIdentity: lockIdentity(inspection.record),
     ownerPid: inspection.record.pid,
+    readyForForegroundLaunch:
+      inspection.record.processIdentity?.startsWith(FOREGROUND_RECOVERY_OWNER_PREFIX) === true,
     ...(inspection.record.childPid === undefined ? {} : { childPid: inspection.record.childPid }),
   };
+}
+
+export function prepareForegroundPortableRecoveryLaunch(
+  stateDir: string,
+  expected: UpdateSessionRecoveryOwnership,
+  currentPid: number,
+): UpdateSessionRecoveryOwnership | undefined {
+  return adoptStateDirUpdateSessionLockForRecovery(stateDir, expected, {
+    currentPid,
+    processIdentity: FOREGROUND_RECOVERY_OWNER_PREFIX + randomUUID(),
+  });
 }
 
 export function adoptStateDirUpdateSessionLockForRecovery(

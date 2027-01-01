@@ -258,6 +258,17 @@
 }
 
 @media (forced-colors: active) {
+  .cmp-meta {
+    background: Canvas;
+    color: CanvasText;
+  }
+
+  .cmp-active {
+    forced-color-adjust: none;
+    background: Highlight;
+    color: HighlightText;
+  }
+
   .cmp-t,
   .cmp-p,
   .cmp-a,

@@ -22,7 +22,14 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="file-types.css" />
+    <link rel="stylesheet" href="reference-tooltip.css" />
     <style>
+      .c-msg-tx > [data-file] {
+        display: inline-block;
+        vertical-align: -3px;
+        margin-inline-end: 4px;
+      }
       .sev-name {
         display: inline-flex;
         align-items: center;
@@ -346,6 +353,7 @@
     <nav class="nav" data-ds-nav aria-label="Design system"></nav>
     <script src="lift-glyphs.js"></script>
     <script src="ds-nav.js"></script>
+    <script src="file-types.js"></script>
     <script src="marks.js"></script>
     <script src="specimen.js"></script>
 
@@ -372,6 +380,42 @@
             car: green is go, amber asks for attention, red is a real stop.
           </p>
         </div>
+        <ul
+          id="level-strip"
+          aria-label="Message levels in greyscale"
+          style="display: flex; flex-wrap: wrap; gap: 12px 20px; padding: 0; filter: grayscale(1)"
+        >
+          <li class="sev-name">
+            <span class="sev-ic d" aria-hidden="true"
+              ><span class="ico" data-licon="error" data-size="20"></span
+            ></span>
+            Error
+          </li>
+          <li class="sev-name">
+            <span class="sev-ic w" aria-hidden="true"
+              ><span class="ico" data-licon="alert" data-size="20"></span
+            ></span>
+            Warning
+          </li>
+          <li class="sev-name">
+            <span class="sev-ic h" aria-hidden="true"
+              ><span class="ico" data-licon="model" data-size="20"></span
+            ></span>
+            Hint
+          </li>
+          <li class="sev-name">
+            <span class="sev-ic i" aria-hidden="true"
+              ><span class="ico" data-licon="info" data-size="20"></span
+            ></span>
+            Info
+          </li>
+          <li class="sev-name">
+            <span class="sev-ic o" aria-hidden="true"
+              ><span class="ico" data-licon="success" data-size="20"></span
+            ></span>
+            Success
+          </li>
+        </ul>
         <div class="card" style="padding: 8px 24px">
           <table class="sev-table">
             <thead>
@@ -509,7 +553,10 @@
                 </td>
                 <td class="ex">
                   The old version of a file is gone, unsaved changes would be discarded, a delete is
-                  final.
+                  final, or Keiko could not read its own data and started with an empty file (<a
+                    href="#mock-damaged-data"
+                    >example</a
+                  >).
                 </td>
               </tr>
               <tr>
@@ -534,8 +581,20 @@
                 <td class="ex">
                   An approval to give, a change that may already have been made, a merge conflict, a
                   check that could not start, the context almost full, a conversation too long for
-                  the model, a worktree that is gone and needs a new place to work, a run that would
-                  have to start without the Windows sandbox.
+                  the model, or a worktree that is gone and needs a new place to work. An answer
+                  that stopped because the browser’s connection ran out: “The connection of this
+                  browser ran out or was ended. Connect it again, then ask your question once more.”
+                  <span lang="de"
+                    >„Die Verbindung dieses Browsers ist abgelaufen oder wurde beendet. Verbinde ihn
+                    neu und stell deine Frage noch einmal.“</span
+                  >
+                  Once the browser is connected again, the same notice stays as a hint without the
+                  button: “The connection of this browser ran out or was ended. It is connected
+                  again. Ask your question once more.”
+                  <span lang="de"
+                    >„Die Verbindung dieses Browsers ist abgelaufen oder wurde beendet. Er ist jetzt
+                    wieder verbunden. Stell deine Frage noch einmal.“</span
+                  >
                 </td>
               </tr>
               <tr>
@@ -548,7 +607,12 @@
                 </td>
                 <td class="ex">
                   Keiko was closed or crashed; the run goes on with Continue. Also when the file it
-                  was writing may be incomplete.
+                  was writing may be incomplete, and when an undo stopped halfway: that notice says
+                  how many files are back and offers
+                  <a href="#undo-interrupted">Finish undo</a>. It stays until every file is settled
+                  or the person closes it, and until then no new request starts in that task. When
+                  only Git's staging is left to check, it says <b>Undo done, check Git</b>
+                  <span lang="de">„Rückgängig fertig, Git prüfen“</span> and holds nothing back.
                 </td>
               </tr>
               <tr>
@@ -586,6 +650,24 @@
                 </td>
               </tr>
               <tr>
+                <td>A part of Keiko is missing: Keiko was updated while the page was open</td>
+                <td>Hint</td>
+                <td>
+                  <span class="sev-swatch calm"><i></i>Calm</span>
+                </td>
+                <td class="ex">
+                  <a href="#part-missing">“Part of Keiko could not be loaded”</a>
+                  <span lang="de">„Ein Teil von Keiko konnte nicht geladen werden“</span>. Say it in
+                  the place of that one window, or in the notice row for a missing dialog, left rail
+                  or footer. Offer <b>Reload Keiko</b>, the windows come back; an error report
+                  stands beside it only where its code is already loaded. Everything else stays, and
+                  a dialog that cannot open never locks it. Only the model setup, which Keiko does
+                  not work without, says it in place of the desktop. Where the update took this
+                  message away as well, the shell says the same in its own plain panel, whose code
+                  is always loaded. Never name a setting as the cause and never offer to remove one.
+                </td>
+              </tr>
+              <tr>
                 <td>Denied by design</td>
                 <td>Info</td>
                 <td>
@@ -597,27 +679,18 @@
                 </td>
               </tr>
               <tr>
-                <td>A usual action isn’t offered on this system</td>
-                <td>Info</td>
-                <td>
-                  <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
-                </td>
-                <td class="ex">
-                  The Coding Workbench has no Undo on Windows. Shown where Undo would be, only after
-                  a turn that changed files, as one sentence: “Undo isn’t available on Windows.”
-                  <span lang="de">„Unter Windows gibt es kein Rückgängig.“</span>
-                </td>
-              </tr>
-              <tr>
                 <td>Works, with less protection than usual</td>
                 <td>Info</td>
                 <td>
                   <span class="sev-swatch" style="--sev-c: var(--feedback-info)"><i></i>Blue</span>
                 </td>
                 <td class="ex">
-                  A run without the Windows sandbox because the computer doesn't start Keiko's
-                  helper. Nothing failed and work goes on — say what it means, what still holds and
-                  who can change it. <a href="#notices">Closed once per start</a>.
+                  In the Windows Coding Workbench, the model runs commands with the rights of the
+                  signed-in person. <a href="#notices">Show once per installation</a>. Where the
+                  state is lasting and belongs to a list in Settings, it is one resting line above
+                  the list without a close button; a click opens the details. On Windows, above the
+                  MCP servers: “Local servers run outside the sandbox.”
+                  <span lang="de">„Lokale Server laufen außerhalb der Sandbox.“</span>
                 </td>
               </tr>
               <tr>
@@ -801,6 +874,109 @@
                 </details>
               </div>
             </div>
+            <div class="c-msg c-msg--hint c-msg--compact" id="part-missing">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="info" data-size="18"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Part of Keiko could not be loaded</div>
+                <div class="c-msg-tx">
+                  Keiko was probably updated while this page stayed open. Reload Keiko to load the
+                  current version; your windows are restored afterwards.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Reload Keiko</button>
+                </div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--hint c-msg--compact" lang="de">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="info" data-size="18"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Ein Teil von Keiko konnte nicht geladen werden</div>
+                <div class="c-msg-tx">
+                  Keiko wurde wahrscheinlich aktualisiert, während diese Seite offen war. Lade Keiko
+                  neu, um die aktuelle Version zu laden; deine Fenster werden danach
+                  wiederhergestellt.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Keiko neu laden</button>
+                </div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact" id="undo-interrupted">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="alert" data-size="18"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Undo not finished</div>
+                <div class="c-msg-tx">
+                  This undo stopped halfway. Files with the state before your last request: 30 of
+                  90.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Finish undo</button>
+                </div>
+                <details class="c-msg-details">
+                  <summary>
+                    <span class="ico" data-licon="chevron" data-size="14"></span>Show files
+                  </summary>
+                  <p>Still to write: 60 · Already written: 30</p>
+                </details>
+              </div>
+              <button class="c-msg-close" aria-label="Close and don't show again">
+                <span class="ico" data-licon="close" data-size="16"></span>
+              </button>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact" lang="de">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="alert" data-size="18"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Rückgängig nicht abgeschlossen</div>
+                <div class="c-msg-tx">
+                  Dieses Rückgängig blieb auf halbem Weg stehen. Dateien mit dem Stand vor deiner
+                  letzten Anfrage: 29 von 90. Dateien, die Keiko nicht selbst schreiben kann: 2.
+                  Hole sie mit Git oder im Editor zurück. Dateien mit keinem der beiden Stände: 1.
+                  Diese Dateien können halb geschrieben oder seitdem geändert worden sein. Keiko
+                  lässt sie, wie sie sind; sieh sie dir in Git oder im Editor an.
+                </div>
+                <div class="c-msg-act">
+                  <button class="c-btn c-btn--sm c-btn--primary">Rückgängig abschließen</button>
+                </div>
+                <details class="c-msg-details">
+                  <summary>
+                    <span class="ico" data-licon="chevron" data-size="14"></span>Dateien zeigen
+                  </summary>
+                  <p>
+                    Noch zu schreiben: 58 · Selbst zurückholen: 2 · Selbst prüfen: 1 · Schon
+                    geschrieben: 29
+                  </p>
+                </details>
+              </div>
+              <button class="c-msg-close" aria-label="Schließen und nicht mehr zeigen">
+                <span class="ico" data-licon="close" data-size="16"></span>
+              </button>
+            </div>
+            <div id="narrow-hint" style="max-width: 300px">
+              <div class="c-msg c-msg--hint c-msg--compact">
+                <span class="c-msg-ico"
+                  ><span class="ico" data-licon="model" data-size="18"></span
+                ></span>
+                <div class="c-msg-bd">
+                  <div class="c-msg-tt" data-copy="hint.model.tt">Activate a model to chat</div>
+                  <div class="c-msg-tx" data-copy="hint.model.tx">
+                    No model is active yet. Choose one in Settings → Models, and Keiko is ready.
+                  </div>
+                  <div class="c-msg-act">
+                    <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.models">
+                      Open models
+                    </button>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div class="c-msg c-msg--hint">
               <span class="c-msg-ico"><span data-mark="github" data-size="24"></span></span>
               <div class="c-msg-bd">
@@ -811,6 +987,34 @@
                 </div>
                 <div class="c-msg-act">
                   <button class="c-btn c-btn--sm c-btn--primary">Open Knowledge Pods</button>
+                </div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--info" id="connector-pod-rebuild">
+              <span class="c-msg-ico">
+                <span class="ico" data-licon="info" data-size="26"></span>
+              </span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Start sync</div>
+                <div class="c-msg-tx">
+                  Use Sync to update this Knowledge Pod from its connection.
+                </div>
+                <div class="c-msg-tx" lang="de">
+                  Verwende Sync, um diesen Knowledge Pod über seine Verbindung zu aktualisieren.
+                </div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn" id="chat-github-source-unavailable">
+              <span class="c-msg-ico"><span data-mark="github" data-size="24"></span></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Selected GitHub Pod unavailable in Chat</div>
+                <div class="c-msg-tx">
+                  Keiko could not read the selected GitHub Pod for this answer. Try again or check
+                  the connection in Knowledge Pods.
+                </div>
+                <div class="c-msg-tx" lang="de">
+                  Keiko hat den ausgewählten GitHub-Pod für diese Antwort nicht gelesen. Versuche es
+                  erneut oder prüfe die Verbindung unter Knowledge Pods.
                 </div>
               </div>
             </div>
@@ -991,9 +1195,9 @@
               <tr>
                 <th scope="row" class="fgw">When</th>
                 <td>
-                  The state is <b>Info</b>, it holds for the whole computer or installation, and the
-                  person can't change it inside Keiko. A to-do is a warning and a missing setup is a
-                  hint; neither can be closed this way.
+                  The state is <b>Info</b> and lasts: it holds for the whole computer or
+                  installation, or a standard feature differs by platform. A to-do is a warning and
+                  a missing setup is a hint; neither can be closed this way.
                 </td>
               </tr>
               <tr>
@@ -1006,7 +1210,7 @@
               <tr>
                 <th scope="row" class="fgw">Title</th>
                 <td>
-                  The fact in one short sentence: “This run works without the Windows sandbox”.
+                  The fact in one short sentence: “Commands run without a sandbox on Windows”.
                 </td>
               </tr>
               <tr>
@@ -1014,14 +1218,21 @@
                 <td>
                   What it means here, what still holds, and what the person can do — in that order,
                   in at most two short sentences. If only another team can change it, say which one.
-                  Causes and background belong behind the link and in the details. No vendor names.
+                  If the person chose the state, start with that. Causes and background belong
+                  behind the link and in the details. No vendor names.
+                </td>
+              </tr>
+              <tr>
+                <th scope="row" class="fgw">Details</th>
+                <td>
+                  Explain which rights commands use and when the selected mode requires approval.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">Action</th>
                 <td>
-                  One quiet text link to the explanation, below the line. No button: nothing is
-                  required.
+                  One quiet text link below the line, never a filled button: nothing is required. It
+                  leads to the explanation in Workbench Information.
                 </td>
               </tr>
               <tr>
@@ -1035,17 +1246,17 @@
               <tr>
                 <th scope="row" class="fgw">Lifetime</th>
                 <td>
-                  Seen once is enough. Closing it closes it in every window, task and browser tab
-                  until Keiko is started again. The server remembers it, not the browser. It never
-                  comes back for the next task or run.
+                  Show the Windows Workbench notice once per installation, across projects,
+                  restarts, windows and browsers. Its explanation stays in Information. Other
+                  notices may be scoped to one program start.
                 </td>
               </tr>
               <tr>
                 <th scope="row" class="fgw">After closing</th>
                 <td>
                   The state stays readable where the person looks for facts, such as the details of
-                  a run, with the full explanation and the same link. Focus moves there, never to
-                  the top of the page. While those details sit in a closed panel, focus moves to the
+                  a run, with the full explanation and a link to it. Focus moves there, never to the
+                  top of the page. While those details sit in a closed panel, focus moves to the
                   status line of the run instead.
                 </td>
               </tr>
@@ -1280,105 +1491,6 @@
           </figure>
 
           <figure class="mock-fig">
-            <div class="mock" lang="en" id="mock-wb-choice">
-              <div class="mock-hd">
-                <span data-mark="workbench" data-size="15"></span
-                ><span data-copy="win.wb">Coding Workbench</span>
-              </div>
-              <div class="mock-bd">
-                <div class="c-msg c-msg--warn c-msg--compact">
-                  <span class="c-msg-ico"
-                    ><span class="ico" data-licon="alert" data-size="18"></span
-                  ></span>
-                  <div class="c-msg-bd">
-                    <output>
-                      <span class="c-msg-tt" data-copy="warn.guard.tt"
-                        >Run without the Windows sandbox?</span
-                      >
-                      <span class="c-msg-tx" data-copy="warn.guard.tx"
-                        >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
-                        would have your account’s file and network access. Your mode still applies.
-                        A yes holds for every run in every window until Keiko is started again. If
-                        the file is blocked, your IT team can allow it.</span
-                      >
-                    </output>
-                    <div class="c-msg-act">
-                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
-                        Run without sandbox
-                      </button>
-                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
-                  ><span class="chip"
-                    ><span class="ico" data-licon="model" data-size="13"></span
-                    ><span data-copy="chip.model">Model</span></span
-                  ><span class="send"
-                    ><span class="ico" data-licon="send" data-size="13"></span
-                  ></span>
-                </div>
-              </div>
-            </div>
-            <figcaption class="mock-cap">
-              <b>Choice</b> · a warning before the first run without protection. A yes holds until
-              Keiko is started again; without an answer nothing runs.
-            </figcaption>
-          </figure>
-
-          <figure class="mock-fig">
-            <div class="mock" lang="en" id="mock-wb-choice-unanswered">
-              <div class="mock-hd">
-                <span data-mark="workbench" data-size="15"></span
-                ><span data-copy="win.wb">Coding Workbench</span>
-              </div>
-              <div class="mock-bd">
-                <div class="c-msg c-msg--warn c-msg--compact">
-                  <span class="c-msg-ico"
-                    ><span class="ico" data-licon="alert" data-size="18"></span
-                  ></span>
-                  <div class="c-msg-bd">
-                    <output>
-                      <span class="c-msg-tt" data-copy="warn.guard.tt"
-                        >Run without the Windows sandbox?</span
-                      >
-                      <span class="c-msg-tx" data-copy="warn.guard.wait.tx"
-                        >The check of keiko-runtime-supervisor.exe got no answer within a minute, so
-                        the run would have your account’s file and network access. Your mode still
-                        applies. A yes holds for every run in every window until Keiko is started
-                        again. If the program still answers correctly, later starts use the
-                        sandbox.</span
-                      >
-                    </output>
-                    <div class="c-msg-act">
-                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
-                        Run without sandbox
-                      </button>
-                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
-                  ><span class="chip"
-                    ><span class="ico" data-licon="model" data-size="13"></span
-                    ><span data-copy="chip.model">Model</span></span
-                  ><span class="send"
-                    ><span class="ico" data-licon="send" data-size="13"></span
-                  ></span>
-                </div>
-              </div>
-            </div>
-            <figcaption class="mock-cap">
-              <b>Choice, no answer</b> · no refusal was seen, the start check only got no answer.
-              The text says so and names no block.
-            </figcaption>
-          </figure>
-
-          <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-choice-checks">
               <div class="mock-hd">
                 <span data-mark="workbench" data-size="15"></span
@@ -1480,60 +1592,6 @@
           </figure>
 
           <figure class="mock-fig">
-            <div class="mock" lang="en" id="mock-wb-choice-lost">
-              <div class="mock-hd">
-                <span data-mark="workbench" data-size="15"></span
-                ><span data-copy="win.wb">Coding Workbench</span>
-              </div>
-              <div class="mock-bd">
-                <div class="c-msg c-msg--warn c-msg--compact">
-                  <span class="c-msg-ico"
-                    ><span class="ico" data-licon="alert" data-size="18"></span
-                  ></span>
-                  <div class="c-msg-bd">
-                    <output>
-                      <span class="c-msg-tt" data-copy="warn.guard.tt"
-                        >Run without the Windows sandbox?</span
-                      >
-                      <span class="c-msg-tx"
-                        ><span data-copy="warn.guard.tx"
-                          >keiko-runtime-supervisor.exe doesn’t start on this computer, so the run
-                          would have your account’s file and network access. Your mode still
-                          applies. A yes holds for every run in every window until Keiko is started
-                          again. If the file is blocked, your IT team can allow it.</span
-                        >
-                        <span data-copy="warn.answer.lost"
-                          >Your answer didn’t reach Keiko. Please answer again.</span
-                        ></span
-                      >
-                    </output>
-                    <div class="c-msg-act">
-                      <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.unguarded">
-                        Run without sandbox
-                      </button>
-                      <button class="c-btn c-btn--sm" data-copy="act.nostart">Don’t start</button>
-                    </div>
-                  </div>
-                </div>
-                <div class="mock-comp">
-                  <span class="ph" data-copy="wb.ph"
-                    >Ask Keiko to check something in this project…</span
-                  ><span class="chip"
-                    ><span class="ico" data-licon="model" data-size="13"></span
-                    ><span data-copy="chip.model">Model</span></span
-                  ><span class="send"
-                    ><span class="ico" data-licon="send" data-size="13"></span
-                  ></span>
-                </div>
-              </div>
-            </div>
-            <figcaption class="mock-cap">
-              <b>Answer not received</b> · the question stays, says so in one more sentence and can
-              be answered again.
-            </figcaption>
-          </figure>
-
-          <figure class="mock-fig">
             <div class="mock" lang="en" id="mock-wb-notice">
               <div class="mock-hd">
                 <span data-mark="workbench" data-size="15"></span
@@ -1547,19 +1605,20 @@
                   ></span>
                   <div class="c-msg-bd">
                     <output>
-                      <span class="c-msg-tt" data-copy="info.guard.tt"
-                        >This run works without the Windows sandbox</span
+                      <span class="c-msg-tt" data-copy="info.own.tt"
+                        >Commands run without a sandbox on Windows</span
                       >
-                      <span class="c-msg-tx" data-copy="info.guard.tx"
-                        >It has your account’s file and network access, and the mode you chose still
-                        applies. If keiko-runtime-supervisor.exe is blocked, your IT team can allow
-                        it.</span
+                      <span class="c-msg-tx" data-copy="info.own.tx"
+                        >The model runs commands with your Windows account’s permissions. The mode
+                        you choose still decides when Keiko asks for approval.</span
                       >
                     </output>
                     <a
                       class="c-msg-link"
-                      href="../docs/security-and-audit-boundaries.md#without-the-windows-sandbox"
-                      data-copy="info.guard.link"
+                      href="https://github.com/oscharko-dev/Keiko/blob/dev/docs/security-and-audit-boundaries.md#protection-on-windows"
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      data-copy="info.own.link"
                       >How Keiko protects runs</a
                     >
                   </div>
@@ -1571,7 +1630,7 @@
                   <span class="ph" data-copy="wb.ph"
                     >Ask Keiko to check something in this project…</span
                   ><span class="chip"
-                    ><span class="ico" data-licon="model" data-size="13"></span
+                    ><span class="ico" data-licon="llm" data-size="13"></span
                     ><span data-copy="chip.model">Model</span></span
                   ><span class="send"
                     ><span class="ico" data-licon="send" data-size="13"></span
@@ -1580,7 +1639,9 @@
               </div>
             </div>
             <figcaption class="mock-cap">
-              <b>Notice</b> · info that closes once per start. The run's details keep it.
+              <b>Windows Workbench</b> · one information notice per installation. The link opens the
+              Windows explanation in a new tab. Workbench Information keeps the explanation
+              available.
             </figcaption>
           </figure>
 
@@ -1827,7 +1888,65 @@
                 </div>
               </div>
             </div>
-            <figcaption class="mock-cap"><b>Error</b> · a save failed.</figcaption>
+            <figcaption class="mock-cap">
+              <b>Error</b> · a save failed. When the disk is full, the text names that reason
+              instead: “The disk of this computer is full. Keep this window open, free some space
+              and retry.”
+            </figcaption>
+          </figure>
+
+          <figure class="mock-fig">
+            <div class="mock" lang="en" id="mock-damaged-data">
+              <!-- Editor · Settings uses the damage message with Open Editor settings
+                   beside Copy location. The person can save preferences again from there. -->
+              <div class="mock-bd">
+                <div class="c-msg c-msg--danger c-msg--compact">
+                  <span class="c-msg-ico"
+                    ><span class="ico" data-licon="error" data-size="18"></span
+                  ></span>
+                  <div class="c-msg-bd">
+                    <output>
+                      <span class="c-msg-tt" data-copy="err.data.tt"
+                        >Your chats and projects could not be read</span
+                      >
+                      <span class="c-msg-tx"
+                        ><span data-copy="err.data.happened"
+                          >Keiko found the file damaged on Dec 31, 2026, 09:41 AM and put it aside.
+                          Nothing was deleted, the original is here:</span
+                        >
+                        <span
+                          data-file="keiko-ui.db.corrupt.2026-12-31T08-41-02-003Z"
+                          data-size="14"
+                        ></span
+                        ><code>~/.keiko/ui/keiko-ui.db.corrupt.2026-12-31T08-41-02-003Z</code>
+                        <span data-copy="err.data.next"
+                          >If you have a backup of your Keiko data folder, end Keiko, restore it and
+                          start again. Otherwise keep the original and ask your support.</span
+                        ></span
+                      >
+                    </output>
+                    <div class="c-msg-act">
+                      <button class="c-btn c-btn--sm" data-copy="place.createReport">
+                        Create error report
+                      </button>
+                      <button class="c-btn c-btn--sm c-btn--ghost" aria-label="Copy location">
+                        <span class="ico" data-licon="copy" data-size="15"></span>
+                      </button>
+                    </div>
+                  </div>
+                  <button class="c-msg-close" aria-label="Close message">
+                    <span class="ico" data-licon="close" data-size="16"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+            <figcaption class="mock-cap">
+              <b>Error</b> · data lost or at risk. Keiko could not read one of its own files. The
+              message says what happened and when, where the original lies and what to do next. It
+              stands in the row under the app header, one per kind of data (chats and projects,
+              Knowledge Pods, memories), and stays over a restart until the person closes it.
+              Closing it never touches the original.
+            </figcaption>
           </figure>
 
           <figure class="mock-fig">
@@ -1853,8 +1972,8 @@
                   <div class="c-msg-bd">
                     <div class="c-msg-tt" data-copy="warn.draft.tt">Choose which draft to keep</div>
                     <div class="c-msg-tx" data-copy="warn.draft.tx">
-                      Another window changed the saved draft. Keep this draft to replace it, or use
-                      the saved draft to replace this text.
+                      Two versions of this draft are available. Keep your edit or use the saved
+                      draft.
                     </div>
                     <div class="c-msg-act">
                       <button class="c-btn c-btn--sm c-btn--primary" data-copy="act.keep">
@@ -1978,10 +2097,11 @@
           <ul class="muted-cap" style="margin-top: 18px">
             <li>
               Messages stack in a fixed order: the update, the window limit, Keiko’s own failures,
-              then a connection. The row takes at most two fifths of the stage and less on a low
-              screen, where the workspace keeps room for a composer and the row scrolls. There
-              messages stand side by side where the width allows, and the update banner leaves out
-              the line under its title.
+              then a connection. Among Keiko’s own failures, data it could not read comes first. The
+              row takes at most two fifths of the stage and less on a low screen, where the
+              workspace keeps room for a composer and the row scrolls. There messages stand side by
+              side where the width allows, and the update banner leaves out the line under its
+              title.
             </li>
             <li>
               The update notice is a banner in this row, framed like the workspace below it: info
@@ -2013,13 +2133,22 @@
             whole application, such as a browser that has to be connected again, stands in the free
             middle of the application header as one line in the header's height: it often arrives
             late, and nothing on the canvas may move under the pointer when it does. Where the
-            header has no room for the line, the banner keeps its level mark and its action; the
-            line stays for assistive technology and is the action's tooltip.
+            header has no room for the line, the banner keeps its level mark and its action, and
+            between them a <span class="cls">.c-banner-short</span> of a few words names the state:
+            a mark beside “Retry” says nothing. The line stays for assistive technology and the
+            whole message is the tooltip of the short line and the action.
           </p>
         </div>
         <div class="card demo-card">
           <div class="stack14">
             <div class="demo-win">
+              <div class="c-banner c-banner--warn">
+                <span class="c-msg-ico"
+                  ><span class="ico" data-licon="alert" data-size="17"></span
+                ></span>
+                <span class="gw">Restart to finish the update. Save your changes first.</span>
+                <button class="c-btn c-btn--sm">Restart</button>
+              </div>
               <div class="c-banner c-banner--danger" role="alert">
                 <span class="c-msg-ico"
                   ><span class="ico" data-licon="error" data-size="17"></span
@@ -2068,6 +2197,37 @@
               </div>
             </div>
           </div>
+          <div
+            data-copy-language
+            lang="en"
+            style="container-type: inline-size; max-width: 300px; margin-top: 18px"
+          >
+            <div class="c-banner c-banner--danger c-banner--in-header">
+              <span class="c-msg-ico"
+                ><span class="ico" data-licon="error" data-size="17"></span
+              ></span>
+              <span class="gw" role="alert" data-copy="banner.browser.error"
+                >The browser connection could not be verified. Retry without closing your unsaved
+                work.</span
+              >
+              <span
+                class="c-banner-short"
+                aria-hidden="true"
+                data-copy="banner.browser.short"
+                data-copy-title="banner.browser.error"
+                data-reference-tip="The browser connection could not be verified. Retry without closing your unsaved work."
+                >Connection not verified</span
+              >
+              <button
+                class="c-btn c-btn--sm"
+                data-copy="act.retry"
+                data-copy-title="banner.browser.error"
+                data-reference-tip="The browser connection could not be verified. Retry without closing your unsaved work."
+              >
+                Retry
+              </button>
+            </div>
+          </div>
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-banner</span> attaches under the window header; an error banner
             keeps a primary action and no dismiss.
@@ -2096,6 +2256,13 @@
               >
               <button class="c-btn c-btn--sm c-btn--ghost">OK</button>
             </output>
+            <output class="c-toast c-toast--warn">
+              <span class="ic"><span class="ico" data-licon="alert" data-size="17"></span></span>
+              <span class="tx"
+                ><span class="tt">Connection briefly interrupted</span>
+                <span class="ts">Keiko reconnected and resumed the download.</span></span
+              >
+            </output>
             <output class="c-toast c-toast--info">
               <span class="ic"><span class="ico" data-licon="info" data-size="17"></span></span>
               <span class="tx"
@@ -2117,6 +2284,19 @@
             neutral and the glyph carries the level; only an error tints its chip. “Retry now” is a
             shortcut, not a task: Keiko retries by itself, so nothing is asked of the person.
           </p>
+          <figure style="max-width: 440px; margin: 20px 0 0">
+            <figcaption style="margin-bottom: 10px">
+              <strong>Avoid</strong> · A setup hint would disappear before the person could act. Use
+              the <a href="#narrow-hint">inline hint</a> beside the composer.
+            </figcaption>
+            <div class="c-toast c-toast--hint">
+              <span class="ic"><span class="ico" data-licon="model" data-size="17"></span></span>
+              <span class="tx"
+                ><span class="tt" data-copy="hint.model.tt">Activate a model to chat</span></span
+              >
+              <button class="c-btn c-btn--sm" disabled data-copy="act.models">Open models</button>
+            </div>
+          </figure>
         </div>
       </section>
 
@@ -2257,7 +2437,8 @@
                 <td>
                   <span class="cls">aria-invalid="true"</span> on the input, the message linked via
                   <span class="cls">aria-describedby</span>; focus moves to the first field to
-                  correct on submit.
+                  correct on submit. A question with several choices takes both on its group, with
+                  the same warning edge around the whole group.
                 </td>
               </tr>
               <tr>
@@ -2311,6 +2492,11 @@
             "place.diagnostic": "Fehlerberichte können derzeit unvollständig sein.",
             "place.createReport": "Fehlerbericht erstellen",
             "place.later": "Nicht jetzt",
+            "err.data.tt": "Deine Chats und Projekte waren nicht lesbar",
+            "err.data.happened":
+              "Keiko hat die Datei am 31. Dez. 2026, 09:41 beschädigt vorgefunden und beiseitegelegt. Gelöscht wurde nichts, das Original liegt hier:",
+            "err.data.next":
+              "Wenn du eine Sicherung deines Keiko-Datenordners hast, beende Keiko, spiele sie zurück und starte neu. Sonst behalte das Original und frage deinen Support.",
             "place.composer": "Keiko fragen…",
             "place.send": "Senden",
             "win.chat": "Chat",
@@ -2338,15 +2524,10 @@
             "info.pods.tt": "Antworten kommen nur vom Modell",
             "info.pods.tx":
               "Noch ist kein Knowledge Pod bereit, deshalb zitiert dieser Chat keine deiner Dateien.",
-            "info.guard.tt": "Dieser Lauf arbeitet ohne Windows-Sandbox",
-            "info.guard.tx":
-              "Er hat die Datei- und Netzwerkrechte deines Kontos, der gewählte Modus gilt weiter. Ist keiko-runtime-supervisor.exe blockiert, kann deine IT das erlauben.",
-            "info.guard.link": "So schützt Keiko Läufe",
-            "warn.guard.tt": "Ohne Windows-Sandbox ausführen?",
-            "warn.guard.tx":
-              "keiko-runtime-supervisor.exe startet auf diesem Rechner nicht, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Ist die Datei blockiert, kann deine IT sie erlauben.",
-            "warn.guard.wait.tx":
-              "Die Prüfung von keiko-runtime-supervisor.exe bekam innerhalb einer Minute keine Antwort, der Lauf hätte deshalb die Datei- und Netzwerkrechte deines Kontos. Dein Modus gilt weiter. Ein Ja gilt für jeden Lauf in jedem Fenster, bis Keiko neu gestartet wird. Antwortet das Programm noch richtig, nutzen spätere Starts die Sandbox.",
+            "info.own.tt": "Unter Windows laufen Befehle ohne Sandbox",
+            "info.own.tx":
+              "Das Modell führt Befehle mit den Rechten deines Windows-Kontos aus. Der gewählte Modus bestimmt weiterhin, wann Keiko um Freigabe fragt.",
+            "info.own.link": "So schützt Keiko Läufe",
             "warn.checks.tt": "Projektprüfungen ohne Windows-Sandbox ausführen?",
             "warn.checks.tx":
               "Dieser Rechner startet das Programm nicht, das Projektprüfungen abschirmt. Sie hätten deshalb die Datei- und Netzwerkrechte deines Kontos. Ein Ja gilt für alle Projektprüfungen in jedem Fenster, bis Keiko neu gestartet wird. Der Lauf wartet auf deine Antwort.",
@@ -2380,6 +2561,9 @@
             "chat.typed": "Fasse die Release-Notizen zusammen",
             "banner.restart":
               "Keiko wurde neu gestartet. Verbinde erneut; deine Chats bleiben erhalten.",
+            "banner.browser.error":
+              "Die Browser-Verbindung konnte nicht bestätigt werden. Versuche es erneut, ohne ungespeicherte Arbeit zu schließen.",
+            "banner.browser.short": "Verbindung nicht bestätigt",
             "act.connect": "Browser verbinden",
             "warn.browser.tt": "Browser verbinden, um zu senden",
             "warn.browser.tx": "Dein Entwurf bleibt in diesem Fenster.",
@@ -2389,7 +2573,7 @@
             "act.resave": "Erneut speichern",
             "warn.draft.tt": "Wähle, welchen Entwurf du behältst",
             "warn.draft.tx":
-              "Ein anderes Fenster hat den gespeicherten Entwurf geändert. Behalte diesen Entwurf, um ihn zu ersetzen, oder ersetze diesen Text durch den gespeicherten Entwurf.",
+              "Es gibt zwei Versionen dieses Entwurfs. Behalte deine Änderungen oder verwende den gespeicherten Entwurf.",
             "act.keep": "Diesen Entwurf behalten",
             "act.useSaved": "Gespeicherten Entwurf verwenden",
             "info.sources.tt": "Verbundene Quellen werden aktualisiert",
@@ -2400,11 +2584,17 @@
         nodes.forEach(function (n) {
           n.dataset.en = n.textContent;
         });
-        var mocks = Array.prototype.slice.call(document.querySelectorAll(".mock"));
+        var mocks = Array.prototype.slice.call(
+          document.querySelectorAll(".mock, [data-copy-language]"),
+        );
         var buttons = Array.prototype.slice.call(document.querySelectorAll("[data-lang-set]"));
         var labels = Array.prototype.slice.call(document.querySelectorAll("[data-copy-label]"));
         labels.forEach(function (n) {
           n.dataset.enLabel = n.getAttribute("aria-label");
+        });
+        var titles = Array.prototype.slice.call(document.querySelectorAll("[data-copy-title]"));
+        titles.forEach(function (n) {
+          n.dataset.enTitle = n.dataset.referenceTip;
         });
         function apply(lang) {
           var table = COPY[lang];
@@ -2416,6 +2606,9 @@
           });
           nodes.forEach(function (n) {
             n.textContent = table ? table[n.dataset.copy] || n.dataset.en : n.dataset.en;
+          });
+          titles.forEach(function (n) {
+            n.dataset.referenceTip = (table && table[n.dataset.copyTitle]) || n.dataset.enTitle;
           });
           mocks.forEach(function (m) {
             m.setAttribute("lang", table ? lang : "en");
@@ -2435,6 +2628,7 @@
         apply(new URLSearchParams(location.search).get("lang") === "de" ? "de" : "en");
       })();
     </script>
+    <script src="reference-tooltip.js"></script>
     <script src="theme-control.js"></script>
   </body>
 </html>

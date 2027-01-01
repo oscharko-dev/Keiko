@@ -2,7 +2,9 @@
 // transactional. Each migration is a `.sql` string of one or more CREATE/ALTER statements; the
 // runner applies migrations whose 1-based index > current user_version.
 
+import { duringDataUpgrade } from "@oscharko-dev/keiko-security/data-upgrade-notice";
 import { ensureChatCutAnswersTable } from "./chatCutAnswers.js";
+import { ASK_HUMAN_SCHEMA_SQL } from "../ask-human/schema.js";
 import { createHash } from "node:crypto";
 import type { DatabaseSync } from "node:sqlite";
 import type { ServerLogSink } from "../observability/index.js";
@@ -31,7 +33,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 115;
+export const SCHEMA_VERSION = 120;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -1884,6 +1886,21 @@ function needsPreviewRecovery(db: DatabaseSync): boolean {
     NOT EXISTS (SELECT 1 FROM sqlite_schema WHERE name = 'coding_windows_runtime_recovery')`,
       )
       .get() !== undefined
+  );
+}
+
+// Without it, the cascade from every deleted message scans the bindings of every Coding task.
+const HISTORY_MESSAGE_INDEX_SQL = `CREATE INDEX idx_coding_history_bindings_message
+  ON coding_history_message_bindings(message_id);`;
+
+// V120 gained the index before its first release: a development database may have run it without.
+function needsHistoryMessageIndex(db: DatabaseSync): boolean {
+  return (
+    db
+      .prepare(
+        "SELECT 1 FROM sqlite_schema WHERE type = 'index' AND name = 'idx_coding_history_bindings_message'",
+      )
+      .get() === undefined
   );
 }
 
@@ -4066,6 +4083,62 @@ export const MIGRATIONS: readonly Migration[] = [
     sql: `ALTER TABLE coding_runtime_snapshots ADD COLUMN no_tools_used INTEGER
       CHECK (no_tools_used IS NULL OR no_tools_used = 1);`,
   },
+  {
+    // Keyed by the content-free repository id. No row means Keiko's sandbox, so nothing is seeded.
+    // `project_path` names the registered project the choice was made for and ends with;
+    // `folder_identity` is the digest of the folder itself, the only one the choice counts for.
+    version: 116,
+    sql: `CREATE TABLE windows_run_choice (
+      repository_id TEXT PRIMARY KEY NOT NULL
+        CHECK (length(repository_id) > 0 AND length(repository_id) <= 128),
+      project_path TEXT NOT NULL CHECK (length(project_path) > 0),
+      folder_identity TEXT CHECK (length(folder_identity) = 64),
+      standalone INTEGER NOT NULL DEFAULT 0
+        CHECK (standalone = 0 OR (standalone = 1 AND folder_identity IS NOT NULL)),
+      revision INTEGER NOT NULL DEFAULT 0 CHECK (revision >= 0),
+      updated_at TEXT NOT NULL
+    ) STRICT;
+    ALTER TABLE coding_runtime_snapshots ADD COLUMN windows_sandbox_declined INTEGER NOT NULL DEFAULT 0
+      CHECK (windows_sandbox_declined = 0 OR (windows_sandbox_declined = 1 AND process_guard_unavailable = 1));`,
+  },
+  {
+    version: 117,
+    sql: `ALTER TABLE chat_drafts ADD COLUMN composer_write_id TEXT;
+    ALTER TABLE chat_drafts ADD COLUMN retained_chars INTEGER;
+    ALTER TABLE chat_messages ADD COLUMN composer_write_id TEXT;
+    ALTER TABLE chat_messages ADD COLUMN composer_revision INTEGER;
+    CREATE INDEX chat_messages_composer_write ON chat_messages(chat_id, composer_write_id)
+      WHERE composer_write_id IS NOT NULL AND role = 'user';
+    CREATE INDEX chat_messages_composer_revision ON chat_messages(chat_id, composer_revision)
+      WHERE composer_revision IS NOT NULL AND role = 'user';
+    CREATE TABLE chat_draft_fallbacks (
+      chat_id TEXT NOT NULL REFERENCES chats(id) ON DELETE CASCADE,
+      message_id TEXT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      text TEXT NOT NULL,
+      PRIMARY KEY(chat_id, message_id)
+    ) STRICT;`,
+  },
+  { version: 118, sql: ASK_HUMAN_SCHEMA_SQL },
+  {
+    version: 119,
+    // These outlive history deletion. A lost session cannot certify process termination.
+    sql: `CREATE TABLE coding_native_checks (
+      checkout_digest TEXT NOT NULL CHECK (length(checkout_digest) = 64),
+      reservation TEXT NOT NULL CHECK (length(reservation) = 36),
+      run_id TEXT NOT NULL CHECK (length(run_id) BETWEEN 1 AND 256),
+      host_uptime INTEGER NOT NULL CHECK (host_uptime >= 0),
+      boot_digest TEXT CHECK (boot_digest IS NULL OR length(boot_digest) = 64),
+      PRIMARY KEY (checkout_digest, reservation)
+    ) STRICT, WITHOUT ROWID;`,
+  },
+  {
+    version: 120,
+    // Existing checks have no trusted process instance. Preserve their original recovery rules.
+    sql: `ALTER TABLE coding_native_checks ADD COLUMN owner_pid INTEGER;
+      ALTER TABLE coding_native_checks ADD COLUMN owner_started TEXT;
+      ALTER TABLE coding_native_checks ADD COLUMN owner_unique TEXT;
+      ${HISTORY_MESSAGE_INDEX_SQL}`,
+  },
 ];
 
 function backfillCodingRunWorkspaceIds(db: DatabaseSync): void {
@@ -4113,6 +4186,9 @@ function planPendingMigrations(db: DatabaseSync, start: number): readonly Migrat
     ].filter(Boolean);
     if (preview.length > 0) return [{ version: 112, sql: preview.join("\n") }, ...pending];
   }
+  if (start === 120 && needsHistoryMessageIndex(db)) {
+    return [{ version: 120, sql: HISTORY_MESSAGE_INDEX_SQL }, ...pending];
+  }
   if (start >= FRESH_SESSION_REASON_SCHEMA_VERSION) return pending;
   // When both steps are pending, no database has committed the old column. Add the final
   // constraint once without a rename, row copy, or drop in the same migration transaction.
@@ -4123,6 +4199,20 @@ function planPendingMigrations(db: DatabaseSync, start: number): readonly Migrat
         ? { ...migration, sql: ADD_WAKE_FENCE_REASON_COLUMN_SQL }
         : migration,
     );
+}
+
+function ensureChatAnswerChunks(db: DatabaseSync): void {
+  // Append only browser-safe chunks. Settlement and deletion discard them atomically.
+  db.exec(`CREATE TABLE IF NOT EXISTS chat_answer_chunks (
+      user_id TEXT NOT NULL REFERENCES chat_messages(id) ON DELETE CASCADE,
+      sequence INTEGER NOT NULL,
+      content TEXT NOT NULL,
+      PRIMARY KEY (user_id, sequence)
+    ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS clear_chat_answer_chunks AFTER UPDATE OF client_turn_state ON chat_messages
+      WHEN OLD.role = 'user' AND OLD.client_turn_state = 'pending'
+        AND NEW.client_turn_state IS NOT 'pending'
+      BEGIN DELETE FROM chat_answer_chunks WHERE user_id = OLD.id; END;`);
 }
 
 // Applies pending migrations inside a single transaction. Throws (and rolls back) on any failure.
@@ -4151,8 +4241,15 @@ export function runMigrations(db: DatabaseSync, activityLog?: ServerLogSink): vo
             }
           },
         };
-  if (pending.length > 0) applyPending(db, pending, safeLog);
+  if (pending.length > 0) {
+    const upgrade = (): void => {
+      applyPending(db, pending, safeLog);
+    };
+    if (start > 0) duringDataUpgrade(upgrade);
+    else upgrade();
+  }
   ensureChatCutAnswersTable(db);
+  ensureChatAnswerChunks(db);
   if (start >= LEGACY_MANIFEST_BACKFILL_SCHEMA_VERSION) repairOrphanWorkspaceManifests(db, safeLog);
   // The open that migrates to the purge version scrubs the store files itself. Every later open
   // finishes a scrub that one still owes.

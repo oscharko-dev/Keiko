@@ -13,7 +13,7 @@ import { createServer as createHttpServer, request as httpRequest } from "node:h
 import { EventEmitter, once } from "node:events";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { PassThrough } from "node:stream";
 import { URL } from "node:url";
 import { clearTimeout, setTimeout } from "node:timers";
@@ -150,6 +150,22 @@ describe("atomic state persistence", () => {
   afterEach(() => {
     vi.restoreAllMocks();
     rmSync(stateDirectory, { recursive: true, force: true });
+  });
+
+  it("records the checkout default when KEIKO_STATE_DIR is empty", async () => {
+    vi.stubEnv("KEIKO_STATE_DIR", "");
+    vi.resetModules();
+    try {
+      const runner = await import("../dev-runner.mjs");
+      const file = join(stateDirectory, "state.json");
+      runner.writeState({ ready: false }, file);
+      expect(JSON.parse(readFileSync(file, "utf8")).stateDir).toBe(
+        resolve(import.meta.dirname, "../../.keiko/dev"),
+      );
+    } finally {
+      vi.unstubAllEnvs();
+      vi.resetModules();
+    }
   });
 
   it("replaces an existing state file without exposing a partial document", () => {
@@ -1039,6 +1055,7 @@ describe("child supervision", () => {
     let spawnedEnv;
     const { supervisor } = supervised((command, args, options) => {
       spawnedEnv = options.env;
+      expect(options.windowsHide).toBe(true);
       expect(options.stdio).toEqual(["pipe", "inherit", "inherit"]);
       expect(options).not.toHaveProperty("input");
       return spawn(command, args, { ...options, stdio: ["pipe", "pipe", "inherit"] });

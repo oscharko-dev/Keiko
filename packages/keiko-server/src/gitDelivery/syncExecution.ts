@@ -1,3 +1,8 @@
+import {
+  isGitObjectId,
+  isSafeGitRefName,
+} from "@oscharko-dev/keiko-contracts/runtime/git-repository";
+import { readGitHubFetchRefspecs, standardTrackingRefspec } from "./githubFetchRefspecs.js";
 // Bounded fetch/pull sync execution core (Issue #1573, Epic #1572).
 //
 // fetch/pull are NOT governed mutations: they have no `GitDeliveryActionKind` and do NOT enter the
@@ -55,6 +60,7 @@ import { settleCapCutStatus, type BoundedStatusLog } from "../gitStatusBounded.j
 import type { ServerLogSink } from "../observability/index.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryApprovalStore } from "./approvalStore.js";
+import { releaseAbandonedLocksBefore } from "./abandonedGitLocks.js";
 import { logGitDeliveryNoSpawnRefusal } from "./execution.js";
 import {
   configuredSyncRemote,
@@ -65,7 +71,6 @@ import {
 } from "./githubNativeSync.js";
 import { readFile, realpath } from "node:fs/promises";
 import { resolve } from "node:path";
-import { isGitObjectId } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import {
   gitOperationInProgressKind,
   type GitOperationInProgressKind,
@@ -153,11 +158,53 @@ function syncGitHubWebUrls(seams: GitDeliverySyncSeams): readonly string[] | nul
   return seams.githubCredentialWebUrls(seams.correlationId) ?? null;
 }
 
+async function readPrunableRefspec(
+  read: GitProcessRunner,
+  alias: string | undefined,
+  args: readonly string[],
+  options: GitProcessOptions,
+): Promise<string | undefined> {
+  if (alias === undefined || !isSafeGitRefName(alias) || alias === ".") return undefined;
+  const plan = await readGitHubFetchRefspecs(read, alias, args, options);
+  return plan?.pruneTrackingRefs === true
+    ? standardTrackingRefspec(alias, plan.refspecs)
+    : undefined;
+}
+
+/** Pin the prune mapping in argv so changing Git config cannot turn it into tag or local-branch deletion. */
+function pruneTrackingFetch(
+  network: GitProcessRunner,
+  read: GitProcessRunner,
+  preview: GitSyncPreview | undefined,
+): GitProcessRunner {
+  return async (args, options) => {
+    const index = args.indexOf("fetch");
+    if (preview?.operation !== "fetch" || index < 0 || !args.includes("--no-tags"))
+      return network(args, options);
+    const alias = preview.remote ?? (await configuredSyncRemote(preview.branch, { options, read }));
+    const refspec = await readPrunableRefspec(read, alias, args, options);
+    return network(
+      refspec === undefined || alias === undefined
+        ? args
+        : [
+            ...args.slice(0, index),
+            "fetch",
+            "--no-tags",
+            "--no-prune-tags",
+            "--prune",
+            "--refmap=",
+            "--",
+            alias,
+            refspec,
+          ],
+      options,
+    );
+  };
+}
+
 /**
- * The reviewed destination a fetch or pull is bound to. Its address and the remote's settings are
- * read with the network run's own configuration scope (an injected test runner reads them itself),
- * so the comparison sees the user's URL rewrites, and the private remote the user's settings for
- * the remote, exactly as a plain fetch would. The local status reads stay config-isolated.
+ * Read the reviewed destination and its settings in the network run's configuration scope.
+ * The comparison sees URL rewrites and the private remote keeps the settings of a plain fetch.
  */
 function syncPin(
   seams: GitDeliverySyncSeams,
@@ -179,6 +226,17 @@ function syncPin(
 // An injected `seams.runner` overrides BOTH runners so tests stay deterministic; in production the
 // local reads use the hardened `defaultGitProcessRunner` while the fetch/pull command uses the
 // credential-capable `defaultGitNetworkProcessRunner` (see networkGitEnv in gitRoutes.ts).
+function defaultTrackingFetch(
+  network: GitProcessRunner,
+  observe: (runner: GitProcessRunner) => GitProcessRunner,
+  pin: PinnedSyncDestination | undefined,
+  preview: GitSyncPreview | undefined,
+): GitProcessRunner {
+  return pin === undefined
+    ? pruneTrackingFetch(network, observe(createGitProcessRunner(networkGitEnv)), preview)
+    : network;
+}
+
 function normalizeSeams(
   seams: GitDeliverySyncSeams,
   beforeNetworkDispatch?: () => boolean,
@@ -200,7 +258,8 @@ function normalizeSeams(
   const diagnostics = { activityLog: sink, correlationId: seams.correlationId };
   const pinned = (runner: GitProcessRunner): GitProcessRunner =>
     pin?.wrap(runner) ?? pullInTwoSteps(runner, joinRunner, readRunner, diagnostics);
-  const fallback = pinned(observe(defaultGitNetworkProcessRunner));
+  const network = observe(defaultGitNetworkProcessRunner);
+  const fallback = pinned(defaultTrackingFetch(network, observe, pin, preview));
   const networkRunner: NormalizedSyncSeams["networkRunner"] = (args, options) => {
     const networkOptions = {
       ...options,
@@ -208,6 +267,8 @@ function normalizeSeams(
       githubCredentialWebUrls: syncGitHubWebUrls(seams),
       beforeNetworkDispatch,
     };
+    // Refuse through the network runner before any destination or refspec checks.
+    if (networkOptions.githubCredentialWebUrls === null) return network(args, networkOptions);
     return seams.githubNativeSync === undefined || preview === undefined
       ? fallback(args, networkOptions)
       : runGitHubNativeSync(seams.githubNativeSync, {
@@ -677,6 +738,13 @@ async function runSyncNetworkGit(
   const run = async (): Promise<NetworkRun | "cancelled"> => {
     if (report.abortSignal?.aborted === true) return "cancelled";
     if (report.beforeRemoteDispatch?.() === false) return { result: "authority-denied" };
+    if (operation === "pull")
+      releaseAbandonedLocksBefore(
+        "pull",
+        repoRoot,
+        report.activityLog ?? processServerLogSink(),
+        report.correlationId,
+      );
     const result = await runNetworkGit(repoRoot, seams, syncArgs(operation, remote), operation);
     const stopped = typeof result === "object" && !isSettledOk(classifyOutcome(operation, result));
     return { result, conflict: stopped ? await recovery?.() : undefined };

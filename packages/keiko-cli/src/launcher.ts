@@ -3,8 +3,7 @@
 // new runtime dependency. Per ADR-0024 D8 / D9 #125 checklist:
 //
 //   - No postinstall side effect; shortcut creation is explicitly user-invoked.
-//   - No shell injection: the generated file content is built from a sanitized exec path
-//     (allow-list regex in launcher-platforms.ts) and a validated integer port.
+//   - The generated file uses a checked executable and port, with folder names passed as data.
 //   - Removal command documented and tested: `keiko launcher remove`.
 //   - No admin/root required: install paths are user-local (`~/.local/share/...`,
 //     `~/Applications/...`, `%APPDATA%\Microsoft\Windows\Start Menu\Programs\...`).
@@ -29,54 +28,70 @@
 
 import { randomUUID } from "node:crypto";
 import {
-  chmodSync,
   closeSync,
+  fchmodSync,
+  fstatSync,
   constants as fsConstants,
   existsSync,
   lstatSync,
   mkdirSync,
   openSync,
   unlinkSync,
-  writeSync,
+  writeFileSync,
 } from "node:fs";
 import { homedir as defaultHomedir } from "node:os";
 import { dirname, join } from "node:path";
 import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import { resolveWindowsPowerShellExecutable } from "@oscharko-dev/keiko-security";
 import type { CliIo } from "./runner.js";
+import { emitLauncherEntryForm, type LauncherEntryForm } from "./launcher-activity-log.js";
 import {
   LauncherError,
+  isExecPathSafe,
   launcherFor,
-  validateExecPath,
   validatePort,
   windowsLauncherNeedsPowerShell,
   type LauncherContentInput,
   type Platform,
   type PlatformLauncher,
 } from "./launcher-platforms.js";
+import {
+  RENEW_SHORTCUT,
+  RENEW_WINDOWS_SCRIPT_SHORTCUT,
+  shortcutLocationForInstall,
+  shortcutUiDataDir,
+} from "./launcher-location.js";
 import { assertRealpathContained } from "./launcher-paths.js";
+import { emitNativeUiOwnership } from "./lifecycle-native-activity.js";
+import { withUiLifecycleGuard, type UiLifecycleGuardOptions } from "./ui-lifecycle-guard.js";
 import {
   classifyLauncherEntry,
+  findEntry,
   hashContent,
-  loadState,
+  inspectLauncherState,
   removeEntry,
   saveState,
   upsertEntry,
+  type LauncherState,
   type LauncherStateEntry,
 } from "./launcher-state.js";
 import {
+  installLayoutOverrideEvidence,
   resolveKeikoBinary,
+  writeInstallLayoutOverrideEvidence,
   writeInstallLayoutOverrideEvidenceWithFactory,
 } from "./install-layout.js";
-import { resolveContainedStateDir } from "./state-paths.js";
+import { assertStartFolders, resolveContainedStateDir } from "./state-paths.js";
 import {
   createCliSecurityLogSink,
   createIndependentCliControlLogSink,
+  createShortcutControlLogSink,
   emitCliWindowsSystemFailure,
   emitStatePathRefusal,
   type CliSecurityLogSinkFactory,
 } from "./security-log.js";
 import { safeForTerminal } from "./terminal-text.js";
+import { emitRepairRecordsVerdict } from "./repair.js";
 import { readSmallStateFile } from "./small-state-file.js";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 
@@ -194,7 +209,7 @@ function defaultResolveExe(env: EnvSource): string {
       "keiko launcher: cannot locate the `keiko` executable on PATH. Install with `npm install -g @oscharko-dev/keiko` before re-running.",
     );
   }
-  return validateExecPath(resolution.binPath);
+  return resolution.binPath;
 }
 
 // Path-containment helpers (realpathSync + ancestor walk) live in `./launcher-paths.ts`
@@ -238,7 +253,7 @@ function assertTargetNotSymlink(target: string): void {
   }
 }
 
-// Atomic O_EXCL write: opens with O_WRONLY|O_CREAT|O_EXCL so we can never overwrite an
+// Exclusive creation uses O_WRONLY|O_CREAT|O_EXCL so we can never overwrite an
 // existing file. If the file already exists we read it for content-hash comparison
 // (idempotent re-install / collision detection). On POSIX we also pass O_NOFOLLOW so a
 // symlink at the final path component is rejected; on Windows the lstat above is the
@@ -249,14 +264,13 @@ function assertTargetNotSymlink(target: string): void {
 // a file at `target` between the two calls, `openSync` raises `EEXIST` and we surface a
 // `TARGET_EXISTS` LauncherError (user-readable) rather than letting the raw ErrnoException
 // propagate. The conversion is the only reason we catch+rethrow here.
-function writeAtomicExcl(target: string, content: string, mode: number): void {
+function openNewShortcut(target: string, mode: number): number {
   const dir = dirname(target);
   mkdirSync(dir, { recursive: true, mode: 0o755 });
   const nofollow = (fsConstants as { O_NOFOLLOW?: number }).O_NOFOLLOW ?? 0;
   const flags = fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | nofollow;
-  let fd: number;
   try {
-    fd = openSync(target, flags, mode);
+    return openSync(target, flags, mode);
   } catch (e) {
     if ((e as NodeJS.ErrnoException).code === "EEXIST") {
       throw new LauncherError(
@@ -265,18 +279,6 @@ function writeAtomicExcl(target: string, content: string, mode: number): void {
       );
     }
     throw e;
-  }
-  try {
-    writeSync(fd, content);
-  } finally {
-    closeSync(fd);
-  }
-  // Some platforms ignore the mode passed to open() when O_CREAT files exist; we set
-  // it explicitly here so the macOS .command script is executable.
-  try {
-    chmodSync(target, mode);
-  } catch {
-    // best-effort
   }
 }
 
@@ -296,26 +298,45 @@ interface InstallPlan {
   readonly approvedDir: string;
   readonly targetPath: string;
   readonly content: string;
-  readonly contentInput: LauncherContentInput;
   readonly fileMode: number;
+}
+
+type LauncherExecutable = Pick<LauncherContentInput, "exe" | "cliEntry">;
+
+/**
+ * A script entry is run by this Node, so the launcher needs no `node` on the PATH it starts with. A
+ * Linux or macOS launcher writes paths unquoted, so where this Node's path cannot stand there the
+ * entry is named alone and finds `node` itself. Windows carries any path.
+ */
+function launcherExecutable(
+  exe: string,
+  platform: Platform,
+): { readonly form: LauncherEntryForm; readonly executable: LauncherExecutable } {
+  if (!/\.[cm]?js$/iu.test(exe)) return { form: "program-only", executable: { exe } };
+  if (platform !== "win32" && !isExecPathSafe(process.execPath)) {
+    return { form: "entry-only-unsafe-node-path", executable: { exe } };
+  }
+  return { form: "node-and-entry", executable: { exe: process.execPath, cliEntry: exe } };
 }
 
 function buildInstallPlan(
   launcher: PlatformLauncher,
   homedir: string,
   args: InstallArgs,
-  exe: string,
-  env: EnvSource,
-  resolveWindowsPowerShell: (env: EnvSource) => string,
+  executable: Pick<LauncherContentInput, "exe" | "cliEntry">,
+  location: string,
+  resolveWindowsPowerShell: () => string,
 ): InstallPlan {
   const approvedDir = launcher.installDirFor(homedir);
   const targetPath = join(approvedDir, launcher.safeFileName());
   const contentInput: LauncherContentInput = {
-    exe,
+    ...executable,
     port: args.port,
-    ...(launcher.id === "win32" && windowsLauncherNeedsPowerShell(exe)
+    location,
+    ...(launcher.id === "win32" &&
+    windowsLauncherNeedsPowerShell(executable.exe, executable.cliEntry)
       ? {
-          windowsPowerShellPath: resolveWindowsPowerShell(env),
+          windowsPowerShellPath: resolveWindowsPowerShell(),
         }
       : {}),
   };
@@ -325,7 +346,6 @@ function buildInstallPlan(
     approvedDir,
     targetPath,
     content,
-    contentInput,
     fileMode: launcher.fileMode,
   };
 }
@@ -357,12 +377,25 @@ function planToEntry(plan: InstallPlan): LauncherStateEntry {
   };
 }
 
+function recordShortcut(
+  stateDir: string,
+  state: LauncherState,
+  entry: LauncherStateEntry,
+  sink: SecurityLogSink | undefined,
+): void {
+  try {
+    saveState(stateDir, upsertEntry(state, entry));
+  } catch (error) {
+    emitStatePathRefusal(sink, "launcher-records", 1, "unavailable");
+    throw error;
+  }
+}
+
 function handleExistingTarget(
   plan: InstallPlan,
   stateDir: string,
-  homedir: string,
+  state: LauncherState,
   io: CliIo,
-  securityLogSink: SecurityLogSink | undefined,
   inspectionSink: SecurityLogSink | undefined,
 ): number {
   let existing: string | undefined;
@@ -382,8 +415,7 @@ function handleExistingTarget(
       `keiko launcher: refusing to overwrite ${plan.targetPath}.\nA file with different content already exists. Move or remove it manually before re-running.`,
     );
   }
-  const loadOpts = { homedir, onWarn: ioWarn(io), securityLogSink };
-  saveState(stateDir, upsertEntry(loadState(stateDir, loadOpts), planToEntry(plan)));
+  recordShortcut(stateDir, state, planToEntry(plan), inspectionSink);
   io.out(`Keiko launcher already installed at ${plan.targetPath} (idempotent).\n`);
   return 0;
 }
@@ -398,44 +430,96 @@ function errorCodeOf(error: unknown): string {
   return "not readable as a small regular file";
 }
 
+function validateInstallLocation(deps: InstallContext, env: EnvSource, home: string): string {
+  const location = shortcutLocationForInstall(deps.cwd, deps.stateDir, env, home);
+  assertStartFolders(deps.cwd, deps.stateDir, env);
+  return location;
+}
+
 function cmdInstall(
   args: InstallArgs,
   io: CliIo,
   env: EnvSource,
-  deps: Required<Pick<LauncherCliDeps, "homedir" | "platform">> & {
-    readonly resolveExe: (env: EnvSource) => string;
-    readonly resolveWindowsPowerShell: (env: EnvSource) => string;
-    readonly stateDir: string;
-    readonly securityLogSink?: SecurityLogSink | undefined;
-    readonly inspectionSink?: SecurityLogSink | undefined;
-  },
-): number {
+  deps: InstallContext,
+): number | Promise<number> {
   const launcher = launcherFor(deps.platform());
-  const exe = deps.resolveExe(env);
   const home = deps.homedir();
-  const plan = buildInstallPlan(launcher, home, args, exe, env, deps.resolveWindowsPowerShell);
-  assertRealpathContained(plan.approvedDir, plan.targetPath);
-  if (args.dryRun || args.explain) {
+  const records = { ...deps, homedir: home };
+  const dryRun = args.dryRun || args.explain;
+  const install = (): number => {
+    const location = validateInstallLocation(deps, env, home);
+    writeInstallLayoutOverrideEvidence(deps.inspectionSink, env);
+    const { form, executable } = launcherExecutable(deps.resolveExe(env), launcher.id);
+    const plan = buildInstallPlan(launcher, home, args, executable, location, () =>
+      deps.resolveWindowsPowerShell(env),
+    );
+    assertRealpathContained(plan.approvedDir, plan.targetPath);
+    if (!dryRun) {
+      // A dry run writes no shortcut and therefore no line either.
+      emitLauncherEntryForm(records.securityLogSink, form, deps.correlationId);
+      return publishInstall(plan, io, records);
+    }
+    requireLauncherRecords(io, records);
     io.out(describePlan(plan, args.explain));
     if (args.dryRun) io.out("(dry run — no file written.)\n");
     return 0;
+  };
+  if (dryRun) return install();
+  validateInstallLocation(deps, env, home);
+  return runLauncherMutation(io, records, install, {
+    launcherProjectDir: deps.cwd,
+    shortcutUiDataDir: shortcutUiDataDir(env),
+  });
+}
+
+// A failed publication can mean the rename never happened or just that staging cleanup
+// failed afterwards. The on-disk entry decides. Never unlink by content alone: a replacement
+// could be identical. Hold the exclusive file open through this check under the lifecycle guard.
+function undoUnrecordedShortcut(fd: number, plan: InstallPlan): void {
+  const { approvedDir, targetPath, content } = plan;
+  assertApprovedDirNotSymlink(approvedDir);
+  assertRealpathContained(approvedDir, targetPath);
+  if (readSmallStateFile(targetPath) !== content) return;
+  const held = fstatSync(fd, { bigint: true });
+  const named = lstatSync(targetPath, { bigint: true, throwIfNoEntry: false });
+  if (named === undefined || !named.isFile() || named.nlink !== 1n) return;
+  if (held.dev !== named.dev || held.ino !== named.ino || named.ino === 0n) return;
+  unlinkSync(targetPath);
+}
+
+function createRecordedShortcut(
+  plan: InstallPlan,
+  records: RecordedLaunchersContext,
+  state: LauncherState,
+  io: CliIo,
+): void {
+  const entry = planToEntry(plan);
+  const fd = openNewShortcut(plan.targetPath, plan.fileMode);
+  try {
+    writeFileSync(fd, plan.content, "utf8");
+    // The executable bit matters for a macOS command shortcut. Only change the held file.
+    if (process.platform !== "win32") fchmodSync(fd, plan.fileMode);
+    const sink = records.inspectionSink ?? records.securityLogSink;
+    recordShortcut(records.stateDir, state, entry, sink);
+  } catch (error) {
+    const persisted = findEntry(requireLauncherRecords(io, records), entry.path);
+    if (persisted?.contentSha256 !== entry.contentSha256) undoUnrecordedShortcut(fd, plan);
+    throw error;
+  } finally {
+    closeSync(fd);
   }
+}
+
+function publishInstall(plan: InstallPlan, io: CliIo, records: RecordedLaunchersContext): number {
+  const state = requireLauncherRecords(io, records);
   mkdirSync(plan.approvedDir, { recursive: true, mode: 0o755 });
   assertApprovedDirNotSymlink(plan.approvedDir);
   assertTargetNotSymlink(plan.targetPath);
   if (existsSync(plan.targetPath)) {
-    return handleExistingTarget(
-      plan,
-      deps.stateDir,
-      home,
-      io,
-      deps.securityLogSink,
-      deps.inspectionSink,
-    );
+    const sink = records.inspectionSink ?? records.securityLogSink;
+    return handleExistingTarget(plan, records.stateDir, state, io, sink);
   }
-  writeAtomicExcl(plan.targetPath, plan.content, plan.fileMode);
-  const loadOpts = { homedir: home, onWarn: ioWarn(io), securityLogSink: deps.securityLogSink };
-  saveState(deps.stateDir, upsertEntry(loadState(deps.stateDir, loadOpts), planToEntry(plan)));
+  createRecordedShortcut(plan, records, state, io);
   io.out(`Installed Keiko launcher at ${plan.targetPath}.\n`);
   io.out("Remove with: keiko launcher remove\n");
   return 0;
@@ -467,7 +551,8 @@ function processRemoveEntry(
     return "refused";
   }
   if (health === "missing") {
-    io.out(`missing: ${safeForTerminal(entry.path)} (already gone — state cleared)\n`);
+    const record = args.dryRun || args.explain ? "state would be cleared" : "state cleared";
+    io.out(`missing: ${safeForTerminal(entry.path)} (already gone — ${record})\n`);
     return "missing";
   }
   if (health === "modified") {
@@ -491,27 +576,33 @@ export interface RemoveLauncherResult {
   readonly missing: number;
 }
 
-// Shared launcher-shortcut removal used by both `keiko launcher remove` and
-// `keiko uninstall`. Loads the home-contained launcher state, content-hash-verifies
-// every recorded shortcut before unlinking (refusing any file whose content no longer
-// matches what Keiko generated), and persists the pruned state. When `dryRun` is true
-// it reports `would-delete` without touching the filesystem or the state file. The
-// returned counts let `uninstall` fold launcher refusals into its overall exit code.
+interface LauncherRemovalContext extends RecordedLaunchersContext {
+  readonly dryRun: boolean;
+}
+
+/** Inspect the records before another uninstall step can change the installation. */
+export function prepareLauncherShortcutRemoval(
+  io: CliIo,
+  deps: LauncherRemovalContext,
+): () => RemoveLauncherResult {
+  requireLauncherRecords(io, deps);
+  // Uninstall can wait for the UI to stop. Judge the current records again before deleting.
+  return () => removeLauncherShortcuts(io, deps);
+}
+
 export function removeLauncherShortcuts(
   io: CliIo,
-  deps: {
-    readonly stateDir: string;
-    readonly homedir: string;
-    readonly dryRun: boolean;
-    readonly securityLogSink?: SecurityLogSink | undefined;
-    readonly inspectionSink?: SecurityLogSink | undefined;
-  },
+  deps: LauncherRemovalContext,
 ): RemoveLauncherResult {
-  const state = loadState(deps.stateDir, {
-    homedir: deps.homedir,
-    onWarn: ioWarn(io),
-    securityLogSink: deps.securityLogSink,
-  });
+  return removeRecordedShortcuts(io, deps, requireLauncherRecords(io, deps));
+}
+
+/** Recheck each target's recorded digest before removing it and prune only settled records. */
+function removeRecordedShortcuts(
+  io: CliIo,
+  deps: LauncherRemovalContext,
+  state: LauncherState,
+): RemoveLauncherResult {
   if (state.entries.length === 0) {
     io.out("Keiko launcher: nothing to remove (no recorded shortcuts).\n");
     return { removed: 0, refused: 0, missing: 0 };
@@ -549,40 +640,126 @@ interface RecordedLaunchersContext {
   readonly inspectionSink?: SecurityLogSink | undefined;
 }
 
-function cmdRemove(args: RemoveArgs, io: CliIo, deps: RecordedLaunchersContext): number {
-  const result = removeLauncherShortcuts(io, {
-    stateDir: deps.stateDir,
-    homedir: deps.homedir,
-    dryRun: args.dryRun || args.explain,
-    securityLogSink: deps.securityLogSink,
-    inspectionSink: deps.inspectionSink,
-  });
-  return result.refused > 0 ? 1 : 0;
-}
-
-function cmdStatus(io: CliIo, deps: RecordedLaunchersContext): number {
-  // F2 — loadState filters out-of-bounds entries before the shortcut check.
-  const state = loadState(deps.stateDir, {
+function inspectRecords(
+  io: CliIo,
+  deps: RecordedLaunchersContext,
+): ReturnType<typeof inspectLauncherState> {
+  const snapshot = inspectLauncherState(deps.stateDir, {
     homedir: deps.homedir,
     onWarn: ioWarn(io),
     securityLogSink: deps.securityLogSink,
   });
-  if (state.entries.length === 0) {
-    io.out("Keiko launcher: no shortcuts recorded.\n");
-    return 0;
+  if (snapshot.issue !== undefined) {
+    emitStatePathRefusal(
+      deps.inspectionSink ?? deps.securityLogSink,
+      "launcher-records",
+      1,
+      "unavailable",
+    );
   }
-  for (const entry of state.entries) {
-    let status: "ok" | "missing" | "modified" | "unreadable";
-    try {
-      const health = classifyLauncherEntry(entry);
-      status = health === "intact" ? "ok" : health;
-    } catch {
-      emitStatePathRefusal(deps.inspectionSink, "launcher-records", 1, "unavailable");
-      status = "unreadable";
+  return snapshot;
+}
+
+function launcherRecordsError(issue: "damaged" | "unreadable"): LauncherError {
+  const message =
+    issue === "damaged"
+      ? "keiko launcher: launcher-state.json is damaged. Restore a valid copy or move it aside before reinstalling shortcuts."
+      : "keiko launcher: launcher-state.json or a recorded shortcut could not be read safely. Check read access and replace any symlink with a regular file.";
+  return new LauncherError("LAUNCHER_RECORDS_INCOMPLETE", message);
+}
+
+function requireLauncherRecords(io: CliIo, deps: RecordedLaunchersContext): LauncherState {
+  const { state, issue } = inspectRecords(io, deps);
+  if (issue !== undefined) throw launcherRecordsError(issue);
+  return state;
+}
+
+async function runLauncherMutation(
+  io: CliIo,
+  deps: RecordedLaunchersContext,
+  operation: () => number,
+  guardScope: UiLifecycleGuardOptions,
+): Promise<number> {
+  try {
+    const guarded = await withUiLifecycleGuard(
+      deps.stateDir,
+      true,
+      () => Promise.resolve(operation()),
+      deps.homedir,
+      { ...guardScope, requireResolvedState: true },
+    );
+    if (guarded.kind === "complete") return guarded.value;
+  } catch (error) {
+    if (
+      error instanceof LauncherError &&
+      (error.code === "SHORTCUT_FOLDER_LINKED" || error.code === "SHORTCUT_GUARD_OVERLAP")
+    ) {
+      emitStatePathRefusal(deps.inspectionSink, "launcher-records", 1);
     }
-    io.out(`${safeForTerminal(entry.path)}\t${status}\n`);
+    throw error;
   }
-  return 0;
+  emitNativeUiOwnership(deps.inspectionSink ?? deps.securityLogSink, "reservation", "held");
+  io.err(
+    "keiko launcher: another UI lifecycle operation is in progress. Try again when it finishes.\n",
+  );
+  return 1;
+}
+
+function cmdRemove(
+  args: RemoveArgs,
+  io: CliIo,
+  deps: RecordedLaunchersContext,
+  cwd: string,
+): number | Promise<number> {
+  const dryRun = args.dryRun || args.explain;
+  const remove = (): number => {
+    resolveContainedStateDir(cwd, {}, deps.homedir, deps.stateDir);
+    return removeLauncherShortcuts(io, { ...deps, dryRun }).refused > 0 ? 1 : 0;
+  };
+  return dryRun ? remove() : runLauncherMutation(io, deps, remove, { launcherProjectDir: cwd });
+}
+
+function cmdStatus(io: CliIo, deps: RecordedLaunchersContext): number {
+  const { shortcuts, issue } = inspectRecords(io, deps);
+  if (issue !== undefined) io.err(`${launcherRecordsError(issue).message}\n`);
+  else if (shortcuts.length === 0) {
+    io.out("Keiko launcher: no shortcuts recorded.\n");
+  }
+  let renewalRequiredCount = 0;
+  for (const entry of shortcuts) {
+    if (reportShortcutStatus(entry, io, deps.inspectionSink)) renewalRequiredCount += 1;
+  }
+  if (renewalRequiredCount > 0) {
+    emitRepairRecordsVerdict(deps.inspectionSink, {
+      records: "launcher-records",
+      outcome: "renewal-required",
+      surface: "launcher-status",
+      renewalRequiredCount,
+    });
+    return 1;
+  }
+  return issue === undefined ? 0 : 1;
+}
+
+function reportShortcutStatus(
+  entry: LauncherStateEntry,
+  io: CliIo,
+  sink: SecurityLogSink | undefined,
+): boolean {
+  const prefix = `${safeForTerminal(entry.path)}\t`;
+  try {
+    const health = classifyLauncherEntry(entry);
+    if (health === "legacy-windows-script") {
+      io.out(`${prefix}renewal required. ${RENEW_WINDOWS_SCRIPT_SHORTCUT}\n`);
+      return true;
+    }
+    if (health === "legacy") io.out(`${prefix}ok. ${RENEW_SHORTCUT}\n`);
+    else io.out(`${prefix}${health === "intact" ? "ok" : health}\n`);
+  } catch {
+    emitStatePathRefusal(sink, "launcher-records", 1, "unavailable");
+    io.out(`${prefix}unreadable\n`);
+  }
+  return false;
 }
 
 function isLauncherSubcommand(s: string): s is LauncherSubcommand {
@@ -590,11 +767,18 @@ function isLauncherSubcommand(s: string): s is LauncherSubcommand {
 }
 
 interface ResolvedDeps {
+  readonly cwd: string;
   readonly homedir: () => string;
   readonly platform: () => NodeJS.Platform;
   readonly resolveExe: (env: EnvSource) => string;
   readonly resolveWindowsPowerShell: (env: EnvSource) => string;
   readonly stateDir: string;
+}
+
+interface InstallContext extends ResolvedDeps {
+  readonly securityLogSink?: SecurityLogSink | undefined;
+  readonly inspectionSink?: SecurityLogSink | undefined;
+  readonly correlationId: string;
 }
 
 function defaultResolveWindowsPowerShell(env: EnvSource): string {
@@ -605,6 +789,7 @@ function resolveDeps(env: EnvSource, deps: LauncherCliDeps): ResolvedDeps {
   const cwd = deps.cwd ?? process.cwd();
   const homedirFn = deps.homedir ?? defaultHomedir;
   return {
+    cwd,
     homedir: homedirFn,
     platform: deps.platform ?? ((): NodeJS.Platform => process.platform),
     resolveExe: deps.resolveExe ?? defaultResolveExe,
@@ -630,7 +815,7 @@ export function runLauncherCli(
   io: CliIo,
   env: EnvSource,
   deps: LauncherCliDeps = {},
-): number {
+): number | Promise<number> {
   const first = args[0];
   if (first === undefined || first === "--help" || first === "-h") {
     io.out(USAGE);
@@ -650,46 +835,72 @@ export function runLauncherCli(
     // is converted to a `1` exit instead of an uncaught throw.
     const r = resolveDeps(env, deps);
     resolved = r;
-    writeInstallLayoutOverrideEvidenceWithFactory(factory, r.stateDir, env);
-    const home = r.homedir();
-    const correlationId = randomUUID();
-    const securityLogSink = createCliSecurityLogSink(r.stateDir, factory, correlationId);
-    const inspectionSink = createIndependentCliControlLogSink(
-      r.stateDir,
+    const result = dispatchLauncher(first, rest, io, env, r, factory);
+    return result instanceof Promise
+      ? result.catch((error: unknown) => reportLauncherFailure(error, io, r.stateDir, factory))
+      : result;
+  } catch (e) {
+    return reportLauncherFailure(e, io, resolved?.stateDir, factory);
+  }
+}
+
+function dispatchLauncher(
+  command: LauncherSubcommand,
+  args: readonly string[],
+  io: CliIo,
+  env: EnvSource,
+  deps: ResolvedDeps,
+  factory: CliSecurityLogSinkFactory | undefined,
+): number | Promise<number> {
+  const { stateDir, cwd } = deps;
+  const home = deps.homedir();
+  const correlationId = installLayoutOverrideEvidence(env)?.correlationId ?? randomUUID();
+  const securityLogSink = createCliSecurityLogSink(stateDir, factory, correlationId);
+  if (command === "install") {
+    const inspectionSink = createShortcutControlLogSink(
+      { stateDir, uiDataDir: shortcutUiDataDir(env) },
       home,
       factory,
       correlationId,
     );
-    const records = { stateDir: r.stateDir, homedir: home, securityLogSink, inspectionSink };
-    const handlers: Readonly<Record<LauncherSubcommand, () => number>> = {
-      install: () => dispatchInstall(rest, io, env, { ...r, securityLogSink, inspectionSink }),
-      remove: () => dispatchRemove(rest, io, records),
-      status: () => cmdStatus(io, records),
-    };
-    return handlers[first]();
-  } catch (e) {
-    if (e instanceof LauncherError) {
-      io.err(`${e.message}\n`);
-      return 1;
-    }
-    const systemFailure = windowsSystemFailureExit(e, io, resolved?.stateDir, factory);
-    if (systemFailure !== undefined) return systemFailure;
-    throw e;
+    return dispatchInstall(args, io, env, {
+      ...deps,
+      securityLogSink,
+      inspectionSink,
+      correlationId,
+    });
   }
+  writeInstallLayoutOverrideEvidenceWithFactory(factory, stateDir, env);
+  const records = {
+    stateDir,
+    homedir: home,
+    securityLogSink,
+    inspectionSink: createIndependentCliControlLogSink(stateDir, home, factory, correlationId),
+  };
+  return command === "remove" ? dispatchRemove(args, io, records, cwd) : cmdStatus(io, records);
+}
+
+function reportLauncherFailure(
+  error: unknown,
+  io: CliIo,
+  stateDir: string | undefined,
+  factory: CliSecurityLogSinkFactory | undefined,
+): number {
+  if (error instanceof LauncherError) {
+    io.err(`${error.message}\n`);
+    return 1;
+  }
+  const systemFailure = windowsSystemFailureExit(error, io, stateDir, factory);
+  if (systemFailure !== undefined) return systemFailure;
+  throw error;
 }
 
 function dispatchInstall(
   rest: readonly string[],
   io: CliIo,
   env: EnvSource,
-  ctx: Required<Pick<LauncherCliDeps, "homedir" | "platform">> & {
-    readonly resolveExe: (env: EnvSource) => string;
-    readonly resolveWindowsPowerShell: (env: EnvSource) => string;
-    readonly stateDir: string;
-    readonly securityLogSink?: SecurityLogSink | undefined;
-    readonly inspectionSink?: SecurityLogSink | undefined;
-  },
-): number {
+  ctx: InstallContext,
+): number | Promise<number> {
   const parsed = parseInstallArgs(rest);
   if (!parsed.ok) {
     io.err(`keiko launcher install: ${parsed.message}\n`);
@@ -699,12 +910,17 @@ function dispatchInstall(
   return cmdInstall(parsed.value, io, env, ctx);
 }
 
-function dispatchRemove(rest: readonly string[], io: CliIo, ctx: RecordedLaunchersContext): number {
+function dispatchRemove(
+  rest: readonly string[],
+  io: CliIo,
+  ctx: RecordedLaunchersContext,
+  cwd: string,
+): number | Promise<number> {
   const parsed = parseRemoveArgs(rest);
   if (!parsed.ok) {
     io.err(`keiko launcher remove: ${parsed.message}\n`);
     io.err(USAGE);
     return 2;
   }
-  return cmdRemove(parsed.value, io, ctx);
+  return cmdRemove(parsed.value, io, ctx, cwd);
 }

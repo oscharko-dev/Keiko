@@ -37,7 +37,7 @@ import {
 } from "./release-candidate.mjs";
 
 export const AUTOMATION_ACTOR = "github-actions[bot]";
-const PORTABLE_ASSETS_WORKFLOW_PATH = ".github/workflows/portable-assets.yml";
+const NPM_QUALIFICATION_WORKFLOW_PATH = ".github/workflows/npm-qualification.yml";
 const COMMIT_SHA = /^[0-9a-f]{40}$/u;
 const STABLE_TAG = /^v\d+\.\d+\.\d+$/u;
 const REPOSITORY = /^[\w.-]+\/[\w.-]+$/u;
@@ -87,7 +87,7 @@ export function newestStableBuild(buildRuns, tag, sha) {
         run?.event === "push" &&
         run?.head_branch === tag &&
         run?.head_sha === sha &&
-        String(run?.path ?? "").split("@")[0] === PORTABLE_ASSETS_WORKFLOW_PATH,
+        String(run?.path ?? "").split("@")[0] === NPM_QUALIFICATION_WORKFLOW_PATH,
     ),
   )[0];
 }
@@ -273,21 +273,33 @@ export function readRootPackageAt(runGh, repository, sha) {
   }
 }
 
-/** Every stable-build candidate run of portable-assets.yml for `sha`. */
+/** Every stable-build candidate run of npm-qualification.yml for `sha`. */
 export function readBuildRuns(runGh, repository, sha) {
   const listing = readFound(
     runGh,
-    `repos/${repository}/actions/workflows/portable-assets.yml/runs?event=push&head_sha=${sha}&per_page=${PAGE_SIZE}`,
-    "the portable-assets runs",
+    `repos/${repository}/actions/workflows/npm-qualification.yml/runs?event=push&head_sha=${sha}&per_page=${PAGE_SIZE}`,
+    "the npm qualification runs",
   );
-  if (!Array.isArray(listing?.workflow_runs)) fail("the portable-assets runs are malformed.");
+  if (!Array.isArray(listing?.workflow_runs)) fail("the npm qualification runs are malformed.");
   // One commit never has a full page of builds; refusing one keeps the decision off a partial listing.
-  if (listing.workflow_runs.length >= PAGE_SIZE) fail(`${sha} has too many portable-assets runs.`);
+  if (listing.workflow_runs.length >= PAGE_SIZE)
+    fail(`${sha} has too many npm qualification runs.`);
   return listing.workflow_runs;
 }
 
+function requireCompletePage(listing, total, seen) {
+  if (
+    !Number.isSafeInteger(total) ||
+    listing.total_count !== total ||
+    listing.check_runs.length !== Math.min(PAGE_SIZE, total - seen)
+  ) {
+    fail("The release qualification inventory is incomplete or changed during pagination.");
+  }
+}
+
 /** The check runs (latest per name) and commit statuses of `sha`, every page of them. */
-function readCheckRuns(runGh, repository, sha) {
+function readCheckRuns(runGh, repository, sha, requireInventory = false) {
+  let total;
   const checkRuns = [];
   for (let page = 1; page <= PAGE_LIMIT; page += 1) {
     const listing = readFound(
@@ -296,10 +308,19 @@ function readCheckRuns(runGh, repository, sha) {
       `the check runs of ${sha}`,
     );
     if (!Array.isArray(listing?.check_runs)) fail(`the check runs of ${sha} are malformed.`);
+    if (requireInventory) {
+      total ??= listing.total_count;
+      requireCompletePage(listing, total, checkRuns.length);
+    }
     checkRuns.push(...listing.check_runs);
     if (listing.check_runs.length < PAGE_SIZE) return checkRuns;
   }
   return fail(`the check runs of ${sha} span more than ${PAGE_LIMIT} pages.`);
+}
+
+/** A skipped release job requires a stable, complete inventory on the publication SHA. */
+export function readQualificationChecks(runGh, repository, sha) {
+  return readCheckRuns(runGh, repository, sha, true);
 }
 
 export function readCommitChecks(runGh, repository, sha) {
@@ -322,16 +343,6 @@ function candidateCheckRuns(runGh, repository, headSha, treeSha) {
     // Evidence that cannot be read completely is no evidence: the check stays `skipped`.
     return [];
   }
-}
-
-/**
- * ADR-0178 for the advance decision. The check runs of ONE pull-request head that carries the
- * byte-identical tree of `sha`, or none: the same lookup the publish job's verifier performs
- * (fetchTreeIdenticalCheckRuns), so a gate the dev run reused is judged identically by both. Every
- * unreadable step yields no evidence, never a guess.
- */
-export function readTreeIdenticalCheckRuns(runGh, repository, sha) {
-  return treeIdenticalEvidence(runGh, repository, sha).runs;
 }
 
 function treeIdenticalEvidence(runGh, repository, sha) {

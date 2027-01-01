@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readFileSync, readdirSync, statSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, readdirSync, rmSync, statSync } from "node:fs";
 import { dirname, join, relative, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -66,7 +66,41 @@ export function findEmptyPackageBuildOutputs(root = repoRoot) {
   return results.sort(compareCodeUnits);
 }
 
+function buildDirectory(path) {
+  const stat = lstatSync(path, { throwIfNoEntry: false });
+  if (stat === undefined) return false;
+  if (!stat.isDirectory()) throw new Error(`Invalid package build directory: ${path}`);
+  return true;
+}
+
+// The forced package build replaces every project's dist, including its build info.
+// Validate the whole plan before removing anything. The UI's incremental compiler
+// shares only the retry loop and must leave unrelated projects available.
+export function cleanPackageOutputs(root) {
+  const { references } = JSON.parse(readFileSync(join(root, "tsconfig.packages.json"), "utf8"));
+  const packages = join(root, "packages");
+  if (!buildDirectory(packages)) return;
+  const outputs = [];
+  for (const { path } of references) {
+    if (!/^\.\/packages\/[a-z0-9-]+\/tsconfig\.json$/u.test(path)) {
+      throw new Error("Invalid package project path");
+    }
+    const project = join(root, dirname(path));
+    if (!buildDirectory(project) || !lstatSync(join(root, path)).isFile()) {
+      throw new Error(`Missing package build project: ${path}`);
+    }
+    const config = JSON.parse(readFileSync(join(root, path), "utf8"));
+    if (config.compilerOptions?.outDir !== "dist") {
+      throw new Error(`Unexpected package output: ${path}`);
+    }
+    const dist = join(project, "dist");
+    if (buildDirectory(dist)) outputs.push(dist);
+  }
+  for (const dist of outputs) rmSync(dist, { recursive: true, force: true });
+}
+
 function defaultCompilerRun(root) {
+  cleanPackageOutputs(root);
   return spawnSync(process.execPath, [compiler, "-b", "tsconfig.packages.json", "--force"], {
     cwd: root,
     stdio: "inherit",

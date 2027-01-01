@@ -15,10 +15,12 @@ vi.mock("@/lib/client-diagnostics", async (importOriginal) => ({
 
 const PATH = "/api/coding-workbench/protection-notice";
 const WINDOWS = { processGuardUnavailable: true, windowsProcessTracking: true } as const;
+const CHOSEN = { ...WINDOWS, windowsSandboxDeclined: true } as const;
 const MACOS = { processGuardUnavailable: true } as const;
 
 /** One running Keiko, as every page sees it over HTTP: it remembers the close until `restart`. */
 const keiko = {
+  commandNoticeSeen: false,
   closed: false,
   start: 1,
   failing: false,
@@ -32,27 +34,66 @@ const keiko = {
   },
 };
 
-async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
-  const method = init?.method ?? "GET";
-  const path = input instanceof Request ? input.url : String(input);
-  if (path !== PATH) throw new TypeError(`unexpected request ${path}`);
-  keiko.requests.push(method);
-  if (keiko.failing) throw new TypeError("offline");
-  if (method === "PUT" && keiko.restarting) {
+function claimCommandsNotice(): Response {
+  const show = !keiko.commandNoticeSeen;
+  keiko.commandNoticeSeen = true;
+  keiko.requests.push("commands");
+  return Response.json({ show });
+}
+
+function closeCommandsFallback(body: RequestInit["body"]): void {
+  if (keiko.restarting) {
     keiko.restarting = false;
     keiko.restart();
     throw new TypeError("offline");
   }
+  keiko.closed = (JSON.parse(String(body)) as { closed: true }).closed;
+}
+
+async function serve(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const method = init?.method ?? "GET";
+  if (init?.body === JSON.stringify({ shown: true })) return claimCommandsNotice();
+  const path = input instanceof Request ? input.url : String(input);
+  if (path !== PATH) throw new TypeError(`unexpected request ${path}`);
+  keiko.requests.push(method);
+  if (keiko.failing) throw new TypeError("offline");
   // The answer is what the server knew when the request arrived, however late it is delivered.
-  if (method === "PUT") keiko.closed = (JSON.parse(String(init?.body)) as { closed: true }).closed;
+  if (method === "PUT") closeCommandsFallback(init?.body);
   const body = JSON.stringify({ closed: keiko.closed, start: `start-${String(keiko.start)}` });
   await keiko.hold;
   return new Response(body, { status: 200, headers: { "content-type": "application/json" } });
 }
 
+const MAPPED_WINDOWS = {
+  status: "ready",
+  error: null,
+  value: {
+    schemaVersion: "1",
+    requestedMode: "governed-assist",
+    deploymentCeiling: "supervised-coding",
+    effectiveMode: "governed-assist",
+    runtimeAvailable: true,
+    runtimeEvidenceClass: "platform-qualified",
+    selectableAgents: ["build"],
+    toolProfile: "mapped",
+  },
+} as const;
+
+const NATIVE_WINDOWS = {
+  ...MAPPED_WINDOWS,
+  value: { ...MAPPED_WINDOWS.value, toolProfile: "native", windowsNativeCommands: true },
+} as const;
+
 function status(
   run: Partial<CodingWorkbenchRuntimeSnapshot>,
-  extra: { readonly starting?: boolean; readonly showReadiness?: boolean } = {},
+  {
+    runtime,
+    ...extra
+  }: {
+    readonly runtime?: ReturnType<typeof createInitialCodingWorkbenchRuntimeState>["runtime"];
+    readonly starting?: boolean;
+    readonly showReadiness?: boolean;
+  } = {},
 ): React.JSX.Element {
   const value = {
     schemaVersion: "1",
@@ -62,8 +103,10 @@ function status(
     runId: "run-1",
     ...run,
   } as CodingWorkbenchRuntimeSnapshot;
+  const initial = createInitialCodingWorkbenchRuntimeState();
   const state = {
-    ...createInitialCodingWorkbenchRuntimeState(),
+    ...initial,
+    runtime: runtime ?? initial.runtime,
     run: { status: "ready", value, error: null } as const,
   };
   return <CodingWorkbenchRunStatus state={state} researchGrant={null} phase={null} {...extra} />;
@@ -86,6 +129,7 @@ async function settled(): Promise<void> {
 beforeEach(() => {
   freshPage();
   Object.assign(keiko, {
+    commandNoticeSeen: false,
     closed: false,
     start: 1,
     failing: false,
@@ -380,7 +424,7 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
     expect(fact).toBeVisible();
     expect(fact).toHaveTextContent("This run works without the Windows sandbox.");
     expect(fact).toHaveTextContent(
-      "Keiko’s sandbox helper, keiko-runtime-supervisor.exe, isn’t available on this computer",
+      "Keiko’s sandbox helper, keiko-runtime-supervisor.exe, wasn’t available for this run",
     );
     expect(fact).toHaveTextContent("Your mode, approvals and the audit trail still apply.");
     expect(within(fact).getByRole("link")).toHaveAttribute(
@@ -402,12 +446,13 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
 
   it("waits while a new Start is pending and returns with the displayed run", async () => {
     const failed = { ...WINDOWS, state: "failed" } as const;
-    const { rerender } = render(status(failed));
+    const runtime = MAPPED_WINDOWS;
+    const { rerender } = render(status(failed, { runtime }));
     await screen.findByTestId(NOTICE);
-    rerender(status(failed, { starting: true }));
+    rerender(status(failed, { runtime, starting: true }));
     expect(screen.queryByTestId(NOTICE)).toBeNull();
     expect(screen.queryByTestId("coding-runtime-protection")).toBeNull();
-    rerender(status(failed));
+    rerender(status(failed, { runtime }));
     expect(await screen.findByTestId(NOTICE)).toBeVisible();
     await settled();
   });
@@ -421,12 +466,129 @@ describe("the notice about a run without the Windows sandbox (#4931)", () => {
   });
 });
 
+describe("native Windows project commands", () => {
+  it("shows one installation notice while a previous Windows run is still in view (N317)", async () => {
+    const history = { ...WINDOWS, state: "succeeded" } as const;
+    const view = render(
+      status(history, { runtime: { status: "loading", value: null, error: null } }),
+    );
+    await settled();
+    expect(keiko.requests).toEqual([]);
+    view.rerender(status(history, { runtime: NATIVE_WINDOWS }));
+    const notice = await screen.findByTestId(NOTICE);
+    expect(notice).toHaveAccessibleName("Commands run without a sandbox on Windows");
+    await waitFor(() => {
+      expect(notice).not.toHaveTextContent("keiko-runtime-supervisor.exe");
+    });
+    expect(screen.getByTestId("coding-runtime-protection")).toHaveTextContent(
+      "This run works without the Windows sandbox.",
+    );
+    fireEvent.click(closeButton());
+    for (const phase of ["idle", "loading", "unavailable", "error"] as const) {
+      view.rerender(status(history, { runtime: { status: phase, value: null, error: null } }));
+      await settled();
+      expect(screen.queryByTestId(NOTICE)).toBeNull();
+    }
+    view.rerender(status(CHOSEN, { runtime: NATIVE_WINDOWS }));
+    view.rerender(status(history, { runtime: NATIVE_WINDOWS }));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(keiko.requests).toEqual(["commands"]);
+  });
+
+  it("keeps a live run's actual failure visible even if readiness describes native commands", async () => {
+    render(status(WINDOWS, { runtime: NATIVE_WINDOWS }));
+    const notice = await screen.findByTestId(NOTICE);
+    expect(notice).toHaveAccessibleName("This run works without the Windows sandbox");
+    expect(keiko.requests).toEqual(["GET"]);
+  });
+
+  it("uses the German installation notice even with a stored Windows probe timeout", async () => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    await loadLocaleMessages("de");
+    render(
+      <I18nProvider>
+        {status(
+          { ...WINDOWS, state: "failed", processGuardUnanswered: true },
+          { runtime: NATIVE_WINDOWS },
+        )}
+      </I18nProvider>,
+    );
+    const notice = await screen.findByTestId(NOTICE);
+    await waitFor(() =>
+      expect(notice).toHaveAccessibleName("Unter Windows laufen Befehle ohne Sandbox"),
+    );
+    await waitFor(() => {
+      expect(notice).toHaveTextContent("Rechten deines Windows-Kontos");
+    });
+    await waitFor(() => {
+      expect(notice).toHaveTextContent("wann Keiko um Freigabe fragt");
+    });
+    expect(keiko.requests).toEqual(["commands"]);
+  });
+
+  it("keeps the mode and account explanation after the one-time notice closes", async () => {
+    render(status(CHOSEN));
+    const notice = await screen.findByTestId(NOTICE);
+    expect(notice).toHaveAccessibleName("Commands run without a sandbox on Windows");
+    await waitFor(() => {
+      expect(notice).toHaveTextContent("your Windows account");
+    });
+    await waitFor(() => {
+      expect(notice).toHaveTextContent("mode you choose");
+    });
+    expect(within(notice).queryByRole("button", { name: "Change protection" })).toBeNull();
+    fireEvent.click(closeButton());
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(screen.getByTestId("coding-runtime-protection")).toHaveTextContent(
+      "your Windows account",
+    );
+    await settled();
+  });
+
+  it("keeps the notice closed across a mode change and renewed Windows readiness", async () => {
+    const view = render(status(CHOSEN));
+    await screen.findByTestId(NOTICE);
+    fireEvent.click(closeButton());
+    view.rerender(status({}));
+    await settled();
+    view.rerender(status(CHOSEN));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(keiko.requests).toEqual(["commands"]);
+  });
+
+  it("offers a one-time notice even across two windows and a server restart", async () => {
+    const first = render(
+      <>
+        {status(CHOSEN)}
+        {status({ ...CHOSEN, runId: "another" })}
+      </>,
+    );
+    await waitFor(() => expect(screen.getAllByTestId(NOTICE)).toHaveLength(1));
+    expect(keiko.requests).toEqual(["commands", "commands"]);
+    first.unmount();
+    keiko.restart();
+    freshPage();
+    render(status({ ...CHOSEN, runId: "next" }));
+    await settled();
+    expect(screen.queryByTestId(NOTICE)).toBeNull();
+    expect(screen.getByTestId("coding-runtime-protection")).toHaveTextContent(
+      "your Windows account",
+    );
+  });
+});
+
 it("says on macOS that the sandbox still confines the run", async () => {
   render(status(MACOS));
   const notice = await screen.findByTestId(NOTICE);
   expect(notice).toHaveAccessibleName("The macOS sandbox confines this run");
-  expect(notice).toHaveTextContent("You don’t need to do anything.");
-  expect(notice).not.toHaveTextContent(/Endpoint Security|Windows/u);
+  await waitFor(() => {
+    expect(notice).toHaveTextContent("You don’t need to do anything.");
+  });
+  await waitFor(() => {
+    expect(notice).not.toHaveTextContent(/Endpoint Security|Windows/u);
+  });
   expect(within(notice).getByRole("link")).toHaveAttribute(
     "href",
     expect.stringContaining("#coding-run-confinement"),

@@ -10,7 +10,7 @@
 // keiko-security is the owner for the same reason as fs-hardening.ts [GEN-MAINT-COUPLING-005]: it
 // depends only on contracts and is already imported by CLI, server, vault, and evidence.
 
-import { realpathSync, renameSync } from "node:fs";
+import { existsSync, realpathSync, renameSync } from "node:fs";
 import { dirname, isAbsolute, relative, resolve, sep } from "node:path";
 import {
   activityLogEvent,
@@ -216,6 +216,29 @@ export function atomicPublishTreeSwap(
     ...options,
     backoffMs: WINDOWS_ATOMIC_RENAME_BACKOFF_MS,
   });
+}
+
+export interface DatabasePutAside {
+  readonly quarantinedPath: string;
+  readonly sidecarQuarantinePaths: readonly string[];
+}
+
+/**
+ * Puts a damaged SQLite file aside under one time stamp, together with the write-ahead files that
+ * belong to it: they would otherwise be applied to the empty database that takes its place.
+ */
+export function putDatabaseAside(target: string): DatabasePutAside {
+  const ts = new Date().toISOString().replace(/[:.]/g, "-");
+  const quarantinedPath = `${target}.corrupt.${ts}`;
+  if (existsSync(target)) atomicPublishRename(target, quarantinedPath);
+  const sidecarQuarantinePaths: string[] = [];
+  for (const sidecar of [`${target}-wal`, `${target}-shm`]) {
+    if (!existsSync(sidecar)) continue;
+    const aside = `${sidecar}.corrupt.${ts}`;
+    atomicPublishRename(sidecar, aside);
+    sidecarQuarantinePaths.push(aside);
+  }
+  return { quarantinedPath, sidecarQuarantinePaths };
 }
 
 function pathIsInside(

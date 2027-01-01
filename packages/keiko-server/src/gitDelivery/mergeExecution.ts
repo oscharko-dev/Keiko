@@ -19,9 +19,7 @@ import type {
   GitMergeStrategyPolicy,
 } from "@oscharko-dev/keiko-contracts";
 import {
-  deriveEligibleMergeStrategies,
   gitMergeBlockerActionHintFor,
-  gitMergeReadinessFor,
   gitMergeRecommendationFor,
   type GitMergeConfirmation,
 } from "@oscharko-dev/keiko-contracts/runtime/git-merge";
@@ -33,6 +31,7 @@ import { GIT_DELIVERY_RISK_CLASS_SEVERITY } from "@oscharko-dev/keiko-contracts/
 import {
   activityLogEvent,
   defineActivityLogOperation,
+  type ActivityLogEventEnvelope,
 } from "@oscharko-dev/keiko-contracts/runtime/observability";
 import {
   evaluateGitMergeEffectivePolicy,
@@ -43,7 +42,11 @@ import {
   type GitMergeLifecycleResult,
   type GitMergeProviderReadiness,
 } from "@oscharko-dev/keiko-tools";
-import { createGitHubMergeAdapter } from "@oscharko-dev/keiko-tools/internal/git-mutation";
+import {
+  createGitHubMergeAdapter,
+  evaluateMergeProviderReadiness,
+  providerPullRequestMatchesCommand,
+} from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import type { UiHandlerDeps } from "../deps.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { describeError } from "../diagnostics-log.js";
@@ -65,7 +68,15 @@ const READINESS_OBSERVED_OPERATION = defineActivityLogOperation({
       values: ["observed", "unknown"],
     },
     providerError: { type: "boolean", dataClass: "closed-enum", required: true },
+    mergeAuthority: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["available", "no-code-task", "unavailable"],
+    },
+    mergeAuthorityReadFailed: { type: "boolean", dataClass: "closed-enum", required: false },
     count: { type: "integer", dataClass: "count", required: true },
+    strategyCount: { type: "integer", dataClass: "count", required: false },
     errorClass: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
     code: { type: "string", dataClass: "error-kind", required: false, maxLength: 64 },
     gatewayRequestId: { type: "string", dataClass: "opaque-id", required: false, maxLength: 128 },
@@ -103,15 +114,13 @@ import {
 } from "./execution.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { GitDeliveryAuthorityContinuityDenialCapture } from "./requestPreparation.js";
-import { createGitHubMergeProvider } from "./githubMergeProvider.js";
+import { createGitHubMergeProvider, nativeGitHubCommit } from "./githubMergeProvider.js";
 import type { GitHubDeliveryTransportDeps } from "./githubDeliveryTransport.js";
 
 // Default trusted merge policy: merge is APPROVAL-GATED — the explicit final, high-risk confirmation a
 // merge requires (AC1). No approval token ⇒ approval-required; every other action kind is fail-closed via
 // the blocked defaultRule. Base-branch and strategy enforcement live in the readiness layer (where merge
-// prerequisites belong), not in this authorization pack. Applies only when governed git delivery is
-// ENABLED and no stricter pack is configured; still EVALUATED every time. A deployment may override with a
-// pack naming specific requiredApprovers.
+// prerequisites belong), not in this authorization pack. The decision is EVALUATED every time.
 export const KEIKO_DEFAULT_MERGE_POLICY_PACK: GitDeliveryRepoPolicyPack = {
   schemaVersion: GIT_DELIVERY_POLICY_SCHEMA_VERSION,
   repoId: "keiko-merge-default",
@@ -127,6 +136,8 @@ export interface GitDeliveryMergeSeams extends Pick<
   readonly strategyPolicy?: GitMergeStrategyPolicy | undefined;
   readonly beforeRemoteDispatch?: (() => boolean) | undefined;
   readonly beforeMergeFollowUp?: (() => boolean) | undefined;
+  /** The verified repository this operation was approved for (see `GitHubDeliveryProviderOptions`). */
+  readonly repositoryDigest?: string | undefined;
   // Set by the route alongside `beforeRemoteDispatch` when that guard is the continuity re-check. A
   // denial replaces the adapter's synthetic failure with a typed blocked authority-denied record.
   readonly authorityDenialCapture?: GitDeliveryAuthorityContinuityDenialCapture | undefined;
@@ -166,6 +177,7 @@ function mergeAdapterFor(
             workspace,
             correlationId,
             current: seams.beforeRemoteDispatch,
+            repositoryDigest: seams.repositoryDigest,
             beforeMergeFollowUp: seams.beforeMergeFollowUp,
             activityLog: seams.activityLog,
             onTerminated: gitDeliveryTerminationHandler(seams, correlationId),
@@ -173,17 +185,31 @@ function mergeAdapterFor(
   });
 }
 
-// Reads the provider's content-free merge-readiness facts. Never throws: a thrown read becomes a
-// provider-error readiness so callers fail closed.
+export type MergeAvailability =
+  (typeof READINESS_OBSERVED_OPERATION.fields.mergeAuthority.values)[number];
+
+interface ObservedMergeReadiness extends GitMergeProviderReadiness {
+  readonly mergeAuthority?: MergeAvailability | undefined;
+}
+
+interface ReadinessObservationFailure {
+  readonly source: "provider" | "authority";
+  readonly error: unknown;
+}
+
+interface MergeReadinessSeams extends GitDeliveryMergeSeams {
+  readonly inspectAuthority?: (provider: GitMergeProviderReadiness) => MergeAvailability;
+}
+
+// Reads the provider's content-free merge-readiness facts. A thrown provider read fails closed.
 export async function readMergeProviderReadiness(
   command: GitMergeCommand,
   workspace: WorkspaceInfo,
-  seams: GitDeliveryMergeSeams,
+  seams: MergeReadinessSeams,
   correlationId?: string,
   deps?: GitHubDeliveryTransportDeps,
-): Promise<GitMergeProviderReadiness> {
+): Promise<ObservedMergeReadiness> {
   let result: GitMergeProviderReadiness;
-  let failure: { readonly error: unknown } | undefined;
   try {
     const adapter = mergeAdapterFor(workspace, seams, correlationId, deps);
     result = await adapter.readMergeReadiness({
@@ -192,43 +218,80 @@ export async function readMergeProviderReadiness(
       baseBranchName: command.baseBranchName,
     });
   } catch (error) {
-    failure = { error };
+    const unavailable: ObservedMergeReadiness = {
+      providerCapableStrategies: [],
+      providerError: true,
+      mergeAuthority: seams.inspectAuthority === undefined ? undefined : "unavailable",
+    };
+    logReadinessObservation(seams, unavailable, correlationId, { source: "provider", error });
+    return unavailable;
+  }
+  if (
+    result.pullRequest !== undefined &&
+    !providerPullRequestMatchesCommand(command, result.pullRequest)
+  ) {
     result = { providerCapableStrategies: [], providerError: true };
   }
-  logReadinessObservation(seams, result, correlationId, failure);
-  return result;
+  const provider = { ...result, headRefHash: nativeGitHubCommit(result.headRefHash) };
+  let mergeAuthority: MergeAvailability | undefined;
+  try {
+    mergeAuthority = seams.inspectAuthority?.(provider);
+  } catch (error) {
+    const unavailable: ObservedMergeReadiness = { ...provider, mergeAuthority: "unavailable" };
+    logReadinessObservation(seams, unavailable, correlationId, { source: "authority", error });
+    return unavailable;
+  }
+  const observed = { ...provider, mergeAuthority };
+  logReadinessObservation(seams, observed, correlationId);
+  return observed;
+}
+
+function readinessWarning(
+  providerFailed: boolean,
+  failure: ReadinessObservationFailure | undefined,
+): {
+  readonly envelope: Pick<ActivityLogEventEnvelope, "errorKind" | "level">;
+  readonly fields: Record<string, unknown>;
+} {
+  if (failure !== undefined) {
+    return {
+      envelope: { level: "warn", errorKind: "internal" },
+      fields: readinessFailureFields(failure.error),
+    };
+  }
+  if (providerFailed) {
+    return {
+      envelope: { level: "warn", errorKind: "unavailable" },
+      fields: { errorClass: "ProviderReadinessError", code: "provider-error" },
+    };
+  }
+  return { envelope: {}, fields: {} };
 }
 
 function logReadinessObservation(
   seams: GitDeliveryMergeSeams,
-  result: GitMergeProviderReadiness,
+  result: ObservedMergeReadiness,
   correlationId: string | undefined,
-  failure: { readonly error: unknown } | undefined,
+  failure?: ReadinessObservationFailure,
 ): void {
   const providerFailed = result.providerError === true;
-  let failureFields: Record<string, unknown> = {};
-  if (failure !== undefined) {
-    failureFields = readinessFailureFields(failure.error);
-  } else if (providerFailed) {
-    failureFields = { errorClass: "ProviderReadinessError", code: "provider-error" };
-  }
+  const warning = readinessWarning(providerFailed, failure);
   (seams.activityLog ?? processServerLogSink()).write(
     activityLogEvent(
       READINESS_OBSERVED_OPERATION,
       {
         correlationId: correlationIdOrUnknown(correlationId),
-        ...(providerFailed
-          ? {
-              level: "warn",
-              errorKind: failure === undefined ? ("unavailable" as const) : ("internal" as const),
-            }
-          : {}),
+        ...(result.mergeAuthority === undefined ? {} : { status: 200 }),
+        ...warning.envelope,
       },
       {
-        state: result.providerError === true ? "unknown" : "observed",
-        providerError: result.providerError === true,
+        state: providerFailed ? "unknown" : "observed",
+        providerError: providerFailed,
+        ...(result.mergeAuthority === undefined ? {} : { mergeAuthority: result.mergeAuthority }),
+        ...(failure?.source === "authority" ? { mergeAuthorityReadFailed: true } : {}),
+        ...(!providerFailed ? { strategyCount: result.providerCapableStrategies.length } : {}),
         count: result.checks?.total ?? 0,
-        ...failureFields,
+        ...warning.fields,
       },
     ),
   );
@@ -259,7 +322,7 @@ export function executeGovernedMerge(
   command: GitMergeCommand,
   approval: GitDeliveryApprovalRequirement,
   workspace: WorkspaceInfo,
-  deps: Pick<UiHandlerDeps, "evidenceStore" | "redactor"> & GitHubDeliveryTransportDeps,
+  deps: Pick<UiHandlerDeps, "env" | "evidenceStore" | "redactor"> & GitHubDeliveryTransportDeps,
   seams: GitDeliveryMergeSeams,
   correlationId?: string,
 ): Promise<GitMergeLifecycleResult> {
@@ -336,7 +399,7 @@ export interface GitDeliveryMergePreviewBody {
   // default (AC2).
   readonly eligibleStrategies: readonly GitDeliveryMergeStrategyHint[];
   readonly selectedDefaultStrategy?: GitDeliveryMergeStrategyHint;
-  readonly requestedStrategyEligible: boolean;
+  readonly requestedStrategyEligible: boolean | null;
   readonly policyOutcome: string;
   readonly policyBlockReason?: string;
   readonly requiresApproval: boolean;
@@ -354,7 +417,7 @@ interface MergePreviewParts {
   readonly requiresApproval: boolean;
   readonly eligibleStrategies: readonly GitDeliveryMergeStrategyHint[];
   readonly selectedDefaultStrategy?: GitDeliveryMergeStrategyHint;
-  readonly requestedStrategyEligible: boolean;
+  readonly requestedStrategyEligible: boolean | null;
   readonly readiness: GitMergeReadinessSummary;
   readonly recommendation: string;
 }
@@ -371,33 +434,21 @@ function deriveMergePreviewParts(
     activeProviderCapabilities: [],
   });
   const effective = evaluateGitMergeEffectivePolicy(decision, command.baseBranchName, []);
-  const eligibility = deriveEligibleMergeStrategies(
+  const { eligibility, summary: readiness } = evaluateMergeProviderReadiness(
     command.mergeStrategy,
     strategyPolicy,
-    provider.providerCapableStrategies,
-    // Same base-branch history rule the gateway applies, so the preview an operator sees and the
-    // execution path agree on which strategies the base can actually accept.
-    { linearHistoryRequired: provider.branchProtection?.linearHistoryRequired ?? false },
+    provider,
   );
-  const readiness = gitMergeReadinessFor({
-    ...(provider.pullRequest !== undefined ? { pullRequest: provider.pullRequest } : {}),
-    ...(provider.checks !== undefined ? { checks: provider.checks } : {}),
-    ...(provider.branchProtection !== undefined
-      ? { branchProtection: provider.branchProtection }
-      : {}),
-    strategyEligible: eligibility.requestedEligible,
-    ...(provider.providerError === true ? { providerError: true } : {}),
-  });
   const requiresApproval = effective.outcome === "approval-gated";
   return {
     effectiveOutcome: effective.outcome,
     ...(effective.outcome === "blocked" ? { blockReason: effective.blockReason } : {}),
     requiresApproval,
-    eligibleStrategies: eligibility.eligible,
-    ...(eligibility.selectedDefault !== undefined
+    eligibleStrategies: eligibility?.eligible ?? [],
+    ...(eligibility?.selectedDefault !== undefined
       ? { selectedDefaultStrategy: eligibility.selectedDefault }
       : {}),
-    requestedStrategyEligible: eligibility.requestedEligible,
+    requestedStrategyEligible: eligibility?.requestedEligible ?? null,
     readiness,
     // The preview has no approval token, so approvalSatisfied is false.
     recommendation: gitMergeRecommendationFor(readiness, {

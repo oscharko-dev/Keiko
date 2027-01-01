@@ -1,10 +1,22 @@
+import { mkdtemp, rename, rm } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { defaultGitProcessRunner } from "@oscharko-dev/keiko-git";
+import { createRunRegistry, buildRedactor, type UiHandlerDeps } from "./index.js";
+import { handleGitStatus } from "./gitRoutes.js";
 import { IncomingMessage, ServerResponse } from "node:http";
 import { createHash } from "node:crypto";
 import { Socket } from "node:net";
 import { DatabaseSync } from "node:sqlite";
-import type { CodingWorkbenchHandoffSource } from "@oscharko-dev/keiko-contracts/bff-wire";
+import {
+  codingWorkbenchRequestDraftId,
+  codingWorkbenchReviewDraftId,
+  type CodingWorkbenchHandoffSource,
+} from "@oscharko-dev/keiko-contracts/bff-wire";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
+  handleReadGitCommitDraft,
+  handleSaveGitCommitDraft,
   handleReadChatDraft,
   handleReadCodingWorkbenchDraft,
   handleSaveChatDraft,
@@ -104,6 +116,60 @@ describe("private chat draft routes", () => {
     expect(deps.store.readChatDraft(chatId).text).toBe(TEXT);
   });
 
+  it("records a late authenticated save settled by a canonical user row without its content", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId, db } = fixture();
+    const writeId = "88809b7e-3c90-4ce8-9d8b-5ba58fbf78a1";
+    const { store } = deps;
+    store.admitChatTurn(
+      "turn",
+      {
+        chatId,
+        role: "user",
+        content: TEXT,
+        timestamp: 100,
+        runId: undefined,
+        workflowId: undefined,
+        workflowStatus: undefined,
+        shortResult: undefined,
+        taskType: undefined,
+      },
+      { identityContent: TEXT, draftSubmission: { writeId } },
+    );
+    const saved = await handleSaveChatDraft(
+      context(cookie, chatId, {
+        text: TEXT,
+        expectedRevision: 0,
+        composerWrite: { id: writeId, retainedChars: 0 },
+      }),
+      deps,
+    );
+    expect(saved).toMatchObject({
+      status: 200,
+      body: { text: "", revision: 1, submissionSettled: true },
+    });
+    expect((await handleReadChatDraft(context(cookie, chatId), deps)).body).toEqual(saved.body);
+    const evidence = sink.events.filter(
+      (line) => line.op === "chat.draft.operation" && line.extra?.submission === "accepted-turn",
+    );
+    expect(evidence).toMatchObject([
+      {
+        correlationId: "draft-test",
+        extra: { action: "save", phase: "completed", httpStatus: 200 },
+      },
+      {
+        correlationId: "draft-test",
+        extra: { action: "read", phase: "completed", httpStatus: 200 },
+      },
+    ]);
+    expect(JSON.stringify(evidence)).not.toContain(TEXT);
+    expect(JSON.stringify(evidence)).not.toContain(writeId);
+    store.failChatTurn(chatId, "turn", "cancelled");
+    expect(db.prepare("SELECT text FROM chat_drafts WHERE chat_id = ?").get(chatId)?.text).toBe("");
+    expect(store.readChatDraft(chatId)).toEqual({ text: "", revision: 1 });
+  });
+
   it("refuses unpaired and revoked sessions before accessing draft content", async () => {
     const { deps, cookie, chatId } = fixture();
     const read = vi.spyOn(deps.store, "readChatDraft");
@@ -148,6 +214,18 @@ describe("private chat draft routes", () => {
         .status,
     ).toBe(413);
     expect((await handleReadChatDraft(context(cookie, "missing"), deps)).status).toBe(404);
+  });
+
+  it("records a draft request a full disk refused with the status the person gets", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId } = fixture();
+    vi.spyOn(deps.store, "readChatDraft").mockImplementation(() => {
+      throw Object.assign(new Error("full"), { errcode: 13 });
+    });
+    await expect(handleReadChatDraft(context(cookie, chatId), deps)).rejects.toThrow("full");
+    const lines = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    expect(lines.at(-1)?.extra).toMatchObject({ phase: "failed", httpStatus: 507 });
   });
 
   it("records body-free lifecycle evidence for success, rejection and storage failure", async () => {
@@ -671,6 +749,108 @@ describe("private Coding Workbench draft routes", () => {
     expect((await handleReadCodingWorkbenchDraft(context("", reviewKey), deps)).status).toBe(404);
   });
 
+  // FU-1222-04.12: a turn summary's edited request is kept with the task it was offered for.
+  it("keeps a task's request apart from the composer and removes it with the task", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId, db } = fixture();
+    const read = (key: string): Promise<RouteResult> =>
+      handleReadCodingWorkbenchDraft(context(cookie, key), deps);
+    const save = (key: string, value: unknown): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft(context(cookie, key, value), deps);
+    const draft = { text: TEXT, expectedRevision: 0 };
+    const task = deps.store.codingHistory?.create({
+      projectPath: process.cwd(),
+      title: "Task",
+      modelId: "coding",
+      workspaceId: "ws_request",
+      taskId: "task_request",
+      branch: "keiko/task/request",
+      operatorDigest: "a".repeat(64),
+    });
+    if (task === undefined) throw new Error("Coding History fixture failed");
+    const request = codingWorkbenchRequestDraftId(task.id, "b".repeat(64));
+
+    expect((await save(request, draft)).body).toEqual({ text: TEXT, revision: 1 });
+    expect((await read(request)).body).toEqual({ text: TEXT, revision: 1 });
+    expect((await save(request, draft)).status).toBe(409);
+    for (const other of [WINDOW_ID, codingWorkbenchRequestDraftId(task.id, "c".repeat(64))])
+      expect((await read(other)).body).toEqual({ text: "", revision: 0 });
+    // Neither an unknown task nor an ordinary Chat owns a request.
+    for (const owner of ["00000000-0000-4000-8000-000000000000", chatId]) {
+      const foreign = codingWorkbenchRequestDraftId(owner, "b".repeat(64));
+      expect((await save(foreign, draft)).status).toBe(404);
+    }
+    for (const malformed of [
+      `coding-request-${task.id}`,
+      `${request}0`,
+      `${request}\n`,
+      "coding-request--",
+    ])
+      expect((await read(malformed)).status).toBe(404);
+    expect((await handleReadCodingWorkbenchDraft(context("", request), deps)).status).toBe(404);
+
+    await save(WINDOW_ID, { text: "Composer text", expectedRevision: 0 });
+    const events = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    for (const event of events)
+      expectActivityLogProof("chat.draft.operation.lifecycle", formatActivityLogProofLine(event));
+    expect(
+      events.slice(0, 2).map(({ extra }) => [extra?.phase, extra?.surface, extra?.workbenchDraft]),
+    ).toEqual([
+      ["started", "coding-workbench", "request"],
+      ["completed", "coding-workbench", "request"],
+    ]);
+    expect(events.at(-1)?.extra?.workbenchDraft).toBeUndefined();
+    for (const privateValue of [TEXT, task.id, request])
+      expect(JSON.stringify(events)).not.toContain(privateValue);
+
+    deps.store.deleteProject(process.cwd());
+    expect((await read(request)).status).toBe(404);
+    // A save already under way when the task went cannot bring its text back.
+    expect((await save(request, { text: TEXT, expectedRevision: 1 })).status).toBe(404);
+    expect(db.prepare("SELECT window_id FROM coding_workbench_drafts").all()).toEqual([
+      { window_id: WINDOW_ID },
+    ]);
+  });
+
+  it("keeps a task's review comments and removes them with the task", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    const { deps, cookie, chatId, db } = fixture();
+    const read = (key: string): Promise<RouteResult> =>
+      handleReadCodingWorkbenchDraft(context(cookie, key), deps);
+    const save = (key: string): Promise<RouteResult> =>
+      handleSaveCodingWorkbenchDraft(
+        context(cookie, key, { text: TEXT, expectedRevision: 0 }),
+        deps,
+      );
+    const task = deps.store.codingHistory?.create({
+      projectPath: process.cwd(),
+      title: "Task",
+      modelId: "coding",
+      workspaceId: "ws_review",
+      taskId: "task_review",
+      branch: "keiko/task/review",
+      operatorDigest: "a".repeat(64),
+    });
+    if (task === undefined) throw new Error("Coding History fixture failed");
+    const review = codingWorkbenchReviewDraftId(task.id);
+    expect((await save(review)).body).toEqual({ text: TEXT, revision: 1 });
+    expect((await read(review)).body).toEqual({ text: TEXT, revision: 1 });
+    expect((await save(review)).status).toBe(409);
+    for (const foreign of [codingWorkbenchReviewDraftId(chatId), "coding-review-", `${review}\n`])
+      expect((await save(foreign)).status).toBe(404);
+    const events = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    for (const event of events)
+      expectActivityLogProof("chat.draft.operation.lifecycle", formatActivityLogProofLine(event));
+    expect(events[1]?.extra).toMatchObject({ phase: "completed", workbenchDraft: "review" });
+    for (const privateValue of [TEXT, task.id])
+      expect(JSON.stringify(events)).not.toContain(privateValue);
+    deps.store.deleteProject(process.cwd());
+    expect((await read(review)).status).toBe(404);
+    expect(db.prepare("SELECT window_id FROM coding_workbench_drafts").all()).toEqual([]);
+  });
+
   it("mounts authenticated reads and writes and restores the composer text after a reload", async () => {
     const { deps, cookie } = fixture();
     expect(API_ROUTES.some((route) => route.handler === handleReadCodingWorkbenchDraft)).toBe(true);
@@ -725,5 +905,78 @@ describe("private Coding Workbench draft routes", () => {
     // the id must appear nowhere else in any field, message or op of the lifecycle.
     const withoutSurface = JSON.stringify(events).replaceAll('"coding-workbench"', '""');
     expect(withoutSurface).not.toContain(WINDOW_ID);
+  });
+});
+
+describe("Git commit drafts", () => {
+  it("binds the private revision to a live checkout, including when a folder is reused", async ({
+    onTestFinished,
+  }) => {
+    const { deps, cookie } = fixture();
+    const root = await mkdtemp(join(tmpdir(), "keiko-draft-"));
+    onTestFinished(() => rm(root, { recursive: true, force: true }));
+    deps.store.createProject(root);
+    const app: UiHandlerDeps = {
+      ...deps,
+      config: undefined,
+      configPresent: false,
+      env: {},
+      redactor: buildRedactor({}),
+      registry: createRunRegistry(),
+      modelPortFactory: () => undefined,
+      evidenceStore: {
+        put: () => "",
+        list: () => [],
+        get: () => undefined,
+        delete: () => undefined,
+      },
+    };
+    const init = await defaultGitProcessRunner(["init", "-q"], {
+      cwd: root,
+      maxBytes: 4096,
+      timeoutMs: 60000,
+    });
+    expect(init.exitCode).toBe(0);
+    const status = context(cookie, "");
+    status.url.pathname = "/api/git/status";
+    status.url.searchParams.set("root", root);
+    const result = await handleGitStatus(status, app);
+    const owner = (result.body as { commitDraftOwner?: string }).commitDraftOwner;
+    expect(owner).toMatch(/^[a-f0-9]{64}$/u);
+    const request = (token: string, text?: string, expectedRevision = 0): RouteContext => ({
+      ...context(token, owner ?? "", { text, expectedRevision }),
+      url: status.url,
+    });
+    expect((await handleReadGitCommitDraft(request(""), app)).status).toBe(404);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    expect((await handleSaveGitCommitDraft(request(cookie, TEXT), app)).body).toEqual({
+      text: TEXT,
+      revision: 1,
+    });
+    expect((await handleReadGitCommitDraft(request(cookie), app)).body).toEqual({
+      text: TEXT,
+      revision: 1,
+    });
+    expect((await handleSaveGitCommitDraft(request(cookie, ""), app)).status).toBe(409);
+    expect((await handleReadCodingWorkbenchDraft(request(cookie), deps)).status).toBe(404);
+    await rename(join(root, ".git"), join(root, "previous"));
+    const replaced = await defaultGitProcessRunner(["init", "-q"], {
+      cwd: root,
+      maxBytes: 4096,
+      timeoutMs: 60000,
+    });
+    expect(replaced.exitCode).toBe(0);
+    const fresh = await handleGitStatus(status, app);
+    expect(fresh.body).toMatchObject({ available: true });
+    expect(fresh.body).not.toMatchObject({ commitDraftOwner: owner });
+    expect((await handleReadGitCommitDraft(request(cookie), app)).status).toBe(404);
+    expect((await handleSaveGitCommitDraft(request(cookie, "", 1), app)).status).toBe(404);
+    const events = sink.events.filter((entry) => entry.op === "chat.draft.operation");
+    expect(events.map((event) => event.extra)).toContainEqual(
+      expect.objectContaining({ surface: "git-commit", phase: "completed", action: "save" }),
+    );
+    expect(JSON.stringify(events)).not.toContain(TEXT);
+    expect(JSON.stringify(events)).not.toContain(root);
   });
 });

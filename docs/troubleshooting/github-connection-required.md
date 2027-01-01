@@ -1,17 +1,17 @@
 # GitHub fetch, pull or push needs a GitHub connection
 
-| Field             | Value                                                                               |
-| ----------------- | ----------------------------------------------------------------------------------- |
-| Severity          | Medium                                                                              |
-| Surface           | Local UI                                                                            |
-| Stable identifier | `github-connection-required`, `github.push.preflight`, `github.connection.activity` |
+| Field             | Value                                                                                                                                                      |
+| ----------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Severity          | Medium                                                                                                                                                     |
+| Surface           | Local UI                                                                                                                                                   |
+| Stable identifier | `github-connection-required`, `github.push.preflight`, `github.connection.activity`, `git.draft-target.resolved`, `coding-context.github-remote.evaluated` |
 
 **Symptom**
 
-A fetch, pull or push to a hosted GitHub remote ends without a change. A Chat Git card reads "This
-remote needs a GitHub connection. Connect GitHub in Knowledge Pods." The Coding Workbench says "Add
-or verify the GitHub connection in Knowledge Pods before pushing again.", and the Git window says
-that "a GitHub connection in Knowledge Pods is required".
+Keiko stops a fetch, pull, push or pull request when hosted GitHub or a configured company server
+requires a GitHub Pod connection. A Workbench run can also recognize that its previously admitted
+company server was disconnected. Chat and the Git window direct you to Knowledge Pods to restore the
+connection or repository access.
 
 **Root Cause**
 
@@ -50,6 +50,11 @@ destination) are not refusals. The refusals are:
 
 `github.sync.preflight` uses the subset `connected`, `no-pod`, `ambiguous`, `not-in-scope`,
 `url-mismatch`, `authority` and `credential-unavailable`.
+When a Coding Workbench run started on a GitHub server whose connection was removed since,
+`git.draft-target.resolved` carries `github-connection-required` and `coding-context.github-remote.evaluated` names
+the reason in `outcome`: `remote-not-github` (no GitHub Pod for that server), `repository-not-in-pod`,
+`connection-ambiguous`, `connection-outdated` or `connection-store-unreadable`. An SSH `origin` of a
+server with its own web port reads as `remote-drift` instead, with the same reason line.
 A refused `github.connection.activity` line for `push-credential` or
 `fetch-credential` names why the credential was not handed over: `channel-refused` means a
 connection reached the one-use channel without its token, `channel-unavailable` with its
@@ -72,5 +77,7 @@ entries instead.
 5. For `destination-changed`, the remote's push addresses changed after the card was shown. Read the
    addresses again in the repository settings, then start the push again so a new card shows the
    current destination. Never approve a card whose destination you did not read.
-6. Behind a proxy or a private certificate authority, the native transport is not supported in
-   this release. Do not disable TLS verification to work around it.
+6. For native fetch and push through a corporate proxy, set `KEIKO_HTTPS_PROXY` in the environment
+   that starts Keiko. Check `KEIKO_NO_PROXY` for hosts that should connect directly. For a private
+   certificate authority, set `KEIKO_CA_BUNDLE_PATH` to a readable PEM bundle. Restart Keiko and
+   retry the operation with TLS verification enabled. See [administrator controls](../trust/administrator-controls.md).

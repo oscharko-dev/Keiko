@@ -37,8 +37,10 @@ import { DEFAULT_MMR_LAMBDA, reorderByMmr, type MmrSameFact } from "./diversity.
 import { RetrievalError } from "./errors.js";
 import {
   backgroundWordsOf,
+  type BackgroundWords,
   hasInformativeWord,
   poolWordsOf,
+  tokenize,
   sharedInformativeWordCountInText,
   type CommonWords,
   type PoolWords,
@@ -622,13 +624,38 @@ function earlierValuesOf(
   return values;
 }
 
+// A full index or the initial vault-only rule needs distinct matches without an index anchor.
+function anyTopic(): boolean {
+  return true;
+}
+
 // A recalled fact brings the values it replaced, each labelled as an earlier value. Whether a
 // question asks about the past is the model's to read, never a word list's (#4205 L5).
 function earlierValueOption(
   source: EarlierValueSource,
+  pool: Pick<StrictFloorInput, "commonWords" | "background">,
 ): Pick<AssembleContextOptions, "earlierValuesOf"> {
+  const { request } = source;
+  const { commonWords, background } = pool;
+  // Only standing facts were checked against their predecessors at admission. A new
+  // fact can be relevant on its own while its history still lacks a second match.
+  function mayShowHistory(record: MemoryRecord): boolean {
+    if (request.strictRelevanceProfile !== "chat") return true;
+    if (request.standingProfileIds?.has(record.id)) return true;
+    if (background.kind === "invalid" || background.kind === "none") return false;
+    const support = background.kind === "too-small" ? background.corroborates : anyTopic;
+    return (
+      sharedInformativeWordCountInText(
+        request.queryText,
+        floorText(record, request),
+        commonWords,
+        support,
+      ) >= 2
+    );
+  }
   return {
-    earlierValuesOf: (record): readonly EarlierMemoryValue[] => earlierValuesOf(source, record),
+    earlierValuesOf: (record): readonly EarlierMemoryValue[] =>
+      mayShowHistory(record) ? earlierValuesOf(source, record) : [],
   };
 }
 
@@ -638,6 +665,9 @@ interface StrictFloorInput {
   readonly superseded: ReadonlyMap<MemoryId, readonly string[]>;
   // The words most of the candidates state, so they name no topic (#4205 L5).
   readonly commonWords: CommonWords;
+  readonly background: BackgroundWords;
+  /** A scored Coding candidate must clear its model's floor even when words overlap. */
+  readonly scored?: ReadonlyMap<MemoryId, number> | undefined;
 }
 
 // The text of a memory the strict floor reads: a Coding memory's source parts, else its statement
@@ -648,13 +678,26 @@ function floorText(record: MemoryRecord, request: MemoryRetrievalRequest): strin
     : memoryWordsText(record);
 }
 
-function sharedWords(input: StrictFloorInput, memoryId: MemoryId): number {
+function sharedWords(
+  input: StrictFloorInput,
+  memoryId: MemoryId,
+  corroborates?: (word: string) => boolean,
+): number {
   const record = input.candidates.get(memoryId);
-  if (record === undefined || !wordsAreEvidence(input.request)) return 0;
+  if (record === undefined) return 0;
   const { queryText } = input.request;
   const texts = [floorText(record, input.request), ...(input.superseded.get(memoryId) ?? [])];
-  return Math.max(
-    ...texts.map((text) => sharedInformativeWordCountInText(queryText, text, input.commonWords)),
+  const matches = (text: string): number =>
+    sharedInformativeWordCountInText(queryText, text, input.commonWords, corroborates);
+  return Math.max(...texts.map(matches));
+}
+
+function semanticMatch(input: StrictFloorInput, entry: IncludedMemory): boolean {
+  if (entry.subscores.semantic <= 0) return false;
+  const versions = input.request.scoredVersions;
+  return (
+    versions === undefined ||
+    versions.get(entry.memoryId) === input.candidates.get(entry.memoryId)?.updatedAt
   );
 }
 
@@ -670,8 +713,10 @@ function applyStrictRelevanceFloor(
   const kept: IncludedMemory[] = [];
   const omitted: OmittedMemory[] = [];
   for (const entry of ranked) {
-    const semantic = entry.subscores.semantic > 0 && profileIds?.has(entry.memoryId) !== true;
-    if (semantic || sharedWords(input, entry.memoryId) >= minShared) kept.push(entry);
+    const semantic = semanticMatch(input, entry) && profileIds?.has(entry.memoryId) !== true;
+    const lexical =
+      !input.scored?.has(entry.memoryId) && lexicalMatch(input, entry.memoryId, minShared);
+    if (semantic || lexical) kept.push(entry);
     else omitted.push({ memoryId: entry.memoryId, reason: "below-threshold" });
   }
   return { ranked: kept, omitted };
@@ -682,19 +727,43 @@ function applyStrictRelevanceFloor(
 function poolWords(
   candidates: readonly MemoryRecord[],
   request: MemoryRetrievalRequest,
-): PoolWords {
+): PoolWords & { readonly background: BackgroundWords } {
   const pool = poolWordsOf(candidates.map((record) => floorText(record, request)));
-  const background = backgroundWordsOf(request.queryText, request.wordBackground);
-  if (background.kind !== "read") return pool;
+  const background = backgroundWordsOf(
+    request.queryText,
+    request.wordBackground,
+    request.strictRelevanceProfile,
+  );
+  if (!("isCommon" in background)) return { ...pool, background };
   // A question word the person's messages state too often names no topic, however few memories
   // share it (#4841).
-  return { ...pool, isCommon: (word) => pool.isCommon(word) || background.isCommon(word) };
+  return {
+    ...pool,
+    background,
+    isCommon: (word) => pool.isCommon(word) || background.isCommon(word),
+  };
 }
 
-// With too few of the person's messages to tell how they write, a shared word alone is no evidence
-// under the strict floor: recall fails toward nothing, never toward an unrelated memory (#4841).
-function wordsAreEvidence(request: MemoryRetrievalRequest): boolean {
-  return backgroundWordsOf(undefined, request.wordBackground).kind !== "too-small";
+function currentProfileLine(input: StrictFloorInput, id: MemoryId): boolean {
+  return input.request.standingProfileIds?.has(id) === true && !input.superseded.has(id);
+}
+
+// Chat starts with the vault's topic filter (1.15.0). At every history size, moving a
+// standing correction into recall can disclose earlier values, so it needs independent matches.
+function lexicalMatch(input: StrictFloorInput, id: MemoryId, minimum: number): boolean {
+  const { request, background } = input;
+  if (request.strictRelevanceProfile !== "chat") {
+    return (
+      (background.kind === "read" || background.kind === "none") &&
+      sharedWords(input, id) >= minimum
+    );
+  }
+  if (background.kind === "invalid" || background.kind === "none") return false;
+  if (background.kind === "too-small" && !currentProfileLine(input, id)) {
+    return sharedWords(input, id, background.corroborates) >= Math.max(2, minimum);
+  }
+  if (input.superseded.has(id)) return sharedWords(input, id, anyTopic) >= Math.max(2, minimum);
+  return sharedWords(input, id) >= minimum;
 }
 
 /** The words of the memories a recall would weigh, and which memories those are. */
@@ -723,13 +792,20 @@ export function poolWordsInScopes(
 function applyRelevanceFloor(
   ranked: readonly IncludedMemory[],
   request: MemoryRetrievalRequest,
-  pool: { readonly candidates: readonly MemoryRecord[]; readonly commonWords: CommonWords },
+  pool: {
+    readonly candidates: readonly MemoryRecord[];
+    readonly background: BackgroundWords;
+    readonly commonWords: CommonWords;
+    readonly scored?: ReadonlyMap<MemoryId, number> | undefined;
+  },
   superseded: () => ReadonlyMap<MemoryId, readonly string[]>,
 ): ThresholdStep {
   if (request.strictRelevanceFloor === true) {
     return applyStrictRelevanceFloor(ranked, {
       request,
       candidates: new Map(pool.candidates.map((record) => [record.id, record])),
+      scored: pool.scored,
+      background: pool.background,
       superseded: superseded(),
       commonWords: pool.commonWords,
     });
@@ -766,10 +842,12 @@ function applyRelevanceFloor(
 
 function requestWithSemanticFloor(
   request: MemoryRetrievalRequest,
-  semanticById: ReadonlyMap<MemoryId, number> | undefined,
-  semanticMinScore: number,
+  floor: number,
 ): MemoryRetrievalRequest {
-  return semanticById === undefined ? request : { ...request, semanticById, semanticMinScore };
+  const semanticById = semanticScoresAboveFloor(request.semanticById, floor);
+  return semanticById === undefined
+    ? request
+    : { ...request, semanticById, semanticMinScore: floor };
 }
 
 function buildRankQuery(
@@ -842,6 +920,27 @@ function sameFactById(
   };
 }
 
+function lexicalEvidence(
+  request: MemoryRetrievalRequest,
+  pool: { readonly candidates: readonly MemoryRecord[]; readonly commonWords: CommonWords },
+  thresholded: ThresholdStep,
+): Pick<MemoryRetrievalResult, "lexicalEvidence"> {
+  if (request.strictRelevanceFloor !== true) return {};
+  const { queryText } = request;
+  const common = tokenize(queryText ?? "").filter(pool.commonWords);
+  const missingTopic = queryText !== undefined && !hasInformativeWord(queryText, pool.commonWords);
+  return {
+    lexicalEvidence: {
+      poolSize: pool.candidates.length,
+      commonQueryWords: new Set(common).size,
+      ...(missingTopic
+        ? { queryWordGap: hasInformativeWord(queryText) ? "common-only" : "no-topic" }
+        : {}),
+      floorDrops: thresholded.omitted.length,
+    },
+  };
+}
+
 export function retrieveMemoryContext(
   request: MemoryRetrievalRequest,
   port: MemoryQueryPort,
@@ -852,20 +951,20 @@ export function retrieveMemoryContext(
   }
   const { deduped, filtered } = fetchAndFilter(port, request, resolved);
   const edgesByMemory = buildEdgesIndex(port, filtered.candidates);
-  const semanticById = semanticScoresAboveFloor(request.semanticById, resolved.semanticMinScore);
-  const relevanceRequest = requestWithSemanticFloor(
-    request,
-    semanticById,
-    resolved.semanticMinScore,
-  );
-  const commonWords = poolWords(filtered.candidates, request).isCommon;
-  const rankQuery = buildRankQuery(request, resolved, semanticById, commonWords);
+  const relevanceRequest = requestWithSemanticFloor(request, resolved.semanticMinScore);
+  const { isCommon: commonWords, background } = poolWords(filtered.candidates, request);
+  const rankQuery = buildRankQuery(request, resolved, relevanceRequest.semanticById, commonWords);
   const ranked = rankMemories(
     filtered.candidates,
     rankQuery,
     edgesByMemory === undefined ? {} : { edgesByMemory },
   );
-  const pool = { candidates: filtered.candidates, commonWords };
+  const pool = {
+    candidates: filtered.candidates,
+    background,
+    commonWords,
+    scored: request.strictRelevanceProfile === "coding" ? request.semanticById : undefined,
+  };
   const thresholded = applyRelevanceFloor(ranked, relevanceRequest, pool, () =>
     supersededBodies(
       port,
@@ -884,10 +983,11 @@ export function retrieveMemoryContext(
   const assembled = assembleContextBlock(selectionOrder, filtered.candidates, {
     budgetTokens: resolved.budgetTokens,
     maxIncluded: resolved.maxIncluded,
-    ...earlierValueOption({ port, request, candidateEdges: edgesByMemory }),
+    ...earlierValueOption({ port, request, candidateEdges: edgesByMemory }, pool),
   });
   return {
     ...assembled,
+    ...lexicalEvidence(request, pool, thresholded),
     omitted: [...filtered.omitted, ...thresholded.omitted, ...assembled.omitted],
     request,
   };

@@ -156,6 +156,36 @@ describe("useDisplayFittedWindows", () => {
     return { result: hook.result, rerender: (wins) => hook.rerender({ wins }) };
   }
 
+  it("fits each front window at high page zoom and restores the placed frames", () => {
+    const first = chat({ z: 1 });
+    const history = chat({ id: "history", type: "chatHistory", z: 2 });
+    const editor = chat({ id: "editor", type: "editor", z: 3 });
+    const { result, rerender } = render([first, history, editor]);
+    width = 320;
+    height = 320;
+    act(() => {
+      fireResize();
+    });
+    const frame = { x: 0, y: 0, w: 320, h: 320, compactFrame: true };
+    expect(result.current).toMatchObject([
+      { id: first.id, ...frame },
+      { id: history.id, ...frame },
+      { id: editor.id, ...frame },
+    ]);
+    const hidden = { ...editor, minimized: true };
+    rerender([first, history, hidden]);
+    expect(result.current?.[2]).toBe(hidden);
+    expect(result.current?.[1]).toMatchObject(frame);
+    rerender([first]);
+    expect(result.current?.[0]).toMatchObject(frame);
+    width = 1400;
+    height = 1100;
+    act(() => {
+      fireResize();
+    });
+    expect(result.current?.[0]).toBe(first);
+  });
+
   it("fits a restored overflowing window once the workspace is measured, then follows resize", () => {
     const stored = chat();
     const { result, rerender } = render(null);

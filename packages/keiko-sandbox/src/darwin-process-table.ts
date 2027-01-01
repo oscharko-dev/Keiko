@@ -72,7 +72,7 @@ const TABLE_SCRIPT = [
   String.raw`my $size = 4 * 65536; my $buf = "\0" x $size;`,
   // proc_info(LISTPIDS = 1, PROC_ALL_PIDS = 1): the size of the PID array in bytes.
   "my $n = syscall(336, 1, 1, 0, 0, $buf, $size);",
-  String.raw`die "listpids\n" if $n < 0;`,
+  String.raw`die "listpids\n" unless $n > 0 && $n < $size && $n % 4 == 0;`,
   'for my $pid (grep { $_ > 0 } unpack("l*", substr($buf, 0, $n))) {',
   String.raw`  my $info = "\0" x 192;`,
   // proc_info(PIDINFO = 2, pid, PROC_PIDT_BSDINFOWITHUNIQID = 18, arg 1 = zombies too).
@@ -80,6 +80,8 @@ const TABLE_SCRIPT = [
   "  if ($read == 192) {",
   '    my ($status) = unpack("x4 L", $info);',
   '    my ($uniq, $puniq) = unpack("Q Q", substr($info, 152, 16));',
+  // The synchronous recovery reader also needs the kernel start time (proc_bsdinfo).
+  '    if (@ARGV) { my ($sec, $usec) = unpack("x120 Q Q", $info); print "$sec $usec "; }',
   String.raw`    print "$pid $status $uniq $puniq\n";`,
   String.raw`  } elsif ($errno == 3) { print "$pid gone\n"; }`,
   // EPERM: PROC_PIDT_SHORTBSDINFO (13, 64 bytes) names the effective uid at offset 36.
@@ -145,6 +147,48 @@ export function parseProcessTable(output: string): ProcessTable {
     unidentifiedCount: unread.unidentified,
     lateCount: records.filter((row) => BigInt(row.uniqueId) > mark).length,
   };
+}
+
+export interface DarwinVerificationReading {
+  readonly table: ProcessTable;
+  /** Kernel start times. A row that may stand in for an ended process has none and proves nothing. */
+  readonly starts: ReadonlyMap<number, string>;
+  /** Every process the listing named is identified: only then does a missing process mean its end. */
+  readonly complete: boolean;
+}
+
+/**
+ * One bounded reading for the durable verification owners. Processes start and end on every host
+ * while it is taken, so a reading with such a gap is an ordinary result. It still identifies the
+ * rows it holds; `complete` says whether it also proves that a process is gone.
+ */
+export function darwinVerificationProcesses(
+  exec: (file: string, args: readonly string[], options: Parameters<ProcessTableExec>[2]) => string,
+): DarwinVerificationReading {
+  const output = exec(PERL_PATH, ["-e", TABLE_SCRIPT, "timestamps"], {
+    encoding: "utf8",
+    env: {},
+    maxBuffer: TABLE_MAX_BUFFER_BYTES,
+    timeout: 3000,
+    killSignal: "SIGKILL",
+  });
+  const starts = new Map<number, string>();
+  const records = output.replace(
+    /^(\d+) (\d+) (\d+) (\d+ \d+ \d+)$/gmu,
+    (_line: string, seconds: string, micros: string, pid: string, info: string) => {
+      if (starts.has(Number(pid)) || Number(micros) >= 1_000_000)
+        throw new TypeError("invalid-start");
+      starts.set(Number(pid), seconds + micros.padStart(6, "0"));
+      return pid + " " + info;
+    },
+  );
+  const table = parseProcessTable(records);
+  if (!table.records.length || table.records.length !== starts.size)
+    throw new TypeError("incomplete-verification-table");
+  const mark = markOf(records.split("\n"));
+  for (const row of table.records) if (BigInt(row.uniqueId) > mark) starts.delete(row.pid);
+  const complete = !table.unidentifiedCount && !table.lateCount && !table.goneCount;
+  return { table, starts, complete };
 }
 
 /** Reads this host's process table outside every sandbox, through the given `execFile`. */

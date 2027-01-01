@@ -1,4 +1,5 @@
 import { describe, expect, it, vi } from "vitest";
+import * as ownerPrivate from "./ownerPrivateStateFile.js";
 import { mkdtempSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -170,6 +171,18 @@ describe("GET /api/config", () => {
     expect(result.body).toMatchObject({ config: null, configPresent: false });
   });
 
+  it("says that a model record is refused for its permissions, and only then", () => {
+    const deps = depsWith({ config: SAMPLE_CONFIG, configPresent: true });
+    expect(JSON.stringify(handleConfig(ctx("/api/config"), deps).body)).not.toContain(
+      "modelMemoryRefused",
+    );
+    vi.spyOn(ownerPrivate, "hasRefusedModelFile").mockReturnValue(true);
+    expect(handleConfig(ctx("/api/config"), deps).body).toMatchObject({
+      config: { modelMemoryRefused: true },
+    });
+    vi.restoreAllMocks();
+  });
+
   it("returns a safe config that never contains the apiKey or provider endpoint", () => {
     const result = handleConfig(
       ctx("/api/config"),
@@ -181,6 +194,20 @@ describe("GET /api/config", () => {
     expect(json).not.toContain("apiKey");
     expect(json).not.toContain("baseUrl");
     expect(result.body).toMatchObject({ configPresent: true });
+  });
+
+  it("redacts credential-shaped names in the unavailable model list", () => {
+    const [working] = SAMPLE_CONFIG.providers;
+    if (working === undefined) throw new Error("Missing sample provider");
+    const config = {
+      ...SAMPLE_CONFIG,
+      modelsMissingCredentials: ["incomplete-chat", working.apiKey],
+    };
+    const result = handleConfig(ctx("/api/config"), depsWith({ config, configPresent: true }));
+    expect(result.body).toMatchObject({
+      config: { modelsMissingCredentials: ["incomplete-chat", expect.any(String)] },
+    });
+    expect(JSON.stringify(result.body)).not.toContain(working.apiKey);
   });
 
   it("returns effectiveGroundingLimits with defaults when no config is resolved", () => {

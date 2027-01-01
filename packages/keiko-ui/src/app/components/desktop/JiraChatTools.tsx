@@ -1,5 +1,5 @@
 "use client";
-import { useState, type ReactNode } from "react";
+import { Fragment, useState, type ReactNode } from "react";
 import { GitHubResultCard } from "./GitHubResultCard";
 import { GitHubReviewCard } from "./GitHubReviewCard";
 import {
@@ -31,6 +31,7 @@ import {
   jiraToolDetailsLabel,
   JIRA_CATALOG_TOOLS,
   isKnownJiraToolAlias,
+  jiraToolOnlyReads,
   jiraToolLabel,
   jiraToolRegionLabel,
   jiraToolState,
@@ -41,12 +42,14 @@ import {
 } from "./jira-tool-presentation";
 import styles from "./JiraChatTools.module.css";
 import { JiraReportCard } from "./JiraReportCard";
+import { unverifiedJiraRead } from "./jira-read-verification";
+import { JiraSignInCheck } from "./JiraPodWait";
 import { jiraReportView } from "./jira-report-view";
 import { ChatProcessingPipeline } from "./ChatProcessingPipeline";
 import { chatProcessingSteps } from "./chat-processing-pipeline";
 import type { JiraDraftProblemCode } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import { useJiraResultEvidence } from "./jira-result-evidence";
-import { knowledgeToolFailureView } from "./knowledge-tool-failure";
+import { knowledgeSearchStop, knowledgeToolFailureView } from "./knowledge-tool-failure";
 import { connectedFolderToolOutcomeView } from "./connected-folder-tool-presentation";
 import {
   connectedGitToolOutcomeView,
@@ -394,6 +397,34 @@ function JiraItemName({ item }: { readonly item: JiraOutcomeItemName }): ReactNo
   else name = item.ambiguous === true ? `${item.summary} (${String(item.position)})` : item.summary;
   return <strong>{name} </strong>;
 }
+/** A possible match opens in Jira from the sentence that asks to check it. */
+function JiraProblemText({
+  problem,
+}: {
+  readonly problem: JiraToolOutcomeView["problems"][number];
+}): ReactNode {
+  const t = useTranslate();
+  const { messageKey, messageValues, issues = [] } = problem;
+  if (messageKey === undefined) return <span>{problem.message}</span>;
+  if (!issues.some((issue) => issue.href !== undefined))
+    return <span>{t(messageKey, messageValues)}</span>;
+  const [before, after] = t(messageKey, { ...messageValues, issues: "\u0000" }).split("\u0000");
+  return (
+    <span>
+      {before}
+      {issues.map((issue, index) => (
+        <Fragment key={issue.key}>
+          {index === 0 ? null : ", "}
+          <a className="sm-link" href={issue.href} target="_blank" rel="noopener noreferrer">
+            {issue.key}
+            <span className="sr-only"> {t("chat.jira.outcome.newTab")}</span>
+          </a>
+        </Fragment>
+      ))}
+      {after}
+    </span>
+  );
+}
 function JiraProblemList({ view }: { readonly view: JiraToolOutcomeView }): ReactNode {
   const t = useTranslate();
   return view.problems.length === 0 ? null : (
@@ -402,7 +433,7 @@ function JiraProblemList({ view }: { readonly view: JiraToolOutcomeView }): Reac
         <li key={`${String(problem.item?.position ?? 0)}:${problem.field ?? ""}:${String(index)}`}>
           {problem.item === undefined ? null : <JiraItemName item={problem.item} />}
           {problem.field === undefined ? null : <strong>{problem.field}: </strong>}
-          <span>{problem.messageKey === undefined ? problem.message : t(problem.messageKey)}</span>
+          <JiraProblemText problem={problem} />
         </li>
       ))}
       {view.hiddenProblemCount === 0 ? null : (
@@ -510,6 +541,17 @@ function JiraResultProblems({ view }: { readonly view: JiraToolOutcomeView }): R
     </>
   );
 }
+
+function needsJiraSignInCheck(exchange: ChatToolExchange): boolean {
+  const result = exchange.result;
+  return (
+    result?.status === "failed" &&
+    result.reason === "provider-reported-error" &&
+    jiraToolOnlyReads(exchange) &&
+    unverifiedJiraRead(result.data)
+  );
+}
+
 /** Read the saved receipt directly; reloading a Chat neither fetches Jira nor repeats a write. */
 function JiraToolOutcome({ exchange }: { readonly exchange: ChatToolExchange }): ReactNode {
   const t = useTranslate();
@@ -531,6 +573,18 @@ function JiraToolOutcome({ exchange }: { readonly exchange: ChatToolExchange }):
     </>
   );
 }
+function jiraExchangeHelp(
+  exchange: ChatToolExchange,
+  turnState: ChatTurnState | undefined,
+  state: WidgetMessageKey,
+): WidgetMessageKey | undefined {
+  // A settled review failure already identifies its cause while outer synthesis continues.
+  return (
+    knowledgeReviewFailureNotice(exchange) ??
+    (turnState === "pending" ? undefined : jiraToolOutcomeHelp(state))
+  );
+}
+
 function JiraToolExchange({
   exchange,
   turnState,
@@ -542,22 +596,24 @@ function JiraToolExchange({
 }): ReactNode {
   const t = useTranslate();
   const mcp = exchange.call.name.startsWith("mcp_");
-  const state = jiraToolState(exchange, turnState);
-  // A settled review failure already identifies its cause while outer synthesis continues.
-  const help =
-    knowledgeReviewFailureNotice(exchange) ??
-    (turnState === "pending" ? undefined : jiraToolOutcomeHelp(state));
+  const state = knowledgeSearchStop(exchange) ?? jiraToolState(exchange, turnState);
+  const help = jiraExchangeHelp(exchange, turnState, state);
   const report = jiraReportOf(exchange);
+  const checkSignIn = report === undefined && needsJiraSignInCheck(exchange);
   const localDenial = jiraLocalAccessDenialNotice(exchange);
   const known = isKnownJiraToolAlias(exchange.call.name);
   const body = (
     <JiraCardBody label={known ? t(jiraToolLabel(exchange)) : undefined}>
       <strong>{mcp ? exchange.call.name : t(jiraToolLabel(exchange))}</strong>
-      <output>{t(state)}</output>
+      {checkSignIn ? null : <output>{t(state)}</output>}
       {help === undefined ? null : <p>{t(help)}</p>}
       {localDenial === undefined ? null : <p>{t(localDenial)}</p>}
       <BatchProgress exchange={exchange} turnState={turnState} />
-      <JiraToolContents exchange={exchange} report={report} chatId={chatId} />
+      {checkSignIn ? (
+        <JiraSignInCheck />
+      ) : (
+        <JiraToolContents exchange={exchange} report={report} chatId={chatId} />
+      )}
     </JiraCardBody>
   );
   return <JiraCardFrame exchange={exchange}>{body}</JiraCardFrame>;
@@ -612,6 +668,7 @@ function JiraToolContents({
   readonly chatId: string | undefined;
 }): ReactNode {
   const t = useTranslate();
+  if (knowledgeSearchStop(exchange) !== undefined) return null;
   if (report !== undefined) return <JiraReportCard view={report} chatId={chatId} />;
   const partial = jiraToolPartialNotice(exchange);
   return (

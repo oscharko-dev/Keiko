@@ -243,7 +243,10 @@ describe("durable delivery phase and remote identity contract", () => {
     { headRef: "other-feature" },
     { url: "javascript:alert(1)" },
     { url: "https://github.com/owner/repository/pull/8" },
-    { url: "https://github.com.evil.invalid/owner/repository/pull/7" },
+    // Another server's address is refused where the run's digest is known: see `onBoundServer` in
+    // keiko-server's codingRuntimeDraftDeliveryStore.
+    { url: "http://github.com/owner/repository/pull/7" },
+    { url: "https://user@github.com/owner/repository/pull/7" },
     { url: "https://github.com/owner/repository/pull/7?token=fixture" },
     { approvalToken: "fixture" },
     { externalId: "" },

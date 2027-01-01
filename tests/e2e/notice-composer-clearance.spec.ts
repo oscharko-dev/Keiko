@@ -1,5 +1,5 @@
 // No app-level notice may lie over work (design-system/messages.html#placement). These journeys raise
-// the update notice and measure the rendered page: whatever lies on a composer or its Send button, or
+// the update and window-limit notices and measure the rendered page: whatever lies on a composer or its Send button, or
 // clips them on a low screen, turns them red.
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
 import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
@@ -88,13 +88,16 @@ async function seedMaximizedChat(page: Page, chat: { id: string; title: string }
   );
 }
 
-/** Every sampled point of the element is the element itself or its own content: nothing lies on it. */
+/** Every sampled point of the element is the element itself or its own content: nothing lies on it.
+ * The points near a corner keep 4 px from the side: at 5 % they lay half a pixel inside the rounded
+ * outline of a scaled Send button, and WebKit's whole-pixel hit test found the bar behind it. */
 async function uncovered(target: Locator): Promise<readonly string[]> {
   return target.evaluate((element) => {
     const box = element.getBoundingClientRect();
     const covered = new Set<string>();
-    for (const fx of [0.05, 0.25, 0.5, 0.75, 0.95]) {
-      for (const fy of [0.15, 0.5, 0.85]) {
+    for (const fy of [0.15, 0.5, 0.85]) {
+      const edge = fy === 0.5 ? 0.05 : Math.max(0.05, 4 / box.width);
+      for (const fx of [edge, 0.25, 0.5, 0.75, 1 - edge]) {
         const top = document.elementFromPoint(box.left + box.width * fx, box.top + box.height * fy);
         if (top === null) covered.add("outside the viewport");
         else if (!element.contains(top))
@@ -105,10 +108,16 @@ async function uncovered(target: Locator): Promise<readonly string[]> {
   });
 }
 
-async function expectComposerClear(page: Page, window: Locator, sendName: RegExp): Promise<void> {
+async function expectComposerClear(
+  page: Page,
+  window: Locator,
+  sendName: RegExp,
+  notice?: Locator,
+): Promise<void> {
   for (const viewport of VIEWPORTS) {
     await page.setViewportSize(viewport);
     const at = `${String(viewport.width)}x${String(viewport.height)}`;
+    if (notice !== undefined) await expect(notice).toBeVisible();
     const send = window.getByRole("button", { name: sendName });
     await expect.poll(() => uncovered(send), { message: `Send at ${at}` }).toEqual([]);
     const composer = window.getByRole("textbox").last();
@@ -128,6 +137,26 @@ test("the update notice never covers the Chat composer or its Send button @smoke
   await expect(chatWindow.getByRole("textbox", { name: "Chat message" })).toBeVisible();
   await expect(page.locator(".update-notice")).toBeVisible();
   await expectComposerClear(page, chatWindow, /^Send message$/u);
+});
+
+test("the window limit leaves the front Chat composer and Send button clear @smoke", async ({
+  page,
+}) => {
+  await page.goto("/");
+  const launcher = page.getByRole("button", { name: "New chat", exact: true }).first();
+  const dialog = page.getByRole("dialog", { name: "New Chat window" });
+  const chats = page.getByRole("textbox", { name: "Chat message" });
+  const limit = 5;
+  for (let opened = 1; opened <= limit + 1; opened += 1) {
+    await launcher.click();
+    await dialog.getByRole("button", { name: "Open Chat" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(chats).toHaveCount(Math.min(opened, limit));
+  }
+  const notice = page.getByRole("alert").filter({ hasText: "5 chats are open" });
+  await expect(notice).toBeVisible();
+  const chatWindow = page.locator('[data-window-type="chat"][data-top="true"]');
+  await expectComposerClear(page, chatWindow, /^Send message$/u, notice);
 });
 
 // The row appears whenever Keiko's answer arrives, also in the middle of a sentence.

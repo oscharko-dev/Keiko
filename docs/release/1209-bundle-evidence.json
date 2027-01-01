@@ -2,17 +2,17 @@
   "releaseEvidenceVersion": 1,
   "staticExport": {
     "root": "dist/ui/static",
-    "fileCount": 446
+    "fileCount": 462
   },
   "b1": {
-    "firstLoadScriptCount": 22,
+    "firstLoadScriptCount": 21,
     "monacoMarkersInFirstLoad": 0,
     "ok": true
   },
   "b2": {
     "budgetBytes": 2621440,
-    "shipsTotalBytes": 1067930,
-    "loadedTotalBytes": 1067930,
+    "shipsTotalBytes": 1068330,
+    "loadedTotalBytes": 1068330,
     "ok": true,
     "shipsOk": true,
     "loadedOk": true
@@ -54,9 +54,9 @@
       "workerLabel": null
     },
     {
-      "path": "dist/ui/static/_next/static/chunks/1b1m_j7naa9ab.js",
-      "gzipBytes": 291953,
-      "rawBytes": 1230496,
+      "path": "dist/ui/static/_next/static/chunks/0ztfcis7q2r97.js",
+      "gzipBytes": 292353,
+      "rawBytes": 1232119,
       "workerLabel": null
     },
     {
@@ -78,5 +78,5 @@
       "workerLabel": "editor"
     }
   ],
-  "measurementSha256": "908d152b865295a5f89e9a36beb3da56558817cfe3968684e30812ed9c527614"
+  "measurementSha256": "25f5c34d9ce42e7994c10bd4bdaf4fe62048e58440874afd165372d8ead6a83d"
 }

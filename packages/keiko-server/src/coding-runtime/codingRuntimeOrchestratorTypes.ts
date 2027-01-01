@@ -1,6 +1,7 @@
+import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import type { PairingHold } from "../coding-app-session/pairingHold.js";
 import type { ConfirmRunProtection } from "./unguardedRunChoice.js";
 import type { reconcileInterruptedWindowsRoot } from "./windowsRuntimeReconciliation.js";
-import type { CodingWorkbenchSlotHold } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import type { CodingGitHubPodBinding } from "./codingGitHubPodMcp.js";
 import type { CodingKnowledgePodBinding } from "./codingKnowledgePodMcp.js";
 import type { CodingMemoryRecallBinding } from "./codingMemoryRecallMcp.js";
@@ -9,6 +10,7 @@ import type {
   CodingRunAdmittedIdentities,
   CodingRunRetryPredecessor,
 } from "./codingJiraPodBinding.js";
+import type { CodingRuntimeUndoUnavailable } from "./codingRuntimeRevert.js";
 import type { CodingRuntimeHistory } from "./codingRuntimeHistory.js";
 import type {
   CodingSessionContinuity,
@@ -154,6 +156,7 @@ export interface CodingRuntimeProjectMemoryRequest {
   readonly runId: string;
   readonly invocationId?: string;
   readonly taskIntent: string;
+  readonly signal?: AbortSignal | undefined;
   readonly scopes: readonly MemoryScope[];
 }
 
@@ -182,6 +185,7 @@ export interface CodingRuntimeProjectMemoryContext extends MemoryWorkflowContext
    * for a shared word to count, `too-small` when only a semantic match could recall (cold start),
    * `unavailable` when the counts could not be read, so no word counted either.
    */
+  readonly scoredCount?: number | undefined;
   readonly wordEvidence?: "read" | "too-small" | "unavailable" | undefined;
 }
 
@@ -217,6 +221,8 @@ export interface CodingRuntimeSettledFacts {
   readonly acceptedMode: CodingWorkbenchMode | undefined;
   readonly identity: Pick<CodingWorkbenchRuntimeSnapshot, "modelId" | "agent"> | undefined;
   readonly latestChecks?: CodingWorkbenchRuntimeSnapshot["latestChecks"];
+  /** The run's last turn changed files and the run offers no Undo for them. */
+  readonly undoUnavailable?: CodingRuntimeUndoUnavailable | undefined;
 }
 
 export interface CodingRuntimeOrchestratorDeps {
@@ -240,10 +246,14 @@ export interface CodingRuntimeOrchestratorDeps {
   readonly eventHub: CodingRuntimeEventHub;
   readonly snapshots: CodingRuntimeSnapshotStore;
   readonly reconcileWindowsRoot?: typeof reconcileInterruptedWindowsRoot | undefined;
+  /** Pairing stays held here while startup looks for the programs of an interrupted run. */
+  readonly pairingHold?: Pick<PairingHold, "hold" | "release"> | undefined;
   readonly claimContinuingTask?:
     ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
   readonly claimRecoveryRetry?:
     ((predecessorRunId: string) => (() => void) | undefined) | undefined;
+  /** Shared across windows. Read after the binding is reserved and before launch. */
+  readonly undoBlocksStart?: ((root: string) => Promise<boolean>) | undefined;
   /** Keeps checkout-changing operations out until the start has written its row or stopped. */
   readonly reserveStartingWorkspace?:
     | ((
@@ -267,6 +277,8 @@ export interface CodingRuntimeOrchestratorDeps {
    * the continuation keeps its shell form, as before.
    */
   readonly taskHasShellTool?: boolean | undefined;
+  /** A sandboxed native run has no shell although its profile offers one. */
+  readonly runShellWithheld?: ((runId: string) => boolean) | undefined;
   /** Whether the run's tool-call or patch budget is used up (#4491); absent reads as not. */
   readonly toolBudgetExhausted?: ((runId: string) => boolean) | undefined;
   /** Refuses a start that would work without the Windows sandbox before the person allowed it. */

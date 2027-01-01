@@ -514,13 +514,15 @@ describe("jira.draft-stage (#4178)", () => {
 
   it("has no item-count limit: 1,200 items stage in pages and resolve to exactly those items", async () => {
     const h = harness();
+    // One invocation stages all pages. Keep the same transport so its metadata memo spans pages.
+    const templates = permissiveJiraTemplates(["SYN"], SYNTHETIC_ISSUE_TYPES);
+    const target = connection(templates);
+    const context = { ...CONTEXT };
     let draftId: string | undefined;
     for (let from = 0; from < 1200; from += JIRA_DRAFT_PAGE_ITEMS_MAX) {
-      const staged = await h.stage(
-        draftId === undefined
-          ? { items: page(from, JIRA_DRAFT_PAGE_ITEMS_MAX) }
-          : { draftId, items: page(from, JIRA_DRAFT_PAGE_ITEMS_MAX) },
-      ); // NOSONAR typescript:S9382 -- each page extends the draft the previous page returned
+      const items = page(from, JIRA_DRAFT_PAGE_ITEMS_MAX);
+      const args = draftId === undefined ? { items } : { draftId, items };
+      const staged = await executeJiraDraftStageTool(args, context, target, h.deps); // NOSONAR typescript:S9382 -- each page extends the draft the previous page returned
       expect(staged.isError).toBeUndefined();
       draftId = text(staged.data.draftId);
     }

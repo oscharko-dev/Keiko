@@ -39,7 +39,7 @@ export function createWindowChunkFallback(
         </StagePlaceholder>
         {stalled ? (
           <>
-            <button type="button" className="lk-btn" onClick={reload}>
+            <button type="button" className="lk-btn lk-btn-ghost" onClick={reload}>
               {t("shell.error.reload")}
             </button>
             <LazySupportReportButton />

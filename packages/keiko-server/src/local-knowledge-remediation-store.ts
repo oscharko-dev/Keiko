@@ -87,7 +87,12 @@ export function openRemediationStore(options: OpenRemediationStoreOptions): Stor
   const store = openKnowledgeStore(
     protection === undefined ? { dbPath, logSink } : { dbPath, protection, logSink },
   );
-  recoverAbandonedIndexingJobs(store);
+  try {
+    recoverAbandonedIndexingJobs(store);
+  } catch (error) {
+    store.close();
+    throw error;
+  }
   return {
     store,
     close: (): void => {

@@ -11,6 +11,7 @@ import { editorAgentRegistry } from "../editor/agentSessionRegistry.js";
 import type { VerifiedCommitMessageVerdict } from "../gitDelivery/verifiedCommitTypes.js";
 import { resolveGovernedCommitMessagePolicyDecision } from "../gitDelivery/commitPolicySettings.js";
 import { resolveProjectWorkspace } from "../gitDelivery/execution.js";
+import { githubRepositoryOrigin } from "../github/repositoryOrigin.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import type { VerifiedCommitRuntimeDependencies } from "./productionVerifiedCommitRuntime.js";
 
@@ -24,7 +25,17 @@ export type VerifiedCommitCompositionDeps = Pick<
   | "editorSettingsControl"
   | "env"
   | "activityLog"
->;
+> &
+  GitHubOriginOwners;
+
+/**
+ * Named by every composition, also where one of them is `undefined`: without them each connected
+ * GitHub server reads as a foreign one, which no type error and no failed start would show.
+ */
+export interface GitHubOriginOwners {
+  readonly githubPods: UiHandlerDeps["githubPods"];
+  readonly serverPrincipal: UiHandlerDeps["serverPrincipal"];
+}
 
 const GIT_DELIVERY_BUFFERS_CHECKED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
@@ -62,7 +73,12 @@ export function createProductionVerifiedCommitDependencies(
   return {
     snapshots,
     mutationDeps: deps,
-    execution: { processEnv: deps.env, activityLog: deps.activityLog ?? processServerLogSink() },
+    execution: {
+      processEnv: deps.env,
+      activityLog: deps.activityLog ?? processServerLogSink(),
+      resolveOrigin: (remoteUrl, onUnrecognised) =>
+        githubRepositoryOrigin(deps, remoteUrl, onUnrecognised),
+    },
     resolveWorkspace: (root) => resolveProjectWorkspace(deps, root),
     buffersClean: (root, runId) => verifiedCommitBuffersClean(deps, root, runId),
     // #3390: return the full validation (not just `.ok`) so a "blocked"/"message-policy" result

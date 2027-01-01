@@ -98,3 +98,4 @@ export {
   type DependencyRegistry,
   type ScopedDependencyRegistry,
 } from "./registryEgress.js";
+export type { DependencyRegistryResolution } from "./dependencies.js";

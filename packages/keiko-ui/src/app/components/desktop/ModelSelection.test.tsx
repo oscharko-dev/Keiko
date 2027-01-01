@@ -281,7 +281,9 @@ describe("ChatWindow no-eligible-models error (AC #1)", () => {
         draft: "Waiting draft",
       }),
     );
-    expect(screen.getByRole("combobox", { name: "Models" })).toHaveTextContent("Loading models");
+    expect(screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u })).toHaveTextContent(
+      "Loading models",
+    );
     expect(screen.queryByText(/No conversation model is currently available/i)).toBeNull();
     expect(screen.getByRole("button", { name: "Send message" })).toHaveAttribute(
       "aria-disabled",
@@ -294,14 +296,14 @@ describe("ChatWindow no-eligible-models error (AC #1)", () => {
     renderWindow(
       makeSession({ noEligibleModels: true, selectedModel: undefined, activeChat: makeChat() }),
     );
-    const alert = screen.getByText(/No conversation model is currently available/i, {
-      selector: '[role="alert"]',
+    const alert = screen.getByRole("alert", {
+      name: /No conversation model is currently available/i,
     });
     expect(alert).toHaveAttribute("role", "alert");
     expect(alert).toBeInTheDocument();
     expect(alert.textContent).toMatch(/Settings/i);
     expect(alert.id).not.toBe("");
-    expect(screen.getByRole("combobox", { name: "Models" })).toHaveAttribute(
+    expect(screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u })).toHaveAttribute(
       "aria-describedby",
       alert.id,
     );
@@ -324,7 +326,7 @@ describe("ChatWindow no-eligible-models error (AC #1)", () => {
         error: "Synthetic catalog transport failure",
       }),
     );
-    const picker = screen.getByRole("combobox", { name: "Models" });
+    const picker = screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u });
     expect(picker).toHaveTextContent("Model list unavailable");
     expect(picker).toBeEnabled();
     expect(screen.queryByText(/No conversation model is currently available/i)).toBeNull();
@@ -358,7 +360,7 @@ describe("ChatWindow no-eligible-models error (AC #1)", () => {
         models: [embeddingModel("text-embedding-3-large"), chatModel("gpt-oss")],
       }),
     );
-    await user.click(screen.getByRole("combobox", { name: "Models" }));
+    await user.click(screen.getByRole("combobox", { name: /^(?:Models$|Chat model: )/u }));
     expect(await screen.findByRole("option", { name: "gpt-oss" })).toBeInTheDocument();
     expect(screen.queryByRole("option", { name: "text-embedding-3-large" })).toBeNull();
   });

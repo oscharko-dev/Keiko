@@ -149,6 +149,7 @@ const REASON_GROUPS = {
   "chat.git.reason.nothingToUnstage": ["nothing-staged-to-unstage"],
   "chat.git.reason.someUnchanged": ["some-paths-unchanged"],
   "chat.git.reason.someNotStaged": ["some-paths-not-staged"],
+  "chat.git.reason.takesUnnamed": ["takes-unnamed-changes"],
   "chat.git.reason.pathNotFound": ["path-not-found"],
   "chat.git.reason.messagePolicy": ["message-policy"],
   "chat.git.reason.conflictMarkers": ["unresolved-conflict-markers"],
@@ -160,6 +161,7 @@ const REASON_GROUPS = {
   "chat.git.reason.noRemote": ["no-remote", "remote-alias-missing"],
   "chat.git.reason.noUpstream": ["no-upstream", "no-upstream-configured"],
   "chat.git.reason.nothingToPush": ["nothing-to-push"],
+  "chat.git.reason.sendingSwitchedOff": ["sending-switched-off"],
   "chat.git.reason.uncommittedChanges": [
     "dirty-worktree",
     "untracked-files-impacted",
@@ -193,6 +195,7 @@ const REASON_GROUPS = {
     "remote-unreachable",
     "network-failure",
   ],
+  "chat.git.reason.noAnswer": ["no-answer"],
   "chat.git.reason.timedOut": ["timeout", "timed-out"],
   "chat.git.reason.checkoutTimedOut": ["checkout-timed-out"],
   "chat.git.reason.changedSinceReview": [

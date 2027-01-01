@@ -3,6 +3,8 @@ import {
   GIT_DIFF_TRUNCATION_MAX_OVERAGE_BYTES,
   GIT_REPOSITORY_SCHEMA_VERSION,
   GIT_STATUS_CODES,
+  GIT_MESSAGE_MAX_CHARS,
+  isBoundedGitMessage,
   isSafeGitRefName,
   validateGitRepositoryDiffResponse,
   validateGitRepositoryStatusResponse,
@@ -71,6 +73,29 @@ function makeValidDiffResponse(overrides: Record<string, unknown> = {}): Record<
 }
 
 describe("git repository wire validators", () => {
+  it.each([-1, 0.1, "1", null, Infinity])(
+    "rejects an invalid hidden count %s",
+    (hiddenKeikoCount) => {
+      expect(
+        validateGitRepositoryStatusResponse(makeValidStatusResponse({ hiddenKeikoCount })).ok,
+      ).toBe(false);
+    },
+  );
+
+  it("checks the hidden-descendant marker on a bounded Git window response", () => {
+    const read = (
+      containsHiddenKeikoFiles: unknown,
+    ): ReturnType<typeof validateGitRepositoryStatusResponse> =>
+      validateGitRepositoryStatusResponse(
+        makeValidStatusResponse({
+          hiddenKeikoCount: 2,
+          changes: [makeChange({ containsHiddenKeikoFiles })],
+        }),
+      );
+    expect(read(true).ok).toBe(true);
+    expect(read("false").ok).toBe(false);
+  });
+
   it("accepts a bounded status response with staged, unstaged, and untracked changes", () => {
     expect(
       validateGitRepositoryStatusResponse({
@@ -223,6 +248,14 @@ describe("status response: reason, message, repositoryRoot, branch, changes/maxC
     );
     expect(result.ok).toBe(false);
     if (!result.ok) expect(result.reasons).toContain("reason invalid");
+  });
+
+  it("bounds the wire shape while the server selects the Git explanation", () => {
+    expect(isBoundedGitMessage(undefined)).toBe(true);
+    expect(isBoundedGitMessage("x".repeat(GIT_MESSAGE_MAX_CHARS))).toBe(true);
+    expect(isBoundedGitMessage("fatal: synthetic failure on a private remote")).toBe(true);
+    expect(isBoundedGitMessage("")).toBe(false);
+    expect(isBoundedGitMessage("text\u0000more")).toBe(false);
   });
 
   it("rejects a non-string message, and one over the character cap", () => {
@@ -482,6 +515,18 @@ describe("isSafeGitRefName", () => {
 describe("optional complete Git directory metadata", () => {
   it("accepts additive complete metadata without requiring it on legacy envelopes", () => {
     expect(validateGitRepositoryStatusResponse(makeValidStatusResponse()).ok).toBe(true);
+    for (const owner of ["a".repeat(64), "7".repeat(64)]) {
+      expect(
+        validateGitRepositoryStatusResponse(makeValidStatusResponse({ commitDraftOwner: owner }))
+          .ok,
+      ).toBe(true);
+    }
+    for (const owner of [123, "g".repeat(64), "a".repeat(63), "", null]) {
+      expect(
+        validateGitRepositoryStatusResponse(makeValidStatusResponse({ commitDraftOwner: owner }))
+          .ok,
+      ).toBe(false);
+    }
     expect(
       validateGitRepositoryStatusResponse(
         makeValidStatusResponse({ selectedRootIgnored: true, untrackedDirectories: ["new"] }),

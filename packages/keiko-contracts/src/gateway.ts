@@ -885,8 +885,9 @@ export interface GatewayRequest {
   /**
    * Internal, server-chosen preference for how much reasoning a mechanical call should spend.
    * `"off"` asks an OpenAI-compatible adapter for the wire-only `reasoning_effort: "none"`; `"low"`
-   * asks for `"low"`, and only from a deployment the adapter has seen reasoning in an earlier answer,
-   * so it never switches reasoning on for a model that answers without it (#4844). Either applies
+   * asks for `"low"`, and only from a model whose capability lists that level or a deployment the
+   * adapter has seen reasoning in an earlier answer, so it never switches reasoning on for an
+   * undeclared model that answers without it (#4844). Either applies
    * only when no explicit `reasoningEffort` or provider requirement already decides. It is
    * deliberately not a `ModelReasoningEffort` value and never user-selectable (#3640); a provider
    * that rejects the parameter is retried once without it, and that deployment is not asked again.

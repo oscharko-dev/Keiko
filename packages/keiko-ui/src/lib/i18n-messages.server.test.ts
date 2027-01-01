@@ -64,6 +64,15 @@ describe("server messages in the interface language", () => {
 });
 
 describe("germanServerMessage", () => {
+  it("gives a connector Pod the Sync action in German", () => {
+    expect(
+      germanServerMessage(
+        "connector-sync-required",
+        "Use Sync to update this Knowledge Pod from its connection.",
+      ),
+    ).toBe("Verwende Sync, um diesen Knowledge Pod über seine Verbindung zu aktualisieren.");
+  });
+
   it("translates a sentence with a variable part without repeating the id", () => {
     expect(germanServerMessage("NOT_FOUND", "Capsule not found: cap-42")).toBe(
       "Dieser Knowledge Pod existiert nicht mehr.",
@@ -101,6 +110,46 @@ describe("germanServerMessage", () => {
     expect(germanServerMessage("CLARIFICATION_NEEDED", question)).toBe(question);
   });
 
+  it.each([
+    [
+      "MIGRATION_POD_UNKNOWN",
+      "A chosen Knowledge Pod no longer exists. Check the choices and start again.",
+      "Prüfe deine Auswahl",
+    ],
+    [
+      "search-model-changed",
+      "The search model changed while the capsule was being processed. Process it again.",
+      "Lies den Knowledge Pod erneut ein",
+    ],
+    [
+      "LOCAL_KNOWLEDGE_CONFLICT",
+      "A sync is running for this capsule.",
+      "wird gerade synchronisiert",
+    ],
+    ["LOCAL_KNOWLEDGE_CONFLICT", "Confirm removal of this source.", "diese Quelle entfernen"],
+    [
+      "LOCAL_KNOWLEDGE_CONFLICT",
+      "Confirm removal of these documents.",
+      "diese Dokumente entfernen",
+    ],
+  ])("localizes a specific Pod refusal: %s (%s)", (code, message, action) => {
+    expect(germanServerMessage(code, message)).toContain(action);
+  });
+
+  // FU-1220-11.14: the question about a new repository showed the server's English reason.
+  it("says in German why a folder was not initialized as a repository", () => {
+    const route = readFileSync(
+      join(SERVER_SOURCE, "gitDelivery/repositoryInitializationRoutes.ts"),
+      "utf8",
+    );
+    const reasons = [...route.matchAll(/errorResult\(\s*\d+,\s*"(GIT_[A-Z_]+)",\s*"([^"]+)"/gu)];
+    // The interface sends neither a malformed nor an oversized request.
+    const reachable = reasons.filter(([, code = ""]) => !/BAD_REQUEST|TOO_LARGE/u.test(code));
+    expect(reachable).toHaveLength(7);
+    for (const [, code = "", sentence = ""] of reachable)
+      expect(germanServerMessage(code, sentence)).not.toContain("Technische Meldung");
+  });
+
   it("asks for a search model when none is set up for this pod", () => {
     for (const step of ["indexing", "refreshing"]) {
       expect(
@@ -110,6 +159,24 @@ describe("germanServerMessage", () => {
         ),
       ).toMatch(/^Es ist kein Suchmodell verfügbar\./u);
     }
+  });
+
+  // FU-1219-44.2: a refused file read as a refused folder, although its folder is allowed.
+  it("tells a refused file from a refused location", () => {
+    expect(
+      germanServerMessage(
+        "INVALID_REQUEST",
+        "At least one selected file is not allowed and cannot be indexed.",
+      ),
+    ).toBe(
+      "Mindestens eine ausgewählte Datei ist gesperrt. Keiko liest sie nicht ein. Wähle eine andere Datei.",
+    );
+    expect(
+      germanServerMessage(
+        "INVALID_REQUEST",
+        "Source path is in a denied location and cannot be indexed.",
+      ),
+    ).toMatch(/^Dieser Ort ist gesperrt\./u);
   });
 
   it("says an unexpected status in German", () => {

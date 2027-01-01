@@ -182,6 +182,22 @@ describe("createCodingAppSessionChannel", () => {
     expect(channel.signOut(cookieToken)).toBe(false);
   });
 
+  it("a sign-out after the time ran out is still a decision against keeping anything", () => {
+    let now = 1_000;
+    const channel = createCodingAppSessionChannel({
+      registry: createSessionRegistry({ now: () => now, idleTtlMs: 100 }),
+      pairingPort: createFakeSessionPairingPort(),
+    });
+    const paired = channel.pair(fakePairingRequestBody());
+    if (!paired.paired) throw new Error("expected pairing to succeed");
+    const sessionId = paired.cookieToken.split(".")[0] ?? "";
+    now = 1_100;
+    expect(channel.isSessionLive?.(sessionId, 0)).toBe(false);
+    expect(channel.sessionRanOut?.(sessionId, 0)).toBe(true);
+    expect(channel.signOut(paired.cookieToken)).toBe(false);
+    expect(channel.sessionRanOut?.(sessionId, 0)).toBe(false);
+  });
+
   it("streams bounded updates and detaches when rotation invalidates the original cookie", () => {
     const live = liveSource();
     const { channel, cookieToken } = pairedChannel(live.source);

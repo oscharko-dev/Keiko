@@ -177,6 +177,11 @@ describe("which sentence a producer reason reaches, in the rendered catalogs", (
       "Keiko kann nicht sagen, ob Git diese Änderung vorgenommen hat. Nach dem Git-Status fragen.",
     ],
     [
+      "no-answer",
+      "The server's answer didn't arrive. The commits may already be there. Fetch before you push again.",
+      "Die Antwort des Servers fehlt. Die Commits sind vielleicht schon dort. Rufe den Stand ab, bevor du erneut pushst.",
+    ],
+    [
       "destination-not-allowed",
       "Keiko does not push to this address. Remove the login or password from the remote address, or use an address whose host Keiko can check.",
       "Keiko pusht nicht an diese Adresse. Login oder Passwort aus der Remote-Adresse entfernen oder eine Adresse verwenden, deren Host Keiko prüfen kann.",

@@ -8,8 +8,8 @@
 // into `installationDenialCause`, the one predicate every root check already passes through (the
 // Files and Git read surface, project registration, the starting-project choice, restore and the
 // Coding Workbench's local binding), so none of them can disagree.
-import { homedir } from "node:os";
-import { isAbsolute, join, resolve } from "node:path";
+import { homedir, userInfo } from "node:os";
+import { isAbsolute, join, resolve, win32 } from "node:path";
 import { resolveRuntimeStateDir } from "@oscharko-dev/keiko-activity-log";
 
 type Env = Readonly<Record<string, string | undefined>>;
@@ -43,9 +43,16 @@ function environmentFolders(env: Env, cwd: string): string[] {
   return folders;
 }
 
+/** Reserve the Windows scratch namespace before its first allocation, also for other installs. */
+export const WINDOWS_UNDO_DIRECTORY = "Koc";
+
+export function windowsUndoParent(profile: string): string {
+  return win32.join(profile, "AppData", "Local", WINDOWS_UNDO_DIRECTORY);
+}
+
 /** Every data folder of the running Keiko, announced and derived, without duplicates. */
 export function keikoDataFolders(env: Env = process.env, cwd: string = process.cwd()): string[] {
-  return [
-    ...new Set([...announcedFolders, ...environmentFolders(env, cwd)].map((f) => resolve(f))),
-  ];
+  const folders = [...announcedFolders, ...environmentFolders(env, cwd)];
+  if (process.platform === "win32") folders.push(windowsUndoParent(userInfo().homedir));
+  return [...new Set(folders.map((f) => resolve(f)))];
 }

@@ -1,5 +1,6 @@
 import { parseRuntimeLoopbackServiceEndpoint } from "@oscharko-dev/keiko-sandbox";
 import {
+  isOpenCodePrompt,
   OPENCODE_TURN_ORIGIN_METADATA,
   type KeikoContinuationOrigin,
 } from "./opencodeTurnOrigin.js";
@@ -63,7 +64,7 @@ const TAIL_PAGE_SIZE = 50;
 const MAX_MESSAGE_PAGES = 64;
 const MAX_MESSAGES = 4096;
 const MAX_TAIL_PAGES = Math.ceil(MAX_MESSAGES / TAIL_PAGE_SIZE) + 1;
-// How many older pages a window past the bound reads to find the user message its newest messages
+// How many older pages a window past the bound reads to find the prompt its newest messages
 // answer, holding only that one message (#4279).
 const MAX_PARENT_SEARCH_PAGES = 64;
 const MAX_EVENT_FRAME_BYTES = 1024 * 1024;
@@ -246,7 +247,7 @@ export function classifyOpenCodeV2PromptFailure(error: unknown): OpenCodeV2Promp
 
 /**
  * One file a session turn changed, in the closed shape Keiko reads. The runtime's patch text is
- * dropped at this boundary, so a diff can be counted and logged without ever carrying file content.
+ * dropped unless a private selective undo asks for it. Never log the patch.
  */
 /**
  * A shell command the runtime runs for the workspace (`shell.list`): its id and, when the runtime
@@ -281,6 +282,8 @@ export interface OpenCodeV2OAuthAttempt {
 export type OpenCodeV2OAuthAttemptStatus = "pending" | "complete" | "failed" | "expired";
 
 export interface OpenCodeV2FileDiff {
+  /** Private, only while preparing a scoped undo. */
+  readonly patch?: string | undefined;
   readonly file: string;
   readonly status: "added" | "deleted" | "modified";
   readonly additions: number;
@@ -312,6 +315,7 @@ export interface OpenCodeV2HttpClient {
   createSession(
     directory: string,
     signal?: AbortSignal,
+    kind?: "readiness",
   ): Promise<Readonly<Record<string, unknown>>>;
   sessions(signal?: AbortSignal): Promise<readonly Readonly<Record<string, unknown>>[]>;
   messages(
@@ -441,6 +445,7 @@ export interface OpenCodeV2HttpClient {
     signal?: AbortSignal,
     from?: string,
     to?: string,
+    patchPaths?: ReadonlySet<string>,
   ): Promise<readonly OpenCodeV2FileDiff[]>;
   /**
    * Rewinds the session to just before a user message and restores the files its turn changed
@@ -452,6 +457,7 @@ export interface OpenCodeV2HttpClient {
     sessionId: string,
     messageId: string,
     signal?: AbortSignal,
+    files?: boolean,
   ): Promise<OpenCodeV2StagedRevert>;
   /** Makes a staged revert final (`POST .../revert/commit`, `session.revert.commit`). */
   commitRevert(sessionId: string, signal?: AbortSignal): Promise<void>;
@@ -774,8 +780,20 @@ function fileDiffStatus(value: unknown): OpenCodeV2FileDiff["status"] {
   return value;
 }
 
-/** Keeps only the closed fields of every entry; the patch text is never copied. */
-function fileDiffs(value: unknown): readonly OpenCodeV2FileDiff[] {
+/** Keep complete patches only for a scoped workspace transaction. */
+function completePatch(
+  path: string,
+  patchPaths: ReadonlySet<string> | undefined,
+  diff: Readonly<Record<string, unknown>> | undefined,
+): string | undefined {
+  if (!patchPaths?.has(path)) return undefined;
+  return diff?.more !== true && typeof diff?.patch === "string" ? diff.patch : undefined;
+}
+
+function fileDiffs(
+  value: unknown,
+  patchPaths?: ReadonlySet<string>,
+): readonly OpenCodeV2FileDiff[] {
   if (!Array.isArray(value) || value.length > MAX_DIFF_FILES) {
     throw new Error("opencode-v2-envelope-invalid");
   }
@@ -785,8 +803,10 @@ function fileDiffs(value: unknown): readonly OpenCodeV2FileDiff[] {
     if (typeof file !== "string" || file.length === 0 || file.length > MAX_DIFF_PATH_CHARS) {
       throw new Error("opencode-v2-envelope-invalid");
     }
+    const patch = completePatch(file, patchPaths, diff);
     return {
       file,
+      ...(patch === undefined ? {} : { patch }),
       status: fileDiffStatus(diff?.status),
       additions: nonNegativeInteger(diff?.additions),
       deletions: nonNegativeInteger(diff?.deletions),
@@ -1392,7 +1412,7 @@ function nextMessagesCursor(
   return next;
 }
 
-/** Where the read past the bound stopped, so the user message before its window can be found. */
+/** Where the read past the bound stopped, so the prompt before its window can be found. */
 interface OlderPages {
   readonly request: V2Request;
   readonly base: string;
@@ -1402,9 +1422,9 @@ interface OlderPages {
 }
 
 // The newest messages that fit the bound, oldest first. An assistant message is projected against
-// the user message it answers, so the window opens on a user message. When the newest messages
+// the prompt it answers, so the window opens on a prompt. When the newest messages
 // hold none (one long autonomous turn of more messages than the bound), the window opens on the
-// nearest older user message instead, followed by the newest messages: everything between them is
+// nearest older prompt instead, followed by the newest messages: everything between them is
 // left out, which the truncation says. Without it the window was empty, so the run showed nothing
 // and every later read was a complete one again (#4279).
 async function newestWindow(
@@ -1412,20 +1432,16 @@ async function newestWindow(
   older: OlderPages | undefined,
 ): Promise<OpenCodeV2MessageWindow> {
   const kept = newestFirst.slice(0, MAX_MESSAGES).reverse();
-  const firstUser = kept.findIndex(isUserMessage);
-  if (firstUser >= 0) return { messages: kept.slice(firstUser), truncated: true };
+  const firstPrompt = kept.findIndex(isOpenCodePrompt);
+  if (firstPrompt >= 0) return { messages: kept.slice(firstPrompt), truncated: true };
   const parent =
-    newestFirst.slice(MAX_MESSAGES).find(isUserMessage) ??
-    (older === undefined ? undefined : await olderUserMessage(older));
+    newestFirst.slice(MAX_MESSAGES).find(isOpenCodePrompt) ??
+    (older === undefined ? undefined : await olderPrompt(older));
   return { messages: parent === undefined ? [] : [parent, ...kept.slice(1)], truncated: true };
 }
 
-function isUserMessage(message: Readonly<Record<string, unknown>>): boolean {
-  return message.type === "user";
-}
-
-/** The newest user message older than the pages read so far, reading at most a bounded number. */
-async function olderUserMessage(
+/** The newest prompt older than the pages read so far, reading at most a bounded number. */
+async function olderPrompt(
   older: OlderPages,
   page = 0,
   response = older.response,
@@ -1439,9 +1455,9 @@ async function olderUserMessage(
     older.signal,
   );
   const batch = arrayEnvelope(next);
-  const parent = batch.find(isUserMessage);
+  const parent = batch.find(isOpenCodePrompt);
   if (parent !== undefined || batch.length < MESSAGE_PAGE_SIZE) return parent;
-  return olderUserMessage(older, page + 1, next);
+  return olderPrompt(older, page + 1, next);
 }
 
 interface SessionPage {
@@ -1557,14 +1573,14 @@ export function createOpenCodeV2HttpClient(
         signal,
         options.eventIdleTimeoutMs ?? DEFAULT_EVENT_IDLE_TIMEOUT_MS,
       ),
-    createSession: async (directory, signal): Promise<Readonly<Record<string, unknown>>> => {
+    createSession: async (directory, signal, kind): Promise<Readonly<Record<string, unknown>>> => {
       if (!isLocalAbsolutePath(directory)) throw new Error("opencode-v2-directory-invalid");
       return objectEnvelope(
         await request(
           "POST",
           "/api/session",
           {
-            title: "Keiko governed runtime",
+            title: kind === "readiness" ? "Keiko runtime readiness" : "Keiko governed runtime",
             location: { directory },
           },
           signal,
@@ -1673,8 +1689,14 @@ export function createOpenCodeV2HttpClient(
         signal,
       );
     },
-    sessionDiff: async (sessionId, signal, from, to): Promise<readonly OpenCodeV2FileDiff[]> => {
-      // `context=0` asks for hunks without surrounding lines: the patch text is discarded anyway.
+    sessionDiff: async (
+      sessionId,
+      signal,
+      from,
+      to,
+      patchPaths,
+    ): Promise<readonly OpenCodeV2FileDiff[]> => {
+      // Request zero context to keep even private, selective reads bounded.
       const since =
         (from === undefined ? "" : `&from=${safeMessageId(from)}`) +
         (to === undefined ? "" : `&to=${safeMessageId(to)}`);
@@ -1684,15 +1706,15 @@ export function createOpenCodeV2HttpClient(
         undefined,
         signal,
       );
-      return fileDiffs(envelope(response));
+      return fileDiffs(envelope(response), patchPaths);
     },
-    stageRevert: async (sessionId, messageId, signal) =>
+    stageRevert: async (sessionId, messageId, signal, files = true) =>
       stagedRevert(
         objectEnvelope(
           await request(
             "POST",
             `/api/session/${safeSessionId(sessionId)}/revert/stage`,
-            { messageID: safeMessageId(messageId), files: true },
+            { messageID: safeMessageId(messageId), files },
             signal,
           ),
         ),

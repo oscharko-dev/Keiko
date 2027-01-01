@@ -530,6 +530,8 @@ export interface GitDeliveryExecutionResult {
   readonly signing?: GitCommitSigningDecision | undefined;
   // Set with `signing: "unknown-fail-closed"`: the closed class of the failed configuration read.
   readonly signingReadFailure?: GitCommitSigningReadFailure | undefined;
+  // Set by an unstage only: how many staged renames it took back, each with its old name.
+  readonly renameSourceCount?: number | undefined;
   // Set on a success only: a closed fact the person is told about (never text).
   readonly completionNote?: GitDeliveryExecutionNote | undefined;
 }
@@ -793,8 +795,16 @@ export function isGitDeliveryExecutionResult(value: unknown): value is GitDelive
     isUndefinedOr(isNonEmptyString)(value.externalId) &&
     isUndefinedOr(isGitDeliveryExecutionErrorCode)(value.errorCode) &&
     isUndefinedOr(isPartialDetail)(value.partialDetail) &&
+    hasExecutionFacts(value)
+  );
+}
+
+// The optional closed facts one kind of action adds to its result.
+function hasExecutionFacts(value: Record<string, unknown>): boolean {
+  return (
     isUndefinedOr(isCommitSigningDecision)(value.signing) &&
     isUndefinedOr(isCommitSigningReadFailure)(value.signingReadFailure) &&
+    isUndefinedOr(isNonNegativeInteger)(value.renameSourceCount) &&
     isUndefinedOr(isExecutionNote)(value.completionNote)
   );
 }

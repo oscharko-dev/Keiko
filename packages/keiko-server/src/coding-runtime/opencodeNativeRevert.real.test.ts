@@ -14,11 +14,7 @@ import { dirname, join } from "node:path";
 import type { Readable } from "node:stream";
 import { DatabaseSync } from "node:sqlite";
 import { describe, expect, it } from "vitest";
-import {
-  buildRuntimeGatewaySeatbeltCommand,
-  createRuntimeGatewayConfinement,
-  resolveDarwinGitExecutable,
-} from "@oscharko-dev/keiko-sandbox";
+import { createRuntimeGatewayConfinement } from "@oscharko-dev/keiko-sandbox";
 import { buildOpenCodeLaunchProfile, openCodeConfigDirectory } from "./opencodeLaunchProfile.js";
 import { createGeneratedOpenCodeV2Plugins } from "./opencodeRuntimeAdapter.js";
 import {
@@ -45,6 +41,12 @@ import {
   assertRealBinaryOpenCodeIdentity,
   realBinaryOpenCodeIdentity,
 } from "../test-support/opencode-real-binary-identity.js";
+import {
+  expectNativeFixtureHost,
+  fixtureHostEnvironment,
+  fixtureHostGit,
+  fixtureRuntimeCommand,
+} from "./opencodeRealRuntimeFixture/_support.js";
 
 /**
  * Original-runtime proof of the undo semantics Keiko maps onto (B3, S04): the pinned native
@@ -255,7 +257,7 @@ function createFixture(): Fixture {
   mkdirSync(workspace, { recursive: true });
   mkdirSync(state, { recursive: true, mode: 0o700 });
   writeFileSync(join(workspace, FIXTURE_FILE), ORIGINAL_CONTENT);
-  const git = resolveDarwinGitExecutable();
+  const git = fixtureHostGit();
   const env = hermeticGitEnvironment(state, git.path);
   const identity = ["-c", "user.name=fixture", "-c", "user.email=fixture@example.invalid"];
   for (const args of [
@@ -303,24 +305,28 @@ function launch(
   writeFileSync(join(configRoot, "opencode.json"), profile.config, { mode: 0o600 });
   for (const [name, source] of Object.entries(createGeneratedOpenCodeV2Plugins("native")))
     writeFileSync(join(configRoot, "plugins", `${name}.ts`), source, { mode: 0o600 });
-  const git = resolveDarwinGitExecutable();
-  const policy = createRuntimeGatewayConfinement({
-    gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
-    runId: "run-native-revert",
-    treeBindingId: "a".repeat(64),
-    envelopeDigest: "b".repeat(64),
-    runtimeArtifactDigest: "c".repeat(64),
-    modelProfileDigest: "d".repeat(64),
-    profile: "keiko-native",
-    filesystem: {
-      workspaceRoot: fixture.workspace,
-      workspaceAccess: "read-write",
-      privateStateRoot: fixture.state,
-      runtimeReadRoot: runtimeRoot,
-      protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
-    },
-  });
-  const command = buildRuntimeGatewaySeatbeltCommand(policy, binary, profile.args, git.path);
+  const git = fixtureHostGit();
+  const command = fixtureRuntimeCommand(
+    () =>
+      createRuntimeGatewayConfinement({
+        gatewayUrl: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
+        runId: "run-native-revert",
+        treeBindingId: "a".repeat(64),
+        envelopeDigest: "b".repeat(64),
+        runtimeArtifactDigest: "c".repeat(64),
+        modelProfileDigest: "d".repeat(64),
+        profile: "keiko-native",
+        filesystem: {
+          workspaceRoot: fixture.workspace,
+          workspaceAccess: "read-write",
+          privateStateRoot: fixture.state,
+          runtimeReadRoot: runtimeRoot,
+          protectedWriteRoots: [openCodeConfigDirectory(fixture.state)],
+        },
+      }),
+    binary,
+    profile.args,
+  );
   const password = profile.env.OPENCODE_SERVER_PASSWORD;
   if (password === undefined) throw new Error("fixture-password-missing");
   return {
@@ -329,7 +335,7 @@ function launch(
       cwd: fixture.workspace,
       env: {
         ...profile.env,
-        PATH: `${dirname(git.path)}:/usr/bin:/bin`,
+        ...fixtureHostEnvironment(git.path),
         KEIKO_MODEL_GATEWAY_URL: `http://127.0.0.1:${String(stubs.gateway.port)}/v1`,
         KEIKO_MODEL_GATEWAY_CAPABILITY: GATEWAY_CAPABILITY,
         KEIKO_TOOL_FACADE_URL: `http://127.0.0.1:${String(stubs.facade.port)}/native-policy`,
@@ -416,7 +422,7 @@ interface Run {
 async function withRun(body: (run: Run) => Promise<void>): Promise<void> {
   if (BINARY === undefined || RESOURCE_ROOT === undefined)
     throw new Error("fixture-binary-missing");
-  expect(process.platform).toBe("darwin");
+  expectNativeFixtureHost();
   const fixture = createFixture();
   const [gateway, facade] = [await startGateway(), await startFacade()];
   const launched = launch(fixture, realpathSync(BINARY), realpathSync(RESOURCE_ROOT), {
@@ -483,6 +489,7 @@ function keikoRevertPort(run: Run): {
   const aborts: number[] = [];
   const port = createOpenCodeRevertRunPort({
     readyRun: () => state,
+    openRecords: undefined,
     abortTask: async (): Promise<boolean> => {
       aborts.push(aborts.length);
       await run.service.client.interrupt(run.sessionId);
@@ -694,6 +701,53 @@ describe("pinned native OpenCode undo semantics", () => {
     180_000,
   );
 
+  it.skipIf(skip)(
+    "stages history alone and applies only admitted files through Restore and commit",
+    async () => {
+      await withRun(async (run) => {
+        const { port, state } = keikoRevertPort(run);
+        const other = "external.txt";
+        await settledTurn(
+          run,
+          state,
+          {
+            name: "shell",
+            arguments: {
+              command: `echo extra >> ${FIXTURE_FILE} && echo outside > ${other}`,
+              description: "Change the witnessed file and a second file",
+            },
+          },
+          "Write both files.",
+        );
+        const edited = workspaceFile(run);
+        const untouched = workspaceFile(run, other);
+        await expect(port.revertState("run")).resolves.toMatchObject({
+          unattributed: { paths: [other] },
+        });
+        await expect(port.revertTurn("run", "undo")).resolves.toMatchObject({
+          ok: true,
+          fileCount: 1,
+        });
+        expect(workspaceFile(run)).toBe(ORIGINAL_CONTENT);
+        expect(workspaceFile(run, other)).toBe(untouched);
+        await expect(port.revertTurn("run", "restore")).resolves.toMatchObject({
+          ok: true,
+          fileCount: 1,
+        });
+        expect(workspaceFile(run)).toBe(edited);
+        expect(workspaceFile(run, other)).toBe(untouched);
+        await expect(port.revertTurn("run", "undo")).resolves.toMatchObject({
+          ok: true,
+          fileCount: 1,
+        });
+        await expect(port.commitStagedRevert("run")).resolves.toBe("committed");
+        expect(workspaceFile(run)).toBe(ORIGINAL_CONTENT);
+        expect(workspaceFile(run, other)).toBe(untouched);
+      });
+    },
+    120_000,
+  );
+
   // r4368344091: Keiko's automatic verification continuation runs as a native turn of its own after
   // the human's edit turn and changes nothing, so the producer's newest-turn diff is empty. The undo
   // must still reach the human's edit: the continuation is marked as continuing that request.
@@ -802,6 +856,8 @@ describe("pinned native OpenCode undo semantics", () => {
       await withRun(async (run) => {
         const { port, state, aborts } = keikoRevertPort(run);
         await settledTurn(run, state, editCall("original", "first"), "First edit.");
+        const unrelated = join(run.fixture.workspace, "person-notes.txt");
+        writeFileSync(unrelated, "An independent note before the second turn.\n");
         await settledTurn(run, state, editCall("first", "second"), "Second edit.");
         expect(await port.revertState("run")).toEqual({
           staged: false,
@@ -810,6 +866,8 @@ describe("pinned native OpenCode undo semantics", () => {
           deletions: 1,
           files: [{ path: FIXTURE_FILE, additions: 1, deletions: 1 }],
         });
+        const unrelatedText = "A later edit to the independent note.\n";
+        writeFileSync(unrelated, unrelatedText);
         expect(await port.revertTurn("run", "undo")).toEqual({
           ok: true,
           fileCount: 1,
@@ -818,6 +876,7 @@ describe("pinned native OpenCode undo semantics", () => {
         });
         // Only the newest turn: the first turn's edit stays.
         expect(workspaceFile(run)).toBe("revert fixture first\n");
+        expect(readFileSync(unrelated, "utf8")).toBe(unrelatedText);
         expect(state.revert).toBeDefined();
         expect(aborts).toEqual([]);
         expect(await port.revertState("run")).toMatchObject({ staged: true, fileCount: 1 });
@@ -827,6 +886,7 @@ describe("pinned native OpenCode undo semantics", () => {
         });
         expect(await port.revertTurn("run", "restore")).toMatchObject({ ok: true, fileCount: 1 });
         expect(workspaceFile(run)).toBe("revert fixture second\n");
+        expect(readFileSync(unrelated, "utf8")).toBe(unrelatedText);
         expect(state.revert).toBeUndefined();
         expect(await port.revertTurn("run", "restore")).toEqual({
           ok: false,

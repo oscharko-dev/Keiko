@@ -58,7 +58,6 @@ import { LEXICAL_ANALYZER_KEY } from "../retrieval/lexical-normalization.js";
 import {
   CONSECUTIVE_TRANSIENT_FAILURE_LIMIT,
   EMBEDDING_GATEWAY_UNAVAILABLE_CODE,
-  INDEXING_INTERNAL_ERROR_CODE,
   runIndexingJob,
 } from "./orchestrator.js";
 import {
@@ -1099,6 +1098,37 @@ describe("runIndexingJob — incremental", () => {
     ).toBeDefined();
   });
 
+  it("keeps the previous file when a listed entry briefly disappears", async () => {
+    await drain(runIndexingJob(buildOptions(fixture)));
+    const { store, capsuleId, sourceId, fs } = fixture;
+    const id = documentIdFor({ capsuleId, sourceId, relativePath: "beta.txt" });
+    const original = readExistingDocumentRow(store._internal.db, capsuleId, id);
+    expect(original).toBeDefined();
+    const logs: KnowledgeLogEvent[] = [];
+    await drain(
+      runIndexingJob(
+        buildOptions(fixture, {
+          workspaceFs: {
+            ...fs,
+            readDir: (...args) => fs.readDir(...args).filter((entry) => entry.name !== "alpha.txt"),
+            realPath: (path): string => {
+              if (path === `${ROOT}/beta.txt`)
+                throw Object.assign(new Error("entry disappeared"), { code: "ENOENT" });
+              return fs.realPath(path);
+            },
+          },
+          logSink: { write: (event): void => void logs.push(event) },
+        }),
+      ),
+    );
+    expect(logs.find((line) => line.op === "indexing.source.completed")?.extra).toMatchObject({
+      vanishedEntryCount: 1,
+    });
+    expect(readExistingDocumentRow(store._internal.db, capsuleId, id)).toEqual(original);
+    const absent = documentIdFor({ capsuleId, sourceId, relativePath: "alpha.txt" });
+    expect(readExistingDocumentRow(store._internal.db, capsuleId, absent)).toBeUndefined();
+  });
+
   it("prunes a deleted document in one source while a document in another source fails and stays", async () => {
     // A failure in one source neither keeps the deleted documents of another one nor takes the
     // failing document itself out of the pod.
@@ -1586,32 +1616,35 @@ describe("runIndexingJob — embedding capability preflight", () => {
     }
   });
 
-  it("keeps chunks and vectors when the pod moved to another model before chunking", async () => {
-    await drain(runIndexingJob(buildOptions(fixture)));
-    const db = fixture.store._internal.db;
-    const capsule = String(fixture.capsuleId);
-    const vectors = countVectorsForCapsule(db, fixture.capsuleId);
-    const chunkIds = (): readonly unknown[] =>
-      db.prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY id").all({ c: capsule });
-    const before = chunkIds();
-    expect(vectors).toBeGreaterThan(0);
+  it.each(["embedding_model_id", "embedding_model_revision", "embedding_space_fingerprint"])(
+    "keeps chunks and vectors when %s changes before chunking",
+    async (column) => {
+      await drain(runIndexingJob(buildOptions(fixture)));
+      const db = fixture.store._internal.db;
+      const capsule = String(fixture.capsuleId);
+      const vectors = countVectorsForCapsule(db, fixture.capsuleId);
+      const chunkIds = (): readonly unknown[] =>
+        db.prepare("SELECT id FROM chunks WHERE capsule_id = :c ORDER BY id").all({ c: capsule });
+      const before = chunkIds();
+      expect(vectors).toBeGreaterThan(0);
 
-    let moved = false;
-    const run = runIndexingJob(
-      buildOptions(fixture, { force: true, chunkingOptions: { maxTokens: 40 } }),
-    );
-    for await (const event of run) {
-      if (event.kind !== "document-discovered" || moved) continue;
-      moved = true;
-      db.prepare("UPDATE capsules SET embedding_model_id = 'moved-model' WHERE id = :c").run({
-        c: capsule,
-      });
-    }
+      let moved = false;
+      const run = runIndexingJob(
+        buildOptions(fixture, { force: true, chunkingOptions: { maxTokens: 40 } }),
+      );
+      for await (const event of run) {
+        if (event.kind !== "document-discovered" || moved) continue;
+        moved = true;
+        db.prepare(`UPDATE capsules SET ${column} = 'moved-model' WHERE id = :c`).run({
+          c: capsule,
+        });
+      }
 
-    expect(moved).toBe(true);
-    expect(chunkIds()).toEqual(before);
-    expect(countVectorsForCapsule(db, fixture.capsuleId)).toBe(vectors);
-  });
+      expect(moved).toBe(true);
+      expect(chunkIds()).toEqual(before);
+      expect(countVectorsForCapsule(db, fixture.capsuleId)).toBe(vectors);
+    },
+  );
 
   it("keeps the vectors a model change wrote during the run when the run restores its snapshot", async () => {
     await drain(runIndexingJob(buildOptions(fixture)));
@@ -2773,11 +2806,24 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
 
     try {
       await drain(runIndexingJob(buildOptions(fixture)));
-      expect(countVectorsForDocument(db, fixture.capsuleId, documentId)).toBeGreaterThan(1);
+      const completeCount = countVectorsForDocument(db, fixture.capsuleId, documentId);
+      expect(completeCount).toBeGreaterThan(1);
+      // A partial index still uses the in-place recovery path.
+      db.prepare(
+        "DELETE FROM vectors WHERE id = (SELECT id FROM vectors WHERE capsule_id = :c AND document_id = :d LIMIT 1)",
+      ).run({ c: fixture.capsuleId, d: documentId });
+      expect(countVectorsForDocument(db, fixture.capsuleId, documentId)).toBe(completeCount - 1);
 
       let beforeRestore: unknown;
+      let heldText = false;
       db.prepare = (sql: string): ReturnType<typeof originalPrepare> => {
-        if (sql.startsWith("DELETE FROM parsed_units")) beforeRestore = persistenceState();
+        if (sql.startsWith("DELETE FROM parsed_units")) {
+          beforeRestore = persistenceState();
+          heldText =
+            originalPrepare(
+              "SELECT 1 FROM sqlite_temp_master WHERE name GLOB 'held_version_*_document_texts'",
+            ).get() !== undefined;
+        }
         if (sql.startsWith("INSERT INTO chunks"))
           throw new Error("injected restore insert failure");
         return originalPrepare(sql);
@@ -2819,9 +2865,15 @@ describe("runIndexingJob — document snapshot restore atomicity", () => {
       expect(events.at(-1)?.kind).toBe("job-failed");
       const row = selectJobById(db, "job-restore-failure");
       expect(row?.status).toBe("failed");
-      expect(row?.last_error_code).toBe(INDEXING_INTERNAL_ERROR_CODE);
+      expect(row?.last_error_code).toBe("PERSISTENCE_FAILED");
       expect(beforeRestore).toBeDefined();
       expect(persistenceState()).toStrictEqual(beforeRestore);
+      expect(heldText).toBe(true);
+      expect(
+        originalPrepare(
+          "SELECT name FROM sqlite_temp_master WHERE name GLOB 'held_version_*'",
+        ).all(),
+      ).toEqual([]);
     } finally {
       db.prepare = originalPrepare;
       fixture.cleanup();
@@ -3958,6 +4010,7 @@ describe("runIndexingJob — activity log", () => {
         "DISCOVERY_FAILED:READ_FAILED",
       );
 
+      expect(log.ops()).not.toContain("indexing.document.restored");
       const line = requireLine(log, "indexing.document.extraction-failed");
       expect(line.level).toBe("warn");
       expect(line.category).toBe("indexing");

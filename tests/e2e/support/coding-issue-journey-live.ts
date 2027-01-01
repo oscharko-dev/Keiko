@@ -1,3 +1,4 @@
+import { openOnlyWorkbench } from "./open-only-workbench.js";
 import { withWorkbenchInformation } from "./workbench-frame-actions.js";
 import { workspaceStorageArgs } from "./workspace-storage.js";
 // #3390 — shared driver for the real-model production-composition journey
@@ -370,11 +371,11 @@ const loadedLiveDesktops = new WeakSet<Page>();
 
 export async function openLiveWorkbench(page: Page, repositoryRoot: string): Promise<void> {
   await openLiveDesktop(page);
-  // The Workbench launcher opens one more Workbench per click, so it is clicked only while none is
-  // open (it carries no pressed state, unlike the tool buttons ensureRailToolOpen drives).
-  if ((await workbenchSurface(page).count()) === 0) {
-    await primaryRail(page).getByRole("button", { name: "Coding Workbench", exact: true }).click();
-  }
+  // The launcher carries no pressed state, unlike the tool buttons ensureRailToolOpen drives.
+  await openOnlyWorkbench(
+    page,
+    primaryRail(page).getByRole("button", { name: "Coding Workbench", exact: true }),
+  );
   await expect(workbenchSurface(page)).toBeVisible();
   await raiseWorkbench(page);
   await selectWorkbenchRepository(page, repositoryRoot);
@@ -805,12 +806,10 @@ async function decideLiveWorkspaceTrust(
     await dialog.getByRole("button", { name: "Trust workspace", exact: true }).click();
     await expect(dialog).toBeHidden({ timeout: 60_000 });
   }
-  // `WorkspaceTrustBanner` renders as role="note" with the mode as its accessible name
-  // (WorkspaceTrustSurfaces.tsx), and only while the root is NOT trusted -- so its absence here is
-  // the interface's own confirmation that the decision took effect. The role and the exact label
-  // matter: a locator naming a role this banner does not use would find nothing and pass vacuously
-  // no matter what the product did.
-  const restricted = page.getByRole("note", { name: "Restricted Mode" });
+  // `WorkspaceTrustBanner` (WorkspaceTrustSurfaces.tsx) renders only while the root is NOT trusted,
+  // on every surface that shows it, under a test id of its own. The Editor window shows none today, so
+  // this count catches a banner that stays elsewhere; the prompt above is what proves the decision.
+  const restricted = page.locator('[data-testid^="workspace-trust-banner-"]');
   const outcome = { decided: true, offered, restricted: (await restricted.count()) > 0 };
   await closeEditorWindow(page);
   return outcome;
@@ -1206,16 +1205,20 @@ export async function startCodingRun(
  * review fetch has bound the evidence, so a visible prompt is regularly not yet answerable; and a
  * window raised over the Coding Workbench makes an otherwise ready control unclickable. Both are
  * states the next tick resolves -- neither is a reason to abandon a paid run. */
-export async function clickWhenActionable(control: Locator): Promise<void> {
-  if (!(await control.isVisible())) return;
-  if (!(await control.isEnabled())) return;
+export async function clickWhenActionable(
+  control: Pick<Locator, "isVisible" | "isEnabled" | "click">,
+): Promise<boolean> {
+  if (!(await control.isVisible())) return false;
+  if (!(await control.isEnabled())) return false;
   try {
     await control.click({ timeout: 5_000 });
+    return true;
   } catch (error) {
     // Occluded, detached, or still settling: the caller polls again in two seconds. The reason is
     // recorded rather than swallowed, so a control that never becomes clickable leaves a trail in
     // the lane log instead of a bare timeout at the end of a paid run.
     process.stderr.write(`[lane] click deferred: ${firstErrorLine(error)}\n`);
+    return false;
   }
 }
 
@@ -1307,8 +1310,10 @@ async function answerQuestionForm(form: Locator): Promise<void> {
       chosen.push("(free text)");
     }
   }
-  process.stderr.write(`[lane] answered runtime question: ${chosen.join(" | ")}\n`);
-  await clickWhenActionable(form.getByRole("button", { name: "Send answer", exact: true }));
+  const send = form.getByRole("button", { name: "Send answer", exact: true });
+  if (await clickWhenActionable(send)) {
+    process.stderr.write(`[lane] answered runtime question: ${chosen.join(" | ")}\n`);
+  }
 }
 
 // A single question whose listed choices answer it shows one button per choice and no Send.
@@ -1317,8 +1322,10 @@ async function answerDirectQuestion(form: Locator): Promise<boolean> {
   const options = await choices.evaluateAll(directChoiceLabels);
   const [answer] = planQuestionAnswers([{ field: 0, options, custom: false }]);
   if (answer?.kind !== "option") return false;
-  process.stderr.write(`[lane] answered runtime question: ${answer.label}\n`);
-  await clickWhenActionable(choices.nth(answer.option));
+  if (await clickWhenActionable(choices.nth(answer.option))) {
+    process.stderr.write(`[lane] answered runtime question: ${answer.label}\n`);
+  }
+  // A deferred direct choice still owns this form. Retry it on the next poll.
   return true;
 }
 

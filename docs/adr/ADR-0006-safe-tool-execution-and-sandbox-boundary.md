@@ -413,7 +413,11 @@ forwarding to non-replay sinks.
 raises `PatchValidationError` and writes nothing; (b) check `signal.aborted` before and during write
 planning — raises `CommandCancelledError` and writes nothing; (c) compute all new file contents in
 memory (pure); (d) write phase with rollback: if any write fails or cancellation is requested after
-a write, the writer attempts to undo completed changes in reverse order. For modification or
+a write, the writer attempts to undo completed changes in reverse order. Once file rollback and
+staging cleanup settle, the writer removes empty parent directories it created, innermost first.
+It proves the directory identities again and leaves directories populated by another writer in
+place. A failed removal with unproven ownership or an I/O failure is an incomplete rollback.
+For modification or
 deletion, the Node writer retains the original in the same directory until the patch commits.
 On Windows a handle without delete sharing can block removal of every hard link to the
 original. The writer checks the original's identity and bytes and attempts a same-name
@@ -545,6 +549,14 @@ Tool `output` strings are redacted at two points:
    names of the worktree snapshot (shown in the action sheet) are shown, and keep the credential
    floor that content a person reads and the model receives keeps. Nothing on this lane is
    evidence or Activity Log content. Content-bearing reads keep the full redactor.
+   Comparing content is not showing it (FU-1231-01.4, 2026-12-31): a redacted committed blob differs
+   from the working file on every masked line, so the staging approval showed +468/-468 for a change
+   Git records as 1/1. `readGitBlobBytesWithin` therefore receives the exact stdout bytes of its
+   `cat-file --batch` run through `onStdoutBytes`, verifies each blob against its object id, and its
+   caller compares and counts them in memory. The `CommandResult` of that run is never used as text, so
+   it takes the credential floor (`machine-metadata`) rather than the full redactor: the one
+   content-bearing read that may, on that condition. Blob
+   text that is shown passes the default all-environment-value scrub first (`scrubGitBlobText`).
    The verification runtime-target probe (`resolveVerificationRuntimeTarget`) uses the `credentials-only` scrub for
    one reason: it runs only a fixed, repository-independent Node metadata script whose output is
    bounded to 1 KiB and parsed against a closed key set, and a host that exports `NODE_VERSION` (the

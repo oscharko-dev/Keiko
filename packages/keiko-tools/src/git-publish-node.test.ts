@@ -14,7 +14,7 @@ import type { GitPublishExecRequest } from "./git-publish-gateway.js";
 import { runLegacyPublishLaneFixture } from "./git-push-cli-regression/_support.js";
 
 // #3394 review: `setUpstreamTracking` is false here so a successful push in these env-forwarding
-// tests never triggers the best-effort tracking follow-up (`applyUpstreamTrackingIfRequested`,
+// tests never triggers the best-effort tracking follow-up (`applyUpstreamTracking`,
 // git-publish-node.ts) — that follow-up is its own, second spawn, and this file's fake spawn shares
 // ONE recorded child across every call (see `recordingSpawn`), so a second spawn here would hang
 // waiting for a "close" event the test never emits a second time. The follow-up itself is covered

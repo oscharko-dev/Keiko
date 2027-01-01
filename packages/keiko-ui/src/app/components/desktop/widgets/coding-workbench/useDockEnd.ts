@@ -56,6 +56,23 @@ function watchContent(region: HTMLElement): Watch {
   };
 }
 
+/**
+ * Notes the region's size. A scroll that arrives while it has another one comes from the browser,
+ * which cut the position to the new size: WebKit reports that ahead of the resize itself.
+ */
+function watchSize(region: HTMLElement): {
+  readonly note: () => void;
+  readonly changed: () => boolean;
+} {
+  let size = "";
+  const read = (): string => `${String(region.clientWidth)}x${String(region.clientHeight)}`;
+  const note = (): void => {
+    size = read();
+  };
+  note();
+  return { note, changed: () => read() !== size };
+}
+
 /** Whether a press on the scrollbar or on text, which can become a selection, is still held. */
 function watchPress(region: HTMLElement, signal: AbortSignal): () => boolean {
   let held = false;
@@ -134,8 +151,8 @@ function watchGestures(region: HTMLElement): Watch {
  * there on it scrolls, and a longer status line would push the controls away under the pointer. The
  * dock therefore stays at its end, unless the person scrolled up or a decision has to be read first.
  * A browser also scrolls by itself: it pulls the dock up when a line leaves, even one that is back
- * within the same frame. A move up that comes with changed content and without a person's gesture is
- * therefore undone. Any other one stays, such as a search in the page or a screen reader's.
+ * within the same frame. A move up that comes with changed content or a new size of the dock, and
+ * without a person's gesture, is therefore undone. Any other one stays, such as a search in the page or a screen reader's.
  */
 export function useDockEnd(pendingDecisionKey: string | undefined): RefCallback<HTMLElement> {
   const [region, setRegion] = useState<HTMLElement | null>(null);
@@ -155,17 +172,21 @@ export function useDockEnd(pendingDecisionKey: string | undefined): RefCallback<
     if (region === null || typeof ResizeObserver === "undefined") return undefined;
     const gestures = watchGestures(region);
     const content = watchContent(region);
+    const size = watchSize(region);
+    const byBrowser = (scroll: Event): boolean => content.explains(scroll) || size.changed();
     // A scroll is reported a frame late, when the dock may have grown again: only a move up leaves it.
     const onScroll = (event: Event): void => {
       const movedUp = region.scrollTop < top.current;
       if (atEnd(region)) following.current = true;
-      else if (movedUp && (gestures.explains(event) || !content.explains(event)))
+      else if (movedUp && (gestures.explains(event) || !byBrowser(event)))
         following.current = false;
       // At the end nothing is written: it would take back the first, tiny step of a slow scroll.
       if (following.current && !atEnd(region)) region.scrollTop = region.scrollHeight;
       top.current = region.scrollTop;
+      size.note();
     };
     const observer = new ResizeObserver(() => {
+      size.note();
       if (following.current) region.scrollTop = region.scrollHeight;
       else if (!deciding.current) following.current = atEnd(region);
       top.current = region.scrollTop;

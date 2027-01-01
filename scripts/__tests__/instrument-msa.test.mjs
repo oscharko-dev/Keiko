@@ -112,6 +112,30 @@ describe("coding-runtime repeatability", () => {
   const calibration = readJson("docs/release/2952-coding-runtime-calibration.json");
   const budget = readJson("scripts/coding-runtime-performance-budget.json");
 
+  it.each([-1, 1])("rejects a sample count off by %i before resampling", (delta) => {
+    const samples = [...calibration.samples];
+    if (delta < 0) samples.pop();
+    else samples.push(samples[0]);
+    expect(() => codingRuntimeRepeatability({ ...calibration, samples }, budget)).toThrow(
+      /sample count/u,
+    );
+  });
+
+  it("rejects an altered procedure even if the sample count agrees with it", () => {
+    const procedure = { ...calibration.procedure, batches: 1 };
+    const samples = calibration.samples.slice(0, procedure.samplesPerBatch);
+    expect(() => codingRuntimeRepeatability({ procedure, samples }, budget)).toThrow(/procedure/u);
+  });
+
+  it.each(CODING_PERFORMANCE_METRICS)("names a missing %s in the inputs", (key) => {
+    const broken = structuredClone(calibration);
+    Reflect.deleteProperty(broken.samples[1], key);
+    expect(() => codingRuntimeRepeatability(broken, budget)).toThrow(key);
+    const limits = structuredClone(budget);
+    Reflect.deleteProperty(limits.maximumP95Ms, key);
+    expect(() => codingRuntimeRepeatability(calibration, limits)).toThrow(key);
+  });
+
   it("studies every production metric against the committed calibration and budget", () => {
     const rows = codingRuntimeRepeatability(calibration, budget, { draws: 300 });
     expect(rows.map((row) => row.metric)).toEqual([...CODING_PERFORMANCE_METRICS]);
@@ -122,6 +146,15 @@ describe("coding-runtime repeatability", () => {
       expect(row.headroom).toBeCloseTo(row.ceiling - row.p95, 12);
       expect(row.sameBuildFailureShare).toBeGreaterThanOrEqual(0);
       expect(row.sameBuildFailureShare).toBeLessThanOrEqual(1);
+    }
+  });
+
+  it("keeps every committed calibration sample inside the reviewed ceilings (#4887)", () => {
+    // At or below the ceiling even the largest possible resampled p95 passes, for any seed.
+    for (const row of codingRuntimeRepeatability(calibration, budget)) {
+      const values = calibration.samples.map((sample) => sample[row.metric]);
+      expect(Math.max(...values), row.metric).toBeLessThanOrEqual(row.ceiling);
+      expect(row.sameBuildFailureShare, row.metric).toBe(0);
     }
   });
 

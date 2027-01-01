@@ -1464,6 +1464,13 @@ preview boundary before accepting the update. The original producer passed all n
 cases on macOS arm64 with Node 26.13.1 and Playwright 1.64.1. All 14 captures and three evidence
 records were regenerated against the integrated Update view and current Chat History catalogs.
 
+## Windows tool preparation (#3897)
+
+The integrated browser-pairing copy changes both optional message catalogs. The original nine
+Chromium cases passed on macOS arm64 with Node 26.13.1, including the real BFF outage. The three
+producer records bind the integrated sources and harness. The existing published captures retain
+their renderer.
+
 ## Git client reads and merge form — 2026-12-26 (#5002)
 
 `api.ts` recognises a Git read whose repository cannot be read, and the optional message catalogs gained
@@ -1492,3 +1499,83 @@ committed ones.
 The records were produced again on the sources merged with `dev`'s typed chat text and Jira and GitHub
 outcomes. All nine Chromium cases passed on Linux x64 with Node 26, and the captures that run replaced
 are the committed ones.
+
+## Windows Workbench integration (#3897)
+
+All nine Chromium cases passed on macOS arm64 with Node 26.13.1, including the real BFF outage.
+The run refreshed the 14 captures and three producer records from the merged sources and harness.
+
+## Chat and Windows Workbench base (#3897)
+
+All nine Chromium cases passed in 1.4 minutes on macOS arm64 with Node 26.13.1, including the
+real BFF outage. The tracked producer ran from signed integration commit
+`d8abf89d64448cb93331916274a8b03adc8ce54f` after rebuilding packages and the UI. It reproduced
+14 captures and renewed the three source-bound records. Only `11-progress-state.png` changed
+among the captures. The updater freshness check and the second generated-file pass succeeded.
+
+## Windows-native delivery merged with dev (#3897)
+
+All nine Chromium cases passed on macOS arm64 with Node 26.13.1, including the real BFF outage.
+The producer refreshed the captures and their three evidence records from the merged sources
+and test harness.
+
+## Chat and Workbench with the current Windows delivery (#3897)
+
+All nine Chromium cases passed in 1.8 minutes on macOS arm64 with Node 26.13.1. The run included
+the real BFF outage and the release-note section controls. The tracked producer ran from signed
+merge `ec86689552eaa3820638ec80dcb0193aced2399d` after rebuilding packages and the UI.
+It refreshed the captures and renewed the source and harness digests in all three evidence records.
+The only changed capture was `13-reconnecting-state-mocked.png`. The updater freshness check
+and the second generated-file pass succeeded.
+
+## Live Files with several connected sources — 2026-12-27 (#4987)
+
+The optional message catalogs carry one new reason in the chat's grounding picker for a chat with several
+connected folders or files and no Knowledge Pod. No updater text or layout changed. All nine Chromium
+cases passed on Linux x64 with Node 26.13.1, and the three records bind the new sources. The captures were
+not kept; the committed captures stay.
+
+## Chat and Workbench with the merged dev catalogs
+
+Both optional message catalogs carry the Workbench texts and the Live Files disclosure. Their
+combined source digests differed from both sets of prior evidence. The owning Chromium producer
+passed all nine cases on macOS arm64 with Node 26.13.1. It regenerated the three evidence records
+and changed captures 10, 11 and 13. The updater evidence freshness check passed.
+
+## Workbench, Chat and Editor fixes
+
+The shared English and German catalogs changed. The tracked updater evidence producer
+ran on macOS arm64 with Node 26.13.1 on signed source
+`004f4ae028285ead3b515db9d8a7e96a82379cc6`. All nine Chromium cases passed in 1.9 minutes,
+including the BFF outage. The three evidence records and captures 10, 11 and 13 changed.
+The updater evidence freshness check passed.
+
+The Windows Workbench, draft keeping and draft hardening work (#4931, #5012) regenerated the
+original producer on 2026-12-28 on Linux x64 with Node 26.13.1, because it changes `api.ts` and the
+message catalogs. All nine Chromium cases passed, including the real-BFF outage case. The PNG bytes
+differ from the earlier set, which was captured on another platform. This remains updater fixture
+evidence, not Workbench acceptance.
+
+## Ask Human (#4954)
+
+The English and German message catalogs gained the Ask Human card. The updater evidence
+producer ran on macOS arm64 with Node 26.13.1 on 2026-12-29. All nine Chromium cases passed, including
+the real BFF outage. The three generated records now bind the current catalogs.
+The tracked reference screenshots come from the earlier Linux capture.
+
+The late-response labels changed both shared catalogs again. The same producer passed all nine
+Chromium cases on macOS arm64 on 2026-12-29. The three generated records track this revision.
+The Linux reference images still apply to this unchanged updater.
+
+## One-row composer, interrupted undo and missing parts (#5012)
+
+`api.ts` and the message catalogs changed again. The same producer ran on 2027-01-01 on Linux x64
+with Node 26.13.1. All nine Chromium cases passed, including the real BFF outage. The three evidence
+records and captures 11 and 13 changed; the other captures are byte-identical.
+
+## Contrast colours of the editor (#5012)
+
+The editor's shared token sheet and `globals.css` changed for forced colours. The same producer ran on
+2027-01-01 on Linux x64 with Node 26.13.1. All nine Chromium cases passed, including the real BFF
+outage. The three evidence records bind the new sources. Captures 11 and 13 changed slightly; the
+others are byte-identical.

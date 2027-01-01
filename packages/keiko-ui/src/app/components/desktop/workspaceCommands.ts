@@ -38,8 +38,7 @@ export const COMMAND_TOOL_TYPES: readonly WindowType[] = (
     "governedGit",
     // Issue #2476 — Code task reachability. The Coding Workbench is a `singleton: true, tool: true`
     // window, so it belongs on the command list (the idempotent `toggleTool` seam the Left Rail
-    // already uses), NOT the card list (which mints a new-window config flow) and NOT `TYPE_ORDER`
-    // (the launcher-grid order the palette does not source its commands from — the known wrong-list trap).
+    // already uses). The card list would create another window instead.
     "coding",
     "editor",
     "figma",

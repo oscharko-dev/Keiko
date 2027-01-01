@@ -96,12 +96,15 @@ describe("CodingWorkbenchRepositorySelector reconnect action", () => {
       .mockResolvedValueOnce([project(true, false)])
       .mockResolvedValue([project(true, true)]);
     listBranches.mockResolvedValue(branchList());
-    reconnectProject.mockResolvedValue({ project: { workspaceAvailable: true } });
+    reconnectProject.mockResolvedValue({
+      project: { ...project(true, true), workspaceRoot: ROOT },
+    });
     const onReconnected = vi.fn();
     renderSelector(onReconnected);
     await user.click(await screen.findByRole("button", { name: "Reconnect repository" }));
     expect(reconnectProject).toHaveBeenCalledWith(ROOT);
     await waitFor(() => expect(onReconnected).toHaveBeenCalledTimes(1));
+    expect(selectableRepositories).toHaveBeenCalledTimes(2);
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: "Reconnect repository" })).toBeNull(),
     );

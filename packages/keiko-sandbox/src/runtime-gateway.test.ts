@@ -1815,6 +1815,64 @@ describe("real OS-level gateway confinement (macOS Seatbelt, #2951)", () => {
     },
   );
 
+  it.skipIf(!canProveOnThisHost)(
+    "execution-root profile: limits a custom Cellar to runtime dependencies",
+    () => {
+      const tree = createNativeProofTree();
+      try {
+        const prefix = join(tree.root, "brew.custom");
+        const node = join(prefix, "Cellar/node/26.13.1/bin/node");
+        const paths = {
+          linked: join(prefix, "Cellar/icu4c@78/78.1/lib/libicuuc.78.dylib"),
+          data: join(prefix, "Cellar/icu4c@78/78.1/share/icu/78.1/icudt78l.dat"),
+          provider: join(prefix, "Cellar/openssl@3/3.6.0/lib/ossl-modules/legacy.dylib"),
+          otherProvider: join(prefix, "Cellar/openssl@3/3.6.0/lib/ossl-modules/other.dylib"),
+          privateData: join(prefix, "Cellar/icu4c@78/78.1/share/icu/78.1/private.dat"),
+          config: join(prefix, "etc/private.txt"),
+        };
+        for (const path of Object.values(paths)) {
+          mkdirSync(dirname(path), { recursive: true });
+          writeFileSync(path, "fixture");
+        }
+        const profile = executionRootSeatbeltProfile(
+          {
+            command: process.execPath,
+            args: [],
+            cwd: tree.workspaceRoot,
+            network: "none",
+            filesystem: "execution-root",
+          },
+          [...executionRootSystemReadRoots(), ...executionRootSystemReadRoots(node)],
+        );
+        const script = factScript({
+          linked: readFact(paths.linked),
+          data: readFact(paths.data),
+          provider: readFact(paths.provider),
+          otherProvider: readFact(paths.otherProvider),
+          privateData: readFact(paths.privateData),
+          config: readFact(paths.config),
+        });
+        const child = runDetailed(
+          "/usr/bin/sandbox-exec",
+          ["-p", profile, process.execPath, "-e", script],
+          executionRootSeatbeltEnvironment({ HOME: tree.privateStateRoot }, ["-e", script]),
+          tree.workspaceRoot,
+        );
+        expect(child.status, child.stderr).toBe(0);
+        expect(JSON.parse(child.stdout)).toEqual({
+          linked: true,
+          data: true,
+          provider: true,
+          otherProvider: false,
+          privateData: false,
+          config: false,
+        });
+      } finally {
+        tree.cleanup();
+      }
+    },
+  );
+
   // #4673 M-3: a verification step writes its execution root, never the repository's Git
   // metadata, Keiko's folder or a root `.env` file, and it links or clones no outside file.
   it.skipIf(!canProveOnThisHost)(

@@ -51,7 +51,7 @@ locations, credentials, data samples and absolute quality scores.
 | `measuredAt`, `toolCommit`            | UTC timestamp `YYYY-MM-DDTHH:mm:ssZ` and 40-character SHA of the measuring tool                                                                                                                                               |
 | `models`                              | Nonempty array of `{ "role": "...", "id": "..." }` objects with unique roles                                                                                                                                                  |
 | `datasets`                            | Nonempty array of `{ "name": "...", "sha256": "..." }` objects with unique names and lowercase SHA-256                                                                                                                        |
-| `tracks`                              | Object with the six exact keys below                                                                                                                                                                                          |
+| `tracks`                              | Object with the seven exact keys below                                                                                                                                                                                        |
 | `negativeControl`                     | `{ "commit": "...", "digest": "...", "tracks": { ... } }` for a deliberately broken build, using the same baseline, models, datasets, questions and metrics                                                                   |
 
 | Track key                | Required metric                               | Minimum paired questions |
@@ -60,8 +60,16 @@ locations, credentials, data samples and absolute quality scores.
 | `identifier-in-question` | `hitsAt10`                                    |                       40 |
 | `whole-questions`        | `ndcgAt10`                                    |                      300 |
 | `multi-hop`              | `ndcgAt10`                                    |                      180 |
+| `multi-hop-inference`    | `hitsAt10`                                    |                       40 |
 | `long-files`             | `ndcgAt10`                                    |                       60 |
 | `indexing-time`          | Median build time and mean embedding requests |    Three builds per side |
+
+For the inference track, take every inference question from the same frozen multi-hop set.
+Keep the same question IDs, corpus, support labels, models and retrieval settings on each side.
+Record a hit when one of the first ten returned documents belongs to the question's reference set.
+Compute the paired binary difference and its interval separately. The existing aggregate ranking
+check still uses all multi-hop questions. A gain on other question types cannot offset an inference
+regression. The reporting switch and waiver rules apply to both tracks.
 
 A quality track maps each metric name to an object with `questions`, `meanPairedDifference` and
 `interval95` (two numbers, lower and upper). Metrics are on a normalized, higher-is-better scale.
@@ -78,6 +86,15 @@ check to enforce. For example, an identifier track can contain:
   }
 }
 ```
+
+For the MultiHop identifier-in-question comparison (#4861, #4885), record `hitsAt4` beside
+`hitsAt10` in the `identifier-in-question` track. Pair the same question IDs and judgments in both
+metrics and include both in the matching negative control. Keep the 1.5.18 comparison as a separate
+paired receipt whenever the release baseline has advanced. A question counts once when any relevant
+passage is among the first four. Inspect losses before and after lexical coverage weighting, dense
+fusion and final passage selection. Report the two cutoffs separately. A gain at ten can hide a lost
+answer at four. The validator checks every supplied metric but currently requires only `hitsAt10`
+for this track.
 
 The indexing track contains exactly two keys, `baseline` and `candidate`. Each holds three
 positive `buildMs` samples and a nonnegative `meanEmbeddingRequests`. Indexing is worse when

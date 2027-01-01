@@ -41,8 +41,12 @@ single-credential posture: the proxy layer may not introduce additional secrets.
    refused. A changed address needs the certificate confirmed again.
 4. **Proxy semantics.** HTTPS targets tunnel via CONNECT (with connect/header timeouts mapping to
    `PROXY_UNREACHABLE`); the in-tunnel request sends a default-port-free `Host` header so
-   pre-signed (SigV4) URLs survive proxying. `NO_PROXY` supports `*`, exact host, `.suffix` and
-   `host:port` rules. Proxy URLs must not embed credentials (`PROXY_AUTH_REQUIRED` at use time);
+   pre-signed (SigV4) URLs survive proxying. `NO_PROXY` supports `*`, `name`, `.suffix`,
+   `*.suffix`, `host:port` and address-range (`10.0.0.0/8`) rules. `name`, `.suffix` and `*.suffix`
+   without a port exempt that name and every subdomain. `host:port` names that host on that port
+   only; `.suffix:port` and `*.suffix:port` also cover the subdomains on that port; `*:port` matches
+   nothing. Git receives the outcome for its one target, proxy or direct, and never the rules,
+   because curl reads them differently. Proxy URLs must not embed credentials (`PROXY_AUTH_REQUIRED` at use time);
    proxy auth, if ever needed, will be a separate explicit secret — not a URL userinfo field.
 5. **Coded, attributable failures.** The egress layer throws `OutboundHttpEgressError` with codes
    `PROXY_UNREACHABLE`, `PROXY_AUTH_REQUIRED`, `PROXY_BLOCKED_BY_POLICY`, `PROXY_EGRESS_FAILED`,

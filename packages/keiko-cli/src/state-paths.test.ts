@@ -5,7 +5,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { plantSymlinkOrSkip } from "../../../tests/support/symlink-fixture.js";
 import { writeBrowserHandoffPage } from "@oscharko-dev/keiko-security";
-import { writeLauncherSecretFile } from "./launcher-secret-file.js";
+import { writeLauncherSecretFile } from "./launcher-handoff-file.js";
 import {
   ACTIVITY_LOG_STORE_POLICY_FILE_NAME,
   activityLogPinFileName,
@@ -35,6 +35,7 @@ import {
   stateDirInsideStartFolder,
   resolveContainedStateDir,
   scanRuntimeState,
+  readUiLifecycleTracking,
   writeExclusivePidFile,
   writeOpenPrograms,
   writeShutdownRequest,
@@ -341,6 +342,14 @@ describe("ui.shutdown request", () => {
     expect(readPidFile(path)).toBe(17);
   });
 
+  it("an empty pid file names no process, so nothing is tracked and nothing is in the way", () => {
+    const path = join(makeRoot(), "ui.pid");
+    writeFileSync(path, "", "utf8");
+    expect(readUiLifecycleTracking(path)).toEqual({ kind: "empty" });
+    expect(readPidFile(path)).toBeUndefined();
+    expect(classifyPid(path, () => true)).toEqual({ state: "absent", pid: undefined });
+  });
+
   it("removePidFileIfMatches unlinks only the pid this stop owns", () => {
     const root = makeRoot();
     const path = join(root, "ui.pid");
@@ -380,6 +389,8 @@ function seedRuntimeState(root: string): string {
   touch(join(stateDir, "keiko-ui.db"));
   touch(join(stateDir, "keiko-ui.db-wal"));
   touch(join(stateDir, "keiko-ui.db-shm"));
+  touch(join(stateDir, "keiko-ui.db.owner")); // the hold of a running Keiko
+  touch(join(stateDir, "keiko-ui.db.owner-journal"));
   touch(join(stateDir, "keiko-ui.db.corrupt.2026-06-20T12-00-00-000Z")); // quarantined db
   touch(join(stateDir, "keiko.config.json"));
   touch(join(stateDir, "credentials", "provider-credentials.vault"));
@@ -590,6 +601,19 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     );
   });
 
+  it("owns the Git lock records a crash left, and only files named like one", () => {
+    const stateDir = join(makeRoot(), ".keiko");
+    const record = "0f8fad5b-d9cb-469f-a165-70867728950e";
+    const owned = [`git-locks/${record}`, `ui/git-locks/${record}`];
+    mkdirSync(join(stateDir, "git-locks"), { recursive: true });
+    mkdirSync(join(stateDir, "ui", "git-locks"), { recursive: true });
+    const foreign = ["git-locks/notes.txt", `ui/git-locks/${record}.bak`];
+    for (const name of [...owned, ...foreign]) touch(join(stateDir, name));
+    const scan = scanRuntimeState(stateDir);
+    for (const name of owned) expect(categoryOf(scan, name)).toBe("lifecycle");
+    expect(scan.retained.map((node) => node.relPath).sort()).toEqual([...foreign].sort());
+  });
+
   it("classifies every Keiko-owned artifact with the correct category", () => {
     const stateDir = seedRuntimeState(makeRoot());
     const scan = scanRuntimeState(stateDir);
@@ -600,6 +624,8 @@ describe("scanRuntimeState — runtime-state manifest", () => {
     expect(categoryOf(scan, "portable-install-state.json")).toBe("launcher");
     expect(categoryOf(scan, "keiko-ui.db")).toBe("ui-database");
     expect(categoryOf(scan, "keiko-ui.db-wal")).toBe("ui-database");
+    expect(categoryOf(scan, "keiko-ui.db.owner")).toBe("ui-database");
+    expect(categoryOf(scan, "keiko-ui.db.owner-journal")).toBe("ui-database");
     expect(categoryOf(scan, "keiko.config.json")).toBe("gateway-config");
     expect(categoryOf(scan, "credentials/provider-credentials.vault")).toBe("credential-vault");
     expect(categoryOf(scan, "credentials/provider-credentials-vault.key")).toBe("credential-vault");

@@ -61,7 +61,15 @@ const ACTION_OUTCOME = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["succeeded", "partial", "failed", "denied", "cancelled", "pending-review"],
+      values: [
+        "succeeded",
+        "partial",
+        "failed",
+        "denied",
+        "cancelled",
+        "pending-review",
+        "succeeded-unconfirmed",
+      ],
     },
     failureReason: {
       type: "string",
@@ -108,6 +116,7 @@ const ACTION_OUTCOME = defineActivityLogOperation({
 const OUTCOME_LEVEL = {
   succeeded: "info",
   partial: "warn",
+  "succeeded-unconfirmed": "warn",
   failed: "error",
   denied: "warn",
   cancelled: "info",
@@ -180,7 +189,7 @@ export function recordAtlassianActionOutcome(
       ),
     );
     const tool = jiraToolForAction(record.actionType);
-    if (record.provider === "jira" && tool !== undefined) {
+    if (record.provider === "jira" && tool !== undefined && outcome !== "succeeded-unconfirmed") {
       recordJiraOperationActivity(
         sink,
         { correlationId: record.correlationId, level: OUTCOME_LEVEL[outcome] },

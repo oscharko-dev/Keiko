@@ -22,8 +22,9 @@ import type { ChatMemoryLearningStore } from "./chatMemoryLearning.js";
 import type {
   Project,
   Chat,
-  ChatsResponse,
+  ChatHistoryPage,
   ChatDraft,
+  ChatDraftSubmission,
   ChatDraftUpdate,
   CodingWorkbenchDraftUpdate,
   ChatCutAnswer,
@@ -37,6 +38,7 @@ import type {
   UpdateChatMessagePatch,
   ChatGitChangeScope,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+export type { ChatHistoryPage } from "@oscharko-dev/keiko-contracts/bff-wire";
 import type {
   ContextCompactionRecord,
   CodingWorkbenchMode,
@@ -110,8 +112,10 @@ export interface GitHubIssueReaderAuthorizationRecord {
 
 /** What a repository's removal ends in the same write as its rows. */
 export interface ProjectRemovalCleanup {
-  /** The grants to withdraw: `deriveRepositoryId` of each canonical root the registration names. */
-  readonly githubIssueReaderRepositoryIds?: readonly string[] | undefined;
+  /**
+   * All spellings of the repository id for which the registration holds a GitHub grant.
+   */
+  readonly decisionRepositoryIds?: readonly string[] | undefined;
   /** Matches workspace selection roots held by this registration. */
   readonly ownsTaskWorkspaceRepositoryRoot?: ((repositoryRoot: string) => boolean) | undefined;
 }
@@ -124,6 +128,7 @@ export type ChatTurnAdmission =
       readonly assistantMessage: ChatMessage;
     }
   | { readonly kind: "in-progress"; readonly userMessage: ChatMessage }
+  | { readonly kind: "interrupted" }
   | { readonly kind: "conflict" };
 
 export type ChatTurnInspection =
@@ -135,6 +140,7 @@ export type ChatTurnInspection =
       readonly assistantMessage: ChatMessage;
     }
   | { readonly kind: "in-progress"; readonly userMessage: ChatMessage }
+  | { readonly kind: "interrupted" }
   | { readonly kind: "conflict" };
 
 export type ChatTurnCompletion =
@@ -179,10 +185,6 @@ export interface MessageWordCounts {
   readonly documentsStating: (word: string) => number;
 }
 
-export interface ChatHistoryPage extends ChatsResponse {
-  readonly nextCursor?: string;
-}
-
 /** A question and the records saying that answers of it are unfinished, without its content. */
 export interface CutQuestion {
   readonly id: string;
@@ -196,7 +198,16 @@ export interface ChatMessagePage {
   readonly earlierCursor?: string;
 }
 
+export interface InterruptedChatAnswer {
+  readonly chatId: string;
+  readonly userMessageId: string;
+  readonly clientTurnId?: string | undefined;
+  readonly state: Extract<ChatTurnState, "failed" | "cancelled">;
+  readonly content: string;
+}
+
 export interface UiStore {
+  readonly askHuman?: import("../ask-human/store.js").UiAskHumanStore;
   readonly patchCleanup?: ApplyDeps["cleanupStore"];
   readonly jiraReportExports?: JiraReportExportStore;
   readonly chatToolReadGrants?: ChatReadGrantStore;
@@ -221,6 +232,7 @@ export interface UiStore {
     path: string,
     beforeDelete?: () => (() => void) | undefined,
     cleanup?: ProjectRemovalCleanup,
+    correlationId?: string,
   ) => void;
 
   readonly listChats: (projectPath: string, limit?: number) => readonly Chat[];
@@ -229,11 +241,14 @@ export interface UiStore {
     projectPath: string | undefined,
     limit: number,
     cursor?: number,
-  ) => ChatHistoryPage;
+    visibleProjects?: readonly string[],
+  ) => ChatHistoryPage & { readonly withheldChatCount?: number };
   readonly findChatById: (id: string) => Chat | undefined;
   readonly replayChatCreation: (intent: ChatCreationIntent) => Chat | undefined;
   readonly readChatDraft: (id: string) => ChatDraft;
   readonly updateChatDraft: (id: string, update: ChatDraftUpdate) => ChatDraft;
+  readonly readGitCommitDraft: (owner: string) => ChatDraft;
+  readonly updateGitCommitDraft: (owner: string, update: ChatDraftUpdate) => ChatDraft;
   readonly readCodingWorkbenchDraft: (windowId: string) => ChatDraft;
   readonly updateCodingWorkbenchDraft: (
     windowId: string,
@@ -264,7 +279,8 @@ export interface UiStore {
     id: string,
     mutate: (current: readonly ChatGitChangeScope[]) => readonly ChatGitChangeScope[],
   ) => Chat;
-  readonly deleteChat: (id: string) => void;
+  /** The chat is gone when this returns; its text leaves the store files in the background. */
+  readonly deleteChat: (id: string, correlationId?: string) => void;
 
   readonly listMessages: (chatId: string, limit?: number) => readonly ChatMessage[];
   /** One page, oldest row first; undefined when `beforeId` names no row of this chat. */
@@ -341,7 +357,12 @@ export interface UiStore {
   readonly admitChatTurn: (
     clientTurnId: string,
     userMessage: NewChatMessage,
-    options?: { readonly identityContent: string },
+    options?: {
+      readonly identityContent: string;
+      readonly draftSubmission?: ChatDraftSubmission | undefined;
+      /** The request the turn belongs to; a settlement recovered later is logged under it. */
+      readonly correlationId?: string | undefined;
+    },
   ) => ChatTurnAdmission;
   readonly completeChatTurn: (
     chatId: string,
@@ -349,6 +370,10 @@ export interface UiStore {
     userContent: string,
     assistantMessageId: string,
   ) => ChatTurnCompletion;
+  /** Only the streaming redactor's published output can enter a crash checkpoint. */
+  readonly checkpointChatAnswer: (userMessageId: string, sequence: number, token: string) => void;
+  /** Settles the admitted turn and stores the text the stream published, in one transaction. */
+  readonly retainInterruptedChatAnswer: (answer: InterruptedChatAnswer) => ChatMessage | undefined;
   readonly failChatTurn: (
     chatId: string,
     clientTurnId: string,
@@ -391,7 +416,6 @@ export interface UiStore {
     authorized: boolean,
     expectedRevision: number,
   ) => GitHubIssueReaderAuthorizationRecord | undefined;
-
   // Canonical workspace-trust persistence (issue #2521, ADR-0147 D3/D8). The store persists opaque,
   // content-free rows; all trust semantics (derivation, validation, projection) live above the port.
   readonly readWorkspaceTrustRecord: (rootRef: string) => WorkspaceTrustRecordRow | undefined;

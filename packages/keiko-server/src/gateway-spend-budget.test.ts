@@ -14,6 +14,7 @@ import {
   closeGatewaySpendBudget,
   createGatewaySpendBudget,
   gatewaySpendBudgetForEnv,
+  reserveGatewaySpendForAttempt,
   QUALIFICATION_SPEND_BUDGET_USD_ENV,
   QUALIFICATION_SPEND_LEDGER_PATH_ENV,
 } from "./gateway-spend-budget.js";
@@ -249,6 +250,25 @@ describe("shared persistent model spend admission", () => {
       "spend-budget-exceeded",
     );
     expectStructuredRejection("spend-budget-exceeded", "budget-rejection");
+  });
+
+  it("bounds an embedding batch by all input windows before dispatch", () => {
+    const embedding = { ...capability, kind: "embedding", maxOutputTokens: 0 } as const;
+    const env = {
+      [QUALIFICATION_SPEND_BUDGET_USD_ENV]: "150",
+      [QUALIFICATION_SPEND_LEDGER_PATH_ENV]: join(directory, "batch.db"),
+    };
+    const call = { ...request, maxOutputTokens: 0 };
+    try {
+      expect(() => reserveGatewaySpendForAttempt(env, embedding, call, "array", 2)).toThrow(
+        "spend-budget-exceeded",
+      );
+      const hold = reserveGatewaySpendForAttempt(env, embedding, call, "scalar", 1);
+      expect(hold).toBeDefined();
+      hold?.settle(undefined);
+    } finally {
+      closeGatewaySpendBudget(gatewaySpendBudgetForEnv(env));
+    }
   });
 
   it("admits zero output only for a validated embedding capability", () => {

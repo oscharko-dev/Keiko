@@ -1,4 +1,17 @@
 import { requiresReasoningContinuation } from "./coding-reasoning-continuation.js";
+import { productAskHuman } from "./ask-human/product.js";
+import {
+  WORKBENCH_INFORMATION_STOP,
+  workbenchAskHumanGateway,
+  type WorkbenchGatewayDisposition,
+} from "./ask-human/workbench-gateway.js";
+import { ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
+import {
+  WORKBENCH_ASK_HUMAN_ACTION,
+  isolateWorkbenchAskHuman,
+  nativeWorkbenchRun,
+} from "./ask-human/workbench-run.js";
+import { protectWorkbenchReceipt } from "./ask-human/workbench-delivery.js";
 import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import {
   addDiscardedUsage,
@@ -124,6 +137,7 @@ import {
 import {
   OPENCODE_RUNTIME_MODEL_ALIAS,
   OPENCODE_RUNTIME_READINESS_PROMPT,
+  OPENCODE_RUNTIME_READINESS_REPLY,
 } from "./coding-runtime/opencodeLaunchProfile.js";
 import {
   createOpenCodeGatewayToolCatalogAdvertisement,
@@ -170,6 +184,7 @@ import {
 import { getServerLogger } from "./observability/index.js";
 import type { CodingRuntimeConversation } from "./coding-runtime/codingRuntimeContextUsage.js";
 import { STREAMING, errorBody, type RouteContext, type RouteResult } from "./routes.js";
+import { writeJson } from "./json-route-response.js";
 import {
   sseBackpressureReporter,
   type SseBackpressureSignal,
@@ -1401,6 +1416,7 @@ interface MappedMcpToolBinding {
   readonly serverAliases: readonly (readonly string[])[];
 }
 
+// LEGACY-WINDOWS-TOOLS: the mapped profile admits only the selected relay tool names.
 function mappedMcpOffersAllServers(
   binding: MappedMcpToolBinding | undefined,
   tools: readonly ToolDefinition[] | undefined,
@@ -1410,6 +1426,7 @@ function mappedMcpOffersAllServers(
   return binding.serverAliases.every((aliases) => aliases.some((alias) => offered.has(alias)));
 }
 
+// LEGACY-WINDOWS-TOOLS: the mapped MCP readiness binding.
 function mappedMcpBinding(
   profile: OpenCodeToolProfile,
   isChallengeArmed: (runId: string) => boolean,
@@ -1472,6 +1489,7 @@ function gatewayRunBindings(
 } {
   const routes = continuationRouteBinding(holder);
   const mcp = mappedMcpBinding(profile, isChallengeArmed);
+  // LEGACY-WINDOWS-TOOLS: Windows shell bindings belong to the mapped profile.
   const shell = new Set<string>();
   const bindWindowsShell = (runId: string): void => {
     if (profile !== "direct" || runId.trim().length === 0 || shell.has(runId))
@@ -2264,6 +2282,37 @@ function newOfferedToolCorrector(
   return offer === undefined ? (): undefined => undefined : toolCallCorrector(offer, Date.now);
 }
 
+// Native OpenCode binds the managed server to the live session instead of mapping MCP aliases.
+function workbenchAskHumanBound(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+): boolean {
+  const binding = gatewayToolBinding(gatewayReadinessRegistry(deps), authentication);
+  if (binding.toolProfile !== "native")
+    return binding.mappedMcpTools?.has(WORKBENCH_ASK_HUMAN_ACTION) === true;
+  const product = productAskHuman(deps);
+  return (
+    product?.isEnabled() === true &&
+    nativeWorkbenchRun(product, authentication.runId)?.current() === true
+  );
+}
+
+/** Bind the instruction to this round's actual MCP offer before estimating the prompt. */
+function withWorkbenchInformationGuidance(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  parsed: CodingSidecarGatewayChatCompletionRequest,
+): readonly CodingSidecarGatewayChatMessage[] {
+  const { messages, tools } = parsed;
+  if (!tools?.some(({ name }) => name === WORKBENCH_ASK_HUMAN_ACTION)) return messages;
+  if (!workbenchAskHumanBound(deps, authentication)) return messages;
+  const last = messages.map(({ role }) => role).lastIndexOf("system");
+  if (last < 0) return [{ role: "system", content: ASK_HUMAN_GUIDANCE }, ...messages];
+  return messages.map((message, index) =>
+    index === last ? { ...message, content: `${message.content} ${ASK_HUMAN_GUIDANCE}` } : message,
+  );
+}
+
 /** The transcript with what was wrong told on each mistaken call, before the prompt is estimated. */
 function withToolCallCorrections(
   deps: UiHandlerDeps,
@@ -2272,7 +2321,7 @@ function withToolCallCorrections(
 ): CodingSidecarGatewayChatCompletionRequest {
   if (!authentication.runtimeAuthenticated) return parsed;
   const { messages, correctedToolCallCount, mistakenToolRoundCount } = withModelMistakeCorrections(
-    parsed.messages,
+    withWorkbenchInformationGuidance(deps, authentication, parsed),
     offeredToolCorrector(deps, authentication, parsed.tools),
   );
   return {
@@ -2930,6 +2979,8 @@ const MODEL_ANSWER_FAILURES: ReadonlySet<CodingWorkbenchTurnFailureCode> = new S
   "output-exhausted",
   "empty-answer",
   "invalid-tool-call",
+  // The runtime compacts a rejected context and retries. The failed-turn line retains the cause.
+  "context-overflow",
 ]);
 
 function isModelAnswerFailure(error: unknown): boolean {
@@ -4756,13 +4807,23 @@ async function executeBufferedGatewayChat(
   const record = bufferedOutcomeRecorder(ctx, dispatch, metrics, response);
   const refusal = bufferedDeliveryRefusal(dispatch, stream, settledResponse, usage, record);
   if (refusal !== undefined) return refusal;
+  const isolated = withWorkbenchAskHumanDelivery(deps, runId, settledResponse);
   return deliverBufferedGatewayAnswer(
     ctx,
     modelAlias,
     stream,
-    withinReasoningBudget(settledResponse, request.maxOutputTokens ?? 1),
+    withinReasoningBudget(isolated, request.maxOutputTokens ?? 1),
     record,
   );
+}
+
+function withWorkbenchAskHumanDelivery(
+  deps: UiHandlerDeps,
+  runId: string,
+  response: NormalizedResponse,
+): NormalizedResponse {
+  const toolCalls = isolateWorkbenchAskHuman(productAskHuman(deps), runId, response.toolCalls);
+  return toolCalls === response.toolCalls ? response : { ...response, toolCalls };
 }
 
 interface BufferedReasoningDelivery {
@@ -5517,7 +5578,9 @@ function prepareStreamOutput(
   )
     return { allowed: false, bytes: providerBytes };
 
-  const toolCalls = openAiToolCalls(response.toolCalls);
+  const toolCalls = openAiToolCalls(
+    withWorkbenchAskHumanDelivery(session.deps, session.runId, response).toolCalls,
+  );
   const { state, hold, visibleSamplePrefix, continuationText } = session.recovery;
   if (state.retries === 0)
     return { allowed: true, bytes: providerBytes, toolCalls, continuation: undefined };
@@ -6597,13 +6660,17 @@ export async function handleCodingSidecarGatewayChatCompletions(
     if (isRouteResult(gated)) return gated;
     const admitted = gated === "resumed" ? admitGatewayRoute(ctx, deps) : intake;
     if (isRouteResult(admitted)) return admitted;
-    return await runHandleCodingSidecarGatewayChatCompletions(
-      ctx,
-      deps,
-      admitted,
-      intake.body,
-      pass === undefined ? undefined : { pass, slot },
-    );
+    return await runHandleCodingSidecarGatewayChatCompletions(ctx, deps, admitted, intake.body, {
+      disconnected: disconnect.signal,
+      pause:
+        pass === undefined
+          ? undefined
+          : {
+              pass,
+              slot,
+              beforeAskHumanReply: () => passGatewayPause(ctx, intake, slot, true),
+            },
+    });
   } finally {
     pass?.release();
     liveness?.release();
@@ -6624,6 +6691,7 @@ interface GatewaySlot {
 interface GatewayCallPause {
   readonly pass: CodingRunPausePass;
   readonly slot: GatewaySlot;
+  readonly beforeAskHumanReply: () => ReturnType<typeof passGatewayPause>;
 }
 
 function acquireGatewaySlot(): (() => void) | undefined {
@@ -6846,13 +6914,14 @@ async function passGatewayPause(
   ctx: RouteContext,
   intake: GatewayIntake,
   slot: GatewaySlot,
+  afterRead = false,
 ): Promise<RouteResult | "not-held" | "resumed"> {
   const { pass, signal } = intake;
   if (pass === undefined) return "not-held";
   if (!pass.holdsNow()) return intake.waited ? "resumed" : "not-held";
   // The first hold gives the call's gate place back; a pause that begins again while the call
   // retook its gateway slot holds it again, without a place, until the run leaves the pause.
-  let wait = pass.wait;
+  let wait = afterRead ? pass.waitSend : pass.wait;
   do {
     leaveGatewaySlot(slot);
     const outcome = await wait(signal);
@@ -7111,12 +7180,17 @@ function validateRunContinuationRoute(
   return undefined;
 }
 
+interface GatewayReplyScope {
+  readonly disconnected: AbortSignal;
+  readonly pause: GatewayCallPause | undefined;
+}
+
 async function runHandleCodingSidecarGatewayChatCompletions(
   ctx: RouteContext,
   deps: UiHandlerDeps,
   admitted: GatewayRouteAdmission,
   body: Record<string, unknown> | RouteResult,
-  pause: GatewayCallPause | undefined,
+  scope: GatewayReplyScope,
 ): Promise<RouteResult | typeof STREAMING> {
   const { authentication } = admitted;
   const validated = validatedChatRequest(ctx, deps, admitted, body);
@@ -7137,8 +7211,34 @@ async function runHandleCodingSidecarGatewayChatCompletions(
     resolved.result.modelAlias,
   );
   if (admission.kind === "handled") return admission.result;
-  const productive = withBoundRunSkill(ctx, deps, resolved, authentication, validated);
+  return dispatchValidatedWorkbenchChat(ctx, deps, admitted, validated, scope);
+}
+
+async function dispatchValidatedWorkbenchChat(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  admitted: GatewayRouteAdmission,
+  validated: ValidatedChatRequest,
+  scope: GatewayReplyScope,
+): Promise<RouteResult | typeof STREAMING> {
+  const { authentication } = admitted;
+  const { parsed, resolved } = validated;
+  const { disconnected, pause } = scope;
+  const current = (): boolean =>
+    !disconnected.aborted && !ctx.res.destroyed && runCapabilityStillBound(deps, authentication);
+  const workbench = await askHumanGatewayDecision(deps, authentication, parsed, pause, current);
+  if (isRouteResult(workbench)) return workbench;
+  if (workbench.kind !== "continue" && workbench.kind !== "accept-receipt")
+    return replyToAskHumanGateway(ctx, deps, authentication, resolved.result.modelAlias, {
+      parsed,
+      workbench,
+      pause,
+      current,
+    });
+  const admittedReceipt = withNativeAskHumanReceipt(validated, workbench);
+  const productive = withBoundRunSkill(ctx, deps, resolved, authentication, admittedReceipt);
   if (isRouteResult(productive)) return productive;
+  const profile = productiveChatOptions(ctx, deps, admitted, productive);
   return executeBudgetedGatewayChat(
     ctx,
     deps,
@@ -7146,8 +7246,124 @@ async function runHandleCodingSidecarGatewayChatCompletions(
     productive.parsed,
     authentication,
     productive.estimatedPromptTokens,
-    { ...productiveChatOptions(ctx, deps, admitted, productive), pause },
+    { ...profile, pause, protectRequest: gatewayReceiptProtection(profile, workbench) },
   );
+}
+
+async function askHumanGatewayDecision(
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  parsed: CodingSidecarGatewayChatCompletionRequest,
+  pause: GatewayCallPause | undefined,
+  current: () => boolean,
+): Promise<WorkbenchGatewayDisposition | RouteResult> {
+  if (!authentication.runtimeAuthenticated) return { kind: "continue" };
+  let refusal: RouteResult | undefined;
+  const afterRead = async (): Promise<boolean> => {
+    if (pause?.pass.holdsNow() !== true) return current();
+    const result = await pause.beforeAskHumanReply();
+    if (isRouteResult(result)) refusal = result;
+    return refusal === undefined && current();
+  };
+  const decision = await workbenchAskHumanGateway(
+    productAskHuman(deps),
+    authentication.runId,
+    parsed.messages,
+    current,
+    afterRead,
+  );
+  return refusal ?? decision;
+}
+
+async function replyToAskHumanGateway(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  authentication: AuthenticatedGatewayRequest,
+  modelId: string,
+  input: {
+    readonly parsed: CodingSidecarGatewayChatCompletionRequest;
+    readonly workbench: WorkbenchGatewayDisposition;
+    readonly pause: GatewayCallPause | undefined;
+    readonly current: () => boolean;
+  },
+): Promise<RouteResult | typeof STREAMING> {
+  const { parsed, workbench, pause } = input;
+  while (pause?.pass.holdsNow() === true) {
+    const gated = await pause.beforeAskHumanReply();
+    if (isRouteResult(gated)) return gated;
+  }
+  if (!mayWriteAskHumanReply(workbench, input.current)) {
+    const response = forbiddenGatewayRequest();
+    logGatewayRejection(ctx, authentication.runId, response.status, "capability-invalid");
+    return response;
+  }
+  if (workbench.kind === "hold") return unconfirmedInformationReceipt(ctx, authentication.runId);
+  // The pause pass stays live through the last check and both synchronous response writes.
+  const result = fixedReadinessResponse(
+    ctx,
+    deps,
+    modelId,
+    parsed.stream === true,
+    workbench.kind === "status-step" ? "" : WORKBENCH_INFORMATION_STOP,
+    workbench.kind === "status-step" ? [workbench.call] : [],
+  );
+  if (result !== STREAMING)
+    writeJson(ctx.req, ctx.res, result.status, result.body, result.headers, "identity");
+  return STREAMING;
+}
+
+function mayWriteAskHumanReply(
+  decision: WorkbenchGatewayDisposition,
+  current: () => boolean,
+): boolean {
+  return (
+    decision.kind !== "refused" && current() && (!("current" in decision) || decision.current())
+  );
+}
+
+function unconfirmedInformationReceipt(ctx: RouteContext, runId: string): RouteResult {
+  const status = 409;
+  logGatewayRejection(ctx, runId, status, "runtime-model-call-denied");
+  return {
+    status,
+    body: errorBody(
+      "ASK_HUMAN_CONTINUATION_UNCONFIRMED",
+      "The Workbench information continuation has not reached a delivery point.",
+      ctx.correlationId,
+    ),
+  };
+}
+
+function gatewayReceiptProtection(
+  profile: Pick<GatewayChatDelivery, "protectRequest">,
+  decision: WorkbenchGatewayDisposition,
+): GatewayChatDelivery["protectRequest"] {
+  if (decision.kind !== "accept-receipt") return profile.protectRequest;
+  return (request) =>
+    protectWorkbenchReceipt(profile.protectRequest?.(request) ?? request, decision.delivery);
+}
+
+function withNativeAskHumanReceipt(
+  validated: ValidatedChatRequest,
+  decision: WorkbenchGatewayDisposition,
+): ValidatedChatRequest {
+  if (decision.kind !== "accept-receipt") return validated;
+  const { callId, content } = decision.receipt;
+  const parsed = {
+    ...validated.parsed,
+    // Use the application result recovered from the actual native receipt, without display framing.
+    messages: validated.parsed.messages.map((message) =>
+      message.role === "tool" && message.toolCallId === callId ? { ...message, content } : message,
+    ),
+  };
+  return {
+    ...validated,
+    parsed,
+    estimatedPromptTokens: Math.max(
+      validated.estimatedPromptTokens,
+      promptTokenEstimate(parsed, validated.resolved),
+    ),
+  };
 }
 
 function productiveChatOptions(
@@ -7562,12 +7778,14 @@ function fixedReadinessResponse(
   deps: UiHandlerDeps,
   modelId: string,
   stream: boolean,
+  content: string = OPENCODE_RUNTIME_READINESS_REPLY,
+  toolCalls: readonly NormalizedToolCall[] = [],
 ): RouteResult | typeof STREAMING {
   const response: NormalizedResponse = {
     modelId,
-    content: "",
-    finishReason: "stop",
-    toolCalls: [],
+    content,
+    finishReason: toolCalls.length === 0 ? "stop" : "tool_calls",
+    toolCalls,
     structuredOutput: null,
     usage: {
       requestId: "opencode-readiness",

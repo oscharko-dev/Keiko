@@ -137,6 +137,7 @@ const SYNC_REASON: Readonly<Record<AtlassianSyncFailureReason, MessageKey>> = {
   cancelled: "atlassianConnectors.sync.reason.cancelled",
   "malformed-payload": "atlassianConnectors.sync.reason.malformed-payload",
   "indexing-failed": "atlassianConnectors.sync.reason.indexing-failed",
+  "search-model-change-open": "atlassianConnectors.sync.reason.search-model-change-open",
 };
 
 export function syncFailureReasonKey(reason: AtlassianSyncFailureReason): MessageKey {

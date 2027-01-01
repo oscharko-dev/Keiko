@@ -10,55 +10,32 @@
    seam and are left unchanged. Glyphs without a Lift counterpart keep their shape.
 
    Welle-2/3/4 components rely on the full set being present here — do not prune. */
-import type { CSSProperties, ReactNode } from "react";
+import type { ReactNode } from "react";
+import { Ico, type IcoProps } from "./Ico";
+import {
+  LockIcon,
+  UnlockIcon,
+  ExpandIcon,
+  BranchIcon,
+  SplitIcon,
+  TileIcon,
+  CascadeIcon,
+  ZoomOutIcon,
+  ZoomInIcon,
+} from "./ShellIcons";
 
-export interface IcoProps {
-  readonly size?: number;
-  readonly sw?: number;
-  readonly vb?: number;
-  readonly fill?: string;
-  readonly className?: string;
-  readonly style?: CSSProperties;
-  readonly children?: ReactNode;
-  readonly d?: string;
-  readonly "aria-hidden"?: boolean | "true" | "false";
-}
+export { Ico, type IcoProps };
 
-export function Ico({
-  size = 18,
-  sw = 1.6,
-  vb = 24,
-  fill,
-  className,
-  style,
-  children,
-  d,
-  "aria-hidden": ariaHidden = "true",
-}: IcoProps): ReactNode {
-  const useFill = fill !== undefined;
-  return (
-    <svg
-      className={className}
-      width={size}
-      height={size}
-      viewBox={`0 0 ${String(vb)} ${String(vb)}`}
-      fill={useFill ? fill : "none"}
-      stroke={useFill ? "none" : "currentColor"}
-      strokeWidth={sw}
-      strokeLinecap="round"
-      strokeLinejoin="round"
-      style={style}
-      aria-hidden={ariaHidden}
-    >
-      {d !== undefined ? <path d={d} /> : children}
-    </svg>
-  );
-}
-
-/** A stroke-only glyph drawn by one path (its subpaths in one `d`). */
-function strokeGlyph(d: string): (p: IcoProps) => ReactNode {
+/** A stroke-only glyph, keeping separate paths in their drawing order. */
+function strokeGlyph(d: string, ...otherPaths: readonly string[]): (p: IcoProps) => ReactNode {
+  if (otherPaths.length === 0) {
+    return function StrokeGlyph(p: IcoProps): ReactNode {
+      return <Ico {...p} d={d} />;
+    };
+  }
+  const strokes = [d, ...otherPaths].map((path) => <path key={path} d={path} />);
   return function StrokeGlyph(p: IcoProps): ReactNode {
-    return <Ico {...p} d={d} />;
+    return <Ico {...p}>{strokes}</Ico>;
   };
 }
 
@@ -81,20 +58,8 @@ const BRAIN_HALVES = (
 );
 
 export const Icons = {
-  lock: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <rect x="5" y="10" width="14" height="11" rx="2" />
-      <path d="M8 10V7a4 4 0 0 1 8 0v3" />
-      <path d="M12 14v3" />
-    </Ico>
-  ),
-  unlock: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <rect x="5" y="10" width="14" height="11" rx="2" />
-      <path d="M8 10V7a4 4 0 0 1 8 0" />
-      <path d="M12 14v3" />
-    </Ico>
-  ),
+  lock: LockIcon,
+  unlock: UnlockIcon,
   /* Lift: compose — open paper lines + pen, no forced seam (gestural). */
   newChat: (p: IcoProps): ReactNode => (
     <Ico {...p}>
@@ -238,7 +203,7 @@ export const Icons = {
       <path d="M13.6 14 H17" />
     </Ico>
   ),
-  expand: (p: IcoProps): ReactNode => <Ico {...p} d="M4 9V4h5M20 15v5h-5M20 9V4h-5M4 15v5h5" />,
+  expand: ExpandIcon,
   back: (p: IcoProps): ReactNode => <Ico {...p} d="M15 6l-6 6 6 6" />,
   fwd: (p: IcoProps): ReactNode => <Ico {...p} d="M9 6l6 6-6 6" />,
   drag: (p: IcoProps): ReactNode => (
@@ -275,30 +240,20 @@ export const Icons = {
     </Ico>
   ),
   /* Lift: info ring open at the top seam + stem. */
-  info: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M14.51 4.96 A8.6 8.6 0 1 1 9.49 4.96" />
-      <path d="M12 8.2 h.01" />
-      <path d="M12 11.3 V16.3" />
-    </Ico>
-  ),
+  info: strokeGlyph("M14.51 4.96 A8.6 8.6 0 1 1 9.49 4.96", "M12 8.2 h.01", "M12 11.3 V16.3"),
   /* Lift: edit — open paper lines with a pen gesture. */
-  edit: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M4.5 6.5 H13" />
-      <path d="M4.5 10 H10" />
-      <path d="M14.4 13.6 l4-4 a1.6 1.6 0 0 1 2.3 2.3 l-6.2 6.2 -3 .7 .7 -3 z" />
-    </Ico>
+  edit: strokeGlyph(
+    "M4.5 6.5 H13",
+    "M4.5 10 H10",
+    "M14.4 13.6 l4-4 a1.6 1.6 0 0 1 2.3 2.3 l-6.2 6.2 -3 .7 .7 -3 z",
   ),
   /* Lift: trash — open lid + open can contour, no filled shape. */
-  trash: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M5 7 H19" />
-      <path d="M9 7 V5.6 A1.6 1.6 0 0 1 10.6 4 H13.4 A1.6 1.6 0 0 1 15 5.6 V7" />
-      <path d="M17.5 10 L16.8 18.2 A2 2 0 0 1 14.8 20 H9.2 A2 2 0 0 1 7.2 18.2 L6.5 10" />
-      <path d="M10 11.5 V17" />
-      <path d="M14 11.5 V17" />
-    </Ico>
+  trash: strokeGlyph(
+    "M5 7 H19",
+    "M9 7 V5.6 A1.6 1.6 0 0 1 10.6 4 H13.4 A1.6 1.6 0 0 1 15 5.6 V7",
+    "M17.5 10 L16.8 18.2 A2 2 0 0 1 14.8 20 H9.2 A2 2 0 0 1 7.2 18.2 L6.5 10",
+    "M10 11.5 V17",
+    "M14 11.5 V17",
   ),
   reset: (p: IcoProps): ReactNode => (
     <Ico {...p}>
@@ -343,21 +298,9 @@ export const Icons = {
     </Ico>
   ),
   /* Lift: download / pull — shaft, arrowhead, baseline. */
-  download: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M12 4 V15" />
-      <path d="M7.5 10.5 L12 15 L16.5 10.5" />
-      <path d="M5 19.5 H19" />
-    </Ico>
-  ),
+  download: strokeGlyph("M12 4 V15", "M7.5 10.5 L12 15 L16.5 10.5", "M5 19.5 H19"),
   /* Lift: code — angle brackets + slash. */
-  code: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M8.5 8 L4.5 12 L8.5 16" />
-      <path d="M15.5 8 L19.5 12 L15.5 16" />
-      <path d="M13.5 5.5 L10.5 18.5" />
-    </Ico>
-  ),
+  code: strokeGlyph("M8.5 8 L4.5 12 L8.5 16", "M15.5 8 L19.5 12 L15.5 16", "M13.5 5.5 L10.5 18.5"),
   /* Lift: governed coding — terminal frame with one seam, prompt, and Keiko spark. */
   codingWorkbench: (p: IcoProps): ReactNode => (
     <Ico {...p}>
@@ -391,15 +334,7 @@ export const Icons = {
     </Ico>
   ),
   /* Lift: top node is an open ring (seam); the two child nodes stay closed. */
-  branch: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M7.63 4.97 A2.3 2.3 0 1 1 4.37 4.97" />
-      <circle cx="6" cy="17.4" r="2.3" />
-      <circle cx="17.4" cy="8.6" r="2.3" />
-      <path d="M6 8.9 V15.1" />
-      <path d="M17.4 10.9 c0 4 -4 3.7 -7 4.7" />
-    </Ico>
-  ),
+  branch: BranchIcon,
   cube: (p: IcoProps): ReactNode => (
     <Ico {...p}>
       <path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z" />
@@ -421,27 +356,10 @@ export const Icons = {
     </Ico>
   ),
   /* Lift: panel frame with one top seam + centre divider. */
-  split: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M13.50 4.50 H18.00 A2.5 2.5 0 0 1 20.50 7.00 V17.00 A2.5 2.5 0 0 1 18.00 19.50 H6.00 A2.5 2.5 0 0 1 3.50 17.00 V7.00 A2.5 2.5 0 0 1 6.00 4.50 H10.50" />
-      <path d="M12 5 V19" />
-    </Ico>
-  ),
+  split: SplitIcon,
   /* Lift: four tiles; the top-left carries the single seam. */
-  tile: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M8.10 4.50 H9.00 A1.5 1.5 0 0 1 10.50 6.00 V10.00 A1.5 1.5 0 0 1 9.00 11.50 H5.00 A1.5 1.5 0 0 1 3.50 10.00 V6.00 A1.5 1.5 0 0 1 5.00 4.50 H5.90" />
-      <path d="M15.00 4.50 H19.00 A1.5 1.5 0 0 1 20.50 6.00 V10.00 A1.5 1.5 0 0 1 19.00 11.50 H15.00 A1.5 1.5 0 0 1 13.50 10.00 V6.00 A1.5 1.5 0 0 1 15.00 4.50 Z" />
-      <path d="M5.00 13.50 H9.00 A1.5 1.5 0 0 1 10.50 15.00 V19.00 A1.5 1.5 0 0 1 9.00 20.50 H5.00 A1.5 1.5 0 0 1 3.50 19.00 V15.00 A1.5 1.5 0 0 1 5.00 13.50 Z" />
-      <path d="M15.00 13.50 H19.00 A1.5 1.5 0 0 1 20.50 15.00 V19.00 A1.5 1.5 0 0 1 19.00 20.50 H15.00 A1.5 1.5 0 0 1 13.50 19.00 V15.00 A1.5 1.5 0 0 1 15.00 13.50 Z" />
-    </Ico>
-  ),
-  cascade: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <rect x="4" y="4" width="12" height="12" rx="2" />
-      <path d="M20 8v10a2 2 0 0 1-2 2H8" />
-    </Ico>
-  ),
+  tile: TileIcon,
+  cascade: CascadeIcon,
   editor: (p: IcoProps): ReactNode => (
     <Ico {...p}>
       <path d="M8 9l-3 3 3 3M16 9l3 3-3 3M13.5 6l-3 12" />
@@ -506,26 +424,14 @@ export const Icons = {
   moon: (p: IcoProps): ReactNode => (
     <Ico {...p} d="M19.5 13.5 A8 8 0 1 1 10.5 4.2 a6.5 6.5 0 0 0 9.3 9.1" />
   ),
-  zoomOut: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <circle cx="11" cy="11" r="6.5" />
-      <path d="M20 20l-4.2-4.2M8.3 11h5.4" />
-    </Ico>
-  ),
-  zoomIn: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <circle cx="11" cy="11" r="6.5" />
-      <path d="M20 20l-4.2-4.2M11 8.3v5.4M8.3 11h5.4" />
-    </Ico>
-  ),
+  zoomOut: ZoomOutIcon,
+  zoomIn: ZoomInIcon,
   activity: (p: IcoProps): ReactNode => <Ico {...p} d="M3 12h3l2.5-7 5 14 2.5-7H21" />,
   /* Lift: head ring open at the top seam + shoulders. The previous hardcoded "M"
      initial was wrong for any real user (uiux-fix F011 C293). */
-  user: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M13.35 4.66 A3.6 3.6 0 1 1 10.65 4.66" />
-      <path d="M5.5 20 c.9 -3.7 3.4 -5.5 6.5 -5.5 s5.6 1.8 6.5 5.5" />
-    </Ico>
+  user: strokeGlyph(
+    "M13.35 4.66 A3.6 3.6 0 1 1 10.65 4.66",
+    "M5.5 20 c.9 -3.7 3.4 -5.5 6.5 -5.5 s5.6 1.8 6.5 5.5",
   ),
   localKnowledge: (p: IcoProps): ReactNode => (
     <Ico {...p}>
@@ -535,12 +441,10 @@ export const Icons = {
     </Ico>
   ),
   /* Lift: top rack has one seam; the lower rack stays closed + status dots. */
-  server: (p: IcoProps): ReactNode => (
-    <Ico {...p}>
-      <path d="M13.30 4.50 H18.30 A1.7 1.7 0 0 1 20.00 6.20 V8.80 A1.7 1.7 0 0 1 18.30 10.50 H5.70 A1.7 1.7 0 0 1 4.00 8.80 V6.20 A1.7 1.7 0 0 1 5.70 4.50 H10.70" />
-      <path d="M5.70 13.50 H18.30 A1.7 1.7 0 0 1 20.00 15.20 V17.80 A1.7 1.7 0 0 1 18.30 19.50 H5.70 A1.7 1.7 0 0 1 4.00 17.80 V15.20 A1.7 1.7 0 0 1 5.70 13.50 Z" />
-      <path d="M7.4 7.5 h.01 M7.4 16.5 h.01 M12 7.5 H16 M12 16.5 H16" />
-    </Ico>
+  server: strokeGlyph(
+    "M13.30 4.50 H18.30 A1.7 1.7 0 0 1 20.00 6.20 V8.80 A1.7 1.7 0 0 1 18.30 10.50 H5.70 A1.7 1.7 0 0 1 4.00 8.80 V6.20 A1.7 1.7 0 0 1 5.70 4.50 H10.70",
+    "M5.70 13.50 H18.30 A1.7 1.7 0 0 1 20.00 15.20 V17.80 A1.7 1.7 0 0 1 18.30 19.50 H5.70 A1.7 1.7 0 0 1 4.00 17.80 V15.20 A1.7 1.7 0 0 1 5.70 13.50 Z",
+    "M7.4 7.5 h.01 M7.4 16.5 h.01 M12 7.5 H16 M12 16.5 H16",
   ),
   /* Markdown editor formatting glyphs: open strokes, no seam. */
   bold: (p: IcoProps): ReactNode => (

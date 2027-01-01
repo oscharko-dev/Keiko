@@ -150,14 +150,46 @@ function claimRecords(
     });
 }
 
+// A failed outer COMMIT also rolled back the revocation savepoint. Reclaim
+// only surviving, unchanged reservations under a fresh durable write lock.
+function retryRevocation(db: DatabaseSync, records: readonly Intent[]): void {
+  requireDurability(db);
+  withImmediateTransaction(db, () => {
+    const surviving = records.filter((record) => {
+      if (record.writePid !== 0) return false;
+      const row = readIntent(db, record.token);
+      return row?.valid === true && checksum(row.item) === checksum(record);
+    });
+    revokeProof(db, surviving);
+  });
+}
+
+function reportRevocationFailure(
+  report: ((error: unknown) => void) | undefined,
+  failure: unknown,
+  refusal: unknown,
+): void {
+  try {
+    report?.(failure);
+  } catch {
+    // The publication refusal keeps precedence over a reporter that fails.
+    throw refusal;
+  }
+}
+
+function claimAfterCommit(db: DatabaseSync, effect: () => void): void {
+  afterCommit(db, () => {
+    // Publication is durable. Reacquire the same cleanup claim before unlinking.
+    withImmediateTransaction(db, effect);
+  });
+}
+
 function windowsJournal(db: DatabaseSync): Journal {
   return {
     run(records, publish, revocationFailed): void {
       // A competing startup can claim a just-flushed reservation. Recheck all of
       // them before any link and serialize until publication or rollback has settled.
       reserve(db, records);
-      // Kept apart from the commit, so that a store which cannot commit or revoke never replaces
-      // the publication's own error.
       let refused: { readonly error: unknown } | undefined;
       let unrevoked: { readonly error: unknown } | undefined;
       try {
@@ -165,10 +197,7 @@ function windowsJournal(db: DatabaseSync): Journal {
           requireReserved(db, records);
           try {
             publish((effect): void => {
-              afterCommit(db, () => {
-                // Publication is durable. Reacquire the same cleanup claim before unlinking.
-                withImmediateTransaction(db, effect);
-              });
+              claimAfterCommit(db, effect);
             });
           } catch (error) {
             // Kept outside the transaction: a commit that fails must not replace it.
@@ -187,9 +216,15 @@ function windowsJournal(db: DatabaseSync): Journal {
         });
       } catch (error) {
         if (refused === undefined) throw error;
-        unrevoked ??= { error };
+        try {
+          retryRevocation(db, records);
+          unrevoked ??= { error };
+        } catch (retryError) {
+          unrevoked ??= { error: retryError };
+        }
       }
-      if (unrevoked !== undefined) revocationFailed?.(unrevoked.error);
+      if (unrevoked !== undefined)
+        reportRevocationFailure(revocationFailed, unrevoked.error, refused?.error);
       // Preserve the receipt of a refused edit, including the result of its rollback.
       if (refused !== undefined) throw refused.error;
     },

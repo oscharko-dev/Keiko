@@ -6,13 +6,14 @@
  * as that many additions and deletions. Git's own `git diff` cannot repair that on the worktree side:
  * Git runs the repository's configured clean filters over worktree content, and this lane never
  * executes a repository-configured command (pinned in verifiedCommitService.test.ts). The reader
- * keeps reading both sides raw (a blob through `cat-file`, the worktree bytes directly) and compares
+ * reads the exact bytes of both sides (a blob through `cat-file`, the worktree directly) and compares
  * them here: Myers' O(ND) algorithm over the region between the common prefix and suffix, rendered
  * as unified hunks with Git's three lines of context.
  *
  * The search is bounded twice, by edit distance and by total work, over lines interned to integers
  * so that a comparison costs the same whatever a line's length. Past either bound the region is
- * reported as one replaced block: still a correct diff, just not a minimal one.
+ * shown as one replaced block: still a correct diff, just not a minimal one. A count has no such
+ * fallback: `countLineChanges` returns only the bound there, never a number.
  */
 
 /** One side of a comparison: its lines without terminators, and whether its last line lacks one. */
@@ -246,18 +247,46 @@ export function lineChangeBlocks(
 }
 
 /** Added and deleted line counts between two sides: a one-line edit counts 1/1. */
-export function lineChangeCounts(
+export interface LineCountResult {
+  readonly added: number;
+  readonly deleted: number;
+  readonly bound?: undefined;
+}
+
+// The lines of one side that also occur on the other one. A line with no counterpart is added or
+// deleted in every script, so leaving it out changes no count and makes a rewrite cheap to count.
+function sharedLineIds(
+  lines: readonly string[],
+  other: ReadonlySet<string>,
+  ids: Map<string, number>,
+): Int32Array {
+  const shared = lines.filter((line) => other.has(line));
+  return lineIds(shared, 0, shared.length, ids);
+}
+
+/**
+ * The added and deleted lines of a shortest script between two sides, or the bound the search
+ * stopped at. Unlike the rendered blocks a count has no safe approximation: past a bound there is no
+ * number, never the size of the whole region.
+ */
+export function countLineChanges(
   before: LineDiffSide,
   after: LineDiffSide,
-  blocks: readonly LineChangeBlock[] = lineChangeBlocks(before, after),
-): { readonly added: number; readonly deleted: number } {
-  let added = 0;
-  let deleted = 0;
-  for (const block of blocks) {
-    added += block.newEnd - block.newStart;
-    deleted += block.oldEnd - block.oldStart;
-  }
-  return { added, deleted };
+  maxDistance = LINE_DIFF_MAX_EDIT_DISTANCE,
+): LineCountResult | { readonly bound: LineDiffBound } {
+  const a = comparisonKeys(before);
+  const b = comparisonKeys(after);
+  const prefix = commonPrefixLength(a, b);
+  const suffix = commonSuffixLength(a, b, prefix);
+  const oldRegion = a.slice(prefix, a.length - suffix);
+  const newRegion = b.slice(prefix, b.length - suffix);
+  const ids = new Map<string, number>();
+  const oldIds = sharedLineIds(oldRegion, new Set(newRegion), ids);
+  const newIds = sharedLineIds(newRegion, new Set(oldRegion), ids);
+  const trace = forwardTrace(oldIds, newIds, maxDistance);
+  if (typeof trace === "string") return { bound: trace };
+  const kept = (oldIds.length + newIds.length - (trace.length - 1)) / 2;
+  return { added: newRegion.length - kept, deleted: oldRegion.length - kept };
 }
 
 // Blocks whose context windows touch share one hunk, as Git groups them.

@@ -4,13 +4,14 @@
 
 import { fireEvent, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { describe, expect, it, vi } from "vitest";
+import { describe, expect, it, onTestFinished, vi } from "vitest";
 import { axe } from "jest-axe";
 import {
   VoiceRealtimeButton,
   VoiceRealtimeStatus,
   VoiceRealtimeStatusFromController,
 } from "./VoiceRealtime";
+import * as offer from "./windows/interfaceOffer";
 import type { RealtimeVoiceController } from "./hooks/useRealtimeVoice";
 
 const IDLE_TURN_SNAPSHOT: RealtimeVoiceController["turnSnapshot"] = {
@@ -26,6 +27,13 @@ const IDLE_TURN_SNAPSHOT: RealtimeVoiceController["turnSnapshot"] = {
   lastEndOfTurnAtMs: undefined,
   lastInterruptAtMs: undefined,
 };
+
+function offerMemory(): void {
+  const offered = vi.spyOn(offer, "isMemoryInterfaceOffered").mockReturnValue(true);
+  onTestFinished(() => {
+    offered.mockRestore();
+  });
+}
 
 describe("VoiceRealtimeButton", () => {
   it("renders a labelled start affordance when idle and starts on click", async () => {
@@ -142,7 +150,33 @@ describe("VoiceRealtimeStatus", () => {
     expect(status).toHaveTextContent("Realtime voice connected.");
   });
 
+  it("keeps memory out of a connected voice session while the interface hides it", () => {
+    render(
+      <VoiceRealtimeStatus
+        phase="connected"
+        error={undefined}
+        memoryContextCount={2}
+        memoryActions={[
+          {
+            kind: "candidate",
+            proposalId: "stale",
+            body: "A previous session's proposal",
+            scopeLabel: "Project memory",
+            requiresApproval: false,
+            status: "proposed",
+          },
+        ]}
+        onRetry={vi.fn()}
+        onDismiss={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Realtime voice connected.");
+    expect(screen.queryByLabelText("MemoriaViva voice memory")).toBeNull();
+    expect(screen.queryByText(/recalled memories|previous session/u)).toBeNull();
+  });
+
   it("shows redaction-safe memory activity when realtime memory context is present", () => {
+    offerMemory();
     render(
       <VoiceRealtimeStatus
         phase="connected"
@@ -158,6 +192,7 @@ describe("VoiceRealtimeStatus", () => {
   });
 
   it("shows the recalled memory count when supplied", () => {
+    offerMemory();
     render(
       <VoiceRealtimeStatus
         phase="connected"
@@ -175,6 +210,7 @@ describe("VoiceRealtimeStatus", () => {
   });
 
   it("shows legacy proposed memory in a Voice recap as unused with no approval controls", () => {
+    offerMemory();
     render(
       <VoiceRealtimeStatus
         phase="connected"
@@ -202,6 +238,7 @@ describe("VoiceRealtimeStatus", () => {
   });
 
   it("does not surface review actions for a server-reported auto-accepted candidate", () => {
+    offerMemory();
     render(
       <VoiceRealtimeStatus
         phase="connected"

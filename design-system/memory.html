@@ -26,6 +26,10 @@
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="reference.css" />
     <link rel="stylesheet" href="memory.css" />
+    <link rel="stylesheet" href="select.css" />
+    <link rel="stylesheet" href="keiko-inputs.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
+    <link rel="stylesheet" href="reference-tooltip.css" />
   </head>
   <body class="ds book">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -54,21 +58,18 @@
         <div class="row apart">
           <h2 id="view-title">Memory view</h2>
           <div class="row">
-            <label for="memory-scenario">Preview state</label>
-            <span class="c-select">
-              <select id="memory-scenario">
-                <option value="ready">Saved memories</option>
-                <option value="first">First run</option>
-                <option value="empty">Empty space</option>
-                <option value="loading">Loading</option>
-                <option value="offline">Offline</option>
-                <option value="error">List unavailable</option>
-                <option value="learning">Learning now</option>
-                <option value="retry">Learning interrupted</option>
-                <option value="policy">Disabled by admin</option>
-              </select>
-              <span class="ico chev" data-licon="chevron" aria-hidden="true"></span>
-            </span>
+            <label for="memory-scenario-trigger">Preview state</label>
+            <keiko-select id="memory-scenario" aria-label="Preview state">
+              <span data-option="ready">Saved memories</span>
+              <span data-option="first">First run</span>
+              <span data-option="empty">Empty space</span>
+              <span data-option="loading">Loading</span>
+              <span data-option="offline">Offline</span>
+              <span data-option="error">List unavailable</span>
+              <span data-option="learning">Learning now</span>
+              <span data-option="retry">Learning interrupted</span>
+              <span data-option="policy">Disabled by admin</span>
+            </keiko-select>
           </div>
         </div>
 
@@ -135,15 +136,12 @@
           <div id="memory-browser" class="stack">
             <div class="mem-filters" id="memory-filters">
               <div class="compact-stack">
-                <label for="memory-scope">Space</label>
-                <span class="c-select">
-                  <select id="memory-scope">
-                    <option value="personal">Personal</option>
-                    <option value="planning">Project · Q4 planning</option>
-                    <option value="fieldwork">Project · Field research</option>
-                  </select>
-                  <span class="ico chev" data-licon="chevron" aria-hidden="true"></span>
-                </span>
+                <label for="memory-scope-trigger">Space</label>
+                <keiko-select id="memory-scope" aria-label="Space">
+                  <span data-option="personal">Personal</span>
+                  <span data-option="planning">Project · Q4 planning</span>
+                  <span data-option="fieldwork">Project · Field research</span>
+                </keiko-select>
               </div>
               <div class="compact-stack">
                 <label for="memory-search">Search memories</label>
@@ -157,14 +155,20 @@
             </div>
             <div class="row apart" id="memory-list-toolbar">
               <div class="row">
-                <label class="mem-check" id="memory-select-visible">
-                  <input type="checkbox" id="memory-select-all" />
+                <label class="c-check mem-check" id="memory-select-visible">
+                  <input type="checkbox" id="memory-select-all" /><span
+                    class="bx"
+                    aria-hidden="true"
+                    ><span data-licon="check" data-size="12"></span
+                  ></span>
                   <span>Select results</span>
                 </label>
                 <output class="key" id="memory-count"></output>
               </div>
-              <label class="mem-check">
-                <input type="checkbox" id="memory-keep-undo" />
+              <label class="c-check mem-check">
+                <input type="checkbox" id="memory-keep-undo" /><span class="bx" aria-hidden="true"
+                  ><span data-licon="check" data-size="12"></span
+                ></span>
                 <span>Keep Undo available</span>
               </label>
             </div>
@@ -264,6 +268,12 @@
               and keep edit and removal reachable. Hide old values behind a labelled history. Search
               and recall use current values only. A value marked wrong leaves the active list and
               recall immediately. A correction starts from the user’s new wording.
+            </p>
+            <p>
+              When question-specific recall returns no memories, use the retrieval evidence to
+              suggest a more specific detail if all topic words were common, or a named topic if the
+              question supplied none. Keep the general empty message when the reason is unknown.
+              Show the count below the relevance threshold separately.
             </p>
           </div>
           <div class="box compact-stack">
@@ -398,8 +408,10 @@
       <template id="memory-entry">
         <li class="mem-entry compact-stack">
           <div class="mem-entry-row">
-            <label class="mem-check mem-row-check"
-              ><input type="checkbox" /><span class="mem-sr">Select memory</span></label
+            <label class="c-check mem-check mem-row-check"
+              ><input type="checkbox" /><span class="bx" aria-hidden="true"
+                ><span data-licon="check" data-size="12"></span></span
+              ><span class="mem-sr">Select memory</span></label
             >
             <button type="button" class="mem-disclosure" aria-expanded="false">
               <span class="ico" data-licon="chevronR" data-size="16" aria-hidden="true"></span>
@@ -415,7 +427,7 @@
               <p class="key mem-quote-source"></p>
             </div>
             <details class="mem-history" hidden>
-              <summary>Previous values</summary>
+              <summary class="c-disclosure">Previous values</summary>
               <ol></ol>
             </details>
             <div class="row">
@@ -448,7 +460,7 @@
                 class="c-pill cmpModelChip"
                 type="button"
                 aria-haspopup="dialog"
-                title="Local model"
+                data-reference-tip="Local model"
               >
                 <svg
                   class="ico"
@@ -490,8 +502,10 @@
       </template>
     </main>
     <script src="theme-control.js"></script>
+    <script src="select.js"></script>
     <script src="reference.js"></script>
     <script src="memory.js"></script>
     <script src="composer-example.js"></script>
+    <script src="reference-tooltip.js"></script>
   </body>
 </html>

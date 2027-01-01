@@ -166,9 +166,11 @@ export function isCodingWorkbenchVerificationSummary(
 ): value is CodingWorkbenchVerificationSummary {
   if (!isRecord(value)) return false;
   const keys = ["verifierId", "status", "passedCount", "failedCount", "skippedCount", "durationMs"];
+  const optional = ["deniedCount", "notRunCount", "scriptChanged"];
   return (
-    exactKeys(value, [...keys, "deniedCount", "notRunCount"], "verificationSummary").length === 0 &&
+    exactKeys(value, [...keys, ...optional], "verificationSummary").length === 0 &&
     keys.every((key) => Object.hasOwn(value, key)) &&
+    onlyTrueWhenPresent(value, "scriptChanged") &&
     isVerificationKind(value.verifierId) &&
     isOneOf(value.status, ["passed", "failed", "partial"]) &&
     validVerificationCounts(value) &&
@@ -176,6 +178,10 @@ export function isCodingWorkbenchVerificationSummary(
     Number.isFinite(value.durationMs) &&
     value.durationMs >= 0
   );
+}
+
+function onlyTrueWhenPresent(value: Record<string, unknown>, key: string): boolean {
+  return !Object.hasOwn(value, key) || value[key] === true;
 }
 
 function validVerificationCounts(value: Record<string, unknown>): boolean {

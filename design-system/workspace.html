@@ -26,6 +26,11 @@
     <link rel="stylesheet" href="components.css" />
     <link rel="stylesheet" href="file-types.css" />
     <link rel="stylesheet" href="reference.css" />
+    <link rel="stylesheet" href="select.css" />
+    <link rel="stylesheet" href="keiko-inputs.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
+    <link rel="stylesheet" href="reference-tooltip.css" />
+    <link rel="stylesheet" href="chat-history-example.css" />
   </head>
   <body class="ds book">
     <a class="skip-link" href="#main">Skip to content</a>
@@ -57,14 +62,12 @@
           the text available for editing.
         </p>
         <div class="row">
-          <label for="simulation">Send outcome</label
-          ><span class="c-select"
-            ><select id="simulation">
-              <option value="busy">Wait for a response</option>
-              <option value="failed">Connection failed</option>
-              <option value="done">Delivered</option></select
-            ><span class="ico chev" data-licon="chevron" data-size="16" aria-hidden="true"></span
-          ></span>
+          <label for="simulation-trigger">Send outcome</label
+          ><keiko-select id="simulation" aria-label="Send outcome">
+            <span data-option="busy">Wait for a response</span>
+            <span data-option="failed">Connection failed</span>
+            <span data-option="done">Delivered</span>
+          </keiko-select>
         </div>
         <div class="pair">
           <div class="box stack">
@@ -106,7 +109,7 @@
                     class="c-pill cmpModelChip"
                     type="button"
                     aria-haspopup="dialog"
-                    title="Local model"
+                    data-reference-tip="Local model"
                   >
                     <span class="ico" data-licon="model" data-size="14" aria-hidden="true"></span
                     ><span class="cmp-name">Local model</span>
@@ -162,7 +165,7 @@
                     class="c-pill cmpModelChip"
                     type="button"
                     aria-haspopup="dialog"
-                    title="Local model"
+                    data-reference-tip="Local model"
                   >
                     <span class="ico" data-licon="model" data-size="14" aria-hidden="true"></span
                     ><span class="cmp-name">Local model</span>
@@ -192,21 +195,24 @@
           </form>
         </dialog>
         <details>
-          <summary>Slots, states and key handling</summary>
+          <summary class="c-disclosure">Slots, states and key handling</summary>
           <div class="stack">
             <p>
-              Both use <code>ComposerShell</code>. Stack attachments, the draft, a single wrapping
-              footer and a polite notice. Align the model picker at the start and the action group
-              at the end. Move the entire group down before labels collide. Keep the same surface,
-              inset, line height, focus, density, Send and Stop in both windows. Keep the model
-              label visible in the <a href="DECISIONS.md">proposed narrow layout</a>. Open the
-              picker to read the full name if the label is truncated.
+              Both use <code>ComposerShell</code>. Stack attachments, the draft, one row of controls
+              that never wraps and a polite notice. Align the model picker at the start and the
+              action group at the end. A narrow row gives way in
+              <a href="components.html#composer-narrow">one fixed order</a>. Keep the same surface,
+              inset, line height, focus, density, Send and Stop in both windows. The tooltip, the
+              accessible name and the picker keep the full model name when the label is shortened or
+              gives way to its icon.
             </p>
             <p>
               The draft grows up to <code>--composer-limit</code>, then scrolls. A picker consumes
               Enter before the draft. Let IME confirmation finish. Shift + Enter adds a line. Keep
               selection available during a pending start. Enable another draft only when the runtime
-              accepts it. Never replay a failed request automatically.
+              accepts it. Never replay a failed request automatically. When a saved draft joins new
+              typing, show the saved text first, followed by a blank line and the new text. Keep the
+              original spaces and line breaks in both.
             </p>
             <p>
               Use Clear selection in the model picker to see the setup hint. Attach and Dictate use
@@ -222,7 +228,12 @@
       <section class="stack" id="read-back">
         <h2>Read back and check what was used</h2>
         <div class="box stack">
-          <div class="row"><button class="c-btn" type="button">Show earlier messages</button></div>
+          <div class="row">
+            <button class="c-btn" id="show-earlier" type="button" aria-controls="earlier-message">
+              Show earlier messages
+            </button>
+          </div>
+          <p id="earlier-message" tabindex="-1" hidden>Review the payment terms first.</p>
           <p>Compare the two contracts.</p>
           <div role="note" aria-label="Document not included in this answer">
             <span class="key">Document not included in this answer:</span> appendix.pdf
@@ -234,8 +245,9 @@
         <p>
           A Chat opens with its newest messages. While older ones exist, one button at the top loads
           the page before them. The message being read stays where it is, and the button stays
-          focusable while it loads. The transcript takes the focus when the earlier messages arrive.
-          Loaded messages are never left as a blank area.
+          focusable while it loads. The transcript takes the focus when the earlier messages arrive,
+          and a screen reader says so. The list of questions numbers them only when the Chat is
+          loaded from its start. Loaded messages are never left as a blank area.
         </p>
         <p>
           The note under the newest answer separates the documents the model was given from those it
@@ -248,7 +260,7 @@
         <div class="box stack">
           <div class="row apart">
             <h3>Chat History</h3>
-            <button class="c-btn c-btn--primary c-btn--sm" type="button">
+            <button class="c-btn c-btn--primary c-btn--sm" id="history-new" type="button">
               <span class="ico" data-licon="compose" data-size="15" aria-hidden="true"></span>New
             </button>
           </div>
@@ -257,74 +269,172 @@
             <input type="search" aria-label="Search chat history" placeholder="Search" />
           </div>
           <div class="c-seg" role="tablist" aria-label="Conversation state">
-            <button role="tab" aria-selected="true">Active 3</button>
-            <button role="tab" aria-selected="false">Deleted 0</button>
+            <button
+              type="button"
+              role="tab"
+              id="history-active"
+              aria-controls="history-rows"
+              aria-selected="true"
+            >
+              Active 3
+            </button>
+            <button
+              type="button"
+              role="tab"
+              id="history-deleted"
+              aria-controls="history-rows"
+              aria-selected="false"
+              tabindex="-1"
+            >
+              Deleted 0
+            </button>
           </div>
           <div class="row apart">
-            <label class="row"><input type="checkbox" />Select all</label>
-            <button class="c-btn c-btn--quiet-destructive c-btn--sm" type="button" disabled>
+            <label class="c-check"
+              ><input type="checkbox" id="history-select-all" /><span class="bx" aria-hidden="true"
+                ><span data-licon="check" data-size="12"></span></span
+              >Select visible conversations</label
+            >
+            <button
+              class="c-btn c-btn--quiet-destructive c-btn--sm"
+              id="history-delete-selected"
+              type="button"
+              disabled
+            >
               Delete selected (0)
             </button>
           </div>
-          <div class="ruled row" style="flex-wrap: nowrap; align-items: start">
-            <input type="checkbox" aria-label="Select Quarterly figures" />
-            <div class="stack compact-stack">
-              <strong>Quarterly figures</strong>
-              <p>Dec 26, 09:14 AM / Notes / Local model</p>
-              <div class="row">
-                <button class="c-btn c-btn--sm" type="button" aria-label="Rename Quarterly figures">
-                  Rename</button
-                ><button
-                  class="c-btn c-btn--quiet-destructive c-btn--sm"
-                  type="button"
-                  aria-label="Delete Quarterly figures"
+          <output class="key history-feedback" id="history-change" aria-live="polite"></output>
+          <div id="history-rows" class="stack" role="tabpanel" aria-labelledby="history-active">
+            <output class="key" id="history-status" aria-live="polite"></output>
+            <div class="ruled row" data-history-row style="flex-wrap: nowrap; align-items: start">
+              <label class="c-check"
+                ><input type="checkbox" aria-label="Select Quarterly figures" /><span
+                  class="bx"
+                  aria-hidden="true"
+                  ><span data-licon="check" data-size="12"></span></span
+              ></label>
+              <div class="stack compact-stack">
+                <strong
+                  ><button
+                    class="c-btn c-btn--ghost c-btn--sm"
+                    type="button"
+                    data-history-action="read"
+                  >
+                    Quarterly figures
+                  </button></strong
                 >
-                  Delete
-                </button>
+                <p>Dec 26, 09:14 AM / Notes / Local model</p>
+                <div class="row">
+                  <button
+                    class="c-btn c-btn--sm"
+                    type="button"
+                    data-history-action="rename"
+                    aria-label="Rename Quarterly figures"
+                  >
+                    Rename</button
+                  ><button
+                    class="c-btn c-btn--quiet-destructive c-btn--sm"
+                    type="button"
+                    data-history-action="delete"
+                    aria-label="Delete Quarterly figures"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="ruled row" style="flex-wrap: nowrap; align-items: start">
-            <input type="checkbox" aria-label="Select Why does the check fail?" />
-            <div class="stack compact-stack">
-              <strong>Why does the check fail?</strong>
-              <p>Dec 25, 04:02 PM / work/shop / Local model / 2 sources</p>
-              <div class="row">
-                <button
-                  class="c-btn c-btn--sm"
-                  type="button"
-                  aria-label="Rename Why does the check fail?"
+            <div class="ruled row" data-history-row style="flex-wrap: nowrap; align-items: start">
+              <label class="c-check"
+                ><input type="checkbox" aria-label="Select Why does the check fail?" /><span
+                  class="bx"
+                  aria-hidden="true"
+                  ><span data-licon="check" data-size="12"></span></span
+              ></label>
+              <div class="stack compact-stack">
+                <strong
+                  ><button
+                    class="c-btn c-btn--ghost c-btn--sm"
+                    type="button"
+                    data-history-action="read"
+                  >
+                    Why does the check fail?
+                  </button></strong
                 >
-                  Rename</button
-                ><button
-                  class="c-btn c-btn--quiet-destructive c-btn--sm"
-                  type="button"
-                  aria-label="Delete Why does the check fail?"
-                >
-                  Delete
-                </button>
+                <p>Dec 25, 04:02 PM / work/shop / Local model / 2 sources</p>
+                <div class="row">
+                  <button
+                    class="c-btn c-btn--sm"
+                    type="button"
+                    data-history-action="rename"
+                    aria-label="Rename Why does the check fail?"
+                  >
+                    Rename</button
+                  ><button
+                    class="c-btn c-btn--quiet-destructive c-btn--sm"
+                    type="button"
+                    data-history-action="delete"
+                    aria-label="Delete Why does the check fail?"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
-          </div>
-          <div class="ruled row" style="flex-wrap: nowrap; align-items: start">
-            <input type="checkbox" aria-label="Select Name the release" />
-            <div class="stack compact-stack">
-              <strong>Name the release</strong>
-              <p>Dec 23, 11:30 AM / private/shop / Local model</p>
-              <div class="row">
-                <button class="c-btn c-btn--sm" type="button" aria-label="Rename Name the release">
-                  Rename</button
-                ><button
-                  class="c-btn c-btn--quiet-destructive c-btn--sm"
-                  type="button"
-                  aria-label="Delete Name the release"
+            <div class="ruled row" data-history-row style="flex-wrap: nowrap; align-items: start">
+              <label class="c-check"
+                ><input type="checkbox" aria-label="Select Name the release" /><span
+                  class="bx"
+                  aria-hidden="true"
+                  ><span data-licon="check" data-size="12"></span></span
+              ></label>
+              <div class="stack compact-stack">
+                <strong
+                  ><button
+                    class="c-btn c-btn--ghost c-btn--sm"
+                    type="button"
+                    data-history-action="read"
+                  >
+                    Name the release
+                  </button></strong
                 >
-                  Delete
-                </button>
+                <p>Dec 23, 11:30 AM / private/shop / Local model</p>
+                <div class="row">
+                  <button
+                    class="c-btn c-btn--sm"
+                    type="button"
+                    data-history-action="rename"
+                    aria-label="Rename Name the release"
+                  >
+                    Rename</button
+                  ><button
+                    class="c-btn c-btn--quiet-destructive c-btn--sm"
+                    type="button"
+                    data-history-action="delete"
+                    aria-label="Delete Name the release"
+                  >
+                    Delete
+                  </button>
+                </div>
               </div>
             </div>
           </div>
         </div>
+        <dialog id="history-dialog" aria-labelledby="history-dialog-title">
+          <form method="dialog" class="stack" novalidate>
+            <h3 id="history-dialog-title">Chat history</h3>
+            <p id="history-details" hidden></p>
+            <label id="history-name-label" class="compact-stack">
+              Chat name
+              <input class="c-field" id="history-name" required aria-describedby="history-note" />
+            </label>
+            <output class="hint" id="history-note" for="history-name"></output>
+            <div class="row">
+              <button class="c-btn c-btn--accent" id="history-save" value="save">Save</button>
+              <button class="c-btn" id="history-return" value="cancel">Cancel</button>
+            </div>
+          </form>
+        </dialog>
         <p>
           The history belongs to the person, not to the folder opened last. It lists the chats of
           every folder, newest first, and each row names its folder between the date and the model.
@@ -368,7 +478,7 @@
           <div class="pair">
             <div>
               <details open>
-                <summary>src · 2 files</summary>
+                <summary class="c-disclosure">src · 2 files</summary>
                 <div class="compact-stack indented" id="tree">
                   <button class="c-btn" type="button" aria-pressed="true">
                     format.ts · Modified</button
@@ -398,7 +508,7 @@
           <header class="row">
             <span data-file="format.ts" data-size="18"></span>
             <div class="viewer-name">
-              <h3 id="review-title" title="format.ts">format.ts</h3>
+              <h3 id="review-title">format.ts</h3>
               <span class="key">src · +1 −1</span>
             </div>
             <form method="dialog">
@@ -437,28 +547,22 @@
               ><span class="mark" data-licon="terminal" data-size="18" aria-hidden="true"></span>
               demo / npm test</strong
             >
-            <label
-              >Example result
-              <span class="c-select"
-                ><select id="outcome">
-                  <option>Passed</option>
-                  <option>Failed</option>
-                  <option>Skipped</option>
-                  <option>Stopped</option></select
-                ><span
-                  class="ico chev"
-                  data-licon="chevron"
-                  data-size="16"
-                  aria-hidden="true"
-                ></span></span
-            ></label>
+            <div>
+              <label for="outcome-trigger">Example result</label>
+              <keiko-select id="outcome" aria-label="Example result">
+                <span data-option="Passed">Passed</span>
+                <span data-option="Failed">Failed</span>
+                <span data-option="Skipped">Skipped</span>
+                <span data-option="Stopped">Stopped</span>
+              </keiko-select>
+            </div>
           </div>
           <output class="row ok" id="verdict"
             ><span class="mark" data-licon="success" data-size="18" aria-hidden="true"></span>
             <span>2 tests passed · exit 0</span></output
           >
           <details open>
-            <summary>Command and output</summary>
+            <summary class="c-disclosure">Command and output</summary>
             <pre class="well" id="transcript">
 npm test
 stdout   2 passed
@@ -478,7 +582,7 @@ stderr   empty</pre>
             <strong>Verify the formatter</strong><span class="key">Ask for approval</span>
           </div>
           <details>
-            <summary>Read 2 files</summary>
+            <summary class="c-disclosure">Read 2 files</summary>
             <pre>
 src/format.ts
 src/format.test.ts</pre>
@@ -488,7 +592,7 @@ src/format.test.ts</pre>
             for the model. You can keep reading the transcript.
           </p>
           <details>
-            <summary>Why is there no percentage?</summary>
+            <summary class="c-disclosure">Why is there no percentage?</summary>
             <p>
               The provider has given no total. Keep the phase and elapsed time available without
               announcing every tick. A retry names its cause, attempt and next time only when
@@ -505,8 +609,11 @@ src/format.test.ts</pre>
       </section>
     </main>
     <script src="theme-control.js"></script>
+    <script src="select.js"></script>
     <script src="reference.js"></script>
     <script src="composer-example.js"></script>
     <script src="workspace.js"></script>
+    <script src="chat-history-example.js"></script>
+    <script src="reference-tooltip.js"></script>
   </body>
 </html>

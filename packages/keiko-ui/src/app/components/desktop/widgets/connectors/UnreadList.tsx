@@ -1,9 +1,10 @@
 "use client";
 
-import { useState, type ReactNode } from "react";
+import { useEffect, useState, type ReactNode } from "react";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import { useFocusHandOver } from "../../useFocusHandOver";
 import { useReadAfterFailure } from "../../useReadAfterFailure";
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 import styles from "./connectors.module.css";
 
@@ -28,6 +29,39 @@ export function useUnreadList(list: {
   return { failed, reading, spoke };
 }
 
+/**
+ * What a pod section tells the overview: how many pods it shows, or why it cannot say yet. A list
+ * that is `reading` for the first time is hidden in the overview, so the overview says that it
+ * loads; a `failed` one speaks in its own group, also while Retry reads it again. An empty list
+ * being checked again keeps the visible empty state while the spoken total waits.
+ */
+export type PodCount = number | "reading" | "failed" | "refreshing-empty";
+
+/** Reports the section's pod count. An empty total needs a finished, successful read. */
+export function useReportedPodCount({
+  shown,
+  read,
+  unread,
+  onPodCount,
+}: {
+  readonly shown: number;
+  /** The read of the pod list itself. */
+  readonly read: { readonly loading: boolean; readonly failed: boolean };
+  readonly unread: UnreadListState;
+  readonly onPodCount: ((count: PodCount) => void) | undefined;
+}): void {
+  // A refresh keeps what the last finished read said, so a known empty list does not flicker.
+  const [known, setKnown] = useState(false);
+  if (!read.loading && known === read.failed) setKnown(!read.failed);
+  const pending: PodCount = unread.failed || unread.reading ? "failed" : "reading";
+  const knownEmpty: PodCount = read.loading ? "refreshing-empty" : 0;
+  const emptyCount = known ? knownEmpty : pending;
+  const count: PodCount = shown > 0 ? shown : emptyCount;
+  useEffect(() => {
+    onPodCount?.(count);
+  }, [count, onPodCount]);
+}
+
 /** A list that could not be read: why, or that it is being read again, and the read again. */
 export function UnreadList({
   failure,
@@ -45,7 +79,8 @@ export function UnreadList({
   const retry = useFocusHandOver(focusPanel);
   return (
     <div className={`acx-actions ${styles.cmpPodUnread}`}>
-      {reading ? <output>{t("githubPods.loading")}</output> : <p role="alert">{failure}</p>}
+      {!reading ? <ConnectorMessage tone="danger">{failure}</ConnectorMessage> : null}
+      <output>{reading ? t("githubPods.loading") : null}</output>
       <Button
         ref={retry}
         variant="ghost"

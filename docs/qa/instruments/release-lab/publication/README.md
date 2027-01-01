@@ -1,6 +1,8 @@
 # Publication qualification
 
-Use a private evidence directory and a separate report destination.
+Package 1 defers LAB-0128, LAB-0129, LAB-0131 and LAB-0132 in the qualification command.
+Its offline tests exercise the publication driver and receipt checks directly. Use the command
+below from package 2 onward with a private evidence directory and a separate report destination.
 
 ```sh
 node scripts/testing/release-lab/qualify.mjs cases \
@@ -8,9 +10,7 @@ node scripts/testing/release-lab/qualify.mjs cases \
   --evidence "$PRIVATE_CAPTURE_ROOT" --out "$REPORT"
 ```
 
-Package 1 refuses these four cases until genuine captures exist. Run the command from package 2 on.
-
-The four workflow checks replay previously captured, nonpublishing runs. They never dispatch a
+The four workflow checks replay previously collected observations offline. They never dispatch a
 workflow or contact GitHub. They cannot establish that an operator supplied an authentic capture.
 Use original machine responses from the trusted dry run. Missing records, unsupported shapes,
 and partial listings fail. Preserve local Git objects for the release commits. No case accepts a
@@ -24,8 +24,27 @@ digests where the case inspects package bytes.
 Keep one directory named for each ID under the private root. In each observation directory use
 `run.json` for the workflow-run response. Save `jobs.json` and `artifacts.json` as REST list
 responses with complete arrays and their original `total_count`. LAB-0129 and LAB-0132 also need the
-release dispatch that carries the product qualifications of the tag as `release-run.json` and its jobs as `release-jobs.json`. Jobs must include the attempt,
-timestamps, head SHA, run ID and step results. Use the job listing with `filter=all` for releases.
+release dispatch for the same tag as `release-run.json` and its jobs as `release-jobs.json`.
+Keep the attempt, timestamps, head SHA, run ID and step results. Use the job listing with
+`filter=all` for both runs.
+
+### Signed Mac captures for LAB-0129 and LAB-0132
+
+Save the original private `mac-release.json` from the release dispatch's
+**Verify the three signed Mac release checks** job beside the listings. Preserve the exact
+`text` and `signature` strings for each of the runtime, customer shape and native boundary checks.
+The stable tag build contributes two Actions downloads per release, the staged npm root and
+its Windows x64 receipt. The signed runtime statement supplies the Apple silicon receipt and
+the guest checkout commit. The resulting evidence identifies two runs, two ZIPs and one package.
+
+The collector reads `proof.json` and `proof.json.sig` from
+`refs/mac-proofs/<tree>/<check>`. The runner's file is temporary. A later read can recover the
+statements while those refs still point to the original proofs. A replacement or deleted ref can
+make the original evidence unavailable. Preserve the bundles at collection time and keep the
+tagged commit and its tree locally. Replay requires the same reviewed signer register as the lab's
+HEAD. It checks signatures, committed workflow inputs, tree, product digest, platform, ordered
+steps and freshness at the recorded verification step's completion. Both runtime receipts must
+match the same tarball, manifest, lockfile and reviewed runtime selections.
 
 When a case uses `api.json`, store an array of the observed REST reads. Each record contains
 `path` beginning with `repos/` and including the original query, numeric HTTP `status`, and the
@@ -54,13 +73,13 @@ measures the captured race. File fixtures exercise the timing and group controls
 
 ## LAB-0129
 
-Keep the release run and listings directly under the ID. For each artifact keep the original
-download at `<artifact-id>.zip`. Require one first-attempt stage, two copied native successes and
-one failed leg executed again. All other checks of the release dispatch must have run successfully. The lab checks
-the archive sizes, digests and sole regular entries, matches the native timestamps to the selected
-receipt artifacts and checks their contents against the actual tarball and committed release
-inputs. The control simulates a second staging execution over the original receipts and requires
-the production resolver to reject stale admissions. It does not publish or restage the product.
+Keep the tag build, release dispatch, listings and signed bundle directly under the ID. Save the
+original root and Windows receipt downloads as `<artifact-id>.zip`. Require a first-attempt
+stage copied into attempt two and a Windows leg executed again after failure. The lab checks the
+archive sizes, digests and sole regular entries, matches the job times to the receipt producer
+and verifies the installed package evidence described above. The control models another upload
+with a new artifact ID and leaves the Windows receipt bound to the first upload. The production
+resolver must refuse the stale Windows receipt for that reason. Replay runs offline.
 
 ## LAB-0130
 
@@ -115,13 +134,25 @@ candidate must lack one native result while retaining the other required evidenc
 
 ## LAB-0132
 
-Use `identical/`, `lost/` and `changed/`. Each directory needs the release run, job and artifact
-listings, and the original ZIPs as in LAB-0129. Preserve the two independent API observations as
-`authorize/api.json` and `publisher/api.json`. In the first two runs both macOS checks must bind
-to their committed pull workflows at authorization. Publication must retain both proofs for the
-first, and lose exactly one in the second. The latter must reject a now-unsupported skip. The
-changed tree requires fresh macOS jobs. Every case verifies the current npm tarball and all
-native admission receipts.
+Use three distinct tag builds and three distinct dispatches. Create the directories
+`identical/`, `lost/` and `changed/` under `LAB-0132/`. In each directory save the
+ZIPs, listings and admission bundle as in LAB-0129. Save the second collection from **Publish
+to npm** as `publisher-mac-release.json`. Keep the successful **Publish package** step
+and its timestamps. Replay checks freshness again at the end of that step. All three directories
+need genuine complete captures at both observations. The lab injects faults in memory after
+each positive check.
+
+- `identical/` must retain the same three signed statements and pass publication.
+- `lost/` must pass admission and independent publication verification. The lab then removes
+  one publisher statement at a time. For each of the three removals the production verifier
+  must refuse exactly the missing purpose while accepting the other two. A missing capture or
+  unrelated failure cannot satisfy the control.
+- `changed/` must pass both checks with fresh statements for a different Git tree. The control
+  also presents the first release's verified statements against this tree and requires all
+  three refusals to identify the tree mismatch.
+
+The receipt records six runs, six Actions artifacts and three package digests. The controls
+measure offline refusals. They provide no evidence that a live workflow lost a proof.
 
 ## LAB-0419 npm dependency closure
 

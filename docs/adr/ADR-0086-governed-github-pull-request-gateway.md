@@ -136,9 +136,9 @@ Raw subprocess output never crosses the executor boundary. Only the typed reason
 1. A `risk-class-ceiling` of `protected-or-merge` — the natural ceiling for PR operations (risk class 3), which permits pr-create/pr-update (both at class 3 by default) and blocks anything above (recovery-or-rewrite at class 4).
 2. A `branch-pattern` allow-list for the **base** branch: `dev`, `main`, a `release/` prefix, and a `feat/` prefix — the shared integration targets this deployment considers legitimate PR bases (opening a PR *to* a protected base is a governed, normal operation, in contrast to a direct push to one, which the #476 publish pack blocks). A PR whose base branch falls outside this list is blocked with `policy-pack-blocked`.
 
-The policy evaluator (`evaluateGitPolicy`) selects a rule by `actionKind`, then the PR gateway resolves a `constrained` decision's branch-pattern against the base target. Per-target approval escalation (requiring a human approval token before opening a PR to a specific protected base) is therefore expressed by a deployment-supplied override pack with an `approval-gated` rule, not by the default pack: `runGitPullRequest` fully supports the `approval-gated` → `approval-required` path (a unit test injects such a pack and asserts the adapter is never called without a valid token). Keeping the default pack `constrained` rather than `approval-gated` reflects that the governed gate for *merging* (where approvals belong) is the #478 slice; opening or updating a PR to a known integration base is itself the reviewable artifact.
+The policy evaluator (`evaluateGitPolicy`) selects a rule by `actionKind`, then the PR gateway resolves a `constrained` decision's branch-pattern against the base target. Per-target approval escalation (requiring a human approval token before opening a PR to a specific protected base) would be an `approval-gated` rule, which the default pack does not have and no setting adds: `runGitPullRequest` fully supports the `approval-gated` → `approval-required` path (a unit test injects such a pack and asserts the adapter is never called without a valid token). Keeping the default pack `constrained` rather than `approval-gated` reflects that the governed gate for *merging* (where approvals belong) is the #478 slice; opening or updating a PR to a known integration base is itself the reviewable artifact.
 
-The default pack is fail-closed: all action kinds not explicitly covered by a rule fall through to the `defaultRule: { decision: "blocked" }`. Governed PR delivery additionally requires a current server-owned runtime Authority Envelope; no environment switch grants delivery authority.
+The default pack is fail-closed: all action kinds not explicitly covered by a rule fall through to the `defaultRule: { decision: "blocked" }`. Governed PR delivery additionally requires a current server-owned runtime Authority Envelope or, for a new pull request from the Git window, the person's own confirmation (D14); no environment switch grants delivery authority.
 
 That Authority Envelope is checked again immediately before provider dispatch. A continuity denial
 returns the correlated 403 contract without spawning and is retained in the shared mutation ledger as
@@ -192,7 +192,14 @@ source of an automatic closing reference. The issue-bound default base comes fro
 workspace provision; branch-name inference and model text cannot select it. Existing generic
 policy and metadata behavior remain available.
 
-Below the closing and related-issue lines the server-owned body carries one more trusted section,
+A run that works on Jira issues names them on a plain `Jira: KEY-1, KEY-2` line below those lines.
+It closes nothing. The person must write the key in the task's conversation, and a successful
+`jira.issue` result for that task must return the same canonical key. Keiko retains verified human
+origin when it copies a message into a fork. Imported history, automatic prompts and older copies
+without origin evidence cannot supply a key. At most five keys appear, ordered by when the person
+last wrote them. When the history cannot be read, Keiko leaves out the line and records the failure.
+
+Below the closing, related-issue and Jira lines the server-owned body carries one more trusted section,
 `## Checks` (F57, Coding Workbench runs 19–28): the run's governed verification history, rendered
 deterministically. Every completed `keiko_verification` call, staged or not, is kept as closed
 vocabulary and numbers — each step's kind, status, exit code and duration, a dependency install
@@ -344,7 +351,7 @@ The mint (`/mark-ready/approve`) performs no IO: it binds the caller-supplied `o
 number, base/head SHA, base branch NAME (`baseRef` — carried alongside `baseSha` purely so the live
 requirements/conflict re-read below can address GitHub's branch-keyed endpoints) and a readiness
 digest (the CI-readiness `requirementsDigest` the caller's most recent read produced) into the
-claim, plus a server-computed `remoteDigest` (`codingWorkbenchRemoteDigest`, epic #3384 correction 6
+claim, plus a server-computed `remoteDigest` (`githubOriginDigest`, epic #3384 correction 6
 — every same-repository match keys on the canonical remote identity, never the per-checkout
 `repositoryId`) and a `transitionPayloadDigest` scoping the claim to this exact PR's fixed transition
 shape. The execute route re-verifies BOTH halves of AC3's "re-read head/base/requirements/conflict
@@ -444,12 +451,28 @@ provider-side facts.
 ### D13 — A Workbench pull request never depends on an issue; an accepted issue only links it (owner decision, 2026-10-30)
 
 The Coding Workbench works without any issue binding. An issue-free run delivers by pushing its own
-task branch to `origin` (ADR-0085 D1b), and when that `origin` is a verified github.com repository
-it also opens a draft pull request from that branch. An accepted issue is never a precondition: it
+task branch to `origin` (ADR-0085 D1b), and when that `origin` is a verified GitHub repository it
+also opens a draft pull request from that branch. An accepted issue is never a precondition: it
 only LINKS the pull request. (The earlier text of this decision made the pull request issue-bound
 and refused an issue-free run with `issue-binding-required`; that was corrected the same day.)
 
-- **Binding.** A run on a verified github.com origin with no issue carries a
+- **What a verified GitHub repository is (2026-12-24).** A repository on github.com, or one on
+  another server that a current GitHub Pod of a verified connection holds (ADR-0128 D3). One
+  function decides it, `githubRepositoryOrigin`; a server is never taken for GitHub because of its
+  name or its answer. The identity is the server's web root plus `owner/repository`. One digest is made
+  from both. The delivery record, the run's authority and every ready approval carry it, and on a
+  server other than github.com every pull request and merge approval does too. The pull request and
+  merge providers compare it again right before they write, so one `owner/repository` on two servers
+  is two repositories. On a connected server every push address of the run's own push must name that
+  repository; any other is `remote-drift`. For github.com the digest and the approval binding are the bytes
+  earlier versions stored. The provider compares every pull request address to the bound server
+  and repository. The same canonical identity is checked when the record is stored or read.
+  A run keeps the kind it started with:
+  connecting its server later does not turn it into a GitHub run, and a connection that is gone
+  blocks push and pull request as `github-connection-required`, not as `remote-drift`. One
+  form cannot be told apart then and stays `remote-drift`: an SSH `origin` of a server whose web
+  address has its own port, because the SSH address does not name it.
+- **Binding.** A run on a verified GitHub origin with no issue carries a
   `DraftDeliveryRepositoryBinding` (`kind: "github-repository"`): the branch-push fields plus the
   live `owner/repository`, whose identity digest equals the run's own `repositoryDigest`. The record
   has this kind from its FIRST push, because the persistence layer pins a stored target across every
@@ -472,8 +495,8 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
   commit, the base-pinned `pr-create` policy pack and the `verifiedCommitSha` pin apply unchanged,
   and the one-use approval binds the exact title and body. The title is the model's argument; the
   body is the server-composed template WITHOUT the `Closes #N` and related-issue lines (the
-  template, the Checks section and the framed description region stay). An issue-bound run's body
-  is unchanged and still carries `Closes #N` (D9).
+  template, the Jira line, the Checks section and the framed description region stay). An issue-bound run's body
+  carries `Closes #N` (D9) and the Jira line when the task has verified Jira keys.
 - **What an issue adds.** CI observation, the journey outcome, the ready/merge steps and the
   description application are keyed to the accepted issue (their records, readiness snapshot and
   repair budget bind its digests). A pull request opened without an issue is delivered and shown,
@@ -483,13 +506,29 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
   keeps working after its pull request opens, for example to comment on the tracker (#3907 AC3; it
   was refused every prompt as `invalid-binding` before). A later push
   keeps the record and the pull request identity but does not refresh the body's Checks section.
-- **Refusals.** A run whose `origin` is not a verified github.com repository has no pull request
+- **Refusals.** A run whose `origin` is not a verified GitHub repository has no pull request
   provider. `keiko_pull_request` is refused with the closed reason `github-origin-required` (a
   repository with no `origin` at all: `remote-required`) before any provider read, written as a
   `git.draft-delivery` line with `phase: refused`, and the coding tool facade forwards the reason
   with guidance that the branch push is the complete delivery and that it must not retry. No
   refusal blames a missing issue. `issue-binding-required` remains only for the CI observation
   above.
+
+### D14 — A person opens a pull request from the Git window without a run (owner decision, 2026-12-24)
+
+`pr-create` follows ADR-0085 D7: the same standing, review digest, held checkout, one-use approval and
+refusals, in one shared flow, so neither way can skip a step. The confirmation names repository, server,
+title, source and target branch.
+
+- The repository comes from `origin` through the connected GitHub Pod and is never taken from the
+  request; a request that names another one is refused. A server that is no connected GitHub is refused
+  with the pointer to its web page.
+- The branch must already be on the server with exactly the reviewed commit. Where the checkout shows
+  that it is not, the window asks for the push first and offers it when there are commits to send. Otherwise the look at the
+  server right before the request decides, and the window offers a fetch when the two differ.
+- The repository's own default branch, as the checkout records it, is always a valid target. When none is
+  recorded, the person's choice stands and the server decides. Another target needs the default rules.
+- `pr-update`, mark ready and merge stay on their ways.
 
 ## Consequences
 
@@ -513,7 +552,7 @@ and refused an issue-free run with `issue-binding-required`; that was corrected 
 
 - The connector's PR operations are structurally independent of Git publish and general-purpose
   tool execution.
-- `KEIKO_DEFAULT_PR_POLICY_PACK` encodes this repository's base-branch conventions. A deployment with different conventions overrides it via injected server config; no default behaviour changes until governed git delivery is explicitly enabled.
+- `KEIKO_DEFAULT_PR_POLICY_PACK` encodes this repository's base-branch conventions. It applies to every installation; a deployment has no setting that replaces it.
 - The governed-git branch uses ADR numbers 0058–0064; the merge coordinator resolves the global sequence at feat-to-dev merge.
 
 ## Alternatives Considered

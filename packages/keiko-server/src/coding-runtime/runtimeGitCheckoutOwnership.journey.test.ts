@@ -263,7 +263,7 @@ function runtimeGitOptions(
         },
       },
     },
-    mutationDeps: { redactor: (value: unknown) => value, evidenceStore },
+    mutationDeps: { env: {}, redactor: (value: unknown) => value, evidenceStore },
   };
 }
 

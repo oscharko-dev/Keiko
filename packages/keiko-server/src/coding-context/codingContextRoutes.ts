@@ -49,7 +49,7 @@ import { createGitHubCodeContextConnector } from "./githubCodeContextConnector.j
 import { createJiraCodeContextConnector } from "./jiraCodeContextConnector.js";
 import {
   gitHubCodeContextPortFor,
-  githubRemoteOwnerAndRepoFor,
+  githubRemoteOriginFor,
   isGitHubIssueReaderAuthorized,
 } from "./githubIssueReaderAuthorization.js";
 
@@ -362,16 +362,17 @@ export async function handleCodingContextPack(
   const request = resolveRequest(parsed, deps);
   if (request === undefined) return authorityDenied();
   try {
+    const remote = await githubRemoteOriginFor(
+      parsed.authority.workspaceRoot,
+      deps,
+      deps.codingContextGitHubRemoteResolver,
+      { correlationId: ctx.correlationId },
+    );
     const composed = composeCodingContextConnectors(
       deps,
       parsed.authority.workspaceRoot,
       ctx.correlationId,
-      await githubRemoteOwnerAndRepoFor(
-        parsed.authority.workspaceRoot,
-        deps.env,
-        deps.codingContextGitHubRemoteResolver,
-        { correlationId: ctx.correlationId },
-      ),
+      remote?.ownerAndRepo,
     );
     const pack = await buildCodeContextPack(
       request,

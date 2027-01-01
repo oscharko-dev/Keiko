@@ -11,6 +11,8 @@ export type GovernanceErrorCode =
   | "envelope-validation-failed"
   | "illegal-status-transition"
   | "invalid-resolution"
+  // Legacy constructor input retained for compatibility with callers of the public union.
+  // Suppression now reports this code through RetrievalError in keiko-memory-retrieval.
   | "invalid-threshold"
   | "invalid-validity-window"
   | "idempotent-noop"

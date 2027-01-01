@@ -45,9 +45,10 @@ nothing about the real inventory and cannot qualify a release.
    recorded gap also fails unless it has an exact reviewed HIGH follow-up as described below.
 4. A test reference gives the repository-relative `path`, literal `title` and `proofSha256`. This
    fingerprint covers the named test, the suites around it with their tables, parameters, hooks and
-   setup, every declaration and import in the file that these reach by name, and the module mocks of
-   the whole file. Comments, line endings and unrelated tests in the same file do not count; a `@vitest-environment`
-   comment does. It
+   setup, every declaration and import in the file that these reach by name, the module mocks of the
+   whole file, even one inside another test, and the code that runs when the file loads: module setup,
+   writes and calls in a declaration that no code names. A `@vitest-environment` comment counts too.
+   Other comments, line endings and unrelated tests in the same file do not count. It
    cannot see state that another test in the file leaves behind, nor code in imported files. Review
    a changed shared test helper together with the rows that depend on it, and run the case after a
    product change. Direct Vitest proofs must match the repository's root, package, script or UI

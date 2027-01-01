@@ -2,6 +2,7 @@
 // wiring, evidence, errors and file system helpers. The closure test refuses an unclassified import.
 // Memory recall is outside the measurement, which covers the search over documents and code.
 export const NOT_SEARCH = [
+  "packages/keiko-contracts/src/activity-log-diagnostic-fields.ts",
   "packages/keiko-contracts/src/activity-log-loss.ts",
   "packages/keiko-contracts/src/atlassian-connector-url.ts",
   "packages/keiko-contracts/src/atlassian-connectors-validation.ts",
@@ -44,6 +45,7 @@ export const NOT_SEARCH = [
   "packages/keiko-contracts/src/qualityIntelligence/testQualityRubric.ts",
   "packages/keiko-contracts/src/qualityIntelligence/validationFinding.ts",
   "packages/keiko-git/src/runner.ts",
+  "packages/keiko-security/src/data-upgrade-notice.ts",
   "packages/keiko-security/src/errors/gateway.ts",
   "packages/keiko-security/src/errors/workspace.ts",
   "packages/keiko-security/src/fixed-wire-values.generated.ts",
@@ -56,14 +58,17 @@ export const NOT_SEARCH = [
   "packages/keiko-security/src/promptInjection.ts",
   "packages/keiko-security/src/secretbox.ts",
   "packages/keiko-security/src/sqlite-corruption.ts",
+  "packages/keiko-security/src/temp-ownership.ts",
   "packages/keiko-server/src/abort-race.ts",
   "packages/keiko-server/src/activity-line-fields.ts",
+  "packages/keiko-server/src/ask-human/chat-catalog.ts",
   "packages/keiko-server/src/assistant-response.ts",
   "packages/keiko-server/src/atlassian/jiraChatCatalogConsumer.ts",
   "packages/keiko-server/src/bounded-request-body.ts",
   "packages/keiko-server/src/chat-activity.ts",
   "packages/keiko-server/src/chat-approval-continuation.ts",
   "packages/keiko-server/src/chat-authentication-interruption.ts",
+  "packages/keiko-server/src/chat-browser-session-authority.ts",
   "packages/keiko-server/src/chat-buffered-model-status.ts",
   "packages/keiko-server/src/chat-compaction-evidence.ts",
   "packages/keiko-server/src/chat-continuity-checkpoint.ts",

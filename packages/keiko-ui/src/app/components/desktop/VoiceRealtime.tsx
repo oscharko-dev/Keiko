@@ -16,12 +16,14 @@
 import { useEffect, useRef, type ReactNode, type Ref } from "react";
 import { useVoiceTranslate as useTranslate, type I18nTranslate } from "./voice-i18n";
 import { Icons } from "./Icons";
+import { isMemoryInterfaceOffered } from "./windows/interfaceOffer";
 import type {
   RealtimeVoiceController,
   RealtimeVoiceErrorReason,
   RealtimeVoicePhase,
 } from "./hooks/useRealtimeVoice";
 import type { ConversationMemoryActionWire } from "@/lib/types";
+import { COMPOSER_ICON_CLASS } from "./composer/composerClasses";
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const CloseIcon = Icons.close;
@@ -71,7 +73,7 @@ export function VoiceRealtimeButton({
     <button
       type="button"
       ref={buttonRef}
-      className={`cmp-icon cmp-voice ui-tip${compact ? " cmp-mode-compact" : ""}`}
+      className={`${COMPOSER_ICON_CLASS} cmp-voice ui-tip${compact ? " cmp-mode-compact" : ""}`}
       data-recording={connected || negotiating ? "true" : "false"}
       data-tip={label}
       aria-label={label}
@@ -168,6 +170,7 @@ function VoiceMemoryActivity({
   readonly memoryActions?: readonly ConversationMemoryActionWire[] | undefined;
 }): ReactNode {
   const t = useTranslate();
+  if (!isMemoryInterfaceOffered()) return null;
   const hasMemoryContext = memoryContextText !== undefined && memoryContextText.trim().length > 0;
   const label = memoryActivityLabel(memoryContextCount, hasMemoryContext, t);
   const candidates = candidateActions(memoryActions);

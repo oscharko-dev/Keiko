@@ -112,6 +112,7 @@ function currentWrite(
   const policy = jiraChatWriteDisposition(identity.operation, current.envelope, {
     reciprocalLink: options.reciprocalLink === true,
     sentBefore: sentBefore(options, context, identity, current.envelope.subject.podId),
+    createsAnyway: options.createsAnyway?.(action) === true,
   });
   const entry = registry.findChatWriteApproval(
     current.envelope.subject,
@@ -236,10 +237,12 @@ export async function requestCatalogWriteApproval(
 function confirmationMarks(
   options: JiraChatAdmissionOptions,
   context: JiraChatCatalogContext,
+  action: JiraChatCatalogAction,
   identity: JiraChatWriteActionIdentity,
   podId: string,
-): Pick<JiraChatWriteActionIdentity, "reciprocalLink" | "sentBefore"> {
+): Pick<JiraChatWriteActionIdentity, "reciprocalLink" | "sentBefore" | "createsAnyway"> {
   return {
+    ...(options.createsAnyway?.(action) === true ? { createsAnyway: true } : {}),
     ...(options.reciprocalLink && identity.operation === "jira.upsert-remote-link"
       ? { reciprocalLink: true }
       : {}),
@@ -271,7 +274,7 @@ async function requestedApproval(
     context.authorityReference,
     {
       ...(await withApprovalNames(options, action, reviewed)),
-      ...confirmationMarks(options, context, identity, current.envelope.subject.podId),
+      ...confirmationMarks(options, context, action, identity, current.envelope.subject.podId),
     },
     new Date(options.now()).toISOString(),
     context.correlationId,

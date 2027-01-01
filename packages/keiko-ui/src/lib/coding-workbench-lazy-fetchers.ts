@@ -32,6 +32,7 @@ import {
   type GitChangeConnectResponse,
   type GitChangeRefreshResponse,
 } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { GitPersonSendRefused } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type {
   GitHistoryResponse,
   GitRepositoryDiffResponse,
@@ -512,13 +513,18 @@ export async function fetchGitDeliveryPrDescriptionStatus(
 function gitDeliveryPost<I, R>(
   path: string,
   toBody: (input: I) => string,
-): (fetchJson: ApiFetchJson, input: I, signal?: AbortSignal) => Promise<R> {
-  return (fetchJson, input, signal) =>
-    fetchJson<R>(path, {
-      method: "POST",
-      body: toBody(input),
-      ...(signal === undefined ? {} : { signal }),
-    });
+): (fetchJson: ApiFetchJson, input: I, signal?: AbortSignal, correlationId?: string) => Promise<R> {
+  return (fetchJson, input, signal, correlationId) =>
+    fetchJson<R>(
+      path,
+      {
+        method: "POST",
+        body: toBody(input),
+        ...(signal === undefined ? {} : { signal }),
+      },
+      undefined,
+      correlationId,
+    );
 }
 
 function gitDeliveryUserInitiatedBody(
@@ -542,6 +548,22 @@ function gitDeliveryGroup<I>(
     gitDeliveryPost<I, R>(`/api/git-delivery/${segment}/${action}`, toBody);
 }
 
+/** What ties a push or a pull request to the commit, the review and the approval it was asked for. */
+function confirmedSendFields(
+  input: Pick<
+    GitDeliveryPushInput & GitDeliveryPrInput,
+    "verifiedCommitSha" | "userInitiated" | "reviewDigest" | "approval"
+  >,
+): Readonly<Record<string, unknown>> {
+  const { verifiedCommitSha, userInitiated, reviewDigest, approval } = input;
+  return {
+    ...(verifiedCommitSha === undefined ? {} : { verifiedCommitSha }),
+    ...(userInitiated === true ? { userInitiated } : {}),
+    ...(reviewDigest === undefined ? {} : { reviewDigest }),
+    ...(approval === undefined ? {} : { approval }),
+  };
+}
+
 function gitDeliveryPushBody(input: GitDeliveryPushInput): string {
   return JSON.stringify({
     schemaVersion: "1",
@@ -553,10 +575,7 @@ function gitDeliveryPushBody(input: GitDeliveryPushInput): string {
     ...(input.setUpstreamTracking === undefined
       ? {}
       : { setUpstreamTracking: input.setUpstreamTracking }),
-    ...(input.verifiedCommitSha === undefined
-      ? {}
-      : { verifiedCommitSha: input.verifiedCommitSha }),
-    ...(input.approval === undefined ? {} : { approval: input.approval }),
+    ...confirmedSendFields(input),
   });
 }
 
@@ -574,10 +593,7 @@ function gitDeliveryPrBody(input: GitDeliveryPrInput): string {
     ...(input.prExternalId === undefined ? {} : { prExternalId: input.prExternalId }),
     ...(input.convertToDraft === undefined ? {} : { convertToDraft: input.convertToDraft }),
     ...(input.convertFromDraft === undefined ? {} : { convertFromDraft: input.convertFromDraft }),
-    ...(input.verifiedCommitSha === undefined
-      ? {}
-      : { verifiedCommitSha: input.verifiedCommitSha }),
-    ...(input.approval === undefined ? {} : { approval: input.approval }),
+    ...confirmedSendFields(input),
   });
 }
 
@@ -595,6 +611,9 @@ function gitDeliveryMergeBody(input: GitDeliveryMergeInput): string {
     ...(input.expectedHeadRefHash === undefined
       ? {}
       : { expectedHeadRefHash: input.expectedHeadRefHash }),
+    ...(input.expectedRepositoryDigest === undefined
+      ? {}
+      : { expectedRepositoryDigest: input.expectedRepositoryDigest }),
     ...(input.approval === undefined ? {} : { approval: input.approval }),
   });
 }
@@ -702,17 +721,25 @@ const postPush = gitDeliveryGroup<GitDeliveryPushInput>("push", gitDeliveryPushB
 
 export const fetchGitDeliveryPushPreview = postPush<GitDeliveryPushPreviewResponse>("preview");
 
-export const fetchGitDeliveryPushExecute = postPush<GitDeliveryPushExecuteResponse>("execute");
+export const fetchGitDeliveryPushExecute = postPush<
+  GitDeliveryPushExecuteResponse | GitPersonSendRefused
+>("execute");
 
-export const fetchGitDeliveryPushApprove = postPush<GitDeliveryPushApproveResponse>("approve");
+export const fetchGitDeliveryPushApprove = postPush<
+  GitDeliveryPushApproveResponse | GitPersonSendRefused
+>("approve");
 
 const postPr = gitDeliveryGroup<GitDeliveryPrInput>("pr", gitDeliveryPrBody);
 
 export const fetchGitDeliveryPrPreview = postPr<GitDeliveryPrPreviewResponse>("preview");
 
-export const fetchGitDeliveryPrExecute = postPr<GitDeliveryPrExecuteResponse>("execute");
+export const fetchGitDeliveryPrExecute = postPr<
+  GitDeliveryPrExecuteResponse | GitPersonSendRefused
+>("execute");
 
-export const fetchGitDeliveryPrApprove = postPr<GitDeliveryPrApproveResponse>("approve");
+export const fetchGitDeliveryPrApprove = postPr<
+  GitDeliveryPrApproveResponse | GitPersonSendRefused
+>("approve");
 
 const postMerge = gitDeliveryGroup<GitDeliveryMergeInput>("merge", gitDeliveryMergeBody);
 
@@ -822,6 +849,7 @@ export async function fetchGitStatus(
   const params = new URLSearchParams();
   params.set("root", root);
   if (options?.includeIgnored === true) params.set("includeIgnored", "true");
+  if (options?.hideKeikoFiles === true) params.set("hideKeikoFiles", "true");
   return fetchJson(
     `/api/git/status?${params.toString()}`,
     options?.signal === undefined ? undefined : { signal: options.signal },

@@ -1,6 +1,7 @@
 #!/usr/bin/env node
 
 import { execFileSync } from "node:child_process";
+import { setTimeout as delay } from "node:timers/promises";
 import { readFileSync } from "node:fs";
 import { URL } from "node:url";
 
@@ -62,11 +63,19 @@ export function evaluateSonarPullRequest(evidence) {
   ];
 }
 
+function namedCommit(commitSha) {
+  return /^[0-9a-f]{40}$/u.test(commitSha ?? "") ? commitSha : "none";
+}
+
 function analysisFailures(analysis, headSha) {
   const failures = [];
   if (analysis === undefined) failures.push("SonarCloud has no analysis for this pull request.");
-  if (analysis?.commitSha !== headSha)
-    failures.push("SonarCloud analysis is not bound to the current head commit.");
+  if (analysis?.commitSha !== headSha) {
+    failures.push(
+      "SonarCloud analysis is not bound to the current head commit " +
+        `(expected ${headSha}, found ${namedCommit(analysis?.commitSha)}).`,
+    );
+  }
   if (analysis?.qualityGateStatus !== KEIKO_REPOSITORY_GATE_CONTRACT.nativeGateStatus)
     failures.push(`SonarCloud native quality gate is ${analysis?.qualityGateStatus ?? "missing"}.`);
   return failures;
@@ -161,8 +170,8 @@ function sonarIgnores(properties) {
 // The new lines of the change that this run's coverage reports recorded and SonarCloud analyses.
 // Undefined without a base or a report: nothing can be said then, and the gate refuses. The lines
 // are numbered as the measured tree numbers them: the reports and the scan are of the checked-out
-// merge candidate, which holds what the base branch added above a changed line. Re-indented lines
-// are not counted.
+// merge candidate, which holds what the base branch added above a changed line. Keep whitespace edits too.
+// Git cannot distinguish indentation from a changed string literal. LCOV identifies executable lines.
 export function measurableNewLines({
   base,
   execute = execFileSync,
@@ -179,7 +188,6 @@ export function measurableNewLines({
       "--no-ext-diff",
       "--no-color",
       "--find-renames",
-      "--ignore-all-space",
       "--src-prefix=a/",
       "--dst-prefix=b/",
       `${base}...HEAD`,
@@ -262,6 +270,44 @@ export function measuresFromPayload(payload) {
   );
 }
 
+// The pull-request list can still name the previous commit for a while after the scan has ended.
+const ANALYSIS_WAIT_MS = 5 * 60_000;
+const ANALYSIS_POLL_MS = 10_000;
+
+async function pullRequestAnalysis(pullRequest, token, load) {
+  const project = encodeURIComponent(SONAR_PROJECT_KEY);
+  const list = await load(`/api/project_pull_requests/list?project=${project}`, token);
+  const entry = list.pullRequests?.find((candidate) => candidate.key === pullRequest);
+  return entry === undefined
+    ? undefined
+    : {
+        analysisDate: entry.analysisDate,
+        commitSha: entry.commit?.sha,
+        qualityGateStatus: entry.status?.qualityGateStatus,
+      };
+}
+
+/** Waits, within a fixed time, until the list names this job's analysis of the head. */
+async function awaitOwnAnalysis({
+  headSha,
+  load = sonarJson,
+  now = Date.now,
+  pullRequest,
+  scanStartedAt,
+  sleep = delay,
+  token,
+}) {
+  const deadline = now() + ANALYSIS_WAIT_MS;
+  for (;;) {
+    const analysis = await pullRequestAnalysis(pullRequest, token, load);
+    const isOwn =
+      analysis?.commitSha === headSha && ownAnalysisFailures(analysis, scanStartedAt).length === 0;
+    if (isOwn || now() >= deadline) return analysis;
+    await sleep(ANALYSIS_POLL_MS); // NOSONAR javascript:S9382 -- the next look follows this pause
+  }
+}
+
+// Read after the list named the analysis, so that the counts are not older than it.
 async function fetchEvidence(pullRequest, token, load = sonarJson) {
   const project = encodeURIComponent(SONAR_PROJECT_KEY);
   const pr = encodeURIComponent(pullRequest);
@@ -270,8 +316,7 @@ async function fetchEvidence(pullRequest, token, load = sonarJson) {
   const overallMetrics = "security_hotspots,security_hotspots_reviewed";
   const organization = encodeURIComponent(SONAR_ORGANIZATION);
   const branch = encodeURIComponent(SONAR_MAIN_BRANCH);
-  const [pullRequests, issues, measures, overall, customGate] = await Promise.all([
-    load(`/api/project_pull_requests/list?project=${project}`, token),
+  const [issues, measures, overall, customGate] = await Promise.all([
     load(
       `/api/issues/search?componentKeys=${project}&pullRequest=${pr}&resolved=false&ps=1`,
       token,
@@ -286,16 +331,7 @@ async function fetchEvidence(pullRequest, token, load = sonarJson) {
     ),
     load(`/api/qualitygates/show?organization=${organization}&id=${KEIKO_GATE_ID}`, token),
   ]);
-  const entry = pullRequests.pullRequests?.find((candidate) => candidate.key === pullRequest);
   return {
-    analysis:
-      entry === undefined
-        ? undefined
-        : {
-            analysisDate: entry.analysisDate,
-            commitSha: entry.commit?.sha,
-            qualityGateStatus: entry.status?.qualityGateStatus,
-          },
     issuesTotal: finiteNumber(issues.total),
     measures: measuresFromPayload(measures),
     overallMeasures: measuresFromPayload(overall),
@@ -330,10 +366,21 @@ export async function runSonarPullRequestGate({
   pullRequest,
   reports,
   root,
+  now,
   scanStartedAt,
+  sleep,
   token,
 }) {
-  const evidence = await fetchEvidence(pullRequest, token, load);
+  const analysis = await awaitOwnAnalysis({
+    headSha,
+    load,
+    now,
+    pullRequest,
+    scanStartedAt,
+    sleep,
+    token,
+  });
+  const evidence = { analysis, ...(await fetchEvidence(pullRequest, token, load)) };
   const analyzable = isAnalyzableChange({ base, execute, head: headSha, root });
   const measurableLines = analyzable ? measurableNewLines({ base, execute, reports, root }) : 0;
   const failures = evaluateSonarPullRequest({

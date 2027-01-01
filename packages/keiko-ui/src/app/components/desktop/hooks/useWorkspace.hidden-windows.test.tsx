@@ -288,3 +288,24 @@ describe("a restored layout with a window the interface does not offer", () => {
     expect(window.localStorage.getItem(scoped(WS_LS, "two"))).not.toContain("quality-1");
   });
 });
+
+describe("opening a window the interface does not offer", () => {
+  it.each(["memoria", "quality"] as const)("returns no id for %s and keeps the focus", (type) => {
+    seed([SHOWN]);
+    render(<Harness />);
+    act(() => {
+      workspace().api.focus(SHOWN.id);
+    });
+    let added: string | null = "unset";
+
+    act(() => {
+      added = workspace().api.add(type);
+      workspace().api.toggleTool(type);
+      workspace().api.setToolOpen(type, true);
+    });
+
+    expect(added).toBeNull();
+    expect(shownIds()).toEqual([SHOWN.id]);
+    expect(workspace().selection.focusedWindowId).toBe(SHOWN.id);
+  });
+});

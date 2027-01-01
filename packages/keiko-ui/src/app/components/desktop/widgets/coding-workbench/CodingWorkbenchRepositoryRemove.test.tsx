@@ -266,9 +266,12 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     const remove = screen.getByRole("button", { name: "Remove" });
     expect(remove).toHaveAttribute("data-tone", "danger");
     // #4667: near-black ink on the solid danger fill read 2.85:1 in the light theme; the danger
-    // outline keeps the design system's danger color as text on the card surface.
-    expect(remove.style.color).toBe("var(--feedback-danger)");
-    expect(remove.style.background).toBe("var(--card)");
+    // outline of the shared Button keeps danger as the text color. Button.test.tsx pins its ink and
+    // fill, and the dialog behind it stays on the card surface.
+    expect(remove.className).toMatch(/cmpButton_danger/);
+    const panel = screen.getByRole("alertdialog").firstElementChild;
+    expect(panel).toBeInstanceOf(HTMLElement);
+    expect((panel as HTMLElement).style.background).toBe("var(--surface-primary)");
   });
 
   it("tells an open Coding History that tasks went with the repository", async () => {
@@ -612,7 +615,7 @@ describe("the second question for a repository with Coding tasks", () => {
     const user = await openDialog();
     await user.click(screen.getByRole("button", { name: "Remove" }));
     await screen.findByRole("button", { name: "Remove with Coding tasks" });
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await waitFor(() => expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus());
     expect(screen.getByRole("alertdialog")).toHaveTextContent("permanently deletes them");
     expect(within(screen.getByRole("alertdialog")).getByRole("status")).toHaveTextContent(
       "still has Coding tasks. Removing it also permanently deletes them",

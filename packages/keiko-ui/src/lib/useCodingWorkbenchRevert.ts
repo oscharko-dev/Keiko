@@ -5,7 +5,7 @@ import type {
   CodingWorkbenchRuntimeGitOutcome,
   CodingWorkbenchRuntimeRevertChannelPayload,
   CodingWorkbenchRuntimeRevertState,
-  CodingWorkbenchRuntimeRevertUnavailable,
+  CodingWorkbenchRuntimeRevertRunUnavailable,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
 import {
@@ -40,7 +40,7 @@ export interface UseCodingWorkbenchRevertResult {
   /** Counts of the newest turn, or of the staged undo; `null` when the run offers no undo. */
   readonly revert: CodingWorkbenchRuntimeRevertState | null;
   /** Why the system offers no Undo at all; absent where it offers one. */
-  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+  readonly unavailable?: CodingWorkbenchRuntimeRevertRunUnavailable | undefined;
   /** What Git holds after the newest turn; `null` without Git or a turn Keiko saw begin. */
   readonly git: CodingWorkbenchRuntimeGitOutcome | null;
   readonly scope?: string;
@@ -58,7 +58,7 @@ interface ScopedRevert {
   readonly scope: string;
   readonly value: CodingWorkbenchRuntimeRevertState | null;
   readonly git: CodingWorkbenchRuntimeGitOutcome | null;
-  readonly unavailable?: CodingWorkbenchRuntimeRevertUnavailable | undefined;
+  readonly unavailable?: CodingWorkbenchRuntimeRevertRunUnavailable | undefined;
 }
 
 /**
@@ -108,7 +108,7 @@ export function useCodingWorkbenchRevert(
   const refreshing = scoped.scope !== scope;
   // Git's answer is only shown for the state it was read in: an older one would be a stale claim.
   return {
-    revert: live ? scoped.value : null,
+    revert: offered(scoped.value, live),
     git: settled && !refreshing ? scoped.git : null,
     scope,
     returns,
@@ -116,6 +116,16 @@ export function useCodingWorkbenchRevert(
     // A fact of the system, so an older answer of the same run stays true.
     unavailable: scoped.unavailable,
   };
+}
+
+/** What a crash left of an undo is told however the run ended; a new undo needs the run's hold. */
+function offered(
+  value: CodingWorkbenchRuntimeRevertState | null,
+  live: boolean,
+): CodingWorkbenchRuntimeRevertState | null {
+  return live || value?.interrupted !== undefined || value?.unavailable === "undo-record-damaged"
+    ? value
+    : null;
 }
 
 /** Counts the person's returns and Git or file changes of their own, while they can matter. */

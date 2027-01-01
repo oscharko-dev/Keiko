@@ -167,22 +167,40 @@ ends, on a normal return and on a throw. Two ways still lose it: a process that 
 fatal handler, which writes its own `process.fatal` line directly and leaves the note first, without
 the classifier. For a start the launcher began, that handler waits up to 30 seconds for the
 classifier instead of 2, because a slow machine needs it; after that bound only the note and stderr
-remain. A start that gives up because its UI process did not answer says in one sentence that Keiko
-is still starting or took too long and what to do, before the technical outcome. A failed upgrade
-whose previous install starts again ends with exit code 0: Keiko runs.
+remain. A start that expires reports the health outcome and the next step. A failed
+upgrade whose previous install starts again ends with exit code 0: Keiko runs.
 
-The first-start bound on a slow machine: the start waits while the UI process makes progress, and a
-start that records none for 20 seconds, or that is still not healthy after 15 minutes in total, gives
-up with that sentence. The installation itself (copying and attesting the tree) has no time bound and
-a 26-minute setup passes; the 15 minutes apply to the UI's first answer after the installation, which
-was measured at up to 239 seconds on emulated x64. An explicit, longer `--start-timeout` raises both.
+Detached UI launches on all platforms share the launch-bound progress window.
+Each changed record after the first grants one writer interval (250 ms) of extra
+silence for a subsequent synchronous step, up to two minutes in addition to
+the default 20 seconds. An announced bound can extend that window. Before
+the first record the default allowance is five minutes. A requested window
+below 20 seconds also bounds the initial silence. The overall 15-minute
+ceiling rises for a longer explicit window. The native supervisor's own
+admission and commit deadline stays authoritative.
+
+Only the expected version and launch identity on health confirm readiness.
+After an expired silence window the lifecycle owner verifies the published
+child, rechecks health and progress, and uses the existing stop path for
+a verified, silent, unresponsive launch. Tracking stays until exit is
+confirmed. Uncertain ownership, a conflicting responder and continuing
+progress at the ceiling retain the process and keep an update pending.
+A concurrent status can inspect a read-only snapshot. Ordinary starts and
+stops wait for the same tracked launch and recheck identity and ordering
+under the lifecycle guard before acting.
 
 None of the launcher's boxes can block a start that nobody watches (head C). Every box goes through one
 function that shows it only when the process's window station is visible (`WSF_VISIBLE`, the
 interactive desktop) and the session is not shutting down; a start without a console and without a
 visible desktop (a scheduled task, a service, an automation step) shows nothing and returns the exit
-code at once, and the activity-log line and the note stay. The launcher's callers were checked: the
-CLI starts the installed launcher detached and never waits for it, the update handoff starts
+code at once, and the activity-log line and the note stay. The clicked CLI waits for the installed
+launcher and returns its exit code. A current Windows installed launcher runs its own generation
+preflight and leaves a closed failure note in its own slot. The clicked CLI relays the note, so the
+clicked launcher closes the progress window before showing the error. A published launcher without
+the handoff protocol shows and consumes its own failure note and can show a second startup notice
+during a slow fallback. The clicked launcher recognizes the reported result and leaves that message
+with the installed launcher. A start that fails before handoff is reported by the clicked launcher.
+The update handoff starts
 `Keiko.exe --coordinate-update`, a separate branch of `wmain` that never reaches a box, the native
 quality check and the launcher tests call the launcher's internal functions only, and no CI step or
 end-to-end test starts the default path. A child that ended on purpose gets no failure box: a logoff
@@ -265,6 +283,12 @@ continuity only; it cannot replace the installation binding or release authentic
 
 GitHub Release Assets are the authoritative source of portable installability.
 
+An administrator may set `KEIKO_PORTABLE_RELEASE_MIRROR` to a single HTTPS origin for portable
+metadata and downloads (#4880). The mirror serves the original GitHub records and assets directly.
+Only validated repository asset paths are mapped to that origin. The mirror has no redirect or
+fallback authority. Preflight and staging apply the same egress and release verification rules.
+See [package gateways](../trust/package-gateways.md#portable-release-mirror).
+
 For portable-managed installs, asset presence, platform labels, and attached release metadata
 determine whether the product is installable. GitHub release prose is informational only.
 
@@ -333,6 +357,13 @@ currently launchable tree before the replacement is fully verified. Promotion re
 atomic rename semantics, or an equally reviewed platform primitive with the same fail-closed
 property. If the detected filesystem or layout cannot provide crash-safe promotion, one-click
 portable update is rejected as manual-only.
+
+A stable portable download that leaves the managed version in place opens the managed app through
+its attested native launcher. Setup, a manual promotion and a restored previous installation use
+the same foreground handoff, outside the managed mutation lock. The installed CLI gets the state
+folder and profile settings. It resolves program files from its own launcher and registered root.
+A custom root is preferred only when the caller supplied no explicit managed root. A launcher that
+lacks custom-root handoff support is refused before normal startup could create a second copy.
 
 The reviewed platform primitives are named here so "equally reviewed" is a checkable claim rather
 than a judgement call at implementation time. On Darwin the promotion uses `renameatx_np` with
@@ -887,6 +918,13 @@ fail closed. Rebase the existing payload rules under each permitted resource roo
 does not admit arbitrary contents. Generic inspection remains selected-generation-only. Repair,
 uninstall and removal APIs receive no allowance and refuse extra retained generations. No CLI
 receipt parser or additional server package-root entry point is introduced.
+
+An external click that completes recovery marks the existing update session lock ready for a
+foreground startup and waits for the selected installed launcher. The installed CLI checks its own
+runtime and entry before accepting the descriptor. The server verifies the live recovery owner and
+the exact plan, receipts, version, launch identity and loopback endpoint. The recovered UI adopts the
+same lock through the existing startup path. An ordinary update lock cannot admit a foreground
+continuation. A later start can reclaim the lock after a failed handoff and confirmed owner exit.
 
 Runtime files follow the payload's own record (#4358). Every staged payload carries
 `.portable/runtime-activation.json`, written by the staging producer; it names each native helper,
@@ -1681,8 +1719,8 @@ Security review for implementation under this ADR must cover:
   (D5, 2026-11-17) and the `gateway-service-managed-outside` reason of D9 are gone: the runtime
   supervisor confines every Windows Coding run itself as the signed-in user, so an update
   relaunch, a first launch and a folder package install, repair and ask for nothing. A machine that
-  carries the service from 1.5.x removes it with `keiko gateway-service uninstall` or a full
-  `keiko uninstall`. The two entries below that name the service describe the superseded behavior.
+  carries the service from 1.5.x removes it with `keiko gateway-service uninstall`; a full
+  `keiko uninstall` leaves the machine-wide service in place. The two entries below that name the service describe the superseded behavior.
 - **2026-11-19 — D9, program folder, trimmed Node.js runtime, Node.js support:** A Keiko that runs
   inside its own program folder starts without a default project, its read surface refuses that
   folder as a root while a Chat without a folder keeps working, and the sensitive-path denial names

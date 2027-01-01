@@ -37,6 +37,29 @@ describe("rowRunMeta", () => {
     );
   });
 
+  it("stops claiming the last document while discovery can still extend the total", () => {
+    const input = {
+      kind: "processing",
+      run: run({ totalDocuments: 22, processedDocuments: 22 }),
+      documents: "",
+      remainingMs: undefined,
+      ...WHEN,
+    } as const;
+    expect(rowRunMeta(input, en)).toBeUndefined();
+  });
+
+  it("names a measured search model wait in place of the estimate", () => {
+    const input = {
+      kind: "processing",
+      run: run({ searchModelWaitMs: 12000 }),
+      documents: "",
+      remainingMs: MIN,
+      ...WHEN,
+    } as const;
+    expect(rowRunMeta(input, en)).toBe("Search model answers slowly · Keiko keeps waiting (12 s)");
+    expect(rowRunMeta(input, de)).toBe("Suchmodell antwortet langsam · Keiko wartet weiter (12 s)");
+  });
+
   it("says that a pod which is processed again keeps answering", () => {
     const input = {
       kind: "processing",
@@ -53,18 +76,44 @@ describe("rowRunMeta", () => {
     );
   });
 
+  it("does not diagnose a network outage when the model may have declined a document", () => {
+    const failed = {
+      ...WHEN,
+      kind: "failed",
+      documents: "",
+      remainingMs: undefined,
+      run: run({ status: "failed", lastErrorCode: "EMBEDDING_ADAPTER_FAILED" }),
+    } as const;
+    expect(rowRunMeta(failed, en)).toBe("Stopped: the search model could not process this pod");
+    expect(rowRunMeta(failed, de)).toBe(
+      "Gestoppt: Das Suchmodell konnte diesen Pod nicht verarbeiten",
+    );
+  });
+
+  it("uses the document count for a paused single document in both languages", () => {
+    const paused = {
+      ...WHEN,
+      kind: "paused",
+      documents: "",
+      remainingMs: undefined,
+      run: run({ status: "cancelled", totalDocuments: 1, processedDocuments: 0 }),
+    } as const;
+    expect(rowRunMeta(paused, de)).toBe("1 Dokument");
+    expect(rowRunMeta(paused, en)).toBe("1 document");
+  });
+
   it("names a kept place for a paused pod only when a checkpoint keeps one", () => {
     const paused = { kind: "paused", documents: "", remainingMs: undefined, ...WHEN } as const;
     expect(rowRunMeta({ ...paused, run: run({ status: "cancelled" }) }, de)).toBe("2 von 5 fertig");
     expect(
       rowRunMeta({ ...paused, run: run({ status: "cancelled", resumableDocuments: 1 }) }, de),
-    ).toBe("2 von 5 fertig · Stelle gemerkt");
+    ).toBe("2 von 5 fertig · Fortschritt gespeichert");
   });
 
   it("words the interrupted, partly read, failed and ready rows", () => {
     const base = { documents: "5 Dokumente", remainingMs: undefined, ...WHEN } as const;
     expect(rowRunMeta({ ...base, kind: "interrupted", run: run() }, de)).toBe(
-      "Keiko wurde beendet · Stelle gemerkt",
+      "Keiko wurde beendet · Fortschritt gespeichert",
     );
     expect(
       rowRunMeta(

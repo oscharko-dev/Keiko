@@ -49,15 +49,20 @@ function gib(bytes) {
   return (bytes / GIB).toFixed(1);
 }
 
+function limitName(budgetBytes, percent) {
+  const budget = `${gib(budgetBytes)} GiB budget`;
+  return percent === 100 ? `the ${budget}` : `${percent} % of the ${budget}`;
+}
+
 /**
  * Names every partition whose measured peak exceeded the budget, and every partition that reported
  * no peak at all: an unmeasured partition cannot be shown to fit.
  */
-export function peakBudgetFailures(peaks, budgetBytes = PEAK_RSS_BUDGET_BYTES) {
+export function peakBudgetFailures(peaks, budgetBytes = PEAK_RSS_BUDGET_BYTES, percent = 100) {
   return peaks.flatMap(({ label, peakBytes }) => {
     if (!Number.isFinite(peakBytes) || peakBytes <= 0) return [`${label}: no peak was measured`];
-    return peakBytes > budgetBytes
-      ? [`${label}: peaked at ${gib(peakBytes)} GiB, above the ${gib(budgetBytes)} GiB budget`]
+    return peakBytes > (budgetBytes * percent) / 100
+      ? [`${label}: peaked at ${gib(peakBytes)} GiB, above ${limitName(budgetBytes, percent)}`]
       : [];
   });
 }
@@ -99,6 +104,14 @@ export const SPLIT_PACKAGE_DIRECTORIES = Object.freeze({
   "packages/keiko-server": ["src/coding-runtime", "src/atlassian"],
 });
 
+/**
+ * Directories of the root partition with a type program large enough to take it over its budget:
+ * each is linted in a process of its own and the root partition ignores exactly those. On 2026-12-30
+ * the root partition peaked above 12 GiB; measured apart, the end-to-end servers need 6.6 GiB and
+ * the rest 10.6 GiB. Anything added later stays in the root partition without an entry here.
+ */
+export const SPLIT_ROOT_DIRECTORIES = Object.freeze(["tests/e2e/servers"]);
+
 function packagePartitions(dir) {
   const carved = (SPLIT_PACKAGE_DIRECTORIES[dir] ?? []).map((sub) => `${dir}/${sub}`);
   if (carved.length === 0) return [{ label: dir, args: [dir] }];
@@ -111,16 +124,20 @@ function packagePartitions(dir) {
   ];
 }
 
-export function lintPartitions(packageNames, ignores) {
+export function lintPartitions(packageNames, ignores, rootCarved = SPLIT_ROOT_DIRECTORIES) {
   const packages = [...packageNames]
     .sort((left, right) => (left < right ? -1 : Number(left > right)))
     .map((name) => `packages/${name}`)
     .filter((dir) => !ignores.includes(`${dir}/**`));
   return [
     ...packages.flatMap((dir) => packagePartitions(dir)),
+    ...rootCarved.map((path) => ({ label: path, args: [path] })),
     {
       label: "repository root",
-      args: [".", ...packages.flatMap((dir) => ["--ignore-pattern", `${dir}/**`])],
+      args: [
+        ".",
+        ...[...packages, ...rootCarved].flatMap((dir) => ["--ignore-pattern", `${dir}/**`]),
+      ],
     },
   ];
 }
@@ -147,6 +164,26 @@ export function legPartitions(partitions, leg) {
     throw new TypeError(`lint-repository: unsupported KEIKO_LINT_LEG ${leg}`);
   }
   return partitions.filter(({ label }) => FIRST_LEG_PARTITIONS.includes(label) === (leg === "1"));
+}
+
+const CODE = /\.(?:[cm]?[jt]sx?)$/u;
+
+/**
+ * The partitions a change grows: the ones owning its code files, and the root partition, whose type
+ * program sees every package. None for a change without code.
+ */
+export function touchedPartitions(partitions, files) {
+  const code = files.filter((file) => CODE.test(file));
+  if (code.length === 0) return [];
+  const root = partitions.at(-1);
+  const directory = ({ label }) => `${label.replace(" (remainder)", "")}/`;
+  const owners = new Set(
+    code.map((file) => {
+      const owning = partitions.filter((part) => part !== root && file.startsWith(directory(part)));
+      return owning.sort((left, right) => directory(right).length - directory(left).length)[0];
+    }),
+  );
+  return partitions.filter((part) => part === root || owners.has(part));
 }
 
 export function workspacePackages(root) {
@@ -197,6 +234,21 @@ export function forwardedArgs(argv) {
   return [...new Set(argv)];
 }
 
+/** All of them, or only the ones the listed files grow. */
+function scopedPartitions(partitions, files) {
+  return files === undefined ? partitions : touchedPartitions(partitions, files.split("\n"));
+}
+
+/** A caller may ask for room to spare, never for more than the budget. */
+export function budgetPercent(value) {
+  if (value === undefined || value === "") return 100;
+  const percent = Number(value);
+  if (!Number.isInteger(percent) || percent < 1 || percent > 100) {
+    throw new TypeError(`lint-repository: unsupported KEIKO_LINT_BUDGET_PERCENT ${value}`);
+  }
+  return percent;
+}
+
 /**
  * Lints every partition and returns the exit code: 1 when a partition failed or its peak is not
  * shown to fit the budget. `root`, `argv`, `env`, `lint`, `log` and `error` are seams for the
@@ -215,8 +267,11 @@ export async function main(deps = {}) {
   };
   const extra = forwardedArgs(argv);
   const { default: config } = await import(pathToFileURL(join(root, "eslint.config.js")).href);
-  const all = lintPartitions(workspacePackages(root), globalIgnores(config));
-  const partitions = legPartitions(all, env.KEIKO_LINT_LEG);
+  const rootCarved = SPLIT_ROOT_DIRECTORIES.filter((dir) => existsSync(join(root, dir)));
+  const all = lintPartitions(workspacePackages(root), globalIgnores(config), rootCarved);
+  const leg = legPartitions(all, env.KEIKO_LINT_LEG);
+  const partitions = scopedPartitions(leg, env.KEIKO_LINT_FILES);
+  const percent = budgetPercent(env.KEIKO_LINT_BUDGET_PERCENT);
   const peakDirectory = mkdtempSync(join(tmpdir(), "keiko-lint-peak-"));
   const peaks = [];
   const failed = runPartitions(
@@ -233,7 +288,7 @@ export async function main(deps = {}) {
   );
   rmSync(peakDirectory, { recursive: true, force: true });
   if (env.GITHUB_STEP_SUMMARY) appendFileSync(env.GITHUB_STEP_SUMMARY, peakSummary(peaks));
-  const overBudget = peakBudgetFailures(peaks);
+  const overBudget = peakBudgetFailures(peaks, PEAK_RSS_BUDGET_BYTES, percent);
   for (const problem of overBudget) error(`lint-repository: FAIL — ${problem}`);
   if (failed.length > 0) error(`lint-repository: FAIL — ${failed.join(", ")}`);
   if (failed.length > 0 || overBudget.length > 0) return 1;

@@ -142,6 +142,31 @@ describe("compareJiraTraceSources", () => {
     ...values,
   ];
 
+  it("requires review when reindexing changes both document and derived ids", () => {
+    const old = "DRV-ABCDEFGH";
+    const fresh = "DRV-IJKLMNOP";
+    const before = jiraTraceSource(footer(`Reference: a:${old}`), []);
+    const after = jiraTraceSource(footer(`Reference: b:${fresh}`), []);
+    expect(compareJiraTraceSources(before, after)).toBe("overlapping");
+    expect(compareJiraTraceSources(after, before)).toBe("overlapping");
+    const previous = jiraTraceSource(null, labels("keiko-doc-a", `keiko-req-${old}`));
+    const current = jiraTraceSource(null, labels("keiko-doc-b", `keiko-req-${fresh}`));
+    expect(compareJiraTraceSources(previous, current)).toBe("overlapping");
+    expect(compareJiraTraceSources(before, current)).toBe("overlapping");
+    const distinct = jiraTraceSource(footer(`Reference: a:${fresh}`), []);
+    expect(compareJiraTraceSources(before, distinct)).toBe("different");
+  });
+
+  it("checks derived ids against their own document in a multi-document draft", () => {
+    const old = "DRV-ABCDEFGH";
+    const fresh = "DRV-IJKLMNOP";
+    const before = jiraTraceSource(footer("Reference: a:R1", `Reference: b:${old}`), [
+      "keiko-req-R1",
+    ]);
+    const after = jiraTraceSource(footer("Reference: a:R2", `Reference: c:${fresh}`), []);
+    expect(compareJiraTraceSources(before, after)).toBe("overlapping");
+  });
+
   it.each([
     ["the same reference", footer("Reference: a:R1"), footer("Reference: a:R1"), "same"],
     ["other documents", footer("Reference: a:R1"), footer("Reference: b:R1"), "different"],
@@ -265,9 +290,6 @@ describe("compareJiraTraceSources", () => {
 
 describe("labels against footers", () => {
   type Named = readonly [requirement: string, criterion: number];
-  /** Labels cannot say that a requirement is also meant as a whole beside its own criteria. */
-  const sayable = (named: readonly Named[]): readonly Named[] =>
-    named.filter(([id, ac]) => ac > 0 || !named.some(([other, one]) => other === id && one > 0));
   const reference = ([id, ac]: Named): string => (ac === 0 ? id : `${id}/AC${String(ac)}`);
   const footerOf = (named: readonly Named[]): string => {
     const groups = named.map(([id, ac]) =>
@@ -278,15 +300,40 @@ describe("labels against footers", () => {
     return `${START}\n${groups.join("\n\n")}\n${END}`;
   };
   const labelsOf = (named: readonly Named[]): readonly string[] =>
-    named.flatMap(([id, ac]) => [
-      `keiko-req-${id}`,
-      ...(ac === 0 ? [] : [`keiko-ac-${reference([id, ac]).replace("/", "-")}`]),
-    ]);
+    named.flatMap(([id, ac]) => {
+      const both = ac === 0 && named.some(([other, part]) => other === id && part > 0);
+      const labels = [`keiko-req-${id}`];
+      if (both) labels.push(`keiko-ac-${id.replace("/", "-")}-all`);
+      if (ac > 0) labels.push(`keiko-ac-${reference([id, ac]).replace("/", "-")}`);
+      return labels;
+    });
+
+  it("distinguishes a mixed trace from a legacy criterion-only trace", () => {
+    const mixed = jiraTraceSource(null, ["keiko-req-R1", "keiko-ac-R1-all", "keiko-ac-R1-AC1"]);
+    const legacy = jiraTraceSource(null, ["keiko-req-R1", "keiko-ac-R1-AC1"]);
+    expect(compareJiraTraceSources(mixed, legacy)).toBe("overlapping");
+    expect(compareJiraTraceSources(mixed, declaredJiraTraceSource(["R1/AC1", "R1"]))).toBe("same");
+  });
+
+  it("retains a whole reference in a legacy mixed footer when the other issue has labels alone", () => {
+    const pair = [
+      ["R1", 0],
+      ["R1", 1],
+    ] as const;
+    const legacy = labelsOf([["R1", 1]]);
+    const issue = jiraTraceSource(footerOf(pair), legacy);
+    const criterion = jiraTraceSource(undefined, legacy);
+    const mixed = jiraTraceSource(undefined, labelsOf(pair));
+    expect(compareJiraTraceSources(issue, criterion)).toBe("overlapping");
+    expect(compareJiraTraceSources(criterion, issue)).toBe("overlapping");
+    expect(compareJiraTraceSources(issue, mixed)).toBe("same");
+    expect(compareJiraTraceSources(mixed, issue)).toBe("same");
+  });
 
   it("say the same about two items (property)", async () => {
     const named = arrayOf(
       (random: Random): Named => [
-        random.pick(["R1", "R10", "R-1", "R/1"]),
+        random.pick(["R1", "R10", "R-1", "R_1"]),
         random.pick([0, 0, 1, 2, 10, 12, 123]),
       ],
       1,
@@ -296,13 +343,18 @@ describe("labels against footers", () => {
     await checkProperty<readonly [Named[], Named[]]>({
       name: "jira labels compare as footers",
       generate: (random) => [named(random), named(random)],
-      property: ([one, other]) => {
-        const [left, right] = [sayable(one), sayable(other)];
+      property: ([left, right]) => {
         const byFooter = compareJiraTraceSources(
           jiraTraceSource(footerOf(left), []),
           jiraTraceSource(footerOf(right), []),
         );
         outcomes.add(byFooter);
+        expect(
+          compareJiraTraceSources(
+            declaredJiraTraceSource(left.map(reference)),
+            jiraTraceSource(footerOf(right), []),
+          ),
+        ).toBe(byFooter);
         expect(
           compareJiraTraceSources(
             jiraTraceSource(null, labelsOf(left)),
@@ -320,6 +372,14 @@ describe("the source an item names before it is resolved", () => {
     `${START}\nReference: 0123abcd:R/1\nAcceptance criterion: R/1/AC2\n${END}`,
     [],
   );
+
+  it.each([7, 8, 9, 15, 16, 24, 31, 32, 33, 40])("reads a %i-digit document prefix", (width) => {
+    const prefix = "a".repeat(width);
+    const source = declaredJiraTraceSource([`${prefix}:R1/AC2`]);
+    const scoped = [8, 16, 24, 32].includes(width);
+    expect([...source.documents]).toEqual(scoped ? [`keiko-doc-${prefix}`] : []);
+    expect([...source.requirements]).toEqual([scoped ? "keiko-req-R1" : `keiko-req-${prefix}:R1`]);
+  });
 
   it.each([
     [["R/1/AC2"], "same"],

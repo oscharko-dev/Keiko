@@ -119,6 +119,11 @@ export interface RetrievalEmbeddingLaneDiagnostics {
   readonly queryEmbeddingRequested: boolean;
   readonly vectorCount: number;
   readonly denseCandidateCount: number;
+  // A degraded lane can still have completed a dense scan even when no candidate matched.
+  readonly denseSearchRan?: true;
+  // Pods of this lane with keyword rows but no vectors in the searched scope: only keywords reached
+  // them, whatever `status` says about the pods beside them. Absent when there are none.
+  readonly keywordOnlyCapsuleIds?: readonly KnowledgeCapsuleId[];
 }
 
 export interface RetrievalDiagnostics {

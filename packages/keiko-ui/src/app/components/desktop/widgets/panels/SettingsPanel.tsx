@@ -1,6 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
+import { McpConnectionFeedback } from "./McpConnectionFeedback";
 const McpSettingsPanel = dynamic(() =>
   import("./McpSettingsPanel").then((module) => module.McpSettingsPanel),
 );
@@ -14,6 +15,7 @@ import {
   resetModelRequestCache,
   runGatewayReadiness,
 } from "@/lib/api";
+import { newClientCorrelationId } from "@/lib/bff-correlation";
 import { ApiError } from "@/lib/api-shared-primitives";
 import { LOCALE_LABELS, useLocale, useSetLocale } from "@/lib/i18n";
 import { isNetworkFailureMessage } from "@/lib/network-failure";
@@ -75,6 +77,7 @@ import {
 } from "../../workspace-appearance";
 import { ModelsTabContent } from "./ModelSettingsView";
 import { readinessErrorMessage, readinessResult, type ReadinessRunState } from "./modelReadiness";
+import tabStyles from "./SettingsTabs.module.css";
 
 // The gateway setup dialog is reached only by an explicit gesture (`setupOpen`), exactly like the
 // shell's own gesture-only modals (ADR-0042 D3.6) — a static import here pulled the whole dialog
@@ -181,11 +184,26 @@ function invalidateServerReadinessObservations(
 
 // A refusal states its reason ("the check is still running"), and that is what the person acts on.
 // Anything else, a lost answer for one, leaves open whether the model was deactivated.
+function deactivationRefused(error: unknown): error is ApiError {
+  return error instanceof ApiError && error.status >= 400 && error.status < 500;
+}
+
+async function confirmedInactive(modelId: string): Promise<boolean> {
+  try {
+    // A read already in flight could predate the change. Give reconciliation its own request.
+    const { models } = await fetchModels(newClientCorrelationId());
+    return models.some((model) => model.id === modelId && model.conversationReady !== true);
+  } catch {
+    // Keep the unconfirmed notice and retry action when the read also fails.
+    return false;
+  }
+}
+
 function deactivationFailure(
   error: unknown,
   t: I18nTranslate,
 ): { readonly message: string; readonly deactivationFailed: { readonly title: string } } {
-  const refused = error instanceof ApiError && error.status >= 400 && error.status < 500;
+  const refused = deactivationRefused(error);
   const title = refused
     ? t("settings.models.deactivateRefused")
     : t("settings.models.deactivateUnconfirmed");
@@ -882,17 +900,23 @@ export function SettingsPanel({
       // A refused record update (500 RECORD_FAILED) still deactivated the model in the process, so
       // the picker and the rows refresh, and Deactivate stays available to retry the record.
       const recordFailed = isRecordFailure(error);
-      setReadinessLedger((ledger) =>
-        recordReadinessRun(ledger, generation, modelId, {
-          status: "error",
-          ...(recordFailed
-            ? { message: readinessErrorMessage(error, t), deactivationPending: true as const }
-            : {
-                ...deactivationFailure(error, t),
-              }),
-        }),
-      );
+      const failure: ReadinessRunState = {
+        status: "error",
+        ...(recordFailed
+          ? { message: readinessErrorMessage(error, t), deactivationPending: true }
+          : deactivationFailure(error, t)),
+      };
+      setReadinessLedger((ledger) => recordReadinessRun(ledger, generation, modelId, failure));
       if (recordFailed) notifyGatewayModelReadinessUpdated();
+      else if (!deactivationRefused(error) && (await confirmedInactive(modelId))) {
+        if (generation !== configGenerationRef.current) return;
+        setReadinessLedger((ledger) =>
+          ledger.runs[modelId] === failure
+            ? clearReadinessRun(ledger, generation, modelId)
+            : ledger,
+        );
+        notifyGatewayModelReadinessUpdated();
+      }
       return;
     }
     setReadinessLedger((ledger) => clearReadinessRun(ledger, generation, modelId));
@@ -916,7 +940,7 @@ export function SettingsPanel({
           <button
             type="button"
             key={id}
-            className="set-tab"
+            className={`set-tab ${tabStyles.cmpSettingsTab ?? ""}`}
             data-on={tab === id}
             // uiux-fix C070: expose the active tab to assistive technology —
             // toggle-button pattern, same as the density buttons in
@@ -933,7 +957,11 @@ export function SettingsPanel({
         ))}
       </div>
       <div className="set-body">
-        {tab === "mcp" && <McpSettingsPanel />}
+        {tab === "mcp" && (
+          <McpConnectionFeedback>
+            <McpSettingsPanel />
+          </McpConnectionFeedback>
+        )}
         {tab === "models" && (
           <ModelsTabContent
             gatewayConfigured={gatewayConfigured}

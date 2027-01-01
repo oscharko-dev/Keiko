@@ -15,6 +15,16 @@ export function closeMemoryFixtures(): void {
   }
 }
 
+export function mismatchedTopic(): Promise<{
+  semanticById: ReadonlyMap<MemoryId, number>;
+  semanticMinScore: number;
+}> {
+  return Promise.resolve({
+    semanticById: new Map([["mem-go-topic" as MemoryId, 0.1]]),
+    semanticMinScore: 0.4,
+  });
+}
+
 export const PROJECT_FACT_ID = "mem-coding-1" as MemoryId;
 export const PROJECT_FACT_BODY = "This repository formats with Prettier.";
 

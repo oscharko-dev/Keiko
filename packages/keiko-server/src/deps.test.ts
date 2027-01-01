@@ -29,6 +29,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { execFileSync } from "node:child_process";
+import { withGitIndexTransaction } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import type { WorkspaceFs, WorkspaceInfo, WorkspaceStat } from "@oscharko-dev/keiko-workspace";
@@ -47,6 +48,7 @@ import { standardPodModelUsePolicy } from "@oscharko-dev/keiko-contracts/runtime
 import { composeCodingContextConnectors } from "./coding-context/codingContextRoutes.js";
 import { gitHubCodeContextPortFor } from "./coding-context/githubIssueReaderAuthorization.js";
 import * as gatewayCache from "./gateway-instance-cache.js";
+import * as verifiedCommitComposition from "./coding-runtime/productionVerifiedCommitDependencies.js";
 import * as draftDeliveryComposition from "./coding-runtime/productionDraftDeliveryDependencies.js";
 import * as codingIssueIntake from "./coding-context/codingRuntimeIssueIntake.js";
 import {
@@ -78,6 +80,7 @@ import type {
 import {
   buildRedactor,
   buildUiHandlerDeps,
+  liveEgressReader,
   currentContextProfileForModel,
   currentConversationReady,
   currentConversationReadinessObservation,
@@ -120,6 +123,11 @@ import { DatabaseSync } from "node:sqlite";
 import { buildCspHeader } from "./csp.js";
 import { UI_HOST } from "./server.js";
 import { startUiTestServer } from "./ui-test-server/_support.js";
+import { createPairingHold } from "./coding-app-session/pairingHold.js";
+import {
+  createFakeSessionPairingPort,
+  fakePairingRequestBody,
+} from "./coding-app-session/_support.js";
 import type { DapProductionProvisioning } from "./editor/dap/dapProductionService.js";
 import type { ManagedLspControlService } from "./editor/lsp/managedLspControl.js";
 import { createWorkspaceScriptTrustService } from "./workspace-script-trust.js";
@@ -132,12 +140,18 @@ import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import type { RuntimeShutdownCleanup } from "./deps-activity.js";
 import { createCodingSafeActivityProjection } from "./coding-runtime/codingSafeActivityProjection.js";
 import { createCodingRuntimeRunStore } from "./coding-runtime/codingRuntimeSnapshotStore.js";
+import { githubComOrigin, githubOriginDigest } from "./github/repositoryOrigin.js";
 import { resolvePrDescriptionApplicationServiceForContext } from "./gitDelivery/prDescriptionRoutes.js";
 import { createUpdateRemediationManager } from "./update-remediation.js";
 import { createUpdateLocalStateManager } from "./update-local-state.js";
 import { strictRedactor } from "./content-redactor.js";
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import * as mcpNativeProcessOwner from "./mcpNativeProcessOwner.js";
+import * as keikoTools from "@oscharko-dev/keiko-tools";
+import { processServerLogSink } from "./process-log-sink.js";
+import { signalGitTree } from "@oscharko-dev/keiko-git";
+
+const OCTO_REPO_DIGEST = githubOriginDigest(githubComOrigin("octo/repo"));
 
 // The routes here are human routes: requests come from one paired browser (ADR-0141 D2).
 const pairedBrowser = createPairedBrowserFixture();
@@ -309,6 +323,8 @@ describe("portable updater startup recovery composition", () => {
     const stateDir = tmp("keiko-update-recovery-composition-");
     mkdirSync(join(stateDir, "updates"), { recursive: true });
     writeFileSync(join(stateDir, "updates", "runtime-state.json"), raw, "utf8");
+    // The trace of an unfinished update: without one a damaged record counts as missing.
+    writeFileSync(join(stateDir, "updates", "update-session.lock"), "", "utf8");
 
     const deps = buildUiHandlerDeps({
       configPath: undefined,
@@ -358,6 +374,106 @@ it("starts the BFF and inspects MCP without attesting a native stdio owner", asy
     }
   } finally {
     discover.mockRestore();
+  }
+});
+
+it("ends an abandoned Git transfer on Windows with the verified tree kill", async () => {
+  const ended: unknown[] = [];
+  const kill = vi.spyOn(keikoTools, "nodeWindowsTreeKill").mockImplementation((pid) => {
+    ended.push(pid);
+    return ended.length === 1 ? "succeeded" : "failed";
+  });
+  const logged = vi.spyOn(processServerLogSink(), "write").mockImplementation(() => undefined);
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("git-tree-evidence-"),
+    env: { KEIKO_UI_DATA_DIR: tmp("git-tree-state-") },
+    store: createInMemoryUiStore(),
+  });
+  try {
+    const child = { pid: 4242, kill: vi.fn() };
+    signalGitTree(
+      child as unknown as Parameters<typeof signalGitTree>[0],
+      "SIGTERM",
+      "timeout",
+      "win32",
+    );
+    expect(ended).toEqual([4242]);
+    expect(child.kill).not.toHaveBeenCalled();
+    const terminated = (): unknown[] =>
+      logged.mock.calls.map(([event]) => event).filter(({ op }) => op === "command.terminated");
+    expect(terminated()).toEqual([]);
+
+    // A transfer that could not be ended keeps running: that is said, and the child still signalled.
+    signalGitTree(
+      child as unknown as Parameters<typeof signalGitTree>[0],
+      "SIGKILL",
+      "timeout",
+      "win32",
+    );
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(terminated()).toMatchObject([
+      { extra: { reason: "timeout", childPid: 4242, windowsTreeKill: "failed" } },
+    ]);
+  } finally {
+    logged.mockRestore();
+    kill.mockRestore();
+    await deps.dispose?.();
+  }
+});
+
+it("signs the Git locks Keiko takes with records in its own state folder", async () => {
+  const stateDir = tmp("git-lock-state-");
+  const repository = tmp("git-lock-repository-");
+  execFileSync("git", ["init", "-q", repository]);
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("git-lock-evidence-"),
+    env: { KEIKO_UI_DATA_DIR: stateDir, KEIKO_STATE_DIR: stateDir },
+    store: createInMemoryUiStore(),
+  });
+  try {
+    const held = await withGitIndexTransaction(
+      repository,
+      () =>
+        Promise.resolve({
+          lock: readFileSync(join(repository, ".git", "index.lock"), "utf8"),
+          records: readdirSync(join(stateDir, "git-locks")),
+        }),
+      () => false,
+    );
+    expect(held.records).toEqual([held.lock.split(" ")[2]]);
+  } finally {
+    await deps.dispose?.();
+  }
+});
+
+// While pairing is held no new browser can connect, so the composed registry must not end the
+// connected one by inactivity: this pins that the deps graph hands it the hold.
+it.each([
+  { held: true, stays: true },
+  { held: false, stays: false },
+])("keeps a connected browser past the idle limit while pairing is held: %j", async (input) => {
+  vi.useFakeTimers({ toFake: ["Date"] });
+  const pairingHold = createPairingHold();
+  const deps = buildUiHandlerDeps({
+    configPath: undefined,
+    evidenceDir: tmp("pairing-hold-evidence-"),
+    env: { KEIKO_STATE_DIR: tmp("pairing-hold-state-") },
+    store: createInMemoryUiStore(),
+    pairingHold,
+    sessionPairingPort: createFakeSessionPairingPort(),
+  });
+  try {
+    const channel = deps.codingAppSessionChannel;
+    const paired = channel?.pair(fakePairingRequestBody({ issuedAtMs: Date.now() }));
+    if (paired?.paired !== true) throw new Error("fixture-not-paired");
+    if (input.held) pairingHold.hold("run-a");
+    vi.setSystemTime(Date.now() + 60 * 60 * 1000);
+    expect(channel?.signOut(paired.cookieToken)).toBe(input.stays);
+  } finally {
+    vi.useRealTimers();
+    await deps.dispose?.();
   }
 });
 
@@ -2051,6 +2167,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     expect(deps.codingRuntimeHostQualified).toBe(true);
     expect(deps.runtimeMutationLease).toBeDefined();
     expect(deps.codingRuntimeConfiguredMcpSelection).toBe("explicit");
+    // Answered by the runtime itself, not merely absent: this one has no second way to run.
     void deps.dispose?.();
   });
 
@@ -2060,6 +2177,12 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       "createProductionDraftDeliveryDependencies",
     );
     const intake = vi.spyOn(codingIssueIntake, "createProductionCodingRuntimeIssueIntake");
+    // Admission resolves the run's repository through these: without the Pods every run on a
+    // connected GitHub server started as a foreign one, or was refused as issue drift.
+    const admission = vi.spyOn(
+      verifiedCommitComposition,
+      "createProductionVerifiedCommitDependencies",
+    );
     const deps = buildUiHandlerDeps({
       configPath: undefined,
       evidenceDir: tmp("ev-runtime-github-connector-"),
@@ -2090,7 +2213,13 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
         expect(owner?.githubPods).toBe(deps.githubPods);
         expect(owner?.serverPrincipal).toBe(deps.serverPrincipal);
       }
+      expect(admission).toHaveBeenCalled();
+      for (const [owner] of admission.mock.calls) {
+        expect(owner.githubPods).toBe(deps.githubPods);
+        expect(owner.serverPrincipal).toBe(deps.serverPrincipal);
+      }
     } finally {
+      admission.mockRestore();
       delivery.mockRestore();
       intake.mockRestore();
       await deps.dispose?.();
@@ -2217,6 +2346,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     const context = (): {
       readonly workspace: WorkspaceInfo;
       readonly repository: string;
+      readonly remoteDigest: string;
       readonly prNumber: number;
       readonly accessScope: object;
       readonly authorityDigest: string;
@@ -2225,13 +2355,19 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     } => ({
       workspace,
       repository: "octo/repo",
+      remoteDigest: OCTO_REPO_DIGEST,
       prNumber: 17,
       accessScope,
       authorityDigest: "a".repeat(64),
       correlationId: "description-test",
       stillAuthorized: (): boolean => true,
     });
-    const request = { projectId: root, ownerAndRepo: "octo/repo", prNumber: 17 };
+    const request = {
+      projectId: root,
+      ownerAndRepo: "octo/repo",
+      remoteDigest: OCTO_REPO_DIGEST,
+      prNumber: 17,
+    };
     const first = resolvePrDescriptionApplicationServiceForContext(deps, request, context);
     const repeated = resolvePrDescriptionApplicationServiceForContext(deps, request, context);
     expect(first.ok).toBe(true);
@@ -2270,10 +2406,16 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     const accessScope = {};
     const result = resolvePrDescriptionApplicationServiceForContext(
       deps,
-      { projectId: root, ownerAndRepo: "octo/repo", prNumber: 17 },
+      {
+        projectId: root,
+        ownerAndRepo: "octo/repo",
+        remoteDigest: OCTO_REPO_DIGEST,
+        prNumber: 17,
+      },
       () => ({
         workspace,
         repository: "octo/repo",
+        remoteDigest: OCTO_REPO_DIGEST,
         prNumber: 17,
         accessScope,
         authorityDigest: "a".repeat(64),
@@ -2477,6 +2619,52 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
           .filter((event) => event.op === "project.launch-directory.seeded")
           .map((event) => event.extra?.outcome),
       ).toEqual(["registered", "kept"]);
+    } finally {
+      resetServerLogger();
+      clock.mockRestore();
+    }
+  });
+
+  // The person registered the folder under another spelling of its path (a symlinked parent, on
+  // Windows and macOS also another letter case); the start names it by the path it really has.
+  it("does not count a start as opening a launch directory registered under another spelling", async () => {
+    const parent = realpathSync.native(tmp("launch-alias-"));
+    const launchDir = join(parent, "repository");
+    mkdirSync(launchDir);
+    const link = join(tmp("launch-alias-link-"), "linked");
+    symlinkSync(parent, link, "junction");
+    const registeredAs = join(link, "repository");
+    const workedIn = tmp("launch-alias-worked-in-");
+    const options = {
+      configPath: undefined,
+      evidenceDir: tmp("ev-launch-alias-"),
+      env: { KEIKO_STATE_DIR: tmp("state-launch-alias-") },
+      uiDbPath: join(tmp("db-launch-alias-"), "keiko-ui.db"),
+    };
+    const clock = vi.spyOn(Date, "now").mockReturnValue(1_000);
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    try {
+      const first = buildUiHandlerDeps(options);
+      first.store.createProject(registeredAs);
+      clock.mockReturnValue(2_000);
+      first.store.createProject(workedIn);
+      await first.dispose?.();
+
+      clock.mockReturnValue(3_000);
+      const second = buildUiHandlerDeps({ ...options, initialProjectPath: launchDir });
+      const opened = new Map(second.store.listProjects().map((p) => [p.path, p.lastOpenedAt]));
+      expect(opened).toEqual(
+        new Map([
+          [registeredAs, 1_000],
+          [workedIn, 2_000],
+        ]),
+      );
+      expect(second.preferredProjectPath).toBe(registeredAs);
+      await second.dispose?.();
+      const seeded = sink.events.filter((event) => event.op === "project.launch-directory.seeded");
+      expect(seeded.map((event) => event.extra?.outcome)).toEqual(["kept"]);
+      expect(seeded[0]?.correlationId).toEqual(expect.any(String));
     } finally {
       resetServerLogger();
       clock.mockRestore();
@@ -2830,6 +3018,49 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
     }
   });
 
+  it("retains usable models without publishing a missing credential or replacing the file", async () => {
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const dir = tmp("config-partial-");
+    const configPath = join(dir, "keiko.config.json");
+    const providers = ["ready-chat", "incomplete-chat"].map((modelId) => ({
+      modelId,
+      baseUrl: "https://fixture.invalid/v1",
+    }));
+    const input = JSON.stringify({ providers });
+    writeFileSync(configPath, input);
+    const deps = buildUiHandlerDeps({
+      configPath,
+      diagnostics: { record: (record) => diagnostics.push(record) },
+      evidenceDir: tmp("config-partial-evidence-"),
+      env: isolatedMemoryEnv({
+        KEIKO_MODEL_READY_CHAT_API_KEY: "fixture-only",
+        KEIKO_OS_KEYCHAIN: "off",
+      }),
+      uiDbPath: join(tmp("config-partial-ui-"), "keiko-ui.db"),
+    });
+    try {
+      const current = deps.gatewayConfig?.current();
+      expect(current?.providers.map((provider) => provider.modelId)).toEqual(["ready-chat"]);
+      expect(current?.modelsMissingCredentials).toEqual(["incomplete-chat"]);
+      expect(deps.gatewayConfig?.storedConfigurationRevision?.()).toBeNull();
+      expect(readFileSync(configPath, "utf8")).toBe(input);
+      const records = diagnostics.filter((record) => record.operation === "gateway.config.load");
+      expect(records).toHaveLength(1);
+      expect(typeof records[0]?.correlationId).toBe("string");
+      expect(records[0]).toMatchObject({
+        source: "server.deps.resolveConfig",
+        diagnosticOutcome: "source-skipped",
+        errorClass: "ConfigInvalidError",
+        code: "GATEWAY_CONFIG_INVALID",
+      });
+      expect(JSON.stringify(records)).not.toMatch(
+        /incomplete-chat|ready-chat|fixture-only|fixture.invalid/u,
+      );
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
   // #4492 finding 7: an unreadable KEIKO_CONFIG_FILE became "no gateway configured" without a
   // line, and the person only saw the setup screen.
   it("records a configuration file it cannot load, without its path or contents", async () => {
@@ -2850,6 +3081,32 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       expect(failures[0]).toMatchObject({ source: "server.deps.resolveConfig" });
       expect(JSON.stringify(failures)).not.toContain(configDir);
       expect(JSON.stringify(failures)).not.toContain("not json");
+    } finally {
+      await deps.dispose?.();
+    }
+  });
+
+  // FU-1225-02.6: a file that only carries the proxy and certificate settings is a normal state
+  // before any model is saved, so it is not reported as a configuration that could not be loaded.
+  it.each([
+    ["an egress-only file", { egress: { noProxy: ["internal.example.test"] } }, 0],
+    ["a file with an invalid egress block", { egress: { noProxy: 7 } }, 1],
+    ["a file with other settings and no models", { egress: {}, reranker: {} }, 1],
+  ])("reports %s as not loaded only when it lost something", async (_name, content, expected) => {
+    const diagnostics: ServerDiagnosticRecord[] = [];
+    const configPath = join(tmp("config-egress-"), "keiko.config.json");
+    writeFileSync(configPath, JSON.stringify(content), "utf8");
+    const deps = buildUiHandlerDeps({
+      configPath,
+      evidenceDir: tmp("config-egress-evidence-"),
+      env: isolatedMemoryEnv({}),
+      diagnostics: { record: (record) => diagnostics.push(record) },
+      uiDbPath: join(tmp("config-egress-ui-"), "keiko-ui.db"),
+    });
+    try {
+      expect(
+        diagnostics.filter((record) => record.operation === "gateway.config.load"),
+      ).toHaveLength(expected);
     } finally {
       await deps.dispose?.();
     }
@@ -3545,6 +3802,34 @@ describe("buildUiHandlerDeps — Gateway env fallback", () => {
     });
     expect(currentRedactionSecrets(deps)).toContain("http://proxy.example.invalid:8080/");
     expect(currentRedactionSecrets(deps)).toContain("/tmp/corp-root-ca.pem");
+    store.close();
+  });
+
+  it("keeps the file's egress after catalog discovery and drops it once Settings takes over", () => {
+    const store = createInMemoryUiStore();
+    const evidenceDir = tmp("ev-file-egress-catalog-");
+    const configPath = join(evidenceDir, "keiko.config.json");
+    const egress = { caBundlePath: "/etc/keiko/corp-root-ca.pem" };
+    writeFileSync(configPath, JSON.stringify({ egress }), "utf8");
+    const deps = buildUiHandlerDeps({ configPath, evidenceDir, env: {}, store });
+    const holder = deps.gatewayConfig;
+    if (holder?.replaceCatalog === undefined) throw new Error("expected the runtime holder");
+    const read = liveEgressReader(holder, {}, deps.egress);
+    const catalog = parseGatewayConfig({
+      providers: [
+        {
+          modelId: "example-chat",
+          baseUrl: "https://gateway.example.test/v1",
+          apiKey: "x".repeat(8),
+        },
+      ],
+    });
+
+    expect(holder.replaceCatalog(catalog, holder.generation())).toBe(true);
+    expect(read()?.caBundlePath).toBe(egress.caBundlePath);
+
+    holder.set(catalog, true);
+    expect(read()?.caBundlePath).toBeUndefined();
     store.close();
   });
 
@@ -4795,11 +5080,11 @@ describe("runtime gateway accepted source and active inventory", () => {
 });
 
 describe("production OpenCode tool profile (#3897)", () => {
-  it("runs the native service only where its kernel boundary is qualified", async () => {
+  it("selects OpenCode's own tools on macOS and Windows and the direct profile on Linux", async () => {
     const { productionOpenCodeToolProfile } = await import("./deps.js");
     expect(productionOpenCodeToolProfile("darwin")).toBe("native");
     expect(productionOpenCodeToolProfile("linux")).toBe("direct");
-    expect(productionOpenCodeToolProfile("win32")).toBe("direct");
+    expect(productionOpenCodeToolProfile("win32")).toBe("native");
   });
 });
 

@@ -118,6 +118,7 @@ import {
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import {
   activeWorkspaceBelongsTo,
+  pruneOpenReverts,
   pruneRetainedSessions,
   registeredProjectPathFor,
   removedRepository,
@@ -962,7 +963,7 @@ interface RemovedRepositoryScope {
   readonly workspaces: ReturnType<typeof workspacesOfRepository>;
   readonly activeWorkspaceBound: boolean;
   readonly ownsWorkspaceRepository: RemovedRepository["owns"];
-  readonly githubRepositoryIds: readonly string[];
+  readonly decisionRepositoryIds: readonly string[];
   readonly githubAccessGranted: boolean;
 }
 
@@ -973,20 +974,20 @@ function removedRepositoryScope(
   repository: RemovedRepository,
   reportFailure: RemovalCleanupReporter,
 ): RemovedRepositoryScope {
-  const githubRepositoryIds = repository.grantRepositoryIds;
+  const decisionRepositoryIds = repository.grantRepositoryIds;
   return {
     projectPath: repository.projectPath,
     workspaces: workspacesOfRepository(deps, repository, reportFailure),
     activeWorkspaceBound: activeWorkspaceBelongsTo(deps, repository, reportFailure),
     ownsWorkspaceRepository: repository.owns,
-    githubRepositoryIds,
-    githubAccessGranted: githubRepositoryIds.some(
+    decisionRepositoryIds,
+    githubAccessGranted: decisionRepositoryIds.some(
       (id) => deps.store.readGitHubIssueReaderAuthorization(id)?.authorized === true,
     ),
   };
 }
 
-// One write ends the registration, selections and GitHub reading together.
+// One write ends the registration, the selections and GitHub reading together.
 // The removed chats' answers still being generated end only once the rows are committed away, so a
 // write that fails leaves both the chats and their answers; their images go right after.
 function commitProjectRemoval(
@@ -995,6 +996,7 @@ function commitProjectRemoval(
   deletedChatIds: readonly string[],
   purge: (() => void) | undefined,
   reportFailure: RemovalCleanupReporter,
+  correlationId: string | undefined,
 ): void {
   deps.store.deleteProject(
     scope.projectPath,
@@ -1010,9 +1012,10 @@ function commitProjectRemoval(
       }
     },
     {
-      githubIssueReaderRepositoryIds: scope.githubRepositoryIds,
+      decisionRepositoryIds: scope.decisionRepositoryIds,
       ownsTaskWorkspaceRepositoryRoot: scope.ownsWorkspaceRepository,
     },
+    correlationId,
   );
 }
 
@@ -1034,6 +1037,7 @@ function writeProjectRemoval(
   repository: RemovedRepository,
   removeCodingHistory: boolean,
   reportFailure: RemovalCleanupReporter,
+  correlationId: string | undefined,
 ): CommittedRemoval | undefined {
   const { projectPath } = repository;
   // Read again on the lane: a first run of this repository may have recorded its task since the
@@ -1053,7 +1057,7 @@ function writeProjectRemoval(
     },
   );
   const scope = removedRepositoryScope(deps, repository, reportFailure);
-  commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure);
+  commitProjectRemoval(deps, scope, deletedChatIds, purge, reportFailure, correlationId);
   const codingHistoryRemoved = taskChatIds.length > 0;
   return { scope, deletedChatIds, codingHistoryRemoved, attachmentsUnreadable };
 }
@@ -1083,7 +1087,7 @@ async function removeProject(ctx: RouteContext, deps: UiHandlerDeps): Promise<Ro
   };
   const repository = removedRepository(deps, projectPath);
   const outcome = await removeThroughRuntime(ctx, deps, repository, () =>
-    writeProjectRemoval(deps, repository, removeCodingHistory, reportFailure),
+    writeProjectRemoval(deps, repository, removeCodingHistory, reportFailure, ctx.correlationId),
   );
   if (!outcome.admitted) {
     const refusal = outcome.withdrawn ? "refused-coding-tasks" : "refused-run-active";
@@ -1132,7 +1136,7 @@ interface RemovalLeftovers {
 
 // Everything the removal ends once the registration is gone (the active pointer already went with
 // the write), in the order that keeps a failure from stranding the next step: the settled
-// worktrees, then the retained sessions of the deleted tasks, then each removed chat's in-memory
+// worktrees, then the retained sessions and cut-off undos of the deleted tasks, then each removed chat's in-memory
 // grants and indexes.
 async function cleanUpRemovedRepository(
   ctx: RouteContext,
@@ -1147,6 +1151,7 @@ async function cleanUpRemovedRepository(
     reportFailure,
   );
   const sessionsBlocked = pruneRetainedSessions(deps, reportFailure);
+  pruneOpenReverts(deps, reportFailure);
   for (const chatId of deletedChatIds) {
     revokeJiraChatAccess(deps, chatId, ctx.correlationId);
     clearGroundedContextIndexesForConversation(chatId);
@@ -1210,18 +1215,21 @@ function historyCursor(ctx: RouteContext): number | undefined {
 // Chat History belongs to the person, not to the folder opened last: a chat of any other folder
 // would be out of reach. A managed worktree is no folder the person chose, so its chats stay out.
 function readWholeChatHistory(ctx: RouteContext, deps: UiHandlerDeps, limit: number): RouteResult {
-  const page = deps.store.listChatHistory(undefined, limit, historyCursor(ctx));
-  const folders = new Set(
-    userFacingProjects(deps.store.listProjects(), deps.managedTaskWorkspaceRoot).map(
-      (project) => project.path,
-    ),
+  const folders = userFacingProjects(deps.store.listProjects(), deps.managedTaskWorkspaceRoot).map(
+    (project) => project.path,
   );
-  const chats = page.chats.filter((chat) => folders.has(chat.projectPath));
+  const { withheldChatCount, ...page } = deps.store.listChatHistory(
+    undefined,
+    limit,
+    historyCursor(ctx),
+    folders,
+  );
+  const { chats } = page;
   logChatHistoryRead(
     {
       chatCount: chats.length,
       folderCount: new Set(chats.map((chat) => chat.projectPath)).size,
-      withheldChatCount: page.chats.length - chats.length,
+      withheldChatCount: withheldChatCount ?? 0,
       morePages: page.nextCursor !== undefined,
     },
     ctx.correlationId,
@@ -2082,7 +2090,7 @@ export async function handleDeleteChat(
           // listed leaves the chat intact, so the UI can retry rather than orphaning content-bearing
           // blobs; a single record that cannot be read names no chat and stays, counted (#4667).
           const purge = deps.conversationAttachmentStore?.deleteForChat(projectPath, id);
-          deps.store.deleteChat(id);
+          deps.store.deleteChat(id, ctx.correlationId);
           recordChatDeletion(ctx, purge?.unreadable ?? 0);
           revokeJiraChatAccess(deps, id, ctx.correlationId);
           clearGroundedContextIndexesForConversation(id);

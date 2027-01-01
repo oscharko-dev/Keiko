@@ -265,6 +265,10 @@ describe("an internal registry without TLS (#4877)", () => {
     readonly host: string | undefined;
     readonly authorization: string | undefined;
     readonly proxyAuthorization: string | undefined;
+    readonly nominated: string | string[] | undefined;
+    readonly via: string | undefined;
+    readonly forwarded: string | string[] | undefined;
+    readonly expectation: string | undefined;
   }
 
   /** An http registry (or a forward proxy in front of one) that records what it was asked. */
@@ -276,6 +280,10 @@ describe("an internal registry without TLS (#4877)", () => {
         host: request.headers.host,
         authorization: request.headers.authorization,
         proxyAuthorization: request.headers["proxy-authorization"],
+        nominated: request.headers["x-fixture"],
+        via: request.headers.via,
+        forwarded: request.headers["x-forwarded-for"],
+        expectation: request.headers.expect,
       });
       response.writeHead(200, { "content-type": "application/json" }).end('{"ok":true}');
     });
@@ -309,7 +317,12 @@ describe("an internal registry without TLS (#4877)", () => {
   function viaProxy(
     proxy: RegistryEgressProxy,
     target: string,
-    options: { method?: string; credential?: string; authorization?: string } = {},
+    options: {
+      method?: string;
+      credential?: string;
+      authorization?: string;
+      headers?: Record<string, string>;
+    } = {},
   ): Promise<{ status: number; body: string }> {
     const credential = options.credential ?? proxy.credential;
     return new Promise((resolve, reject) => {
@@ -317,9 +330,11 @@ describe("an internal registry without TLS (#4877)", () => {
         {
           host: "127.0.0.1",
           port: Number(new URL(proxy.url).port),
+          agent: false,
           method: options.method ?? "GET",
           path: target,
           headers: {
+            ...options.headers,
             "proxy-authorization": `Basic ${Buffer.from(`keiko:${credential}`).toString("base64")}`,
             ...(options.authorization === undefined
               ? {}
@@ -337,7 +352,7 @@ describe("an internal registry without TLS (#4877)", () => {
         },
       );
       request.on("error", reject);
-      request.end();
+      request.end(options.headers?.["content-length"] === "1" ? "x" : undefined);
     });
   }
 
@@ -356,6 +371,36 @@ describe("an internal registry without TLS (#4877)", () => {
       },
     ]);
     expect(proxy.counts()).toEqual({ allowed: 1, refused: 0 });
+  });
+
+  it("drops forwarding metadata and bounds each bodyless registry read", async () => {
+    const registry = await plainServer();
+    const base = `http://127.0.0.1:${String(registry.port)}/npm/`;
+    const proxy = await plainEgress(base);
+    const headers = {
+      Connection: "X-Fixture",
+      "X-Fixture": "fixture",
+      Via: "1.1 fixture",
+      "X-Forwarded-For": "fixture",
+      Expect: "100-continue",
+    };
+    expect((await viaProxy(proxy, base, { headers })).status).toBe(200);
+    expect(registry.seen[0]).toMatchObject({
+      nominated: undefined,
+      via: undefined,
+      forwarded: undefined,
+      expectation: undefined,
+    });
+    for (const extra of [
+      { "content-length": "1" },
+      { "transfer-encoding": "chunked" },
+      { "x-pad": "a".repeat(9000) },
+    ]) {
+      expect((await viaProxy(proxy, base, { headers: extra })).status).toBe(403);
+    }
+    expect((await viaProxy(proxy, base + "x".repeat(9000))).status).toBe(403);
+    expect(registry.seen).toHaveLength(1);
+    expect(proxy.counts()).toEqual({ allowed: 1, refused: 4 });
   });
 
   it("refuses another origin, a write, a missing credential and a CONNECT for an http registry", async () => {
@@ -387,23 +432,28 @@ describe("an internal registry without TLS (#4877)", () => {
       onRefused: () => (refusals += 1),
     });
     cleanups.push(() => proxy.close());
-    const ask = async (line: string): Promise<string> => {
+    const ask = async (line: string, extra = ""): Promise<string> => {
       const { socket, status } = await tunnel(proxy, authority);
       expect(status).toBe("HTTP/1.1 200 Connection Established");
-      socket.write(`${line} HTTP/1.1\r\nHost: elsewhere\r\nConnection: close\r\n\r\n`);
+      socket.write(`${line} HTTP/1.1\r\n${extra}Host: elsewhere\r\nConnection: close\r\n\r\n`);
       let reply = "";
-      for await (const chunk of socket) reply += String(chunk);
+      for await (const chunk of socket) {
+        reply += String(chunk);
+        if (reply.includes("\r\n")) break;
+      }
       return reply.slice(0, reply.indexOf("\r\n"));
     };
-    expect(await ask("GET /npm/left-pad")).toBe("HTTP/1.1 200 OK");
+    expect(await ask("GET /npm/left-pad", "Via: fixture\r\n")).toBe("HTTP/1.1 200 OK");
     // A second host in the path stays a path of the approved origin.
     expect(await ask("GET //elsewhere.example.test/x")).toBe("HTTP/1.1 200 OK");
     expect(refusals).toBe(0);
     expect(await ask("PUT /npm/left-pad")).toBe("HTTP/1.1 403 Forbidden");
     expect(await ask("GET http://elsewhere.example.test/x")).toBe("HTTP/1.1 403 Forbidden");
-    expect(refusals).toBe(2);
+    expect(await ask("GET /npm/x", "Content-Length: 1\r\n")).toBe("HTTP/1.1 403 Forbidden");
+    expect(refusals).toBe(3);
     expect(failures).toEqual([]);
     const reads = registry.seen.filter(({ url }) => url !== "/npm/");
+    expect(reads[0]?.via).toBeUndefined();
     expect(reads.map(({ url, host }) => [url, host])).toEqual([
       ["/npm/left-pad", authority],
       ["//elsewhere.example.test/x", authority],

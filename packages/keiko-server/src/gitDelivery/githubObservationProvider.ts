@@ -4,6 +4,7 @@ import {
   gitDeliveryObservationFailure,
   type GitDeliveryObservationFailureReason,
 } from "@oscharko-dev/keiko-contracts/runtime/git-delivery-provider";
+import { gitPullRequestWebUrl } from "@oscharko-dev/keiko-contracts/runtime/git-pull-request";
 import {
   activityLogEvent,
   defineActivityLogOperation,
@@ -123,14 +124,64 @@ function observationRepository(
   return repository;
 }
 
+interface NamedPullRequest {
+  readonly url: unknown;
+  readonly repository: unknown;
+  readonly number: unknown;
+}
+
+function restPullRequest(body: unknown): NamedPullRequest {
+  const pull = gitHubDeliveryObject(body);
+  const base = gitHubDeliveryObject(pull?.base);
+  const repository = gitHubDeliveryObject(base?.repo)?.full_name;
+  return { url: pull?.html_url, repository, number: pull?.number };
+}
+
+function graphPullRequest(body: unknown): NamedPullRequest {
+  const data = gitHubDeliveryObject(gitHubDeliveryObject(body)?.data);
+  const pull = gitHubDeliveryObject(gitHubDeliveryObject(data?.repository)?.pullRequest);
+  const repository = gitHubDeliveryObject(pull?.repository)?.nameWithOwner;
+  return { url: pull?.url, repository, number: pull?.number };
+}
+
+function namedPullRequest(
+  operation: GitDeliveryObservationRead,
+  body: unknown,
+): NamedPullRequest | undefined {
+  if (operation.kind === "journey") return graphPullRequest(body);
+  return operation.kind === "ci" && operation.view === "pull-request"
+    ? restPullRequest(body)
+    : undefined;
+}
+
+// A well-formed pull request address on any other server than the bound one is never observed as
+// this pull request. A malformed one stays the parser's to refuse.
+function onAnotherServer(
+  operation: GitDeliveryObservationRead,
+  body: unknown,
+  webUrl: string,
+): boolean {
+  const pull = namedPullRequest(operation, body);
+  if (
+    typeof pull?.url !== "string" ||
+    typeof pull.repository !== "string" ||
+    typeof pull.number !== "number"
+  )
+    return false;
+  const named = gitPullRequestWebUrl(pull.url, pull.repository, pull.number);
+  return named !== undefined && named !== webUrl;
+}
+
 function observationResult(
   operation: GitDeliveryObservationRead,
   response: GitHubHttpReadResult,
   started: number,
-  repositoryId: number,
+  { repositoryId, webUrl }: { readonly repositoryId: number; readonly webUrl: string },
   refuse: RefuseObservation,
 ): ObservationResult {
   if (response.kind === "response") {
+    if (onAnotherServer(operation, response.body, webUrl))
+      return refuse("repository-identity-mismatch");
     const refusal = providerRefusal(operation, response, refuse);
     if (refusal !== undefined) return refusal;
   }
@@ -216,6 +267,7 @@ export function createGitHubObservationProvider(
     const stopped = stoppedBy(signal);
     if (stopped !== undefined) return refuse(stopped);
     if (!scope.context.current()) return refuse("authority-changed");
-    return observationResult(operation, response, started, repository.id, refuse);
+    const bound = { repositoryId: repository.id, webUrl: scope.binding.endpoints.webUrl };
+    return observationResult(operation, response, started, bound, refuse);
   };
 }

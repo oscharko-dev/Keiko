@@ -416,6 +416,9 @@ export function createDomEditorTokenResolverDeps(
   probe.style.position = "absolute";
   probe.style.visibility = "hidden";
   probe.style.pointerEvents = "none";
+  // In forced colours the browser would report the system text colour for every token, the
+  // background included: an unreadable theme, and Monaco throws over a theme of a single colour.
+  probe.style.forcedColorAdjust = "none";
   rootElement.appendChild(probe);
 
   const canvas = view.document.createElement("canvas");

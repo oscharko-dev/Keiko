@@ -1,5 +1,10 @@
 "use client";
 
+import { isInterruptedAnswer } from "./chat-interrupted-answer";
+
+import { askHumanScopeId } from "@oscharko-dev/keiko-contracts/runtime/ask-human";
+import { useRestartDraft } from "./ask-human/useRestartDraft";
+import { AskHumanWindow } from "./ask-human/AskHumanWindow";
 import { formatClockTime, formatDate } from "@/lib/format";
 import { isBrowserSessionWait } from "@/lib/browser-session-wait";
 import { isBrowserSessionRequired } from "@/lib/http";
@@ -117,6 +122,11 @@ import {
   type ChatMarkdownSkill,
 } from "./hooks/useChatMarkdownSkill";
 import { MarkdownSkillControl, MarkdownSkillNotice } from "./skills/MarkdownSkillControl";
+import {
+  COMPOSER_ACTIONS_CLASS,
+  COMPOSER_MODEL_GROUP_CLASS,
+  COMPOSER_SELECT_CLASS,
+} from "./composer/composerClasses";
 import composerParts from "./composer/composerParts.module.css";
 import { ContextStatusPanel } from "./ContextStatusPanel";
 import { Icons } from "./Icons";
@@ -205,6 +215,7 @@ import { dictationCaptureSupported } from "./hooks/dictation-recorder";
 import { realtimeVoiceTransportSupported } from "./hooks/voice-rtc-transport";
 import { VoiceDictationButton, VoiceDictationComposerStatus } from "./VoiceDictation";
 import { VoiceDictationWaveform } from "./VoiceDictationWaveform";
+import { ComposerBar, useModelPlace } from "./composer/ComposerBar";
 import { useAssistantSpeech } from "./hooks/useAssistantSpeech";
 import { VoicePlaybackMuteButton } from "./VoicePlayback";
 import { useVoiceDialogMode } from "./hooks/useVoiceDialogMode";
@@ -232,7 +243,11 @@ import {
   type VoiceAuraState,
   type VoiceAuraStateSnapshot,
 } from "./hooks/voice-dialog-state";
-import { VoiceDialogInterruptButton, VoiceDialogModeSwitch } from "./VoiceDialogMode";
+import {
+  VoiceDialogAnnouncement,
+  VoiceDialogInterruptButton,
+  VoiceDialogModeSwitch,
+} from "./VoiceDialogMode";
 import styles from "./ChatWindow.module.css";
 import type {
   OpenEditorFileRequest,
@@ -254,7 +269,6 @@ import { useFollowNewest } from "@/lib/useFollowNewest";
 import {
   COMPOSER_BOX_CLASS,
   COMPOSER_SEND_CLASS,
-  COMPOSER_WRAP_CLASS,
   ComposerNotice,
   ComposerShell,
   composerEnterSubmits,
@@ -315,7 +329,7 @@ import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
 import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 
 // The model picker trigger: the global look plus the chip's own unbounded width.
-const MODEL_CHIP_SELECT_CLASS = `cmp-model-select ${composerParts.cmpModelChipSelect ?? ""}`;
+const MODEL_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const ChevronIcon = Icons.chevron;
@@ -336,7 +350,6 @@ interface ChatWindowProps {
   readonly minimalChat?: boolean;
   readonly compact?: boolean;
   readonly controlsNarrow?: boolean;
-  readonly barCompact?: boolean;
   readonly workflowCompact?: boolean;
   readonly linkedRoot?: string | null;
   readonly linkedRoots?: readonly string[];
@@ -882,16 +895,21 @@ function MessageCopyButton({
 
 function MessageRegenerateButton({
   messageId,
+  usesImages,
   regenerating,
   onRegenerate,
   onCancel,
 }: {
   readonly messageId: string;
+  readonly usesImages: boolean;
   readonly regenerating: boolean;
   readonly onRegenerate: (assistantMessageId: string) => Promise<void>;
   readonly onCancel: () => void;
 }): ReactNode {
   const t = useTranslate();
+  const optionalT = useOptionalWidgetTranslate();
+  const noteId = useId();
+  const note = usesImages && !regenerating;
   const [status, setStatus] = useState("");
   const handleClick = useCallback(() => {
     if (regenerating) {
@@ -909,6 +927,7 @@ function MessageRegenerateButton({
           type="button"
           // A normal action, never the red stop style: red is for failures (messages.html).
           className="chat-msg-collapse"
+          aria-describedby={note ? noteId : undefined}
           aria-label={regenerating ? t("chat.regenerate.cancel") : t("chat.regenerate.action")}
           aria-busy={regenerating ? "true" : undefined}
           onClick={handleClick}
@@ -916,6 +935,7 @@ function MessageRegenerateButton({
           {regenerating ? t("chat.regenerate.cancelShort") : t("chat.regenerate.short")}
         </button>
       </div>
+      {note ? <p id={noteId}>{optionalT("chat.regenerate.imageNote")}</p> : null}
       <output className="sr-only">{status}</output>
     </>
   );
@@ -1118,6 +1138,7 @@ function ChatBubbleFooterActions({
   isUser,
   message,
   showRegenerate,
+  usesImages,
   regenerating,
   onRegenerate,
   onCancelRegenerate,
@@ -1134,6 +1155,7 @@ function ChatBubbleFooterActions({
   readonly claimNoticeText: string | undefined;
   readonly handoffSource: ChatHandoffMessageSource | undefined;
   readonly showRegenerate: boolean;
+  readonly usesImages: boolean;
   readonly regenerating: boolean;
   readonly onRegenerate: ((assistantMessageId: string) => Promise<void>) | undefined;
   readonly onCancelRegenerate: (() => void) | undefined;
@@ -1149,6 +1171,7 @@ function ChatBubbleFooterActions({
       {showRegenerate && onRegenerate !== undefined && onCancelRegenerate !== undefined ? (
         <MessageRegenerateButton
           messageId={message.id}
+          usesImages={usesImages}
           regenerating={regenerating}
           onRegenerate={onRegenerate}
           onCancel={onCancelRegenerate}
@@ -1223,7 +1246,13 @@ function chatHandoffSource(
   provisional: boolean,
   turnUserMessageId: string | undefined,
 ): ChatHandoffMessageSource | undefined {
-  if (streaming || provisional || chat?.id !== message.chatId || message.role !== "assistant") {
+  if (
+    streaming ||
+    provisional ||
+    chat?.id !== message.chatId ||
+    message.role !== "assistant" ||
+    isInterruptedAnswer(message)
+  ) {
     return undefined;
   }
   const version = message.responseVersion ?? 1;
@@ -1244,10 +1273,61 @@ function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | un
   return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
 }
 
-function ChatTurnStatus({ state }: { readonly state: ChatMessage["turnState"] }): ReactNode {
+function cancelledQuestionAction(
+  message: ChatMessage | null,
+  latest: boolean,
+  editor: RefObject<ComposerInputHandle | null>,
+): ReactNode {
+  if (!latest || message?.turnState !== "cancelled") return null;
+  return <RetryCancelledQuestion message={message} editor={editor} />;
+}
+
+function RetryCancelledQuestion({
+  message,
+  editor,
+}: {
+  readonly message: ChatMessage;
+  readonly editor: RefObject<ComposerInputHandle | null>;
+}): ReactNode {
+  const session = useChatSessionComposer();
+  const t = useOptionalWidgetTranslate();
+  if (
+    session.activeChat?.id !== message.chatId ||
+    session.loading ||
+    session.sending ||
+    session.draft !== "" ||
+    (session.draftPersistence !== undefined && session.draftPersistence.phase !== "saved") ||
+    session.pendingAttachments.length > 0 ||
+    message.content.trim() === ""
+  )
+    return null;
+  return (
+    <button
+      type="button"
+      className="chat-msg-collapse"
+      onClick={() => {
+        // The editor publishes its text a frame later. A just-typed draft already belongs to the person.
+        if (editor.current?.currentMarkdown !== "") return;
+        session.setDraft(message.content);
+        editor.current.focus();
+      }}
+    >
+      {t("chat.turn.retryInComposer")}
+    </button>
+  );
+}
+
+function ChatTurnStatus({
+  state,
+  role,
+}: {
+  readonly state: ChatMessage["turnState"];
+  readonly role: ChatMessage["role"];
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
   if (state !== "failed" && state !== "cancelled") return null;
-  const label = state === "failed" ? "chat.turn.failed" : "chat.turn.cancelled";
+  const failureLabel = state === "failed" ? "chat.turn.failed" : "chat.turn.cancelled";
+  const label = role === "assistant" ? "chat.turn.answerInterrupted" : failureLabel;
   return (
     <output className={styles.turnEndState} style={NATIVE_BLOCK_STYLE}>
       {t(label)}
@@ -1266,8 +1346,12 @@ function showToolsBelowBubble(message: ChatMessage): boolean {
   );
 }
 
-function answersWithoutSources(message: ChatMessage, chat: Chat | undefined): boolean {
-  return message.groundedAnswer === undefined && !hasGroundingScope(chat);
+function canRegeneratePlainAnswer(message: ChatMessage, chat: Chat | undefined): boolean {
+  return (
+    !isInterruptedAnswer(message) &&
+    message.groundedAnswer === undefined &&
+    !hasGroundingScope(chat)
+  );
 }
 
 function chatBubbleClasses(isUser: boolean): { readonly row: string; readonly bubble: string } {
@@ -1285,6 +1369,7 @@ function ChatBubbleImpl({
   onRegenerate,
   onCancelRegenerate,
   showRegenerate = false,
+  usesImages,
   regenerating = false,
   repositoryRoots,
   openRepositoryReference,
@@ -1316,6 +1401,7 @@ function ChatBubbleImpl({
   readonly onRegenerate?: (assistantMessageId: string) => Promise<void>;
   readonly onCancelRegenerate?: () => void;
   readonly showRegenerate?: boolean;
+  readonly usesImages?: boolean;
   readonly regenerating?: boolean;
   readonly repositoryRoots: readonly RepositoryReferenceRoot[];
   readonly openRepositoryReference: OpenRepositoryReference | undefined;
@@ -1409,7 +1495,7 @@ function ChatBubbleImpl({
     >
       <div className={classes.bubble}>
         {isUser ? <div className="chat-msg-role">{t("chat.role.user")}</div> : <KeikoMessageMark />}
-        <ChatTurnStatus state={message.turnState} />
+        <ChatTurnStatus state={message.turnState} role={message.role} />
         <ChatBubbleContentArea
           repositoryEvidence={evidence.evidence}
           message={displayedMessage}
@@ -1458,7 +1544,8 @@ function ChatBubbleImpl({
               provisional,
               turnUserMessageId,
             )}
-            showRegenerate={showRegenerate && answersWithoutSources(message, activeChat)}
+            showRegenerate={showRegenerate && canRegeneratePlainAnswer(message, activeChat)}
+            usesImages={usesImages === true}
             regenerating={regenerating}
             onRegenerate={onRegenerate}
             onCancelRegenerate={onCancelRegenerate}
@@ -1540,9 +1627,14 @@ interface ConversationThreadProps {
   readonly onRegenerate: (assistantMessageId: string) => Promise<void>;
   readonly onCancelRegenerate: () => void;
   readonly showRegenerateControls: boolean;
+  readonly retryEditor: RefObject<ComposerInputHandle | null>;
   readonly registerQuestionAnchor?: (messageId: string, node: HTMLDivElement | null) => void;
   readonly focusedMessageId: string | null;
   readonly loadEarlierMessages: LoadEarlierMessages | undefined;
+}
+
+function chatQuestionHasImages(question: ChatMessage | null): boolean {
+  return question?.attachments?.some((file) => file.kind === "image") === true;
 }
 
 function ConversationThreadImpl({
@@ -1561,6 +1653,7 @@ function ConversationThreadImpl({
   onRegenerate,
   onCancelRegenerate,
   showRegenerateControls,
+  retryEditor,
   registerQuestionAnchor,
   focusedMessageId,
   loadEarlierMessages,
@@ -1628,6 +1721,7 @@ function ConversationThreadImpl({
                   layout="turn"
                 />
               ) : null}
+              {cancelledQuestionAction(userMessage, isLastTurn, retryEditor)}
             </div>
             <div className="chat-turn-cell chat-turn-answer">
               {turn.responses.map((response, index) => (
@@ -1648,6 +1742,7 @@ function ConversationThreadImpl({
                   onRegenerate={onRegenerate}
                   onCancelRegenerate={onCancelRegenerate}
                   showRegenerate={showRegenerateControls && latestAssistantId === response.id}
+                  usesImages={chatQuestionHasImages(userMessage)}
                   regenerating={regeneratingMessageId === response.id}
                   streaming={
                     liveAssistant === undefined &&
@@ -1709,6 +1804,15 @@ function ConversationThreadImpl({
   );
 }
 
+interface ChatPendingTurnProps {
+  readonly sending: boolean;
+  readonly sendStatus: SendStatus;
+  readonly activeChat: Chat | undefined;
+  readonly messages: readonly ChatMessage[];
+  readonly streamingAssistantMessage: ChatMessage | undefined;
+  readonly onCancelGrounded: () => void;
+}
+
 // The live turn's own rows: the typing row with its calm wait notices; the turn's speed goes to the
 // composer's gauge (owner decisions 2026-12-12, 2026-12-18). Its once-a-second clock re-renders only
 // these rows, never the conversation above them.
@@ -1719,14 +1823,7 @@ function ChatPendingTurn({
   messages,
   streamingAssistantMessage,
   onCancelGrounded,
-}: {
-  readonly sending: boolean;
-  readonly sendStatus: SendStatus;
-  readonly activeChat: Chat | undefined;
-  readonly messages: readonly ChatMessage[];
-  readonly streamingAssistantMessage: ChatMessage | undefined;
-  readonly onCancelGrounded: () => void;
-}): ReactNode {
+}: ChatPendingTurnProps): ReactNode {
   const session = useChatSessionContext();
   const modelServiceRetrying = session.modelServiceRetrying === true;
   const chatKey = `${activeChat?.id ?? "new"}:${String(messages.length)}`;
@@ -1757,7 +1854,15 @@ function ChatPendingTurn({
   return (
     <ChatTypingRow
       typing={sendStatus !== "awaiting-decision"}
-      notice={tool ?? <ChatModelProgressNotice view={modelSpeed} retrying={modelServiceRetrying} />}
+      notice={
+        tool ?? (
+          <ChatModelProgressNotice
+            view={modelSpeed}
+            retrying={modelServiceRetrying}
+            searchingAgain={session.searchingAgain}
+          />
+        )
+      }
       onCancelGrounded={hasGroundingScope(activeChat) ? onCancelGrounded : undefined}
     />
   );
@@ -1808,9 +1913,19 @@ function ChatTypingRow({
 
 export interface ConversationQuestionMapItem {
   readonly id: string;
-  readonly index: number;
+  /** Absent while earlier messages are not loaded: a count from the loaded ones would be wrong. */
+  readonly index?: number | undefined;
   readonly preview: string;
   readonly time: string;
+}
+
+function questionMapLabel(
+  { index, preview, time }: ConversationQuestionMapItem,
+  t: I18nTranslate,
+): string {
+  return index === undefined
+    ? t("chat.questionMap.jumpUnnumbered", { preview, time })
+    : t("chat.questionMap.jump", { index, preview, time });
 }
 
 function setQuestionMapButtonWave(button: HTMLButtonElement, wave: number, peak: boolean): void {
@@ -1919,11 +2034,7 @@ function ConversationQuestionMapImpl({
                   "--wave-width": "8px",
                 } as CSSProperties
               }
-              aria-label={t("chat.questionMap.jump", {
-                index: item.index,
-                preview: item.preview,
-                time: item.time,
-              })}
+              aria-label={questionMapLabel(item, t)}
               onFocus={(event) => {
                 const rect = event.currentTarget.getBoundingClientRect();
                 setWaveFromPointer(rect.top + rect.height / 2);
@@ -2360,7 +2471,10 @@ function RepositoryFilePickerPanel({
                 }}
               >
                 <span className="repo-focus-result-main">
-                  <span className="repo-focus-result-name">{result.name}</span>
+                  <span className="repo-focus-result-name">
+                    <FileTypeIcon name={result.path} size={14} inline />
+                    {result.name}
+                  </span>
                   <span className="repo-focus-result-badges" aria-hidden="true">
                     <span className={fileRoleClassName(result.fileRole)}>
                       {fileRoleLabel(result.fileRole, t)}
@@ -2452,8 +2566,6 @@ interface ComposerBarProps {
   readonly ready: boolean;
   readonly selectedModelCapability: ModelCapability | undefined;
   readonly onAttachFiles: (files: readonly File[]) => void;
-  readonly controlsNarrow?: boolean;
-  readonly barCompact?: boolean;
   // Issue #495 — capability-gated dictation. The mic affordance renders only when
   // `voiceDictationVisible` is true (STT advertised + browser can capture). `dictation` is the
   // composer-local state machine and `micButtonRef` lets the preview return focus to the button.
@@ -2489,9 +2601,7 @@ interface VoiceDialogComposerControlsProps {
   readonly onToggleVoiceDialog: () => void;
   readonly voiceDialogButtonRef: Ref<HTMLButtonElement>;
   // Issue #2894 (KEIKO-0217) — the barge-in affordance. `onInterrupt` is defined only once a
-  // dialogue session is actually connected (mirrors VoiceDialogControls's own presence gate:
-  // the button mounts when the caller has something to interrupt); `canInterrupt` then governs
-  // whether the mounted button is actionable, exactly as VoiceDialogInterruptButton expects.
+  // dialogue session is connected. The button then stays focusable between answers.
   readonly canInterrupt: boolean;
   readonly onInterrupt: (() => void) | undefined;
   readonly compact: boolean | undefined;
@@ -2503,7 +2613,6 @@ interface ComposerContextControlsProps {
   readonly session: ChatSessionApi;
   readonly selectedModelCapability: ModelCapability | undefined;
   readonly onAttachFiles: (files: readonly File[]) => void;
-  readonly controlsNarrow: boolean | undefined;
 }
 
 interface VoiceDialogMicMuteButtonProps {
@@ -2521,7 +2630,7 @@ function VoiceDialogMicMuteButton({
 }: VoiceDialogMicMuteButtonProps): ReactNode {
   const tUi = useTranslate();
   const hintId = useId();
-  const label = muted ? "Unmute voice dialogue microphone" : "Mute voice dialogue microphone";
+  const label = tUi(muted ? "voiceDialog.status.unmute" : "voiceDialog.status.mute");
   return (
     <button
       type="button"
@@ -2580,16 +2689,14 @@ function composerModelCatalogReady(status: ChatSessionApi["modelCatalogStatus"])
   return status === undefined || status === "ready";
 }
 
-// The compact chip shows only its icon, so its accessible name and tip carry the selected model
-// (#4883), as the Coding Workbench chip does.
+// The chip shortens the name or shows only its icon, so its accessible name and tip always carry the
+// selected model (#4883), as the Coding Workbench chip does.
 function composerModelNaming(
   status: string | undefined,
   selected: string | undefined,
-  compact: boolean,
   t: I18nTranslate,
 ): { readonly modelName: string; readonly modelTip: string | undefined } {
   const menu = t("chat.model.menuTitle");
-  if (!compact) return { modelName: menu, modelTip: undefined };
   if (status !== undefined) return { modelName: menu, modelTip: status };
   if (selected === undefined) return { modelName: menu, modelTip: t("chat.model.change") };
   const named = t("chat.model.selected", { model: selected });
@@ -2615,53 +2722,58 @@ function ComposerContextControls({
   session,
   selectedModelCapability,
   onAttachFiles,
-  controlsNarrow = false,
 }: ComposerContextControlsProps): ReactNode {
   const t = useTranslate();
   const { models, selectedModel, setSelectedModel, noEligibleModels, loading } = session;
   const status = composerModelStatus(session, t);
   const selectDescribedBy = noEligibleModels ? NO_MODEL_ALERT_ID : undefined;
   const selectValue = composerModelValue(status, selectedModel);
-  const { modelName, modelTip } = composerModelNaming(status, selectedModel, controlsNarrow, t);
+  const { iconOnly, inMenu } = useModelPlace(
+    status ?? selectedModel ?? t("chat.model.menuTitle"),
+    t("chat.model.menuTitle"),
+  );
+  const { modelName, modelTip } = composerModelNaming(status, selectedModel, t);
 
   return (
-    <div className={`cmp-bar-model ${COMPOSER_WRAP_CLASS}`}>
+    <div className={COMPOSER_MODEL_GROUP_CLASS}>
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
-      <div
-        className={`cmp-model mono ui-tip ${controlsNarrow ? "cmp-model-compact cmp-tip-start" : (composerParts.cmpModelChip ?? "")}`}
-        data-tip={modelTip}
-      >
-        <KeikoSelect
-          triggerClassName={MODEL_CHIP_SELECT_CLASS}
-          value={selectValue}
-          ariaLabel={modelName}
-          ariaDescribedBy={selectDescribedBy}
-          disabled={loading}
-          placeholder={status ?? t("chat.model.menuTitle")}
-          leadingVisual={<CubeIcon size={controlsNarrow ? 16 : 14} />}
-          menuTitle={t("chat.model.menuTitle")}
-          menuPlacement="up"
-          attached={false}
-          menuPopoverMinWidth={300}
-          searchPlaceholder={composerModelSearch(models, t)}
-          searchEmptyLabel={t("chat.model.searchEmpty")}
-          menuClassName="cmp-model-menu"
-          menuMinWidth={controlsNarrow ? 118 : 280}
-          mono
-          onOpen={() => {
-            refreshComposerModels(session.modelCatalogStatus);
-          }}
-          sections={[
-            {
-              options: composerModelOptions(status, models),
-            },
-          ]}
-          onValueChange={(next) => {
-            if (status !== undefined) return;
-            setSelectedModel(next);
-          }}
-        />
-      </div>
+      {inMenu ? null : (
+        <div
+          className={`cmp-model mono ${iconOnly ? "cmp-model-compact" : (composerParts.cmpModelChip ?? "")}`}
+        >
+          <KeikoSelect
+            triggerClassName={MODEL_CHIP_SELECT_CLASS}
+            value={selectValue}
+            ariaLabel={modelName}
+            triggerTitle={modelTip}
+            ariaDescribedBy={selectDescribedBy}
+            disabled={loading}
+            placeholder={status ?? t("chat.model.menuTitle")}
+            leadingVisual={<CubeIcon size={iconOnly ? 16 : 14} />}
+            menuTitle={t("chat.model.menuTitle")}
+            menuPlacement="up"
+            attached={false}
+            menuPopoverMinWidth={300}
+            searchPlaceholder={composerModelSearch(models, t)}
+            searchEmptyLabel={t("chat.model.searchEmpty")}
+            menuClassName="cmp-model-menu"
+            menuMinWidth={iconOnly ? 118 : 280}
+            mono
+            onOpen={() => {
+              refreshComposerModels(session.modelCatalogStatus);
+            }}
+            sections={[
+              {
+                options: composerModelOptions(status, models),
+              },
+            ]}
+            onValueChange={(next) => {
+              if (status !== undefined) return;
+              setSelectedModel(next);
+            }}
+          />
+        </div>
+      )}
       <ModelSpeedGauge />
       <ChatContextMeterContainer session={session} />
       <ChatSkillControl session={session} />
@@ -2999,13 +3111,11 @@ function skillSendHint(skill: ChatMarkdownSkill | undefined, t: I18nTranslate): 
   return t(skill?.busy === true ? "chat.skills.loading" : "chat.skills.sendBlocked");
 }
 
-function ComposerBar({
+function ChatComposerBar({
   session,
   ready,
   selectedModelCapability,
   onAttachFiles,
-  controlsNarrow = false,
-  barCompact = false,
   voiceDictationVisible,
   dictation,
   micButtonRef,
@@ -3042,7 +3152,7 @@ function ComposerBar({
   );
 
   return (
-    <div className={`cmp-bar ${COMPOSER_WRAP_CLASS}${barCompact ? " cmp-bar-compact" : ""}`}>
+    <ComposerBar actions={1 + Number(sending) + Number(voiceDialogAvailable)}>
       {/* Issue #147: real AttachButton replaces the placeholder "Attach (coming soon)" button.
           uiux-fix F040 C207 — tell the button whether ANY configured model can attach, so its
           sr-only hint does not suggest a model switch that cannot succeed. */}
@@ -3050,10 +3160,9 @@ function ComposerBar({
         session={session}
         selectedModelCapability={selectedModelCapability}
         onAttachFiles={onAttachFiles}
-        controlsNarrow={controlsNarrow}
       />
       <VoiceDictationWaveform controller={dictation} visible={voiceDictationVisible} />
-      <div className={`cmp-bar-main ${COMPOSER_WRAP_CLASS}`}>
+      <div className={COMPOSER_ACTIONS_CLASS}>
         {/* Issue #495 — capability-gated dictation. Rendered only when the deployment advertises
             speech-to-text and the browser can capture audio; a no-voice deployment shows no mic at
             all so the composer stays clean and fully text-capable (AC1). The button is STT dictation
@@ -3065,7 +3174,6 @@ function ComposerBar({
             onStart={dictation.start}
             onStop={dictation.stop}
             buttonRef={micButtonRef}
-            compact={controlsNarrow}
           />
         ) : null}
         {/* Issue #1559/#1560 — capability-gated voice dialogue switch. Rendered only when the deployment
@@ -3077,7 +3185,6 @@ function ComposerBar({
             active={voiceDialogActive}
             onToggle={onToggleVoiceDialog}
             buttonRef={voiceDialogButtonRef}
-            compact={controlsNarrow}
           />
         ) : null}
         {/* Issue #501 — capability-gated assistant speech-output mute toggle. Rendered only when the
@@ -3088,7 +3195,6 @@ function ComposerBar({
             muted={voiceMuted}
             onToggle={onToggleVoiceMute}
             buttonRef={playbackButtonRef}
-            compact={controlsNarrow}
           />
         ) : null}
         <ComposerSendButton
@@ -3114,7 +3220,7 @@ function ComposerBar({
           {t("chat.send.hint")}
         </span>
       ) : null}
-    </div>
+    </ComposerBar>
   );
 }
 
@@ -3161,6 +3267,39 @@ function chatModelSetup(capabilities: readonly ModelCapability[] | undefined): S
   });
 }
 
+function ModelAvailabilityFailure({
+  onOpenModelSettings,
+}: {
+  readonly onOpenModelSettings: (() => void) | undefined;
+}): ReactNode {
+  const t = useTranslate();
+  const ErrorIcon = Icons.error;
+  return (
+    <div className="cmp-no-model">
+      <InlineMessage
+        id={NO_MODEL_ALERT_ID}
+        role="alert"
+        tone="danger"
+        compact
+        icon={<ErrorIcon size={18} />}
+        title={t("chat.noModelAlert")}
+        actions={
+          onOpenModelSettings === undefined ? undefined : (
+            <button type="button" className="gw-error-retry" onClick={onOpenModelSettings}>
+              {t("chat.setupHint.action.activate-model")}
+            </button>
+          )
+        }
+      />
+    </div>
+  );
+}
+
+const SETUP_BODY_WITHOUT_ACTION = {
+  "activate-model": "chat.noModelActivated",
+  "choose-model": "chat.setupHint.choose-model.bodyWithPath",
+} as const;
+
 function NoModelAlert({
   onOpenModelSettings,
 }: {
@@ -3175,20 +3314,7 @@ function NoModelAlert({
     // Body-free: the closed step name only.
     if (step !== null) reportClientDiagnostic(`[keiko] chat setup hint: ${step}`);
   }, [step]);
-  if (step === null) {
-    return (
-      <div className="gw-error cmp-no-model">
-        <span id={NO_MODEL_ALERT_ID} role="alert">
-          {t("chat.noModelAlert")}
-        </span>
-        {onOpenModelSettings === undefined ? null : (
-          <button type="button" className="gw-error-retry" onClick={onOpenModelSettings}>
-            {t("chat.setupHint.action.activate-model")}
-          </button>
-        )}
-      </div>
-    );
-  }
+  if (step === null) return <ModelAvailabilityFailure onOpenModelSettings={onOpenModelSettings} />;
   return (
     <SetupHint
       id={NO_MODEL_ALERT_ID}
@@ -3196,8 +3322,11 @@ function NoModelAlert({
       testId="chat-setup-hint"
       flush
       title={t(`chat.setupHint.${step}.title`)}
+      // Beside its action the sentence names only what is missing; without one it names the path.
       body={t(
-        step === "activate-model" ? "chat.noModelActivated" : "chat.setupHint.choose-model.body",
+        onOpenModelSettings === undefined
+          ? SETUP_BODY_WITHOUT_ACTION[step]
+          : `chat.setupHint.${step}.body`,
       )}
       actions={
         onOpenModelSettings === undefined
@@ -3325,10 +3454,11 @@ interface ComposerCoreProps {
   readonly minimal?: boolean;
   readonly compact?: boolean;
   readonly controlsNarrow?: boolean;
-  readonly barCompact?: boolean;
   /** The added files still being read; a typed message waits for them. */
   readonly reading: ReadingFiles;
   readonly sendAfterFiles: FilesBeforeSend["send"];
+  readonly sendTypedMessage: (text: string) => void;
+  readonly onEditorCleared: () => void;
 }
 
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — the realtime voice session's chat context
@@ -3771,11 +3901,7 @@ function ComposerVoiceOverlay({
 }): ReactNode {
   return (
     <>
-      {voiceAuraActive ? (
-        <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {announcedVoiceHeadline}
-        </span>
-      ) : null}
+      {voiceAuraActive ? <VoiceDialogAnnouncement headline={announcedVoiceHeadline} /> : null}
       {voiceDialogAvailable ? (
         <div
           ref={voiceLayerRef}
@@ -3853,13 +3979,14 @@ function ComposerCoreImpl({
   ready,
   reading,
   sendAfterFiles,
+  sendTypedMessage,
+  onEditorCleared,
   placeholder,
   inputRef,
   suspended = false,
   minimal = false,
   compact = false,
   controlsNarrow = false,
-  barCompact = false,
 }: ComposerCoreProps): ReactNode {
   const t = useTranslate();
   // GEN-PERF-CHAT-014 — the settled slice: identical to the full session API minus the
@@ -4177,12 +4304,12 @@ function ComposerCoreImpl({
       setAnnouncedVoiceHeadline("");
       return undefined;
     }
-    const headline = voiceAuraStateHeadline(voiceAura.state);
+    const headline = voiceAuraStateHeadline(voiceAura.state, t);
     const timer = setTimeout(() => {
       setAnnouncedVoiceHeadline(headline);
     }, DIALOG_ANNOUNCE_DEBOUNCE_MS);
     return () => clearTimeout(timer);
-  }, [voiceAura.active, voiceAura.state]);
+  }, [voiceAura.active, voiceAura.state, t]);
   const enterVoiceDialog = useCallback(() => {
     if (!voiceDialogAvailable) {
       return;
@@ -4381,12 +4508,13 @@ function ComposerCoreImpl({
 
   const handleDraftChange = useCallback(
     (next: string, cursor: number): number | void => {
+      if (next === "") onEditorCleared();
       const revision = setDraft(next);
       if (cursor < 0) setRepositoryMention(null);
       else updateRepositoryMentionFromTextarea(next, cursor);
       return revision;
     },
-    [setDraft, updateRepositoryMentionFromTextarea],
+    [setDraft, updateRepositoryMentionFromTextarea, onEditorCleared],
   );
 
   const handleDraftSelect = useCallback(
@@ -4418,7 +4546,7 @@ function ComposerCoreImpl({
       if (sending) refuseSend();
       else
         sendAfterFiles(() => {
-          void sendMessage({ text: value, clearDraftOnAdmission: true });
+          sendTypedMessage(value);
         });
     },
     [
@@ -4429,7 +4557,7 @@ function ComposerCoreImpl({
       repositoryHighlightedIndex,
       repositoryPickerOpen,
       repositorySearch.results,
-      sendMessage,
+      sendTypedMessage,
       skillSelectionLoading,
     ],
   );
@@ -4542,8 +4670,9 @@ function ComposerCoreImpl({
                 session={session}
                 selectedModelCapability={selectedModelCapability}
               />
-              {/* Inline rejection notice above the draft; it is announced politely (AC #2) */}
-              <AttachRejectionAlert reason={undefined} {...intake.refusal} />
+              {intake.refusals.map((refusal) => (
+                <AttachRejectionAlert key={`${refusal.reason}:${refusal.mimeType}`} {...refusal} />
+              ))}
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation
                 inline dictation error. */}
@@ -4557,13 +4686,11 @@ function ComposerCoreImpl({
             </>
           }
           footer={
-            <ComposerBar
+            <ChatComposerBar
               session={session}
               ready={ready}
               selectedModelCapability={selectedModelCapability}
               onAttachFiles={intake.add}
-              controlsNarrow={controlsNarrow}
-              barCompact={barCompact}
               voiceDictationVisible={voiceDictationVisible}
               dictation={dictation}
               micButtonRef={micButtonRef}
@@ -4963,10 +5090,21 @@ async function applyLocalKnowledgeScopeChange(
   }
 }
 
+// Audit F-12 — a disabled option must say why. Choosing "Live Files context" only removes the
+// connected Knowledge Pods, so with several folder or file scopes and no pod it would change
+// nothing (#4987).
+function liveFilesDisabledHint(chat: Chat, t: I18nTranslate): string | undefined {
+  if (!hasFolderGroundingScope(chat)) return t("chat.grounding.liveFilesUnavailableHint");
+  if (groundingFolderCount(chat) > 1 && !hasConnectorGroundingScope(chat)) {
+    return t("chat.grounding.liveFilesMultipleSourcesHint");
+  }
+  return undefined;
+}
+
 function staticGroundingOptions(
   value: string,
   loading: boolean,
-  liveFilesAvailable: boolean,
+  liveFilesHint: string | undefined,
   t: I18nTranslate,
   noneLabel: string,
 ): ScopeOption[] {
@@ -4975,8 +5113,8 @@ function staticGroundingOptions(
     {
       value: "files",
       label: t("chat.grounding.liveFiles"),
-      disabled: loading || !liveFilesAvailable,
-      ...(liveFilesAvailable ? {} : { description: t("chat.grounding.liveFilesUnavailableHint") }),
+      disabled: loading || liveFilesHint !== undefined,
+      ...(liveFilesHint === undefined ? {} : { description: liveFilesHint }),
     },
   ];
   if (value === "multi") {
@@ -5009,7 +5147,7 @@ function GroundingModeSelect({
   noneLabel,
   loading,
   disabled,
-  liveFilesAvailable,
+  liveFilesHint,
   capsuleChoices,
   capsuleSetChoices,
   t,
@@ -5020,7 +5158,7 @@ function GroundingModeSelect({
   readonly noneLabel: string;
   readonly loading: boolean;
   readonly disabled: boolean;
-  readonly liveFilesAvailable: boolean;
+  readonly liveFilesHint: string | undefined;
   readonly capsuleChoices: readonly ScopeOption[];
   readonly capsuleSetChoices: readonly ScopeOption[];
   readonly t: I18nTranslate;
@@ -5028,7 +5166,7 @@ function GroundingModeSelect({
   readonly onValueChange: (next: string) => void;
 }): ReactNode {
   const options = [
-    ...staticGroundingOptions(value, loading, liveFilesAvailable, t, noneLabel),
+    ...staticGroundingOptions(value, loading, liveFilesHint, t, noneLabel),
     ...catalogGroundingOptions(capsuleChoices, capsuleSetChoices, loading),
   ];
   return (
@@ -5189,9 +5327,6 @@ function LocalKnowledgeScopeControl({
     t,
     lk,
   );
-  // Audit F-12 — a disabled option must say why: without a connected Files source the reason
-  // for the greyed-out "Live Files context" entry is otherwise undiscoverable.
-  const liveFilesAvailable = hasFolderGroundingScope(chat);
   // C172 — a catalog load failure surfaces here too, with a retry; an update error wins.
   // A lost browser connection is the header's to say; the catalog reloads once it is back.
   const loadFailure =
@@ -5213,7 +5348,7 @@ function LocalKnowledgeScopeControl({
         noneLabel={terminology.none}
         loading={loading}
         disabled={controlsDisabled}
-        liveFilesAvailable={liveFilesAvailable}
+        liveFilesHint={liveFilesDisabledHint(chat, t)}
         capsuleChoices={capsuleChoices}
         capsuleSetChoices={capsuleSetChoices}
         t={t}
@@ -6066,6 +6201,18 @@ function RetrievedMemoryCard({
   );
 }
 
+function emptyMemoryMessage(
+  context: ConversationMemoryResultWire["context"],
+  t: I18nTranslate,
+): string {
+  const evidence = context.lexicalEvidence;
+  if (evidence !== undefined && evidence.poolSize > 0 && evidence.floorDrops > 0) {
+    if (evidence.queryWordGap === "common-only") return t("chat.memory.commonTopic");
+    if (evidence.queryWordGap === "no-topic") return t("chat.memory.missingTopic");
+  }
+  return t("chat.memory.noneRetrieved");
+}
+
 function MemoryContextDetails({
   context,
   t,
@@ -6092,7 +6239,7 @@ function MemoryContextDetails({
           ))}
         </section>
       ) : (
-        <p className="chat-memory-summary">{t("chat.memory.noneRetrieved")}</p>
+        <p className="chat-memory-summary">{emptyMemoryMessage(context, t)}</p>
       )}
       {profile !== undefined && (profile.entries.length > 0 || (profile.droppedCount ?? 0) > 0) ? (
         <StandingMemoryProfile profile={profile} t={t} />
@@ -6199,16 +6346,13 @@ function composerFooterEffectiveFlags(
   minimalChat: boolean,
   controlsNarrow: boolean,
   workflowCompact: boolean,
-  barCompact: boolean,
 ): {
   readonly effectiveCompact: boolean;
   readonly effectiveControlsNarrow: boolean;
-  readonly effectiveBarCompact: boolean;
 } {
   return {
     effectiveCompact: compact || mini,
     effectiveControlsNarrow: controlsNarrow || mini || minimalChat || workflowCompact,
-    effectiveBarCompact: barCompact || minimalChat,
   };
 }
 
@@ -6345,6 +6489,7 @@ function ChatWindowLog({
   cancelGrounded,
   regenerateMessage,
   cancelSend,
+  retryEditor,
   registerQuestionAnchor,
   lastSentDocuments,
 }: {
@@ -6373,6 +6518,7 @@ function ChatWindowLog({
   readonly cancelGrounded: () => void;
   readonly regenerateMessage: (assistantMessageId: string) => Promise<void>;
   readonly cancelSend: () => void;
+  readonly retryEditor: RefObject<ComposerInputHandle | null>;
   readonly registerQuestionAnchor: (messageId: string, node: HTMLDivElement | null) => void;
   readonly lastSentDocuments: readonly SentDocumentDisclosure[];
 }): ReactNode {
@@ -6421,6 +6567,7 @@ function ChatWindowLog({
                 onRegenerate={regenerateMessage}
                 onCancelRegenerate={cancelSend}
                 showRegenerateControls={!effectiveMinimal}
+                retryEditor={retryEditor}
                 registerQuestionAnchor={registerQuestionAnchor}
                 focusedMessageId={focusedQuestionId}
                 loadEarlierMessages={loadEarlierMessages}
@@ -6608,9 +6755,10 @@ function ChatWindowComposerFooter({
   effectiveCompact,
   effectiveMinimal,
   effectiveControlsNarrow,
-  effectiveBarCompact,
   ready,
   loading,
+  sendTypedMessage,
+  onEditorCleared,
   onSubmit,
   inputRef,
   draftPersistence,
@@ -6634,9 +6782,10 @@ function ChatWindowComposerFooter({
   readonly effectiveCompact: boolean;
   readonly effectiveMinimal: boolean;
   readonly effectiveControlsNarrow: boolean;
-  readonly effectiveBarCompact: boolean;
   readonly ready: boolean;
   readonly loading: boolean;
+  readonly sendTypedMessage: (text: string) => void;
+  readonly onEditorCleared: () => void;
   readonly onSubmit: () => void;
   readonly inputRef: RefObject<ComposerInputHandle | null>;
   readonly error: string | undefined;
@@ -6665,13 +6814,14 @@ function ChatWindowComposerFooter({
               ready={ready && files.reading.files.length === 0}
               reading={files.reading}
               sendAfterFiles={files.send}
+              sendTypedMessage={sendTypedMessage}
+              onEditorCleared={onEditorCleared}
               placeholder={composerPlaceholder(visible.length, loading, t)}
               inputRef={inputRef}
               suspended={suspended}
               minimal={effectiveMinimal}
               compact={effectiveCompact}
               controlsNarrow={effectiveControlsNarrow}
-              barCompact={effectiveBarCompact}
             />
             <FilesBeingReadNotice shown={files.held} />
             <SendAttachmentWarning warning={attachmentWarning} />
@@ -6715,7 +6865,6 @@ export function ChatWindow({
   minimalChat = false,
   compact = false,
   controlsNarrow = false,
-  barCompact = false,
   workflowCompact = false,
   linkedRoot = null,
   linkedRoots = [],
@@ -6758,6 +6907,38 @@ export function ChatWindow({
     lastSentDocuments,
     forgetMemoryAction,
   } = session;
+  const chatScope = activeChat
+    ? askHumanScopeId({ surface: "chat", chatId: activeChat.id })
+    : undefined;
+  const restart = useRestartDraft("chat", chatScope, {
+    token: windowId,
+    empty: () =>
+      !loading &&
+      !sending &&
+      draft === "" &&
+      composerInputRef.current?.currentMarkdown === "" &&
+      session.draftPersistence?.phase === "saved" &&
+      session.pendingAttachments.length === 0,
+    write: (text): void => {
+      session.setDraft(text);
+    },
+    focus: () => composerInputRef.current?.focus(),
+  });
+  const sendTypedMessage = (text: string): void => {
+    const options = { text, clearDraftOnAdmission: true } as const;
+    if (restart.source?.card.restart !== "draft") {
+      void sendMessage(options);
+      return;
+    }
+    const complete = restart.submitting();
+    void sendMessage({ ...options, reportOutcome: true }).then((result) => {
+      const accepted =
+        result.status === "completed" ||
+        ("userPersisted" in result && result.userPersisted === true);
+      if (accepted) complete?.sent();
+      else complete?.rejected();
+    });
+  };
   const submitComposer = (): void => {
     const live = composerInputRef.current?.currentMarkdown;
     if (live === undefined) {
@@ -6770,7 +6951,7 @@ export function ChatWindow({
         composerActivity: "literal-input-preserved",
       });
     }
-    void sendMessage({ text: live, clearDraftOnAdmission: true });
+    sendTypedMessage(live);
   };
   useBrowserReconnect(error, session.clearError);
   const displayedError = presentChatSessionError(error, optionalT);
@@ -6818,15 +6999,13 @@ export function ChatWindow({
     prevSendingRef.current = sending;
   }, [followNewest, sending]);
   const effectiveMinimal = minimalChat;
-  const { effectiveCompact, effectiveControlsNarrow, effectiveBarCompact } =
-    composerFooterEffectiveFlags(
-      compact,
-      mini,
-      minimalChat,
-      controlsNarrow,
-      workflowCompact,
-      barCompact,
-    );
+  const { effectiveCompact, effectiveControlsNarrow } = composerFooterEffectiveFlags(
+    compact,
+    mini,
+    minimalChat,
+    controlsNarrow,
+    workflowCompact,
+  );
   const memoryAllowed = useMemoryAllowed();
   const memoryDisclosure = useMemoryDisclosureState(latestMemory, memoryAllowed);
   // GEN-PERF-CHAT-014 — a JSX literal in the header prop would hand ChatScopeHeader a
@@ -6844,16 +7023,17 @@ export function ChatWindow({
   const questionAnchorsRef = useRef(new Map<string, HTMLDivElement>());
   const [focusedQuestionId, setFocusedQuestionId] = useState<string | null>(null);
   const pendingQuestionScrollRef = useRef<string | null>(null);
+  const startLoaded = session.loadEarlierMessages === undefined;
   const questionMapItems = useMemo<readonly ConversationQuestionMapItem[]>(() => {
     return visible
       .filter((message) => message.role === "user")
       .map((message, index) => ({
         id: message.id,
-        index: index + 1,
+        index: startLoaded ? index + 1 : undefined,
         preview: questionMapPreview(message.content),
         time: timeLabel(message.timestamp, locale),
       }));
-  }, [visible, locale]);
+  }, [visible, locale, startLoaded]);
   const showQuestionMap = questionMapItems.length >= 2;
   const registerQuestionAnchor = useCallback(
     (messageId: string, node: HTMLDivElement | null): void => {
@@ -6918,6 +7098,12 @@ export function ChatWindow({
             loading={loading}
             onOpenModelSettings={onOpenModelSettings}
           />
+          <AskHumanWindow
+            surface="chat"
+            editor={restart}
+            scopeId={chatScope}
+            live={sending && !suspended}
+          />
           {/* uiux-fix F009 C078 — the log is a scrollable region with (often) no
           focusable children: tabIndex makes it keyboard-scrollable (axe
           scrollable-region-focusable); role="log" keeps the implicit polite
@@ -6957,6 +7143,7 @@ export function ChatWindow({
               cancelGrounded={cancelGrounded}
               regenerateMessage={regenerateMessage}
               cancelSend={cancelSend}
+              retryEditor={composerInputRef}
               registerQuestionAnchor={registerQuestionAnchor}
               lastSentDocuments={lastSentDocuments}
             />
@@ -6992,9 +7179,10 @@ export function ChatWindow({
             effectiveCompact={effectiveCompact}
             effectiveMinimal={effectiveMinimal}
             effectiveControlsNarrow={effectiveControlsNarrow}
-            effectiveBarCompact={effectiveBarCompact}
             ready={ready}
             loading={loading}
+            sendTypedMessage={sendTypedMessage}
+            onEditorCleared={restart.clear}
             onSubmit={submitComposer}
             inputRef={composerInputRef}
             draftPersistence={session.draftPersistence}

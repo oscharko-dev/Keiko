@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-contracts",
-  "version": "1.12.0",
+  "version": "1.17.0",
   "type": "module",
   "license": "Apache-2.0",
   "description": "Internal workspace package: shared Keiko contracts. Not published independently.",
@@ -122,6 +122,10 @@
     "./runtime/answer-language": {
       "types": "./dist/answer-language.d.ts",
       "import": "./dist/answer-language.js"
+    },
+    "./runtime/ask-human": {
+      "types": "./dist/ask-human.d.ts",
+      "import": "./dist/ask-human.js"
     },
     "./runtime/citation-markers": {
       "types": "./dist/citation-markers.d.ts",
@@ -474,6 +478,10 @@
     "./runtime/git-repository-summary": {
       "types": "./dist/git-repository-summary.d.ts",
       "import": "./dist/git-repository-summary.js"
+    },
+    "./runtime/git-person-send": {
+      "types": "./dist/git-person-send.d.ts",
+      "import": "./dist/git-person-send.js"
     },
     "./runtime/git-sync": {
       "types": "./dist/git-sync.d.ts",

@@ -142,12 +142,13 @@ function insertSession(
     revert: null,
     time_archived: null,
     time_suspended: null,
+    doorbell: 0,
     ...overrides,
   };
   database
     .prepare(
       `INSERT INTO session_v2 (id, directory, version, parent_id, workspace_id, permission, revert,
-         time_archived, time_suspended) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+         time_archived, time_suspended, doorbell) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
     )
     .run(
       row.id,
@@ -159,6 +160,7 @@ function insertSession(
       row.revert as string | null,
       row.time_archived as number | null,
       row.time_suspended as number | null,
+      row.doorbell,
     );
 }
 
@@ -376,12 +378,17 @@ describe("retaining a settled run's session state", () => {
     ["a linked machine", { rows: { machine: 1 } }, "schema-unknown", "machine-rows"],
     ["an inbox entry", { rows: { session_inbox: 1 } }, "pending-input"],
     ["a suspended session", { session: { time_suspended: 5 } }, "pending-input"],
+    ["a session with a ringing doorbell", { session: { doorbell: 1 } }, "pending-input"],
+    ["a session with no wake flag", { session: { doorbell: null } }, "pending-input"],
+    ["a session with a text wake flag", { session: { doorbell: "0" } }, "pending-input"],
     ["a staged undo", { session: { revert: '{"messageID":"msg_1"}' } }, "revert-staged"],
     ["key-value state", { rows: { kv: 1 } }, "schema-unknown", "kv-rows"],
     ["a remote workspace", { rows: { workspace: 1 } }, "schema-unknown", "workspace-rows"],
     ["a background job", { rows: { job: 1 } }, "schema-unknown", "job-rows"],
     ["a stored blob", { rows: { blob: 1 } }, "schema-unknown", "blob-rows"],
     ["a blob reference", { rows: { blob_ref: 1 } }, "schema-unknown", "blob-rows"],
+    ["a session asset", { rows: { session_asset: 1 } }, "schema-unknown", "blob-rows"],
+    ["a second blob reference", { rows: { blob_ref_v2: 1 } }, "schema-unknown", "blob-rows"],
     ["a client sync row", { rows: { space: 1 } }, "schema-unknown", "space-rows"],
     ["another workspace directory", { session: { directory: "/elsewhere" } }, "session-mismatch"],
     ["another runtime version", { session: { version: "2.1.4" } }, "session-mismatch"],
@@ -522,7 +529,7 @@ describe("retaining a settled run's session state", () => {
   it("drops the declared MCP tool cache from the copy and refuses every undeclared kv row", () => {
     const kv = (key: string): string =>
       `INSERT INTO kv (key, value, time_created, time_updated) VALUES ('${key}', '{}', 1, 1);`;
-    const cache = `${kv(`mcp/tools/${"a".repeat(64)}`)} ${kv("automation:leader")}`;
+    const cache = `${kv(`mcp/tools/${"a".repeat(64)}`)} ${kv("automation:leader")} ${kv("project.icon.discovery_version")}`;
     const f = fixture({ alter: cache });
     expect(retain(f)).toMatchObject({ ok: true, messageCount: 3 });
     const copy = new DatabaseSync(join(entryDirectory(f), "opencode.db"), { readOnly: true });

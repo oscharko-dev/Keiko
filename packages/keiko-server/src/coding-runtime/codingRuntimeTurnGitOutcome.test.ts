@@ -79,6 +79,7 @@ beforeEach(() => {
   git("config", "user.name", "Test");
   git("config", "user.email", "test@example.invalid");
   git("config", "commit.gpgsign", "false");
+  git("config", "--local", "tag.gpgSign", "false");
   write("a.txt", "one\n");
   commit("chore: start");
 });

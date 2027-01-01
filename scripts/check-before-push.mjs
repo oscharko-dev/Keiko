@@ -16,7 +16,7 @@
 // added there runs here as well when its command has one of the forms in CHECKS. LEFT_OUT names the
 // ones that are too long or need something a checkout does not have. OTHER_STEPS names every `run`
 // step in which this check finds no npm or node command. This is not
-// the pull request's CI: lint, browsers and the tests under tests/ outside its guard folders run only
+// the pull request's CI: keiko-ui's lint, browsers and the tests under tests/ outside its guard folders run only
 // in `npm run ci:local` and on GitHub, and the result names them as not run.
 
 import { Buffer } from "node:buffer";
@@ -36,7 +36,25 @@ import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
 import { releaseRepository, releaseTagProblem } from "./lib/release-tags.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
+import {
+  LINT_BUDGET_PERCENT,
+  dataFlowUnchecked,
+  lintHeadroomGate,
+  shellRuleGate,
+  sonarGate,
+  designReferenceGate,
+} from "./lib/push-gates.mjs";
 import { secretScan } from "./lib/secret-scan.mjs";
+import { codeqlChecks, workflowChecks } from "./lib/push-analysis.mjs";
+import { sonarCloudOnlyGate } from "./check-sonarcloud-only-rules.mjs";
+import {
+  COVERAGE_GATE,
+  coverageGate,
+  coverageNotMeasured,
+  dropCoverageReports,
+  scriptCoverageRuns,
+} from "./lib/push-coverage.mjs";
+import { workflowScan } from "./lib/workflow-scan.mjs";
 import { GUARD_FOLDERS, readingTests } from "./lib/reading-tests.mjs";
 import { LOCAL_MAX_WORKERS } from "./lib/vitest-workers.mjs";
 import { machineProblems } from "./lib/test-machine.mjs";
@@ -53,6 +71,22 @@ const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
  * `job/step`, by what happens to them. A step that is not listed turns the check red.
  */
 export const OTHER_STEPS = Object.freeze({
+  "GitHub only: publish the measured base and exact candidate in the successful attempt's job record":
+    [
+      "change-scope/Version reproduction ${{ github.event.pull_request.base.sha }} ${{ github.sha }}",
+    ],
+  "GitHub only: read the merge object without running it so the trusted base can classify the diff":
+    [
+      "input-plan/Read portable-assets merge revision as data",
+      "input-plan/Read windows-governed-checks merge revision as data",
+      "input-plan/Read windows-native-toolchain merge revision as data",
+      "input-plan/Read workbench-journeys merge revision as data",
+    ],
+  "GitHub only: check all three hosted script blobs before accepting the scoped merge": [
+    "plan-checks/Require each applicable scripts shard",
+    "plan-checks/Verify every script coverage shard delivered its evidence",
+  ],
+
   "run here: the pull request's secret scan": [
     "secret-scan/Install the checksum-pinned Gitleaks OSS binary",
     "secret-scan/Reject secrets introduced anywhere in the pull-request history",
@@ -61,6 +95,8 @@ export const OTHER_STEPS = Object.freeze({
   "prepares the runner or fetches its tools; it judges nothing": [
     "change-scope/Read the exact Node pin from the checked-out toolchain gate",
     "change-scope/Fetch the pull-request candidate as data for the base selector",
+    "verified-tree/CI base ${{ github.event.pull_request.base.sha }}",
+    "verified-tree/CI producers ${{ steps.correction.outputs.sources }}",
     "coverage-first/true",
     "coverage-packages/Fetch the history after a failed restore",
     "coverage-ui/Fetch the history after a failed restore",
@@ -74,12 +110,14 @@ export const OTHER_STEPS = Object.freeze({
     "cross-platform-smoke/Restore the stock container access of the hosted Windows image",
     "firefox-smoke/Report whether a browser engine can see this change",
     "webkit-smoke/Report whether a browser engine can see this change",
+    "repository-relay/Verify checked-out commit",
+    "published-registry/Verify checked-out commit",
+    "published-mac-runtime/Verify checked-out commit",
+    "published-mac-runtime/Load the signed release inputs at the exact published tag",
+    "attest-npm-root/Verify checked-out commit",
     "qualify/Verify checked-out commit",
     "repository-relay/Show the Maven and Java the builds use",
     "qualify-npm-runtime/Restore the stock container access of the hosted Windows image",
-    "standard-account-forms/Verify checked-out commit",
-    "standard-account-forms/Mark the moment before the standard account acts",
-    "standard-account-forms/Collect the evidence",
     "attest-release-files/Verify checked-out commit",
     "stage/Verify checked-out commit",
     "stage/Install the pinned Windows runtime toolchain",
@@ -97,6 +135,14 @@ export const OTHER_STEPS = Object.freeze({
     "workflow-hygiene/Download and verify actionlint",
   ],
   "GitHub only: it judges results of other jobs or GitHub's own event": [
+    "release-files/Refuse an unreviewed replacement for the release pull request root",
+    "attest-release-files/Refuse a partial release PR attempt",
+    "stage/Refuse a partial release PR attempt",
+    "stage-npm-root/Refuse a partial release PR attempt",
+    "attest-npm-root/Refuse a partial release PR attempt",
+    "release-packages/Refuse a partial release PR attempt",
+    "release-packages/Read the jobs of this attempt",
+    "stage/Validate stable tag and governed release authority",
     "protected-branch-gate/Confirm dev branch gate",
     "coverage-sonar/Require every coverage suite to have executed",
     "coverage-sonar/Verify every package coverage shard delivered its evidence",
@@ -107,12 +153,17 @@ export const OTHER_STEPS = Object.freeze({
     "ui/Require verified-tree resolution",
     "ui-journeys/Require verified-tree resolution",
     "only-dev-may-merge-to-main/Confirm promotion source",
-    "rehearsal-readiness/Fail a re-run that no longer owns a build",
+  ],
+  "GitHub only: it reports a deferred measurement in the run summary": [
+    "stage/Report the scope of this dev push",
+    "pr-status/Explain the published runtime dependency",
+    "portable-secure-read/Mac measurement deferred",
+    "cross-platform-smoke/Mac measurement deferred",
   ],
   "not run here: it only fails on what an earlier step of its own job found": [
     "build-scan-sbom-smoke/Fail on drifted updater UI evidence",
   ],
-  "not run here: it needs Docker; npm run gates:sonar runs it": [
+  "run here: the analyzer over every changed file, where Docker runs": [
     "sonar-early/Report Sonar findings on new lines",
   ],
   "GitHub only: it sends the analysis to SonarCloud": [
@@ -121,13 +172,10 @@ export const OTHER_STEPS = Object.freeze({
   "not run here: a shell search over the workflow files": [
     "workflow-hygiene/Assert all action references are pinned to 40-hex SHAs",
   ],
-  "not run here: this check does not run actionlint; npm run ci:local does": [
-    "workflow-hygiene/Run actionlint",
-  ],
+  "run here: the pinned actionlint over workflow files": ["workflow-hygiene/Run actionlint"],
   "GitHub only: it needs the hosted macOS or Windows runner": [
     "cross-platform-smoke/Verify the same Windows checks as a standard user",
     "published-install/Execute the pinned published CLI with npx",
-    "standard-account-forms/Check that nothing outside the account's own folders was created or changed",
     "verify/Run Windows runtime toolchain installer fixtures",
   ],
 });
@@ -153,7 +201,7 @@ export const PREPARATION = Object.freeze([
 export const LEFT_OUT = Object.freeze([
   { command: /check:[\w-]+-(?:latency|scale)/u, reason: "it measures time on this machine" },
   { command: /check:package-surface/u, reason: "it needs a pruned installation" },
-  { command: /check:(?:coverage|perf-evidence)|check-lcov/u, reason: "it needs a test run" },
+  { command: /check:coverage|check-lcov/u, reason: "it needs a test run" },
   { command: /check-(?:sonar-analysis|sonar-pr)/u, reason: "it needs the SonarCloud analysis" },
   { command: /check-ci-merge-candidate/u, reason: "it needs GitHub's merge commit" },
   { command: /check-(?:review-bot|hotfix-lane)/u, reason: "it needs the pull request" },
@@ -247,6 +295,10 @@ export function serviceCommands(files) {
   return workflowCommands(files).filter((command) => !offline.has(command));
 }
 
+// Only dev judges the performance evidence, where a stale measurement shows too late. With the
+// branch's base the gates say it here: they look at a measurement only when the change touched it.
+const PERF_EVIDENCE = /check:perf-evidence/u;
+
 // Its time limits are a few milliseconds, so it runs with nothing beside it.
 const TIMED = /check:context-quality/u;
 
@@ -269,18 +321,35 @@ function reasonToLeaveOut(command, platform) {
 export function plan(commands, arch = process.arch, online = [], platform = process.platform) {
   const leftOut = [];
   const run = [];
+  const based = [];
   for (const command of commands.filter((entry) => !PREPARATION.includes(entry))) {
     const service = online.includes(command) ? "it asks GitHub about the pull request" : undefined;
     const reason = reasonToLeaveOut(command, platform) ?? service;
     const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
     if (reason !== undefined) leftOut.push({ command, reason });
-    else if (standIn === undefined || arch === "x64") run.push(command);
+    else if (standIn === undefined || arch === "x64")
+      listFor(command, { run, based }).push(command);
     else {
       run.push(standIn.run);
       leftOut.push({ command, reason: "it needs an x64 processor", partly: true });
     }
   }
-  return { run, leftOut };
+  return { run, leftOut, based };
+}
+
+/**
+ * What runs first, one command after another: the preparation, the checks that need the checkout to
+ * themselves, then the performance gates. Only these are told the base to compare with.
+ */
+async function runFirst(early, based, base, context) {
+  const failed = await runAll(early, context, 1);
+  const environment = { ...context.environment, KEIKO_PERF_EVIDENCE_BASE_REF: base };
+  return [...failed, ...(await runAll(based, { ...context, environment }, 1))];
+}
+
+/** The list a command that runs here belongs to. */
+function listFor(command, { run, based }) {
+  return PERF_EVIDENCE.test(command) ? based : run;
 }
 
 /** A program from outside the checked worktree, wherever this script itself lies. */
@@ -381,6 +450,25 @@ async function runSuites(suites, context) {
   return [...failed, ...(await runSuites(rest, context))];
 }
 
+const EVALUATION = "node dist/cli/index.js evaluate";
+
+// The evaluation gets state and evidence folders of its own, as its CI step does: state folders an
+// earlier run left in the checkout are not trusted, and it would refuse to start beside them.
+async function executeWithOwnState(command, context) {
+  if (!command.startsWith(EVALUATION)) return execute(command, context);
+  const folder = mkdtempSync(join(tmpdir(), "keiko-before-push-"));
+  const environment = {
+    ...context.environment,
+    KEIKO_STATE_DIR: join(folder, "state"),
+    KEIKO_EVIDENCE_DIR: join(folder, "evidence"),
+  };
+  try {
+    return await execute(command, { ...context, environment });
+  } finally {
+    rmSync(folder, { recursive: true, force: true });
+  }
+}
+
 /** Runs the commands, `parallel` at once, prints each result and returns the failed ones. */
 async function runAll(commands, context, parallel) {
   const failed = [];
@@ -388,7 +476,7 @@ async function runAll(commands, context, parallel) {
   const worker = async () => {
     const command = queue.shift();
     if (command === undefined) return;
-    const result = await execute(command, context);
+    const result = await executeWithOwnState(command, context);
     report(result);
     if (result.code !== 0) failed.push(command);
     await worker();
@@ -435,6 +523,104 @@ function runSecretScan(base, { cwd }) {
   return result.code === 0 ? [] : [SECRET_SCAN];
 }
 
+const WORKFLOW_SCAN = "the pull request's workflow scan (zizmor)";
+
+/** Red on a finding; `unavailable` when this machine cannot run the scanner at all. */
+function runWorkflowScan(workflows, { cwd }) {
+  const result = workflowScan({ workflows, cwd });
+  if (result === undefined) return { failed: [] };
+  if (result.unavailable !== undefined) {
+    return { failed: [], unavailable: `${WORKFLOW_SCAN}: ${result.unavailable}` };
+  }
+  report({ ...result, command: WORKFLOW_SCAN });
+  return { failed: result.code === 0 ? [] : [WORKFLOW_SCAN] };
+}
+
+const ANALYZER_GATE = "SonarSource's analyzer on every changed file (npm run gates:sonar)";
+const LINT_GATE = `the repository lint below ${String(LINT_BUDGET_PERCENT)} % of its memory budget`;
+const SHELL_GATE = "shell rules SonarCloud applies";
+const DESIGN_GATE = "the design-system reference tests";
+
+/** The paths the branch adds or changes; deleted ones have nothing left to judge. */
+function changedFiles(git, base) {
+  const names = git("diff", "--name-only", "--no-renames", "--diff-filter=d", "-z", base, "HEAD");
+  if (names === undefined) throw new Error("Cannot determine the changed files");
+  return names.split("\0").filter(Boolean);
+}
+
+/** Runs them one by one: the first two need most of the machine. A red one is added to `failed`. */
+function runPushGates(base, git, { cwd }, failed) {
+  const files = changedFiles(git, base);
+  // A deleted page or style sheet breaks the reference tests too.
+  const paths = git("diff", "--name-only", "--no-renames", "-z", base, "HEAD").split("\0");
+  const unavailable = [];
+  for (const [command, gate] of [
+    [ANALYZER_GATE, () => sonarGate({ cwd, base, files })],
+    [LINT_GATE, () => lintHeadroomGate({ cwd, files })],
+    [SHELL_GATE, () => shellRuleGate({ cwd, files })],
+    [DESIGN_GATE, () => designReferenceGate({ cwd, paths })],
+  ]) {
+    const result = gate();
+    if (result === undefined) continue;
+    if (result.unavailable !== undefined) unavailable.push(`${command}: ${result.unavailable}`);
+    else {
+      report({ ...result, command });
+      if (result.code !== 0) failed.push(command);
+    }
+  }
+  const dataFlow = dataFlowUnchecked({ cwd, files });
+  // No machine can measure them, so this is named under NOT RUN and does not turn the run red.
+  if (dataFlow !== undefined) console.log(`⚠ ${dataFlow}`);
+  return { unavailable, unmeasured: dataFlow };
+}
+
+/** The complete set of workflows, including those with no PR trigger, can affect the scan. */
+export function extraAnalysis(cwd, base, git, group = "analysis") {
+  const paths = git("diff", "--no-renames", "--name-only", "-z", base, "HEAD");
+  if (paths === undefined) throw new Error("Cannot determine the CodeQL input languages");
+  const changed = paths.split("\0").filter(Boolean);
+  const run = (name, args) =>
+    spawnSync(executableFor(name, cwd), args, {
+      cwd,
+      encoding: "utf8",
+      maxBuffer: 2 ** 26,
+      stdio: ["ignore", "pipe", "pipe"],
+    });
+  if (group === "codeql") return codeqlChecks(cwd, changed, run);
+  const actionlint = workflowChecks(cwd, changed, run);
+  console.log(`actionlint ${actionlint} and githubactions:S7631 passed`);
+  if (group === "workflows") return { actionlint };
+  sonarCloudOnlyGate(base, run);
+  return { actionlint, queries: codeqlChecks(cwd, changed, run) };
+}
+
+/** The package suites and, for changed scripts, the tests that import them. */
+function measuredSuites(affected, elsewhere, files) {
+  const chosen = suitesOf(affected, elsewhere);
+  if (suitesLeftOut(elsewhere) !== undefined) return chosen;
+  return { ...chosen, suites: [...chosen.suites, ...scriptCoverageRuns(files())] };
+}
+
+/** Runs the suites, which measure, and judges the new code they covered. */
+async function runMeasured(suites, base, git, { cwd, environment }) {
+  if (suites.length === 0) return [];
+  dropCoverageReports(cwd);
+  const failed = await runSuites(suites, { cwd, environment });
+  const result = coverageGate({ cwd, base, git });
+  if (result === undefined) return failed;
+  report({ ...result, command: COVERAGE_GATE });
+  return result.code === 0 ? failed : [...failed, COVERAGE_GATE];
+}
+
+/** What no step of this run could judge: missing tools, and what only another run measures. */
+function stillOpen(scanned, gates, suites, files) {
+  const coverage = suites.length === 0 ? coverageNotMeasured(files()) : undefined;
+  return {
+    unavailable: [scanned.unavailable, ...gates.unavailable].filter(Boolean),
+    unmeasured: [gates.unmeasured, coverage].filter(Boolean).join("; ") || undefined,
+  };
+}
+
 const REVIEW_RECORD = "the record of the local review";
 
 /** Red unless a review is recorded for exactly what would be pushed; it says nothing on its quality. */
@@ -452,14 +638,33 @@ function printSteps(steps = []) {
   for (const { step, reason } of steps) console.log(`step      ${step}: ${reason ?? UNLISTED}`);
 }
 
-function printPlan({ run, leftOut, steps }, { reading, others, marked }, { suites, untested }) {
-  for (const own of [REVIEW_RECORD, SECRET_SCAN]) console.log(`run       ${own}`);
-  for (const command of [...PREPARATION, ...run]) console.log(`run       ${command}`);
+function printSuites(suites = []) {
+  for (const { label } of suites) console.log(`run       ${label}`);
+  if (suites.length > 0) console.log(`run       ${COVERAGE_GATE}`);
+}
+
+function printPlan(
+  { run, leftOut, based, steps },
+  { reading, others, marked },
+  { suites, untested },
+) {
+  for (const own of [
+    REVIEW_RECORD,
+    SECRET_SCAN,
+    WORKFLOW_SCAN,
+    ANALYZER_GATE,
+    LINT_GATE,
+    SHELL_GATE,
+    DESIGN_GATE,
+  ]) {
+    console.log(`run       ${own}`);
+  }
+  for (const command of [...PREPARATION, ...run, ...based]) console.log(`run       ${command}`);
   const count = `${String(reading.length + marked.length)} test files that only read the repository`;
   const windows = process.platform === "win32";
   console.log(windows ? `left out  ${count}: ${READING_TESTS_UNPROVEN}` : `run       ${count}`);
   if (suites === undefined) console.log("unknown   the package tests: origin/dev is unknown here");
-  for (const { label } of suites ?? []) console.log(`run       ${label}`);
+  printSuites(suites);
   if (untested !== undefined) console.log(`left out  ${untested}`);
   for (const { command, reason } of leftOut) console.log(`left out  ${command}: ${reason}`);
   printSteps(steps);
@@ -477,25 +682,62 @@ function uncommitted(git) {
   return git("status", "--porcelain", "--untracked-files=normal") !== "";
 }
 
-/**
- * `dev` takes no pull request that holds a commit without a signature, however old the commit is and
- * whoever made it: a merge can bring one in (#4969). Only the signature itself is visible here.
- * Whether GitHub knows its key, GitHub says once the branch is pushed.
- */
-function unsignedCommits(git, base) {
+const COMMITTER = /^committer [^<\n]*<([^<>\n]*)> /mu;
+// The commits GitHub makes itself carry GitHub's own signature.
+const GITHUB_COMMITTER = "noreply@github.com";
+
+/** The commits this branch adds to `dev`, each with its header. */
+function addedCommits(git, base) {
   const commits = git("rev-list", "--header", `${base}..HEAD`);
+  return commits
+    ?.split("\0")
+    .filter((commit) => commit.trim() !== "")
+    .map((commit) => ({
+      sha: commit.trimStart().slice(0, 12),
+      header: commit.split("\n\n", 1)[0],
+    }));
+}
+
+function blocked(lines, what, repair) {
+  if (lines.length === 0) return undefined;
+  return [
+    `${String(lines.length)} of the commits this branch adds to dev ${what}, so GitHub blocks the merge:`,
+    ...lines,
+    `Put the same tree on a new branch from dev with ${repair}.`,
+  ].join("\n");
+}
+
+/**
+ * GitHub verifies a signature against the committer's address: one signed here under another
+ * address than this checkout's arrives as `unknown_key` (#5058).
+ */
+function foreignCommitters(git, commits) {
+  const own = git("config", "user.email");
+  if (own === undefined) return "git config user.email is not set, so no committer can be judged.";
+  const address = own.toLowerCase();
+  const foreign = commits.flatMap(({ sha, header }) => {
+    const email = COMMITTER.exec(header)?.[1];
+    return email?.toLowerCase() === address || email === GITHUB_COMMITTER
+      ? []
+      : [`  ${sha} ${String(email)}`];
+  });
+  return blocked(foreign, `were not committed as ${own}`, `commits committed as ${own} and signed`);
+}
+
+/**
+ * `dev` takes no pull request that holds a commit without a verified signature, however old the
+ * commit is and whoever made it: a merge can bring one in (#4969). The signature and the committer
+ * are visible here; whether GitHub knows the key, GitHub says once the branch is pushed.
+ */
+function unverifiableCommits(git, base) {
+  const commits = addedCommits(git, base);
   if (commits === undefined) return "The commits of this branch cannot be read.";
   const unsigned = commits
-    .split("\0")
-    .filter((commit) => commit.trim() !== "")
-    .map((commit) => ({ sha: commit.trimStart().slice(0, 12), header: commit.split("\n\n", 1)[0] }))
-    .filter(({ header }) => !/^gpgsig(?:-sha256)? /mu.test(header));
-  if (unsigned.length === 0) return undefined;
-  return [
-    `${String(unsigned.length)} of the commits this branch adds to dev have no signature, so GitHub blocks the merge:`,
-    ...unsigned.map(({ sha }) => `  ${sha}`),
-    "Put the same tree on a new branch from dev with signed commits.",
-  ].join("\n");
+    .filter(({ header }) => !/^gpgsig(?:-sha256)? /mu.test(header))
+    .map(({ sha }) => `  ${sha}`);
+  return (
+    blocked(unsigned, "have no signature", "signed commits") ?? foreignCommitters(git, commits)
+  );
 }
 
 /** The merge base with `dev`, or a refusal: a reason the result would say nothing about the push. */
@@ -519,31 +761,31 @@ function pushedRange(git, cwd) {
       "Warning: origin/dev has commits this branch lacks. GitHub checks the merge of both.",
     );
   }
-  return { base, head, refusal: unsignedCommits(git, base) ?? staleTags(git, cwd) };
+  return { base, head, refusal: unverifiableCommits(git, base) ?? staleTags(git, cwd) };
 }
 
 /** A run that would check nothing is never green. */
-function emptyPlan({ run }) {
-  if (run.length > 0) return undefined;
+function emptyPlan({ run, based }) {
+  if (run.length + based.length > 0) return undefined;
   return "Nothing was checked: the workflows name no check this command knows.";
 }
 
 /** What GitHub runs and this did not, so that a green result is never read as more than it is. */
-function notRun({ leftOut, affected, untested }) {
+function notRun({ leftOut, affected, untested, unmeasured }) {
   const rest = affected.total - affected.packages.length;
   const guards = GUARD_FOLDERS.join(", ");
   return [
     `the tests under tests/ outside ${guards}`,
     `of the tests in ${guards}, those that use programs or sockets`,
     untested,
+    unmeasured,
     rest > 0
       ? `the tests of the other packages (${String(rest)} of ${String(affected.total)}), ` +
         "which do not depend on what changed and were not seen to read it"
       : undefined,
     "the test configurations that keiko-editor and keiko-sandbox hold themselves",
-    "the browser journeys and lint",
-    "SonarSource's analyzer (npm run gates:sonar, needs Docker): check:sonar-rules holds only a " +
-      "part of its rules",
+    "the browser journeys, keiko-ui's lint and the lint parts the change does not grow",
+    "the design-system reference tests in WebKit",
     `${String(leftOut.length)} other commands of the Linux jobs (--list)`,
     "the run steps in which no npm or node command was found, except the secret scan, each with its reason " +
       "(--list); steps that use an action are not listed, and neither are the steps of jobs without " +
@@ -555,13 +797,14 @@ function notRun({ leftOut, affected, untested }) {
  * What this run should have judged and could not: a green result would claim more than was checked.
  * What a caller leaves out on request, and what never runs here, is listed under NOT RUN instead.
  */
-function couldNotCheck({ leftOut, unchecked, expected, untested, elsewhere }) {
+function couldNotCheck({ leftOut, unchecked, expected, untested, elsewhere, unavailable }) {
   const partly = leftOut.filter((entry) => entry.partly);
   return [
     unchecked !== undefined && expected
       ? `the tests that only read the repository (${unchecked})`
       : undefined,
     elsewhere ? undefined : untested,
+    ...unavailable,
     ...partly.map(({ command, reason }) => `${command}, in full (${reason})`),
   ].filter(Boolean);
 }
@@ -632,7 +875,51 @@ function needed(planned, affected, elsewhere) {
   return { git: packages, linuxTools, sandbox: packages || evaluation };
 }
 
-export async function main(argv, cwd, { machine = machineProblems } = {}) {
+function scanRange(since, git) {
+  if (uncommitted(git)) throw new Error("Commit the working tree before scanning.");
+  const base = git("merge-base", "--", since, "HEAD");
+  const head = git("rev-parse", "HEAD");
+  if (!head || !base) throw new Error("Cannot determine the scan range");
+  return { base, head };
+}
+
+function requireWorkflowScan(cwd) {
+  const scan = runWorkflowScan(readWorkflows(cwd), { cwd });
+  if (scan.unavailable || scan.failed.length) throw new Error(scan.unavailable ?? WORKFLOW_SCAN);
+}
+
+export function scanGroup(argv, cwd, git = gitIn(cwd)) {
+  const [, group, since = "origin/dev"] = argv;
+  if (!["workflows", "codeql", "analysis"].includes(group) || argv.length > 3) {
+    throw new Error("Expected --group workflows|codeql|analysis [base]");
+  }
+  const { base, head } = scanRange(since, git);
+  const result = extraAnalysis(cwd, base, git, group);
+  if (group !== "codeql") requireWorkflowScan(cwd);
+  if (git("rev-parse", "HEAD") !== head || uncommitted(git)) {
+    throw new Error("Candidate changed during analysis");
+  }
+  console.log(JSON.stringify({ group, base, head, result }));
+  return 0;
+}
+
+/** The range to check, or the exit code of a run that must stop here; the reason is printed. */
+function admittedRange({ git, cwd, planned, analyze }) {
+  const { base, head, refusal = emptyPlan(planned) } = pushedRange(git, cwd);
+  if (refusal !== undefined) {
+    console.log(refusal);
+    return { code: 2 };
+  }
+  try {
+    analyze(cwd, base, git);
+  } catch (error) {
+    console.log(error.message);
+    return { code: 1 };
+  }
+  return { base, head };
+}
+
+export async function main(argv, cwd, { machine = machineProblems, analyze = extraAnalysis } = {}) {
   const workflows = readWorkflows(cwd);
   const online = serviceCommands(workflows);
   const planned = plan(workflowCommands(workflows), process.arch, online);
@@ -645,11 +932,8 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
     printPlan(planned, readingTests(cwd), listed === undefined ? {} : suitesOf(listed, elsewhere));
     return 0;
   }
-  const { base, head, refusal = emptyPlan(planned) } = pushedRange(git, cwd);
-  if (refusal !== undefined) {
-    console.log(refusal);
-    return 2;
-  }
+  const { base, head, code } = admittedRange({ git, cwd, planned, analyze });
+  if (code !== undefined) return code;
   // Before minutes of checks, so that a package graph nobody can read stops the run at once, and a
   // machine whose tests could not judge is told so instead of reporting them red.
   const affected = await affectedSince(git, cwd, base);
@@ -666,7 +950,8 @@ export async function main(argv, cwd, { machine = machineProblems } = {}) {
   const interrupt = () => process.exit(130);
   process.once("SIGINT", interrupt);
   try {
-    return await judge(planned, { base, head, affected, elsewhere, evidence, git, cwd });
+    const run = { base, head, affected, elsewhere, evidence, git, cwd, workflows };
+    return await judge(planned, run);
   } finally {
     process.off("exit", remove);
     process.off("SIGINT", interrupt);
@@ -686,7 +971,7 @@ function summarizeFirstStage(failed, second, started) {
 }
 
 /** Builds, runs every planned command and returns the exit code. */
-async function judge(planned, { base, head, affected, elsewhere, evidence, git, cwd }) {
+async function judge(planned, { base, head, affected, elsewhere, evidence, git, cwd, workflows }) {
   const started = Date.now();
   // The release-only checks judge the change of the root version against this base, as on GitHub.
   const environment = {
@@ -697,18 +982,20 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const context = { cwd, environment };
   // The package suites get none of these: their jobs in the workflow do not set them.
   const bare = { cwd, environment: {} };
-  const { suites, untested } = suitesOf(affected, elsewhere);
+  const { suites, untested } = measuredSuites(affected, elsewhere, () => changedFiles(git, base));
   // A command that builds the packages again would break the ones reading them, so it runs alone.
   const alone = planned.run.filter((command) => runsAlone(command, cwd));
   const later = alone.filter((command) => SECOND_STAGE.test(command));
   const early = alone.filter((command) => !later.includes(command));
   // First: they take seconds, and need no build.
   const failed = runReviewRecord(base, context);
+  const scanned = runWorkflowScan(workflows, context);
   const unlisted = planned.steps.filter(({ reason }) => reason === undefined);
   failed.push(
     ...unlisted.map(({ step }) => `${step}: ${UNLISTED}`),
     ...runSecretScan(base, context),
-    ...(await runAll([...PREPARATION, ...early], context, 1)),
+    ...scanned.failed,
+    ...(await runFirst([...PREPARATION, ...early], planned.based, base, context)),
   );
   // A type check needs up to 4 GB, so the number of checks at once stays small.
   const parallel = Math.max(1, Math.min(6, Math.floor(availableParallelism() / 2)));
@@ -726,9 +1013,10 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
     failed.push(
       ...failedLater,
       ...(await runAll(slow, context, parallel)),
-      ...(await runSuites(suites, bare)),
+      ...(await runMeasured(suites, base, git, bare)),
     );
   }
+  const gates = runPushGates(base, git, context, failed);
   if (uncommitted(git)) failed.push("files were stale and are regenerated: review and commit them");
   // The review record and the secret scan judged the commits of the start only.
   if (git("rev-parse", "HEAD") !== head)
@@ -736,8 +1024,13 @@ async function judge(planned, { base, head, affected, elsewhere, evidence, git, 
   const unchecked = readingTestsUnchecked(tests.reading.length + tests.marked.length);
   const expected = [tests.reading, tests.marked, tests.others].some((files) => files.length > 0);
   const { leftOut } = planned;
-  return conclude(failed, { leftOut, unchecked, expected, affected, untested, elsewhere });
+  const found = { leftOut, unchecked, expected, affected, untested, elsewhere };
+  const open = stillOpen(scanned, gates, suites, () => changedFiles(git, base));
+  return conclude(failed, { ...gates, ...found, ...open });
 }
 
-if (startedDirectly(import.meta.url))
-  process.exitCode = await main(process.argv.slice(2), process.cwd());
+if (startedDirectly(import.meta.url)) {
+  const argv = process.argv.slice(2);
+  const command = argv[0] === "--group" ? scanGroup : main;
+  process.exitCode = await command(argv, process.cwd());
+}

@@ -1,4 +1,4 @@
-import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -50,7 +50,7 @@ function writeCleanRoot(root) {
     scripts: {
       "build:packages": "npm run check:typescript-toolchain && node scripts/build-packages.mjs",
       typecheck:
-        "npm run build:packages && npm run check:package-graph && node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit",
+        "npm run build:packages && npm run check:package-graph && node node_modules/@typescript/native/bin/tsc -p tsconfig.json --noEmit && node node_modules/@typescript/native/bin/tsc -p site/tsconfig.json --noEmit",
     },
   });
   writeJson(root, "tsconfig.packages.json", {
@@ -99,6 +99,19 @@ describe("checkWorkspacePackageGraph", () => {
       rmSync(root, { recursive: true, force: true });
       root = undefined;
     }
+  });
+
+  it("rejects a root check that silently omits the public site project", async () => {
+    root = makeRoot("pkg-graph-site-");
+    writeCleanRoot(root);
+    const path = join(root, "package.json");
+    const manifest = JSON.parse(readFileSync(path, "utf8"));
+    manifest.scripts.typecheck = manifest.scripts.typecheck.split(" && ").slice(0, -1).join(" && ");
+    writeJson(root, "package.json", manifest);
+
+    expect(await checkWorkspacePackageGraph(root)).toEqual([
+      expect.stringContaining("-p site/tsconfig.json --noEmit"),
+    ]);
   });
 
   it("passes on the live repository", async () => {

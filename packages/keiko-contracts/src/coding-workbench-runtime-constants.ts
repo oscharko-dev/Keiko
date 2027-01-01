@@ -156,8 +156,9 @@ export type CodingWorkbenchRuntimeFailureCode =
   // admit the run. `runtime-supervisor-no-desktop` (#4495): Keiko runs without a signed-in desktop
   // session (over SSH or as a service), where Windows starts no confined process.
   // `runtime-supervisor-image-path` (#4495): Keiko's folder path is too long for the runtime to be
-  // started from it. `runtime-supervisor-refused`: the supervisor refused at a step with no sentence
-  // of its own. Each carries no path, identifier or Windows error text.
+  // started from it. `runtime-supervisor-refused`: Windows refused direct runtime creation or the
+  // supervisor refused at a step with no sentence of its own. Each carries no path, identifier or
+  // Windows error text.
   // `runtime-path-lookup-denied` (#4774): the confined runtime started, but Windows refused its first
   // path lookup, so it ended before it was ready. It names the symptom, not the missing permission.
   | "runtime-supervisor-grants-acl"
@@ -205,12 +206,14 @@ export type CodingWorkbenchRuntimeFailureCode =
  * `retry-binding-changed` refuses a Retry whose interrupted run's Jira Pod credential identity or
  * configured MCP server definition changed since that run admitted it, or whose run recorded no
  * identity to compare. No restore mends that, so the person starts a new task (#4698 review).
+ * `git-unavailable` refuses a start because Git gave no answer when Keiko checked the repository.
  * `unprotected-choice-required` is no failure: Windows does not start Keiko's sandbox helper, and
  * nobody has allowed a run without it since Keiko started. The refusal names the reason, the
  * Workbench asks, and the same start is sent again after a yes (ADR-0043 D21).
  */
 export type CodingWorkbenchRuntimeStartRefusalCode =
   | "unprotected-choice-required"
+  | "git-unavailable"
   | "workspace-location-unsupported"
   | "workspace-volume-unsupported"
   | "workspace-selection-mismatch"

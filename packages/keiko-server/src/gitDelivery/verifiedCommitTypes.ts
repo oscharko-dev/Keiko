@@ -50,6 +50,7 @@ export interface VerifiedCommitRunContext {
 }
 
 export interface VerifiedCommitFacts {
+  readonly checkout: string;
   /** The commit HEAD names, or the unborn branch whose first commit is a root commit (#4491). */
   readonly head: GitHeadState;
   /** The base the candidate is compared with; an unborn branch is its own base. */
@@ -68,6 +69,7 @@ export interface VerifiedCommitProposal {
   readonly expiresAtMs: number;
   /** The state whose red checks the commit is judged on, up to the ref update. */
   readonly checked: {
+    readonly checkout: string;
     readonly runId: string;
     readonly candidate: VerifiedCommitFacts;
     readonly editRevision: number | undefined;
@@ -101,7 +103,7 @@ export interface VerifiedCommitServiceOptions {
     ((action: CodingWorkbenchCodeTaskDeliveryAction) => boolean) | undefined;
   readonly snapshots: Pick<
     CodingRuntimeSnapshotStore,
-    "get" | "recordVerifiedCommit" | "getLastSuccessfulVerifiedCommit"
+    "get" | "recordVerifiedCommit" | "getLastSuccessfulVerifiedCommit" | "nativeVerification"
   >;
   readonly mutationDeps: GitDeliveryMutationDeps;
   readonly execution?: GitDeliveryExecutionSeams;
@@ -134,6 +136,7 @@ export interface VerifiedCommitBlockingPaths {
 export const VERIFIED_COMMIT_BLOCKING_PATHS_MAX = 8;
 
 export type VerificationTicketOutcome =
+  | { readonly kind: "busy" }
   /** The server-held identity; it cannot be reconstructed from serialized values. */
   | { readonly kind: "ticket"; readonly ticket: object }
   | {
@@ -145,7 +148,24 @@ export type VerificationTicketOutcome =
   /** No live run context (authority revoked or run gone); the liveness check names it. */
   | { readonly kind: "unavailable" };
 
+/** Brackets the command even when its Git facts cannot become a ticket. */
+export interface VerificationAttemptLease {
+  readonly begin: () => Promise<VerificationTicketOutcome>;
+  readonly release: () => void;
+}
+
+/**
+ * `busy`: another holder has the checkout. `check-unconfirmed`: nobody has, but the host could not
+ * name the run's own process just now; the same check can be asked for again at once.
+ */
+export type VerificationReserveRefusal = "busy" | "check-unconfirmed";
+
 export interface VerifiedCommitService {
+  /** Acquire before dispatch, release after reporting or proven termination. */
+  reserveVerification?(
+    root: string,
+    origin?: "native",
+  ): VerificationAttemptLease | VerificationReserveRefusal;
   beginVerification(): Promise<VerificationTicketOutcome>;
   completeVerification(
     ticket: object,

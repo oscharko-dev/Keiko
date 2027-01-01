@@ -29,7 +29,7 @@ const AREAS = Object.freeze([
   {
     id: "stores",
     config: GENERAL_CONFIG,
-    machines: 2,
+    machines: 3,
     sources: [
       "packages/keiko-security/",
       "packages/keiko-evidence/",
@@ -50,7 +50,7 @@ const AREAS = Object.freeze([
     // Also the debugger's tests: its frame codec is built on the mutated one.
     tests: ["packages/keiko-contracts/", "packages/keiko-server/src/editor/"],
   },
-  { id: "debug-launch", config: DEBUG_LAUNCH_CONFIG, machines: 3 },
+  { id: "debug-launch", config: DEBUG_LAUNCH_CONFIG, machines: 5 },
 ]);
 
 /** One entry per machine: the matrix of mutation-security.yml. */

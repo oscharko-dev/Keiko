@@ -22,6 +22,8 @@ export interface ChatToolWriteActionIdentity {
 }
 export interface JiraChatWriteActionIdentity extends ChatToolWriteActionIdentity {
   readonly reciprocalLink?: true;
+  /** The write creates an issue beside an equally titled one (`distinctFrom`); a person decides. */
+  readonly createsAnyway?: true;
   readonly operation: JiraMutationOperation;
   /** The reviewed file of a `jira.attach` approval; never part of the action's identity (#4176). */
   readonly attachment?: JiraAttachmentPreview;
@@ -41,6 +43,8 @@ export interface ChatWriteApprovalEntry {
   readonly approvalProofDigest: string | null;
   /** Private marker binding the Jira leg of a cross-Pod link to mandatory confirmation. */
   readonly reciprocalLink?: true;
+  /** Private marker: the write creates beside an equally titled issue and needs a person. */
+  readonly createsAnyway?: true;
   /** Private marker for a GitHub proposal whose effect the request did not fully specify. */
   readonly githubEffectAmbiguous?: true;
   /**

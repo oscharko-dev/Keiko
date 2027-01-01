@@ -153,6 +153,13 @@ export function chatConnectedScopeFingerprintInput(scope: ChatConnectedScope): s
   return identity === null ? undefined : `keiko-files-scope-reference-v1\u0000${identity}`;
 }
 
+// ─── Stored passage size ─────────────────────────────────────────────────────────
+// Indexing cuts a long text into passages of at most 2,048 characters (512 tokens at four
+// characters each). A unit that already fits the token budget stays one passage, and padded text
+// holds up to 24 characters per token in the default estimator. So with that estimator no stored
+// passage is longer than this: whoever is handed a passage up to this length is handed all of it.
+export const KNOWLEDGE_PASSAGE_MAX_CHARS = 12_288;
+
 // ─── Grounding limits (operator-configurable fan-out caps) ───────────────────────
 // Shape for all grounded Q&A fan-out limits. An operator may tune these via the gateway config
 // `grounding` block; absent → DEFAULT_GROUNDING_LIMITS are used (behaviour identical to before).
@@ -178,10 +185,10 @@ export const DEFAULT_GROUNDING_LIMITS: GroundingLimits = Object.freeze({
   maxConnectedSources: 16,
   maxLocalKnowledgeSources: 16,
   maxPromptReferences: 16,
-  maxExcerptChars: 900,
+  maxExcerptChars: KNOWLEDGE_PASSAGE_MAX_CHARS,
   referenceBudget: 10,
   hybridMaxCandidates: 100,
-  hybridMaxExcerptBytes: 131_072,
+  hybridMaxExcerptBytes: 524_288,
   maxRerankCandidates: 64,
 });
 
@@ -764,7 +771,7 @@ export interface ChatToolTurnEnd {
    * (a failed clearing write) can never replace a real model answer.
    */
   readonly answer: string;
-  /** Writes Jira acknowledged. */
+  /** Writes Jira acknowledged, and completed Git or GitHub writes. */
   readonly completed: readonly ChatTurnEndReceipt[];
   /** Writes sent whose outcome is not confirmed. */
   readonly unconfirmed: readonly ChatTurnEndReceipt[];
@@ -932,8 +939,8 @@ export interface ChatMessage {
   // Path/body-free scoped digest of a canonical client turn. It lets the browser reconcile one
   // exact durable user row after a failed request without exposing the caller's raw turn identity.
   readonly canonicalTurnRef?: string | undefined;
-  // State-only lifecycle projection for a canonical user turn. Provider details and transcript
-  // bodies never ride this field.
+  // State-only lifecycle projection for a canonical user turn or an interrupted assistant
+  // answer. Provider details and transcript bodies never ride this field.
   readonly turnState?: ChatTurnState | undefined;
   // Regeneration preserves every assistant body under the same stable message identity. The
   // monotonic version relationship is explicit; diagnostics and evidence consume only these
@@ -1056,6 +1063,8 @@ export interface ProjectWithAvailability extends Project {
   // A project row is not sufficient authority for workspace capabilities. Governed consumers
   // admit only explicit `true`; `false` or an absent field fails closed and requires reconnection.
   readonly workspaceAvailable?: boolean;
+  /** Canonical execution root verified against this registration’s current workspace membership. */
+  readonly workspaceRoot?: string;
   // `false` when the Files and Git routes refuse this folder (a tool's own state area): the project
   // stays listed and can be chosen, but the shell never offers it as the starting project (#4371).
   // Absent reads as readable.
@@ -1102,6 +1111,11 @@ export interface ProjectResponse {
 
 export interface ChatsResponse {
   readonly chats: readonly Chat[];
+}
+
+/** One page of chat history; `nextCursor` is present while older conversations follow. */
+export interface ChatHistoryPage extends ChatsResponse {
+  readonly nextCursor?: string;
 }
 
 /** Body-free projection of the selected model's usable conversation window. */
@@ -1507,6 +1521,14 @@ export interface ConversationMemoryContextWire {
   readonly profile?: ConversationStandingProfileWire;
   /** How many candidate memories the relevance floor held back for this question. */
   readonly belowFloorCount?: number;
+  /** Strict recall counts before profile reconciliation and token budgeting. */
+  readonly lexicalEvidence?: {
+    readonly poolSize: number;
+    readonly commonQueryWords: number;
+    /** Absent when a topic word remains or the caller supplied no query text. */
+    readonly queryWordGap?: "no-topic" | "common-only";
+    readonly floorDrops: number;
+  };
   /** The semantic floor this question's recall was judged against; absent without semantic scores. */
   readonly semanticFloor?: number;
   /** Standing profile facts this question is about: sent once, with the retrieved memories. */
@@ -1658,6 +1680,8 @@ export type DesktopChatModelStatusState = (typeof DESKTOP_CHAT_MODEL_STATUS_STAT
  * `waiting` otherwise. The streamed turn hears the same through its `model-status` frames.
  */
 export interface DesktopChatModelStatusView {
+  /** A model-requested follow-up search is reading or ranking Pod passages for this turn. */
+  readonly searchingAgain?: true;
   readonly state: "retrying" | "waiting";
   /** What the sources of a grounded request delivered so far; absent while nothing did. */
   readonly deliveries?: readonly DesktopChatSourceDelivery[];
@@ -2046,10 +2070,25 @@ export interface ChatDraft {
   readonly revision: number;
   /** Present only for a claimed Coding Workbench handoff review. */
   readonly handoffSource?: CodingWorkbenchHandoffSource;
+  /** A canonical user turn already owns the submitted part of this private draft. */
+  readonly submissionSettled?: true;
 }
 export interface ChatDraftUpdate {
   readonly text: string;
   readonly expectedRevision: number;
+  readonly composerWrite?: ChatDraftComposerWrite;
+}
+
+/** An editor mutation and the length of a previously saved draft held before it. */
+export interface ChatDraftComposerWrite {
+  readonly id: string;
+  readonly retainedChars: number;
+}
+
+/** Identifies the observed draft and any save of the exact submitted composer edit. */
+export interface ChatDraftSubmission {
+  readonly revision?: number;
+  readonly writeId?: string;
 }
 
 export interface CodingWorkbenchHandoffResolution {
@@ -2122,6 +2161,36 @@ export function codingWorkbenchHandoffDraftIdForWindow(windowId: string): string
       : Number(windowId.slice("coding-slot-".length));
   return codingWorkbenchHandoffDraftId(slot);
 }
+
+const WORKBENCH_REQUEST_DRAFT = /^coding-request-([0-9a-z][0-9a-z-]{0,35})-[0-9a-f]{12}$/u;
+
+/**
+ * The private draft of a request a turn summary offered. It belongs to the saved task and the
+ * checkout it was offered for, not to a window, and it leaves with its task.
+ */
+export function codingWorkbenchRequestDraftId(taskId: string, checkoutDigest: string): string {
+  return `coding-request-${taskId}-${checkoutDigest.slice(0, 12)}`;
+}
+
+/** The saved task that owns a request draft, or undefined for any other draft. */
+export function codingWorkbenchRequestDraftTask(draftId: string): string | undefined {
+  return WORKBENCH_REQUEST_DRAFT.exec(draftId)?.[1];
+}
+
+const WORKBENCH_REVIEW_DRAFT = /^coding-review-([0-9a-z][0-9a-z-]{0,35})$/u;
+
+/**
+ * The private draft of the comments a person wrote on a saved task's changed lines. It leaves with
+ * its task.
+ */
+export function codingWorkbenchReviewDraftId(taskId: string): string {
+  return `coding-review-${taskId}`;
+}
+
+/** The saved task that owns a review draft, or undefined for any other draft. */
+export function codingWorkbenchReviewDraftTask(draftId: string): string | undefined {
+  return WORKBENCH_REVIEW_DRAFT.exec(draftId)?.[1];
+}
 export const MAX_DESKTOP_CHAT_CLIENT_TURN_ID_CHARS = 256;
 export const GROUNDING_SCOPE_IDENTITY_PATTERN = /^gsi-v1:[0-9a-f]{64}$/u;
 
@@ -2153,6 +2222,8 @@ export interface DesktopChatSendRequestWire {
   readonly attachments?: readonly ConversationAttachmentDescriptorWire[] | undefined;
   readonly attachmentIntent?: ConversationImageDeliveryIntent | undefined;
   readonly discussionMode?: DiscussionMode | undefined;
+  /** Identifies the private composer edit submitted with this turn. */
+  readonly draftSubmission?: ChatDraftSubmission | undefined;
   // Optional stable client identity for safe retry of one canonical chat turn. The server scopes it
   // to `chatId` and the normalized semantic turn (effective model, grounding/memory context, and
   // turn-local prompt inputs); buffered and streaming transports share that identity. Typed
@@ -2225,6 +2296,10 @@ export type CodingModelChoiceWire = { readonly choiceId?: string | undefined } &
 );
 
 export interface SafeGatewayConfig {
+  /** A stored model record was refused for its permissions and left as it is. */
+  readonly modelMemoryRefused?: true;
+  /** Model ids withheld at startup until the operator restores their credentials. */
+  readonly modelsMissingCredentials?: readonly string[];
   readonly providers: readonly SafeProviderConfig[];
   readonly circuitBreaker: SafeCircuitBreakerConfig;
   readonly capabilities?: readonly ModelCapability[];
@@ -2315,6 +2390,8 @@ export interface GroundedAskRequest {
   readonly githubReviewPublication?: GitHubReviewPublicationChoice | undefined;
   readonly chatId: string;
   readonly content: string;
+  /** Identifies the private composer edit submitted with this turn. */
+  readonly draftSubmission?: ChatDraftSubmission | undefined;
   // Same semantic-turn idempotency contract as DesktopChatSendRequestWire. Reusing an id with a
   // different effective model, grounding scope, or memory request fails closed.
   readonly clientTurnId?: string | undefined;
@@ -2783,6 +2860,10 @@ export interface HtmlManualCitationMetadata {
 }
 
 export interface LocalKnowledgeGroundedAnswer {
+  /** A later search failed and the answer had only the earlier results available. */
+  readonly followUpSearchFailed?: true;
+  /** A completed extra search supplied new references. No search terms or excerpts. */
+  readonly followUpSearchAddedPassages?: true;
   readonly groundingKind: "local-knowledge";
   readonly userMessageId: string;
   readonly assistantMessageId: string;

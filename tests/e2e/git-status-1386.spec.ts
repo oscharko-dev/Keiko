@@ -1,5 +1,7 @@
+import type { GitRepositoryStatusResponse } from "@oscharko-dev/keiko-contracts";
+import { gitStatus } from "./support/git-status.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test, type Locator, type Page } from "@playwright/test";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -36,18 +38,18 @@ function createNestedProject(): { readonly parent: string; readonly nested: stri
   return { parent, nested };
 }
 
-async function seedFilesWindow(page: Page, root: string): Promise<void> {
+async function seedFilesWindow(page: Page, root: string, width = 640): Promise<void> {
   await page.addInitScript(
-    ({ argument: projectRoot, storageKeys }) => {
+    ({ argument: projectRoot, storageKeys, width: storedWidth }) => {
       window.localStorage.setItem(
         storageKeys.workspace,
         JSON.stringify([
           {
             id: "issue-1386-files",
             type: "files",
-            x: 64,
+            x: 0,
             y: 56,
-            w: 640,
+            w: storedWidth,
             h: 680,
             z: 10,
             cfg: { root: projectRoot },
@@ -57,41 +59,25 @@ async function seedFilesWindow(page: Page, root: string): Promise<void> {
       );
       window.localStorage.removeItem(storageKeys.connections);
     },
-    await workspaceStorageArgs(page, root),
+    { ...(await workspaceStorageArgs(page, root)), width },
   );
 }
 
-function changedGitStatus(root: string, path: string): Readonly<Record<string, unknown>> {
-  return {
-    schemaVersion: "1",
-    root,
-    repositoryRoot: root,
-    state: "available",
-    available: true,
-    branch: "main",
-    detached: false,
-    clean: false,
-    stagedCount: 0,
-    unstagedCount: 1,
-    untrackedCount: 0,
-    conflictedCount: 0,
-    changes: [
-      {
-        path,
-        indexStatus: " ",
-        worktreeStatus: "M",
-        staged: false,
-        unstaged: true,
-        untracked: false,
-        conflicted: false,
-      },
-    ],
-    truncated: false,
-    maxChanges: 500,
-  };
+function changedGitStatus(root: string, path: string): GitRepositoryStatusResponse {
+  return gitStatus(root, "main", [
+    {
+      path,
+      indexStatus: " ",
+      worktreeStatus: "M",
+      staged: false,
+      unstaged: true,
+      untracked: false,
+      conflicted: false,
+    },
+  ]);
 }
 
-function unavailableGitStatus(root: string): Readonly<Record<string, unknown>> {
+function unavailableGitStatus(root: string): GitRepositoryStatusResponse {
   return {
     schemaVersion: "1",
     root,
@@ -213,17 +199,51 @@ test(`Files window shows Git status and opens diff ${TAG}`, async ({ page }) => 
     .toBe(true);
 });
 
+async function checkFilesTarget(control: Locator): Promise<void> {
+  const size = async (): Promise<void> => {
+    const box = await control.boundingBox();
+    expect(box?.width).toBeGreaterThanOrEqual(24);
+    expect(box?.height).toBeGreaterThanOrEqual(24);
+  };
+  await expect(control).toBeVisible();
+  await control.hover();
+  await size();
+  await control.page().mouse.move(0, 0);
+  await control.focus();
+  await expect(control).toBeFocused();
+  await size();
+}
+
 test(`Files window recognizes Git after entering a nested project ${TAG}`, async ({ page }) => {
   const { parent, nested } = createNestedProject();
   const statusRoots: string[] = [];
   const diffRequests: { readonly root: string; readonly path: string }[] = [];
-  await seedFilesWindow(page, parent);
+  await seedFilesWindow(page, parent, 320);
   await routeNestedGitBff(page, nested, statusRoots, diffRequests);
 
+  await page.setViewportSize({ width: 320, height: 800 });
   await page.goto("/");
   const filesWindow = page.getByRole("region", { name: /^Files/u });
   await expect(filesWindow).toBeVisible();
-  await filesWindow.getByRole("treeitem", { name: "SpringAI Showcase" }).click();
+  const folder = filesWindow.getByRole("treeitem", { name: "SpringAI Showcase" });
+  await expect(folder).toBeVisible();
+  const textSize = async (): Promise<number> =>
+    folder.evaluate((row) => Number.parseFloat(getComputedStyle(row).fontSize));
+  const initial = await textSize();
+  await page.addStyleTag({
+    content: `:root { font-size: 200%; } .tr-row { font-size: ${String(initial * 2)}px !important; }`,
+  });
+  expect(await textSize()).toBeGreaterThanOrEqual(initial * 2);
+  await expect.poll(async () => (await filesWindow.boundingBox())?.width).toBeLessThanOrEqual(320);
+  const refresh = filesWindow.getByRole("button", { name: "Refresh folder", exact: true });
+  await checkFilesTarget(refresh);
+  // The caret duplicates the row for pointer users. The focused treeitem owns keyboard expansion.
+  const caret = filesWindow.locator(
+    'button.tr-caret-btn[aria-label="Expand folder: SpringAI Showcase"]',
+  );
+  await checkFilesTarget(caret);
+  await checkFilesTarget(folder);
+  await folder.click();
 
   await expect(filesWindow.getByText(/Git main 1 changed file/u)).toBeVisible();
   await expect(
@@ -232,9 +252,11 @@ test(`Files window recognizes Git after entering a nested project ${TAG}`, async
     }),
   ).toBeVisible();
 
-  await filesWindow
-    .getByRole("button", { name: "View Git diff for SpringAI Showcase/pom.xml" })
-    .click();
+  const diff = filesWindow.getByRole("button", {
+    name: "View Git diff for SpringAI Showcase/pom.xml",
+  });
+  await checkFilesTarget(diff);
+  await diff.click();
   await expect(
     page
       .getByTestId("files-diff-viewer")

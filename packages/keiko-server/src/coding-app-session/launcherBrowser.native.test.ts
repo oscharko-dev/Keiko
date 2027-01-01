@@ -23,8 +23,19 @@ import {
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
-import { nativeBrowserCommand, resolveLauncherBrowser } from "./launcherBrowser.js";
+import {
+  nativeBrowserCommand,
+  resolveLauncherBrowser as resolveBrowser,
+} from "./launcherBrowser.js";
 import { SESSION_PAIRING_LAUNCHER_SECRET_ENV } from "./launcherSessionPairingPort.js";
+import { createPairingHold } from "./pairingHold.js";
+
+function resolveLauncherBrowser(
+  env: Parameters<typeof resolveBrowser>[0],
+  stateRoot: string,
+): ReturnType<typeof resolveBrowser> {
+  return resolveBrowser(env, stateRoot, createPairingHold());
+}
 
 vi.mock("node:child_process", () => ({ execFile: vi.fn(), spawn: vi.fn() }));
 // The real resolver validates the inbox PowerShell against the host's system directory, which a

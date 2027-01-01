@@ -341,6 +341,7 @@ export function CodingWorkbenchInfoPanel(props: InfoPanelProps): ReactNode {
   const popover = useInformationPopover();
   const dialog = useRef<HTMLDialogElement>(null);
   const menuMode = props.renderTrigger !== undefined;
+  const { openFromMenu } = popover;
   useEffect(() => {
     if (menuMode && popover.open) dialog.current?.focus();
   }, [menuMode, popover.open]);
@@ -350,7 +351,7 @@ export function CodingWorkbenchInfoPanel(props: InfoPanelProps): ReactNode {
       className={styles.cmpInfoBar}
       data-task-actions={menuMode || undefined}
     >
-      {props.renderTrigger?.(popover.openFromMenu) ?? <InformationTrigger popover={popover} />}
+      {props.renderTrigger?.(openFromMenu) ?? <InformationTrigger popover={popover} />}
       {popover.open ? (
         <dialog
           ref={dialog}

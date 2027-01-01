@@ -6,6 +6,7 @@ const repoRoot = resolve(import.meta.dirname, "..", "..");
 const workflows = [
   ".github/workflows/e2e-extended.yml",
   ".github/workflows/portable-assets.yml",
+  ".github/workflows/npm-qualification.yml",
   ".github/workflows/release.yml",
 ];
 
@@ -23,7 +24,7 @@ describe("workflow package installation security", () => {
   it.each([
     [".github/workflows/e2e-extended.yml", "run: node scripts/install-playwright.mjs chromium"],
     [
-      ".github/workflows/release.yml",
+      ".github/workflows/coding-workbench-customer-shape.yml",
       "run: node node_modules/playwright/cli.js install --with-deps chromium",
     ],
   ])(

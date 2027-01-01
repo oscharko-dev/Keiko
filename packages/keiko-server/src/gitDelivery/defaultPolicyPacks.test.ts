@@ -208,6 +208,7 @@ describe("mutating route groups wire their fallback default through defaultMinta
     remoteAliases: ["origin"],
   };
   const DEPS = {
+    env: {},
     evidenceStore: createInMemoryEvidenceStore(),
     redactor: (value: unknown): unknown => value,
   };

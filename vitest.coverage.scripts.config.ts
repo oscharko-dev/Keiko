@@ -4,16 +4,6 @@ import { SCRIPT_TEST_GLOB } from "./scripts/lib/ci-test-selection.mjs";
 import DurationSequencer from "./scripts/lib/vitest-duration-sequencer.mjs";
 import { vitestMaxWorkers } from "./scripts/lib/vitest-workers.mjs";
 
-const uninstrumentableScripts = [
-  // Wave-2 audit #2627: arch-check-negative.mjs is a top-level orchestration script that runs
-  // dep-cruiser and the import-policy checker via `spawnSync`; v8 coverage never crosses the
-  // subprocess boundary, so a unit-test harness cannot exercise its lines directly. Its testable
-  // logic (the bare-specifier visibility probe) is extracted into
-  // `scripts/lib/bare-specifier-visibility-probe.mjs` and exercised by its own pod. The
-  // remaining orchestration is exercised end-to-end by `npm run arch:check:negative` in CI.
-  "scripts/arch-check-negative.mjs",
-];
-
 export default defineConfig({
   test: {
     environment: "node",
@@ -21,6 +11,7 @@ export default defineConfig({
     exclude: ["**/node_modules/**", "**/dist/**"],
     // #3532: explicit Activity Log test-writer injection, identical to the root suite.
     setupFiles: [
+      fileURLToPath(new URL("./scripts/__tests__/support/process-coverage.mjs", import.meta.url)),
       fileURLToPath(new URL("./tests/support/activity-log-test-writer.ts", import.meta.url)),
     ],
     execArgv: ["--experimental-sqlite", "--disable-warning=ExperimentalWarning"],
@@ -32,7 +23,14 @@ export default defineConfig({
     // still runs on exactly one shard; a stale time only worsens the balance.
     sequence: { sequencer: DurationSequencer },
     coverage: {
-      provider: "v8",
+      // Vitest replays the already converted coverage maps in the merge process.
+      // No worker runs in this invocation, so use the standard blob reader.
+      ...(process.argv.some((argument) => argument.split("=")[0] === "--mergeReports")
+        ? { provider: "v8" as const }
+        : {
+            provider: "custom" as const,
+            customProviderModule: "./scripts/lib/subprocess-coverage.mjs",
+          }),
       reporter: ["text", "json", "json-summary", "lcov"],
       reportOnFailure: true,
       reportsDirectory: "coverage/scripts",
@@ -41,7 +39,7 @@ export default defineConfig({
         "packages/keiko-ui/design-tokens.mjs",
         "packages/keiko-ui/read-stylesheet.mjs",
       ],
-      exclude: [...uninstrumentableScripts, "scripts/__tests__/**", "scripts/**/*.config.{js,mjs}"],
+      exclude: ["scripts/__tests__/**"],
     },
   },
 });

@@ -10,7 +10,13 @@ import { PodGroupHeading } from "@/app/local-knowledge/pod-row";
 import { GitHubPodCard } from "./GitHubPodCard";
 import { GitHubPodEditor } from "./GitHubPodEditor";
 import { ConnectDialog } from "./ConnectDialog";
-import { UnreadList, useUnreadList, type UnreadListState } from "./UnreadList";
+import {
+  UnreadList,
+  useReportedPodCount,
+  useUnreadList,
+  type PodCount,
+  type UnreadListState,
+} from "./UnreadList";
 import { GitHubMark } from "@/app/local-knowledge/pod-icon";
 import styles from "./connectors.module.css";
 
@@ -28,8 +34,8 @@ export function GitHubPodsPanel({
   onPodCount,
 }: {
   readonly createRequest?: number;
-  /** Told how many GitHub pods the overview group shows, so the overview knows it is not empty. */
-  readonly onPodCount?: (count: number) => void;
+  /** Told how many GitHub pods the group shows, or that this is not known yet. */
+  readonly onPodCount?: (count: PodCount) => void;
 } = {}): ReactNode {
   const state = useGitHubPodsPanel(createRequest, onPodCount);
   const { catalog, connections, lists, editing, setEditing } = state;
@@ -60,7 +66,7 @@ export function GitHubPodsPanel({
       />
       <GitHubPodsFeedback
         catalog={catalog}
-        silentWhenEmpty={editing === "new" || (hub && !lists.spoke)}
+        silentWhenEmpty={editing === "new" || (hub && (onPodCount !== undefined || !lists.spoke))}
         lists={lists}
         focusPanel={() => panel.current?.focus()}
         onRetry={state.retry}
@@ -130,17 +136,31 @@ interface GitHubPodsPanelState {
 /** The pods, the connections and the open editor; the overview's Create request opens a new one. */
 function useGitHubPodsPanel(
   createRequest: number | undefined,
-  onPodCount: ((count: number) => void) | undefined,
+  onPodCount: ((count: PodCount) => void) | undefined,
 ): GitHubPodsPanelState {
-  const catalog = useGitHubPodsCatalog(true);
-  useEffect(() => {
-    onPodCount?.(catalog.pods.length);
-  }, [catalog.pods.length, onPodCount]);
-  const connections = useGitHubConnections();
+  const catalog = useGitHubPodsCatalog(true, undefined, true, "retry-button");
   const [editing, setEditing] = useState<GitHubPodEditing>();
+  // An open editor needs to discover connections made elsewhere. In the list a failure
+  // already offers Retry, so refocusing the window should leave that alert in place.
+  const connections = useGitHubConnections(
+    undefined,
+    (failed) => editing !== undefined || (!failed && !catalog.failed),
+  );
+  // A failure is actionable as soon as either read fails. Only an explicit retry
+  // keeps the focused button inert until both replacement reads have settled.
+  const [retrying, setRetrying] = useState(false);
+  const pending = catalog.loading || connections.reading;
+  const failed = catalog.failed || connections.failed;
+  if (retrying && !pending) setRetrying(false);
   const lists = useUnreadList({
-    loading: catalog.loading || connections.reading,
-    failed: catalog.failed || connections.failed,
+    loading: pending && (retrying || !failed),
+    failed,
+  });
+  useReportedPodCount({
+    shown: catalog.pods.length,
+    read: { loading: catalog.reading, failed: catalog.failed },
+    unread: lists,
+    onPodCount,
   });
   useEffect(() => {
     if (createRequest !== undefined && createRequest > 0) setEditing("new");
@@ -150,6 +170,7 @@ function useGitHubPodsPanel(
     connections,
     lists,
     retry: (): void => {
+      setRetrying(true);
       catalog.reload();
       connections.reload();
     },
@@ -329,7 +350,7 @@ function GitHubPodsFeedback({
       />
     );
   if (catalog.pods.length > 0) return null;
-  // Not known yet: the first read, or a failed one that waits for the connections to be read too.
+  // The first read has yet to answer.
   // Once a failure was answered with "no Pod", that line stays while the list is read again.
   if (catalog.failed || (catalog.loading && !lists.spoke))
     return <output>{t("githubPods.loading")}</output>;

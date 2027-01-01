@@ -12,7 +12,7 @@
 // Crash-safe write tradeoffs documented inline next to each PRAGMA call.
 
 import { randomUUID } from "node:crypto";
-import { existsSync, renameSync, statSync, writeFileSync } from "node:fs";
+import { statSync, writeFileSync } from "node:fs";
 import { dirname } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 
@@ -34,16 +34,20 @@ import {
   ensureDirHardened,
   FILE_MODE,
 } from "@oscharko-dev/keiko-security/fs-hardening";
-import { atomicPublishRename } from "@oscharko-dev/keiko-security/fs-atomic-rename";
+import {
+  assertQuickCheckOk,
+  duringDataUpgrade,
+} from "@oscharko-dev/keiko-security/data-upgrade-notice";
+import { putDatabaseAside } from "@oscharko-dev/keiko-security/fs-atomic-rename";
 // Shared SQLite corruption classifier [GEN-DUP-SEMANTIC-019]: the pure classification vocabulary. The
 // KnowledgeStoreError-unwrap hook (see unwrapKnowledgeStoreError) resolves the sealed cause underneath.
 import {
-  SqliteQuickCheckError,
   errorRecord as sharedErrorRecord,
   isSqliteCorruptionError as sharedIsSqliteCorruptionError,
 } from "@oscharko-dev/keiko-security/sqlite-corruption";
 
 import { KnowledgeStoreError } from "./errors.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 import {
   emitKnowledgeLogEvent,
   knowledgeErrorKind,
@@ -54,6 +58,7 @@ import {
   PLAINTEXT_CONTENT_CIPHER,
   type StoreContentCipher,
 } from "./store-content-cipher.js";
+import { repairSearchModelRecords } from "./embedding-migration-repair.js";
 import { applyStoreContentEncryption } from "./store-content-encryption.js";
 import type { VectorIndexOptions } from "./retrieval/vector-index.js";
 
@@ -267,7 +272,7 @@ function applyStandardMigrationGroup(
     applyMigrationStatements(db, migrations);
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
+    rollBackFailedTransaction(db);
     throw error;
   }
 }
@@ -313,7 +318,7 @@ function applySuspendedForeignKeyMigrationGroup(
       assertNoForeignKeyViolations(db);
       db.exec("COMMIT");
     } catch (error) {
-      db.exec("ROLLBACK");
+      rollBackFailedTransaction(db);
       throw error;
     }
   } finally {
@@ -329,7 +334,27 @@ function applyMigrationGroup(db: DatabaseSync, group: MigrationGroup): void {
   }
 }
 
-function runMigrations(db: DatabaseSync): void {
+const KNOWLEDGE_STORE_MIGRATED_OPERATION = defineActivityLogOperation({
+  contractKind: "activity-log-operation",
+  schemaVersion: 1,
+  op: "knowledge.store.migrated",
+  category: "diagnostic",
+  owner: "keiko-local-knowledge",
+  emitter: "store.runMigrations",
+  fields: {
+    fromVersion: { type: "integer", dataClass: "count", required: true },
+    toVersion: { type: "integer", dataClass: "count", required: true },
+    vectorIndexBuilt: { type: "boolean", dataClass: "closed-enum", required: true },
+  },
+  causal: "correlation",
+  lifecycle: "state",
+  analyzerProjection: "timeline",
+  failureClasses: ["knowledge-store-migration"],
+  proofIds: ["knowledge.store.migrated.upgrade"],
+  releaseImpact: "patch",
+});
+
+function runMigrations(db: DatabaseSync, logSink?: KnowledgeLogSink): void {
   const start = currentUserVersion(db);
   if (start > LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION) {
     throw new KnowledgeStoreError(
@@ -340,14 +365,38 @@ function runMigrations(db: DatabaseSync): void {
   }
   const pending = KNOWLEDGE_CAPSULE_MIGRATIONS.filter((m) => m.version > start);
   if (pending.length === 0) return;
+  const started = performance.now();
   try {
-    for (const group of groupPendingMigrations(pending)) {
-      applyMigrationGroup(db, group);
-    }
+    const upgrade = (): void => {
+      for (const group of groupPendingMigrations(pending)) {
+        applyMigrationGroup(db, group);
+      }
+    };
+    if (start > 0) duringDataUpgrade(upgrade);
+    else upgrade();
   } catch (error) {
     throw new KnowledgeStoreError(
       `Failed to apply knowledge-capsule migration (start=${String(start)})`,
       { cause: error },
+    );
+  }
+  // Only an existing store has data to upgrade. Include the commit time of every pending group.
+  if (start > 0) {
+    emitKnowledgeLogEvent(
+      logSink,
+      activityLogEvent(
+        KNOWLEDGE_STORE_MIGRATED_OPERATION,
+        {
+          level: "info",
+          correlationId: randomUUID(),
+          durationMs: Math.round(performance.now() - started),
+        },
+        {
+          fromVersion: start,
+          toVersion: LOCAL_KNOWLEDGE_DB_SCHEMA_VERSION,
+          vectorIndexBuilt: start < 36,
+        },
+      ),
     );
   }
 }
@@ -427,29 +476,8 @@ function assertQuickCheckOnce(db: DatabaseSync, dbPath: string): void {
   if (identity !== undefined) quickCheckedFiles.add(identity);
 }
 
-function assertQuickCheckOk(db: DatabaseSync): void {
-  const rows = db.prepare("PRAGMA quick_check").all() as readonly Record<string, unknown>[];
-  const values = rows
-    .map((row) => Object.values(row)[0])
-    .filter((value): value is string => typeof value === "string");
-  if (values.length === 1 && values[0] === "ok") return;
-  throw new SqliteQuickCheckError(values.length > 0 ? values : ["no quick_check rows returned"]);
-}
-
 function quarantineFile(target: string, cause?: unknown): void {
-  const ts = new Date().toISOString().replace(/[:.]/g, "-");
-  const quarantinedPath = `${target}.corrupt.${ts}`;
-  if (existsSync(target)) {
-    atomicPublishRename(target, quarantinedPath, { rename: renameSync });
-  }
-  const sidecarQuarantinePaths: string[] = [];
-  for (const sidecar of [`${target}-wal`, `${target}-shm`]) {
-    if (existsSync(sidecar)) {
-      const sidecarQuarantinePath = `${sidecar}.corrupt.${ts}`;
-      atomicPublishRename(sidecar, sidecarQuarantinePath, { rename: renameSync });
-      sidecarQuarantinePaths.push(sidecarQuarantinePath);
-    }
-  }
+  const { quarantinedPath, sidecarQuarantinePaths } = putDatabaseAside(target);
   writeFileSync(
     `${quarantinedPath}.diagnostic.json`,
     `${JSON.stringify(
@@ -494,7 +522,7 @@ function tryOpenAndMigrate(dbPath: string, logSink?: KnowledgeLogSink): OpenAtte
         ),
       };
     }
-    runMigrations(db);
+    runMigrations(db, logSink);
     if (!expectedTablesPresent(db)) {
       db.close();
       return {
@@ -556,6 +584,29 @@ function logStoreQuarantine(
   );
 }
 
+/**
+ * An empty store of its own beside an open one, for rows that are not part of it yet. Its schema and
+ * its content cipher are the same, so rows move between the two as they are stored and sealed columns
+ * stay sealed. SQLite keeps it in a private temporary file, which is gone once the store is closed or
+ * the process ends.
+ */
+export function openStagingStore(store: KnowledgeStore): KnowledgeStore {
+  const db = new DatabaseSync("");
+  try {
+    db.exec("PRAGMA foreign_keys = ON");
+    runMigrations(db);
+  } catch (cause) {
+    db.close();
+    throw cause;
+  }
+  return {
+    close: (): void => {
+      db.close();
+    },
+    _internal: { ...store._internal, db },
+  };
+}
+
 export function openKnowledgeStore(opts: OpenKnowledgeStoreOptions): KnowledgeStore {
   if (opts.dbPath !== ":memory:")
     assertSqliteStatePath(opts.dbPath, { store: "local-knowledge", sink: opts.logSink });
@@ -602,6 +653,7 @@ export function openKnowledgeStore(opts: OpenKnowledgeStoreOptions): KnowledgeSt
   }
   restrictStoreFilePermissions(opts.dbPath);
   const now = opts.clock ?? defaultClock;
+  repairSearchModelRecords(db, now, opts.logSink);
   const handle = db;
   return {
     close: (): void => {

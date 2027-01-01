@@ -258,6 +258,49 @@ it("shows the server profile and records requesting, cancelling and confirming a
   }
 });
 
+it("keeps the deletion receipt visible when the refreshed list already has a new entry", async () => {
+  const prior = makeRecord();
+  const next = { ...prior, id: "mem-new" as MemoryId, body: "Likes checked examples." };
+  const read = vi
+    .fn()
+    .mockResolvedValueOnce(makeListResponse([prior]))
+    .mockResolvedValue(makeListResponse([next]));
+  const request = vi.spyOn(globalThis, "fetch").mockImplementation((input, init) =>
+    Promise.resolve(
+      Response.json(
+        init?.method === "POST"
+          ? {
+              forgotten: true,
+              memoryIds: [prior.id],
+              count: 1,
+              liveCodingSessionKeeps: "certain",
+            }
+          : String(input).includes("summary=clear")
+            ? { count: 1, revision: "a".repeat(64) }
+            : MEMORY_ALLOWED,
+      ),
+    ),
+  );
+  try {
+    const user = userEvent.setup();
+    render(<MemoriaVivaWindow fetchMemoriesImpl={read} />);
+    expect(await screen.findByText(prior.body)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Delete everything" }));
+    const dialog = await screen.findByRole("alertdialog");
+    await user.click(within(dialog).getByRole("button", { name: "Delete everything" }));
+
+    expect(await screen.findByText(next.body)).toBeVisible();
+    expect(screen.queryByText(prior.body)).toBeNull();
+    const receipt = screen.getByText("The memories and unused proposals have been deleted.");
+    expect(receipt).toBeVisible();
+    expect(receipt.closest('[role="status"]')).toHaveTextContent(
+      "A running coding task already received some of these memories.",
+    );
+  } finally {
+    request.mockRestore();
+  }
+});
+
 it.each([
   {
     outcome: "the preview count is zero",

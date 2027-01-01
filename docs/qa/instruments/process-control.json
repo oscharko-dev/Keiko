@@ -70,7 +70,22 @@
     {
       "workflow": "macos-native-boundary.yml",
       "maxHours": 36,
-      "stopsReuse": false
+      "stopsReuse": false,
+      "alarmsRed": true
+    },
+    {
+      "workflow": "coding-workbench-customer-shape.yml",
+      "maxHours": 36,
+      "stopsReuse": false,
+      "alarmsRed": true,
+      "job": "Qualify staged Coding Workbench on macOS 26"
+    },
+    {
+      "workflow": "npm-folder-qualify.yml",
+      "maxHours": 36,
+      "stopsReuse": false,
+      "alarmsRed": true,
+      "job": "macOS delivery forms as a standard account"
     },
     {
       "workflow": "code-task-real-binary.yml",
@@ -132,6 +147,102 @@
       "pullRequest": 4971,
       "change": "A signed run on the project's own Mac answers the arm64 secure-read check, the dev run repeats no check the pull request proved, and Sonar analyses dev at night.",
       "switchBack": "Set the repository variable KEIKO_MAC_PROOF to off and choose \"Re-run all jobs\" on the affected run; revert the reuse and the nightly analysis of #4971 in the workflows."
+    },
+    {
+      "at": "2026-12-24T22:55:39Z",
+      "pullRequest": 4992,
+      "change": "A release takes the files its release pull request built on the identical tree, and the nightly boundary, Windows and Sonar runs repeat only when dev moved or the last run was not green.",
+      "switchBack": "Revert the reuse of #4992 in portable-assets.yml, macos-native-boundary.yml, windows-governed-checks.yml and sonar-dev-analysis.yml."
+    },
+    {
+      "at": "2026-12-25T09:40:17Z",
+      "pullRequest": 4998,
+      "change": "The coverage shards are queued before the other long pull-request jobs, and the check before a push finds more and ends as INCOMPLETE instead of green when it cannot judge.",
+      "switchBack": "Revert the job order in ci.yml and the quick-check changes of #4998."
+    },
+    {
+      "at": "2026-12-25T14:15:55Z",
+      "pullRequest": 4999,
+      "change": "A signed run on the project's own Mac answers the macOS smoke leg, and the early Sonar job publishes no analysis without coverage.",
+      "switchBack": "Set the repository variable KEIKO_MAC_PROOF to off and choose \"Re-run all jobs\" for a hosted Mac; revert the smoke proof of #4999 in ci.yml."
+    },
+    {
+      "at": "2026-12-26T22:49:01Z",
+      "pullRequest": 5006,
+      "change": "The pull-request and dev SonarCloud scans build the packages first, so the scanner judges like gates:sonar, and the check before a push was widened.",
+      "switchBack": "Remove the step that builds the packages for the SonarCloud scanner from ci.yml and sonar-dev-analysis.yml, and revert check-before-push.mjs of #5006."
+    },
+    {
+      "at": "2026-12-27T05:14:43Z",
+      "pullRequest": 5014,
+      "change": "The GitHub release text comes from the changelog entry and must match it, and a missing or refused search-quality comparison is reported instead of stopping the release.",
+      "switchBack": "Turn the one blocking switch of the search-quality check on again and revert the release-text rule of #5014."
+    },
+    {
+      "at": "2026-12-27T21:28:53Z",
+      "pullRequest": 5023,
+      "change": "The Intel Mac secure-read leg runs only in the nightly full control, and a checkout that fails is cut after two minutes and tried again.",
+      "switchBack": "Put macos-x64 back into the secure-read matrix in ci.yml and drop the run-intel-secure-read input; revert the checkout retry of #5023."
+    },
+    {
+      "at": "2026-12-28T07:47:07Z",
+      "pullRequest": 5028,
+      "change": "While the installed OpenCode package is still the previous one, the check verifies the reviewed successor from the transport prerelease against the register's size and digests.",
+      "switchBack": "Revert the step change of #5028 in ci.yml so that only the installed package is checked."
+    },
+    {
+      "at": "2026-12-28T20:21:00Z",
+      "pullRequest": 5034,
+      "change": "A pull request runs only the checks its change needs, a skipped job is accepted only with its proof, and each check runs once per tree.",
+      "switchBack": "Revert #5034, so that the pull-request run selects and repeats its checks as before."
+    },
+    {
+      "at": "2026-12-29T11:42:30Z",
+      "pullRequest": 5039,
+      "change": "A release can publish without a hosted Mac: signed measurements from the project's own Mac stand for the two Mac jobs of release.yml.",
+      "switchBack": "Set the repository variable KEIKO_RELEASE_MAC_EVIDENCE to hosted once #5044 is in (added there), or revert the release workflow changes of #5039."
+    },
+    {
+      "at": "2026-12-29T14:31:27Z",
+      "pullRequest": 5041,
+      "change": "release.yml derives the npm channel from the release catalog, and the alignment check accepts a split between latest and next.",
+      "switchBack": "Revert release.yml, check-release-alignment.mjs and check-release-impact.mjs of #5041."
+    },
+    {
+      "at": "2026-12-29T20:26:29Z",
+      "pullRequest": 5042,
+      "change": "The check before a push runs the pinned actionlint, the CodeQL input set and the changed UI timing rules, and the alarm for published Mac measurements dates and closes itself.",
+      "switchBack": "Revert check-before-push.mjs, check-sonar-rules.mjs, check-published-mac-control.mjs and release-alignment.yml of #5042."
+    },
+    {
+      "at": "2026-12-30T05:22:03Z",
+      "pullRequest": 5044,
+      "change": "A release takes exactly one route of Mac evidence, signed or hosted, chosen by KEIKO_RELEASE_MAC_EVIDENCE, and the import and package graph checks cover the Ask Human packages.",
+      "switchBack": "Set KEIKO_RELEASE_MAC_EVIDENCE to hosted; revert the graph and import rules of #5044 only together with the Ask Human packages."
+    },
+    {
+      "at": "2026-12-30T08:05:08Z",
+      "pullRequest": 5047,
+      "change": "The instrument register has a second file for the installed lab, and the root type check also covers site/.",
+      "switchBack": "Revert check-instrument-register.mjs and the type check line pinned in check-package-graph.mjs of #5047."
+    },
+    {
+      "at": "2026-12-30T11:46:58Z",
+      "pullRequest": 5048,
+      "change": "The import policy also judges test inputs and Vitest setup files outside src.",
+      "switchBack": "Revert check-import-policy.mjs of #5048."
+    },
+    {
+      "at": "2026-12-30T17:02:38Z",
+      "pullRequest": 5049,
+      "change": "A second release button moves next to latest, mutation security has two more debug-launch parts, the dev Sonar scan splits the TypeScript programs, and a late-updated release run is dated by the registry.",
+      "switchBack": "Revert promote-latest.yml, mutation-security.yml, sonar-dev-analysis.yml and check-published-mac-control.mjs of #5049."
+    },
+    {
+      "at": "2026-12-31T06:00:38Z",
+      "pullRequest": 5055,
+      "change": "Two weekly gateway runs exist, the infrastructure retry also covers the dev Sonar scan, the portable tag guard is one script, and the quality config and Windows native checks judge more strictly.",
+      "switchBack": "Revert gateway-negative-control.yml, installed-gateway-cases.yml, infra-failure-retry.yml, portable-assets.yml and the two check scripts of #5055."
     }
   ],
   "reviewer": {

@@ -3,6 +3,7 @@ import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import { resetServerLogger } from "../../../../tests/support/activity-log-test-support.js";
+import { jiraChatActorDigest } from "../atlassian/jiraPodAccess.js";
 import { createServerLogger, setServerLogger } from "../observability/index.js";
 
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
@@ -62,7 +63,9 @@ const BASE_URL = "https://jira.example.invalid/context";
 const TOKEN = "synthetic-pod-token-never-in-a-line";
 
 function ownerOf(principal: string): string {
-  return createHash("sha256").update(principal).digest("hex");
+  const digest = jiraChatActorDigest({ serverPrincipal: () => principal });
+  if (digest === undefined) throw new Error("The fixture principal has no digest.");
+  return digest;
 }
 
 interface PodState {
@@ -488,9 +491,12 @@ describe("serving the bound Pod through the relay", () => {
     const connections = h.pods.connections(base, bound(h), runAuthority(h));
     const other = { name: "wiki", enabled: true } as never;
     connections.generation(other, "run-jira-1");
-    await connections.serve("wiki", new Request("https://x.invalid/mcp"), h.context);
+    const request = new Request("https://x.invalid/mcp");
+    // The run's catalogue pin reaches the connection that serves the configured server.
+    const checkCatalog = vi.fn();
+    await connections.serve("wiki", request, h.context, checkCatalog);
     expect(base.generation).toHaveBeenCalledOnce();
-    expect(base.serve).toHaveBeenCalledOnce();
+    expect(base.serve).toHaveBeenCalledExactlyOnceWith("wiki", request, h.context, checkCatalog);
     expect(h.http).not.toHaveBeenCalled();
   });
 
@@ -521,7 +527,10 @@ describe("serving the bound Pod through the relay", () => {
   it("gives the shared Jira rules once as server instructions, not in each tool", async () => {
     const h = harness();
     const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));
-    expect((await client.initialize()).instructions).toBe(JIRA_TOOL_GUIDANCE);
+    expect((await client.initialize()).instructions?.split(JIRA_TOOL_GUIDANCE)).toEqual([
+      "",
+      expect.stringContaining("For identityConflict, ask the user"),
+    ]);
     const descriptions = await client.descriptions();
     expect(descriptions).toHaveLength(2);
     for (const description of descriptions)
@@ -801,6 +810,24 @@ describe("serving the bound Pod through the relay", () => {
       expect(line).toMatchObject({ correlationId: "run-jira-1", phase: "read", scopeKind: "jql" });
       expect(JSON.stringify(line)).not.toMatch(/SYN|jira\.example/u);
     }
+  });
+
+  it("keeps invented figures out of a report comment in the same Workbench run", async () => {
+    const h = retainingHarness(harness());
+    const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));
+    const summary = await client.call("jira.report", { jql: "project = SYN" });
+    expect(summary.structuredContent?.reportId).toBeTypeOf("string");
+    const result = await client.call("jira.comment", {
+      issueKey: "SYN-1",
+      body: "99 of 100 done",
+    });
+    expect(h.state.comment).toBe("");
+    expect(h.dispatched).not.toHaveBeenCalled();
+    expect(result.isError).toBe(true);
+    expect(proofLines(h)).toContainEqual(
+      expect.objectContaining({ action: "call", outcome: "failed" }),
+    );
+    expect(JSON.stringify(h.records)).not.toContain("99 of 100 done");
   });
 
   it("comments on the ticket after the relay's durable mutation permit, and reports the receipt", async () => {
@@ -1213,6 +1240,78 @@ describe("the customer's issue templates bind a Coding run's Jira writes (#4177)
     expect(h.dispatched).not.toHaveBeenCalled();
     expect(h.released).toHaveBeenCalledOnce();
     expect(h.recover).not.toHaveBeenCalled();
+  });
+
+  it("keeps native Jira duplicate guidance in the server instructions and keys in the receipt", async () => {
+    const template = EDIT_TEMPLATE.replace("activateOn: [edit]", "activateOn: [create]").replace(
+      "summaryMinLength: 40",
+      "summaryMinLength: 1",
+    );
+    const h = retainingHarness(harness({ template }));
+    const fields = {
+      summary: "Fix the reported problem",
+      description: "Review the reported result.",
+    };
+    const transport = h.http.getMockImplementation();
+    if (transport === undefined) throw new Error("Expected Jira transport");
+    h.http.mockImplementation((request) => {
+      const path = new URL(request.url).pathname;
+      if (path.includes("createmeta"))
+        return Promise.resolve(
+          response({
+            values: [
+              field("summary", "string", true),
+              field("description", "string"),
+              {
+                ...field("labels", "array"),
+                operations: ["set", "add", "remove"],
+                schema: { type: "array", items: "string", system: "labels" },
+              },
+            ],
+            start: 0,
+            size: 100,
+            last: true,
+            total: 3,
+          }),
+        );
+      if (path.endsWith("/project/10000"))
+        return Promise.resolve(response({ id: "10000", key: "SYN" }));
+      if (path.endsWith("/issuetype/10001"))
+        return Promise.resolve(response({ id: "10001", name: "Story" }));
+      if (path.endsWith("/search"))
+        return Promise.resolve(
+          response({
+            startAt: 0,
+            maxResults: 50,
+            total: 2,
+            issues: [
+              { key: "SYN-1", id: "10001", fields },
+              { key: "SYN-2", id: "10002", fields },
+            ],
+          }),
+        );
+      return transport(request);
+    });
+    const client = connect(h, h.pods.connections(undefined, bound(h), runAuthority(h)));
+    const result = await client.call("jira.create", {
+      projectId: "10000",
+      issueTypeId: "10001",
+      fields,
+    });
+    expect(result.isError).toBe(true);
+    expect(result.structuredContent, JSON.stringify(result.structuredContent)).toMatchObject({
+      outcome: "rejected",
+      identityConflict: { issueKeys: ["SYN-1", "SYN-2"], moreCount: 0 },
+    });
+    expect(result.structuredContent).toEqual(h.retained[0]?.data);
+    expect(result.structuredContent).not.toHaveProperty("guidance");
+    expect(result.content).toMatchObject([
+      { type: "text", text: JSON.stringify(result.structuredContent) },
+    ]);
+    expect((await client.initialize()).instructions).toContain(
+      "For identityConflict, ask the user",
+    );
+    expect(writes(h)).toBe(0);
   });
 
   function descriptionTransport(h: Harness, refuseWrite = false): void {

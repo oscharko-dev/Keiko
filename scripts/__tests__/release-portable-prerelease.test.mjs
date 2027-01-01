@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { spawnSync as realSpawnSync } from "node:child_process";
 import { describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
+import { expressionScope, interpolate } from "../lib/ci-local/expressions.mjs";
 import { envValue } from "../check-release-required-workflow-names.mjs";
 import {
   assertTagKeepsBetaSequenceMonotonic,
@@ -37,9 +38,10 @@ const PORTABLE_ASSETS_WORKFLOW = parse(
 /** The names GitHub gives a matrix job's legs, so a renamed job turns the publisher's tests red. */
 function workflowJobNames(jobId) {
   const { name, strategy } = PORTABLE_ASSETS_WORKFLOW.jobs[jobId];
-  return strategy.matrix.include.map((leg) =>
-    name.replace("${{ matrix.platform_target }}", leg.platform_target),
-  );
+  return interpolate(
+    strategy.matrix.include,
+    expressionScope({ github: { event_name: "workflow_dispatch", ref: "refs/heads/dev" } }),
+  ).map((leg) => name.replace("${{ matrix.platform_target }}", leg.platform_target));
 }
 
 function realSpawn(command, args, options) {
@@ -55,6 +57,29 @@ describe("parseArgs", () => {
       planOnly: false,
       publicRelease: false,
     });
+  });
+
+  it.for([[], ["--public-release"], ["--run-id", ""], ["--run-id", "latest"], ["--run-id", "0"]])(
+    "requires an existing numeric run for a preview before any external command (%j)",
+    (args) => {
+      const calls = [];
+      const runner = (command, argv) => {
+        calls.push([command, argv]);
+        return { status: 1, stdout: "", stderr: "unexpected command" };
+      };
+      expect(() =>
+        withProcessRunner(runner, () => runPortablePrerelease(["--plan-only", ...args])),
+      ).toThrowError(/--plan-only requires --run-id/u);
+      expect(calls).toEqual([]);
+    },
+  );
+
+  it.each(["--ref", "--run-id", "--tag"])("rejects a missing %s value before a preview", (flag) => {
+    const runner = vi.fn(ghDoubleStub());
+    expect(() =>
+      withProcessRunner(runner, () => runPortablePrerelease([flag, "--plan-only"])),
+    ).toThrowError(/usage:/u);
+    expect(runner).not.toHaveBeenCalled();
   });
 
   it("accepts the documented flags", () => {
@@ -108,7 +133,7 @@ describe("beta tag arithmetic", () => {
     // own verification run then stays red. One format, owned here.
     expect(() =>
       withProcessRunner(ghDoubleStub(), () =>
-        runPortablePrerelease(["--tag", "v0.3.0-beta.00", "--plan-only"]),
+        runPortablePrerelease(["--tag", "v0.3.0-beta.00", "--plan-only", "--run-id", "42"]),
       ),
     ).toThrowError(/beta index|does not match the governed beta tag shape/u);
   });
@@ -542,7 +567,7 @@ describe("hermetic end-to-end (scripted gh double)", () => {
       }
     });
 
-    it("publishes at the exact stable tag as the latest release once the source is approved", () => {
+    it("publishes at the exact stable tag with the declared badge once the source is approved", () => {
       const recorded = [];
       publicRun(recorded, {
         answers: [["compare/dev...", JSON.stringify({ status: "behind" })]],
@@ -550,13 +575,16 @@ describe("hermetic end-to-end (scripted gh double)", () => {
 
       const createLine = recorded.find((line) => line.startsWith("gh release create"));
       expect(createLine).toContain(`v${localVersion}`);
-      expect(createLine).toContain("--latest");
+      const channel = JSON.parse(readFileSync("release-impact.catalog.json", "utf8")).entries.find(
+        (entry) => entry.packageVersion === localVersion,
+      ).publicationChannel;
+      expect(createLine).toContain(channel === "next" ? "--latest=false" : "--latest");
       expect(createLine).not.toContain("--prerelease");
       // The evidence the npm publisher re-verifies before it promotes the dist-tag.
       expect(createLine).toContain("keiko-portable-evaluation-manifest.json");
       // The edit that makes it public sets the entry again, so a resumed text cannot survive.
       expect(recorded).toContain(
-        `gh release edit v${localVersion} --draft=false --notes ${canonicalEvaluationNotes}`,
+        `gh release edit v${localVersion} --draft=false --notes ${canonicalEvaluationNotes} ${channel === "next" ? "--latest=false" : "--latest"}`,
       );
     });
 

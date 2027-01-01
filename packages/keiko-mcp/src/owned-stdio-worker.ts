@@ -21,11 +21,13 @@ export async function runOwnedStdioWorker(runtime: WorkerRuntime): Promise<numbe
     lifetime.abort();
   });
   const parameters = [...runtime.args];
-  const nativeJob = runtime.platform === "win32" && parameters[0] === "--native-job";
-  if (nativeJob) parameters.shift();
+  const tracked = runtime.platform === "win32" && parameters[0] === "--tracked-tree";
+  const windowsOwner =
+    runtime.platform === "win32" && (parameters[0] === "--native-job" || tracked);
+  if (windowsOwner) parameters.shift();
   const [command, ...args] = parameters;
   try {
-    if (!supportsOwnedMcpStdio(runtime.platform) && !nativeJob) return 78;
+    if (!supportsOwnedMcpStdio(runtime.platform) && !windowsOwner) return 78;
     if (command === undefined) return 78;
     return await runOwnedStdio({
       command,
@@ -35,7 +37,7 @@ export async function runOwnedStdioWorker(runtime: WorkerRuntime): Promise<numbe
       output: runtime.output,
       errors: runtime.errors,
       signal: lifetime.signal,
-      ...(nativeJob ? { stopOwner: runtime.stopOwner } : {}),
+      ...(windowsOwner ? { stopOwner: runtime.stopOwner } : {}),
     });
   } catch {
     throw new Error("Local MCP process startup failed");

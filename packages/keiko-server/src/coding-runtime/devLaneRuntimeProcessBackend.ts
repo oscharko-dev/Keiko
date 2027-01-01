@@ -639,7 +639,7 @@ function isUnavailableError(error: unknown): boolean {
   return error instanceof Error && error.message === "runtime-gateway-confinement-unavailable";
 }
 
-function recordConfinementUnavailable(
+export function recordConfinementUnavailable(
   sink: ServerLogSink,
   runId: string,
   identity: DevLaneRuntimeBackendIdentity,
@@ -778,6 +778,7 @@ function ownTree(
   recordError: (error: unknown) => void,
 ): DevLaneTree {
   const tree: DevLaneTree = {
+    verificationPid: child.pid,
     treeId,
     child,
     stdout: child.stdout,

@@ -1,0 +1,423 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Ask Human · Keiko</title>
+    <script>
+      try {
+        const theme = localStorage.getItem("keiko-ds-theme");
+        if (theme === "light" || theme === "dark") document.documentElement.dataset.theme = theme;
+        if (localStorage.getItem("keiko-ds-contrast") === "more")
+          document.documentElement.dataset.hc = "more";
+      } catch {
+        document.documentElement.dataset.theme = "dark";
+      }
+    </script>
+    <link rel="stylesheet" href="keiko-fonts.css" />
+    <link rel="stylesheet" href="keiko-tokens.css" />
+    <link rel="stylesheet" href="keiko-semantic-tokens.css" />
+    <link rel="stylesheet" href="ds.css" />
+    <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference.css" />
+    <style>
+      #language {
+        min-inline-size: 0;
+        padding: 0;
+        border: 0;
+      }
+    </style>
+  </head>
+  <body class="ds book">
+    <a class="skip-link" href="#main" data-copy="skip">Skip to content</a>
+    <nav class="nav" data-ds-nav lang="en" aria-label="Design system"></nav>
+    <script src="lift-glyphs.js"></script>
+    <script src="ds-nav.js"></script>
+    <main class="main" id="main">
+      <header class="phero">
+        <h1>Ask Human</h1>
+        <p class="lead" data-copy="intro">
+          The model asks you to retrieve information it cannot access.
+        </p>
+      </header>
+      <section class="stack" aria-labelledby="example-heading">
+        <h2 id="example-heading" data-copy="example">Chat and Workbench example</h2>
+        <div class="row apart">
+          <fieldset id="language" class="row" aria-label="Example language">
+            <button
+              type="button"
+              class="c-btn c-btn--sm c-btn--accent"
+              data-language="en"
+              aria-pressed="true"
+              lang="en"
+            >
+              English
+            </button>
+            <button
+              type="button"
+              class="c-btn c-btn--sm"
+              data-language="de"
+              aria-pressed="false"
+              lang="de"
+            >
+              Deutsch
+            </button>
+          </fieldset>
+          <button type="button" class="c-btn" id="reset" data-copy="reset" hidden>
+            Reset example
+          </button>
+        </div>
+        <div id="card" class="c-fold" data-level="warning" data-ask>
+          <div class="c-fold-line">
+            <button
+              type="button"
+              class="c-fold-toggle"
+              id="disclosure"
+              aria-expanded="true"
+              aria-controls="request-details"
+            >
+              <span
+                class="ico"
+                data-licon="alert"
+                data-size="14"
+                data-icon="pending"
+                aria-hidden="true"
+              ></span>
+              <span
+                class="ico"
+                data-licon="check"
+                data-size="14"
+                data-icon="sent"
+                aria-hidden="true"
+                hidden
+              ></span>
+              <span
+                class="ico"
+                data-licon="info"
+                data-size="14"
+                data-icon="refused"
+                aria-hidden="true"
+                hidden
+              ></span>
+              <span class="c-fold-name">Ask Human</span>
+              <span class="c-fold-state" id="summary-text" data-copy="pending">
+                Information requested
+              </span>
+            </button>
+            <span class="c-fold-arrow" aria-hidden="true"
+              ><span class="ico" data-licon="chevronR" data-size="12"></span
+            ></span>
+          </div>
+          <div class="c-fold-body stack" id="request-details">
+            <p data-copy="kind">Information from a source</p>
+            <h3 id="question" data-copy="question">
+              What retention period does the Supplier Records policy specify?
+            </h3>
+            <div class="compact-stack">
+              <strong data-copy="whyLabel">Why it is needed</strong>
+              <p data-copy="why">The report needs the retention period in the current policy.</p>
+              <strong data-copy="sourceLabel">Where to look</strong>
+              <p data-copy="source">Compliance wiki, Supplier Records policy</p>
+            </div>
+            <div class="compact-stack" id="saved" hidden>
+              <strong data-copy="answer">Your answer</strong>
+              <p id="reply" style="white-space: pre-wrap; overflow-wrap: anywhere"></p>
+            </div>
+            <p id="ended" data-copy="endedNote" hidden>
+              This run ended. You can no longer answer this question.
+            </p>
+            <p id="manual-note" data-copy="manualNote" hidden>
+              This run's permission expired. Save the answer here, then review and send a new
+              message.
+            </p>
+            <p id="saved-note" data-copy="savedNote" hidden>
+              The run ended. Only you can put the saved answer in a draft and send it.
+            </p>
+            <form class="stack" id="request-form" aria-labelledby="question">
+              <label for="information" data-copy="information">Paste the information</label>
+              <textarea class="c-field c-field--area" id="information" rows="4" required></textarea>
+              <div class="c-fold-actions">
+                <button class="c-btn c-btn--sm c-btn--primary" type="submit" data-copy="send">
+                  Send information
+                </button>
+                <button
+                  class="c-btn c-btn--sm c-btn--ghost"
+                  type="button"
+                  id="refuse"
+                  data-copy="refuse"
+                >
+                  Refuse
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+        <div class="row">
+          <button type="button" class="c-btn" data-copy="before" id="restart-before">
+            Restart before answering
+          </button>
+          <button type="button" class="c-btn" data-copy="after" id="restart-after">
+            Restart after answering
+          </button>
+          <button type="button" class="c-btn" data-copy="expiry" id="expire">
+            Permission expires during the wait
+          </button>
+        </div>
+        <div id="restart" class="stack" hidden>
+          <p class="row">
+            <span
+              class="ico"
+              data-licon="alert"
+              data-size="14"
+              aria-hidden="true"
+              style="color: var(--feedback-warning)"
+            ></span
+            ><span data-copy="interrupted">Run interrupted</span>
+          </p>
+          <button class="c-btn" id="again" type="button" data-copy="again">Start again</button>
+          <form class="c-composer" id="restart-composer">
+            <label for="draft" data-copy="draft">Message</label>
+            <textarea id="draft" rows="4" aria-describedby="run-state"></textarea>
+            <output class="hint" id="run-state" data-copy="prepare"></output>
+            <div class="c-composer-bar">
+              <button
+                class="c-composer-send"
+                type="submit"
+                id="send-draft"
+                aria-label="Send message"
+                disabled
+              >
+                <span class="ico" data-licon="send" data-size="18" aria-hidden="true"></span>
+              </button>
+            </div>
+          </form>
+        </div>
+      </section>
+    </main>
+    <script src="theme-control.js"></script>
+    <script src="fold.js"></script>
+    <script>
+      const languageControl = document.getElementById("language");
+      const englishMarkup = Object.fromEntries(
+        Array.from(document.querySelectorAll("[data-copy]"), (element) => [
+          element.dataset.copy,
+          element.textContent.trim(),
+        ]),
+      );
+      const messages = {
+        en: {
+          ...englishMarkup,
+          language: languageControl.getAttribute("aria-label"),
+          sendDraft: "Send message",
+          manual: "Run ended. Save your answer locally",
+          save: "Save for a new run",
+          saved: "Answer saved",
+          ended: "Run ended",
+          used: "Sent in a new message",
+          busy: "Your message is still here. Send or clear it first.",
+          ready: "Review your draft before sending.",
+          prepare: "Start again puts your answer in the message field. You decide when to send it.",
+          normal: "Write a new message to begin.",
+          other: "Message sent.",
+          sent: "Information sent",
+          refused: "Information refused",
+        },
+        de: {
+          before: "Neustart vor der Antwort",
+          after: "Neustart nach der Antwort",
+          interrupted: "Lauf unterbrochen",
+          again: "Erneut starten",
+          draft: "Nachricht",
+          sendDraft: "Nachricht senden",
+          answer: "Deine Antwort",
+          manual: "Lauf beendet. Antwort lokal speichern",
+          expiry: "Berechtigung läuft beim Warten ab",
+          manualNote:
+            "Die Berechtigung für diesen Lauf ist abgelaufen. Speichere die Antwort hier und prüfe sie vor dem Senden in einem neuen Lauf.",
+          savedNote:
+            "Dieser Lauf ist beendet. Nur du kannst die gespeicherte Antwort in einen Entwurf übernehmen und senden.",
+          save: "Für neuen Lauf speichern",
+          saved: "Antwort gespeichert",
+          ended: "Lauf beendet",
+          used: "In neuer Nachricht gesendet",
+          busy: "Deine Nachricht bleibt erhalten. Sende oder leere sie zuerst.",
+          ready: "Prüfe deinen Entwurf vor dem Senden.",
+          prepare:
+            "Mit „Erneut starten“ fügst du die Antwort in das Nachrichtenfeld ein. Du entscheidest, wann du die Nachricht sendest.",
+          normal: "Schreibe eine neue Nachricht, um zu beginnen.",
+          other: "Nachricht gesendet.",
+          endedNote: "Dieser Lauf ist beendet. Du kannst diese Frage nicht mehr beantworten.",
+          language: "Sprache des Beispiels",
+          skip: "Zum Inhalt springen",
+          intro: "Das Modell bittet dich um Informationen, auf die es keinen Zugriff hat.",
+          example: "Beispiel für Chat und Workbench",
+          reset: "Beispiel zurücksetzen",
+          pending: "Information angefragt",
+          kind: "Information aus einer Quelle",
+          question: "Welche Aufbewahrungsfrist nennt die Richtlinie für Lieferantenunterlagen?",
+          whyLabel: "Warum die Information nötig ist",
+          why: "Der Bericht braucht die Aufbewahrungsfrist aus der aktuellen Richtlinie.",
+          sourceLabel: "Wo du suchen kannst",
+          source: "Compliance-Wiki, Richtlinie für Lieferantenunterlagen",
+          information: "Information einfügen",
+          send: "Information senden",
+          refuse: "Verweigern",
+          sent: "Information gesendet",
+          refused: "Information verweigert",
+        },
+      };
+      const severity = {
+        pending: "warning",
+        sent: "ok",
+        refused: "info",
+        ended: "info",
+        manual: "info",
+        saved: "info",
+        used: "ok",
+      };
+      const card = document.getElementById("card");
+      const details = document.getElementById("request-details");
+      const summaryText = document.getElementById("summary-text");
+      const disclosure = document.getElementById("disclosure");
+      const form = document.getElementById("request-form");
+      const reset = document.getElementById("reset");
+      const languageButtons = languageControl.querySelectorAll("[data-language]");
+      const restart = document.getElementById("restart");
+      const draft = document.getElementById("draft");
+      const reply = document.getElementById("reply");
+      const again = document.getElementById("again");
+      const runState = document.getElementById("run-state");
+      const submitDraft = document.getElementById("send-draft");
+      submitDraft.disabled = true;
+      let offered = false;
+      let language = "en";
+
+      function translate(nextLanguage) {
+        language = nextLanguage;
+        document.documentElement.lang = language;
+        const copy = messages[language];
+        languageControl.setAttribute("aria-label", copy.language);
+        submitDraft.setAttribute("aria-label", copy.sendDraft);
+        for (const element of document.querySelectorAll("[data-copy]")) {
+          element.textContent = copy[element.dataset.copy];
+        }
+        for (const button of languageButtons) {
+          const selected = button.dataset.language === language;
+          button.setAttribute("aria-pressed", String(selected));
+          button.classList.toggle("c-btn--accent", selected);
+        }
+      }
+
+      function showSummary(state) {
+        const pending = state === "pending" || state === "manual";
+        document.getElementById("manual-note").hidden = state !== "manual";
+        document.getElementById("saved-note").hidden = state !== "saved";
+        form.querySelector('[type="submit"]').dataset.copy = state === "manual" ? "save" : "send";
+        document.getElementById("expire").disabled = state !== "pending";
+        document.getElementById("saved").hidden = !["sent", "saved", "used"].includes(state);
+        document.getElementById("ended").hidden = state !== "ended";
+        restart.hidden = !["ended", "saved", "used"].includes(state);
+        again.hidden = offered || state === "used";
+        if (state !== "manual") form.reset();
+        form.hidden = !pending;
+        details.hidden = !pending;
+        disclosure.setAttribute("aria-expanded", String(pending));
+        reset.hidden = state === "pending";
+        card.toggleAttribute("data-ask", state === "pending");
+        card.dataset.level = severity[state];
+        summaryText.dataset.copy = state;
+        for (const icon of card.querySelectorAll("[data-icon]"))
+          icon.hidden =
+            icon.dataset.icon !==
+            ({ saved: "refused", ended: "refused", manual: "refused", used: "sent" }[state] ??
+              state);
+        translate(language);
+        disclosure.focus();
+      }
+
+      for (const button of languageButtons) {
+        button.addEventListener("click", () => translate(button.dataset.language));
+      }
+      form.addEventListener("submit", (event) => {
+        event.preventDefault();
+        reply.textContent = document.getElementById("information").value;
+        showSummary(summaryText.dataset.copy === "manual" ? "saved" : "sent");
+      });
+      document.getElementById("refuse").addEventListener("click", () => showSummary("refused"));
+      function restartExample(state) {
+        if (summaryText.dataset.copy === "used" && state !== "pending") {
+          reset.focus();
+          return;
+        }
+        if (offered && state !== "pending") {
+          draft.focus();
+          return;
+        }
+        offered = false;
+        runState.dataset.copy = state === "saved" ? "prepare" : "normal";
+        showSummary(state);
+      }
+      document.getElementById("expire").onclick = () => restartExample("manual");
+      document.getElementById("restart-before").onclick = () => restartExample("ended");
+      document.getElementById("restart-after").onclick = () => {
+        if (summaryText.dataset.copy === "used") return;
+        if (!reply.textContent)
+          reply.textContent = language === "de" ? "Sieben Jahre." : "Seven years.";
+        restartExample("saved");
+      };
+      again.onclick = () => {
+        if (draft.value !== "") runState.dataset.copy = "busy";
+        else if (summaryText.dataset.copy === "saved") {
+          draft.value =
+            messages[language].question.replace(/\s+/gu, " ") + "\n" + reply.textContent;
+          runState.dataset.copy = "ready";
+          offered = true;
+          again.hidden = true;
+        }
+        translate(language);
+        submitDraft.disabled = !draft.value.trim();
+        draft.focus();
+      };
+      draft.oninput = () => {
+        if (["used", "other"].includes(runState.dataset.copy)) {
+          runState.dataset.copy = "normal";
+          translate(language);
+        }
+        submitDraft.disabled = !draft.value.trim();
+        if (!draft.value.trim()) {
+          offered = false;
+          again.hidden = summaryText.dataset.copy === "used";
+          runState.dataset.copy = summaryText.dataset.copy === "saved" ? "prepare" : "normal";
+          translate(language);
+        }
+      };
+      draft.onkeydown = (event) => {
+        if (event.key === "Enter" && !event.shiftKey && !event.isComposing) {
+          event.preventDefault();
+          if (!submitDraft.disabled) submitDraft.click();
+        }
+      };
+      document.getElementById("restart-composer").onsubmit = (event) => {
+        event.preventDefault();
+        if (!draft.value.trim()) return;
+        submitDraft.disabled = true;
+        draft.value = "";
+        if (offered) {
+          offered = false;
+          runState.dataset.copy = "used";
+          showSummary("used");
+        } else {
+          runState.dataset.copy = "other";
+          translate(language);
+        }
+      };
+      reset.addEventListener("click", () => {
+        submitDraft.disabled = true;
+        draft.value = "";
+        reply.textContent = "";
+        restartExample("pending");
+      });
+      translate(navigator.language.toLowerCase().startsWith("de") ? "de" : "en");
+    </script>
+  </body>
+</html>

@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 // One GitHub Pod, built like a Jira Pod card: its name, a status chip only while something needs
 // attention, one visible action and the remaining actions behind a single "…" menu. The connection
@@ -38,6 +39,7 @@ import { repositoryLabel } from "./GitHubRepositoryPicker";
 import type { ActionsMenuItem } from "../shared/ActionsMenu";
 import { TextField } from "./TextField";
 import {
+  isAccessRefusal,
   useGitHubPodCard,
   type GitHubPodCardController,
   type GitHubTokenReplacementNotice,
@@ -48,7 +50,7 @@ import styles from "./connectors.module.css";
 const EXPIRY_NOTICE_DAYS = 14;
 const DAY_MS = 86_400_000;
 
-type GitHubPodState = "working" | "missing" | "update" | "expired" | "ready";
+type GitHubPodState = "working" | "missing" | "update" | "expired" | "refused" | "ready";
 
 export interface GitHubPodCardProps {
   readonly pod: GitHubPodView;
@@ -66,15 +68,16 @@ function expiryTime(connection: GitHubConnectionView | undefined): number | unde
 
 function gitHubPodState(
   props: Pick<GitHubPodCardProps, "pod" | "connection" | "connectionsKnown">,
-  working: boolean,
+  ctrl: Pick<GitHubPodCardController, "operation" | "tokenRefused">,
   now: number,
 ): GitHubPodState {
-  if (working) return "working";
+  if (ctrl.operation !== undefined && ctrl.operation !== "remove") return "working";
   if (props.connectionsKnown && props.connection === undefined) return "missing";
   // The server reports an expired token as a connection that is no longer current. Expiry is
   // therefore decided first: only a new token repairs it, a rebind would use the expired one.
   const expiry = expiryTime(props.connection);
   if (expiry !== undefined && expiry <= now) return "expired";
+  if (ctrl.tokenRefused) return "refused";
   return props.pod.connectionCurrent ? "ready" : "update";
 }
 
@@ -92,6 +95,7 @@ const CHIP: Record<
   missing: { tone: "warn", glyph: "alert", label: "githubPods.state.connectionMissing" },
   update: { tone: "warn", glyph: "alert", label: "githubPods.state.updateRequired" },
   expired: { tone: "warn", glyph: "key", label: "githubPods.state.tokenExpired" },
+  refused: { tone: "warn", glyph: "key", label: "githubPods.state.tokenRefused" },
   ready: { tone: "ok", glyph: "success", label: "connected" },
 };
 
@@ -99,6 +103,7 @@ const HINT: Partial<Record<GitHubPodState, WidgetMessageKey>> = {
   missing: "githubPods.hint.connectionMissing",
   update: "githubPods.hint.updateRequired",
   expired: "githubPods.hint.tokenExpired",
+  refused: "githubPods.hint.tokenRefused",
 };
 
 function StatusChip({ state }: { readonly state: GitHubPodState }): ReactNode {
@@ -138,7 +143,9 @@ function StatusHint({
   connection,
   rotation,
   now,
+  podName,
 }: {
+  readonly podName: string;
   readonly state: GitHubPodState;
   readonly connection: GitHubConnectionView | undefined;
   /** A paused token replacement of this Pod's connection, when the server reports one. */
@@ -151,7 +158,14 @@ function StatusHint({
   const paused =
     rotation === undefined ? undefined : t("githubPods.hint.replacementPaused", { ...rotation });
   const text = key === undefined ? (paused ?? expiryLine(connection, now, t, locale)) : t(key);
-  return text === undefined ? null : <p className="acx-hint">{text}</p>;
+  return text === undefined ? null : (
+    <ConnectorMessage
+      tone={key === undefined && paused === undefined ? "hint" : "warn"}
+      subject={podName}
+    >
+      {text}
+    </ConnectorMessage>
+  );
 }
 
 // The token action of a connected Pod. While a replacement that already moved Pods is paused, it
@@ -182,7 +196,8 @@ function useMenuItems(
 ): ActionsMenuItem[] {
   const t = useOptionalWidgetTranslate();
   const items: ActionsMenuItem[] = [];
-  if (connected && state === "ready") {
+  // A refused token can be checked again: GitHub may accept it after an outage of its own.
+  if (connected && (state === "ready" || state === "refused")) {
     items.push({
       key: "verify",
       label: t("atlassianConnectors.verify.button"),
@@ -218,7 +233,7 @@ function repairAction(
   // A paused token replacement goes on from any Pod of either of its two connections.
   if (paused) return { label: "githubPods.resumeReplacement", run: ctrl.resume };
   if (state === "update") return { label: "githubPods.updateConnection", run: ctrl.rebind };
-  if (state === "expired")
+  if (state === "expired" || state === "refused")
     return { label: "atlassianConnectors.live.replaceToken", run: () => ctrl.open("rotate") };
   return undefined;
 }
@@ -424,11 +439,11 @@ function RotateForm({
       aria-label={t("githubPods.rotateTitle")}
       onSubmit={submit}
     >
-      <p className="acx-hint">{t("githubPods.rotateHint")}</p>
       <ConnectionFacts connection={connection} />
       <TextField
         id={id}
         labelKey="atlassianConnectors.live.newToken"
+        hintKey="githubPods.rotateHint"
         type="password"
         autoComplete="new-password"
         value={token}
@@ -468,7 +483,9 @@ function replacementNotice(
 function CardProblem({
   ctrl,
   account,
+  podName,
 }: {
+  readonly podName: string;
   readonly ctrl: GitHubPodCardController;
   /** The GitHub account the Pod reads as, when its connection is known. */
   readonly account: string | undefined;
@@ -491,16 +508,27 @@ function CardProblem({
       return `${replacementNotice(t, shown)} ${text(shown.paused)}`;
     return replacementNotice(t, shown);
   };
+  const paused =
+    typeof problem !== "string" &&
+    "kind" in problem &&
+    problem.kind === "partly-replaced" &&
+    problem.paused !== undefined;
   return (
-    <p className="acx-error" role="alert">
+    <ConnectorMessage tone={paused ? "warn" : "danger"} urgent subject={podName}>
       {text(problem)}
-    </p>
+    </ConnectorMessage>
   );
 }
 
 // The one live region of the card. A check that ended well is shown, not only announced: the
 // person who just checked a Pod must see that it is connected.
-function VerifiedNotice({ shown }: { readonly shown: boolean }): ReactNode {
+function VerifiedNotice({
+  shown,
+  podName,
+}: {
+  readonly shown: boolean;
+  readonly podName: string;
+}): ReactNode {
   const t = useOptionalWidgetTranslate();
   return (
     <output
@@ -508,7 +536,12 @@ function VerifiedNotice({ shown }: { readonly shown: boolean }): ReactNode {
       data-tone={shown ? verifyStatusTone("ok") : undefined}
       data-testid="github-pod-verified"
     >
-      {shown ? t("githubPods.verified") : null}
+      {shown ? (
+        <>
+          <span className="sr-only">{podName}: </span>
+          {t("githubPods.verified")}
+        </>
+      ) : null}
     </output>
   );
 }
@@ -577,7 +610,7 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const ctrl = useGitHubPodCard(pod, connection);
   const now = useClockUntil(expiryTime(connection));
-  const state = gitHubPodState(props, ctrl.busy && ctrl.operation !== "remove", now);
+  const state = gitHubPodState(props, ctrl, now);
   const card = useRef<HTMLLIElement | null>(null);
   useFocusBackToActions(card, ctrl.panel, ctrl.busy);
   return (
@@ -601,14 +634,16 @@ export function GitHubPodCard(props: GitHubPodCardProps): ReactNode {
         ) : null}
       </div>
       <StatusHint
-        state={state}
+        // Right after the check the card's own notice names the refused token already.
+        state={state === "refused" && isAccessRefusal(ctrl.problem) ? "ready" : state}
         connection={connection}
         // The card's own notice says the same right after the replacement paused.
         rotation={ctrl.problem === undefined ? pod.rotation : undefined}
         now={now}
+        podName={pod.displayName}
       />
-      <VerifiedNotice shown={ctrl.verified} />
-      <CardProblem ctrl={ctrl} account={connection?.accountLogin} />
+      <VerifiedNotice shown={ctrl.verified} podName={pod.displayName} />
+      <CardProblem ctrl={ctrl} account={connection?.accountLogin} podName={pod.displayName} />
       <CardPanel ctrl={ctrl} connection={connection} />
     </li>
   );

@@ -1,4 +1,5 @@
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { lendTempDirectories, makeTempDirectory } from "@oscharko-dev/keiko-security";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 
@@ -24,7 +25,7 @@ export const GIT_CONVERSION_SANDBOX_UNAVAILABLE = "git-conversion-sandbox-unavai
 
 function createDirectory(parent: string): string {
   try {
-    return mkdtempSync(join(parent, "keiko-conversion-"));
+    return makeTempDirectory("keiko-conversion-", parent);
   } catch (error) {
     throw new Error(GIT_CONVERSION_SANDBOX_UNAVAILABLE, { cause: error });
   }
@@ -68,6 +69,7 @@ export async function withGitConversionSandbox<T>(
       flag: "wx",
       mode: 0o600,
     });
+    lendTempDirectories([directory]);
     return await use(directory);
   } finally {
     try {

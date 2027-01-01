@@ -22,6 +22,7 @@
     <link rel="stylesheet" href="keiko-semantic-tokens.css" />
     <link rel="stylesheet" href="ds.css" />
     <link rel="stylesheet" href="components.css" />
+    <link rel="stylesheet" href="reference-controls.css" />
     <link rel="stylesheet" href="fold-page.css" />
     <link rel="stylesheet" href="file-types.css" />
     <style>
@@ -367,6 +368,10 @@
             </div>
           </div>
         </div>
+        <p class="muted-cap">
+          At compact Chat width, the front window fills the workspace at the chosen zoom. Switching
+          windows fits the next one. Widening the workspace restores the saved arrangement.
+        </p>
         <div class="note" style="margin-top: 18px">
           <span class="tag" style="color: var(--fg-faint)">Footer dock</span>
           <div style="display: flex; align-items: center; gap: 14px; flex-wrap: wrap">
@@ -550,7 +555,9 @@
             On a first start, after an update or after a changed connection, nothing is broken: the
             person has not set Keiko up yet. Chat and the Coding Workbench then show one calm setup
             hint instead of an alert: a neutral card with one accent mark, a friendly title, one
-            sentence that names the next step, and the direct action. The avatar scene stays. One
+            sentence that names the next step, and the direct action. Beside the action the sentence
+            says what is missing and does not repeat where the button leads; where a host offers no
+            action, the sentence names the path (Settings &gt; Models). The avatar scene stays. One
             component serves both surfaces: <span class="cls">SetupHint</span> in
             <span class="cls">components/desktop/</span>, styled by its own
             <span class="cls">cmpSetupHint*</span> classes on product tokens only.
@@ -571,11 +578,14 @@
             because its model is fixed, and before a repository is chosen, because there is no
             composer yet. While the composer holds another task's draft its picker is locked, so the
             step is named without the action. A Workbench without a repository adds
-            <em>Choose a repository</em>, which opens the window's own picker. The
-            <a href="messages.html#mapping">shared mapping</a> treats an inactive runtime or a model
-            that needs a larger context as setup. A policy denial is information. Use amber for a
-            pending decision. A check or catalogue read that actually failed gets an error and a
-            recovery action. Keep unknown readiness neutral while checking.
+            <em>Choose a repository</em>, which opens the window's own picker. If the configured
+            model's context window is too small or Keiko cannot confirm the minimum of 32,000
+            tokens, the Workbench hint suggests choosing a larger model or asking the gateway
+            administrator to declare the limit. When available, <em>Set up a model</em> opens
+            Settings. The <a href="messages.html#mapping">shared mapping</a> treats an inactive
+            runtime as setup. A policy denial is information. Use amber for a pending decision. A
+            check or catalogue read that actually failed gets an error and a recovery action. Keep
+            unknown readiness neutral while checking.
           </p>
           <p>
             The title and sentence are announced politely through the shell's always-mounted live
@@ -781,8 +791,8 @@
                   class="cls"
                   >--space-4</span
                 >) only below 640 px of width or 480 px of height. The shared modal shell sets it
-                once, so it holds for every large dialog: the viewer, the skill library, first
-                setup, a repository, a pod.
+                once, so it holds for every large dialog, including the empty skill library, the
+                viewer, first setup, a repository, a pod.
               </td>
             </tr>
             <tr>
@@ -1110,7 +1120,7 @@ AssertionError: expected '0.42 s' to equal '0.4 s'
         </p>
         <div class="ds-fold-cols" id="release-notes">
           <details class="card" lang="en">
-            <summary>Patch notes</summary>
+            <summary class="c-disclosure">Patch notes</summary>
             <div class="ds-fold-panel">
               <div class="c-fold" data-level="quiet">
                 <div class="c-fold-line">
@@ -1240,7 +1250,7 @@ AssertionError: expected '0.42 s' to equal '0.4 s'
             </p>
           </details>
           <details class="card" lang="de">
-            <summary>Versionshinweise</summary>
+            <summary class="c-disclosure">Versionshinweise</summary>
             <div class="ds-fold-panel">
               <div class="c-fold" data-level="quiet">
                 <div class="c-fold-line">

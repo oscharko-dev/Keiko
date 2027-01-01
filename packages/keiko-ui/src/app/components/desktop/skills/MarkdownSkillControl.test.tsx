@@ -1,3 +1,6 @@
+import { readFileSync } from "node:fs";
+import { resolve } from "node:path";
+import { fileURLToPath } from "node:url";
 import userEvent from "@testing-library/user-event";
 import {
   act,
@@ -208,12 +211,18 @@ describe("Chat Markdown skill controls", () => {
       0,
     );
     fireEvent.click(within(dialog).getByRole("button", { name: "Close skills" }));
-    expect(screen.getByRole("button", { name: /Boundary review/ })).toBeInTheDocument();
+    const chip = screen.getByRole("button", { name: /Boundary review/ });
+    expect(chip).toHaveAttribute("title", expect.stringContaining(DOCUMENT.name));
     vi.mocked(api.changeMarkdownSkillSelection).mockResolvedValue({
       ...EMPTY,
       selection: { revision: 2, skill: null },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Remove skill from this chat" }));
+    const remove = screen.getByRole("button", { name: "Remove skill from this chat" });
+    expect(remove.querySelector("svg:only-child")).toHaveAttribute(
+      "class",
+      expect.stringContaining("cmpGlyph"),
+    );
+    fireEvent.click(remove);
     await waitFor(() =>
       expect(screen.queryByRole("button", { name: /Boundary review/ })).toBeNull(),
     );
@@ -313,8 +322,11 @@ describe("Chat Markdown skill controls", () => {
     const dialog = await open();
     await waitFor(() => expect(dialog).toHaveFocus());
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
-    // Shift+Tab from the dialog wraps to the last control, the workspace's "Draft with AI".
-    expect(within(dialog).getAllByRole("button", { name: "Draft with AI" }).at(-1)).toHaveFocus();
+    // Shift+Tab wraps to the last focusable library control.
+    expect(within(dialog).getByRole("button", { name: "Draft with AI" })).toBeVisible();
+    expect(
+      within(dialog).getByRole("button", { name: "Create a template from a Jira project" }),
+    ).toHaveFocus();
     expect((await axe(dialog)).violations).toEqual([]);
     fireEvent.keyDown(dialog, { key: "Escape" });
     expect(screen.queryByRole("dialog")).toBeNull();
@@ -686,4 +698,16 @@ describe("Chat skill selection lifecycle", () => {
     });
     expect(api.changeMarkdownSkillSelection).toHaveBeenCalledTimes(1);
   });
+});
+
+it("keeps the large dialog gutter until the compact viewport threshold", () => {
+  const shell = readFileSync(
+    resolve(fileURLToPath(import.meta.url), "../../modals/modalShell.module.css"),
+    "utf8",
+  );
+  expect(shell).toContain("padding: var(--space-9)");
+  expect(shell).toContain("@media (min-width: 1600px)");
+  expect(shell).toContain("padding: var(--space-10)");
+  expect(shell).toContain("@media (width < 640px), (height < 480px)");
+  expect(shell).toContain("padding: var(--space-4)");
 });

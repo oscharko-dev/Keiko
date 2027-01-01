@@ -591,3 +591,29 @@ describe("verification checks section (F57)", () => {
     expect(f.log.at(-1)).toMatchObject({ extra: { checksState: "absent", checkRowCount: 0 } });
   });
 });
+
+describe("Jira line of a run's pull request", () => {
+  it("names the server-known Jira issues on a plain line that closes nothing", async () => {
+    const f = await fixture();
+    const result = resolveDraftDeliveryTemplate({
+      ...f.input,
+      jiraIssueKeys: ["SHOP-12", "OPS_2-3"],
+    });
+    expect(result).toMatchObject({
+      status: "ready",
+      body: `Closes #42\n\nJira: SHOP-12, OPS_2-3\n\n${framePrDescriptionRegion("")}`,
+    });
+  });
+
+  it("renders only well-formed keys, at most five, and no line without one", async () => {
+    const f = await fixture();
+    const hostile = ["Closes #7", "shop-1", "SHOP-0", "SHOP-1\nFixes #9", "A".repeat(30) + "-1"];
+    expect(resolveDraftDeliveryTemplate({ ...f.input, jiraIssueKeys: hostile })).toMatchObject({
+      body: `Closes #42\n\n${framePrDescriptionRegion("")}`,
+    });
+    const many = Array.from({ length: 7 }, (_, index) => `SHOP-${String(index + 1)}`);
+    expect(resolveDraftDeliveryTemplate({ ...f.input, jiraIssueKeys: many })).toMatchObject({
+      body: `Closes #42\n\nJira: SHOP-1, SHOP-2, SHOP-3, SHOP-4, SHOP-5\n\n${framePrDescriptionRegion("")}`,
+    });
+  });
+});

@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 
+import ts from "typescript";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { parse } from "yaml";
 
@@ -20,6 +21,7 @@ import {
   partConfig,
   partReport,
 } from "../lib/security-mutation-parts.mjs";
+import { strykerPlugins } from "../lib/security-mutation-load-reporter.mjs";
 import { main, NOT_MEASURED } from "../run-security-mutation-suite.mjs";
 
 const config = (path) => JSON.parse(readFileSync(path, "utf8"));
@@ -29,6 +31,69 @@ const sliceOf = (pattern) => {
   const [path, range] = pattern.split(":");
   return { path, range: range?.split("-").map(Number) };
 };
+
+describe("mutation measurement diagnostics", () => {
+  it("retains progress at the last heartbeat even if the runner never finishes", () => {
+    vi.useFakeTimers();
+    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const Reporter = strykerPlugins[0].injectableClass;
+    const reporter = new Reporter(() => ({ status: 1 }));
+    try {
+      reporter.onMutationTestingPlanReady({
+        mutantPlans: [{ mutant: {} }, { mutant: {} }, { mutant: {} }],
+      });
+      reporter.onMutantTested({ status: "Timeout", replacement: "private" });
+      reporter.onMutantTested({ status: "Killed" });
+      vi.advanceTimersByTime(30_000);
+      const sample = JSON.parse(log.mock.calls.at(-1)[0].slice("mutation-part-load: ".length));
+      expect(sample).toMatchObject({ stage: "sample", planned: 3, completed: 2, timeouts: 1 });
+      expect(JSON.stringify(sample)).not.toContain("private");
+    } finally {
+      reporter.wrapUp();
+      log.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
+  it("counts the runner and nested workers without counting other jobs on the machine", () => {
+    const pid = process.pid;
+    const otherParent = pid + 1;
+    const ps = [
+      `${otherParent} 0 65536 99.0`,
+      `${pid} ${otherParent} 1024 5.2`,
+      `${pid + 2} ${pid} 2048 100.0`,
+      `${pid + 3} ${pid + 2} 4096 81.7`,
+      `${pid + 4} ${otherParent} 7168 100.0`,
+      "read error",
+    ];
+    const spawn = vi
+      .fn()
+      .mockReturnValueOnce({ status: 0, stdout: ps.join("\n") })
+      .mockReturnValueOnce({ status: 0, stdout: ps[0] });
+    const output = vi.spyOn(console, "log").mockImplementation(() => undefined);
+    const Reporter = strykerPlugins[0].injectableClass;
+    try {
+      const reporter = new Reporter(spawn);
+      reporter.onMutationTestingPlanReady({
+        mutantPlans: [{ mutant: { static: true }, netTime: 3 }, { mutant: {} }],
+      });
+      reporter.wrapUp();
+      const samples = output.mock.calls.map(([line]) =>
+        JSON.parse(line.slice("mutation-part-load: ".length)),
+      );
+      expect(samples).toEqual([
+        expect.objectContaining({
+          stage: "start",
+          processTree: { processes: 3, rssMiB: 7, cpuPercent: 187 },
+        }),
+        { stage: "plan", mutants: 2, staticMutants: 1, estimatedTestMs: 3 },
+        expect.objectContaining({ stage: "finish", processTree: null }),
+      ]);
+    } finally {
+      output.mockRestore();
+    }
+  });
+});
 
 describe("the parts of the security mutation scope", () => {
   it("mutates every source of both configurations in exactly one part", () => {
@@ -59,6 +124,19 @@ describe("the parts of the security mutation scope", () => {
         );
       }
     }
+  });
+
+  it("lists no source that only passes on another module", () => {
+    // Stryker writes no mutants for a file of imports and re-exports, and a part whose report
+    // misses a listed file counts as not measured.
+    const passesOn = (path) =>
+      ts
+        .createSourceFile(path, readFileSync(path, "utf8"), ts.ScriptTarget.Latest)
+        .statements.every((node) => ts.isImportDeclaration(node) || ts.isExportDeclaration(node));
+    const listed = [GENERAL_CONFIG, DEBUG_LAUNCH_CONFIG]
+      .flatMap((path) => config(path).mutate)
+      .map((pattern) => sliceOf(pattern).path);
+    expect(listed.filter(passesOn)).toEqual([]);
   });
 
   it("leaves out only the tests named here and those that see no mutated source", () => {
@@ -97,7 +175,8 @@ describe("the parts of the security mutation scope", () => {
       "gateway-1": [],
       "gateway-2": [],
       "stores-1": [],
-      "stores-2": [
+      "stores-2": [],
+      "stores-3": [
         codingRuntime,
         `${server}/editor/dap/**/*.test.ts`,
         `${server}/editor/lsp/lspFrameCodec.test.ts`,
@@ -115,6 +194,20 @@ describe("the parts of the security mutation scope", () => {
     expect(jsonReporter).toEqual({ fileName: partReport(id) });
     expect(mutate.length).toBeGreaterThan(0);
     expect(testFiles.length).toBeGreaterThan(0);
+  });
+
+  it("bounds the hosted debug workers and keeps every debug source whole on one machine", () => {
+    const strict = MUTATION_PARTS.filter((part) => part.config === DEBUG_LAUNCH_CONFIG);
+    const configs = strict.map((part) => partConfig(part));
+    const original = config(DEBUG_LAUNCH_CONFIG);
+    expect(configs.flatMap(({ mutate }) => mutate).toSorted()).toEqual(original.mutate.toSorted());
+    for (const settings of configs) {
+      expect(settings.concurrency).toBe("50%");
+      expect(settings.testFiles).toEqual(original.testFiles);
+      const weight = (files) =>
+        files.reduce((total, file) => total + readFileSync(file, "utf8").length, 0);
+      expect(weight(settings.mutate) * 4).toBeLessThan(weight(original.mutate));
+    }
   });
 
   it("deals the sources of an area to its machines by size", () => {
@@ -282,9 +375,39 @@ describe("security mutation suite runner", () => {
     expect(run("--verdict")).toBe(NOT_MEASURED);
   });
 
+  it.each(["missing file", "empty mutant list", "wrong part"])(
+    "blocks both ratchets on incomplete debug evidence (%s)",
+    (gap) => {
+      expect(run()).toBe(0);
+      spawn.mockClear();
+      const id = "debug-launch-3";
+      const report = config(join(root, partReport(id)));
+      const sources = Object.keys(report.files);
+      expect(sources.length).toBeGreaterThan(1);
+      if (gap === "missing file")
+        report.files = Object.fromEntries(Object.entries(report.files).slice(1));
+      if (gap === "empty mutant list") report.files[sources[0]].mutants = [];
+      if (gap === "wrong part") writeReport("debug-launch-2", report);
+      writeReport(id, report);
+      expect(run("--verdict")).toBe(NOT_MEASURED);
+      expect(ratchets()).toEqual([]);
+    },
+  );
+
   it("calls a part green that measured, whatever it found", () => {
     expect(run("--part", "authority")).toBe(0);
     expect(spawn).toHaveBeenCalledTimes(1);
+    const [, args] = spawn.mock.calls[0];
+    const derived = config(join(root, args[2]));
+    const normal = partConfig(
+      MUTATION_PARTS.find(({ id }) => id === "authority"),
+      (path) => readFileSync(join(root, path), "utf8"),
+    );
+    expect(derived).toEqual({
+      ...normal,
+      plugins: [...normal.plugins, "./scripts/lib/security-mutation-load-reporter.mjs"],
+      reporters: [...normal.reporters, "keiko-part-load"],
+    });
   });
 
   it.each([[["--part"]], [["--part", "all"]], [["--verdict", "gateway"]], [["gateway"]]])(

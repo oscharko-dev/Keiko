@@ -1375,7 +1375,7 @@ export interface SalienceWindowAnswer {
 
 /** What a turn learned from an item of the answer, so a later turn's item can relate to it. */
 export type LearnedItem =
-  | { readonly kind: "stored"; readonly body: string }
+  | { readonly kind: "stored"; readonly memoryId: string }
   | { readonly kind: "known"; readonly memoryId: string };
 
 /** One turn's part of a window's answer, in the form the per-turn checks read. */
@@ -1538,7 +1538,7 @@ export function salienceTurnAnswer(
 
 function learnedItemOf(outcome: SalienceOutcome): LearnedItem {
   return outcome.kind === "candidate"
-    ? { kind: "stored", body: outcome.proposal.body }
+    ? { kind: "stored", memoryId: outcome.proposal.proposalId }
     : { kind: "known", memoryId: outcome.memoryId };
 }
 

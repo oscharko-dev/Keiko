@@ -22,6 +22,8 @@ describe("buildDiffEditorOptions", () => {
 
   it("carries the accessible label and standard editor fundamentals", () => {
     expect(options.ariaLabel).toBe("Diff: src/a.ts");
+    expect(options.originalAriaLabel).toBe("Original — Diff: src/a.ts");
+    expect(options.modifiedAriaLabel).toBe("Modified — Diff: src/a.ts");
     expect(options.lineNumbers).toBe("on");
     expect(options.automaticLayout).toBe(true);
   });

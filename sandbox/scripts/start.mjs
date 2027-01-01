@@ -145,7 +145,7 @@ const child = spawn(process.execPath, [cliEntry, "ui", ...launchArgs], {
   stdio: "inherit",
   env: {
     ...process.env,
-    KEIKO_STATE_DIR: process.env.KEIKO_STATE_DIR ?? join(sandboxRoot, ".keiko"),
+    KEIKO_STATE_DIR: process.env.KEIKO_STATE_DIR || join(sandboxRoot, ".keiko"),
   },
 });
 

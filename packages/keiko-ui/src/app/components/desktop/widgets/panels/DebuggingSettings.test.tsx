@@ -60,6 +60,24 @@ describe("DebuggingSettings", () => {
     debuggingView.current = view();
   });
 
+  // messages.html: a newer state from elsewhere waits on a look, only a refused change has failed.
+  it.each([
+    [
+      "conflict",
+      "warn",
+      "The debugging preference changed elsewhere. Load the current state before you change it.",
+      "Load current state",
+    ],
+    ["mutation", "danger", "The debugging preference was not changed", "Retry"],
+  ] as const)("shows a %s at its level with its own sentence", (issue, tone, text, action) => {
+    debuggingView.current = view({ issue });
+    const { container } = renderPanel();
+    expect(container.querySelector("[data-tone]")).toHaveAttribute("data-tone", tone);
+    expect(container.querySelector("[data-tone]")).toHaveTextContent(text);
+    fireEvent.click(screen.getByRole("button", { name: action }));
+    expect(debuggingView.current.refresh).toHaveBeenCalledOnce();
+  });
+
   it.each([
     [
       "disabled",
@@ -152,7 +170,9 @@ describe("DebuggingSettings", () => {
 
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
     expect(debuggingView.current.setEnabled).not.toHaveBeenCalled();
-    expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: "Cancel" })).toHaveFocus();
+    });
     fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
     await waitFor(() => expect(toggle).toHaveFocus());
     fireEvent.click(toggle);
@@ -176,7 +196,9 @@ describe("DebuggingSettings", () => {
     fireEvent.click(toggle);
 
     const cancelButton = await screen.findByRole("button", { name: "Cancel" });
-    expect(cancelButton).toHaveFocus();
+    await waitFor(() => {
+      expect(cancelButton).toHaveFocus();
+    });
     fireEvent.keyDown(cancelButton, { key: "Escape" });
 
     expect(screen.queryByRole("alertdialog")).toBeNull();
@@ -197,13 +219,19 @@ describe("DebuggingSettings", () => {
     await screen.findByRole("alertdialog");
     const cancelButton = screen.getByRole("button", { name: "Cancel" });
     const confirmButton = screen.getByRole("button", { name: "Disable debugging" });
-    expect(cancelButton).toHaveFocus();
+    await waitFor(() => {
+      expect(cancelButton).toHaveFocus();
+    });
 
     fireEvent.keyDown(cancelButton, { key: "Tab", shiftKey: true });
-    expect(confirmButton).toHaveFocus();
+    await waitFor(() => {
+      expect(confirmButton).toHaveFocus();
+    });
 
     fireEvent.keyDown(confirmButton, { key: "Tab" });
-    expect(cancelButton).toHaveFocus();
+    await waitFor(() => {
+      expect(cancelButton).toHaveFocus();
+    });
   });
 
   it("does not show a workspace control before a workspace is selected", () => {

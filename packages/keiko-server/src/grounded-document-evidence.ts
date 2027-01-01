@@ -37,6 +37,7 @@ import {
   readConnectedDocument,
   throwIfDocumentCancelled,
   type ConnectedDocumentReadInputs,
+  PROTECTED_DOCUMENT_REASON,
 } from "./connected-document-reader.js";
 
 export {
@@ -383,7 +384,7 @@ const OMISSION_EXPLANATIONS: Partial<Readonly<Record<CandidateOmissionReason, st
   "no-text-layer": "it has no text layer (scanned pages; there is no OCR)",
   "redacted-only": "its content is withheld by the redaction policy",
   "malformed-document": "it is damaged",
-  "encrypted-document": "it is password-protected",
+  "encrypted-document": `it is ${PROTECTED_DOCUMENT_REASON}`,
   "budget-exhausted": "the space or time of this request was used up",
   "tool-unavailable": "it could not be opened",
 };

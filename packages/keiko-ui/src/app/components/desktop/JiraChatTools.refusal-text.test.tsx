@@ -27,11 +27,18 @@ const REASONS = [
   "invalid-operation",
 ] as const;
 
+type ProviderRefusalExchange = ChatToolExchange & {
+  readonly result: Extract<
+    NonNullable<ChatToolExchange["result"]>,
+    { status: "failed"; reason: "provider-reported-error" }
+  >;
+};
+
 function refused(
   tool: string,
   validation: (typeof REASONS)[number],
   fieldName: string | undefined,
-): ChatToolExchange {
+): ProviderRefusalExchange {
   const index = REASONS.indexOf(validation);
   return {
     call: { id: "refusal-1", name: tool, arguments: {} },
@@ -54,7 +61,7 @@ function refused(
         messages: [MODEL_SENTENCES[index] ?? ""],
         guidance: "Model-facing guidance that the person never reads.",
       },
-    } as NonNullable<ChatToolExchange["result"]>,
+    },
   };
 }
 
@@ -213,3 +220,133 @@ describe("an existing draft item that lacks a requested link", () => {
     expect(await axe(container)).toHaveNoViolations();
   });
 });
+
+it.each([
+  {
+    locale: "en" as const,
+    moreCount: 0,
+    expected:
+      "Check SYN-4, SYN-5 in Jira for a possible match before you continue with this change.",
+  },
+  {
+    locale: "de" as const,
+    moreCount: 0,
+    expected:
+      "Prüfe SYN-4, SYN-5 in Jira auf einen möglichen Treffer, bevor du mit dieser Änderung fortfährst.",
+  },
+  {
+    locale: "en" as const,
+    moreCount: 1,
+    expected:
+      "Check SYN-4, SYN-5 and one more possible match in Jira before you continue with this change.",
+  },
+  {
+    locale: "de" as const,
+    moreCount: 1,
+    expected:
+      "Prüfe SYN-4, SYN-5 und einen weiteren möglichen Treffer in Jira, bevor du mit dieser Änderung fortfährst.",
+  },
+  {
+    locale: "en" as const,
+    moreCount: 3,
+    expected:
+      "Check SYN-4, SYN-5 and 3 more possible matches in Jira before you continue with this change.",
+  },
+  {
+    locale: "de" as const,
+    moreCount: 3,
+    expected:
+      "Prüfe SYN-4, SYN-5 und 3 weitere mögliche Treffer in Jira, bevor du mit dieser Änderung fortfährst.",
+  },
+])(
+  "localizes identity conflicts in $locale and hides tool instructions",
+  async ({ locale, moreCount, expected }) => {
+    const exchange = refused("jira_create", "required-field", undefined);
+    await show(
+      {
+        ...exchange,
+        result: {
+          ...exchange.result,
+          data: {
+            outcome: "rejected",
+            reason: "conflict",
+            identityConflict: { issueKeys: ["SYN-4", "SYN-5"], moreCount },
+            messages: ["Do not send this item again yourself: ask the person to check in Jira."],
+            guidance: "Model-facing guidance that the person never reads.",
+          },
+        },
+      },
+      locale,
+    );
+    expect(screen.getByText(expected)).toBeVisible();
+    expect(document.body).not.toHaveTextContent("Do not send this item again");
+    expectNoModelText();
+  },
+);
+
+it.each<{
+  readonly mixed: boolean;
+  readonly summary: Readonly<Record<string, number>>;
+  readonly showGeneric: boolean;
+  readonly scenario: string;
+}>([
+  { mixed: false, summary: {}, showGeneric: false, scenario: "single title conflict" },
+  { mixed: true, summary: {}, showGeneric: true, scenario: "mixed visible failures" },
+  {
+    mixed: false,
+    summary: { failedCount: 2, omittedRowCount: 1 },
+    showGeneric: true,
+    scenario: "omitted failure",
+  },
+  {
+    mixed: false,
+    summary: { omittedRowCount: 1 },
+    showGeneric: true,
+    scenario: "omitted row with unknown failure count",
+  },
+  {
+    mixed: false,
+    summary: { failedCount: 1, omittedRowCount: 1 },
+    showGeneric: false,
+    scenario: "omitted settled row",
+  },
+])(
+  "describes a draft title conflict in the affected row ($scenario)",
+  async ({ mixed, summary, showGeneric }) => {
+    const exchange = refused("jira_draft", "required-field", undefined);
+    await show(
+      {
+        ...exchange,
+        result: {
+          ...exchange.result,
+          data: {
+            outcome: "rejected",
+            ...summary,
+            browseUrlPrefix: "https://jira.example/browse/",
+            items: [
+              {
+                ref: "review",
+                state: "failed",
+                reason: "conflict",
+                identityConflict: {
+                  issueKeys: ["SYN-4", "SYN-5"],
+                  moreCount: 0,
+                },
+              },
+              ...(mixed ? [{ ref: "other", state: "failed", reason: "conflict" }] : []),
+            ],
+          },
+        },
+      },
+      "en",
+    );
+    const link = screen.getByRole("link", { name: /^SYN-4/u });
+    expect(link).toHaveAttribute("href", "https://jira.example/browse/SYN-4");
+    expect(link.parentElement).toHaveTextContent(
+      /^Check SYN-4.*, SYN-5.* in Jira for a possible match before you continue with this change\.$/u,
+    );
+    const generic = screen.queryByText(/The Jira state changed\./u);
+    if (showGeneric) expect(generic).toBeVisible();
+    else expect(generic).toBeNull();
+  },
+);

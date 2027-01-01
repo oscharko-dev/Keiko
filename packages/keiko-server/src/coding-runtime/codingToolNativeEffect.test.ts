@@ -618,6 +618,142 @@ describe("native edits and checks reach the run's verification ledger (#3901)", 
     exitStatusCheck: "test",
   } as const;
 
+  it("retains the original red result across a refused replay and retires only orphan calls", () => {
+    const discard = vi.fn();
+    const settle = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: {
+        commitProof: () => ({ discard, settle }),
+        publish: vi.fn(),
+      },
+    });
+    const check = call("original");
+    facet.verificationAdmitted?.(check, "test");
+    expect(facet.verificationAdmitted?.(check, "test")).toBe("busy");
+    facet.refused(check);
+    facet.settled({ ...check, ...passedCheck, state: "failed", exitCode: 1 });
+    expect(settle).toHaveBeenCalledWith(expect.objectContaining({ passed: false }));
+    expect(facet.verificationAdmitted?.(check, "test")).toBe("busy");
+    facet.verificationAdmitted?.(call("detached"), "test");
+    facet.settled({ ...call("detached"), tool: "shell", state: "succeeded" });
+    expect(discard).not.toHaveBeenCalled();
+    facet.verificationAdmitted?.(call("unfinished"), "test");
+    facet.verificationStopped?.();
+    facet.verificationStopped?.();
+    expect(discard).toHaveBeenCalledTimes(2);
+  });
+
+  it("keeps the original call until a real exit, through a later successful-looking replay", () => {
+    const discard = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: { commitProof: () => ({ discard, settle: vi.fn() }), publish: vi.fn() },
+    });
+    const check = call("live");
+    facet.verificationAdmitted?.(check, "test");
+    facet.verificationShell?.({ state: "running", shellId: "sh_live", ...check });
+    facet.settled({ ...check, ...passedCheck });
+    expect(discard).not.toHaveBeenCalled();
+    facet.verificationShell?.({ state: "ended", shellId: "sh_live" });
+    expect(discard).toHaveBeenCalledOnce();
+  });
+
+  it("holds concurrent background checks until their own reports without publishing proof", () => {
+    const discard = vi.fn();
+    const publish = vi.fn();
+    const settle = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: { commitProof: () => ({ discard, settle }), publish },
+    });
+    for (const id of ["one", "two"]) {
+      facet.verificationAdmitted?.(call(id), "test");
+      facet.verificationShell?.({ state: "running", shellId: id, ...call(id) });
+      facet.settled({ ...call(id), tool: "shell", state: "succeeded" });
+    }
+    expect(discard).not.toHaveBeenCalled();
+    facet.verificationShell?.({ state: "ended", shellId: "unknown" });
+    expect(discard).not.toHaveBeenCalled();
+    facet.verificationShell?.({ state: "ended", shellId: "two" });
+    facet.verificationShell?.({ state: "ended", shellId: "two" });
+    expect(discard).toHaveBeenCalledOnce();
+    facet.verificationStopped?.();
+    facet.verificationShell?.({ state: "ended", shellId: "one" });
+    expect(discard).toHaveBeenCalledTimes(2);
+    expect(settle).not.toHaveBeenCalled();
+    expect(publish).not.toHaveBeenCalled();
+  });
+
+  it("keeps a cancelled job through replay until process-tree cleanup confirms exit", () => {
+    const discard = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: { commitProof: () => ({ discard, settle: vi.fn() }), publish: vi.fn() },
+    });
+    const check = call("cancel");
+    facet.verificationAdmitted?.(check, "test");
+    facet.verificationShell?.({ state: "running", shellId: "sh_cancel", ...check });
+    facet.settled({ ...check, tool: "shell", state: "failed" });
+    facet.settled({ ...check, ...passedCheck });
+    expect(discard).not.toHaveBeenCalled();
+    facet.verificationStopped?.();
+    expect(discard).toHaveBeenCalledOnce();
+  });
+
+  it("ignores an old report after shell id reuse until the runtime tree is gone", () => {
+    const discard = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: { commitProof: () => ({ discard, settle: vi.fn() }), publish: vi.fn() },
+    });
+    for (const id of ["first", "second"]) {
+      facet.verificationAdmitted?.(call(id), "test");
+      facet.verificationShell?.({ state: "running", shellId: "sh_same", ...call(id) });
+      facet.settled({ ...call(id), ...passedCheck });
+      facet.verificationShell?.({ state: "ended", shellId: "sh_same" });
+    }
+    expect(discard).toHaveBeenCalledOnce();
+    facet.verificationStopped?.();
+    expect(discard).toHaveBeenCalledTimes(2);
+  });
+
+  it("does not mistake cancellation for a terminal job before the receipt", () => {
+    const discard = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: { commitProof: () => ({ discard, settle: vi.fn() }), publish: vi.fn() },
+    });
+    facet.verificationAdmitted?.(call("x"), "test");
+    facet.settled({ ...call("x"), tool: "shell", state: "failed" });
+    expect(discard).not.toHaveBeenCalled();
+    facet.verificationStopped?.();
+    expect(discard).toHaveBeenCalledOnce();
+  });
+
+  it("never transfers a reused producer id to a new checkout reader", () => {
+    const discard = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: { commitProof: () => ({ discard, settle: vi.fn() }), publish: vi.fn() },
+    });
+    for (const name of ["old", "new"]) {
+      facet.verificationAdmitted?.(call(name), "test");
+      facet.verificationShell?.({ state: "running", shellId: "sh_same", ...call(name) });
+      facet.settled({ ...call(name), tool: "shell", state: "succeeded" });
+      facet.verificationShell?.({ state: "ended", shellId: "sh_same" });
+    }
+    expect(discard).toHaveBeenCalledOnce();
+    facet.verificationStopped?.();
+    expect(discard).toHaveBeenCalledTimes(2);
+  });
+
+  it("refuses overflow without evicting any active check", () => {
+    const discard = vi.fn();
+    const facet = createCodingToolNativeSettlementFacet(undefined, {
+      verification: { commitProof: () => ({ discard, settle: vi.fn() }), publish: vi.fn() },
+    });
+    for (let i = 0; i < NATIVE_SETTLEMENT_MEMORY_MAX; i += 1)
+      facet.verificationAdmitted?.(call(String(i)), "test");
+    expect(facet.verificationAdmitted?.(call("overflow"), "test")).toBe("busy");
+    expect(discard).not.toHaveBeenCalled();
+    facet.verificationStopped?.();
+    expect(discard).toHaveBeenCalledTimes(NATIVE_SETTLEMENT_MEMORY_MAX);
+  });
+
   it("measures a check's duration while the wall clock is behind the order of the results", () => {
     const wall = vi.spyOn(Date, "now").mockReturnValue(1_900_000_000_000);
     const elapsed = vi.spyOn(performance, "now").mockReturnValue(1_000);

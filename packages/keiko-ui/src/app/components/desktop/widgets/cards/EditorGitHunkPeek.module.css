@@ -93,6 +93,8 @@
 }
 
 .close {
+  display: grid;
+  place-items: center;
   background: transparent;
   border: 1px solid var(--border-subtle);
   border-radius: 4px;

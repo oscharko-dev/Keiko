@@ -201,6 +201,24 @@ describe("AddDocuments — Windows and Linux: Folder… and Files…", () => {
     );
   });
 
+  it("counts the individual files kept when a later folder fails", async () => {
+    const user = userEvent.setup();
+    mockPick.mockResolvedValueOnce({
+      kind: "picked",
+      paths: ["/fixtures/left/a.pdf", "/fixtures/left/b.pdf", "/fixtures/right/c.pdf"],
+    });
+    const { connectImpl, onAdded } = renderAdd();
+    connectImpl.mockResolvedValueOnce({ capsule: { id: POD } } as unknown as CapsuleDetailResponse);
+    connectImpl.mockRejectedValueOnce(new Error("Pick failed"));
+    await user.click(await addButton());
+    await user.click(screen.getByRole("menuitem", { name: t("localKnowledge.add.files") }));
+    const alert = await screen.findByRole("alert");
+    expect(alert).toHaveTextContent("2 of 3 items added.");
+    expect(alert).toHaveTextContent("Pick failed");
+    expect(connectImpl).toHaveBeenCalledTimes(2);
+    expect(onAdded).toHaveBeenCalledOnce();
+  });
+
   it("keeps the valid subset of a mixed pick and says how many were skipped (#2906)", async () => {
     const user = userEvent.setup();
     mockPick.mockResolvedValueOnce({
@@ -489,12 +507,34 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
     const title = t("localKnowledge.add.broad.title.location", { folder: "Desktop" });
     const question = await screen.findByRole("region", { name: title });
     expect(question).toHaveTextContent(t("localKnowledge.add.broad.text.exact", { count: 40 }));
-    expect(screen.getByRole("button", { name: t("common.cancel") })).toHaveFocus();
+    await waitFor(() => {
+      expect(screen.getByRole("button", { name: t("common.cancel") })).toHaveFocus();
+    });
     expect(screen.queryByRole("alert")).toBeNull();
     expect(onAdded).not.toHaveBeenCalled();
     // A second pick cannot silently drop the open question.
     expect(screen.getByRole("button", { name: t("localKnowledge.add.button") })).toBeDisabled();
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  // `location` covers a home, a drive and every folder directly in home alike (source-breadth.ts), so
+  // its title may only say what is true for all of them.
+  it("does not call an ordinary folder in home a user or drive folder", async () => {
+    const { connectImpl } = renderAdd();
+    connectImpl.mockResolvedValueOnce({
+      confirmationRequired: { reason: "location", fileCount: 12, capped: false },
+    });
+
+    await pickFolder("/Users/dev/keiko-docs");
+
+    expect(
+      await screen.findByRole("region", { name: "“keiko-docs” is a whole top-level folder" }),
+    ).toHaveTextContent("With all its subfolders that is 12 files.");
+    expect(
+      translateLocalKnowledge("de", "localKnowledge.add.broad.title.location", {
+        folder: "keiko-docs",
+      }),
+    ).toBe("„keiko-docs“ ist ein ganzer Hauptordner");
   });
 
   it("adds the folder with the confirmation once the person says Add all", async () => {
@@ -548,7 +588,10 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
 
     expect(await screen.findByRole("alert")).toHaveTextContent("refused");
     expect(onAdded).not.toHaveBeenCalled();
-    expect(await addButton()).toHaveFocus();
+    const add = await addButton();
+    await waitFor(() => {
+      expect(add).toHaveFocus();
+    });
   });
 
   it("goes back to the typed path after a cancelled question", async () => {
@@ -598,7 +641,7 @@ describe("AddDocuments — a broad folder asks once with its file count", () => 
       await screen.findByText(t("localKnowledge.add.broad.text.more", { count: 500 })),
     ).toBeVisible();
     expect(
-      screen.getByText(t("localKnowledge.add.broad.title.count", { folder: "archive" })),
+      screen.getByText(t("localKnowledge.add.broad.title.partial", { folder: "archive" })),
     ).toBeVisible();
   });
 });

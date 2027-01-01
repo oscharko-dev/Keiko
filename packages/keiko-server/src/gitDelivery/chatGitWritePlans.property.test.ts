@@ -12,7 +12,7 @@ import {
   propertySettings,
   type Random,
 } from "../../../../tests/support/property-testing.js";
-import { pushDestinationText } from "./chatGitWritePlans.js";
+import { pushDestinationText } from "./gitDestinationReview.js";
 
 const SCHEMES = ["https://", "http://", "ssh://", "git+ssh://", "git://"] as const;
 const LOGINS = ["", "alice@", "alice:s3cr3t@"] as const;

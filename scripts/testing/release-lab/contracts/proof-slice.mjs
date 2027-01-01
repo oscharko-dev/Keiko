@@ -28,6 +28,15 @@ function registersCase(statement) {
   );
 }
 
+// The `name` of `object.name` and of `{ name: value }` refers to no declaration.
+function isLabel(node) {
+  const { parent } = node;
+  return (
+    (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) &&
+    parent.name === node
+  );
+}
+
 function bindingNames(name) {
   if (ts.isIdentifier(name)) return [name.text];
   return name.elements.flatMap((item) =>
@@ -65,11 +74,14 @@ function declarationEntries(statement, print) {
   return statement.name && ts.isIdentifier(statement.name) ? [[statement.name.text, entry]] : [];
 }
 
+// Vitest's own helpers answer to both names.
+const VITEST_HELPERS = new Set(["vi", "vitest"]);
+
 function isFileWideDouble(node) {
   return (
     ts.isCallExpression(node) &&
     ts.isPropertyAccessExpression(node.expression) &&
-    node.expression.expression.getText() === "vi" &&
+    VITEST_HELPERS.has(node.expression.expression.getText()) &&
     FILE_WIDE_DOUBLES.has(node.expression.name.text)
   );
 }
@@ -107,21 +119,53 @@ function calledInPlace(node) {
 function actsWhenDeclared(node) {
   if (ts.isClassStaticBlockDeclaration(node)) return true;
   if (ts.isFunctionLike(node)) return false;
-  if (ts.isIdentifier(node) && node.text === "vi") return true;
+  if (ts.isIdentifier(node) && VITEST_HELPERS.has(node.text)) return true;
   if (writes(node)) return true;
   const body = calledInPlace(node);
   if (body && actsWhenDeclared(body)) return true;
   return ts.forEachChild(node, actsWhenDeclared) ?? false;
 }
 
-function describeScope(statements, print) {
+// A plain call, an immediately invoked function or a static initializer runs code as the file loads.
+function runsCode(node) {
+  if (ts.isCallExpression(node) || ts.isNewExpression(node)) return true;
+  if (ts.isTaggedTemplateExpression(node)) return true;
+  if (ts.isFunctionLike(node)) return false;
+  if (
+    ts.isPropertyDeclaration(node) &&
+    !(ts.getCombinedModifierFlags(node) & ts.ModifierFlags.Static)
+  )
+    return false;
+  return ts.forEachChild(node, runsCode) ?? false;
+}
+
+// How often the file mentions each name, its own declaration included.
+function nameMentions(node, mentions = new Map()) {
+  if (ts.isIdentifier(node) && !isLabel(node))
+    mentions.set(node.text, (mentions.get(node.text) ?? 0) + 1);
+  ts.forEachChild(node, (child) => {
+    nameMentions(child, mentions);
+  });
+  return mentions;
+}
+
+// A declaration that no other code names can only matter through the code it runs.
+function runsUnnamed(statement, entries, mentions) {
+  return entries.every(([name]) => mentions.get(name) === 1) && runsCode(statement);
+}
+
+function describeScope(statements, print, mentions) {
   const declared = new Map();
   const setup = [];
   for (const statement of statements) {
     if (registersCase(statement)) continue;
     const entries = declarationEntries(statement, print);
     for (const [name, entry] of entries) declared.set(name, [...(declared.get(name) ?? []), entry]);
-    if (!entries.length || (!ts.isImportDeclaration(statement) && actsWhenDeclared(statement)))
+    if (
+      !entries.length ||
+      (!ts.isImportDeclaration(statement) &&
+        (actsWhenDeclared(statement) || runsUnnamed(statement, entries, mentions)))
+    )
       setup.push(statement);
   }
   return { declared, setup };
@@ -144,13 +188,7 @@ function enclosing(statement, scopeOf) {
 }
 
 function referencedNames(node, names = new Set()) {
-  if (ts.isIdentifier(node)) {
-    const { parent } = node;
-    const label =
-      (ts.isPropertyAccessExpression(parent) || ts.isPropertyAssignment(parent)) &&
-      parent.name === node;
-    if (!label) names.add(node.text);
-  }
+  if (ts.isIdentifier(node) && !isLabel(node)) names.add(node.text);
   ts.forEachChild(node, (child) => {
     referencedNames(child, names);
   });
@@ -174,8 +212,9 @@ export function proofSlicer(tree) {
   const printer = ts.createPrinter({ removeComments: true, newLine: ts.NewLineKind.LineFeed });
   const print = (node) => printer.printNode(ts.EmitHint.Unspecified, node, tree);
   const cache = new Map();
+  const mentions = nameMentions(tree);
   const scopeOf = (node) => {
-    if (!cache.has(node)) cache.set(node, describeScope(node.statements, print));
+    if (!cache.has(node)) cache.set(node, describeScope(node.statements, print, mentions));
     return cache.get(node);
   };
   const environment = tree.text.match(ENVIRONMENT) ?? [];

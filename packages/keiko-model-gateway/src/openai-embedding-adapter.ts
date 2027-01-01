@@ -433,7 +433,14 @@ function embeddingEnvelope(
   };
 }
 
-export interface OpenAIEmbeddingRequest {
+type SettleEmbedding = (promptTokens: number | undefined, dispatched: boolean) => void;
+
+interface EmbeddingAdmission {
+  /** A local port. A compatibility retry or a scalar fallback is a new physical attempt. */
+  readonly reserveAttempt?: ((count: number) => SettleEmbedding | undefined) | undefined;
+}
+
+export interface OpenAIEmbeddingRequest extends EmbeddingAdmission {
   readonly endpoint: string;
   readonly apiKey: string;
   readonly apiKeyHeaderName?: string;
@@ -469,7 +476,7 @@ export interface OpenAIEmbeddingSuccess {
 // ceil(N / itemCap) calls — the dominant indexing-throughput win for large corpora. The
 // scalar `requestOpenAIEmbedding` path is left untouched for the capability probe and the
 // query-time single-embedding path.
-export interface OpenAIEmbeddingBatchRequest {
+export interface OpenAIEmbeddingBatchRequest extends EmbeddingAdmission {
   readonly endpoint: string;
   readonly apiKey: string;
   readonly apiKeyHeaderName?: string;
@@ -624,7 +631,9 @@ function classifyStatus(status: number): OpenAIEmbeddingErrorKind | null {
   return null;
 }
 
-interface BuiltRequest {
+interface BuiltRequest extends EmbeddingAdmission {
+  readonly inputCount: number;
+  settle?: SettleEmbedding | undefined;
   readonly url: string;
   readonly headers: Record<string, string>;
   readonly body: string;
@@ -661,6 +670,8 @@ function buildEmbeddingRequest(
   const signal =
     request.signal !== undefined ? AbortSignal.any([timeoutSignal, request.signal]) : timeoutSignal;
   return {
+    reserveAttempt: request.reserveAttempt,
+    inputCount: typeof input === "string" ? 1 : input.length,
     url: joinUrl(request),
     headers,
     body,
@@ -704,15 +715,50 @@ async function discardBody(response: Response): Promise<void> {
   }
 }
 
-function dispatch(
+async function dispatch(
   built: BuiltRequest,
   fetchImpl: typeof fetch | undefined,
   egress: OutboundHttpEgressConfig | undefined,
   log: ModelGatewayLogSink,
 ): Promise<Response | OpenAIEmbeddingErrorKind> {
-  return dispatchGatewayPost(built, { fetchImpl, egress, log }, (error) =>
-    classifyDispatchError(error, built.signal, built.callerSignal),
+  const classify = (error: unknown): OpenAIEmbeddingErrorKind =>
+    classifyDispatchError(error, built.signal, built.callerSignal);
+  const transport = { fetchImpl, egress, log };
+  if (built.reserveAttempt === undefined) return dispatchGatewayPost(built, transport, classify);
+  let dispatched = false;
+  let admissionError: Error | undefined;
+  const prepareHeaders = (): Headers => {
+    const headers = new Headers(built.headers);
+    try {
+      // A transport fallback can prepare another send after a failed connection.
+      built.settle?.(undefined, dispatched);
+      dispatched = false;
+      built.settle = built.reserveAttempt?.(built.inputCount);
+      return headers;
+    } catch (error) {
+      admissionError = error instanceof Error ? error : new Error("embedding admission failed");
+      throw error;
+    }
+  };
+  const onAttemptDispatch = (): void => {
+    dispatched = true;
+  };
+  const result = await dispatchGatewayPost(
+    built,
+    { ...transport, prepareHeaders, onAttemptDispatch },
+    classify,
   );
+  if (admissionError !== undefined) throw admissionError;
+  if (typeof result === "string" || !result.ok) built.settle?.(undefined, dispatched);
+  return result;
+}
+
+function measuredPromptTokens(payload: unknown): number | undefined {
+  if (!isRecord(payload) || !isRecord(payload.usage)) return undefined;
+  const tokens = payload.usage.prompt_tokens;
+  return typeof tokens === "number" && Number.isSafeInteger(tokens) && tokens > 0
+    ? tokens
+    : undefined;
 }
 
 async function decodeSuccess(
@@ -725,6 +771,7 @@ async function decodeSuccess(
   try {
     payload = await readJsonCapped(response);
   } catch {
+    built.settle?.(undefined, true);
     const kind = requestAbortKind(built);
     if (kind === undefined) return { ok: false, kind: "invalid-response" };
     const log = embeddingLog(request);
@@ -737,6 +784,7 @@ async function decodeSuccess(
     );
     return { ok: false, kind };
   }
+  built.settle?.(measuredPromptTokens(payload), true);
   const shape = parseEmbeddingShape(payload);
   if (shape === null) {
     return { ok: false, kind: "invalid-response" };
@@ -757,7 +805,7 @@ export async function requestOpenAIEmbedding(
   const endpointDigest = embeddingEndpointDigest(request.endpoint);
   // Captured for the log field only; the post-await check below deliberately stays a LIVE read of
   // the memo, exactly as before, so a concurrent call that learned the endpoint is strict is seen.
-  const minimalShape = strictShapeEndpoints.has(request.endpoint);
+  const minimalShape = strictShapeModels.has(embeddingModelKey(request));
   const built = buildRequest(request, minimalShape);
   logScalarDispatch(log, request, built, minimalShape);
   const dispatched = await dispatch(built, request.fetchImpl, request.egress, log);
@@ -790,7 +838,10 @@ async function handleScalarErrorResponse(
   await discardBody(dispatched);
   // A LIVE read of the memo, exactly as before: a concurrent call that learned this endpoint is
   // strict while we were awaiting must be seen here.
-  if (isStrictGatewayRejection(dispatched.status) && !strictShapeEndpoints.has(request.endpoint)) {
+  if (
+    isStrictGatewayRejection(dispatched.status) &&
+    !strictShapeModels.has(embeddingModelKey(request))
+  ) {
     log.write(
       activityLogEvent(
         // A step of the compatibility ladder, not a failure: the rung that ends it reports its own outcome.
@@ -819,17 +870,17 @@ function isStrictGatewayRejection(status: number): boolean {
   return status === 400 || status === 422;
 }
 
-// Once a minimal retry SUCCEEDS after a strict rejection, the endpoint's strictness is
+// Once a minimal retry SUCCEEDS after a strict rejection, strictness for that endpoint and model is
 // remembered so subsequent requests skip the doomed extras round trip — Knowledge Pod
 // indexing drives many batches, and re-discovering strictness per call would roughly
 // triple the request count against a strict gateway. The ladder itself stays in place as
 // the safety net; the memo only changes which rung is tried FIRST.
-const strictShapeEndpoints = new Set<string>();
-const arrayRejectingEndpoints = new Set<string>();
+const strictShapeModels = new Set<string>();
+const arrayRejectingModels = new Set<string>();
 
 export function resetStrictGatewayMemoForTests(): void {
-  strictShapeEndpoints.clear();
-  arrayRejectingEndpoints.clear();
+  strictShapeModels.clear();
+  arrayRejectingModels.clear();
   inputCharCaps.clear();
 }
 
@@ -847,7 +898,10 @@ const MAX_INPUT_TRUNCATIONS = 3;
 const INPUT_SIZE_REJECTION_STATUSES: ReadonlySet<number> = new Set([400, 413, 422, 500]);
 const inputCharCaps = new Map<string, number>();
 
-function inputCapKey(request: { readonly endpoint: string; readonly modelId: string }): string {
+function embeddingModelKey(request: {
+  readonly endpoint: string;
+  readonly modelId: string;
+}): string {
   return JSON.stringify([request.endpoint, request.modelId]);
 }
 
@@ -860,7 +914,7 @@ function truncateInput(input: string, maxChars: number): string {
 }
 
 function capInput(request: OpenAIEmbeddingBatchRequest, input: string): string {
-  const cap = inputCharCaps.get(inputCapKey(request));
+  const cap = inputCharCaps.get(embeddingModelKey(request));
   return cap === undefined ? input : truncateInput(input, cap);
 }
 
@@ -877,10 +931,10 @@ function isInputSizeRejection(
 }
 
 function rememberInputCap(request: OpenAIEmbeddingBatchRequest, acceptedChars: number): void {
-  inputCharCaps.set(inputCapKey(request), acceptedChars);
+  inputCharCaps.set(embeddingModelKey(request), acceptedChars);
   // The array was most likely rejected for this same oversized item, not for its shape: let the
   // next batch try the array again, now that its inputs are shortened before sending.
-  arrayRejectingEndpoints.delete(request.endpoint);
+  arrayRejectingModels.delete(embeddingModelKey(request));
 }
 
 async function requestMinimalShapeEmbedding(
@@ -915,8 +969,8 @@ async function requestMinimalShapeEmbedding(
     );
     return { ok: false, kind, status: dispatched.status };
   }
-  // Process-lifetime memo: from here on every request to this endpoint SKIPS the extras rung.
-  strictShapeEndpoints.add(request.endpoint);
+  // Process-lifetime memo: from here on every request for this model here skips the extras rung.
+  strictShapeModels.add(embeddingModelKey(request));
   log.write(
     activityLogEvent(EMBEDDING_ENDPOINT_STRICT_MEMOIZED_OPERATION, embeddingEnvelope(log, "info"), {
       endpointDigest,
@@ -1056,11 +1110,21 @@ async function decodeBatchSuccess(
   try {
     payload = await readJsonCapped(response);
   } catch {
+    built.settle?.(undefined, true);
     const kind = requestAbortKind(built);
     if (kind === "cancelled")
       return degradeToScalarAfterBatchFailure(request, deadlineAt, { ok: false, kind });
     return invalidBatchResponse(log, request, "body-unreadable", kind);
   }
+  built.settle?.(measuredPromptTokens(payload), true);
+  return decodeBatchItems(log, request, payload);
+}
+
+function decodeBatchItems(
+  log: ModelGatewayLogSink,
+  request: OpenAIEmbeddingBatchRequest,
+  payload: unknown,
+): OpenAIEmbeddingBatchOutcome {
   if (!isRecord(payload) || !Array.isArray(payload.data)) {
     return invalidBatchResponse(log, request, "no-data-array");
   }
@@ -1150,7 +1214,7 @@ async function degradeToScalarAfterBatchFailure(
       { endpointDigest, inputCount },
     ),
   );
-  const capBefore = inputCharCaps.get(inputCapKey(request));
+  const capBefore = inputCharCaps.get(embeddingModelKey(request));
   const scalar = await requestScalarFallbackBatch(request, deadlineAt);
   // Partial progress is the same evidence as full success: items DID embed one at a time, so
   // the array shape is the problem. Returning the scalar outcome also keeps the completed
@@ -1172,9 +1236,9 @@ async function degradeToScalarAfterBatchFailure(
   // free to try the array again.
   // Nor does a batch whose ladder had to SHORTEN an item: the array failed for that item's size,
   // and the next batch sends shortened inputs.
-  const learnedInputCap = inputCharCaps.get(inputCapKey(request)) !== capBefore;
+  const learnedInputCap = inputCharCaps.get(embeddingModelKey(request)) !== capBefore;
   const memoized = failure.kind !== "rate-limited" && !learnedInputCap;
-  if (memoized) arrayRejectingEndpoints.add(request.endpoint);
+  if (memoized) arrayRejectingModels.add(embeddingModelKey(request));
   log.write(
     activityLogEvent(
       EMBEDDING_BATCH_DEGRADED_OPERATION,
@@ -1230,7 +1294,7 @@ async function requestCappedEmbeddingBatch(
   const endpointDigest = embeddingEndpointDigest(request.endpoint);
   const inputCount = request.inputs.length;
   const deadlineAt = Date.now() + ladderDeadlineMs(inputCount, request.timeoutMs);
-  if (arrayRejectingEndpoints.has(request.endpoint)) {
+  if (arrayRejectingModels.has(embeddingModelKey(request))) {
     // The memo means this process already proved the array shape unusable here: every batch from
     // now on costs N round-trips instead of one, which is the throughput cliff an operator
     // chasing "indexing got slow after a restart" needs to see named.
@@ -1242,7 +1306,7 @@ async function requestCappedEmbeddingBatch(
     );
     return await requestScalarFallbackBatch(request, deadlineAt);
   }
-  const minimalShape = strictShapeEndpoints.has(request.endpoint);
+  const minimalShape = strictShapeModels.has(embeddingModelKey(request));
   const built = buildBatchRequest(request, minimalShape);
   logBatchDispatch(log, request, built, minimalShape);
   const dispatched = await dispatch(built, request.fetchImpl, request.egress, log);
@@ -1270,7 +1334,7 @@ async function handleBatchErrorResponse(
   const endpointDigest = embeddingEndpointDigest(request.endpoint);
   const inputCount = request.inputs.length;
   const strictRejection = isStrictGatewayRejection(dispatched.status);
-  if (strictRejection && !strictShapeEndpoints.has(request.endpoint)) {
+  if (strictRejection && !strictShapeModels.has(embeddingModelKey(request))) {
     log.write(
       activityLogEvent(
         // A step of the compatibility ladder, not a failure: the rung that ends it reports its own outcome.
@@ -1318,7 +1382,7 @@ async function requestMinimalShapeEmbeddingBatch(
     });
   }
   if (dispatched.ok) {
-    strictShapeEndpoints.add(request.endpoint);
+    strictShapeModels.add(embeddingModelKey(request));
     log.write(
       activityLogEvent(
         EMBEDDING_ENDPOINT_STRICT_MEMOIZED_OPERATION,
@@ -1348,8 +1412,8 @@ async function requestMinimalShapeEmbeddingBatch(
   );
 }
 
-// The single place that records "this endpoint rejects the ARRAY shape itself". Both strict
-// rejection paths — the already-memoized strict endpoint and the minimal-shape retry that is
+// The single place that records "this model here rejects the ARRAY shape itself". Both strict
+// rejection paths — the already-memoized strict model and the minimal-shape retry that is
 // rejected in turn — reach the identical decision, and a fail-safe rule kept in two copies drifts:
 // a change to the memo key, the reason label, or the event fields would otherwise have to be
 // applied twice for the two paths to keep reporting the same decision the same way.
@@ -1359,7 +1423,7 @@ async function degradeToScalarsForArrayRejectingEndpoint(
   status: number,
   log: ModelGatewayLogSink,
 ): Promise<OpenAIEmbeddingBatchOutcome> {
-  arrayRejectingEndpoints.add(request.endpoint);
+  arrayRejectingModels.add(embeddingModelKey(request));
   log.write(
     activityLogEvent(
       EMBEDDING_BATCH_ARRAY_UNSUPPORTED_OPERATION,
@@ -1471,6 +1535,7 @@ function scalarLadderRequest(
       : {}),
     modelId: request.modelId,
     input,
+    reserveAttempt: request.reserveAttempt,
     ...(request.log !== undefined ? { log: request.log } : {}),
     // The batch's correlation id rides down to every per-item request: without it the ladder's N
     // scalar calls read as unrelated traffic next to the batch line that spawned them.

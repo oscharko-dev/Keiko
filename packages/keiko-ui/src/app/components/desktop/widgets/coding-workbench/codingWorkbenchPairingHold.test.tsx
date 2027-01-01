@@ -64,14 +64,14 @@ describe("CodingWorkbenchPairingHold (#3880)", () => {
       </CodingWorkbenchPairingHold>,
     );
 
-    expect(screen.getByRole("note")).toHaveTextContent(MCP_UNAVAILABLE_TEXT);
+    expect(screen.getByRole("region", { name: MCP_UNAVAILABLE_TEXT })).toBeVisible();
     expect(reports).toHaveLength(1);
   });
 
   it("holds nothing outside a hold and records nothing", () => {
     render(<McpServersView mcp={UNAVAILABLE_MCP} />);
 
-    expect(screen.getByRole("note")).toHaveTextContent(MCP_UNAVAILABLE_TEXT);
+    expect(screen.getByRole("region", { name: MCP_UNAVAILABLE_TEXT })).toBeVisible();
     expect(reports).toEqual([]);
   });
 });

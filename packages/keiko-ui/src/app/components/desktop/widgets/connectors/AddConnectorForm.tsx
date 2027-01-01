@@ -1,5 +1,6 @@
 "use client";
 
+import { ConnectorMessage } from "./ConnectorMessage";
 import { Button } from "../shared/Button";
 
 import {
@@ -241,6 +242,13 @@ function standaloneFailure(error: unknown, t: ReturnType<typeof useTranslate>): 
   return error instanceof ApiError ? error.message : t("atlassianConnectors.retry");
 }
 
+function withoutFieldError(errors: FieldErrors, name: TextFieldName): FieldErrors {
+  if (errors[name] === undefined) return errors;
+  const remaining = { ...errors };
+  delete remaining[name];
+  return remaining;
+}
+
 function useAddConnectorEntry(
   client: AddConnectorClient,
   onCreated: (metadata: AtlassianConnectorMetadata) => void,
@@ -255,6 +263,7 @@ function useAddConnectorEntry(
   const [errors, setErrors] = useState<FieldErrors>({});
   const setText = (name: TextFieldName, value: string): void => {
     setFields((current) => ({ ...current, [name]: value }));
+    setErrors((previous) => withoutFieldError(previous, name));
   };
   const submit = (event: SubmitEvent): void => {
     event.preventDefault();
@@ -374,7 +383,7 @@ function EntryFieldsView({
 function submitLabelKey(busy: boolean, jiraLive: boolean, verifying: boolean): MessageKey {
   if (busy && verifying) return "atlassianConnectors.verify.verifying";
   if (busy) return "atlassianConnectors.add.saving";
-  return jiraLive ? "atlassianConnectors.live.add" : "atlassianConnectors.add.submit";
+  return jiraLive ? "atlassianConnectors.live.connect" : "atlassianConnectors.add.submit";
 }
 
 function EntryForm({
@@ -396,9 +405,7 @@ function EntryForm({
     >
       <EntryFieldsView controller={controller} prefix={prefix} />
       {submitError !== undefined ? (
-        <p className="acx-error" role="alert">
-          {submitError}
-        </p>
+        <ConnectorMessage tone="danger">{submitError}</ConnectorMessage>
       ) : null}
       <div className="acx-actions">
         <Button type="submit" variant="primary" disabled={busy}>
@@ -446,11 +453,7 @@ function VerifyPhase({
           {t("common.close")}
         </Button>
       </div>
-      {error !== undefined ? (
-        <p className="acx-error" role="alert">
-          {error}
-        </p>
-      ) : null}
+      {error !== undefined ? <ConnectorMessage tone="danger">{error}</ConnectorMessage> : null}
       {status !== undefined ? <VerifyConnectionStatus status={status} /> : null}
     </div>
   );

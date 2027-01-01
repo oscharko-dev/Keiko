@@ -1,9 +1,6 @@
 import { useState, type ComponentType, type ReactNode } from "react";
 
-/**
- * The first-run dialog leaves as soon as the model catalog answers, which is right after a clean
- * setup. A result with findings must be read first, so the dialog then stays until Keiko reloads.
- */
+// A catalog refresh can remove the setup requirement before the person reads the saved result.
 export function FirstRunGatewaySetup({
   needed,
   Dialog,

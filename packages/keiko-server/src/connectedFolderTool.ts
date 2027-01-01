@@ -30,6 +30,7 @@ import {
   type WorkspaceIndex,
 } from "@oscharko-dev/keiko-workspace";
 import { object, text } from "@oscharko-dev/keiko-connectors/jira-tool-schemas";
+import { PROTECTED_DOCUMENT_REASON } from "./connected-document-reader.js";
 import { CONNECTED_FOLDER_FILES_TOOL } from "./connectedFolderToolName.js";
 import {
   isConnectedFolderToolFault,
@@ -216,8 +217,7 @@ const REFUSAL_NEXT_STEPS: Readonly<Record<ConnectedFolderToolRefusal, string>> =
   "not-text": "That file is not text and cannot be read. Choose another file.",
   "no-text-layer":
     "That document has no text layer: it holds scanned pages or images and there is no text recognition. Tell the person that this file cannot be read and why.",
-  encrypted:
-    "That document is password-protected. Tell the person that this file cannot be read and why.",
+  encrypted: `That document is ${PROTECTED_DOCUMENT_REASON}. Tell the person that this file cannot be read and why.`,
   damaged: "That document is damaged. Tell the person that this file cannot be read and why.",
   "too-large": "That document is too large to read. Tell the person that and choose another file.",
   unreadable: "That file cannot be read right now. Choose another file or say what is missing.",

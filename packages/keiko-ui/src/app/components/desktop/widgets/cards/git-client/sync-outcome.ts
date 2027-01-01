@@ -27,6 +27,7 @@ export interface SyncOutcomeView {
   readonly message: string;
   // Drives BOTH the colour and the live-region role, so a failure can never be announced as a status.
   readonly failed: boolean;
+  readonly deletedUpstream?: { readonly ref: string; readonly sourceBranch?: string | undefined };
 }
 
 interface OutcomePresentation {
@@ -92,6 +93,7 @@ const PUBLISH_REJECTION_LABEL: Readonly<Record<string, MessageKey>> = {
   "protected-ref": "gitClientWindow.sync.rejection.protectedRef",
   "certificate-not-trusted": "gitClientWindow.sync.rejection.certificateNotTrusted",
   "remote-unavailable": "gitClientWindow.sync.rejection.remoteUnavailable",
+  "no-answer": "gitClientWindow.sync.rejection.noAnswer",
   unknown: "gitClientWindow.sync.rejection.unknown",
 };
 

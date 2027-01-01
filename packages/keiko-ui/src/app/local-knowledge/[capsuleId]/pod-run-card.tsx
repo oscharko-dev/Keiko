@@ -5,6 +5,7 @@
 // large documents of the run, how long it runs and, once the numbers are steady, about how long is
 // left. It reads only the detail the 2 s poll already fetched, and it shows only what that proves.
 
+import { FileTypeIcon } from "../../components/desktop/files/FileTypeIcon";
 import type { ReactNode } from "react";
 import type {
   CapsuleLargeDocumentHealth,
@@ -21,6 +22,7 @@ import {
 } from "../local-knowledge-i18n";
 import {
   currentLargeDocument,
+  currentDocumentNumber,
   estimableStep,
   finishedDocuments,
   isActiveLargeDocument,
@@ -34,6 +36,7 @@ import { roundElapsed, roundRemaining } from "../run-eta";
 import { spanText } from "../run-span-text";
 import { useRunEstimates, type MeasuredStep } from "../use-run-estimate";
 import styles from "../pod-row.module.css";
+import { oneOr } from "../counted-key";
 
 // PascalCase names for the shared glyphs used as JSX components here.
 const { check: CheckIcon, clock: ClockIcon, files: FilesIcon } = Icons;
@@ -66,10 +69,14 @@ function stepValue(
   const n = (value: number): string => formatCount(value, locale);
   if (step.key === "read") {
     return doc.totalPages === undefined
-      ? t("localKnowledge.run.pages", { count: n(doc.processedPages) })
-      : t("localKnowledge.run.pagesOf", { done: n(doc.processedPages), total: n(doc.totalPages) });
+      ? t(oneOr(doc.processedPages, "localKnowledge.run.pages"), { count: n(doc.processedPages) })
+      : t(oneOr(doc.totalPages, "localKnowledge.run.pagesOf"), {
+          done: n(doc.processedPages),
+          total: n(doc.totalPages),
+        });
   }
-  if (step.key === "split") return t("localKnowledge.run.passages", { count: n(doc.chunkCount) });
+  if (step.key === "split")
+    return t(oneOr(doc.chunkCount, "localKnowledge.run.passages"), { count: n(doc.chunkCount) });
   const ratio = share(doc.embeddedChunkCount, doc.chunkCount) ?? 0;
   return t("localKnowledge.run.searchable", {
     done: n(doc.embeddedChunkCount),
@@ -122,7 +129,7 @@ function LargeDocumentCard({
   return (
     <div className={styles.cmpRunCard} data-testid="pod-run-document">
       <div className={styles.cmpRunDoc}>
-        <FilesIcon size={15} />
+        <FileTypeIcon name={doc.safeDisplayName} size={16} />
         <span className={styles.cmpName}>{doc.safeDisplayName}</span>
         <span>{doc.sizeBytes === undefined ? "" : formatBytes(doc.sizeBytes, locale)}</span>
       </div>
@@ -154,7 +161,10 @@ function LargeDocumentList({ health }: { readonly health: CapsuleLargeDocumentHe
         return (
           <li key={String(doc.documentId)} data-status={now ? "now" : "done"}>
             {now ? <ClockIcon size={13} /> : <CheckIcon size={13} />}
-            <span>{doc.safeDisplayName}</span>
+            <span>
+              <FileTypeIcon name={doc.safeDisplayName} size={14} inline />
+              {doc.safeDisplayName}
+            </span>
             <span>{t(now ? "localKnowledge.run.now" : "localKnowledge.run.done")}</span>
           </li>
         );
@@ -223,21 +233,42 @@ function RunProgressLine({
   );
 }
 
-export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
-  const t = useTranslate();
-  const health = detail?.largeDocumentHealth;
-  const doc = currentLargeDocument(health?.progress ?? []);
-  const estimates = useRunEstimates(measuredSteps(doc), detail);
-  const { startedAt, finished, total } = runDocuments(detail);
-  // Only real numbers: how long it runs shows once the run's own start is read, never a guess.
-  const time =
-    startedAt === undefined ? undefined : timeLine(now - startedAt, estimates.get("document"), t);
+function passageProgress(
+  staged: NonNullable<CapsuleDetail["replacementProgress"]>,
+  locale: string,
+  t: I18nTranslate,
+): ReactNode {
   return (
-    <section
-      className={styles.cmpRun}
-      aria-label={t("localKnowledge.run.region")}
-      data-testid="pod-run"
-    >
+    <div>
+      <output className={styles.cmpName}>
+        {t("localKnowledge.migration.state.reindexing", {
+          embedded: formatCount(staged.embedded, locale),
+          total: formatCount(staged.total, locale),
+        })}
+      </output>
+      <Bar value={share(staged.embedded, staged.total) ?? 0} />
+    </div>
+  );
+}
+
+function documentProgress(
+  { finished, total }: RunDocuments,
+  large: boolean,
+  t: I18nTranslate,
+): ReactNode {
+  return (
+    <>
+      {!large && finished < total ? (
+        <div className={styles.cmpRunDoc}>
+          <FilesIcon size={15} />
+          <span className={styles.cmpName}>
+            {t("localKnowledge.pod.meta.runDocument", {
+              current: currentDocumentNumber(finished, total),
+              total,
+            })}
+          </span>
+        </div>
+      ) : null}
       {/* One document has no documents bar: it would stand at 0 % while its steps advance. */}
       {total > 1 ? (
         <div
@@ -247,6 +278,31 @@ export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
           <Bar value={finished / total} />
         </div>
       ) : null}
+    </>
+  );
+}
+
+export function PodRunCard({ detail, now }: PodRunCardProps): ReactNode {
+  const t = useTranslate();
+  const locale = useLocale();
+  const health = detail?.largeDocumentHealth;
+  const staged = detail?.replacementProgress;
+  const doc = staged === undefined ? currentLargeDocument(health?.progress ?? []) : undefined;
+  const estimates = useRunEstimates(measuredSteps(doc), detail);
+  const documents = runDocuments(detail);
+  const { startedAt } = documents;
+  // Only real numbers: how long it runs shows once the run's own start is read, never a guess.
+  const time =
+    startedAt === undefined ? undefined : timeLine(now - startedAt, estimates.get("document"), t);
+  return (
+    <section
+      className={styles.cmpRun}
+      aria-label={t("localKnowledge.run.region")}
+      data-testid="pod-run"
+    >
+      {staged === undefined
+        ? documentProgress(documents, doc !== undefined, t)
+        : passageProgress(staged, locale, t)}
       <RunProgressLine doc={doc} time={time} />
       {health === undefined ? null : <LargeDocumentList health={health} />}
       {detail === null ? null : (

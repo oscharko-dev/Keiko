@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { pushDestinationText } from "./chatGitWritePlans.js";
+import { pushDestinationText } from "./gitDestinationReview.js";
 
 // The push card names where a push goes as a person reads it: host and path, never the user name,
 // password, query or fragment a remote URL may carry (#4615).

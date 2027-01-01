@@ -17,8 +17,14 @@ import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { AnchorHTMLAttributes, ReactNode } from "react";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi, type MockInstance } from "vitest";
 import * as knowledgeApi from "@/lib/local-knowledge-api";
+import {
+  defaultAtlassianConnectorsClient,
+  type AtlassianConnectorMetadata,
+} from "@/lib/atlassian-connectors-api";
+import * as gitHubConnectorsApi from "@/lib/github-connectors-api";
+import * as gitHubPodsApi from "@/lib/github-pods-api";
 import { ConnectorGraph } from "./connector-graph";
 import { ApiError } from "@/lib/api";
 import {
@@ -43,6 +49,7 @@ import type {
   KnowledgeCapsuleId,
   CapsuleLifecycleState,
 } from "@oscharko-dev/keiko-contracts";
+import type { GitHubPodView } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import {
   resetClientDiagnosticWriter,
@@ -90,6 +97,10 @@ beforeEach(() => {
     needed: false,
     pods: [],
   });
+  // Jira and GitHub answer that they have no Pod; a test about their reads holds or fails them.
+  vi.spyOn(defaultAtlassianConnectorsClient, "listConnectors").mockResolvedValue([]);
+  vi.spyOn(gitHubPodsApi, "listGitHubPods").mockResolvedValue([]);
+  vi.spyOn(gitHubConnectorsApi, "listGitHubConnections").mockResolvedValue({ connections: [] });
 });
 
 afterEach(() => {
@@ -290,7 +301,7 @@ describe("ConnectorGraph — empty state", () => {
     await user.click(screen.getByRole("button", { name: /create your first Knowledge Pod/i }));
 
     expect(promptSpy).not.toHaveBeenCalled();
-    expect(screen.getByRole("dialog", { name: /create Knowledge Pod/i })).toBeInTheDocument();
+    expect(screen.getByRole("dialog", { name: /new Knowledge Pod/i })).toBeInTheDocument();
     promptSpy.mockRestore();
   });
 
@@ -308,16 +319,405 @@ describe("ConnectorGraph — empty state", () => {
     });
     await user.click(createButton);
 
-    const dialog = await screen.findByRole("dialog", { name: "Knowledge Pod erstellen" });
+    const dialog = await screen.findByRole("dialog", { name: "Neuer Knowledge Pod" });
     await waitFor(() => {
       expect(within(dialog).getByText(/Benenne diesen Knowledge Pod/i)).toBeInTheDocument();
     });
-    expect(within(dialog).getByLabelText(/Anzeigename des Knowledge Pod/i)).toBeInTheDocument();
+    expect(within(dialog).getByLabelText(/^Name$/u)).toBeInTheDocument();
     expect(within(dialog).queryByRole("radiogroup")).toBeNull();
     expect(screen.queryByRole("button", { name: "HTML-Handbuch hinzufügen" })).toBeNull();
-    expect(
-      within(dialog).getByRole("button", { name: "Knowledge Pod erstellen" }),
-    ).toBeInTheDocument();
+    expect(within(dialog).getByRole("button", { name: "Pod erstellen" })).toBeInTheDocument();
+  });
+});
+
+// FU-1223-04.10: "No Knowledge Pods yet" is a statement about every kind of Pod. It may be made only
+// once each list was read, and never about a list that is still being read or could not be read.
+describe.each(["Jira", "GitHub"] as const)("ConnectorGraph — %s list not read", (kind) => {
+  const readOf = (): MockInstance<() => Promise<readonly never[]>> =>
+    (kind === "Jira"
+      ? vi.spyOn(defaultAtlassianConnectorsClient, "listConnectors")
+      : vi.spyOn(gitHubPodsApi, "listGitHubPods")) as unknown as MockInstance<
+      () => Promise<readonly never[]>
+    >;
+  const loadingLine = (): HTMLElement | null => screen.queryByText("Loading Knowledge Pods...");
+
+  /** Renders the overview and waits until the person's own list has been read, without a pod. */
+  async function renderWithOwnListRead(): Promise<void> {
+    const own = holdRead<CapsulesResponse>();
+    render(
+      <ConnectorGraph
+        fetchCapsulesImpl={() => own.promise}
+        fetchCapsuleSetsImpl={fetchSetsWith([])}
+      />,
+    );
+    await act(async () => own.resolve({ capsules: [] }));
+  }
+
+  it("says that the Pods are loading until the list was read, then that there are none", async () => {
+    const held = holdRead<readonly never[]>();
+    readOf().mockReturnValue(held.promise);
+    await renderWithOwnListRead();
+
+    expect(screen.queryByTestId("empty-state")).toBeNull();
+    expect(loadingLine()).toBeVisible();
+    expect(screen.getByRole("region", { name: "All pods" })).toHaveAttribute("aria-busy", "true");
+
+    await act(async () => held.resolve([]));
+    expect(await screen.findByTestId("empty-state")).toBeVisible();
+    expect(loadingLine()).toBeNull();
+    expect(screen.getByRole("region", { name: "All pods" })).toHaveAttribute("aria-busy", "false");
+  });
+
+  it("leaves a failed list to its group, also while Retry reads it again", async () => {
+    const user = userEvent.setup();
+    const held = holdRead<readonly never[]>();
+    readOf().mockRejectedValueOnce(new Error("offline")).mockReturnValue(held.promise);
+    await renderWithOwnListRead();
+
+    const group = await screen.findByRole("region", { name: kind });
+    expect(await within(group).findByRole("alert")).toBeVisible();
+    await waitFor(() => expect(loadingLine()).toBeNull());
+    expect(screen.queryByTestId("empty-state")).toBeNull();
+
+    await user.click(within(group).getByRole("button", { name: "Retry" }));
+    expect(within(group).queryByRole("alert")).toBeNull();
+    expect(screen.queryByTestId("empty-state")).toBeNull();
+    expect(loadingLine()).toBeNull();
+
+    await act(async () => held.resolve([]));
+    expect(await screen.findByTestId("empty-state")).toBeVisible();
+  });
+
+  it("keeps the empty state while a list known to be empty is refreshed, until that fails", async () => {
+    const read = readOf();
+    await renderWithOwnListRead();
+    expect(await screen.findByTestId("empty-state")).toBeVisible();
+
+    const held = holdRead<readonly never[]>();
+    read.mockReturnValue(held.promise);
+    act(() => {
+      window.dispatchEvent(new Event("focus"));
+    });
+    expect(screen.getByTestId("empty-state")).toBeVisible();
+    expect(loadingLine()).toBeNull();
+
+    await act(async () => held.reject(new Error("offline")));
+    await waitFor(() => expect(screen.queryByTestId("empty-state")).toBeNull());
+  });
+
+  it("shows the person's own Pods at once while the list is still being read", async () => {
+    readOf().mockReturnValue(holdRead<readonly never[]>().promise);
+    render(<ConnectorGraph fetchCapsulesImpl={fetchWith([makeCapsule()])} />);
+    expect(await screen.findByRole("list", { name: "Knowledge Pod list" })).toBeVisible();
+    expect(loadingLine()).toBeNull();
+    expect(screen.queryByTestId("empty-state")).toBeNull();
+  });
+});
+
+const JIRA_POD: AtlassianConnectorMetadata = {
+  schemaVersion: "1",
+  authRef: "synthetic-ref",
+  provider: "jira",
+  deployment: "data-center",
+  authScheme: "bearer-pat",
+  generation: 1,
+  displayName: "Lab Jira",
+  baseUrl: "https://jira.example.invalid",
+  createdAt: 1,
+  livePod: {
+    kind: "jira-live",
+    podId: "pod-one",
+    authenticationGeneration: 1,
+    verificationRevision: 1,
+    verificationInProgress: false,
+    verificationStatus: "ok",
+    capabilities: ["live-read"],
+  },
+};
+const GITHUB_POD: GitHubPodView = {
+  id: "ce709380-30d3-4f4a-9c44-507157a34269",
+  generation: 1,
+  revision: 1,
+  displayName: "Lab GitHub",
+  connection: { id: "github:ce709380-30d3-4f4a-9c44-507157a34269", generation: 1 },
+  connectionCurrent: true,
+  repositories: [],
+  defaultRepositoryId: 1,
+  templateSource: { kind: "repository" },
+};
+
+/** The next reads of one kind's list, for a test to hold, fail or answer, and one Pod of it. */
+function connectorList(kind: "Jira" | "GitHub"): {
+  readonly read: MockInstance<() => Promise<readonly unknown[]>>;
+  readonly pods: readonly unknown[];
+} {
+  const read =
+    kind === "Jira"
+      ? vi.spyOn(defaultAtlassianConnectorsClient, "listConnectors")
+      : vi.spyOn(gitHubPodsApi, "listGitHubPods");
+  return {
+    read: read as unknown as MockInstance<() => Promise<readonly unknown[]>>,
+    pods: kind === "Jira" ? [JIRA_POD] : [GITHUB_POD],
+  };
+}
+
+/** The window gets the focus back, which reads the Jira and GitHub lists again. */
+async function refreshConnectorLists(): Promise<void> {
+  await act(async () => {
+    window.dispatchEvent(new Event("focus"));
+  });
+}
+
+it("announces the processing count in German", async () => {
+  window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+  render(
+    <I18nProvider>
+      <ConnectorGraph
+        fetchCapsulesImpl={fetchWith([makeCapsule({ lifecycleState: "indexing" })])}
+      />
+    </I18nProvider>,
+  );
+  await waitFor(() => expect(podSummary()).toBe("1 Knowledge Pod, 1 wird eingelesen"));
+});
+
+it("does not announce an interrupted pod as being processed", async () => {
+  const interrupted = makeCapsule({
+    lifecycleState: "indexing",
+    latestRun: {
+      status: "running",
+      startedAt: 1_000,
+      totalDocuments: 1,
+      processedDocuments: 0,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+      resumeJobId: "job-2",
+      resumableDocuments: 1,
+    },
+  });
+  render(<ConnectorGraph fetchCapsulesImpl={fetchWith([interrupted])} />);
+  await waitFor(() => expect(podSummary()).toBe("1 Knowledge Pod"));
+});
+
+/** The overview's one summary for screen readers. */
+function podSummary(): string | null | undefined {
+  return screen
+    .getAllByRole("status")
+    .find((status) => status.classList.contains("visually-hidden"))?.textContent;
+}
+
+// FU-1223-04.10: what a screen reader hears counts every kind of Pod, and it never hears that
+// there are none while a list is unread.
+describe.each(["Jira", "GitHub"] as const)("ConnectorGraph — summary with the %s list", (kind) => {
+  it("stays silent at 0 until the list was read, then says 0", async () => {
+    const held = holdRead<readonly unknown[]>();
+    connectorList(kind).read.mockReturnValue(held.promise);
+    const own = holdRead<CapsulesResponse>();
+    render(<ConnectorGraph fetchCapsulesImpl={() => own.promise} />);
+    await act(async () => own.resolve({ capsules: [] }));
+    expect(podSummary()).toBe("");
+
+    await act(async () => held.resolve([]));
+    expect(podSummary()).toBe("0 Knowledge Pods");
+  });
+
+  it("stays silent at 0 when the list failed, also while Retry reads it again", async () => {
+    const user = userEvent.setup();
+    const held = holdRead<readonly unknown[]>();
+    const { read } = connectorList(kind);
+    read.mockRejectedValueOnce(new Error("offline")).mockReturnValue(held.promise);
+    render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+    const group = await screen.findByRole("region", { name: kind });
+    await waitFor(() => expect(screen.queryByText("Loading Knowledge Pods...")).toBeNull());
+    expect(podSummary()).toBe("");
+
+    await user.click(within(group).getByRole("button", { name: "Retry" }));
+    expect(podSummary()).toBe("");
+    await act(async () => held.resolve([]));
+    expect(podSummary()).toBe("0 Knowledge Pods");
+  });
+
+  it.each(["en", "de"])("counts the Pod when only this list holds one (%s)", async (locale) => {
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const { read, pods } = connectorList(kind);
+    read.mockResolvedValue(pods);
+    render(
+      <I18nProvider>
+        <ConnectorGraph fetchCapsulesImpl={emptyFetch} />
+      </I18nProvider>,
+    );
+    await screen.findByRole("region", { name: kind });
+    await waitFor(() => expect(podSummary()).toBe("1 Knowledge Pod"));
+  });
+
+  it("adds the Pod to the person's own, which it says while the list is still read", async () => {
+    const { read, pods } = connectorList(kind);
+    const held = holdRead<readonly unknown[]>();
+    read.mockReturnValue(held.promise);
+    render(<ConnectorGraph fetchCapsulesImpl={fetchWith([makeCapsule()])} />);
+    await waitFor(() => expect(podSummary()).toBe("1 Knowledge Pod"));
+
+    await act(async () => held.resolve(pods));
+    expect(podSummary()).toBe("2 Knowledge Pods");
+  });
+
+  it("speaks from outside the list region, whose busy state would hold it back", async () => {
+    const { read, pods } = connectorList(kind);
+    read.mockResolvedValue(pods);
+    render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+    const summary = await screen.findByText("1 Knowledge Pod");
+    expect(screen.getByRole("region", { name: "All pods" })).not.toContainElement(summary);
+  });
+});
+
+// FU-1223-04.10: the empty state leaves by itself when a refresh changes what is known. The
+// keyboard focus its button held goes to the page heading, whatever made the empty state leave.
+describe("ConnectorGraph — focus when the empty state leaves", () => {
+  async function focusCreateFirst(): Promise<void> {
+    const button = await screen.findByRole("button", { name: "Create your first Knowledge Pod" });
+    act(() => button.focus());
+    expect(button).toHaveFocus();
+  }
+  const pageHeading = (): HTMLElement =>
+    screen.getByRole("heading", { level: 1, name: "Knowledge Pods" });
+  const emptyStateLeft = (): Promise<void> =>
+    waitFor(() => expect(screen.queryByTestId("empty-state")).toBeNull());
+
+  describe.each(["Jira", "GitHub"] as const)("after a refresh of the %s list", (kind) => {
+    it("goes to the page heading when the refresh fails", async () => {
+      render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+      await focusCreateFirst();
+      connectorList(kind).read.mockRejectedValue(new Error("offline"));
+      await refreshConnectorLists();
+      await emptyStateLeft();
+      expect(pageHeading()).toHaveFocus();
+    });
+
+    it("goes to the page heading when the refresh finds a Pod", async () => {
+      render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+      await focusCreateFirst();
+      const { read, pods } = connectorList(kind);
+      read.mockResolvedValue(pods);
+      await refreshConnectorLists();
+      await emptyStateLeft();
+      expect(pageHeading()).toHaveFocus();
+    });
+
+    it("leaves a focus that is elsewhere alone", async () => {
+      render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+      await focusCreateFirst();
+      const menu = screen.getByRole("button", { name: "Create pod" });
+      act(() => menu.focus());
+      connectorList(kind).read.mockRejectedValue(new Error("offline"));
+      await refreshConnectorLists();
+      await emptyStateLeft();
+      expect(menu).toHaveFocus();
+    });
+
+    it("goes to the page heading from the create dialog the button opened", async () => {
+      const user = userEvent.setup();
+      render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+      await focusCreateFirst();
+      await user.keyboard("{Enter}");
+      const dialog = screen.getByRole("dialog", { name: "New Knowledge Pod" });
+      connectorList(kind).read.mockRejectedValue(new Error("offline"));
+      await refreshConnectorLists();
+      await emptyStateLeft();
+      expect(within(dialog).getByRole("textbox")).toHaveFocus();
+
+      await user.keyboard("{Escape}");
+      await waitFor(() => expect(pageHeading()).toHaveFocus());
+    });
+  });
+
+  it("goes to the page heading when a refresh of the person's own list fails", async () => {
+    const fetchCapsulesImpl = vi.fn(emptyFetch);
+    render(<ConnectorGraph fetchCapsulesImpl={fetchCapsulesImpl} />);
+    await focusCreateFirst();
+    fetchCapsulesImpl.mockRejectedValue(new Error("offline"));
+    requestOverview();
+    await emptyStateLeft();
+    expect(pageHeading()).toHaveFocus();
+  });
+});
+
+// FU-1223-04.10: the design page said that the window says "loading" until every list was read.
+// Each sentence it has now is held to the window here.
+describe("ConnectorGraph — what the design page says about loading", () => {
+  const loading = (): HTMLElement | null => screen.queryByText("Loading Knowledge Pods...");
+  function overviewText(): string {
+    const page = readFileSync(
+      resolve(
+        dirname(fileURLToPath(import.meta.url)),
+        "../../../../../design-system/knowledge-pods.html",
+      ),
+      "utf8",
+    );
+    const start = page.indexOf('<section class="sec" id="overview">');
+    return page.slice(start, page.indexOf("</p>", start)).replace(/\s+/gu, " ");
+  }
+
+  it("promises loading beside a failed own list to nobody, and shows none", async () => {
+    expect(overviewText()).toContain(
+      "That second case needs the person's own list to have been read: after it failed, only its own message speaks.",
+    );
+    const { read } = connectorList("Jira");
+    read.mockReturnValue(holdRead<never>().promise);
+    render(
+      <ConnectorGraph fetchCapsulesImpl={vi.fn(() => Promise.reject(new Error("offline")))} />,
+    );
+    await screen.findByRole("button", { name: "Retry loading Knowledge Pods" });
+    expect(loading()).toBeNull();
+  });
+
+  it("says loading while the person's own list is first read or retried, beside a Jira Pod too", async () => {
+    expect(overviewText()).toContain(
+      "The window says that the pods are loading while the person's own list is read for the first time or by Retry,",
+    );
+    const { read, pods } = connectorList("Jira");
+    read.mockResolvedValue(pods);
+    const own = holdRead<CapsulesResponse>();
+    const fetchCapsulesImpl = vi.fn(() => own.promise);
+    render(<ConnectorGraph fetchCapsulesImpl={fetchCapsulesImpl} />);
+    await screen.findByRole("region", { name: "Jira" });
+    expect(loading()).toBeVisible();
+
+    await act(async () => own.reject(new Error("offline")));
+    expect(loading()).toBeNull();
+    fetchCapsulesImpl.mockReturnValue(holdRead<CapsulesResponse>().promise);
+    await userEvent.click(screen.getByRole("button", { name: "Retry loading Knowledge Pods" }));
+    expect(loading()).toBeVisible();
+  });
+
+  it("says loading for a first Jira or GitHub read only while no pod is shown", async () => {
+    expect(overviewText()).toContain(
+      "and while the Jira or GitHub list is read for the first time and no pod is shown yet.",
+    );
+    // Jira failed and says so itself; GitHub is still unread.
+    connectorList("Jira").read.mockRejectedValue(new Error("offline"));
+    connectorList("GitHub").read.mockReturnValue(holdRead<readonly unknown[]>().promise);
+    const fetchCapsulesImpl = vi.fn(emptyFetch);
+    render(<ConnectorGraph fetchCapsulesImpl={fetchCapsulesImpl} />);
+    const jira = await screen.findByRole("region", { name: "Jira" });
+    expect(await within(jira).findByRole("alert")).toBeVisible();
+    expect(loading()).toBeVisible();
+
+    fetchCapsulesImpl.mockImplementation(fetchWith([makeCapsule()]));
+    requestOverview();
+    await screen.findByRole("list", { name: "Knowledge Pod list" });
+    expect(loading()).toBeNull();
+  });
+
+  it("leaves a list that could not be read to its own message", async () => {
+    expect(overviewText()).toContain(
+      "A list that could not be read says so itself: Jira and GitHub in their group, the person's own list in a message above the list.",
+    );
+    expect(overviewText()).not.toContain("Until then the window says that the pods are loading");
+    connectorList("GitHub").read.mockRejectedValue(new Error("offline"));
+    render(<ConnectorGraph fetchCapsulesImpl={() => Promise.reject(new Error("offline"))} />);
+    const gitHub = await screen.findByRole("region", { name: "GitHub" });
+    expect(await within(gitHub).findByRole("alert")).toBeVisible();
+    await waitFor(() => expect(screen.getAllByRole("alert")).toHaveLength(2));
+    expect(loading()).toBeNull();
   });
 });
 
@@ -363,7 +763,7 @@ describe("ConnectorGraph — with capsules", () => {
     const user = userEvent.setup();
     render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    expect(screen.getByRole("dialog", { name: "Create Knowledge Pod" })).toBeVisible();
+    expect(screen.getByRole("dialog", { name: "New Knowledge Pod" })).toBeVisible();
   });
 
   it("opens the Jira create form from the Create pod menu", async () => {
@@ -512,8 +912,24 @@ describe("ConnectorGraph — with capsules", () => {
       expect(screen.getByText("Reloaded Pod")).toBeVisible();
     } finally {
       view.unmount();
+      // Let jsdom finish the focus update queued by unmount before dropping the polling clock.
+      await vi.advanceTimersToNextTimerAsync();
       visibility.mockRestore();
       vi.useRealTimers();
+    }
+  });
+
+  it("moves focus from Settings to a Pod overview already on screen", async () => {
+    render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} />);
+    const overview = await screen.findByRole("heading", { level: 1, name: "Knowledge Pods" });
+    const settings = document.createElement("button");
+    document.body.append(settings);
+    try {
+      settings.focus();
+      requestOverview();
+      expect(overview).toHaveFocus();
+    } finally {
+      settings.remove();
     }
   });
 
@@ -1351,9 +1767,9 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       />,
     );
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    const dialog = screen.getByRole("dialog", { name: "Create Knowledge Pod" });
-    await user.type(within(dialog).getByLabelText("Knowledge Pod display name"), "Created Pod");
-    await user.click(within(dialog).getByRole("button", { name: "Create Knowledge Pod" }));
+    const dialog = screen.getByRole("dialog", { name: "New Knowledge Pod" });
+    await user.type(within(dialog).getByLabelText("Name"), "Created Pod");
+    await user.click(within(dialog).getByRole("button", { name: "Create pod" }));
     await waitFor(() =>
       expect(diagnostic).toHaveBeenCalledWith(
         "Knowledge Pod opening failed.",
@@ -1367,7 +1783,7 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       diagnostic.mock.calls.some(([message]) => message === "Knowledge Pod creation failed."),
     ).toBe(false);
     expect(JSON.stringify(diagnostic.mock.calls)).not.toContain("PRIVATE opening failure");
-    expect(screen.queryByRole("dialog", { name: "Create Knowledge Pod" })).toBeNull();
+    expect(screen.queryByRole("dialog", { name: "New Knowledge Pod" })).toBeNull();
   });
 
   it("setup regression: opens the newly created pod instead of leaving setup on an existing pod", async () => {
@@ -1383,9 +1799,9 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       />,
     );
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    const dialog = screen.getByRole("dialog", { name: "Create Knowledge Pod" });
-    await user.type(within(dialog).getByLabelText("Knowledge Pod display name"), "Migration");
-    await user.click(within(dialog).getByRole("button", { name: "Create Knowledge Pod" }));
+    const dialog = screen.getByRole("dialog", { name: "New Knowledge Pod" });
+    await user.type(within(dialog).getByLabelText("Name"), "Migration");
+    await user.click(within(dialog).getByRole("button", { name: "Create pod" }));
     await waitFor(() => expect(onOpenCapsule).toHaveBeenCalledExactlyOnceWith(createdId));
   });
 
@@ -1442,10 +1858,10 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     );
 
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    await user.type(screen.getByLabelText(/pod display name/i), "  Treasury Docs  ");
+    await user.type(screen.getByLabelText(/^Name$/u), "  Treasury Docs  ");
     await user.click(
-      within(screen.getByRole("dialog", { name: /create Knowledge Pod/i })).getByRole("button", {
-        name: /^create Knowledge Pod$/i,
+      within(screen.getByRole("dialog", { name: /new Knowledge Pod/i })).getByRole("button", {
+        name: "Create pod",
       }),
     );
 
@@ -1457,25 +1873,19 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
   });
 
   it.each([
-    [
-      "en",
-      "Create pod",
-      "Documents",
-      "Create Knowledge Pod",
-      "Knowledge Pod display name",
-      "Cancel",
-    ],
+    ["en", "Create pod", "Documents", "New Knowledge Pod", "Name", "Create pod", "Cancel"],
     [
       "de",
       "Pod erstellen",
       "Dokumente",
-      "Knowledge Pod erstellen",
-      "Anzeigename des Knowledge Pod",
+      "Neuer Knowledge Pod",
+      "Name",
+      "Pod erstellen",
       "Abbrechen",
     ],
   ] as const)(
     "asks only for a name in %s",
-    async (locale, menu, kind, createLabel, nameLabel, cancelLabel) => {
+    async (locale, menu, kind, createLabel, nameLabel, submitLabel, cancelLabel) => {
       window.localStorage.setItem(I18N_STORAGE_KEY, locale);
       const user = userEvent.setup();
       render(
@@ -1492,6 +1902,7 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       expect(within(dialog).queryByRole("radiogroup")).toBeNull();
       expect(within(dialog).queryByRole("radio")).toBeNull();
       expect(within(dialog).getAllByRole("button")).toHaveLength(2);
+      expect(within(dialog).getByRole("button", { name: submitLabel })).toBeInTheDocument();
       expect(within(dialog).getByRole("button", { name: cancelLabel })).toBeEnabled();
     },
   );
@@ -1501,10 +1912,11 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     const user = userEvent.setup();
     render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} createCapsuleImpl={createCapsuleImpl} />);
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
-    await user.type(within(dialog).getByLabelText(/pod display name/i), "   ");
-    await user.click(within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i }));
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
+    await user.type(within(dialog).getByLabelText(/^Name$/u), "   ");
+    await user.click(within(dialog).getByRole("button", { name: "Create pod" }));
     expect(within(dialog).getByRole("alert")).toHaveTextContent("Pod display name is required.");
+    expect(within(dialog).getByRole("alert")).toHaveAttribute("data-tone", "warn");
     expect(createCapsuleImpl).not.toHaveBeenCalled();
   });
 
@@ -1513,13 +1925,13 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     const user = userEvent.setup();
     render(<ConnectorGraph fetchCapsulesImpl={emptyFetch} createCapsuleImpl={createCapsuleImpl} />);
     await chooseFromMenu(user, "Create pod", /^Documents/);
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
-    await user.type(within(dialog).getByLabelText(/pod display name/i), "Retry Docs");
-    await user.click(within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i }));
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
+    await user.type(within(dialog).getByLabelText(/^Name$/u), "Retry Docs");
+    await user.click(within(dialog).getByRole("button", { name: "Create pod" }));
     await waitFor(() =>
-      expect(screen.getByRole("dialog", { name: /create Knowledge Pod/i })).toBeVisible(),
+      expect(screen.getByRole("dialog", { name: /new Knowledge Pod/i })).toBeVisible(),
     );
-    expect(within(dialog).getByLabelText(/pod display name/i)).toHaveValue("Retry Docs");
+    expect(within(dialog).getByLabelText(/^Name$/u)).toHaveValue("Retry Docs");
     expect(within(dialog).getByRole("alert")).toBeVisible();
   });
 
@@ -1608,7 +2020,10 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     expect(await screen.findByText(/keeps answering/u)).toBeVisible();
   });
 
-  it("shows no error when the person pauses a continued run (red only for real errors)", async () => {
+  it.each([
+    ["the person pauses a continued run", "indexing-cancelled"],
+    ["the search model changed under a continued run", "INCOMPATIBLE_EMBEDDING_IDENTITY"],
+  ])("shows no error when %s (red only for real errors)", async (_name, code) => {
     const id = makeCapsuleId("pause-after-continue");
     const capsule = makeCapsule({
       id,
@@ -1625,10 +2040,10 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
         resumableDocuments: 1,
       },
     });
-    // The resume request answers only when its run ends; Pause ends it with indexing-cancelled.
+    // The resume request answers only when its run ends; a stopped run ends it with its cause.
     const resumeCapsuleImpl = vi
       .fn()
-      .mockRejectedValue(new ApiError("indexing-cancelled", "Indexing job was cancelled.", 409));
+      .mockRejectedValue(new ApiError(code, "Indexing job ended.", 409));
     const user = userEvent.setup();
 
     render(
@@ -1646,7 +2061,34 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     // Let the rejected request settle before reading the screen.
     await (resumeCapsuleImpl.mock.results[0]?.value as Promise<unknown>).catch(() => undefined);
     await screen.findByRole("button", { name: "Continue: Annual Reports" });
-    expect(screen.queryByText(/Indexing job was cancelled/u)).toBeNull();
+    expect(screen.queryByText(/Indexing job ended/u)).toBeNull();
+  });
+
+  it("asks to wait, in amber, when an open search model change refuses Process now", async () => {
+    const id = makeCapsuleId("waits");
+    const capsule = makeCapsule({ id, displayName: "Waiting Docs", lifecycleState: "stale" });
+    const startIndexingImpl = vi
+      .fn()
+      .mockRejectedValue(new ApiError("search-model-change-open", "Being changed.", 409));
+    const user = userEvent.setup();
+    render(
+      <ConnectorGraph
+        fetchCapsulesImpl={fetchWith([capsule])}
+        startIndexingImpl={startIndexingImpl}
+      />,
+    );
+
+    await user.click(await screen.findByRole("button", { name: "Process now: Waiting Docs" }));
+
+    const title = "The search model was being changed";
+    const notice = await screen.findByRole("region", { name: title });
+    expect(notice).toHaveAttribute("data-tone", "warn");
+    expect(notice).toHaveTextContent(
+      "Finish or repeat it in the Knowledge Pods hub, or discard it there.",
+    );
+    expect(screen.queryByRole("alert", { name: "The action did not complete" })).toBeNull();
+    await user.click(within(notice).getByRole("button", { name: "Dismiss" }));
+    expect(screen.queryByRole("region", { name: title })).toBeNull();
   });
 
   it("continues a paused pod by starting a run for its changed files", async () => {
@@ -1746,7 +2188,12 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     expect(indexBtn).toHaveTextContent("Starting…");
     expect(indexBtn).toHaveAccessibleName("Starting…: Slow Cap");
     expect(indexBtn).toHaveAttribute("aria-busy", "true");
-    expect(indexBtn).toBeDisabled();
+    // Inert but not natively disabled: that would drop the keyboard focus (FU-1223-04.44).
+    expect(indexBtn).toHaveAttribute("aria-disabled", "true");
+    expect(indexBtn).toBeEnabled();
+    expect(indexBtn).toHaveFocus();
+    await user.click(indexBtn);
+    expect(startIndexingImpl).toHaveBeenCalledTimes(1);
 
     resolveAction({ ok: true, capsuleId: id });
     await waitFor(() => {
@@ -1823,6 +2270,8 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
       expect(fetchCapsulesImpl).toHaveBeenCalledTimes(2);
     } finally {
       view.unmount();
+      // Let jsdom finish the focus update queued by unmount before dropping the polling clock.
+      await vi.advanceTimersToNextTimerAsync();
       visibility.mockRestore();
       vi.useRealTimers();
     }
@@ -1890,7 +2339,7 @@ describe("ConnectorGraph — action buttons fire correct fetch calls", () => {
     );
 
     await waitFor(() => expect(fetchCapsulesImpl).toHaveBeenCalledTimes(2));
-    expect(screen.getByText("Steady Cap")).toBeInTheDocument();
+    expect(await screen.findByText("Steady Cap")).toBeInTheDocument();
     expect(screen.queryByText(/Loading Knowledge Pods/iu)).toBeNull();
   });
 
@@ -2049,6 +2498,104 @@ describe("ConnectorGraph — error states", () => {
     expect(screen.queryByTestId("empty-state")).toBeNull();
   });
 
+  it("keeps each pod busy and its failure visible through other actions and retries", async () => {
+    const first = makeCapsule({ displayName: "First", lifecycleState: "draft" });
+    const second = makeCapsule({
+      id: makeCapsuleId("2"),
+      displayName: "Second",
+      lifecycleState: "draft",
+    });
+    const a = holdRead<CapsuleActionResponse>();
+    const b = holdRead<CapsuleActionResponse>();
+    const start = vi
+      .fn()
+      .mockReturnValueOnce(a.promise)
+      .mockReturnValueOnce(b.promise)
+      .mockImplementation(okAction);
+    render(
+      <ConnectorGraph fetchCapsulesImpl={fetchWith([first, second])} startIndexingImpl={start} />,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Process now: First" }));
+    await user.click(screen.getByRole("button", { name: "Process now: Second" }));
+    const firstRow = screen.getByText("First").closest("li");
+    if (!firstRow) throw new Error("Missing pod row");
+    expect(within(firstRow).getByRole("article")).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByRole("button", { name: "Delete First" })).toBeDisabled();
+    await act(async () => b.reject(new Error("second failed")));
+    expect(screen.getByText(/second failed/)).toBeVisible();
+    expect(within(firstRow).getByRole("article")).toHaveAttribute("aria-busy", "true");
+    await act(async () => a.reject(new Error("first failed")));
+    expect(screen.getByText(/first failed/)).toBeVisible();
+    await user.click(screen.getByRole("button", { name: "Process now: First" }));
+    expect(screen.queryByText(/first failed/)).toBeNull();
+    expect(screen.getByText(/second failed/)).toBeVisible();
+  });
+
+  it("keeps a pause failure when the earlier Continue answers late", async () => {
+    const running = makeCapsule({ displayName: "Reporting", lifecycleState: "indexing" });
+    const interrupted = {
+      ...running,
+      latestRun: {
+        status: "running" as const,
+        startedAt: 1_000,
+        totalDocuments: 2,
+        processedDocuments: 0,
+        failedDocuments: 0,
+        skippedDocuments: 0,
+        resumeJobId: "job",
+        resumableDocuments: 1,
+      },
+    };
+    const list = vi
+      .fn()
+      .mockResolvedValueOnce({ capsules: [interrupted] })
+      .mockResolvedValue({ capsules: [running] });
+    const resume = holdRead<CapsuleActionResponse>();
+    render(
+      <ConnectorGraph
+        fetchCapsulesImpl={list}
+        resumeCapsuleImpl={() => resume.promise}
+        cancelIndexingImpl={vi.fn().mockRejectedValue(new Error("pause failed"))}
+      />,
+    );
+    const user = userEvent.setup();
+    await user.click(await screen.findByRole("button", { name: "Continue: Reporting" }));
+    await user.click(await screen.findByRole("button", { name: "Pause: Reporting" }));
+    expect(await screen.findByText(/pause failed/)).toBeVisible();
+    await act(async () => resume.reject(new Error("late reply")));
+    expect(screen.getByText(/pause failed/)).toBeVisible();
+    expect(screen.queryByText(/late reply/)).toBeNull();
+  });
+
+  it("keeps simultaneous collection deletes independent of each other", async () => {
+    const first = makeCapsuleSet({ displayName: "March" });
+    const second = makeCapsuleSet({ id: makeCapsuleSetId("2"), displayName: "June" });
+    const a = holdRead<CapsuleSetActionResponse>();
+    const b = holdRead<CapsuleSetActionResponse>();
+    const remove = vi.fn().mockReturnValueOnce(a.promise).mockReturnValueOnce(b.promise);
+    render(
+      <ConnectorGraph
+        fetchCapsulesImpl={fetchWith([makeCapsule()])}
+        fetchCapsuleSetsImpl={fetchSetsWith([first, second])}
+        deleteCapsuleSetImpl={remove}
+      />,
+    );
+    const user = userEvent.setup();
+    for (const name of ["March", "June"]) {
+      await user.click(await screen.findByRole("button", { name: `Delete ${name}` }));
+      await user.click(screen.getByRole("button", { name: "Delete collection" }));
+    }
+    const trash = screen.getByRole("button", { name: "Delete June" });
+    expect(screen.getByRole("button", { name: "Delete March" })).toBeDisabled();
+    await act(async () => a.reject(new Error("March failed")));
+    expect(trash).toBeDisabled();
+    await act(async () => b.reject(new Error("June failed")));
+    expect(screen.getByText(/March failed/)).toBeVisible();
+    expect(screen.getByText(/June failed/)).toBeVisible();
+    expect(trash).toBeEnabled();
+  });
+
   it("renders an alert when an action rejects", async () => {
     const id = makeCapsuleId("err");
     const capsule = makeCapsule({ id, displayName: "Error Cap", lifecycleState: "draft" });
@@ -2203,6 +2750,15 @@ describe("ConnectorGraph — drag handle keyboard semantics (GEN-UI-KEYBOARD-004
       name: "Drag Knowledge Pod Set Set Handle to the workspace",
     });
     expect(handle).toHaveAttribute("tabindex", "-1");
+    const user = userEvent.setup();
+    handle.focus();
+    expect(handle).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: /Use in chat.*Set Handle/u })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "Delete Set Handle" })).toHaveFocus();
+    await user.tab();
+    expect(screen.getByRole("button", { name: "More for Set Handle" })).toHaveFocus();
   });
 });
 
@@ -2217,44 +2773,42 @@ describe("ConnectorGraph — CreateCapsuleDialog focus management (test-plan #26
     trigger.focus();
     await user.click(trigger);
     await user.click(screen.getByRole("menuitem", { name: /^Documents/ }));
-    await screen.findByRole("dialog", { name: /create Knowledge Pod/i });
+    await screen.findByRole("dialog", { name: /new Knowledge Pod/i });
     return { user, trigger };
   }
 
   it("moves focus into the dialog (the name input) on open", async () => {
     await openCreateDialog();
     await waitFor(() => {
-      expect(document.activeElement).toBe(screen.getByLabelText(/pod display name/i));
+      expect(document.activeElement).toBe(screen.getByLabelText(/^Name$/u));
     });
   });
 
   it("traps Tab within the dialog, wrapping last -> first", async () => {
     await openCreateDialog();
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
-    const submitBtn = within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i });
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
+    const submitBtn = within(dialog).getByRole("button", { name: "Create pod" });
     submitBtn.focus();
     // Tab off the last focusable wraps back to the first (the input).
     fireEvent.keyDown(dialog, { key: "Tab" });
-    expect(document.activeElement).toBe(within(dialog).getByLabelText(/pod display name/i));
+    expect(document.activeElement).toBe(within(dialog).getByLabelText(/^Name$/u));
   });
 
   it("traps Shift+Tab within the dialog, wrapping first -> last", async () => {
     await openCreateDialog();
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
-    const input = within(dialog).getByLabelText(/pod display name/i);
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
+    const input = within(dialog).getByLabelText(/^Name$/u);
     input.focus();
     fireEvent.keyDown(dialog, { key: "Tab", shiftKey: true });
-    expect(document.activeElement).toBe(
-      within(dialog).getByRole("button", { name: /^create Knowledge Pod$/i }),
-    );
+    expect(document.activeElement).toBe(within(dialog).getByRole("button", { name: "Create pod" }));
   });
 
   it("closes on Escape and restores focus to the trigger", async () => {
     const { trigger } = await openCreateDialog();
-    const dialog = screen.getByRole("dialog", { name: /create Knowledge Pod/i });
+    const dialog = screen.getByRole("dialog", { name: /new Knowledge Pod/i });
     fireEvent.keyDown(dialog, { key: "Escape" });
     await waitFor(() => {
-      expect(screen.queryByRole("dialog", { name: /create Knowledge Pod/i })).toBeNull();
+      expect(screen.queryByRole("dialog", { name: /new Knowledge Pod/i })).toBeNull();
     });
     await waitFor(() => expect(document.activeElement).toBe(trigger));
   });
@@ -2644,6 +3198,15 @@ describe("ConnectorGraph — responsive layout (AUDIT-E1821-004)", () => {
     );
     const lkPageBlock = /\.lk-page\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
     const mcDialogBlock = /\.mc-dialog\s*\{[^}]*\}/.exec(css)?.[0] ?? "";
+    const detailCss = readFileSync(
+      resolve(dirname(fileURLToPath(import.meta.url)), "capsule-detail.module.css"),
+      "utf8",
+    );
+    const pageRules = detailCss.match(/\.detailPage\s*\{[^}]*\}/gu);
+    expect(pageRules).toBeDefined();
+    for (const rule of pageRules ?? []) {
+      expect(rule).not.toMatch(/(?:max-width|padding-inline):/u);
+    }
     expect(lkPageBlock).toMatch(/width:\s*100%/);
     expect(mcDialogBlock).toMatch(/width:\s*min\(/);
   });

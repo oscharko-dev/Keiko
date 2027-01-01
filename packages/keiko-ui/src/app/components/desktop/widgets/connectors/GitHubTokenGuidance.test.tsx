@@ -40,6 +40,7 @@ describe.each(["en", "de"] as const)("GitHub token guidance in %s", (locale) => 
   it("names the permissions and links the creation page of the entered address", async () => {
     const { container } = await show(locale, "https://acme.ghe.com");
     expect(screen.getByText(copy.summary)).toBeVisible();
+    expect(container.querySelector("details > section")).toHaveAttribute("data-tone", "hint");
     expect(screen.getByText(copy.pullWrite)).toBeInTheDocument();
     expect(screen.getByText(copy.contentsWrite)).toBeInTheDocument();
     const link = screen.getByRole("link", { name: copy.link, hidden: true });

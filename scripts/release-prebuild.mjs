@@ -13,6 +13,7 @@
 
 import { resolve } from "node:path";
 
+import { publicationChannel } from "./lib/release-channel.mjs";
 import { spawnHostExecutable } from "./lib/host-command.mjs";
 import { runReleaseAutomationCli } from "./lib/release-automation-cli.mjs";
 import {
@@ -20,20 +21,48 @@ import {
   assertListAttested,
   writeFileDigestList,
 } from "./lib/release-prebuild-files.mjs";
-import { prebuildOwed, resolveReleasePrebuild } from "./lib/release-prebuild.mjs";
+import { reviewedRoot, prebuildOwed, resolveReleasePrebuild } from "./lib/release-prebuild.mjs";
+import {
+  classifyRegistryVersionResult,
+  registryVersionProbeArgs,
+} from "./lib/npm-registry-observation.mjs";
 
-function versionAt(runGit, commit) {
-  const shown = runGit(["show", `${String(commit)}:package.json`]);
-  if (shown.status !== 0) throw new Error(`package.json of ${String(commit)} could not be read`);
-  return JSON.parse(String(shown.stdout)).version;
+function documentAt(runGit, commit, path) {
+  const name = String(commit) + ":" + path;
+  const shown = runGit(["show", name]);
+  if (shown.status !== 0) throw new Error(path + " of " + String(commit) + " could not be read");
+  return JSON.parse(String(shown.stdout));
 }
 
-function pullRequestPlan(env, runGit) {
+function stagedChannel(read, manifest) {
+  const catalog = read("release-impact.catalog.json");
+  return publicationChannel(catalog.entries, manifest);
+}
+
+// An unreadable registry fails the job: guessing "published" would leave the release without files.
+function unpublishedOnNpm(manifest, runCurl) {
+  const probe = registryVersionProbeArgs(manifest, "https://registry.npmjs.org/");
+  const answer = classifyRegistryVersionResult(manifest, runCurl(probe));
+  if (answer.kind === "missing") return true;
+  if (answer.kind === "available") return false;
+  throw new Error("npm could not say whether " + manifest.version + " is published");
+}
+
+function pullRequestPlan(env, runGit, runCurl) {
+  const base = (path) => documentAt(runGit, env.KEIKO_BASE_SHA, path);
+  const head = (path) => documentAt(runGit, env.KEIKO_BUILD_SHA, path);
+  const before = base("package.json");
+  const after = head("package.json");
   const owed = prebuildOwed({
     repository: env.GITHUB_REPOSITORY,
     headRepository: env.KEIKO_HEAD_REPOSITORY,
-    baseVersion: versionAt(runGit, env.KEIKO_BASE_SHA),
-    headVersion: versionAt(runGit, env.KEIKO_BUILD_SHA),
+    baseVersion: before.version,
+    headVersion: after.version,
+    unpublished: () => unpublishedOnNpm(after, runCurl),
+    maintenance: () =>
+      before.name === after.name &&
+      stagedChannel(base, before) === "next" &&
+      stagedChannel(head, after) === "latest",
   });
   return {
     line: owed
@@ -43,14 +72,17 @@ function pullRequestPlan(env, runGit) {
   };
 }
 
-function tagPlan(env, runGh) {
-  const built = resolveReleasePrebuild({
+function tagPlan(env, runGh, resolver = resolveReleasePrebuild) {
+  const built = resolver({
     runGh,
     repository: env.GITHUB_REPOSITORY,
     sha: env.GITHUB_SHA,
   });
   if (!built.found) {
-    return { line: `The tag build builds the release files: ${built.reason}.`, outputs: "" };
+    return {
+      line: `The stable tag requires the attested release PR archive: ${built.reason}.`,
+      outputs: built.waitingFor ? "waiting-for=" + String(built.waitingFor) + "\n" : "",
+    };
   }
   return {
     line: `Pull-request run ${String(built.runId)} built the identical tree on ${built.commitSha}.`,
@@ -59,21 +91,21 @@ function tagPlan(env, runGh) {
       `run-id=${String(built.runId)}`,
       `run-attempt=${String(built.runAttempt)}`,
       `commit-sha=${built.commitSha}`,
-      `stage-artifact-ids=${built.stageArtifactIds.join(",")}`,
+      `stage-artifact-ids=${(built.stageArtifactIds ?? []).join(",")}`,
       `npm-artifact-id=${String(built.npmArtifactId)}`,
-      `digest-artifact-id=${String(built.digestArtifactId)}`,
+      `digest-artifact-id=${String(built.digestArtifactId ?? "")}`,
       "",
     ].join("\n"),
   };
 }
 
-export function releasePrebuildPlan({ env, runGh, runGit }) {
+export function releasePrebuildPlan({ env, runGh, runGit, runCurl }) {
   return env.GITHUB_EVENT_NAME === "pull_request"
-    ? pullRequestPlan(env, runGit)
+    ? pullRequestPlan(env, runGit, runCurl)
     : tagPlan(env, runGh);
 }
 
-export async function verifyReleasePrebuild({ env, runGh, root, listPath }) {
+function verifyProvenance({ env, runGh, listPath }) {
   assertListAttested({
     runGh,
     repository: env.GITHUB_REPOSITORY,
@@ -84,15 +116,36 @@ export async function verifyReleasePrebuild({ env, runGh, root, listPath }) {
     runId: env.KEIKO_PREBUILD_RUN_ID,
     runAttempt: env.KEIKO_PREBUILD_RUN_ATTEMPT,
   });
+}
+
+export async function verifyReleasePrebuild({ env, runGh, root, listPath }) {
+  verifyProvenance({ env, runGh, listPath });
   await assertFilesMatchList(root, listPath);
   return { line: "Taking the release files the release pull request built: they are attested." };
 }
 
-const MODES = new Set([undefined, "--list", "--verify"]);
+const ROOT_MODES = new Set(["--verify-root", "--root-only"]);
+const MODES = new Set([undefined, "--list", "--verify", ...ROOT_MODES]);
 
 function tokenGh(env) {
   const ghEnv = { ...env, GH_TOKEN: env.GITHUB_TOKEN };
   return (args) => spawnHostExecutable("gh", args, { env: ghEnv });
+}
+
+function rootMode(mode, root, listPath, env, runGh) {
+  if (mode === "--verify-root") {
+    if (!root || listPath) throw new Error("expected only the reviewed npm root");
+    verifyProvenance({ env, runGh, listPath: root });
+    return 0;
+  }
+  if (
+    env.GITHUB_EVENT_NAME !== "push" ||
+    !/^refs\/tags\/v\d+\.\d+\.\d+$/u.test(env.GITHUB_REF) ||
+    root ||
+    listPath
+  )
+    throw new Error("root-only admission requires a stable tag push");
+  return runReleaseAutomationCli("release-prebuild", () => tagPlan(env, runGh, reviewedRoot));
 }
 
 export async function main(argv, { env = process.env, runGh = tokenGh(env) } = {}) {
@@ -100,6 +153,7 @@ export async function main(argv, { env = process.env, runGh = tokenGh(env) } = {
   if (!MODES.has(mode) || extra !== undefined) {
     throw new TypeError(`unsupported argument ${String(MODES.has(mode) ? extra : mode)}`);
   }
+  if (ROOT_MODES.has(mode)) return rootMode(mode, root, listPath, env, runGh);
   if (mode === "--list") {
     await writeFileDigestList(root, listPath);
     return 0;
@@ -115,6 +169,7 @@ export async function main(argv, { env = process.env, runGh = tokenGh(env) } = {
       env,
       runGh,
       runGit: (args) => spawnHostExecutable("git", args),
+      runCurl: (args) => spawnHostExecutable("curl", args),
     }),
   );
 }

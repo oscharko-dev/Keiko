@@ -13,11 +13,32 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { validateKnowledgeSourceScope } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-validation";
 
+import { getCapsule, writeCapsuleState } from "./capsule-lifecycle.js";
+import { PUBLISHED_INDEX_EXISTS_SQL } from "./capsule-answerability.js";
+import {
+  logInterruptedPodSettlement,
+  settleInterruptedPodRows,
+  type SettledPodState,
+} from "./indexing/settled-pod-state.js";
+import { inTransaction } from "./embedding-migration-record.js";
+import { deleteConnectorItemFingerprints } from "./connector-item-fingerprints.js";
+import {
+  deleteConnectorSourceMetadata,
+  readConnectorSourceMetadata,
+} from "./connector-source-metadata.js";
+import {
+  deleteRunningIndexRecord,
+  readRunningIndexRecord,
+  recordedIndexIsComplete,
+  writeRunningIndexRecord,
+  type RunningIndexRecord,
+} from "./indexing/running-index-record.js";
 import { assertSafeDisplayField, assertSafeOptionalDisplayField } from "./display-validation.js";
-import { KnowledgeNotFoundError, KnowledgeStoreError } from "./errors.js";
+import { KnowledgeNotFoundError, KnowledgeStoreError, refusedInsertError } from "./errors.js";
 import { deleteDocumentRow, listPersistedDocumentsForSource } from "./discovery/persist.js";
 import type { AuditEventSink } from "./privacy/types.js";
 import type { KnowledgeStore } from "./store.js";
+import { rollBackFailedTransaction } from "./transaction.js";
 
 export interface AddCapsuleSourceInput {
   readonly id: KnowledgeSourceId;
@@ -147,12 +168,11 @@ function insertSourceLink(
     db.prepare(INSERT_SQL).run({ ...params, capsule_id: capsuleId });
     db.exec("COMMIT");
   } catch (error) {
-    db.exec("ROLLBACK");
-    const msg = error instanceof Error ? error.message : String(error);
-    if (/UNIQUE|PRIMARY KEY/i.test(msg)) {
-      throw new KnowledgeStoreError("source already exists", { cause: error });
-    }
-    throw new KnowledgeStoreError("failed to add source", { cause: error });
+    rollBackFailedTransaction(db);
+    throw refusedInsertError(error, {
+      exists: "source already exists",
+      failed: "failed to add source",
+    });
   }
 }
 
@@ -235,7 +255,6 @@ export function updateSourceScopeInCapsule(
   try {
     const probe = db.prepare(SELECT_BY_TUPLE_SQL).get({ c: capsuleId, s: sourceId });
     if (probe === undefined) {
-      db.exec("ROLLBACK");
       throw new KnowledgeNotFoundError(
         `Source not found for tuple capsule=${String(capsuleId)} source=${String(sourceId)}`,
       );
@@ -244,9 +263,7 @@ export function updateSourceScopeInCapsule(
     db.prepare(UPDATE_CAPSULE_SOURCE_SCOPE_SQL).run({ ...params, c: capsuleId });
     db.exec("COMMIT");
   } catch (error) {
-    if (!(error instanceof KnowledgeNotFoundError)) {
-      db.exec("ROLLBACK");
-    }
+    rollBackFailedTransaction(db);
     throw error;
   }
   auditSink?.emit({
@@ -260,35 +277,122 @@ export function updateSourceScopeInCapsule(
   return readSource(store, capsuleId, sourceId);
 }
 
+function settleAfterSourceRemoval(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  now: number,
+): SettledPodState | "draft" | undefined {
+  const capsule = getCapsule(store, capsuleId);
+  if (capsule === undefined) return;
+  const { db } = store._internal;
+  if (capsule.sourceIds.length === 0) {
+    deleteRunningIndexRecord(db, capsuleId);
+    writeCapsuleState(db, capsuleId, "draft", now);
+    return "draft";
+  }
+  const published = db.prepare(PUBLISHED_INDEX_EXISTS_SQL).get({ capsule_id: capsuleId });
+  if (capsule.lifecycleState === "ready" && published === undefined) {
+    writeCapsuleState(db, capsuleId, "stale", now);
+    return "stale";
+  }
+  if (
+    capsule.lifecycleState === "error" &&
+    published !== undefined &&
+    recordedIndexIsComplete(db, capsuleId)
+  ) {
+    writeCapsuleState(db, capsuleId, "ready", now);
+    return "ready";
+  }
+  return undefined;
+}
+
+function remainingSourceInspections(
+  inspections: RunningIndexRecord["inspections"],
+  sourceId: KnowledgeSourceId,
+): RunningIndexRecord["inspections"] {
+  // Undecodable evidence stays fail-closed until all sources have been removed.
+  if (inspections == null) return inspections;
+  const remaining = inspections.filter((entry) => entry.sourceId !== sourceId);
+  return remaining.length === 0 ? undefined : remaining;
+}
+
+function forgetRemovedSourceProgress(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  sourceId: KnowledgeSourceId,
+  documentIds: ReadonlySet<string>,
+): void {
+  const { db } = store._internal;
+  const record = readRunningIndexRecord(db, capsuleId);
+  if (record === undefined) return;
+  const { held, withdrawal, inspections, progress, ...rest } = record;
+  writeRunningIndexRecord(db, capsuleId, {
+    ...rest,
+    held: held !== undefined && documentIds.has(held.documentId) ? undefined : held,
+    withdrawal:
+      withdrawal != null && documentIds.has(withdrawal.documentId) ? undefined : withdrawal,
+    inspections: remainingSourceInspections(inspections, sourceId),
+    progress: progress?.filter((entry) => !documentIds.has(entry.documentId)),
+  });
+}
+
+function deleteSourceReading(
+  store: KnowledgeStore,
+  capsuleId: KnowledgeCapsuleId,
+  sourceId: KnowledgeSourceId,
+): void {
+  const { db } = store._internal;
+  const documents = listPersistedDocumentsForSource(db, capsuleId, sourceId);
+  for (const document of documents) deleteDocumentRow(db, capsuleId, document.id);
+  forgetRemovedSourceProgress(store, capsuleId, sourceId, new Set(documents.map(({ id }) => id)));
+  deleteConnectorItemFingerprints(store, capsuleId, sourceId);
+}
+
 export function removeSourceFromCapsule(
   store: KnowledgeStore,
   capsuleId: KnowledgeCapsuleId,
   sourceId: KnowledgeSourceId,
   auditSink?: AuditEventSink,
+  options?: {
+    readonly keepConnectorApproval?: boolean;
+    readonly interruptedJobId?: string | undefined;
+  },
 ): void {
   const db = store._internal.db;
   const occurredAt = store._internal.now();
-  db.exec("BEGIN");
-  try {
+  const { removed, settled } = inTransaction(db, () => {
     // Verify the (capsule, source) tuple exists. Deleting on a non-matching tuple would
     // silently succeed with 0 changes; we want the caller to learn about typos.
     const probe = db.prepare(SELECT_BY_TUPLE_SQL).get({ c: capsuleId, s: sourceId });
     if (probe === undefined) {
-      db.exec("ROLLBACK");
       throw new KnowledgeNotFoundError(
         `Source not found for tuple capsule=${String(capsuleId)} source=${String(sourceId)}`,
       );
     }
-    for (const document of listPersistedDocumentsForSource(db, capsuleId, sourceId)) {
-      deleteDocumentRow(db, capsuleId, document.id);
+    const settled =
+      options?.interruptedJobId === undefined
+        ? undefined
+        : settleInterruptedPodRows(db, capsuleId, options.interruptedJobId, occurredAt);
+    deleteSourceReading(store, capsuleId, sourceId);
+    const keepsApproval =
+      options?.keepConnectorApproval === true &&
+      readConnectorSourceMetadata(store, capsuleId, sourceId) !== undefined;
+    if (!keepsApproval) {
+      deleteConnectorSourceMetadata(store, capsuleId, sourceId);
+      db.prepare(DELETE_BY_TUPLE_SQL).run({ c: capsuleId, s: sourceId });
     }
-    db.prepare(DELETE_BY_TUPLE_SQL).run({ c: capsuleId, s: sourceId });
-    db.exec("COMMIT");
-  } catch (error) {
-    if (!(error instanceof KnowledgeNotFoundError)) {
-      db.exec("ROLLBACK");
-    }
-    throw error;
-  }
-  auditSink?.emit({ kind: "source-removed", capsuleId, sourceId, occurredAt });
+    const updatedState = settleAfterSourceRemoval(store, capsuleId, occurredAt);
+    const evidence =
+      settled === undefined
+        ? undefined
+        : {
+            jobId: settled.jobId,
+            podState: updatedState ?? settled.podState,
+            sourceInspectionPending:
+              readRunningIndexRecord(db, capsuleId)?.inspections !== undefined,
+          };
+    return { removed: !keepsApproval, settled: evidence };
+  });
+  logInterruptedPodSettlement(store, capsuleId, settled);
+  if (removed) auditSink?.emit({ kind: "source-removed", capsuleId, sourceId, occurredAt });
 }

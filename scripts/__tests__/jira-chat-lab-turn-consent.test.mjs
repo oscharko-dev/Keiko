@@ -56,13 +56,11 @@ function row(id, readGrant, withApproval = true) {
 function json(value) {
   return new globalThis.Response(JSON.stringify(value));
 }
-function pendingTurn(current, signal) {
+// The turn stays open until its approval is decided, or until the observer gives the turn up.
+function pendingTurn(state, signal) {
   return new Promise((resolve, reject) => {
-    const timer = globalThis.setTimeout(() => resolve(json({ messages: [current] })), 100);
-    signal.addEventListener("abort", () => {
-      globalThis.clearTimeout(timer);
-      reject(new TypeError("Fixture request aborted"));
-    });
+    state.decide = () => resolve(json({ messages: [state.current] }));
+    signal.addEventListener("abort", () => reject(new TypeError("Fixture request aborted")));
   });
 }
 const WRITE_APPROVAL_ROUTE = "/api/atlassian-connectors/chat-write-approval/";
@@ -88,10 +86,13 @@ function fixtureFetch(state, options) {
     }
     if (path === "/api/desktop/chat") {
       state.sent = true;
-      return pendingTurn(state.current, init.signal);
+      return pendingTurn(state, init.signal);
     }
     const id = approvalIdOf(path);
-    if (init.method === "POST") state.posts.push(id);
+    if (init.method === "POST") {
+      state.posts.push(id);
+      state.decide();
+    }
     // The read-consent route is retired: no call may ever reach it.
     if (path.endsWith("/chat-read-consent")) {
       state.consentCalls.push(id);

@@ -145,7 +145,7 @@ function keikoEnvironment(home, nexus, denyProxy) {
   };
 }
 
-async function runCase(entry, ctx) {
+export async function runCase(entry, ctx) {
   const started = Date.now();
   try {
     const details = await entry.run(ctx);
@@ -157,8 +157,11 @@ async function runCase(entry, ctx) {
       details,
     };
   } catch (error) {
-    const reason =
-      error instanceof CaseFailure ? error.message : `error:${error?.name ?? "unknown"}`;
+    // Only a case assertion can supply a verdict. Let the CLI report an interrupted lab
+    // through its exit-2 path without printing arbitrary client output.
+    if (!(error instanceof CaseFailure))
+      throw new Error(`case interrupted: ${entry.id}`, { cause: error });
+    const reason = error.message;
     const gatewayRefusals = ctx.tap.refusals(started);
     return {
       id: entry.id,
@@ -301,7 +304,8 @@ export async function main(argv) {
   };
   const gateway = await prepareGateway(options, nexus);
   const python = process.platform === "win32" ? "python" : "python3";
-  requireClients(python);
+  // The metadata-only case uses no package manager. All installation cases retain the full preflight.
+  if (selected.some(({ id }) => id !== "update-check")) requireClients(python);
   const { cases, attempts } = await runSelectedCases(options, nexus, credentials, python, selected);
   const result = labResult(options, gateway, cases, attempts);
   mkdirSync(options.out, { recursive: true });

@@ -226,6 +226,9 @@ that the implementation must satisfy.
 - Start the local Keiko Node.js server process (equivalent to `keiko start`).
 - Open the default browser (or a specified browser) to the running Keiko UI URL.
 - Allow the user to specify a port or use the default port.
+- Remember the selected data folder and the launch project when the shortcut is installed.
+  At launch, Keiko checks the stored folder selection with the same placement and trust rules
+  as a terminal start. A shortcut for a missing folder reports the problem and offers renewal.
 - Produce a reversible OS shortcut file on request (e.g., `.desktop` file on Linux, `.app`
   bundle shim on macOS, `.lnk` shortcut on Windows) only when the user explicitly requests
   shortcut creation via a flag or interactive prompt.

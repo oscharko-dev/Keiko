@@ -112,6 +112,13 @@ None of the captures shows the Chat History. The 12 of the Relationships window 
 committed as produced: since release 1.10.0 that window puts its detail below the list there. The other
 captures that came out with other bytes were not kept; the committed captures stay.
 
+The four producers ran again on 2027-01-01 (Linux x64, Node 26.13.1) after the editor got its own
+colours for forced colours (#5012). The app fixture now answers the read of damaged databases, which
+the interface sends at the start since this release. Component and editor fidelity passed with zero
+gated differences, all 108 running-app and 14 editor reference captures completed, and the seven
+accessibility modes reported zero serious or critical and zero unresolved incomplete findings. The
+captures are committed as produced: they also show the one-row composer and the named model in Chat.
+
 ## Artifact index
 
 | File                                                                                         | What                                                                                              |
@@ -933,3 +940,22 @@ The captures and records that run wrote are the committed ones.
 
 All four original producers were run again on the merged sources on Linux x64 with Node 26 and passed.
 The captures and records that run wrote are the committed ones.
+
+## Window availability input — 2026-12-30 (#4887)
+
+The browser fixture reads the set of available windows from `interfaceOffer.ts`. That module calls
+`isMemoriaVivaOffered()` in `packages/keiko-contracts/src/bff-wire.ts`. The four records now pin
+that source so changing the offer invalidates the evidence.
+
+Before extending the input list, all four records matched the 32 declared inputs. Compared with
+the browser manifest revision `061996cee`, the contract gained three optional interface fields.
+TypeScript emitted identical JavaScript for both revisions with comments removed. Each record now
+contains the contract digest and the revised list digest. The original captures and measurements
+retain their provenance under the input-list precedent in #4809. No producer ran for this update.
+
+## Lockfile closure and contract input — 2026-12-30 (#4887)
+
+A later change to the shared Node declarations moved the render closure in `package-lock.json`, and
+the merged `bff-wire.ts` carries the recall-evidence fields. All four producers were run again on
+these sources on Linux x64 with Node 26 and passed. The captures and records that run wrote are the
+committed ones.

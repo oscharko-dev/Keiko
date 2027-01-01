@@ -366,12 +366,15 @@ function protectedSkillStatus(
 function connectorToolsStatus(
   deps: UiHandlerDeps,
   chatId: string,
+  modelId: string,
   profile: ContextProfile,
   correlationId: string | undefined,
 ): ChatConnectorTools {
+  // A model switch can be measured before the chat saves the selection.
+  const chat = deps.store.findChatById(chatId);
   return chatConnectorTools(
     deps,
-    deps.store.findChatById(chatId),
+    chat === undefined ? undefined : { ...chat, selectedModel: modelId },
     profile.tokenAccounting,
     correlationId,
   );
@@ -410,7 +413,7 @@ function contextStatusWithCheckpoint(
   const { conversationProfile, checkpoint, counted, currentPrompt, grounded } =
     inspectConversationContext(deps, chatId, modelId, profile, loaded);
   const protectedSkill = protectedSkillStatus(deps, chatId, profile);
-  const tools = connectorToolsStatus(deps, chatId, profile, correlationId);
+  const tools = connectorToolsStatus(deps, chatId, modelId, profile, correlationId);
   const fixedRequestTokens = grounded === undefined ? protectedSkill.tokens + tools.tokens : 0;
   const pending = pendingCompaction(
     deps,
@@ -496,7 +499,7 @@ function manualCompactionBudget(
   const fixedTokens = grounded
     ? 0
     : protectedSkillStatus(deps, chatId, modelProfile).tokens +
-      connectorToolsStatus(deps, chatId, modelProfile, correlationId).tokens;
+      connectorToolsStatus(deps, chatId, modelId, modelProfile, correlationId).tokens;
   return {
     profile,
     budget: Math.floor(

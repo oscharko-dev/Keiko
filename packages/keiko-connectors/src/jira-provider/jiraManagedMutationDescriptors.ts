@@ -136,6 +136,7 @@ import {
   JIRA_DRAFT_RESULT_ROWS_MAX,
   JIRA_FIELD_VALIDATION_FAILURES,
   JIRA_RESULT_GUIDANCE_MAX_CHARS,
+  JIRA_IDENTITY_CONFLICT_KEYS_MAX,
   JIRA_MUTATION_DETAIL_LIMITS,
   JIRA_MUTATION_OPERATIONS,
   JIRA_REQUIREMENT_REFERENCE_CHARS_MAX,
@@ -181,6 +182,14 @@ import {
 export const JIRA_DRAFT_ID_SCHEMA = { ...text(36), format: "uuid", pattern: "^[0-9a-f-]{36}$" };
 
 const ISSUE_KEY = { ...text(128), minLength: 1 };
+const DISTINCT_FROM = {
+  type: "array",
+  minItems: 1,
+  maxItems: 50,
+  items: ISSUE_KEY,
+  description:
+    "Only after the user said so: keys of equally titled issues that are other work, so the issue is created anyway.",
+};
 const REQUIREMENT_IDS = {
   type: "array",
   maxItems: JIRA_REQUIREMENT_IDS_MAX,
@@ -312,6 +321,7 @@ export const JIRA_DRAFT_ITEM_SCHEMA = object(
     parent: JIRA_DRAFT_PARENT_SCHEMA,
     links: DRAFT_LINKS,
     requirementIds: REQUIREMENT_IDS,
+    distinctFrom: DISTINCT_FROM,
   },
   ["ref", "projectId", "issueTypeId", "fields"],
 );
@@ -424,6 +434,13 @@ const KEY_RANGES = {
   maxItems: JIRA_DRAFT_RESULT_ROWS_MAX,
   items: text(KEY_RANGE_ENTRY_CHARS),
 };
+const IDENTITY_CONFLICT = object(
+  {
+    issueKeys: { type: "array", maxItems: JIRA_IDENTITY_CONFLICT_KEYS_MAX, items: text(128) },
+    moreCount: { type: "integer", minimum: 0 },
+  },
+  ["issueKeys", "moreCount"],
+);
 const DRAFT_RESULT_SCHEMA = object(
   {
     outcome: { type: "string", enum: JIRA_MUTATION_RESULT_STATES },
@@ -444,6 +461,7 @@ const DRAFT_RESULT_SCHEMA = object(
           validation: { type: "string", enum: JIRA_FIELD_VALIDATION_FAILURES },
           fieldErrors: JIRA_FAILURE_FIELD_ERRORS_SCHEMA,
           messages: JIRA_FAILURE_MESSAGES_SCHEMA,
+          identityConflict: IDENTITY_CONFLICT,
           unchanged: { type: "boolean" },
           ...LINK_RESULT,
           violations: JIRA_VIOLATIONS_SCHEMA,
@@ -512,14 +530,17 @@ const RESULT_FIELDS = {
   templateNotices: JIRA_VIOLATIONS_SCHEMA,
 };
 const RESULT_SCHEMA = object(RESULT_FIELDS, ["outcome"]);
-/** Only a create or an edit can carry requirement references, so only they declare their result. */
-const TRACED_RESULT_SCHEMA = object(
-  {
-    ...RESULT_FIELDS,
-    trace: TRACE_RESULT,
-    requirementRefusal: REQUIREMENT_REFUSAL,
-    requirementProblems: REQUIREMENT_PROBLEMS,
-  },
+/** Only a create or an edit can carry requirement references. */
+const TRACED_RESULT_FIELDS = {
+  ...RESULT_FIELDS,
+  trace: TRACE_RESULT,
+  requirementRefusal: REQUIREMENT_REFUSAL,
+  requirementProblems: REQUIREMENT_PROBLEMS,
+};
+const TRACED_RESULT_SCHEMA = object(TRACED_RESULT_FIELDS, ["outcome"]);
+// Duplicate candidates are possible during create reconciliation. Edits already name an issue key.
+const CREATE_RESULT_SCHEMA = object(
+  { ...TRACED_RESULT_FIELDS, identityConflict: IDENTITY_CONFLICT },
   ["outcome"],
 );
 type CoreMutationToolName = Exclude<
@@ -625,10 +646,11 @@ const DEFINITIONS: Readonly<
         fields: FIELDS,
         links: LINKS,
         requirementIds: REQUIREMENT_IDS,
+        distinctFrom: DISTINCT_FROM,
       },
       ["projectId", "issueTypeId", "fields"],
     ),
-    result: TRACED_RESULT_SCHEMA,
+    result: CREATE_RESULT_SCHEMA,
     bounds: LINKED_RESULT_BOUNDS,
   },
   "jira.edit": {

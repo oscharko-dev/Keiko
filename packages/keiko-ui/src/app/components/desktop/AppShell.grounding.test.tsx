@@ -185,8 +185,14 @@ function restoreDialogMethod(
 }
 
 vi.mock("./MemoryAllowedProbe", () => ({ MemoryAllowedProbe: (): null => null }));
-vi.mock("./hooks/useBackendHealth", () => ({
+vi.mock("./hooks/useBackendHealth", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("./hooks/useBackendHealth")>()),
   useBackendHealth: (): { state: "loading" } => ({ state: "loading" }),
+}));
+
+vi.mock("@/lib/damaged-data-api", () => ({
+  fetchDamagedData: (): Promise<readonly never[]> => Promise.resolve([]),
+  closeDamagedDataMessage: (): Promise<void> => Promise.resolve(),
 }));
 
 vi.mock("@/lib/api", async (importOriginal) => ({
@@ -1254,6 +1260,38 @@ describe("AppShell grounding connections", () => {
     } finally {
       window.history.replaceState(null, "", previousUrl);
     }
+  });
+
+  // FU-1219-66.20: the saved pod page belongs to a reload; the link asks for the list.
+  it("shows the pod list for a /local-knowledge link when a pod page was saved", async () => {
+    const api = workspaceApi();
+    const pods = win("localKnowledge", { openPodId: "pod-1" });
+    mocks.state.workspaceResult = workspaceResult([pods], [], api);
+    const previousUrl = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    try {
+      window.history.replaceState(null, "", "/local-knowledge");
+
+      await renderMounted();
+
+      expect(api.update).toHaveBeenCalledExactlyOnceWith(pods.id, { cfg: {} });
+      expect(api.toggleTool).not.toHaveBeenCalled();
+      expect(window.location.pathname).toBe("/");
+    } finally {
+      window.history.replaceState(null, "", previousUrl);
+    }
+  });
+
+  it("leaves the saved pod page alone when no link asks for the list", async () => {
+    const api = workspaceApi();
+    mocks.state.workspaceResult = workspaceResult(
+      [win("localKnowledge", { openPodId: "pod-1" })],
+      [],
+      api,
+    );
+
+    await renderMounted();
+
+    expect(api.update).not.toHaveBeenCalled();
   });
 
   it("clears the existing singleton binding when the user confirms a new chat", async (): Promise<void> => {

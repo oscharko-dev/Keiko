@@ -5,6 +5,7 @@
 
 import {
   JIRA_FIELD_ID_PATTERN,
+  JIRA_IDENTITY_CONFLICT_KEYS_MAX,
   JIRA_REQUIREMENT_REFERENCE_CHARS_MAX,
   isJiraDraftRef,
   projectJiraDescriptionInput,
@@ -12,6 +13,7 @@ import {
   type AtlassianConnectorWriteFailureReason,
   type JiraFieldMetadata,
   type JiraMutationAttempt,
+  JIRA_REQUIREMENT_LABEL_PREFIX,
 } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import { canonicalise, sha256Hex } from "@oscharko-dev/keiko-security";
@@ -20,11 +22,13 @@ import {
   compareJiraTraceSources,
   descriptionWithoutFooter,
   declaredJiraTraceSource,
+  jiraDocumentScope,
   jiraTraceSource,
   matchesTracedDescription,
   type JiraTraceRequest,
   type JiraTraceSource,
   type JiraTraceSourceComparison,
+  isGeneratedRequirementId,
 } from "./jira-requirement-trace.js";
 import { compareByCodeUnit } from "./adf-to-text.js";
 import { asArray, asRecord } from "./atlassian-sync-classify.js";
@@ -53,6 +57,8 @@ interface ParsedJiraDraftItem {
   readonly links: readonly JiraDraftLink[];
   /** Explicit source requirements the item derives from; the server validates and traces them. */
   readonly requirementIds?: readonly string[];
+  /** Issues of the same title the person has said are other work; approval of the draft binds it. */
+  readonly distinctFrom?: readonly string[];
 }
 export interface JiraDraftItem extends ParsedJiraDraftItem {
   /** The deterministic label this item leaves on its issue; see `withIdentities`. */
@@ -93,6 +99,7 @@ const ITEM_KEYS: ReadonlySet<string> = new Set([
   "parent",
   "links",
   "requirementIds",
+  "distinctFrom",
 ]);
 /** Jira's create screens carry `labels` by default; the identity label is Keiko's own. */
 export const JIRA_DRAFT_IDENTITY_PREFIX = "keiko-draft-";
@@ -219,10 +226,22 @@ export function parseRequirementIds(value: unknown): readonly string[] | null | 
   return list as readonly string[];
 }
 
+export function parseDistinctFrom(value: unknown): readonly string[] | null | undefined {
+  if (value === undefined) return null;
+  const list = asArray(value);
+  const usable =
+    list !== undefined &&
+    list.length > 0 &&
+    list.length <= JIRA_DISTINCT_FROM_MAX &&
+    list.every((entry) => typeof entry === "string" && isSafeAtlassianIdentifier(entry));
+  return usable ? list : undefined;
+}
+
 interface ItemRelations {
   readonly parent: JiraDraftParent | null;
   readonly links: ParsedJiraDraftItem["links"];
   readonly requirementIds: readonly string[] | null;
+  readonly distinctFrom: readonly string[] | null;
 }
 
 /** Why a draft was refused; the server turns each into one fixed instruction for the model. */
@@ -258,7 +277,19 @@ function parseRelations(raw: Record<string, unknown>): ItemRelations | JiraDraft
   const links = parseLinks(raw.links);
   if (links === undefined) return "item-links";
   const requirementIds = parseRequirementIds(raw.requirementIds);
-  return requirementIds === undefined ? "item-requirements" : { parent, links, requirementIds };
+  if (requirementIds === undefined) return "item-requirements";
+  const distinctFrom = parseDistinctFrom(raw.distinctFrom);
+  return distinctFrom === undefined
+    ? "item-shape"
+    : { parent, links, requirementIds, distinctFrom };
+}
+
+/** A list the item left out stays out, so it never enters the draft digest. */
+function declared<Key extends "requirementIds" | "distinctFrom">(
+  key: Key,
+  list: readonly string[] | null,
+): Partial<Record<Key, readonly string[]>> {
+  return list === null ? {} : ({ [key]: list } as Partial<Record<Key, readonly string[]>>);
 }
 
 function parseItem(value: unknown): ParsedJiraDraftItem | JiraDraftProblem {
@@ -269,7 +300,7 @@ function parseItem(value: unknown): ParsedJiraDraftItem | JiraDraftProblem {
   if (!numericId(projectId) || !numericId(issueTypeId)) return "item-ids";
   const relations = parseRelations(raw);
   if (typeof relations === "string") return relations;
-  const { parent, links, requirementIds } = relations;
+  const { parent, links, requirementIds, distinctFrom } = relations;
   const fields = itemFields(raw.fields, parent, { project: projectId, issuetype: issueTypeId });
   if (fields === undefined) return "item-fields";
   return {
@@ -279,7 +310,8 @@ function parseItem(value: unknown): ParsedJiraDraftItem | JiraDraftProblem {
     fields,
     links,
     ...(parent === null ? {} : { parent }),
-    ...(requirementIds === null ? {} : { requirementIds }),
+    ...declared("requirementIds", requirementIds),
+    ...declared("distinctFrom", distinctFrom),
   };
 }
 
@@ -361,14 +393,13 @@ function parseItems(input: readonly unknown[]): Checked<readonly ParsedJiraDraft
     : refuse("ref-duplicate");
 }
 
-const SCOPED_REFERENCE = /^[0-9a-f]{8,}:(.+)$/u;
-
 /** How one item spells each requirement it names: with its document, without it, or both ways. */
 function spellings(item: ParsedJiraDraftItem): ReadonlyMap<string, string> {
   const forms = new Map<string, Set<string>>();
   for (const written of item.requirementIds ?? []) {
     const id = written.trim();
-    const bare = SCOPED_REFERENCE.exec(id)?.[1];
+    const document = jiraDocumentScope(id);
+    const bare = document === undefined ? undefined : id.slice(document.length + 1);
     const name = bare ?? id;
     forms.set(name, (forms.get(name) ?? new Set()).add(bare === undefined ? "bare" : "scoped"));
   }
@@ -699,6 +730,11 @@ const JQL_QUOTE = String.raw`\"`;
 function jqlString(value: string): string {
   return `"${value.replaceAll("\\", JQL_BACKSLASH).replaceAll('"', JQL_QUOTE)}"`;
 }
+// A quote or a backslash inside the phrase is search syntax to Jira, which would refuse the whole
+// query for good. The hits are compared by their words or exact text afterwards anyway.
+function titlePhrase(fields: Readonly<Record<string, unknown>>): string {
+  return `"${normalizedSummary(fields).replace(/["\\]/gu, " ")}"`;
+}
 function identityQuery(item: JiraDraftItem, label: string | undefined, issueKey?: string): string {
   const scope = `project = ${item.projectId} AND issuetype = ${item.issueTypeId}`;
   if (issueKey !== undefined) return `${scope} AND key = ${jqlString(issueKey)}`;
@@ -706,14 +742,32 @@ function identityQuery(item: JiraDraftItem, label: string | undefined, issueKey?
     return `${scope} AND (labels = ${jqlString(label)} OR labels = ${jqlString(primaryMarker(item))})`;
   if (label !== undefined) return `${scope} AND labels = ${jqlString(label)}`;
   // Without a labels field the exact summary is the identity; Jira's text match is only a filter.
-  const phrase = '"' + normalizedSummary(item.fields) + '"';
-  return `${scope} AND summary ~ ${jqlString(phrase)}`;
+  return `${scope} AND summary ~ ${jqlString(titlePhrase(item.fields))}`;
 }
 interface SearchItem extends JiraDraftItem {
   readonly parentFields: readonly string[];
 }
 
-function searchCandidates(
+/** Equally titled issues a person can name as other work; a conflict shows five at a time. */
+export const JIRA_DISTINCT_FROM_MAX = 50;
+
+/** An issue Keiko marked: it is told apart by mark, description and parent, never by say-so. */
+function markedByKeiko(candidate: Candidate): boolean {
+  return (asArray(candidate.fields.labels) ?? []).some(
+    (label) => typeof label === "string" && label.startsWith(JIRA_DRAFT_IDENTITY_PREFIX),
+  );
+}
+
+/** Issues nobody marked that the person has said are other work are no candidates. */
+function withoutDistinct(found: Candidates, distinct: readonly string[] | undefined): Candidates {
+  if (!found.ok || distinct === undefined) return found;
+  const candidates = found.candidates.filter(
+    (issue) => markedByKeiko(issue) || !distinct.includes(issue.key),
+  );
+  return { ok: true, candidates };
+}
+
+async function searchCandidates(
   request: JiraMutationRequest,
   item: SearchItem,
   label: string | undefined,
@@ -728,7 +782,8 @@ function searchCandidates(
     fields: fields.join(","),
     maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
   });
-  return collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
+  const found = await collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
+  return withoutDistinct(found, item.distinctFrom);
 }
 function issueKeyOf(value: unknown): string | undefined {
   if (typeof value === "string") return value;
@@ -1017,6 +1072,31 @@ export type JiraDraftReconciliation =
       readonly attempt: JiraMutationAttempt;
       readonly searchFailure?: "initial-unavailable" | "lookup-failed";
     };
+/** A refused identity is something only the person can settle. Keep the candidate keys whole. */
+function identityConflict(issues: readonly { readonly key: string }[]): JiraDraftReconciliation {
+  const keys = [...new Set(issues.map(({ key }) => key))];
+  const issueKeys = keys.slice(0, JIRA_IDENTITY_CONFLICT_KEYS_MAX);
+  return {
+    kind: "refused",
+    attempt: {
+      ok: false,
+      reason: "conflict",
+      detail: {
+        needsPerson: true,
+        identityConflict: { issueKeys, moreCount: keys.length - issueKeys.length },
+      },
+    },
+  };
+}
+
+function mayMatchUnlabelledWork(
+  fields: Candidate["fields"],
+  item: SearchItem,
+  parentKey: string | undefined,
+): boolean {
+  return sameIssueScope(fields, item, parentKey) && !readablyDifferent(fields, item);
+}
+
 function reconcileCandidates(
   candidates: readonly Candidate[],
   item: SearchItem,
@@ -1024,14 +1104,12 @@ function reconcileCandidates(
   labelled: boolean,
 ): JiraDraftReconciliation {
   const found = !labelled
-    ? candidates.filter(
-        ({ fields }) => sameIssueScope(fields, item, parentKey) && !readablyDifferent(fields, item),
-      )
+    ? candidates.filter(({ fields }) => mayMatchUnlabelledWork(fields, item, parentKey))
     : candidates;
   const issue = found[0];
   if (issue === undefined) return { kind: "absent" };
   if (found.length > 1 || !matchesStoredWork(issue, item, parentKey))
-    return { kind: "refused", attempt: { ok: false, reason: "conflict" } };
+    return identityConflict(found);
   return {
     kind: "existing",
     attempt: { ok: true, receipt: { issueKey: issue.key, issueId: issue.id } },
@@ -1242,9 +1320,11 @@ function occurrenceMatches(
 ): readonly Candidate[] | "reserved" | undefined {
   const positions = positionGroups(eligible, generationLabels(generation));
   const reserved = siblingSlots(item, generation);
-  const signatures = submittedTexts(item, eligible, generation).map((text) =>
-    identitySignature(item, relations, text),
-  );
+  // Allow one distinct approval text per search page across the entire search.
+  // Keep the full position range for each, or refuse before any partial match can win.
+  const texts = submittedTexts(item, eligible, generation);
+  if (texts.length > JIRA_DRAFT_SEARCH_PAGES_MAX) return undefined;
+  const signatures = texts.map((text) => identitySignature(item, relations, text));
   let rank = 0;
   for (const label of positionLabels(signatures)) {
     const group = positions.get(label);
@@ -1302,6 +1382,27 @@ function matchesScopeDigest(labels: readonly string[], signature: string): boole
   return false;
 }
 
+// A prior trace revision may have changed the signed text. Only replay the exact
+// stored approval when the trace writer explains the entire difference.
+function verifiesScopeText(
+  candidate: Candidate,
+  scoped: JiraDraftItem,
+  relations: ReadonlyMap<string, string>,
+  labels: readonly string[],
+): boolean {
+  if (labels.length === 0) return false;
+  const submitted = draftDescription(scoped);
+  if (matchesScopeDigest(labels, identitySignature(scoped, relations, submitted))) return true;
+  const stored = candidate.fields.description;
+  if (typeof stored !== "string") return false;
+  const text = stored.replaceAll("\r\n", "\n");
+  return (
+    text !== submitted &&
+    matchesTracedDescription(text, submitted) &&
+    matchesScopeDigest(labels, identitySignature(scoped, relations, text))
+  );
+}
+
 /** An omitted field says nothing about live links. A versioned digest can
  * still prove the original approval had no links, independently of that field. */
 function confirmedPlainApproval(
@@ -1311,8 +1412,7 @@ function confirmedPlainApproval(
 ): boolean {
   const marked = currentLabels(candidate.fields);
   if (item.links.length === 0 || marked.length !== 1) return false;
-  const signature = identitySignature({ ...item, links: [] }, relations, draftDescription(item));
-  return matchesScopeDigest(marked, signature);
+  return verifiesScopeText(candidate, { ...item, links: [] }, relations, marked);
 }
 
 function otherLinkScope(
@@ -1330,16 +1430,10 @@ function otherLinkScope(
   const signature = identitySignature(stored, relations, "");
   if (signature === identitySignature(item, relations, "")) return false;
   const marked = currentLabels(candidate.fields);
-  if (marked.length > 0)
-    return matchesScopeDigest(marked, identitySignature(stored, relations, draftDescription(item)));
+  if (marked.length > 0) return verifiesScopeText(candidate, stored, relations, marked);
   const labels = legacyLabels(candidate.fields);
-  if (matchesScopeDigest(labels, signature)) return true;
-  // A bare digest can also include the description. Verify it only against
-  // the exact submitted text, with the same resolved parent and stored links.
-  const description = draftDescription(item);
   return (
-    description !== "" &&
-    matchesScopeDigest(labels, identitySignature(stored, relations, description))
+    matchesScopeDigest(labels, signature) || verifiesScopeText(candidate, stored, relations, labels)
   );
 }
 
@@ -1362,7 +1456,6 @@ function legacySelection(
   return matches;
 }
 
-const IDENTITY_CONFLICT = { kind: "refused", attempt: { ok: false, reason: "conflict" } } as const;
 interface ReconciliationScope {
   readonly request: JiraMutationRequest;
   readonly item: SearchItem;
@@ -1413,6 +1506,46 @@ async function priorSelection(
   return legacySelection(item, eligible, direct, relations, assigned);
 }
 
+/** Answers a later read cannot change: the related issue is gone or closed to this connection. */
+const SETTLED_READ_FAILURES: ReadonlySet<AtlassianConnectorWriteFailureReason> = new Set([
+  "not-found",
+  "permission-denied",
+]);
+
+/** A relation Jira could not return is retried, never reported as a question for the person. */
+function watchReads(scope: ReconciliationScope): {
+  readonly scope: ReconciliationScope;
+  readonly refusal: () => JiraDraftReconciliation | undefined;
+} {
+  let failure: AtlassianConnectorWriteFailureReason | undefined;
+  return {
+    scope: {
+      ...scope,
+      request: async (...args): ReturnType<ReconciliationScope["request"]> => {
+        const response = await scope.request(...args);
+        if (!response.ok && !SETTLED_READ_FAILURES.has(response.reason))
+          failure ??= response.reason;
+        return response;
+      },
+    },
+    refusal: () =>
+      failure === undefined
+        ? undefined
+        : {
+            kind: "refused",
+            attempt: { ok: false, reason: failure },
+            searchFailure: "lookup-failed",
+          },
+  };
+}
+
+/** An unassigned summary hit that lost its identity markers: it may belong to any approval. */
+function unidentifiedHit({ key, fields }: Candidate, assigned: ReadonlySet<string>): boolean {
+  return (
+    !assigned.has(key) && versionMarkers(fields).length === 0 && legacyLabels(fields).length === 0
+  );
+}
+
 /** A subset can omit items that gave an earlier approval its position. Verify
  * both generations in one scope before assigning any key to a new reference. */
 async function recoverSelection(
@@ -1420,6 +1553,7 @@ async function recoverSelection(
   direct: readonly Candidate[],
 ): Promise<JiraDraftReconciliation> {
   const { request, item, parentKey, assigned } = scope;
+  const reads = watchReads(scope);
   const found = sameSourceCandidates(
     await searchCandidates(request, item, undefined, true),
     item,
@@ -1430,8 +1564,16 @@ async function recoverSelection(
   const additional = found.candidates.filter(
     (issue) => !direct.some(({ key, id }) => key === issue.key && id === issue.id),
   );
+  const plausible = additional.filter(({ fields }) =>
+    mayMatchUnlabelledWork(fields, item, parentKey),
+  );
   const candidates = [...direct, ...additional];
-  if (overlappingSource(candidates, item, parentKey)) return IDENTITY_CONFLICT;
+  const unsettled = (): JiraDraftReconciliation =>
+    reads.refusal() ?? identityConflict([...direct, ...plausible]);
+  // An unassigned summary hit can have lost its identity markers. Its text alone
+  // cannot establish which approval it represents or authorize another create.
+  if (plausible.some((issue) => unidentifiedHit(issue, assigned))) return unsettled();
+  if (overlappingSource(candidates, item, parentKey)) return unsettled();
   if (
     candidates.some(
       ({ fields }) =>
@@ -1440,14 +1582,14 @@ async function recoverSelection(
         typeof fields.description !== "string",
     )
   )
-    return IDENTITY_CONFLICT;
+    return unsettled();
   const group = siblingGroup(scope, candidates);
   const eligible = recoveryCandidates(item, group, candidates);
-  if (eligible === undefined) return IDENTITY_CONFLICT;
+  if (eligible === undefined) return unsettled();
   if (direct.length > 0 && group.positions.size === candidates.length)
     return reconcileCandidates(direct, item, parentKey, true);
-  const selected = await selectedSiblings(scope, direct, eligible);
-  if (selected === undefined) return IDENTITY_CONFLICT;
+  const selected = await selectedSiblings(reads.scope, direct, eligible);
+  if (selected === undefined) return unsettled();
   if (selected.length > 0) return reconcileCandidates(selected, item, parentKey, true);
   return absentSibling(item, group.outside, assigned);
 }
@@ -1494,14 +1636,14 @@ async function settledIssue(
 ): Promise<JiraDraftReconciliation> {
   const { item, request, parentKey, assigned } = scope;
   const { issueKey, issueId } = receipt;
-  if (!isSafeAtlassianIdentifier(issueKey) || !numericId(issueId) || assigned.has(issueKey))
-    return IDENTITY_CONFLICT;
+  if (!isSafeAtlassianIdentifier(issueKey) || !numericId(issueId)) return identityConflict([]);
+  if (assigned.has(issueKey)) return identityConflict([{ key: issueKey }]);
   const found = await searchCandidates(request, item, undefined, true, issueKey);
   if (!found.ok) return { kind: "refused", attempt: found.attempt };
   const [issue] = found.candidates;
   if (issue === undefined) return { kind: "absent" };
   if (issue.key !== issueKey || issue.id !== issueId || conflictingMarkers(issue.fields))
-    return IDENTITY_CONFLICT;
+    return identityConflict(found.candidates);
   return reconcileCandidates(found.candidates, item, parentKey, true);
 }
 
@@ -1524,8 +1666,120 @@ function ambiguousMatches(
   );
 }
 
+// A generated reference as a model may quote it in a summary: document scope, id and criterion.
+const QUOTED_REFERENCE = /(?:[0-9a-f]{1,64}:)?DRV-[A-P]{8}(?:[#/]AC\d{1,3})?/gu;
+
+// What Jira's text index keeps as one word; anything else in a word splits or drops it there.
+const PLAIN_WORD = /^[\p{L}\p{N}\p{M}]+$/u;
+
+function bareSummary(fields: Readonly<Record<string, unknown>>): string {
+  const summary = normalizedSummary(fields).normalize("NFC").toLowerCase();
+  return summary.replace(new RegExp(QUOTED_REFERENCE.source, "giu"), " ");
+}
+
+/** The words of a summary without any generated reference, compared to tell equal titles. */
+function summaryWords(fields: Readonly<Record<string, unknown>>): string {
+  return (bareSummary(fields).match(/[\p{L}\p{N}\p{M}]+/gu) ?? []).join(" ");
+}
+
+const EDGE_PUNCTUATION = /[^\p{L}\p{N}\p{M}]/u;
+
+/** Linear on purpose: a regular expression anchored at the end backtracks over a long word. */
+function withoutEdgePunctuation(word: string): string {
+  const characters = Array.from(word);
+  let start = 0;
+  let end = characters.length;
+  while (start < end && EDGE_PUNCTUATION.test(characters[start] ?? "")) start += 1;
+  while (end > start && EDGE_PUNCTUATION.test(characters[end - 1] ?? "")) end -= 1;
+  return characters.slice(start, end).join("");
+}
+
+/**
+ * Only whole plain words go to Jira: a possessive, contraction or number is indexed differently,
+ * and a required word Jira never stored would hide the issue. The comparison above stays exact.
+ */
+function searchWords(fields: Readonly<Record<string, unknown>>): string {
+  return bareSummary(fields)
+    .split(/[\s\-/]+/u)
+    .map(withoutEdgePunctuation)
+    .filter((word) => PLAIN_WORD.test(word))
+    .join(" ");
+}
+
+/** Whether a rename of the item's requirement ids could hide an issue it already has. */
+function idsMayBeRenamed(item: SearchItem): boolean {
+  const summary = normalizedSummary(item.fields);
+  if (summary.search(QUOTED_REFERENCE) >= 0) return true;
+  return [...(item.source ?? unresolvedSource(item)).requirements].some((label) =>
+    isGeneratedRequirementId(label.slice(JIRA_REQUIREMENT_LABEL_PREFIX.length)),
+  );
+}
+
+/** Another requirement of the very same document is other work, however alike it is titled. */
+function otherRequirementOfSameDocument(candidate: Candidate, item: SearchItem): boolean {
+  const theirs = jiraTraceSource(candidate.fields.description, candidate.fields.labels).documents;
+  const ours = (item.source ?? unresolvedSource(item)).documents;
+  return theirs.size > 0 && theirs.size === ours.size && [...theirs].every((doc) => ours.has(doc));
+}
+
+function titleSearchFailed(
+  attempt: JiraMutationAttempt,
+  renamed: boolean,
+): JiraDraftReconciliation | undefined {
+  // More matches than Keiko reads would refuse an ordinary title for ever; only a renamed id waits.
+  if (!renamed && !attempt.ok && attempt.reason === "bounds-exceeded") return undefined;
+  const settled =
+    !attempt.ok &&
+    (attempt.reason === "bounds-exceeded" || SETTLED_READ_FAILURES.has(attempt.reason));
+  return settled
+    ? identityConflict([])
+    : { kind: "refused", attempt, searchFailure: "lookup-failed" };
+}
+
+/**
+ * The identity search only finds what Keiko marked and can still recognise: an issue written by hand,
+ * or marked before a Pod was added again with new ids, is none of that. So before an item is
+ * created, the titles of its project and type are compared. A title alone proves nothing either way:
+ * a hit, like a search that cannot be completed, goes to the person.
+ */
+async function sameTitledIssue(
+  request: JiraMutationRequest,
+  item: SearchItem,
+  assigned: ReadonlySet<string>,
+  labelled: boolean,
+): Promise<JiraDraftReconciliation | undefined> {
+  const words = summaryWords(item.fields);
+  const renamed = idsMayBeRenamed(item);
+  // A renamed id stands somewhere in the title, so only its other words can be asked for. Any other
+  // title is asked for as written, which stays narrow however common its words are.
+  const query = renamed ? searchWords(item.fields) : titlePhrase(item.fields);
+  // Without labels and with stable ids there is nothing a title would add to the identity search.
+  if (words === "" || (!renamed && !labelled)) return undefined;
+  // A renamed id's title with nothing Jira can be asked for proves no absence: the person settles it.
+  // An ordinary title like that would be refused even in an empty project, so it is not compared.
+  if (query === "") return renamed ? identityConflict([]) : undefined;
+  // A renamed item keeps its type; an issue written by hand may have any type of the project.
+  const type = renamed ? ` AND issuetype = ${item.issueTypeId}` : "";
+  const base = new URLSearchParams({
+    jql: `project = ${item.projectId}${type} AND summary ~ ${jqlString(query)}`,
+    fields: ["summary", "description", "labels", ...item.parentFields].join(","),
+    maxResults: String(JIRA_DRAFT_SEARCH_PAGE_SIZE),
+  });
+  const found = await collectCandidates({ request, base, parentFields: item.parentFields }, 0, []);
+  // A refused or endless search is for the person; anything passing is retried. Neither creates.
+  if (!found.ok) return titleSearchFailed(found.attempt, renamed);
+  const hits = found.candidates.filter(
+    (issue) =>
+      !assigned.has(issue.key) &&
+      (renamed || (labelled && !markedByKeiko(issue))) &&
+      summaryWords(issue.fields) === words &&
+      !otherRequirementOfSameDocument(issue, item),
+  );
+  return hits.length === 0 ? undefined : identityConflict(hits);
+}
+
 /** Find exactly one matching issue before a draft, single or bulk create or recovery. */
-export async function reconcileJiraDraftItem(
+async function reconcileByIdentity(
   request: JiraMutationRequest,
   draft: JiraDraftItem,
   metadata: readonly JiraFieldMetadata[],
@@ -1546,7 +1800,7 @@ export async function reconcileJiraDraftItem(
       searchFailure: found.firstPageUnavailable ? "initial-unavailable" : "lookup-failed",
     };
   const matches = found.candidates.filter((issue) => !distinctWork(issue, item, parentKey));
-  if (ambiguousMatches(matches, item, parentKey, assigned)) return IDENTITY_CONFLICT;
+  if (ambiguousMatches(matches, item, parentKey, assigned)) return identityConflict(matches);
   // A read-only identity lookup without a journal cannot infer shifted positions.
   if (mode === "settled") return reconcileCandidates(matches, item, parentKey, true);
   if (
@@ -1558,6 +1812,22 @@ export async function reconcileJiraDraftItem(
   )
     return reconcileCandidates(matches, item, parentKey, true);
   return recoverSelection({ request, item, parentKey, keys, assigned }, matches);
+}
+
+/** The identity search, and behind an absence the comparison of titles. */
+export async function reconcileJiraDraftItem(
+  request: JiraMutationRequest,
+  draft: JiraDraftItem,
+  metadata: readonly JiraFieldMetadata[],
+  parentKey: string | undefined,
+  keys: ReadonlyMap<string, string> = new Map(),
+  mode: "approval" | "settled" | JiraDraftSettlement = "approval",
+): Promise<JiraDraftReconciliation> {
+  const known = await reconcileByIdentity(request, draft, metadata, parentKey, keys, mode);
+  if (known.kind !== "absent" || mode !== "approval") return known;
+  const item = searchItem(draft, metadata);
+  const settledAsOther = new Set([...keys.values(), ...(draft.distinctFrom ?? [])]);
+  return (await sameTitledIssue(request, item, settledAsOther, labelsWritable(metadata))) ?? known;
 }
 
 async function searchBySummary(
@@ -1576,6 +1846,8 @@ async function searchBySummary(
   );
   if (!found.ok) return { kind: "refused", attempt: found.attempt };
   return overlappingSource(found.candidates, item, parentKey)
-    ? IDENTITY_CONFLICT
+    ? identityConflict(
+        found.candidates.filter(({ fields }) => mayMatchUnlabelledWork(fields, item, parentKey)),
+      )
     : reconcileCandidates(found.candidates, item, parentKey, false);
 }
