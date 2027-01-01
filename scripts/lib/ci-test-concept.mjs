@@ -410,6 +410,7 @@ const workflows = {
       "gateway-2": "N",
       "stores-1": "N",
       "stores-2": "N",
+      "stores-3": "N",
       authority: "N",
       "debug-launch-1": "N",
       "debug-launch-2": "N",
