@@ -791,10 +791,12 @@ it("keeps cancelled private input on the originating operation rather than the c
     status: 200,
     body: { state: "cancelled" },
   });
-  await expect(pending).rejects.toMatchObject({
-    name: "JiraHumanInputCustodyError",
-    code: "cancelled",
+  expect((await pending).status).toBe(200);
+  expect(privateProfileExchange(f)).toMatchObject({
+    humanInput: { state: "cancelled" },
+    result: { status: "denied" },
   });
+  expect(privateProfileExchange(f)?.approval).toBeUndefined();
   const proofs = privateInputActivityProofs(f.lines);
   expect(proofs.map(({ phase }) => phase)).toEqual(["requested", "cancelled"]);
   for (const proof of proofs) {
@@ -966,10 +968,12 @@ it("keeps protected input metadata private from a different local principal", as
     Object.assign(f.deps, { serverPrincipal: originalPrincipal });
   }
   await handleCancelJiraHumanInput(context({}, { requestId: input.requestId }), f.deps);
-  await expect(pending).rejects.toMatchObject({
-    name: "JiraHumanInputCustodyError",
-    code: "cancelled",
+  expect((await pending).status).toBe(200);
+  expect(privateProfileExchange(f)).toMatchObject({
+    humanInput: { state: "cancelled" },
+    result: { status: "denied" },
   });
+  expect(privateProfileExchange(f)?.approval).toBeUndefined();
   expect(f.requests.every((request) => request.method === "GET")).toBe(true);
 });
 it("tells the owner of a live request that the entry needs correcting, an unknown request stays unavailable", async () => {
