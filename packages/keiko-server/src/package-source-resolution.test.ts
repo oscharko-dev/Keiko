@@ -671,10 +671,12 @@ describe("verifierDependencyRegistry (#4877)", () => {
     });
     expect(activityLog.events).toHaveLength(0);
     if (registry === undefined || registry === "unusable") throw new Error("Missing scope");
-    expect(registry.scopes?.[0]?.credential).toBeUndefined();
-    expect(registry.scopes?.[0]?.url).toBe("https://https-required-scope-registry.invalid/");
-    registry.scopes?.[0]?.onLogin?.("https-required");
-    expect(activityLog.events[0]?.extra?.kind).toBe("https-required");
+    const scope = registry.scopes?.[0];
+    if (scope === undefined) throw new Error("Missing scope route");
+    expect(scope.credential).toBeUndefined();
+    expect(scope.url).toBe("https://https-required-scope-registry.invalid/");
+    scope.onLogin?.("https-required");
+    expect(activityLog.events[0]).toMatchObject({ extra: { kind: "https-required" } });
   });
 
   it("refuses a public HTTP login on the default route even without a proxy", () => {

@@ -751,6 +751,17 @@ function redirectTarget(location: string | null, current: URL): URL {
   }
 }
 
+function hopSignIn(
+  hop: Hop,
+  base: Record<string, string>,
+  target: FetchContext["admission"]["target"],
+): Pick<RepositoryRelayUpstreamRequest, "headers" | "loginRegistry"> {
+  if (!hop.credential || target.authorization === undefined) return { headers: base };
+  const headers = { ...base, authorization: target.authorization };
+  if (target.ecosystem === "pypi") return { headers };
+  return { headers, loginRegistry: target.baseUrl };
+}
+
 // The egress policy refusing a cross-origin hop's address is the closed `redirect-network-refused`.
 async function sendHop(
   hop: Hop,
@@ -759,15 +770,10 @@ async function sendHop(
 ): Promise<Response> {
   const { target } = context.admission;
   const send = target.upstream ?? context.options.upstream;
-  const authorization = hop.credential ? target.authorization : undefined;
-  const headers = authorization === undefined ? base : { ...base, authorization };
   try {
     return await send(hop.url.href, {
       method: context.method,
-      headers,
-      ...(target.ecosystem !== "pypi" && authorization !== undefined
-        ? { loginRegistry: target.baseUrl }
-        : {}),
+      ...hopSignIn(hop, base, target),
       signal: context.signal,
       deniedLoopbackPorts: ownPorts(target.ownOrigin),
       correlationId: target.runId,
