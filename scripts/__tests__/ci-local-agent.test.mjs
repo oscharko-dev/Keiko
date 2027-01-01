@@ -58,7 +58,6 @@ function specOf(steps, overrides = {}) {
     },
     environment: { CI: "true" },
     env: {},
-    declared: {},
     standIns: {},
     timeoutMinutes: 1,
     paths: {
@@ -283,13 +282,6 @@ describe.skipIf(process.platform === "win32")("the job agent", () => {
     const steps = [{ uses: "some/action@v1" }, { shell: "pwsh", run: "exit 0" }];
     const result = await runJob(specOf(steps));
     expect(result.steps.map(({ unchecked }) => unchecked !== undefined)).toEqual([true, true]);
-  });
-
-  it("answers a declared step without running it", async () => {
-    const declared = { resolve: { outputs: { verified: "false" } } };
-    const spec = specOf([{ id: "resolve", run: "exit 1" }], { declared });
-    spec.job.outputs = { answer: "${{ steps.resolve.outputs.verified }}" };
-    expect(await runJob(spec)).toMatchObject({ result: "success", outputs: { answer: "false" } });
   });
 
   it("runs the steps of a composite action with its inputs and carries its failure", async () => {

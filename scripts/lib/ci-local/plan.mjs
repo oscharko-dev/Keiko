@@ -23,10 +23,13 @@ export const X64_ONLY_LEGS = Object.freeze([
 ]);
 
 /**
- * Steps whose answer is known without running them. `mac` asks whether the signed proof of a Mac
- * may answer a check; a local run has none to offer.
+ * Jobs GitHub leaves to the night on a pull request into dev. A local run takes them, so that a green
+ * run here has measured macOS too; off an Apple silicon Mac they are reported as not answered.
  */
-export const DECLARED_STEPS = Object.freeze([]);
+export const LOCAL_MAC_JOBS = Object.freeze([
+  { workflow: "ci.yml", job: "mac-hosted-secure-read" },
+  { workflow: "ci.yml", job: "mac-hosted-smoke" },
+]);
 
 /** Repository commands that answer part of what a step only GitHub can run would have answered. */
 export const STAND_INS = Object.freeze([
@@ -346,7 +349,6 @@ function legOf(workflow, id, leg, context) {
     prepared: steps.some((step) => step.run?.trim() === INSTALL_COMMAND),
     // A hosted runner allows user namespaces only after this action; so does the container.
     sandbox: steps.some((step) => step.action === SANDBOX_ACTION),
-    declared: register(DECLARED_STEPS, workflow.file, id),
     standIns: register(STAND_INS, workflow.file, id),
     ...placement(job, leg, context.host),
   };
@@ -438,7 +440,10 @@ function planLegs(workflow, id, finished, environment) {
     return wholeJob(workflow, id, `reads what ${unanswered.join(", ")} could not answer here`);
   }
   const undecided = missing.length > 0 && dependsOnUnchecked(definition.if, missing);
-  if (!undecided && !evaluateCondition(definition.if, scope)) return [];
+  const local = LOCAL_MAC_JOBS.some(
+    ({ workflow: file, job }) => file === workflow.file && job === id,
+  );
+  if (!local && !undecided && !evaluateCondition(definition.if, scope)) return [];
   if (missing.length > 0) {
     return wholeJob(workflow, id, `waits for ${missing.join(", ")}, not checked here`);
   }

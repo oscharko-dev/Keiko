@@ -7,7 +7,7 @@ import { parse } from "yaml";
 import { localAction } from "../lib/ci-local/actions.mjs";
 import {
   combineLegs,
-  DECLARED_STEPS,
+  LOCAL_MAC_JOBS,
   expandMatrix,
   placement,
   planJob,
@@ -45,15 +45,8 @@ const ENVIRONMENT = {
   host: MAC,
   readAction: (path) => readFileSync(join(ROOT, path, "action.yml"), "utf8"),
 };
-const SCOPE_OUTPUTS = {
-  "documentation-only": "false",
-  "cross-platform-os": '["macos-latest","windows-latest"]',
-  "cross-platform-exclude":
-    '[{"os":"macos-latest","leg":"install"},{"os":"macos-latest","leg":"install-optional"}]',
-};
-
 /** Plans a whole workflow, answering every runnable job with success. */
-function planAll(workflow, environment = ENVIRONMENT, outputs = SCOPE_OUTPUTS) {
+function planAll(workflow, environment = ENVIRONMENT) {
   const finished = new Map();
   const planned = new Set();
   const legs = [];
@@ -64,7 +57,7 @@ function planAll(workflow, environment = ENVIRONMENT, outputs = SCOPE_OUTPUTS) {
       planned.add(id);
       const own = planJob(workflow, id, finished, environment);
       for (const leg of own) {
-        if (leg.reason === undefined) Object.assign(leg, { result: "success", outputs });
+        if (leg.reason === undefined) Object.assign(leg, { result: "success", outputs: {} });
       }
       finished.set(id, combineLegs(own));
       legs.push(...own);
@@ -199,64 +192,42 @@ describe("the plan for ci.yml", () => {
   const named = (name) => legs.find((leg) => leg.name === name);
 
   it("runs every Linux job in a container and every arm64 macOS job on the Mac", () => {
-    for (const name of ["Core quality", "Coverage shard (packages 6/6)", "ui", "Secret scan"]) {
+    for (const name of [
+      "Quality (core)",
+      "Coverage (packages 6)",
+      "ui",
+      "Branch, hotfix and secrets",
+    ]) {
       expect(named(name)).toMatchObject({ lane: "linux" });
     }
-    expect(named("Cross-platform smoke (macos-latest)")).toMatchObject({ lane: "macos" });
-    expect(named("Portable secure-read smoke (macos-arm64)")).toMatchObject({ lane: "macos" });
+    expect(named("Hosted Mac install smoke")).toMatchObject({ lane: "macos" });
+    expect(named("Hosted Mac secure read (macos-arm64)")).toMatchObject({ lane: "macos" });
   });
 
-  it("uses the Linux summary on a hosted dev PR and an actual Mac on a local run", () => {
-    const contexts = { ...ENVIRONMENT.contexts, github: { ...GITHUB, run_id: "5028" } };
-    const hosted = planAll(workflow("ci.yml"), { ...ENVIRONMENT, contexts });
-    for (const job of [
-      "Cross-platform smoke (macos-latest)",
-      "Portable secure-read smoke (macos-arm64)",
-    ]) {
-      expect(hosted.find((leg) => leg.name === job)).toMatchObject({ lane: "linux" });
-      expect(named(job)).toMatchObject({ lane: "macos" });
+  it("reports the Mac jobs as not answered off a Mac, never as absent", () => {
+    const host = { platform: "linux", arch: "x64", containerArch: "x64" };
+    const elsewhere = planAll(workflow("ci.yml"), { ...ENVIRONMENT, host });
+    for (const { job } of LOCAL_MAC_JOBS) {
+      expect(elsewhere.find(({ id }) => id === job).reason).toBe("needs an Apple silicon Mac");
     }
   });
 
   it("names what it cannot answer, the final gate included", () => {
-    expect(named("Cross-platform smoke (windows-latest)").reason).toBe("needs Windows");
-    expect(named("Portable secure-read smoke (macos-x64)")).toBeUndefined();
-    expect(named("Portable secure-read smoke (linux-x64)").reason).toBe("needs an x64 processor");
+    expect(named("Windows (full)").reason).toBe("needs Windows");
+    expect(named("Secure read (linux-x64)").reason).toBe("needs an x64 processor");
     expect(legs.find((leg) => leg.key === "ci.yml/ci").reason).toContain("not checked here");
   });
 
-  it("leaves no job of the workflow without an answer", () => {
-    const planned = new Set(legs.map(({ key }) => key.split("/")[1]));
+  it("answers every job of the required result, the dev push provenance aside", () => {
+    const planned = new Set(legs.map(({ id }) => id));
     const absent = Object.keys(workflow("ci.yml").definition.jobs).filter((id) => !planned.has(id));
-    // Their own `if` excludes these on a pull request that is measured in full.
-    expect(absent).toEqual([
-      "measurement-records",
-      "mac-coverage",
-      "hotfix-lane",
-      "plan-checks",
-      "sbom-provenance",
-    ]);
-    expect(workflow("ci.yml").definition.jobs["plan-checks"].if).toContain(
-      "needs.change-scope.outputs.ci-plan != ''",
-    );
+    expect(absent).toEqual(["sbom-provenance"]);
   });
 
-  it("plans the reader and mandatory controls alone for measurement records", () => {
-    const records = planAll(workflow("ci.yml"), ENVIRONMENT, {
-      ...SCOPE_OUTPUTS,
-      "measurements-only": "true",
-    });
-    expect(records.map((leg) => leg.id).sort()).toEqual([
-      "change-scope",
-      "ci",
-      "measurement-records",
-      "protected-branch-gate",
-      "secret-scan",
-      "verified-tree",
-    ]);
-    expect(records.find((leg) => leg.id === "measurement-records")).toMatchObject({
-      lane: "linux",
-    });
+  it("runs every quality check here", () => {
+    const quality = legs.filter(({ id }) => id === "quality");
+    expect(quality.length).toBeGreaterThan(1);
+    for (const leg of quality) expect(leg.reason).toBeUndefined();
   });
 
   it("lifts Docker's restrictions only for the jobs that prepare the sandbox", () => {
@@ -267,40 +238,31 @@ describe("the plan for ci.yml", () => {
     );
     const planned = preparing.filter((id) => legs.some((leg) => leg.id === id));
     expect(sandboxed.toSorted()).toEqual(planned.toSorted());
-    expect(sandboxed).toContain("core-quality");
-    expect(named("Secret scan").sandbox).toBe(false);
+    expect(sandboxed).toContain("quality");
+    expect(named("Branch, hotfix and secrets").sandbox).toBe(false);
   });
 
   it("starts no container job from the prepared install unless the job installs itself", () => {
-    expect(named("Core quality").prepared).toBe(true);
-    expect(named("Secret scan").prepared).toBe(false);
+    expect(named("Quality (core)").prepared).toBe(true);
+    expect(named("Branch, hotfix and secrets").prepared).toBe(false);
   });
 });
 
 describe("the register of local answers", () => {
-  it.each([...DECLARED_STEPS, ...STAND_INS])("$workflow $job still has the step $step", (entry) => {
+  it.each(STAND_INS)("$workflow $job still has the step $step", (entry) => {
     const { steps } = workflow(entry.workflow).definition.jobs[entry.job];
     expect(steps.map(({ id }) => id)).toContain(entry.step);
   });
 
-  it("answers every question ci.yml puts to the verifier of dev, so no local leg waits", () => {
-    const asking = Object.entries(workflow("ci.yml").definition.jobs).filter(([, job]) =>
-      job.steps?.some(({ id, run }) => id === "decide" && run?.includes("verify-mac-proof.mjs")),
-    );
-    expect(asking.map(([id]) => id).sort()).toEqual(["mac-proof", "mac-smoke-proof"]);
-    for (const [id] of asking) {
-      expect(DECLARED_STEPS.find(({ job }) => job === id)?.outputs).toEqual({
-        covered: "[]",
-        open: "[]",
-      });
-    }
+  it.each(LOCAL_MAC_JOBS)("$workflow still has the Mac job $job", (entry) => {
+    expect(workflow(entry.workflow).definition.jobs[entry.job].if).toContain("schedule");
   });
 
   it.each(X64_ONLY_LEGS)("$workflow $job still has the leg $value", (entry) => {
     const { strategy } = workflow(entry.workflow).definition.jobs[entry.job];
     const scope = expressionScope({
       ...ENVIRONMENT.contexts,
-      needs: { "verified-tree": { outputs: {} } },
+      needs: {},
     });
     expect(expandMatrix(strategy, scope).map((leg) => leg[entry.key])).toContain(entry.value);
   });
