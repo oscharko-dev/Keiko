@@ -1296,7 +1296,7 @@ function ModelsSection(props: Omit<ModelsTabContentProps, "onRetry">): ReactNode
   );
 }
 
-// The server read no model record: its permissions let other accounts change it.
+// The server did not use a model record: its owner or its permissions refuse it.
 function ModelMemoryHint({ config }: Pick<ModelsTabContentProps, "config">): ReactNode {
   const t = useTranslate();
   if (config?.modelMemoryRefused !== true) return null;

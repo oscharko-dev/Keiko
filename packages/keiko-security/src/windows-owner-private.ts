@@ -585,6 +585,12 @@ function ownerPrivateGrantArguments(
   ];
 }
 
+// An elevated process creates files owned by Administrators. The user who runs Keiko must own them,
+// or the same person is refused at the next start without elevation.
+function ownerArguments(path: string, sid: string): readonly string[] {
+  return [path, "/setowner", `*${sid}`];
+}
+
 /**
  * Replaces the DACL of a file or directory with a protected one granting full control to the current
  * user, SYSTEM and Administrators only, so a private path Keiko writes does not inherit a profile or
@@ -609,6 +615,7 @@ export function protectWindowsOwnerPrivateFile(
       icacls,
       ownerPrivateGrantArguments(path, sid, options.inheritToChildren),
     );
+    runSystemBinary(runner, icacls, ownerArguments(path, sid));
   });
 }
 
@@ -633,6 +640,7 @@ export async function protectWindowsOwnerPrivateFileAsync(
       ownerPrivateGrantArguments(path, sid, options.inheritToChildren),
       signal,
     );
+    await runSystemBinaryAsync(icacls, ownerArguments(path, sid), signal);
   } catch (error) {
     signal.throwIfAborted();
     reportPrivateRefusal(options, phase, error);

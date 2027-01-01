@@ -190,6 +190,8 @@ const UNREPAIRABLE: ReadonlySet<CustodyReason> = new Set([
   "replaced",
   "not-regular-file",
   "not-directory",
+  // Protecting would take over another account's object, whose content that account still knows.
+  "foreign-owner",
 ]);
 
 function defaultDirectoryIdentity(path: string): WindowsOpenedFileIdentity {

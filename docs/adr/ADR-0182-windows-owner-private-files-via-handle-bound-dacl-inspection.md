@@ -92,6 +92,11 @@ rename; a same-volume rename keeps the descriptor. `icacls` receives SIDs only (
 from `whoami.exe /user`, whose SID column is not localized) and is judged by exit status. A file
 that cannot be protected is not written. POSIX keeps `0o600`.
 
+`protectWindowsOwnerPrivateFile` also makes the token user the owner (`icacls /setowner`). An
+elevated process creates files owned by Administrators, which the integrity policy refuses for the
+same person's next start without elevation. Vault custody never runs this on an object another
+account owns: `foreign-owner` is refused without a repair.
+
 The retained session store (`opencodeSessionRetention.ts`) follows the same rule (#4068, W9). It
 protects the staging directory, the database copy, the manifest and a checked-out copy, and reads
 each file back through the verdict above. A path that cannot be protected or verified refuses the

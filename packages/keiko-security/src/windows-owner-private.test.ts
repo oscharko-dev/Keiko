@@ -271,6 +271,7 @@ describe("protecting a file Keiko writes", () => {
       binaries("whoami.exe"),
       binaries("icacls.exe"),
       binaries("icacls.exe"),
+      binaries("icacls.exe"),
     ]);
     expect(calls[1]?.args).toEqual([FILE, "/reset"]);
     expect(calls[2]?.args).toEqual([
@@ -286,6 +287,8 @@ describe("protecting a file Keiko writes", () => {
       WINDIR: String.raw`C:\Windows`,
       SystemDrive: "C:",
     });
+    // An elevated process creates files owned by Administrators, which a later normal start refuses.
+    expect(calls[3]?.args).toEqual([FILE, "/setowner", `*${USER}`]);
   });
 
   // #4068: a confined run's state directory passes its owner-private entries on to every file the
@@ -359,7 +362,16 @@ describe("protecting a file Keiko writes", () => {
       setWindowsProgramObserver(undefined);
     }
     const bound = String(WINDOWS_OWNER_PRIVATE_TIMEOUT_MS);
-    expect(order).toEqual([bound, "whoami.exe", bound, "icacls.exe", bound, "icacls.exe"]);
+    expect(order).toEqual([
+      bound,
+      "whoami.exe",
+      bound,
+      "icacls.exe",
+      bound,
+      "icacls.exe",
+      bound,
+      "icacls.exe",
+    ]);
   });
 
   it("fails closed when icacls fails or no SID can be read, and logs body-free", () => {

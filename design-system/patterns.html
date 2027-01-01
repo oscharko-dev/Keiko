@@ -560,7 +560,10 @@
             action, the sentence names the path (Settings &gt; Models). The avatar scene stays. One
             component serves both surfaces: <span class="cls">SetupHint</span> in
             <span class="cls">components/desktop/</span>, styled by its own
-            <span class="cls">cmpSetupHint*</span> classes on product tokens only.
+            <span class="cls">cmpSetupHint*</span> classes on product tokens only. When the server
+            did not use the saved model record (it belongs to another account, others can change it
+            or Keiko cannot open it), the step <em>Activate a model</em> says so on both surfaces:
+            title "Saved model settings not used", the true reason, the next step.
           </p>
           <p>
             One rule decides it, for both surfaces: <span class="cls">classifySetup</span> in

@@ -1349,7 +1349,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.modelActivation.action": "Activate {model}",
   "codingWorkbench.setupHint.memory-refused.title": "Saved model settings not used",
   "codingWorkbench.setupHint.memory-refused.body":
-    "The file’s permissions let others change it or stop Keiko from opening it, so Keiko left it unchanged. Restore a trusted backup with its permissions and restart Keiko. Or make sure only you can change the folder, then activate a model again.",
+    "Keiko cannot use the saved file: it does not belong to your account, others can change it, or Keiko cannot open it. This can happen after Keiko was started as administrator. Keiko left it unchanged. Activate a model again; Keiko keeps the old file beside the new one.",
   "codingWorkbench.setupHint.choose-model.title": "Set up a model to get started",
   "codingWorkbench.setupHint.choose-model.body":
     "Keiko needs a model from your gateway before it can work on code.",

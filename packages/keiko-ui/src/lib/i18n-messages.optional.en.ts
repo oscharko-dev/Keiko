@@ -5910,6 +5910,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
   "chat.setupHint.activate-model.title": "Activate a model to start chatting",
   "chat.setupHint.activate-model.body": "Your models are set up.",
+  "chat.setupHint.memory-refused.title": "Saved model settings not used",
+  "chat.setupHint.memory-refused.body":
+    "Keiko cannot use the saved file: it does not belong to your account, others can change it, or Keiko cannot open it. This can happen after Keiko was started as administrator. Keiko left it unchanged. Activate a model again; Keiko keeps the old file beside the new one.",
   "chat.setupHint.action.choose-model": "Set up a model",
   "chat.setupHint.action.activate-model": "Activate a model",
   "chat.loadingGateway": "Connecting to your gateway...",

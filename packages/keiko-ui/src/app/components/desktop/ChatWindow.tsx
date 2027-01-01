@@ -332,6 +332,7 @@ import {
   type SetupCondition,
 } from "@/lib/setup-condition";
 import { SetupHint } from "./SetupHint";
+import { useModelMemoryRefused } from "./useModelMemoryRefused";
 import { latestRegenerableAssistantId } from "./chat-regenerate-eligibility";
 import { useMemoryAllowed } from "./hooks/useMemoryAllowed";
 
@@ -3334,6 +3335,7 @@ function NoModelAlert({
   const setup = modelSetupStep(chatModelSetup(modelCatalogRead?.capabilities));
   // A removed choice is the composer's own sentence in Chat, so only two steps are left here.
   const step = setup === null || setup === "activate-model" ? setup : "choose-model";
+  const refused = useModelMemoryRefused(step, "chat");
   useEffect(() => {
     // Body-free: the closed step name only.
     if (step !== null) reportClientDiagnostic(`[keiko] chat setup hint: ${step}`);
@@ -3345,13 +3347,19 @@ function NoModelAlert({
       mark="model"
       testId="chat-setup-hint"
       flush
-      title={t(`chat.setupHint.${step}.title`)}
+      title={t(`chat.setupHint.${refused ? "memory-refused" : step}.title`)}
       // Beside its action the sentence names only what is missing; without one it names the path.
-      body={t(
-        onOpenModelSettings === undefined
-          ? SETUP_BODY_WITHOUT_ACTION[step]
-          : `chat.setupHint.${step}.body`,
-      )}
+      body={
+        refused
+          ? `${t("chat.setupHint.memory-refused.body")}${
+              onOpenModelSettings === undefined ? ` ${t("chat.noModelActivated")}` : ""
+            }`
+          : t(
+              onOpenModelSettings === undefined
+                ? SETUP_BODY_WITHOUT_ACTION[step]
+                : `chat.setupHint.${step}.body`,
+            )
+      }
       actions={
         onOpenModelSettings === undefined
           ? []

@@ -1411,7 +1411,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setupHint.memory-refused.title":
     "Gespeicherte Modelleinstellungen nicht verwendet",
   "codingWorkbench.setupHint.memory-refused.body":
-    "Die Berechtigungen der Datei lassen andere sie ändern oder hindern Keiko daran, sie zu öffnen. Darum hat Keiko sie nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder sorge dafür, dass nur du den Ordner ändern kannst, und aktiviere dann ein Modell neu.",
+    "Keiko kann die gespeicherte Datei nicht verwenden: Sie gehört nicht deinem Konto, andere können sie ändern oder Keiko kann sie nicht öffnen. Das kann passieren, wenn Keiko als Administrator gestartet wurde. Keiko hat sie nicht verändert. Aktiviere ein Modell neu. Keiko behält die alte Datei neben der neuen.",
   "codingWorkbench.setupHint.choose-model.title": "Richte ein Modell ein, um loszulegen",
   "codingWorkbench.setupHint.choose-model.body":
     "Keiko braucht ein Modell aus deinem Gateway, bevor es mit Code arbeiten kann.",
