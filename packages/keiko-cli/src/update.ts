@@ -16,6 +16,7 @@ import type {
 } from "@oscharko-dev/keiko-server";
 // GEN-PERF-CLI-001 — server/evidence graphs load at dispatch; module scope stays type-only.
 import { loadEvidence, loadServer } from "./lazy-modules.js";
+import { updateResult, updateSummary } from "./update-result.js";
 import type { CliIo } from "./runner.js";
 import {
   isPortableManagedInstallMode,
@@ -30,9 +31,13 @@ type ServerModule = typeof import("@oscharko-dev/keiko-server");
 type EvidenceModule = typeof import("@oscharko-dev/keiko-evidence");
 
 const USAGE = `Usage:
-  keiko update status
-  keiko update check
-  keiko update apply
+  keiko update status [--json]
+  keiko update check [--json]
+  keiko update apply [--json]
+
+Exit 0: inspected or applied successfully. Exit 1: apply blocked or command failed.
+Exit 2: invalid usage. Exit 3: could not check for updates.
+Use --json for the preflight result and command exit code.
 
 Support-oriented governed updater commands. The UI remains the primary update
 surface; these commands expose the same policy, install-mode, release-impact,
@@ -227,13 +232,8 @@ function parseSubcommand(args: readonly string[]): UpdateSubcommand | "help" | u
   const subcommand = args[0];
   if (subcommand === undefined || subcommand === "--help" || subcommand === "-h") return "help";
   if (subcommand === "status" || subcommand === "check" || subcommand === "apply") {
-    return args.length === 1 ? subcommand : undefined;
+    return args.length === 1 || (args.length === 2 && args[1] === "--json") ? subcommand : undefined;
   }
-  return undefined;
-}
-
-function noUpdateApplyGuard(report: UpdatePreflightReport): string | undefined {
-  if (!report.updateAvailable || report.targetVersion === undefined) return "No update available.";
   return undefined;
 }
 
@@ -324,15 +324,23 @@ function applyGuard(
   report: UpdatePreflightReport,
   status: UpdateSessionStatus,
   remediation: UpdateRemediationStatusReport,
+  command: UpdateSubcommand,
+  candidate: UpdateSessionStartRequest | undefined,
 ): string | undefined {
-  return (
-    noUpdateApplyGuard(report) ??
-    policyApplyGuard(status) ??
-    installModeApplyGuard(status) ??
-    releaseEligibilityApplyGuard(report, status) ??
-    portableCliApplyGuard(status) ??
-    remediationApplyGuard(remediation)
-  );
+  const localGuard = policyApplyGuard(status) ?? installModeApplyGuard(status);
+  if (localGuard !== undefined) return localGuard;
+  // Startup deliberately leaves package review to the manual check.
+  if (command === "status" && report.blockers.length === 1 &&
+      report.blockers[0]?.code === "release-impact-not-loaded") {
+    return undefined;
+  }
+  const guard = releaseEligibilityApplyGuard(report, status) ??
+    portableCliApplyGuard(status) ?? remediationApplyGuard(remediation);
+  if (guard !== undefined) return guard;
+  if (command === "apply" && candidate === undefined) {
+    return "The fresh update check did not issue a usable server-approved candidate. Run `keiko update check` and retry.";
+  }
+  return undefined;
 }
 
 function terminalSessionFor(
@@ -371,65 +379,40 @@ function successfulApply(session: UpdateSession | undefined): boolean {
   return session?.phase === "restart-required" || session?.phase === "succeeded";
 }
 
-function applyGuardExitCode(report: UpdatePreflightReport): number {
-  return report.updateAvailable ? 1 : 0;
-}
-
-function writeApplyGuard(io: CliIo, report: UpdatePreflightReport, guard: string): void {
-  const line = `keiko update apply: ${guard}\n`;
-  if (report.updateAvailable) io.err(line);
-  else io.out(line);
-}
-
-async function runStatus(runtime: UpdateRuntime, io: CliIo): Promise<number> {
-  const report = await runtime.preflight.getStartupReport();
-  const status = runtime.session.getStatus();
-  writeLines(
-    io,
-    renderUpdateStatus({
-      title: "Keiko update status",
-      report,
-      status,
-      remediation: remediationStatus(runtime, report),
-    }),
-  );
-  return 0;
-}
-
-async function runCheck(runtime: UpdateRuntime, io: CliIo): Promise<number> {
-  const report = await runtime.preflight.runManualCheck();
-  const status = runtime.session.getStatus();
-  writeLines(
-    io,
-    renderUpdateStatus({
-      title: "Keiko update check",
-      report,
-      status,
-      remediation: remediationStatus(runtime, report),
-    }),
-  );
-  return 0;
-}
-
-async function runApply(runtime: UpdateRuntime, io: CliIo, deps: UpdateCliDeps): Promise<number> {
-  const report = await runtime.preflight.runManualCheck();
+async function runCommand(
+  runtime: UpdateRuntime, io: CliIo, deps: UpdateCliDeps, command: UpdateSubcommand, json: boolean,
+): Promise<number> {
+  const report = command === "status"
+    ? await runtime.preflight.getStartupReport()
+    : await runtime.preflight.runManualCheck();
   const status = runtime.session.getStatus();
   const remediation = remediationStatus(runtime, report);
-  writeLines(io, renderUpdateStatus({ title: "Keiko update apply", report, status, remediation }));
-  const guard = applyGuard(report, status, remediation);
-  if (guard !== undefined) {
-    writeApplyGuard(io, report, guard);
-    return applyGuardExitCode(report);
-  }
   const candidate = candidateRequestForApply(report);
-  if (candidate === undefined) {
-    io.err(
-      "keiko update apply: The fresh update check did not issue a usable server-approved candidate. Run `keiko update check` and retry.\n",
-    );
-    return 1;
+  const guard = applyGuard(report, status, remediation, command, candidate);
+  const outcome = updateResult(report, guard);
+  const title = `Keiko update ${command}`;
+  const refused = command === "apply" && outcome.result === "blocked" && report.updateAvailable;
+  if (!json) {
+    writeLines(io, renderUpdateStatus({ title, report, status, remediation, outcome, refused }));
   }
+  let exitCode = 0;
+  if (outcome.result === "could-not-check") exitCode = 3;
+  else if (command === "apply" && outcome.result === "update-available" && candidate !== undefined) {
+    exitCode = await runApply(runtime, io, deps, report, status, candidate, json);
+  } else if (refused) {
+    if (!json) io.err(`keiko update apply: ${outcome.message}\n`);
+    exitCode = 1;
+  }
+  if (json) io.out(updateSummary(outcome, exitCode));
+  return exitCode;
+}
+
+async function runApply(
+  runtime: UpdateRuntime, io: CliIo, deps: UpdateCliDeps, report: UpdatePreflightReport,
+  status: UpdateSessionStatus, candidate: UpdateSessionStartRequest, json: boolean,
+): Promise<number> {
   const started = runtime.session.start(candidate, report);
-  io.out(
+  if (!json) io.out(
     `Update session: ${started.reused ? "reused" : "started"} for ${report.targetVersion ?? "the approved target"}\n`,
   );
   const terminal = await waitForTerminalSession(
@@ -439,7 +422,7 @@ async function runApply(runtime: UpdateRuntime, io: CliIo, deps: UpdateCliDeps):
     deps.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS,
     deps.maxWaitMs ?? DEFAULT_MAX_WAIT_MS,
   );
-  writeLines(io, renderApplyTerminal(terminal, status));
+  if (!json) writeLines(io, renderApplyTerminal(terminal, status));
   return successfulApply(terminal) ? 0 : 1;
 }
 
@@ -489,9 +472,7 @@ export async function runUpdateCli(
   let runtime: UpdateRuntime | undefined;
   try {
     runtime = await createRuntime(env, deps);
-    if (subcommand === "status") return await runStatus(runtime, io);
-    if (subcommand === "check") return await runCheck(runtime, io);
-    return await runApply(runtime, io, deps);
+    return await runCommand(runtime, io, deps, subcommand, args[1] === "--json");
   } catch (error) {
     io.err(`keiko update ${subcommand}: ${safeErrorMessage(error, env, runtime?.server)}\n`);
     return 1;
