@@ -119,6 +119,9 @@ for compatibility. The root `package.json` `"version"` field is kept in lockstep
 
 ## Stability notes
 
+- 1.16.0: CLI entrypoints are unchanged. The root runtime exports add `isEgressOnlyConfigFile` from
+  the model gateway, which tells whether a configuration file only carries valid proxy and
+  certificate settings.
 - 1.14.0: The root exports and CLI entrypoints are unchanged. Stable releases can first appear on
   npm `next` with an exact version. The updater continues to follow npm `latest` and GitHub Latest.
   The catalog's `publicationChannel` records the initial release decision. Its `distTag` continues

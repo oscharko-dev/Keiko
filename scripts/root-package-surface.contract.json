@@ -380,6 +380,7 @@
     "isDocumentBasenameShorthand",
     "isEcosystemLockfile",
     "isEcosystemSourceFile",
+    "isEgressOnlyConfigFile",
     "isElevatedReviewPath",
     "isGeneratedArtifactPath",
     "isIgnored",
