@@ -4218,9 +4218,11 @@ function ensureChatAnswerChunks(db: DatabaseSync): void {
     CREATE TABLE IF NOT EXISTS chat_answer_reserve (
       user_id TEXT PRIMARY KEY NOT NULL,
       sequence INTEGER NOT NULL CHECK (sequence = 0),
-      space BLOB NOT NULL,
-      FOREIGN KEY (user_id, sequence) REFERENCES chat_answer_chunks(user_id, sequence) ON DELETE CASCADE
+      space BLOB NOT NULL
     ) STRICT, WITHOUT ROWID;
+    CREATE TRIGGER IF NOT EXISTS release_chat_answer_space AFTER DELETE ON chat_answer_chunks
+      WHEN OLD.sequence = 0
+      BEGIN DELETE FROM chat_answer_reserve WHERE user_id = OLD.user_id; END;
     CREATE TRIGGER IF NOT EXISTS reserve_chat_answer_space AFTER INSERT ON chat_answer_chunks
       WHEN NEW.sequence = 0
       BEGIN
