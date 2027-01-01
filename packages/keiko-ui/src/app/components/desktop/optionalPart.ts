@@ -12,14 +12,24 @@ export function leaveOutPart(
   error: unknown,
   moduleLoadFailure?: ClientModuleLoadFailure,
 ): () => null {
-  reportClientDiagnostic("Optional desktop module could not load.", {
+  reportPartFailure(error, "optional", moduleLoadFailure);
+  return (): null => null;
+}
+
+export function reportPartFailure(
+  error: unknown,
+  part: "setup" | "optional",
+  moduleLoadFailure?: ClientModuleLoadFailure,
+): void {
+  const summary =
+    part === "setup" ? "Model setup could not load." : "Optional desktop module could not load.";
+  reportClientDiagnostic(summary, {
     kind: "other",
     errorKind: "unavailable",
     correlationId: newClientCorrelationId(),
     moduleLoadFailure,
     errorEvidence: clientErrorEvidence(error),
   });
-  return (): null => null;
 }
 
 let asked = false;
@@ -48,17 +58,17 @@ export const missingPart = {
  * Stands in for a part the person asked for, such as a dialog. Left out silently it would look like
  * a dead button, and an open dialog without content would lock the desktop behind it: so it ends
  * what asked for it with `close`, which also lets the next request speak again, and has the notice
- * row say why.
+ * row say why. Fixed controls such as the rail have no opening gesture to close.
  */
 export function askedPart<Props extends object>(
   load: Promise<ComponentType<Props>>,
-  close: (props: Props) => void,
+  close?: (props: Props) => void,
 ): Promise<ComponentType<Props>> {
   return load.catch((error: unknown) => {
-    leaveOutPart(error);
+    reportPartFailure(error, "optional");
     return function MissingPart(props: Props): null {
       const end = useEffectEvent(() => {
-        close(props);
+        close?.(props);
       });
       useEffect(() => {
         setAsked(true);
