@@ -52,7 +52,7 @@ export type KeikoSelectSection = {
 type FlatOption = KeikoSelectOption & {
   readonly key: string;
   readonly sectionLabel?: string | undefined;
-  readonly choice?: KeikoSelectSection["choice"] | undefined;
+  readonly choice?: KeikoSelectSection["choice"];
 };
 
 export interface KeikoSelectProps {
