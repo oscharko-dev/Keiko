@@ -170,8 +170,8 @@ function sonarIgnores(properties) {
 // The new lines of the change that this run's coverage reports recorded and SonarCloud analyses.
 // Undefined without a base or a report: nothing can be said then, and the gate refuses. The lines
 // are numbered as the measured tree numbers them: the reports and the scan are of the checked-out
-// merge candidate, which holds what the base branch added above a changed line. Re-indented lines
-// are not counted.
+// merge candidate, which holds what the base branch added above a changed line. Keep whitespace edits too.
+// Git cannot distinguish indentation from a changed string literal. LCOV identifies executable lines.
 export function measurableNewLines({
   base,
   execute = execFileSync,
@@ -188,7 +188,6 @@ export function measurableNewLines({
       "--no-ext-diff",
       "--no-color",
       "--find-renames",
-      "--ignore-all-space",
       "--src-prefix=a/",
       "--dst-prefix=b/",
       `${base}...HEAD`,

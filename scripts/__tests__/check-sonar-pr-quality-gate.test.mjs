@@ -679,8 +679,15 @@ describe.skipIf(process.platform === "win32")("the measured lines, in real git",
     expect(counted((lines) => lines.toSpliced(2, 1, "export const a = 3;"))).toBe(1);
   });
 
-  it("does not count a line that was only indented anew", () => {
-    expect(counted((lines) => lines.toSpliced(2, 1, "  export const a = 1;"))).toBe(0);
+  it.each(["  export const a = 1;", "export const a=1;", "export const a = 1;  "])(
+    "counts executable whitespace edits in %s",
+    (statement) => {
+      expect(counted((lines) => lines.toSpliced(2, 1, statement))).toBe(1);
+    },
+  );
+
+  it("still excludes whitespace changes to a comment without coverage data", () => {
+    expect(counted((lines) => lines.toSpliced(1, 1, "//  about"))).toBe(0);
   });
 });
 
