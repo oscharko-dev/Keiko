@@ -65,10 +65,11 @@ function diagPatchInstalled(project) {
       if (match === null) throw new Error("probe not found: " + probe);
       text = text.replace(head, "async function " + probe + "(" + match[1] + ") { return diagProbe('" + probe + "', ctx, () => " + probe + "Inner(" + match[1] + ")); }\\nasync function " + probe + "Inner(" + match[1] + ") {");
     }
-    diagWrite(path, text + DIAG_PROBE);
+    diagWrite(path, text + diagProbeSource());
   }
 }
-const DIAG_PROBE = [
+function diagProbeSource() {
+  return [
   "",
   'import { appendFileSync as diagAppend, existsSync as diagExists } from "node:fs";',
   "async function diagProbe(probe, ctx, call) {",
@@ -86,5 +87,6 @@ const DIAG_PROBE = [
   "}",
   "",
 ].join("\\n");
+}
 `;
 writeFileSync(file, hooked + keeper + hook);
