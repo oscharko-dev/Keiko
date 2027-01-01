@@ -59,6 +59,8 @@ jobs:
 
   secret-scan:
     name: Branch, hotfix and secrets
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 15
     env:
@@ -187,6 +189,8 @@ jobs:
 
   quality:
     name: Quality (${{ matrix.check }})
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 75
     strategy:
@@ -400,6 +404,8 @@ jobs:
 
   coverage:
     name: Coverage (${{ matrix.suite }} ${{ matrix.shard }})
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
@@ -496,6 +502,8 @@ jobs:
   # Measurements only a hosted Mac can take: nightly, by hand, and candidates that do not go to dev.
   mac-hosted-secure-read:
     name: Hosted Mac secure read (${{ matrix.platform_target }})
+    permissions:
+      contents: read
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && github.base_ref != 'dev' || github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/epic/updater-reliability')
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 25
@@ -530,6 +538,8 @@ jobs:
 
   mac-hosted-smoke:
     name: Hosted Mac install smoke
+    permissions:
+      contents: read
     if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && github.base_ref != 'dev' || github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/epic/updater-reliability')
     runs-on: macos-latest
     timeout-minutes: 75
@@ -804,6 +814,8 @@ jobs:
 
   mac:
     name: Local Mac (${{ matrix.check }})
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 35
     strategy:
@@ -842,6 +854,8 @@ jobs:
 
   portable-secure-read:
     name: Secure read (${{ matrix.platform_target }})
+    permissions:
+      contents: read
     runs-on: ${{ matrix.runner }}
     timeout-minutes: 60
     strategy:
@@ -1070,6 +1084,8 @@ jobs:
 
   browsers:
     name: Browser (${{ matrix.engine }} ${{ matrix.shard }})
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 55
     strategy:
@@ -1148,6 +1164,8 @@ jobs:
 
   build-scan-sbom-smoke:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'Build, scan, SBOM, smoke' || 'inactive PR - Build, scan, SBOM, smoke' }}
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -1305,6 +1323,8 @@ jobs:
 
   ui:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ui' || 'inactive PR - ui' }}
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 60
     steps:
@@ -1380,6 +1400,8 @@ jobs:
 
   ui-smoke:
     name: Release smoke (${{ matrix.shard }} of 3)
+    permissions:
+      contents: read
     runs-on: ubuntu-latest
     timeout-minutes: 45
     strategy:
