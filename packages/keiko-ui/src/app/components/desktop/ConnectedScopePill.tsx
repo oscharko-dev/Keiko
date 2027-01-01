@@ -199,7 +199,7 @@ function ScopePillItem({
   // disambiguated accessible name and the title still carries the full path for the tooltip.
   return (
     <span className={`scope-pill-wrap ${scopeNoticeStyles.cmpPillWrap}`}>
-      <span className="scope-pill">
+      <span className={`scope-pill ${scopeNoticeStyles.cmpPill}`}>
         <span aria-hidden="true">●</span>
         <span aria-label={accessibleLabel} title={fullPath}>
           <ScopeFileIcon scope={scope} />
@@ -210,7 +210,7 @@ function ScopePillItem({
         <button
           type="button"
           ref={disconnectRef}
-          className="scope-pill-disconnect"
+          className={`scope-pill-disconnect ${scopeNoticeStyles.cmpPillDisconnect}`}
           aria-disabled={busy}
           aria-label={t("scope.disconnect.aria", { label: accessibleLabel })}
           title={
@@ -290,7 +290,7 @@ export function ConnectedScopePill({
     return emptyScopePill(announcement, announcer, error);
   }
   return (
-    <span className="scope-pill-group">
+    <span className={`scope-pill-group ${scopeNoticeStyles.cmpPillGroup}`}>
       {announcer}
       <ScopePillError error={error} />
       {scopes.map((scope, index) => (

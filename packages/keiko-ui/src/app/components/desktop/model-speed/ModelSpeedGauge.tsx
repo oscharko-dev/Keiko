@@ -130,6 +130,29 @@ function liveCopy(
   };
 }
 
+// The wait for the first output, shown until two counts give a rate.
+function measuringCopy(
+  firstMs: number,
+  { bounds, footId }: GaugeFoot,
+  locale: string,
+  t: OptionalWidgetTranslate,
+): GaugeCopy {
+  const label = t("modelSpeed.gauge.measuring");
+  const first = t("modelSpeed.gauge.firstText", { time: formatFirstTokenTime(firstMs, locale) });
+  return {
+    label: `${label} ${first}.`,
+    details: (
+      <>
+        <span className={styles.cmpSpeedTipTitle}>{label}</span>
+        <span className={styles.cmpSpeedTipLine}>{first}</span>
+        <span id={footId} className={styles.cmpSpeedTipFoot}>
+          {bounds}
+        </span>
+      </>
+    ),
+  };
+}
+
 function restCopy(
   { last, outputSeen, measuringFirstMs }: ModelSpeedGaugeSnapshot,
   { bounds, footId, thresholds }: GaugeFoot,
@@ -141,22 +164,7 @@ function restCopy(
       ? undefined
       : formatTokensPerSecond(last.tokensPerSecond, locale, thresholds);
   if (typeof measuringFirstMs === "number") {
-    const label = t("modelSpeed.gauge.measuring");
-    const first = t("modelSpeed.gauge.firstText", {
-      time: formatFirstTokenTime(measuringFirstMs, locale),
-    });
-    return {
-      label: `${label} ${first}.`,
-      details: (
-        <>
-          <span className={styles.cmpSpeedTipTitle}>{label}</span>
-          <span className={styles.cmpSpeedTipLine}>{first}</span>
-          <span id={footId} className={styles.cmpSpeedTipFoot}>
-            {bounds}
-          </span>
-        </>
-      ),
-    };
+    return measuringCopy(measuringFirstMs, { bounds, footId, thresholds }, locale, t);
   }
   const unavailable = outputSeen ? "modelSpeed.gauge.unrated" : "modelSpeed.gauge.none";
   const unavailableLabel = outputSeen

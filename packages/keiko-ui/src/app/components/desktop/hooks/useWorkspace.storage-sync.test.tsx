@@ -11,7 +11,7 @@
  */
 import { useRef } from "react";
 import type { ReactElement } from "react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "./useWorkspace";
 import { Workspace } from "../Workspace";
@@ -71,6 +71,17 @@ function dispatchStorage(key: string, newValue: string): void {
   });
   window.dispatchEvent(event);
 }
+
+// Closing a Workbench first acknowledges its task draft on the server.
+vi.mock("@/lib/chat-draft-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/chat-draft-api")>()),
+  readCodingWorkbenchDraft: vi.fn((): Promise<{ text: string; revision: number }> =>
+    Promise.resolve({ text: "", revision: 0 }),
+  ),
+  writeCodingWorkbenchDraft: vi.fn((): Promise<{ text: string; revision: number }> =>
+    Promise.resolve({ text: "", revision: 1 }),
+  ),
+}));
 
 describe("useWorkspace cross-tab storage sync (STEP 07 cluster B)", () => {
   beforeEach(() => {
@@ -175,7 +186,7 @@ describe("useWorkspace cross-tab storage sync (STEP 07 cluster B)", () => {
     await act(async () => {
       latest?.api.close(workbench.id);
     });
-    expect(latest?.wins?.some((win) => win.id === workbench.id)).toBe(false);
+    await waitFor(() => expect(latest?.wins?.some((win) => win.id === workbench.id)).toBe(false));
     expect(onPanelClosed).not.toHaveBeenCalled();
   });
 

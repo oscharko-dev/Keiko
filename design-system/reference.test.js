@@ -34,7 +34,8 @@ function tokenColour(token, light) {
 function luminance(token, light = false, hover = 0) {
   const [level, saturation, hue] = tokenColour(token, token === "accent" ? false : light);
   const [endLevel, endSaturation, endHue] = tokenColour("fg", light);
-  assert.equal(hue, endHue);
+  // The hue of the foreground only matters while mixing towards it.
+  if (hover !== 0) assert.equal(hue, endHue);
   const l = level + (endLevel - level) * hover;
   const chroma = saturation + (endSaturation - saturation) * hover;
   const a = chroma * Math.cos((hue * Math.PI) / 180);

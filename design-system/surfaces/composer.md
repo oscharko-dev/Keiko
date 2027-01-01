@@ -27,6 +27,7 @@ the same run. Count-only history cannot start the dial.
 ## Migration package 2
 
 - [AttachmentStrip.tsx](../../packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx)
+- [ChatSourceList.tsx](../../packages/keiko-ui/src/app/components/desktop/ChatSourceList.tsx)
 - [ChatSentFiles.tsx](../../packages/keiko-ui/src/app/components/desktop/files/ChatSentFiles.tsx)
 - [FileCard.tsx](../../packages/keiko-ui/src/app/components/desktop/files/FileCard.tsx)
 - [fileCard.module.css](../../packages/keiko-ui/src/app/components/desktop/files/fileCard.module.css)

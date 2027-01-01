@@ -79,16 +79,16 @@
   align-items: stretch;
   overflow-wrap: anywhere;
 }
-.cmpList :global(.scope-pill-group),
-.cmpList :global(.scope-pill-wrap) {
+.cmpList .cmpPillGroup,
+.cmpList .cmpPillWrap {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
 }
-.cmpList :global(.scope-pill) {
+.cmpList .cmpPill {
   white-space: normal;
   max-width: 100%;
 }
-.cmpList :global(.scope-pill-disconnect) {
+.cmpList .cmpPillDisconnect {
   margin-inline-start: auto;
   flex-shrink: 0;
 }
@@ -97,12 +97,12 @@
   flex: 1 1 50%;
   flex-wrap: nowrap;
 }
-.cmpScopeHeader[data-grounded="true"] .cmpGrounding > :global(.scope-grounding-select) {
+.cmpScopeHeader[data-grounded="true"] .cmpGrounding > .cmpGroundingSelect {
   min-width: 0;
   max-width: 100%;
 }
 @container (max-width: 600px) {
-  .cmpGrounding[data-connected="true"] :global(.scope-grounding-label) {
+  .cmpGrounding[data-connected="true"] .cmpGroundingLabel {
     display: none;
   }
 }
@@ -110,7 +110,7 @@
 .cmpList[hidden] {
   display: none;
 }
-.cmpList :global(.scope-pill) > span {
+.cmpList .cmpPill > span {
   min-width: 0;
   white-space: normal;
   overflow-wrap: anywhere;

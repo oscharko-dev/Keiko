@@ -3,6 +3,7 @@
 import { useId, useLayoutEffect, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useLocalKnowledgeTranslate as useTranslate } from "@/app/local-knowledge/local-knowledge-i18n";
+import { Icons } from "./Icons";
 import { useContextDisclosure } from "./useContextDisclosure";
 import menu from "./ConnectorsMenu.module.css";
 import styles from "./ChatScopeNotice.module.css";
@@ -48,7 +49,9 @@ export function ChatSourceList({
   useSourceFocus(disclosure);
   if (count === 0 || typeof document === "undefined") return children;
   const label =
-    count === 1 ? t("localKnowledge.sources.count.one") : t("localKnowledge.sources.count", { count });
+    count === 1
+      ? t("localKnowledge.sources.count.one")
+      : t("localKnowledge.sources.count", { count });
   let state = t(checking ? "localKnowledge.sources.checking" : "localKnowledge.sources.connected");
   if (unavailable > 0) state = t("localKnowledge.sources.unavailable", { count: unavailable });
   if (failed) state = t("localKnowledge.sources.failed");
@@ -122,7 +125,7 @@ function SourceTrigger({
           </span>
         ))}
         <span className={styles.cmpSourceState}>{state}</span>
-        <span aria-hidden="true">⌄</span>
+        <Icons.chevron size={12} />
       </button>
     </>
   );

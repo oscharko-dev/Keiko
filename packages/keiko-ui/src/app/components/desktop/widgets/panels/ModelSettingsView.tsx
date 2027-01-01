@@ -659,6 +659,11 @@ interface RowFrameProps {
   readonly children?: ReactNode;
 }
 
+// A row without its own action shows Details there; a chat row keeps the name as the disclosure.
+function offersDetailsInActions(actions: ReactNode, model: ModelCapability | undefined): boolean {
+  return actions == null && model?.kind !== "chat";
+}
+
 function useModelDetails({ name, actions, model }: RowFrameProps): {
   caption: ReactNode;
   rowActions: ReactNode;
@@ -668,7 +673,7 @@ function useModelDetails({ name, actions, model }: RowFrameProps): {
   const detailsId = useId();
   const [expanded, setExpanded] = useState(false);
   const title = t("settings.models.detailsFor", { model: name });
-  const showInActions = actions == null && model?.kind !== "chat";
+  const showInActions = offersDetailsInActions(actions, model);
   const details =
     model === undefined ? null : (
       <Button
