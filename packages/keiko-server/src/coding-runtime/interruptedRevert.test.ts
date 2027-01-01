@@ -43,7 +43,22 @@ const AFTER = "the turn's edit\n";
 
 const roots: string[] = [];
 
+/** Files another program holds open: Windows refuses to read them until it lets go. */
+const heldOpen = vi.hoisted(() => new Set<string>());
+
+vi.mock("node:fs/promises", async (importActual) => {
+  const actual = await importActual<typeof import("node:fs/promises")>();
+  return {
+    ...actual,
+    open: (...args: Parameters<typeof actual.open>): ReturnType<typeof actual.open> =>
+      heldOpen.has(String(args[0]))
+        ? Promise.reject(Object.assign(new Error("held open"), { code: "EBUSY" }))
+        : actual.open(...args),
+  };
+});
+
 afterEach(() => {
+  heldOpen.clear();
   resetGovernedIndexPaths(RUN_ID);
   for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
 });
@@ -502,21 +517,22 @@ describe("the record of a write", () => {
     expect(records.dismiss(RUN_ID).ok).toBe(false);
   });
 
-  it("names a file it cannot read and keeps the intact record", async () => {
+  it("names a file it cannot read, says so once and keeps the intact record", async () => {
     const made = await project();
     await crash(made, "undo", ["a.txt"]);
-    // A folder in the file's place refuses the read on every platform, also for an administrator.
-    rmSync(join(made.root, "b.txt"));
-    mkdirSync(join(made.root, "b.txt"));
     const records = made.restarted();
+    const lines = made.log.events.length;
+    heldOpen.add(join(made.root, "b.txt"));
     await expect(records.state(RUN_ID)).resolves.toMatchObject({
       outstanding: { paths: ["c.txt"] },
       unclear: { paths: ["b.txt"] },
     });
+    expect(made.log.events.slice(lines)).toMatchObject([
+      { op: "coding-runtime.revert.interrupted-failed", extra: { runId: RUN_ID, step: "read" } },
+    ]);
     await expect(records.blocksStart(() => true)).resolves.toBe(true);
     expect(recordsOf(made.state)).toEqual([`${RUN_ID}.json`]);
-    rmSync(join(made.root, "b.txt"), { recursive: true });
-    made.write(AFTER, "b.txt");
+    heldOpen.clear();
     await expect(records.state(RUN_ID)).resolves.toMatchObject({
       outstanding: { paths: ["b.txt", "c.txt"] },
       unclear: { count: 0 },
@@ -530,20 +546,32 @@ describe("the record of a write", () => {
     const content = readFileSync(file, "utf8");
     rmSync(file);
     mkdirSync(file);
+    const lines = made.log.events.length;
     const state = made.restarted().state(RUN_ID);
     rmSync(file, { recursive: true });
     writeFileSync(file, content);
     await expect(state).resolves.toMatchObject({ outstanding: { count: 2 } });
+    expect(made.log.events).toHaveLength(lines);
+  });
+
+  it("ends at a start what a crash after the last file left, so a later edit holds nothing", async () => {
+    const made = await project();
+    await crash(made, "undo", FILES);
+    const { log } = await withFreshGate(async (records) => {
+      await expect(records.blocksStart(() => true)).resolves.toBe(false);
+      made.write("the next run's edit\n", "a.txt");
+      await expect(records.blocksStart(() => true)).resolves.toBe(false);
+    }, made);
+    expect(recordsOf(made.state)).toEqual([]);
+    expect(log.events).toMatchObject([{ extra: { stage: "complete" } }]);
   });
 
   it("leaves the record of a running undo to its owner when another start looks", async () => {
     const made = await project();
+    // The crashed write never answered, so it still holds the folder in this process.
     await crash(made, "undo", FILES);
-    const records = made.restarted();
-    await expect(records.blocksStart(() => true)).resolves.toBe(false);
+    await expect(made.restarted().blocksStart(() => true)).resolves.toBe(false);
     expect(recordsOf(made.state)).toEqual([`${RUN_ID}.json`]);
-    await expect(records.state(RUN_ID)).resolves.toBeUndefined();
-    expect(recordsOf(made.state)).toEqual([]);
   });
 
   it("tries again to end a settled record that could not be taken away", async () => {
