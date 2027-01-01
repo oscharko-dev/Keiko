@@ -180,6 +180,17 @@ export function assertSafeArtifactAncestors(path: string, artifactClass: SafeArt
   verifyAncestors(path, (kind): Error => safeFileError(artifactClass, kind));
 }
 
+/**
+ * Whether the last step of a path leads somewhere else than its name says. Windows writes one
+ * folder in more than one way (8.3 names such as RUNNER~1, letter case), and another spelling is
+ * no redirection, so the parent is resolved first. This judges the last step only: the caller
+ * refuses linked ancestors with `assertSafeArtifactAncestors`.
+ */
+export function isRedirectedEntry(path: string): boolean {
+  const named = join(realpathSync.native(dirname(path)), basename(path));
+  return relative(realpathSync.native(path), named) !== "";
+}
+
 function isMacSystemAlias(path: string, stat: BigIntStats | undefined): boolean {
   return (
     process.platform === "darwin" &&

@@ -3,6 +3,10 @@ import {
   lendTempDirectories,
   resolveWindowsSystemDirectory,
 } from "@oscharko-dev/keiko-security";
+import {
+  assertSafeArtifactAncestors,
+  isRedirectedEntry,
+} from "@oscharko-dev/keiko-security/fs-hardening";
 // #4492 (ADR-0043 D21): the patched Node.js a confined Windows verification step runs. Official
 // Node.js 26.13.1 hangs inside an AppContainer on any child with piped stdio, a fork or
 // `node --test` (libuv#5181, fixed in libuv 1.53, which no official Node.js carries yet), so the
@@ -12,7 +16,7 @@ import {
 // a path.
 
 import { spawn } from "node:child_process";
-import { lstatSync, readdirSync, realpathSync, type Stats } from "node:fs";
+import { lstatSync, readdirSync, type Stats } from "node:fs";
 import { copyFile, rm, stat } from "node:fs/promises";
 import { dirname, join } from "node:path";
 import {
@@ -106,7 +110,12 @@ export type StepNodeMismatch =
 export function isRealDirectory(path: string): boolean {
   const entry = lstatSync(path, { throwIfNoEntry: false });
   if (entry === undefined || !entry.isDirectory() || entry.isSymbolicLink()) return false;
-  return realpathSync.native(path).toLowerCase() === path.toLowerCase();
+  try {
+    assertSafeArtifactAncestors(path, "manifest");
+  } catch {
+    return false;
+  }
+  return !isRedirectedEntry(path);
 }
 
 /** The pin this server carries for the Windows step Node.js. */
