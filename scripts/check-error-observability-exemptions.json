@@ -770,16 +770,6 @@
     "reason": "An unreadable merge, cherry-pick or revert state is returned with its error as the closed refusal sequencer-unreadable; the caller refuses the commit with it and records it on the registered git.delivery.commit-refused line (failureKind, frames and causeChain of the error, the mutation's correlation id). An unreadable state is refused like one that is present; nothing is committed (#4573)."
   },
   {
-    "path": "packages/keiko-tools/src/git-mutation-node.ts",
-    "owner": "execUnstageRows",
-    "reason": "A failed read of the staged rows becomes the typed execution result the mutation line records; nothing was changed. (#3012)"
-  },
-  {
-    "path": "packages/keiko-tools/src/git-mutation-node.ts",
-    "owner": "runIndexInfo",
-    "reason": "A thrown Git run becomes the typed execution result the mutation line records. (#3012)"
-  },
-  {
     "path": "packages/keiko-tools/src/patch.ts",
     "owner": "cleanupWarning",
     "reason": "The edit is already durable. The failure goes to the onCleanup port with its error; if that observer throws as well, the result says so (cleanup.reportFailed) instead of turning a completed edit into a failed one (#4931)."
