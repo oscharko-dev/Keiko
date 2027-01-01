@@ -33,6 +33,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 - Desktop: In Safari, a newly opened window no longer stays empty at times. #5012
 - Coding Workbench: In Safari, the input and its buttons stay in view when the window gets larger while a long text is being written. #5012
+- Coding Workbench: An unfinished Undo or Restore now holds new requests in every window using that folder. If its record is damaged, Keiko asks you to check your files. #3012
 - After a restart of Keiko, the Workbench now says why the Undo of an earlier run is no longer offered. (#3012)
 - Coding Workbench: The approval for staging shows the line counts Git records, also for files with masked values or other encodings, and shows no numbers when it cannot count exactly. #3012
 - Git: Unstaging a renamed file now takes the whole rename back in one step, also when you ask for it in Chat. #3012

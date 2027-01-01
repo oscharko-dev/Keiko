@@ -233,6 +233,19 @@ describe("turn Git outcome on the revert channel", () => {
 });
 
 describe("revert channel payload where the system has no Undo", () => {
+  it("accepts a damaged record only in the retained revert", () => {
+    const unavailable = "undo-record-damaged";
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({
+        session: "active",
+        revert: { ...STATE, fileCount: 0, unavailable },
+      }).ok,
+    ).toBe(true);
+    expect(
+      validateCodingWorkbenchRuntimeRevertChannelPayload({ session: "active", unavailable }).ok,
+    ).toBe(false);
+  });
+
   it("accepts the closed reasons and refuses any other", () => {
     for (const unavailable of ["windows", "keiko-restarted", "run-stopped"]) {
       expect(

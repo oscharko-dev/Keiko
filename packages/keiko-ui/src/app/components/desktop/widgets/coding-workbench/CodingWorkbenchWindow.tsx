@@ -4089,6 +4089,8 @@ function undoHold(
   revert: CodingWorkbenchRuntimeRevertState | null,
   t: CodingWorkbenchTranslate,
 ): string | undefined {
+  if (revert?.unavailable === "undo-record-damaged")
+    return t("codingWorkbench.composer.blocked.undoOpen");
   const interrupted = revert?.interrupted;
   return interrupted !== undefined && interruptedFilesOpen(interrupted)
     ? t("codingWorkbench.composer.blocked.undoOpen")
@@ -4706,7 +4708,9 @@ function WorkbenchTurnUndo({
   readonly actions: WorkbenchColumnsProps["actions"];
   readonly revert: ReturnType<typeof useCodingWorkbenchRevert>;
 }): ReactNode {
-  const finishes = revert.revert?.interrupted !== undefined;
+  const finishes =
+    revert.revert?.interrupted !== undefined ||
+    revert.revert?.unavailable === "undo-record-damaged";
   const onRevert: CodingWorkbenchRevertBarProps["onRevert"] = (action, includePaths) => {
     const run = state.run.value;
     if (run?.runId === undefined) return;

@@ -106,6 +106,14 @@ describe("retainedCodingRunOperations after a cut-off undo", () => {
     };
   }
 
+  it("shows a quarantined record before the restart reason without inventing file counts", async () => {
+    const damaged = port({ ok: false, reason: "nothing-to-undo" });
+    damaged.state.mockResolvedValue("damaged");
+    await expect(host(damaged).revertState(RUN_ID)).resolves.toMatchObject({
+      unavailable: "undo-record-damaged",
+    });
+  });
+
   it("asks about interrupted Undo before reporting a restart", async () => {
     const undoUnavailable = vi.fn(() => ({ ...REASON, unavailable: "keiko-restarted" as const }));
     const retained = host(

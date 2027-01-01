@@ -2535,6 +2535,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.hold.run-executing":
     "A Coding run is still active. Wait for it to finish or stop it ({code}).",
   "codingWorkbench.hold.run-starting": "A Coding run is starting. Wait for its status ({code}).",
+  "codingWorkbench.hold.undo-open":
+    "An Undo or Restore in this folder needs your attention. Open the earlier task and finish it or close its notice.",
   "codingWorkbench.hold.task-held-elsewhere":
     "This task is in use elsewhere. Try again later ({code}).",
   "codingWorkbench.hold.checkout-switching":
@@ -2672,6 +2674,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.unavailable.title": "You can’t undo these changes",
   "codingWorkbench.revert.unavailable.state-path-too-long":
     "The path of Keiko’s data folder is too long to save the previous file versions.",
+  "codingWorkbench.revert.damaged.title": "Check your files before continuing",
+  "codingWorkbench.revert.unavailable.undo-record-damaged":
+    "The Undo or Restore record is damaged. Keiko can’t tell which files changed. Check them in Git, then close this notice.",
   "codingWorkbench.revert.unavailable.turn-not-recorded":
     "Keiko couldn’t record the changes for this request.",
   "codingWorkbench.revert.unavailable.keiko-restarted":

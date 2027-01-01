@@ -16398,6 +16398,27 @@ describe("the result card of the window", () => {
     expect(await within(card()).findByRole("heading", { name: "Undone" })).toBeVisible();
   });
 
+  it("blocks sending with one warning when the Undo record is damaged", async () => {
+    revertHookMock.mockReturnValue({
+      revert: {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "undo-record-damaged",
+      },
+      unavailable: "keiko-restarted",
+    });
+    const { start: send } = show();
+    expect(await screen.findByText("Check your files before continuing")).toBeVisible();
+    expect(screen.queryByText(/because Keiko restarted/u)).toBeNull();
+    await userEvent.type(
+      screen.getByRole("textbox", { name: /task|message|follow/iu }),
+      "Go on{Enter}",
+    );
+    expect(send).not.toHaveBeenCalled();
+  });
+
   it("names the open changes of the folder once a stopped run has no undo to offer", async () => {
     revertHookMock.mockReturnValue({ revert: null, unavailable: "run-stopped" });
     show({ state: settled("cancelled") });

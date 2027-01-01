@@ -1347,6 +1347,7 @@ export const CODING_WORKBENCH_RUNTIME_REVERT_UNAVAILABLE = [
   "windows",
   "state-path-too-long",
   "turn-not-recorded",
+  "undo-record-damaged",
 ] as const;
 
 /**
@@ -2452,6 +2453,7 @@ export const CODING_WORKBENCH_SLOT_HOLDS = [
   "run-starting",
   "task-held-elsewhere",
   "checkout-switching",
+  "undo-open",
 ] as const;
 export type CodingWorkbenchSlotHold = (typeof CODING_WORKBENCH_SLOT_HOLDS)[number];
 

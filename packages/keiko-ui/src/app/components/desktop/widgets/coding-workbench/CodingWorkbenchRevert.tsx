@@ -244,9 +244,16 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
 type UndoReason =
   CodingWorkbenchRuntimeRevertRunUnavailable | CodingWorkbenchRuntimeRevertUnavailable;
 
-function UndoUnavailableNotice({ reason }: { readonly reason: UndoReason }): ReactNode {
+function UndoUnavailableNotice({
+  reason,
+  busy,
+  onRevert,
+}: Pick<CodingWorkbenchRevertBarProps, "busy" | "onRevert"> & {
+  readonly reason: UndoReason;
+}): ReactNode {
   const t = useCodingWorkbenchTranslate();
-  const InfoIcon = Icons.info;
+  const damaged = reason === "undo-record-damaged";
+  const NoticeIcon = damaged ? Icons.alert : Icons.info;
   const singleLine =
     reason === "windows" || reason === "keiko-restarted" || reason === "run-stopped";
   return (
@@ -256,14 +263,24 @@ function UndoUnavailableNotice({ reason }: { readonly reason: UndoReason }): Rea
       aria-label={t("codingWorkbench.revert.region")}
     >
       <InlineMessage
-        tone="info"
+        tone={damaged ? "warn" : "info"}
         compact
         announce
-        icon={<InfoIcon size={18} />}
+        {...(damaged && !busy
+          ? {
+              close: {
+                label: t("codingWorkbench.revert.interrupted.close"),
+                onClose: (): void => onRevert("dismiss"),
+              },
+            }
+          : {})}
+        icon={<NoticeIcon size={18} />}
         title={
-          singleLine
-            ? t(`codingWorkbench.revert.unavailable.${reason}`)
-            : t("codingWorkbench.revert.unavailable.title")
+          damaged
+            ? t("codingWorkbench.revert.damaged.title")
+            : singleLine
+              ? t(`codingWorkbench.revert.unavailable.${reason}`)
+              : t("codingWorkbench.revert.unavailable.title")
         }
         body={singleLine ? undefined : t(`codingWorkbench.revert.unavailable.${reason}`)}
       />
@@ -292,7 +309,8 @@ export function CodingWorkbenchRevertBar({
   ...row
 }: CodingWorkbenchRevertBarProps): ReactNode {
   const reason = undoUnavailableReason(row.revert, unavailable);
-  if (reason !== undefined) return <UndoUnavailableNotice reason={reason} />;
+  if (reason !== undefined)
+    return <UndoUnavailableNotice reason={reason} busy={row.busy} onRevert={row.onRevert} />;
   if (row.revert?.interrupted !== undefined)
     return (
       <InterruptedRevertNotice

@@ -10,7 +10,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 
 import { afterEach, describe, expect, it, vi } from "vitest";
 
@@ -191,6 +191,16 @@ async function withFreshGate<Result>(
 }
 
 describe("an undo Keiko's end cut off", () => {
+  it("holds the same checkout until the person dismisses the interrupted write", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const records = made.restarted();
+    await expect(records.blocksStart(() => false)).resolves.toBe(false);
+    await expect(records.blocksStart((id) => id === RUN_ID)).resolves.toBe(true);
+    expect(records.dismiss(RUN_ID).ok).toBe(true);
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
+  });
+
   it("names the files that are back and the outstanding ones, and finishes them", async () => {
     const made = await project();
     await crash(made, "undo", ["a.txt"]);
@@ -380,6 +390,7 @@ describe("what Keiko leaves to the person", () => {
       staged: true,
     });
     const records = made.restarted();
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
     await expect(records.state(RUN_ID)).resolves.toMatchObject({ staged: true });
     expect(records.dismiss(RUN_ID)).toMatchObject({ ok: true });
     expect(made.log.events.at(-1)).toMatchObject({ extra: { stage: "dismissed" } });
@@ -451,6 +462,44 @@ describe("the record of a write", () => {
     expect(open).toHaveBeenLastCalledWith(
       expect.objectContaining({ action: "restore", staged: true }),
     );
+  });
+
+  it("admits a settled Windows marker and refuses an unreadable directory", async () => {
+    const made = await project();
+    const records = made.restarted();
+    mkdirSync(dirname(recordFile(made.state)), { recursive: true });
+    writeFileSync(recordFile(made.state), JSON.stringify({ version: 1, settled: true }));
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
+    writeFileSync(join(made.state, "coding-runtime", "open-reverts", "other.json"), "{");
+    await expect(
+      records.blocksStart(() => {
+        throw new Error("ledger unreadable");
+      }),
+    ).resolves.toBe(true);
+  });
+
+  it("offers a manual check for an unavailable recorded folder while the bound folder is present", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const file = recordFile(made.state);
+    const record: Readonly<Record<string, unknown>> = JSON.parse(
+      readFileSync(file, "utf8"),
+    ) as Readonly<Record<string, unknown>>;
+    writeFileSync(file, JSON.stringify({ ...record, workspaceRoot: join(made.root, "gone") }));
+    const records = made.restarted();
+    await expect(records.blocksStart(() => true)).resolves.toBe(true);
+    await expect(records.state(RUN_ID)).resolves.toBe("damaged");
+    expect(records.dismiss(RUN_ID).ok).toBe(true);
+    expect(made.read()).toEqual([BEFORE, AFTER, AFTER]);
+  });
+
+  it("holds the folder on a read failure and keeps the repair record", async () => {
+    const made = await project();
+    const records = made.restarted();
+    mkdirSync(recordFile(made.state), { recursive: true });
+    await expect(records.blocksStart(() => true)).resolves.toBe(true);
+    await expect(records.state(RUN_ID)).resolves.toBe("damaged");
+    expect(records.dismiss(RUN_ID).ok).toBe(false);
   });
 
   it("tries again to end a settled record that could not be taken away", async () => {
@@ -603,9 +652,18 @@ describe("the look at a start", () => {
     await crash(made, "undo", ["a.txt"]);
     const records = made.restarted();
     const directory = join(made.state, "coding-runtime", "open-reverts");
-    writeFileSync(join(directory, "run-damaged.json"), "{");
+    for (const runId of ["run-damaged", "run-told"])
+      writeFileSync(join(directory, `${runId}.json`), "{");
+    await records.state("run-told");
+    expect(records.dismiss("run-told").ok).toBe(true);
+    writeFileSync(join(directory, "run-unread.json.dismissed"), "{");
     records.prune(() => true);
-    expect(readdirSync(directory).sort()).toEqual([`${RUN_ID}.json`, "run-damaged.json.corrupt"]);
+    expect(readdirSync(directory).sort()).toEqual([
+      `${RUN_ID}.json`,
+      "run-damaged.json.corrupt",
+      "run-told.json.corrupt.dismissed",
+      "run-unread.json.dismissed",
+    ]);
     expect(made.log.events.some(({ extra }) => extra?.stage === "found")).toBe(false);
     records.prune(() => false);
     expect(readdirSync(directory)).toEqual([]);
@@ -651,13 +709,23 @@ describe("the look at a start", () => {
     mkdirSync(directory, { recursive: true });
     writeFileSync(join(directory, `${RUN_ID}.json`), content);
     const log = createBufferedServerLogSink();
-    await expect(
-      createOpenRevertRecords(state, log, noRoot).state(RUN_ID),
-    ).resolves.toBeUndefined();
+    await expect(createOpenRevertRecords(state, log, noRoot).state(RUN_ID)).resolves.toBe(
+      "damaged",
+    );
     expect(log.events.at(-1)).toMatchObject({ extra: { step: "read" } });
     // Kept aside and reported once, not at every look.
     await createOpenRevertRecords(state, log, noRoot).state(RUN_ID);
     expect(log.events).toHaveLength(1);
     expect(readdirSync(directory)).toEqual([`${RUN_ID}.json.corrupt`]);
+    const records = createOpenRevertRecords(state, log, noRoot);
+    await expect(records.state(RUN_ID)).resolves.toBe("damaged");
+    await expect(records.blocksStart(() => true)).resolves.toBe(true);
+    expect(records.dismiss(RUN_ID).ok).toBe(true);
+    expect(log.events.at(-1)).toMatchObject({
+      extra: { runId: RUN_ID, stage: "damage-acknowledged" },
+    });
+    await expect(records.blocksStart(() => true)).resolves.toBe(false);
+    await expect(records.state(RUN_ID)).resolves.toBeUndefined();
+    expect(records.dismiss(RUN_ID).ok).toBe(false);
   });
 });

@@ -252,6 +252,8 @@ export interface CodingRuntimeOrchestratorDeps {
     ((taskId: string, runId: string) => (() => void) | undefined) | undefined;
   readonly claimRecoveryRetry?:
     ((predecessorRunId: string) => (() => void) | undefined) | undefined;
+  /** Shared across windows. Read after the binding is reserved and before launch. */
+  readonly undoBlocksStart?: ((root: string) => Promise<boolean>) | undefined;
   /** Keeps checkout-changing operations out until the start has written its row or stopped. */
   readonly reserveStartingWorkspace?:
     | ((

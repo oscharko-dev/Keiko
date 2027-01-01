@@ -451,6 +451,7 @@ interface FixtureOptions {
   readonly boundWorkspace?: ((workspaceId: string) => BoundWorkspaceView | undefined) | undefined;
   readonly workspaceBranch?: (() => string) | undefined;
   readonly prepareLaunch?: CodingRuntimeLaunchResolver["prepare"];
+  readonly undoBlocksStart?: ((root: string) => Promise<boolean>) | undefined;
   readonly reserveStartingWorkspace?: (
     runId: string,
     workspace: WorkspaceInstance,
@@ -645,6 +646,7 @@ function fixtureFrom({
   noActiveWorkspace,
   workspaceBranch,
   prepareLaunch,
+  undoBlocksStart,
   reserveStartingWorkspace,
   activeTaskBranch,
   claimContinuingTask,
@@ -855,6 +857,7 @@ function fixtureFrom({
         listAll: () => workspaceInventory ?? [],
       } as never,
       launchResolver,
+      undoBlocksStart,
       reserveStartingWorkspace,
       taskDispatcher,
       questionPort,
@@ -16353,6 +16356,21 @@ describe("post-completion undo window", () => {
       correlationId: correlationIdOrUnknown("run-1"),
       extra: { runId: "run-1", event: "ended-with-keiko" },
     });
+  });
+
+  it("refuses direct starts before launch while an interrupted Undo is open", async () => {
+    const undoBlocksStart = vi.fn(() => Promise.resolve(true));
+    const f = fixtureFrom({ undoBlocksStart });
+    await expect(f.orchestrator.start(start)).resolves.toMatchObject({
+      ok: false,
+      failureCode: "active-run-conflict",
+      slotHold: "undo-open",
+    });
+    expect(undoBlocksStart).toHaveBeenCalledWith("/workspace");
+    expect(f.manager.start).not.toHaveBeenCalled();
+    expect(f.rows.size).toBe(0);
+    undoBlocksStart.mockResolvedValue(false);
+    await expect(f.orchestrator.start(start)).resolves.toMatchObject({ ok: true });
   });
 
   it("distinguishes a stopped run from one stopped before a restart", async () => {

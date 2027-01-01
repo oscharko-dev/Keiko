@@ -17144,6 +17144,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "run-starting",
           "task-held-elsewhere",
           "checkout-switching",
+          "undo-open",
         ],
       },
       readFailure: {
@@ -19112,19 +19113,19 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
       action: {
         type: "string",
         dataClass: "closed-enum",
-        required: true,
+        required: false,
         values: ["undo", "restore"],
       },
       stage: {
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["found", "complete", "finished", "dismissed", "dropped"],
+        values: ["found", "complete", "finished", "dismissed", "damage-acknowledged", "dropped"],
       },
       fileCount: {
         type: "integer",
         dataClass: "count",
-        required: true,
+        required: false,
       },
     },
     causal: "correlation",

@@ -714,6 +714,22 @@ describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
     expect(await axe(view.container)).toHaveNoViolations();
   });
 
+  it("names a damaged record and only offers dismissal", async () => {
+    const onRevert = renderBar(
+      {
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "undo-record-damaged",
+      },
+      { settled: true },
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Check your files before continuing");
+    await userEvent.click(screen.getByRole("button"));
+    expect(onRevert).toHaveBeenCalledExactlyOnceWith("dismiss");
+  });
+
   it("explains that a restart of Keiko ended Undo", async () => {
     const view = render(
       <CodingWorkbenchRevertBar

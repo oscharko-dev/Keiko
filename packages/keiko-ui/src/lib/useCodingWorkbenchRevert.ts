@@ -123,7 +123,9 @@ function offered(
   value: CodingWorkbenchRuntimeRevertState | null,
   live: boolean,
 ): CodingWorkbenchRuntimeRevertState | null {
-  return live || value?.interrupted !== undefined ? value : null;
+  return live || value?.interrupted !== undefined || value?.unavailable === "undo-record-damaged"
+    ? value
+    : null;
 }
 
 /** Counts the person's returns and Git or file changes of their own, while they can matter. */

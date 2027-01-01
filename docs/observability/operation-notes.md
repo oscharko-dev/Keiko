@@ -1039,7 +1039,9 @@ removes it once the outcome is settled; one that cannot be removed is overwritte
 between. `coding-runtime.revert.interrupted` says what became of it in `stage`: `found`, `complete`
 (every file was already written, the record is removed), `finished` after the person had the rest
 written, `dismissed` when they closed the notice, and `dropped` when its run no longer exists, each
-with `fileCount`, the files the line is about. `coding-runtime.revert.interrupted-failed` names the failed `step`: `plan` (the
+with `fileCount`, the files the line is about. Start and retry refusals use
+`coding-runtime.operation.refused` with `slotHold: undo-open`. A damaged record is quarantined
+and identified by the retained run ID. Its warning remains until dismissed. Dismissing it logs `stage: damage-acknowledged` with run ID and correlation only. Every stage that can identify the action and file count retains both. `coding-runtime.revert.interrupted-failed` names the failed `step`: `plan` (the
 runtime named no content, so the rest can only be reported), `read`, `remove` or `finish`. A record
 that cannot be written refuses the Undo with the files untouched. A damaged record is kept as `<run>.json.corrupt` and reported
 once. An unclear file is one that shows

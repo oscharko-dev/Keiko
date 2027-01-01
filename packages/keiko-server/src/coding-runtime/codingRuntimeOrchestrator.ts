@@ -6143,6 +6143,8 @@ export class CodingRuntimeOrchestrator {
     finishWorkspaceReservation: (proved: boolean) => void,
   ): Promise<CodingRuntimeStartResult> {
     const { active, principal, recoveryPredecessorRunId: taskRecovery } = scope;
+    if (await this.deps.undoBlocksStart?.(active.binding.activeRoot))
+      return slotRefusal("undo-open");
     const lineage = this.sameTaskRecovery(
       taskRecovery === undefined ? recovery : { runId: taskRecovery, continuation: "start" },
       active,
