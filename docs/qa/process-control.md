@@ -1,6 +1,6 @@
 # Statistical process control of the delivery
 
-Keiko changes its own quality gates often: tests are selected by risk, proofs are reused, checks
+Keiko changes its own quality gates often: checks are added, merged or removed, and checks
 move from GitHub to a developer machine. Every such change can let more defects through without
 anything turning red. This control answers one question at every merge: **do more defects escape
 than before?** It is part of [#4858](https://github.com/oscharko-dev/Keiko/issues/4858).
@@ -25,6 +25,9 @@ node scripts/instrument-msa.mjs process-control             # reproduce the dete
 | **Defects that escaped the gates**                  | merged pull request | 0.25     | 0.50      | 3.5   | yes               |
 | **Red CI runs of pull requests**                    | decided CI run      | 0.53     | 0.70      | 6     | no                |
 | **Runs that were red, then green without a change** | decided CI run      | 0.02     | 0.06      | 3     | no                |
+
+CI reuses no proof of a pull request any more: every run on `dev` measures the merged commit. The
+last column records which charts counted against that reuse.
 
 - An **escaped defect** is one of: a red run on `dev` after a merge (several red workflows on one
   merge count once), a hotfix release within 72 hours of the release it repairs, an issue labelled
@@ -234,5 +237,5 @@ hour or so apart. If the delay changes for good, move them:
 
 The short scheduled checks keep their times, because they do not compete for runners. The eight runs
 above must not be cancelled to free runners: `nightly-test-control.yml` is the only complete
-measurement of `dev` that does not reuse a pull request's proof. If one was cancelled, start it by
+measurement of `dev` that includes the hosted Mac jobs. If one was cancelled, start it by
 hand.

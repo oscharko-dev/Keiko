@@ -15,6 +15,11 @@ Amended 2026-12-23 (owner order, #4947): on `dev` the unit of reuse is one job o
 Amended 2026-12-23 (#4947): a release pull request builds the release files and the tag run takes them
 over (D10), and a coverage job may restore what the project's Mac measured (switched off, D1).
 
+Amended 2027-01-01: `ci.yml` is one pipeline without plans. The `dev` run no longer reuses the CI
+verdict of a pull request, and the hotfix lane is no longer a leaner proof. The sections below that
+describe that reuse are history; the release's reuse of qualification runs and of the npm root is
+unchanged.
+
 ## Amends
 
 - [ADR-0135](ADR-0135-deterministic-dev-delivery-and-keiko-for-quality.md): the required matrix that
