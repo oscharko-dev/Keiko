@@ -7781,11 +7781,10 @@ function openRevertsOf({ bundle, resolvedUiDbPath }: UiHandlerRuntimeAssemblyArg
     processServerLogSink(),
     (runId) => readRunWorkspace(bundle, runId)?.binding.activeRoot,
   );
-  // A run without a task, from before Coding History, belongs to the project it worked in.
+  // Every run that writes such a record has a task; without the history nothing says it is gone.
   const known = (runId: string): boolean => {
-    if (bundle.uiStore.codingHistory?.forRun(runId) !== undefined) return true;
-    const root = readRunWorkspace(bundle, runId)?.instance.repositoryRoot;
-    return bundle.uiStore.listProjects().some(({ path }) => path === root);
+    const history = bundle.uiStore.codingHistory;
+    return history === undefined || history.forRun(runId) !== undefined;
   };
   records.reconcile(known);
   return {

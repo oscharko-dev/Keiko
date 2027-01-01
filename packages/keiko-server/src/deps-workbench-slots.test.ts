@@ -1,6 +1,14 @@
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  mkdirSync,
+  mkdtempSync,
+  readdirSync,
+  realpathSync,
+  renameSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -154,6 +162,17 @@ async function seedInterruptedWorkbench(
   const snapshots = view?.codingRuntimeSnapshotStore;
   if (bound === undefined || snapshots === undefined) throw new Error("Expected a bound workspace");
   snapshots.create({ ...liveRun(runId), ...runtimeWorkspaceBindingFacts(bound) });
+  deps.store.codingHistory?.begin({
+    projectPath: root,
+    title: "Interrupted task",
+    modelId: "coding",
+    workspaceId: bound.instance.workspaceId,
+    taskId: `task-${runId}`,
+    branch: "main",
+    operatorDigest: createHash("sha256").update("test-operator").digest("hex"),
+    runId,
+    intent: "Change the files",
+  });
   await deps.dispose?.();
   return bound.instance.workspaceId;
 }
@@ -1551,8 +1570,11 @@ describe("parallel Coding Workbench slots", () => {
       readdirSync(join(directory, "coding-runtime", "open-reverts"));
     const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }, false, uiDbPath);
     try {
+      // A folder that is away for now says nothing about its task.
+      renameSync(project, `${project}-away`);
       deps.pruneOpenReverts?.();
       expect(records()).toEqual([`${runId}.json`]);
+      renameSync(`${project}-away`, project);
       deps.store.deleteProject(project);
       deps.pruneOpenReverts?.();
       expect(records()).toEqual([]);
