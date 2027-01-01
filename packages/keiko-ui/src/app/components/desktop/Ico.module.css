@@ -1,0 +1,6 @@
+/* An inline SVG otherwise sits on the text baseline. Auto margins also centre a lone
+   icon in a flex or grid button. Leave icons beside visible labels in the text flow. */
+:where(button[aria-label], [role="button"][aria-label]) > .cmpGlyph:only-child {
+  display: block;
+  margin: auto;
+}

@@ -464,7 +464,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(execute?.dataset.failureOrigin).toBe("tool-error");
     expect(execute).toHaveTextContent("Tool error");
     expect(execute).toHaveTextContent("The tool could not complete this step.");
-    expect(execute).toHaveTextContent("The agent sees this result and can continue from it.");
+    expect(execute).toHaveTextContent("Keiko sees this result and can continue from it.");
     expect(execute).not.toHaveTextContent("reported an error");
     // A command that ran and returned non-zero is the command's failure, not a red "Failed": its row
     // names the origin and the exit code, and still opens to the reason (#4098 acceptance).
@@ -1328,7 +1328,7 @@ describe("CodingWorkbenchTimeline", () => {
     expect(container).not.toHaveTextContent("15 ms");
     // The refusal reads as a sentence, never the raw code.
     expect(
-      screen.getByText("The file changed since the last read. Ask the agent to read it again."),
+      screen.getByText("The file changed since the last read. Ask Keiko to read it again."),
     ).toBeInTheDocument();
     expect(container).not.toHaveTextContent("CONTENT_HASH_MISMATCH");
     expect(screen.getByText("Affected file: packages/ui/deep/Conflict.tsx")).toBeInTheDocument();

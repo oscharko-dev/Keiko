@@ -8,11 +8,11 @@ import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
 import type { ChatMarkdownSkill } from "../hooks/useChatMarkdownSkill";
 import styles from "./MarkdownSkillControl.module.css";
 import { ComposerNotice } from "../composer/ComposerShell";
-import { useComposerControl } from "../composer/ComposerBar";
+import { chipWidth, useComposerControl } from "../composer/ComposerBar";
 
 const SkillIcon = Icons.spark;
-/** `.cmpChip`, the widest a chosen skill gets in the row. */
-const SKILL_CHIP_WIDTH = 160;
+/** The place kept for a chosen skill before it gives way to the plus menu. */
+const SKILL_CHIP_ROOM = 160;
 
 /** The name a chosen skill goes by in the row and in the plus menu. */
 function selectedSkillName(
@@ -40,7 +40,7 @@ function useSkillPlace(
     offered
       ? {
           id: "skill",
-          width: chosen === undefined ? 0 : SKILL_CHIP_WIDTH,
+          width: chosen === undefined ? 0 : Math.min(SKILL_CHIP_ROOM, chipWidth(chosen)),
           always: true,
           menu: {
             label: t("chat.skills.title"),
@@ -156,7 +156,11 @@ function SelectedSkillChip({
   if (!selected) return null;
   return (
     <span className={styles.cmpChip}>
-      <button type="button" onClick={onOpen} title={t("chat.skills.protected")}>
+      <button
+        type="button"
+        onClick={onOpen}
+        title={`${name ?? ""} · v${selected.revision}\n${t("chat.skills.protected")}`}
+      >
         <span className={styles.cmpChipName}>{name}</span>
         <span className={styles.cmpRevision}> · v{selected.revision}</span>
       </button>

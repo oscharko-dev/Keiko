@@ -127,14 +127,14 @@ const REFUSED_EDITS = [
   {
     cause: "VERSION_MISMATCH",
     facts: { refusalReason: "VERSION_MISMATCH" },
-    en: "The file changed since the last read. Ask the agent to read it again.",
-    de: "Die Datei hat sich seit dem Lesen geändert. Bitte den Agenten, sie erneut zu lesen.",
+    en: "The file changed since the last read. Ask Keiko to read it again.",
+    de: "Die Datei hat sich seit dem Lesen geändert. Bitte Keiko, sie erneut zu lesen.",
   },
   {
     cause: "CONTENT_HASH_MISMATCH",
     facts: { refusalReason: "CONTENT_HASH_MISMATCH" },
-    en: "The file changed since the last read. Ask the agent to read it again.",
-    de: "Die Datei hat sich seit dem Lesen geändert. Bitte den Agenten, sie erneut zu lesen.",
+    en: "The file changed since the last read. Ask Keiko to read it again.",
+    de: "Die Datei hat sich seit dem Lesen geändert. Bitte Keiko, sie erneut zu lesen.",
   },
   {
     cause: "NO_ACTIVE_SESSION",
@@ -778,7 +778,7 @@ describe("a failed command's row", () => {
       }),
     ]);
     expect(row(container, 0)).toHaveTextContent("Tool error");
-    expect(row(container, 0)).toHaveTextContent("Message to the agent");
+    expect(row(container, 0)).toHaveTextContent("Message to Keiko");
     expect(row(container, 0)).toHaveTextContent("File not found: src/missing.ts");
     expect(row(container, 1)).toHaveTextContent("Timed out");
     expect(row(container, 1)).toHaveTextContent("The command ran out of time.");
@@ -805,7 +805,7 @@ describe("a failed command's row", () => {
       "The call's arguments could not be read, so the tool did not run.",
     );
     expect(invalid).toHaveTextContent("Expected a JSON object");
-    expect(invalid).toHaveTextContent("The agent sees this result and can continue from it.");
+    expect(invalid).toHaveTextContent("Keiko sees this result and can continue from it.");
   });
 
   it("keeps a stopped call closed and says it was stopped", () => {

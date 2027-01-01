@@ -6,7 +6,8 @@
   z-index: 100200;
   display: grid;
   place-items: center;
-  padding: 24px;
+  grid-template: minmax(0, 1fr) / minmax(0, 1fr);
+  padding: var(--space-9);
   background: var(--modal-backdrop);
 }
 
@@ -47,8 +48,13 @@
 }
 
 /* A narrow window gives the panel almost all of it. */
-@media (max-width: 900px) {
+@media (min-width: 1600px) {
   .cmpShellBackdrop {
-    padding: 8px;
+    padding: var(--space-10);
+  }
+}
+@media (width < 640px), (height < 480px) {
+  .cmpShellBackdrop {
+    padding: var(--space-4);
   }
 }

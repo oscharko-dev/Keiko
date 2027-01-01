@@ -160,7 +160,7 @@ async function openDialog(): Promise<HTMLElement> {
 }
 
 function newSkill(dialog: HTMLElement): void {
-  fireEvent.click(within(dialog).getAllByRole("button", { name: "New skill" })[0] as HTMLElement);
+  fireEvent.click(within(dialog).getByRole("button", { name: "New skill" }));
 }
 
 /** The formatted view needs a real layout; the Markdown source view is the same editor's textarea. */

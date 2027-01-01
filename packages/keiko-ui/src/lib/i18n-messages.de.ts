@@ -604,7 +604,7 @@ export const DE_MESSAGES = {
   "permControl.fullAccess": "Vollzugriff",
   "permControl.noteKeiko":
     "Standardmäßig keine Rechte. Im manuellen Modus genehmigst du; im autonomen Modus steuert Keiko nach Richtlinie.",
-  "permControl.noteLegacyFull": "Älterer Modus: Der Agent handelt ohne Rückfrage.",
+  "permControl.noteLegacyFull": "Älterer Modus: Keiko handelt ohne Rückfrage.",
   "permControl.noteLegacyAsk": "Älterer Modus: Du genehmigst jede privilegierte Aktion.",
 } satisfies MessageCatalog;
 

@@ -12,7 +12,11 @@ import { editorM11PairingFragment } from "./support/editor-m11-app-session.js";
 import { refuseLostSessionReads } from "./support/lost-browser-session.js";
 import { runAxe, formatViolations } from "./support/axe.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
-import { expectComposerControlsToFit, pressComposerEntry } from "./support/chat-composer.js";
+import {
+  expectCentredButtonIcons,
+  expectComposerControlsToFit,
+  pressComposerEntry,
+} from "./support/chat-composer.js";
 
 // GEN-TEST-RELEASE-GATE-002 / GEN-TEST-E2E-006 — the ONLY CI browser gate never sent a chat message:
 // the central product flow (composer -> POST /api/desktop/chat/stream -> BFF -> gateway -> provider
@@ -469,6 +473,13 @@ test("keeps a long private skill preview keyboard-scrollable and accessible @smo
 
 async function uploadAndSelectBoundarySkill(page: Page): Promise<void> {
   const dialog = page.getByRole("dialog", { name: "Skills", exact: true });
+  await expect(dialog).toBeVisible();
+  const inset = await dialog.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    return Math.min(box.left, box.top, innerWidth - box.right, innerHeight - box.bottom);
+  });
+  expect(inset).toBeGreaterThanOrEqual(32);
+  await expect(dialog.getByRole("button", { name: "New skill", exact: true })).toHaveCount(1);
   const body = readFileSync(new URL("./fixtures/private-markdown-skill.md", import.meta.url));
   await expect(dialog.getByLabel("Import", { exact: true })).toBeEnabled();
   const chooser = page.waitForEvent("filechooser");
@@ -482,6 +493,7 @@ async function uploadAndSelectBoundarySkill(page: Page): Promise<void> {
     .filter({ hasText: "Synthetic boundary method" })
     .getByRole("button", { name: "Use in this chat", exact: true });
   await expect(selection).toBeVisible();
+  await expectCentredButtonIcons(page);
   await selection.click();
   await expect(dialog.getByRole("button", { name: "Active in this chat" })).toBeVisible();
   await dialog.getByRole("button", { name: "Close skills" }).click();
@@ -540,6 +552,14 @@ test("restores an open private skill dialog after same-document launcher pairing
   await expect(dialog).toHaveAttribute("data-pairing-witness", "same-dialog");
   await expect(page).toHaveURL(/\/$/u);
   await uploadAndSelectBoundarySkill(page);
+  const remove = page.getByRole("button", { name: "Remove skill from this chat" });
+  await expect(remove).toBeVisible();
+  await expectCentredButtonIcons(page, remove);
+  const name = page
+    .getByRole("button", { name: /Synthetic boundary method.*v1/u })
+    .getByText("Synthetic boundary method", { exact: true });
+  await expect(name).toBeVisible();
+  expect(await name.evaluate((node) => node.scrollWidth - node.clientWidth)).toBeLessThanOrEqual(1);
   await expect(composer).toHaveText(draft);
   await page.getByRole("button", { name: "Send message" }).click();
   await expect(page.locator('article[data-role="assistant"]').last()).toContainText(

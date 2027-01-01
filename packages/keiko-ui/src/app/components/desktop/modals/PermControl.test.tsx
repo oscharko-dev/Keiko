@@ -42,6 +42,6 @@ describe("PermControl", () => {
       "aria-checked",
       "true",
     );
-    expect(screen.getByText("Legacy: agent acts without prompts.")).toBeInTheDocument();
+    expect(screen.getByText("Legacy: Keiko acts without prompts.")).toBeInTheDocument();
   });
 });
