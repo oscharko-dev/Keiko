@@ -891,16 +891,21 @@ function MessageCopyButton({
 
 function MessageRegenerateButton({
   messageId,
+  usesImages,
   regenerating,
   onRegenerate,
   onCancel,
 }: {
   readonly messageId: string;
+  readonly usesImages: boolean;
   readonly regenerating: boolean;
   readonly onRegenerate: (assistantMessageId: string) => Promise<void>;
   readonly onCancel: () => void;
 }): ReactNode {
   const t = useTranslate();
+  const optionalT = useOptionalWidgetTranslate();
+  const noteId = useId();
+  const note = usesImages && !regenerating;
   const [status, setStatus] = useState("");
   const handleClick = useCallback(() => {
     if (regenerating) {
@@ -918,6 +923,7 @@ function MessageRegenerateButton({
           type="button"
           // A normal action, never the red stop style: red is for failures (messages.html).
           className="chat-msg-collapse"
+          aria-describedby={note ? noteId : undefined}
           aria-label={regenerating ? t("chat.regenerate.cancel") : t("chat.regenerate.action")}
           aria-busy={regenerating ? "true" : undefined}
           onClick={handleClick}
@@ -925,6 +931,7 @@ function MessageRegenerateButton({
           {regenerating ? t("chat.regenerate.cancelShort") : t("chat.regenerate.short")}
         </button>
       </div>
+      {note ? <p id={noteId}>{optionalT("chat.regenerate.imageNote")}</p> : null}
       <output className="sr-only">{status}</output>
     </>
   );
@@ -1127,6 +1134,7 @@ function ChatBubbleFooterActions({
   isUser,
   message,
   showRegenerate,
+  usesImages,
   regenerating,
   onRegenerate,
   onCancelRegenerate,
@@ -1143,6 +1151,7 @@ function ChatBubbleFooterActions({
   readonly claimNoticeText: string | undefined;
   readonly handoffSource: ChatHandoffMessageSource | undefined;
   readonly showRegenerate: boolean;
+  readonly usesImages: boolean;
   readonly regenerating: boolean;
   readonly onRegenerate: ((assistantMessageId: string) => Promise<void>) | undefined;
   readonly onCancelRegenerate: (() => void) | undefined;
@@ -1158,6 +1167,7 @@ function ChatBubbleFooterActions({
       {showRegenerate && onRegenerate !== undefined && onCancelRegenerate !== undefined ? (
         <MessageRegenerateButton
           messageId={message.id}
+          usesImages={usesImages}
           regenerating={regenerating}
           onRegenerate={onRegenerate}
           onCancel={onCancelRegenerate}
@@ -1311,6 +1321,7 @@ function ChatBubbleImpl({
   onRegenerate,
   onCancelRegenerate,
   showRegenerate = false,
+  usesImages,
   regenerating = false,
   repositoryRoots,
   openRepositoryReference,
@@ -1342,6 +1353,7 @@ function ChatBubbleImpl({
   readonly onRegenerate?: (assistantMessageId: string) => Promise<void>;
   readonly onCancelRegenerate?: () => void;
   readonly showRegenerate?: boolean;
+  readonly usesImages?: boolean;
   readonly regenerating?: boolean;
   readonly repositoryRoots: readonly RepositoryReferenceRoot[];
   readonly openRepositoryReference: OpenRepositoryReference | undefined;
@@ -1485,6 +1497,7 @@ function ChatBubbleImpl({
               turnUserMessageId,
             )}
             showRegenerate={showRegenerate && canRegeneratePlainAnswer(message, activeChat)}
+            usesImages={usesImages === true}
             regenerating={regenerating}
             onRegenerate={onRegenerate}
             onCancelRegenerate={onCancelRegenerate}
@@ -1569,6 +1582,10 @@ interface ConversationThreadProps {
   readonly registerQuestionAnchor?: (messageId: string, node: HTMLDivElement | null) => void;
   readonly focusedMessageId: string | null;
   readonly loadEarlierMessages: LoadEarlierMessages | undefined;
+}
+
+function chatQuestionHasImages(question: ChatMessage | null): boolean {
+  return question?.attachments?.some((file) => file.kind === "image") === true;
 }
 
 function ConversationThreadImpl({
@@ -1674,6 +1691,7 @@ function ConversationThreadImpl({
                   onRegenerate={onRegenerate}
                   onCancelRegenerate={onCancelRegenerate}
                   showRegenerate={showRegenerateControls && latestAssistantId === response.id}
+                  usesImages={chatQuestionHasImages(userMessage)}
                   regenerating={regeneratingMessageId === response.id}
                   streaming={
                     liveAssistant === undefined &&

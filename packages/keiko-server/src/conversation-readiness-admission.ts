@@ -33,6 +33,18 @@ export interface ConversationReadinessAdmission {
   readonly gatewayConfigGeneration?: number | undefined;
 }
 
+// A queued transcript keeps its original model id. Restoring a missing provider lets the
+// same turn run again. A known non-chat capability is a malformed request.
+export function invalidConversationModelResult(configured: boolean): RouteResult {
+  return {
+    status: 400,
+    body: errorBody(
+      configured ? "BAD_REQUEST" : "NO_MODEL",
+      "modelId must be a configured chat model id.",
+    ),
+  };
+}
+
 export function conversationModelNotReadyResult(
   requiredCapability: RequiredConversationCapability = "conversation",
   reason: ToolCallingReadinessReason | undefined = requiredCapability === "tool-calling"

@@ -1157,11 +1157,14 @@ describe("desktop chat SSE streaming handler", () => {
       const paired = channel.pair(fakePairingRequestBody());
       if (!paired.paired) throw new TypeError("Fixture pairing failed.");
       clock = 10 * 60_000;
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
       const req = makeReq({
         chatId: reason === "unknown-chat" ? "missing-chat" : seedChat(),
         projectPath: projectDir,
         content: reason === "empty-content" ? "" : "Inspect.",
         modelId: reason === "unknown-model" ? "missing-model" : CHAT_MODEL,
+        ...(reason === "unknown-model" ? { clientTurnId: "queued-voice-model" } : {}),
       });
       req.headers = { cookie: `${APP_SESSION_COOKIE_NAME}=${paired.cookieToken}` };
       const handlers = { buffered: handleSendDesktopChat, streamed: handleSendDesktopChatStream };
@@ -1170,6 +1173,12 @@ describe("desktop chat SSE streaming handler", () => {
         deps(streamingModel("must not run").model, { codingAppSessionChannel: channel }),
       );
       expect(typeof result === "object" ? result.status : 0).toBeGreaterThanOrEqual(400);
+      if (reason === "unknown-model") {
+        expect(result).toMatchObject({ status: 400, body: { error: { code: "NO_MODEL" } } });
+        const refusal = sink.events.find((event) => event.op === "chat.send.rejected");
+        expect(refusal).toMatchObject({ extra: { reason: "readiness", modelKind: "unknown" } });
+        expect(JSON.stringify(sink.events)).not.toContain("missing-model");
+      }
       expect(registry.inspect(paired.cookieToken)?.lastSeenAtMs).toBe(0);
       clock = 31 * 60_000;
       expect(registry.inspect(paired.cookieToken)).toBeUndefined();

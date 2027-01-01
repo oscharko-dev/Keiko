@@ -646,6 +646,26 @@ describe("ChatWindow cancel button", () => {
     },
   );
 
+  it("explains image reuse beside Regenerate using only the reloaded question", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        messages: [
+          makeMessage({
+            content: "What do you see?",
+            attachments: [{ id: "image", kind: "image", sizeBytes: 120 }],
+          }),
+          makeMessage({ id: "answer", role: "assistant", content: "A tree.", timestamp: 2 }),
+        ],
+      }),
+    );
+    const action = screen.getByRole("button", { name: /regenerate response/i });
+    expect(action).toHaveAccessibleDescription(
+      "Keiko needs the original images to answer again. If they have expired, attach them to a new question.",
+    );
+    expect(screen.getByText(/Keiko needs the original images/u)).toBeVisible();
+  });
+
   it("does not offer plain regeneration after connecting sources to a plain chat", () => {
     renderWindow(
       makeSession({

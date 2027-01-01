@@ -5766,6 +5766,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.regenerate.running": "Regenerating response",
   "chat.regenerate.cancel": "Cancel regeneration",
   "chat.regenerate.action": "Regenerate response",
+  "chat.regenerate.imageNote":
+    "Keiko needs the original images to answer again. If they have expired, attach them to a new question.",
   "chat.regenerate.cancelShort": "Cancel",
   "chat.regenerate.short": "Regenerate",
   "chat.repository.openInEditor": "Open {path}{range} in editor",

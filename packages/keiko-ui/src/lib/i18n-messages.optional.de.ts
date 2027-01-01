@@ -6055,6 +6055,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.regenerate.running": "Antwort wird neu generiert",
   "chat.regenerate.cancel": "Regenerierung abbrechen",
   "chat.regenerate.action": "Antwort neu generieren",
+  "chat.regenerate.imageNote":
+    "Für eine neue Antwort braucht Keiko die ursprünglichen Bilder. Falls sie abgelaufen sind, hänge sie an eine neue Frage an.",
   "chat.regenerate.cancelShort": "Abbrechen",
   "chat.regenerate.short": "Neu generieren",
   "chat.repository.openInEditor": "{path}{range} im Editor öffnen",
