@@ -20,7 +20,7 @@ Use the composer's polite status while Chat connects. After a cancelled question
 “Retry in composer” beside its text when the draft is empty. Restore just the question for
 review. The person chooses the files and sends it. Keep an existing draft and its attachments safe.
 
-- [RetryCancelledQuestion](../../packages/keiko-ui/src/app/components/desktop/ChatWindow.tsx)
+- `RetryCancelledQuestion` (in `ChatWindow.tsx`)
 
 ## Follow-up searches
 

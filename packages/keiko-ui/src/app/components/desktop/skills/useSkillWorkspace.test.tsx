@@ -1436,7 +1436,10 @@ describe("late replies never overwrite newer work", () => {
     vi.mocked(api.saveMarkdownSkill).mockImplementation(() => reply.promise);
     writeMarkdown(dialog, sent);
     fireEvent.click(within(dialog).getByRole("button", { name: "Save" }));
-    await waitFor(() => expect(api.saveMarkdownSkill).toHaveBeenCalledOnce());
+    await waitFor(() =>
+      expect(within(dialog).getByRole("button", { name: "Save" })).toBeDisabled(),
+    );
+    expect(api.saveMarkdownSkill).toHaveBeenCalledOnce();
     writeMarkdown(dialog, newer);
     reply.resolve({ ...REVIEW, revision: 2, digest: "2".repeat(64), body: sent });
     await waitForVersion(dialog, "v2");

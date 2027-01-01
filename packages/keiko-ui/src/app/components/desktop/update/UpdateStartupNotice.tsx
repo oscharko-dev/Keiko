@@ -109,6 +109,8 @@ function dismissalStorageKey(report: UpdatePreflightReport): string {
   return `${DISMISSED_NOTICE_KEY_PREFIX}${dismissalFingerprint(report)}`;
 }
 
+type NoticePresentation = "shown" | "dismissed" | "suppressed";
+
 function dismissalKey(report: UpdatePreflightReport): string {
   return report.updateAvailable && report.targetVersion !== undefined
     ? DISMISSED_NOTICE_KEY_PREFIX + report.currentVersion + "|" + report.targetVersion
@@ -117,7 +119,7 @@ function dismissalKey(report: UpdatePreflightReport): string {
 
 function noticeFingerprint(
   report: UpdatePreflightReport,
-  presentation: "shown" | "dismissed" | "suppressed",
+  presentation: NoticePresentation,
 ): string {
   return [presentation, dismissalFingerprint(report)].join("|");
 }
@@ -151,7 +153,7 @@ function persistDismissal(report: UpdatePreflightReport): void {
 
 function reportNoticePresentation(
   report: UpdatePreflightReport,
-  presentation: "shown" | "dismissed" | "suppressed",
+  presentation: NoticePresentation,
 ): void {
   reportClientDiagnostic("Keiko startup update notice classified.", {
     correlationId: newClientCorrelationId(),

@@ -2641,7 +2641,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedDrift":
     "Das, was du freigegeben hast, passt nicht mehr zu Aufgabe, Ordner, Branch oder Limits, wie sie jetzt sind ({code}). Prüfe die Aufgabe und drücke erneut auf Start, damit sie neu freigegeben wird.",
   "codingWorkbench.alert.startRefusedGitUnavailable":
-    "Keiko konnte Git nicht ausführen, um dieses Repository zu prüfen, deshalb wurde keine Aufgabe gestartet ({code}). Prüfe, ob Git auf diesem Computer in einem Terminal startet, und starte dann erneut. Wenn ja, erstelle einen Fehlerbericht und gib ihn an deinen Support weiter.",
+    "Git hat Keikos Prüfung dieses Repositorys nicht beantwortet, deshalb wurde keine Aufgabe gestartet ({code}). Prüfe, ob „git status“ in diesem Repository in einem Terminal auf diesem Computer funktioniert, und starte dann erneut. Wenn ja, erstelle einen Fehlerbericht und gib ihn an deinen Support weiter.",
   "codingWorkbench.alert.startRefusedAuthorityExpired":
     "Deine Freigabe für diese Aufgabe ist abgelaufen ({code}). Drücke erneut auf Start, um sie neu freizugeben.",
   "codingWorkbench.alert.startRefusedAuthorityReplayed":

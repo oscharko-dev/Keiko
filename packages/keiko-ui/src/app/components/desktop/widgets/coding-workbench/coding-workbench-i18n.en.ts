@@ -2546,7 +2546,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.alert.startRefusedDrift":
     "What you approved no longer matches the task, folder, branch or limits as they are now ({code}). Check the task and press Start again, so that it is approved afresh.",
   "codingWorkbench.alert.startRefusedGitUnavailable":
-    "Keiko could not run Git to check this repository, so no task was started ({code}). Check that Git starts in a terminal on this computer, then start again. If it does, create an error report and pass it to your support.",
+    "Git did not answer Keiko's check of this repository, so no task was started ({code}). Check that “git status” works in this repository in a terminal on this computer, then start again. If it does, create an error report and pass it to your support.",
   "codingWorkbench.alert.startRefusedAuthorityExpired":
     "Your approval for this task has expired ({code}). Press Start again to approve it afresh.",
   "codingWorkbench.alert.startRefusedAuthorityReplayed":

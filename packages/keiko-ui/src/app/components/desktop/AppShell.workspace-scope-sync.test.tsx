@@ -655,7 +655,7 @@ describe("AppShell canonical workspace scope synchronization", () => {
         await waitFor(() => expect(mocks.workspace?.conns[0]?.boundScopeKind).toBe(expectedKind));
         await waitFor(() => expect(currentFilesWindow().cfg["root"]).toBe(native.root));
         await act(async () => {
-          await new Promise<void>((resolve) => setTimeout(resolve, 100));
+          await new Promise<void>((resolve) => setImmediate(resolve));
         });
         const reply = await native.ask();
         expect({
