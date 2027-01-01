@@ -40,6 +40,7 @@ it("loads the desktop on mount and keeps retry available through a stall and a f
   await act(async () => {
     await vi.advanceTimersByTimeAsync(WINDOW_STAGE_STALL_MS);
   });
+  expect(screen.getByRole("status").tagName).toBe("OUTPUT");
   expect(screen.getByRole("status")).toHaveTextContent("Loading...");
   expect(screen.queryByRole("alert")).toBeNull();
   expect(screen.getByRole("button", { name: "Reload Keiko" })).toBeEnabled();
