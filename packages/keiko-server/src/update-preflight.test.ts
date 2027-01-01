@@ -2586,6 +2586,90 @@ describe("update preflight service", () => {
     review: () => Promise.resolve({ status: "reviewed", catalog: baseCatalog() }),
   };
 
+  const hour = 60 * 60_000;
+
+  it("shares one passive check at 24 hours and one after sleeping for three days", async () => {
+    let now = 0;
+    const review = vi.fn(REVIEWED.review);
+    const latest = vi.fn(() => "0.2.11");
+    const { deps, service } = npmService(
+      { known: () => "not-loaded", review },
+      { clock: () => new Date(now) },
+      latest,
+    );
+    const first = await service.getStartupReport(deps);
+    const startupCalls = latest.mock.calls.length;
+    now += 23 * hour;
+    expect(await service.getStartupReport(deps)).toBe(first);
+    expect(latest).toHaveBeenCalledTimes(startupCalls);
+    now += hour;
+    const [left, right] = await Promise.all([
+      service.getStartupReport(deps),
+      service.getStartupReport(deps),
+    ]);
+    expect(left).not.toBe(first);
+    expect(right).toBe(left);
+    expect(latest).toHaveBeenCalledTimes(2 * startupCalls);
+    now += 72 * hour;
+    const awake = await service.getStartupReport(deps);
+    expect(awake).not.toBe(left);
+    expect(await service.getStartupReport(deps)).toBe(awake);
+    expect(latest).toHaveBeenCalledTimes(3 * startupCalls);
+    expect(review).not.toHaveBeenCalled();
+    deps.store.close();
+  });
+
+  it("keeps the good report and waits an hour after a failed repeat", async () => {
+    let now = 0;
+    let version: string | undefined = "0.2.11";
+    const latest = vi.fn(() => version);
+    const { deps, service } = npmService(REVIEWED, { clock: () => new Date(now) }, latest);
+    const events: ServerLogEvent[] = [];
+    const logged = {
+      ...deps,
+      activityLog: { write: (event: ServerLogEvent): void => void events.push(event) },
+    };
+    const good = await service.getStartupReport(logged);
+    now += 24 * hour;
+    version = undefined;
+    latest.mockClear();
+    expect(await service.getStartupReport(logged, "repeat-check-0001")).toBe(good);
+    expect(latest).toHaveBeenCalled();
+    expect(events).toContainEqual(
+      expect.objectContaining({
+        op: "update.registry.checked",
+        correlationId: "repeat-check-0001",
+        level: "warn",
+        extra: expect.objectContaining({ status: "unavailable" }),
+      }),
+    );
+    version = "0.2.12";
+    now += hour - 1;
+    expect(await service.getStartupReport(deps)).toBe(good);
+    now += 1;
+    expect((await service.getStartupReport(deps)).targetVersion).toBe(version);
+    deps.store.close();
+  });
+
+  it("retries a failed startup after an hour and dates the next day from manual success", async () => {
+    let now = 0;
+    let version: string | undefined;
+    const { deps, service } = npmService(REVIEWED, { clock: () => new Date(now) }, () => version);
+    const failed = await service.getStartupReport(deps);
+    version = "0.2.11";
+    now += hour - 1;
+    expect(await service.getStartupReport(deps)).toBe(failed);
+    now += 1;
+    expect((await service.getStartupReport(deps)).targetVersion).toBe(version);
+    now += 23 * hour;
+    const asked = await service.runManualCheck(deps);
+    now += hour;
+    expect(await service.getStartupReport(deps)).toBe(asked);
+    now += 23 * hour;
+    expect(await service.getStartupReport(deps)).not.toBe(asked);
+    deps.store.close();
+  });
+
   // The window is opened again hours after the check; a button that then only fails is no offer.
   it("offers an update that can still be started when the window is opened later", async () => {
     let now = Date.parse("2026-12-22T08:00:00.000Z");
