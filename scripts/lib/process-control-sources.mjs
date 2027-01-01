@@ -31,9 +31,9 @@ const DECIDED = new Set(["success", ...RED]);
 /** The red step of a job that joins the results of others and says that one of them is missing. */
 export const NO_VERDICT_STEP = "Stop without a verdict";
 /** The step of CI's coverage job that is red because a suite's job, which counts on its own, did not succeed. */
-const COVERAGE_JOIN_STEP = "Require every coverage suite to have executed";
+const COVERAGE_JOIN_STEP = "Require all coverage jobs to succeed";
 /** The suite jobs that step joins, also under the name of the workflow job that calls CI. */
-const COVERAGE_SUITE_JOB = /(?:^|\/ )Coverage (?:shard|suite) \(/u;
+const COVERAGE_SUITE_JOB = /(?:^|\/ )Coverage \(/u;
 /** A red run in which no job judged the commit, because GitHub had no runner: neither red nor green. */
 const NOT_JUDGED = "not_judged";
 

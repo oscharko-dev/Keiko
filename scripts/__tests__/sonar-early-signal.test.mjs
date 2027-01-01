@@ -13,12 +13,12 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-// #4931: the early Sonar signal. Its step turns the analyzer's answer into the job's result, and the
-// job itself must never decide the workflow run.
+// #4931: the early Sonar signal. Its step turns the analyzer's answer into the result of the
+// `advice` leg of the `quality` job, and that leg must never decide the workflow run.
 const workflow = parse(
   readFileSync(join(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"),
 );
-const job = workflow.jobs["sonar-early"];
+const job = workflow.jobs.quality;
 const step = job.steps.find((entry) => entry.name === "Report Sonar findings on new lines");
 const roots = [];
 
@@ -89,12 +89,15 @@ describe.skipIf(process.platform === "win32")("the early Sonar signal", () => {
     expect(text).not.toContain("secrets.");
     expect(text).not.toContain("SONAR_TOKEN");
     expect(job.concurrency).toBeUndefined();
-    expect(step.if).toBeUndefined();
-    expect(workflow.jobs["coverage-sonar"].needs).not.toContain("sonar-early");
+    expect(step.if).toBe(
+      "matrix.check == 'advice' && github.event_name == 'pull_request' && github.base_ref == 'dev'",
+    );
+    expect(job.strategy.matrix.check).toContain("advice");
+    expect(workflow.jobs["coverage-sonar"].needs).not.toContain("quality");
   });
 
-  it("never turns the workflow run red and is no part of the required result", () => {
-    expect(job["continue-on-error"]).toBe(true);
-    expect(workflow.jobs.ci.needs).not.toContain("sonar-early");
+  it("never turns the workflow run red, and only this leg of its job may fail", () => {
+    expect(job["continue-on-error"]).toBe("${{ matrix.check == 'advice' }}");
+    expect(step["continue-on-error"]).toBeUndefined();
   });
 });

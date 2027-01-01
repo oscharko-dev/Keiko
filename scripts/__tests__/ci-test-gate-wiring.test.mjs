@@ -113,6 +113,13 @@ it("runs the selected Windows OpenCode proof without release authority", () => {
   expect(job.permissions).toEqual({ contents: "read" });
 });
 
+// The cross-platform matrix runs Windows-only proofs in its `full` leg alone (#4855); the npm
+// admission has its own job and proves only a runtime version that is on npm.
+const CI_RESTORE_CONDITIONS = {
+  "ci.yml:cross-platform-smoke": "runner.os == 'Windows' && matrix.leg == 'full'",
+  "ci.yml:windows-npm-admission": "${{ steps.publication.outputs.measurable == 'true' }}",
+};
+
 // Each hosted entry that starts OpenCode inside the Windows AppContainer needs the stock client
 // entry on the mount manager, which GitHub's server images lack. A new entry must restore it too.
 it("restores the stock container access before every hosted Windows OpenCode qualification", () => {
@@ -140,8 +147,7 @@ it("restores the stock container access before every hosted Windows OpenCode qua
       qualified.push(`${file}:${name}`);
       expect(steps[proof - 1], `${file}:${name}`).toEqual({
         name: "Restore the stock container access of the hosted Windows image",
-        // The cross-platform matrix runs Windows-only proofs in its `full` leg alone (#4855).
-        if: ["ci.yml", "ci.yml"].includes(file) ? WINDOWS_FULL_LEG : "runner.os == 'Windows'",
+        if: CI_RESTORE_CONDITIONS[`${file}:${name}`] ?? "runner.os == 'Windows'",
         shell: "pwsh",
         "timeout-minutes": 5,
         run: "./scripts/restore-hosted-windows-container-access.ps1",
@@ -150,7 +156,7 @@ it("restores the stock container access before every hosted Windows OpenCode qua
   }
   expect(qualified.toSorted()).toEqual([
     "ci.yml:cross-platform-smoke",
-    "ci.yml:cross-platform-smoke",
+    "ci.yml:windows-npm-admission",
     "coding-workbench-customer-shape.yml:qualify-npm-runtime",
     "opencode-runtime-qualification.yml:qualify",
   ]);
@@ -279,51 +285,57 @@ describe("CI test/gate wiring guard", () => {
     expect(rootManifest.scripts["test:coverage:packages:merge"]).toContain(
       "--mergeReports=.vitest-reports",
     );
-    expect(ci).toContain("path: .vitest-reports/");
-    expect(ci).toContain("path: .vitest-reports\n");
-    expect(ci).toContain("find .vitest-reports -maxdepth 1 -name 'blob-*.json'");
-    expect(ci).toContain("run: rm -rf .vitest-reports .vitest-reports-scripts");
+    const { jobs } = parse(ci);
+    const upload = jobs.coverage.steps.find((step) =>
+      step.with?.name?.startsWith("coverage-blob-"),
+    );
+    expect(upload.with).toMatchObject({
+      path: ".vitest-reports/blob-*.json",
+      "if-no-files-found": "error",
+    });
+    const downloads = jobs["coverage-sonar"].steps
+      .filter((step) => step.with?.pattern?.startsWith("coverage-blob-"))
+      .map((step) => `${step.with.pattern} -> ${step.with.path}`);
+    expect(downloads).toEqual([
+      "coverage-blob-packages-* -> .vitest-reports",
+      "coverage-blob-ui-* -> .vitest-reports-ui",
+      "coverage-blob-scripts-* -> .vitest-reports-scripts",
+    ]);
     expect(rootManifest.scripts["test:coverage:scripts:shard"]).toContain("--reporter=blob");
     expect(rootManifest.scripts["test:coverage:scripts:merge"]).toContain(
       "--mergeReports=.vitest-reports-scripts",
     );
-    expect(ci).toContain("find .vitest-reports-scripts -maxdepth 1 -name 'blob-*.json'");
+    expect(ci).toContain("run: rm -rf .vitest-reports .vitest-reports-scripts .vitest-reports-ui");
+    // One number per suite: the matrix legs, the shard denominator and the reports required.
+    const required = jobs["coverage-sonar"].steps.find((step) =>
+      step.run?.includes("require_shards()"),
+    ).run;
+    for (const suite of ["packages", "scripts", "ui"]) {
+      const legs = jobs.coverage.strategy.matrix.include.filter((leg) => leg.suite === suite);
+      const count = String(legs.length);
+      expect(legs.map((leg) => leg.shard)).toEqual(legs.map((_, index) => index + 1));
+      const measure = jobs.coverage.steps.find(
+        (step) => step.if === `matrix.suite == '${suite}'` && step.run?.includes("--shard="),
+      );
+      expect(measure.run, suite).toContain(`--shard=\${{ matrix.shard }}/${count} `);
+      expect(required, suite).toMatch(new RegExp(`require_shards ${suite} ${count}$`, "mu"));
+    }
   });
 
   it("runs the portable handoff protocol fixture suite on a genuine Windows host", () => {
-    const windowsJobStart = ci.indexOf("  cross-platform-smoke:");
-    const windowsJobEnd = ci.indexOf("\n  firefox-smoke:", windowsJobStart);
-    const windowsJob = ci.slice(windowsJobStart, windowsJobEnd);
-    const buildStep = ci.indexOf("      - name: Build", windowsJobStart);
-    const fixtureStep = ci.indexOf(
-      "      - name: Verify the Windows portable handoff protocol fixture",
-      windowsJobStart,
-    );
-    const nextStep = ci.indexOf(
-      "      - name: Verify Git executable Windows reparse containment",
-      fixtureStep,
-    );
-    expect(windowsJobStart).toBeGreaterThan(-1);
-    // Only the macOS leg ever leaves its platform, where our Mac proved it (docs/qa/local-ci.md).
-    expect(windowsJob).toContain(
-      "runs-on: ${{ matrix.os == 'macos-latest' && (needs.mac-smoke-proof.outputs.ours == 'true' || (!startsWith(github.run_id, '0') && (github.event_name == 'pull_request' && github.base_ref == 'dev' || github.event_name == 'push' && github.ref == 'refs/heads/dev'))) && 'ubuntu-latest' || matrix.os }}",
-    );
-    expect(windowsJob).toContain(
-      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
-    );
-    expect(buildStep).toBeGreaterThan(-1);
-    expect(buildStep).toBeLessThan(windowsJobEnd);
-    expect(fixtureStep).toBeGreaterThan(buildStep);
-    expect(fixtureStep).toBeLessThan(windowsJobEnd);
-    expect(nextStep).toBeGreaterThan(fixtureStep);
-    const fixtureGate = ci.slice(fixtureStep, nextStep);
-    expect(fixtureGate).toContain("if: runner.os == 'Windows'");
-    expect(fixtureGate).toContain(
-      "node node_modules/vitest/vitest.mjs run packages/keiko-server/src/update-portable-handoff-plan.test.ts",
-    );
-    expect(fixtureGate).toContain(
+    const job = parse(ci).jobs["cross-platform-smoke"];
+    expect(job["runs-on"]).toBe("windows-latest");
+    const indexOf = (name) => job.steps.findIndex((step) => step.name === name);
+    const fixture = indexOf("Verify the Windows portable handoff protocol fixture");
+    expect(indexOf("Build")).toBeGreaterThan(-1);
+    expect(fixture).toBeGreaterThan(indexOf("Build"));
+    expect(job.steps[fixture].if).toBe(WINDOWS_FULL_LEG);
+    for (const suite of [
+      "packages/keiko-server/src/update-portable-handoff-plan.test.ts",
       "packages/keiko-server/src/update-portable-handoff-receipts.test.ts",
-    );
+    ]) {
+      expect(job.steps[fixture].run).toContain(suite);
+    }
   });
 
   it("refreshes workspace evidence without replacing the immutable D12 comparison", () => {
@@ -546,7 +558,7 @@ describe("CI test/gate wiring guard", () => {
       counts.flatMap((entry, index) =>
         Array(entry.basePins).fill(GOVERNED_RUNTIME_WORKFLOWS[index]),
       ),
-    ).toEqual([".github/workflows/ci.yml", ".github/workflows/ci.yml"]);
+    ).toEqual([".github/workflows/ci.yml"]);
     const nodeSetupCount = total("fixedPins") + total("basePins");
     const verificationCount = total("verifications");
     // The pins are recorded per workflow in docs/qa/workflow-node-lanes.generated.json instead of a
@@ -562,50 +574,47 @@ describe("CI test/gate wiring guard", () => {
   });
 
   it("executes typecheck, build, and install smokes on Linux, macOS, and Windows", () => {
-    const start = ci.indexOf("  cross-platform-smoke:");
-    const end = ci.indexOf("\n  firefox-smoke:", start);
-    const crossPlatform = ci.slice(start, end);
-    expect(crossPlatform).toContain(
-      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
-    );
-    // #4810: the Linux leg is gone; macOS and Windows keep their own typecheck, Linux's is Core
-    // quality's single one.
-    expect(crossPlatform).toContain("Typecheck the complete package graph");
-    const coreTypecheck = parse(ci).jobs["core-quality"].steps.filter(
-      (step) => step.run === "npm run typecheck",
-    );
-    expect(coreTypecheck).toHaveLength(1);
-    // #4855: the typecheck runs once per OS. #4931: the macOS one runs in the macos-arm64 leg of
-    // portable-secure-read, a job that never leaves that leg out.
-    const typecheckOf = (id) =>
-      parse(ci).jobs[id].steps.filter((step) => step.run === "npm run typecheck");
+    const { jobs } = parse(ci);
+    const typecheckOf = (id) => jobs[id].steps.filter((step) => step.run === "npm run typecheck");
+    // #4810, #4855: the typecheck runs once per OS.
+    expect(typecheckOf("quality").map((step) => step.if)).toEqual(["matrix.check == 'core'"]);
     expect(typecheckOf("cross-platform-smoke").map((step) => step.if)).toEqual([WINDOWS_FULL_LEG]);
-    expect(typecheckOf("portable-secure-read").map((step) => step.if)).toEqual([
-      "env.PROVEN != 'true' && env.OURS != 'true' && matrix.platform_target == 'macos-arm64'",
+    expect(typecheckOf("mac-hosted-secure-read").map((step) => step.if)).toEqual([
+      "matrix.platform_target == 'macos-arm64'",
     ]);
-    const secureRead = parse(ci).jobs["portable-secure-read"];
-    expect(secureRead["continue-on-error"]).toBeUndefined();
-    for (const step of secureRead.steps) expect(step["continue-on-error"]).toBeUndefined();
-    expect(crossPlatform).toContain("- name: Build");
-    expect(crossPlatform).toContain("Installable-package smoke with native optional dependencies");
-    expect(crossPlatform).toContain("Verify productive native sources on macOS");
-    expect(crossPlatform).not.toContain("npm test");
+    const runs = (id) => jobs[id].steps.map((step) => step.run);
+    for (const command of [
+      "npm run check:native:macos",
+      "npm run build",
+      "npm run smoke:install",
+      "npm run smoke:install:optional",
+    ]) {
+      expect(runs("mac-hosted-smoke"), command).toContain(command);
+    }
+    for (const command of ["npm run build", "npm run smoke:install"]) {
+      expect(runs("cross-platform-smoke"), command).toContain(command);
+    }
+    for (const id of ["portable-secure-read", "mac-hosted-secure-read", "mac-hosted-smoke"]) {
+      expect(jobs[id]["continue-on-error"], id).toBeUndefined();
+      for (const step of jobs[id].steps) expect(step["continue-on-error"], id).toBeUndefined();
+    }
   });
 
   it("keeps Windows in the full cross-platform proof instead of a slim side job", () => {
-    const start = ci.indexOf("  cross-platform-smoke:");
-    const end = ci.indexOf("\n  firefox-smoke:", start);
-    const crossPlatform = ci.slice(start, end);
+    const job = parse(ci).jobs["cross-platform-smoke"];
     expect(ci).not.toContain("windows-cross-platform-smoke");
-    expect(crossPlatform).toContain(
-      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
-    );
-    expect(crossPlatform).toContain("npm run typecheck");
-    expect(crossPlatform).toContain("npm run build");
-    expect(crossPlatform).toContain("npm run prepare:bin");
-    expect(crossPlatform).toContain("npm run build:ui");
-    expect(crossPlatform).toContain("npm run smoke:install");
-    expect(crossPlatform).toContain("Smoke the Windows setup bootstrap");
+    expect(job["runs-on"]).toBe("windows-latest");
+    const runs = job.steps.map((step) => step.run ?? "").join("\n");
+    for (const command of [
+      "npm run typecheck",
+      "npm run build",
+      "npm run prepare:bin",
+      "npm run build:ui",
+      "npm run smoke:install",
+    ]) {
+      expect(runs).toContain(command);
+    }
+    expect(job.steps.map((step) => step.name)).toContain("Smoke the Windows setup bootstrap");
   });
 
   // #4931: the Windows `full` leg runs no install smoke, so it builds nothing only a smoke reads.
@@ -616,7 +625,7 @@ describe("CI test/gate wiring guard", () => {
       expect(
         prepared.map((step) => step.if),
         command,
-      ).toEqual(["env.OURS != 'true' && (runner.os != 'Windows' || matrix.leg != 'full')"]);
+      ).toEqual(["matrix.leg != 'full'"]);
     }
   });
 
@@ -624,40 +633,10 @@ describe("CI test/gate wiring guard", () => {
   // `full` leg, the install legs exist only on Windows, and every smoke runs exactly once per OS.
   it("splits the cross-platform smoke legs without duplicating or dropping a proof", () => {
     const job = parse(ci).jobs["cross-platform-smoke"];
-    expect(job.strategy.matrix.os).toBe(
-      "${{ fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os) }}",
-    );
-    expect(job.strategy.matrix.leg).toEqual(["full", "install", "install-optional"]);
-    expect(job.strategy.matrix.include).toBeUndefined();
-    // docs/qa/hotfix-lane.md: change scope names the excluded legs. Every run but an admitted
-    // hotfix gets the full split below; a hotfix keeps the macOS proof and the Windows install leg.
-    expect(job.strategy.matrix.exclude).toBe(
-      "${{ fromJSON(needs.verified-tree.outputs.plan-exclude || '{}')['cross-platform-smoke'] || fromJSON(needs.verified-tree.outputs.proven-legs || '{}')['cross-platform-smoke'] || fromJSON(needs.change-scope.outputs.cross-platform-exclude) }}",
-    );
-    const scope = parse(ci).jobs["change-scope"].outputs["cross-platform-exclude"];
-    const [, hotfixExclude, fullExclude] =
-      /^\$\{\{ steps\.hotfix\.outputs\.hotfix-lane == 'true' && '(.+)' \|\| '(.+)' \}\}$/u.exec(
-        scope,
-      ) ?? [];
-    const legsOf = (exclude, os) =>
-      job.strategy.matrix.leg.filter(
-        (leg) => !JSON.parse(exclude).some((rule) => rule.os === os && rule.leg === leg),
-      );
-    expect(JSON.parse(fullExclude)).toEqual([
-      { os: "macos-latest", leg: "install" },
-      { os: "macos-latest", leg: "install-optional" },
-    ]);
-    expect(legsOf(fullExclude, "macos-latest")).toEqual(["full"]);
-    expect(legsOf(fullExclude, "windows-latest")).toEqual(["full", "install", "install-optional"]);
-    expect(legsOf(hotfixExclude, "macos-latest")).toEqual(["full"]);
-    expect(legsOf(hotfixExclude, "windows-latest")).toEqual(["install"]);
+    expect(job.strategy.matrix).toEqual({ leg: ["full", "install", "install-optional"] });
     const smoke = (command) => job.steps.find((step) => step.run === command);
-    expect(smoke("npm run smoke:install").if).toBe(
-      "env.OURS != 'true' && ((matrix.leg == 'install' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))",
-    );
-    expect(smoke("npm run smoke:install:optional").if).toBe(
-      "env.OURS != 'true' && ((matrix.leg == 'install-optional' && runner.os == 'Windows') || (matrix.leg == 'full' && runner.os != 'Windows'))",
-    );
+    expect(smoke("npm run smoke:install").if).toBe("matrix.leg == 'install'");
+    expect(smoke("npm run smoke:install:optional").if).toBe("matrix.leg == 'install-optional'");
     const label = (step) => step.name ?? step.uses ?? step.run;
     for (const step of job.steps) expect(step["continue-on-error"], label(step)).toBeUndefined();
     // The Windows install legs work on the fast drive, from the seeding of the smoke on.
@@ -682,7 +661,7 @@ describe("CI test/gate wiring guard", () => {
     expect(updates).toHaveLength(1);
     for (const step of windowsOnly) {
       const upgrade =
-        "needs.verified-tree.outputs.ci-plan == 'Version cut' && matrix.leg == 'install' && runner.os == 'Windows'";
+        "github.event_name == 'pull_request' && matrix.leg == 'install' && runner.os == 'Windows'";
       expect(step.if, label(step)).toBe(step === updates[0] ? upgrade : WINDOWS_FULL_LEG);
     }
     // A step without a condition runs in every leg, so it must be shared setup, never a proof
@@ -730,9 +709,8 @@ describe("CI test/gate wiring guard", () => {
     expect(verification).toBeGreaterThan(packaged);
     expect(capture).toBeGreaterThan(verification);
     expect(upload).toBeGreaterThan(capture);
-    expect(steps[verification].if).toContain("steps.packaged-assets.outcome == 'success'");
     // #4810: this is the single freshness gate, on every event; only the capture is PR-only.
-    expect(steps[verification].if).not.toContain("github.event_name");
+    expect(steps[verification]).not.toHaveProperty("if");
     expect(steps[verification]).not.toHaveProperty("continue-on-error");
     expect(steps[capture].if).toContain("github.event_name == 'pull_request'");
     expect(steps[capture].if).toContain(
@@ -759,8 +737,15 @@ describe("CI test/gate wiring guard", () => {
   });
 
   it("keeps the replacement quality gates in required ci", () => {
-    const aggregate = ci.slice(ci.indexOf("  ci:"), ci.indexOf("\n  build-scan-sbom-smoke:"));
-    expect(aggregate).toContain("      - semantic-duplication");
+    const { jobs } = parse(ci);
+    expect(jobs.ci.needs).toContain("quality");
+    expect(jobs.quality.strategy.matrix.check).toContain("duplication");
+    expect(jobs.quality["continue-on-error"]).toBe("${{ matrix.check == 'advice' }}");
+    const gate = jobs.quality.steps.find((step) =>
+      step.run?.startsWith("npm run check:semantic-duplication"),
+    );
+    expect(gate.if).toBe("matrix.check == 'duplication'");
+    expect(gate["continue-on-error"]).toBeUndefined();
     expect(ci).not.toContain("npm run check:qodo-config");
   });
 
@@ -857,20 +842,16 @@ describe("native host regression coverage", () => {
   });
 
   it("runs the environment-sensitive suites in the existing cross-platform matrix", () => {
-    const start = ci.indexOf("\n  cross-platform-smoke:");
-    const end = ci.indexOf("\n  firefox-smoke:", start);
-    const job = ci.slice(start, end);
-    expect(start).toBeGreaterThan(-1);
-    expect(end).toBeGreaterThan(start);
-    const step = job.slice(
-      job.indexOf("      - name: Verify local paths, timezone and runtime selection on this OS"),
-      job.indexOf("      - name: Build\n"),
+    const { steps } = parse(ci).jobs["cross-platform-smoke"];
+    const index = steps.findIndex(
+      (entry) => entry.name === "Verify local paths, timezone and runtime selection on this OS",
     );
-    expect(step).toContain("TZ: Europe/Berlin");
-    expect(step).toContain("node node_modules/vitest/vitest.mjs run");
-    // Every OS has exactly one `full` leg, which owns this suite (#4855).
-    expect(step).toContain("        if: env.OURS != 'true' && matrix.leg == 'full'\n");
-    expect(step.match(/^ {8}if:/gmu)).toHaveLength(1);
+    expect(index).toBeGreaterThan(-1);
+    const suites = steps[index];
+    expect(suites.env).toMatchObject({ TZ: "Europe/Berlin" });
+    expect(suites.run).toContain("node node_modules/vitest/vitest.mjs run");
+    // Windows has exactly one `full` leg, which owns this suite (#4855).
+    expect(suites.if).toBe("matrix.leg == 'full'");
     for (const path of [
       "packages/keiko-server/src/knowledge-chat-turn.test.ts",
       "packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts",
@@ -882,10 +863,17 @@ describe("native host regression coverage", () => {
       "scripts/__tests__/host-npm-invocation.test.mjs",
       "scripts/__tests__/check-activity-log.test.mjs",
     ])
-      expect(step).toContain(path);
-    const provision = job.indexOf("run: npm run provision:usearch");
+      expect(suites.run).toContain(path);
+    const provision = steps.findIndex((entry) => entry.run === "npm run provision:usearch");
     expect(provision).toBeGreaterThan(-1);
-    expect(provision).toBeLessThan(job.indexOf(step));
+    expect(provision).toBeLessThan(index);
+    // The macOS proof runs the same list; a suite dropped on one OS would go unnoticed otherwise.
+    const mac = parse(ci).jobs["mac-hosted-smoke"].steps.find(
+      (entry) => entry.name === "Verify local paths, timezone and runtime selection on macOS",
+    );
+    expect(mac.env).toMatchObject({ TZ: "Europe/Berlin" });
+    expect(mac.if).toBeUndefined();
+    expect(mac.run.split(/\s+/u).filter(Boolean)).toEqual(suites.run.split(/\s+/u).filter(Boolean));
   });
 });
 

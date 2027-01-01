@@ -15,7 +15,6 @@ import { spawnSync } from "node:child_process";
 import { describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-import { crossPlatformOsForEvent } from "../check-documentation-only-change.mjs";
 import { NO_VERDICT_STEP } from "../lib/process-control-sources.mjs";
 import { NOT_MEASURED } from "../run-security-mutation-suite.mjs";
 
@@ -41,33 +40,25 @@ const mutationScope = readFileSync(resolve(root, "scripts/check-mutation-scope.m
 const localSonar = readFileSync(resolve(root, "docker/gates/run-sonar.sh"), "utf8");
 const localSonarCompose = readFileSync(resolve(root, "docker/gates/sonar-compose.yml"), "utf8");
 const packageJson = JSON.parse(readFileSync(resolve(root, "package.json"), "utf8"));
-function runCiAggregate(overrides = {}) {
-  const aggregateStep = ciWorkflow.jobs.ci.steps.find(
-    (step) => step.name === "Aggregate required CI results fail closed",
+const HOSTED_MAC_JOBS = ["mac-hosted-secure-read", "mac-hosted-smoke"];
+
+/** Runs the aggregate's own step with every needed job as it ends on a pull request to dev. */
+function runCiAggregate(results = {}, { event = "pull_request", hostedMac = false } = {}) {
+  const [aggregateStep] = ciWorkflow.jobs.ci.steps;
+  const expected = (name) => {
+    if (name === "sbom-provenance") return event === "push" ? "success" : "skipped";
+    return HOSTED_MAC_JOBS.includes(name) && !hostedMac ? "skipped" : "success";
+  };
+  const needs = Object.fromEntries(
+    ciWorkflow.jobs.ci.needs.map((name) => [name, { result: results[name] ?? expected(name) }]),
   );
   return spawnSync("bash", ["-euo", "pipefail", "-c", aggregateStep.run], {
     encoding: "utf8",
     env: {
       ...process.env,
-      BUILD_SCAN_SBOM_SMOKE_RESULT: "success",
-      CHANGE_SCOPE_RESULT: "success",
-      CORE_QUALITY_RESULT: "success",
-      REPOSITORY_LINT_RESULT: "success",
-      COVERAGE_SONAR_RESULT: "success",
-      CROSS_PLATFORM_RESULT: "success",
-      FIREFOX_RESULT: "success",
-      WEBKIT_RESULT: "success",
-      DOCUMENTATION_ONLY: "false",
-      EDITOR_FAST_PR: "false",
-      PORTABLE_SECURE_READ_RESULT: "success",
-      PROTECTED_BRANCH_RESULT: "success",
-      SECRET_SCAN_RESULT: "success",
-      SEMANTIC_DUPLICATION_RESULT: "success",
-      SONAR_RULES_ENGINE_RESULT: "success",
-      UI_RESULT: "success",
-      UI_JOURNEYS_RESULT: "success",
-      VERIFIED_TREE_RESULT: "success",
-      ...overrides,
+      RESULTS: JSON.stringify(needs),
+      EVENT_NAME: event,
+      HOSTED_MAC: String(hostedMac),
     },
   });
 }
@@ -75,14 +66,15 @@ function runCiAggregate(overrides = {}) {
 describe("dev quality workflows", () => {
   it("hands the aggregate the real result of every job it needs", () => {
     const { needs, steps } = ciWorkflow.jobs.ci;
-    const { env } = steps.find((step) => step.name === "Aggregate required CI results fail closed");
-    const results = Object.entries(env).filter(([name]) => name.endsWith("_RESULT"));
-    const wired = results.map(
-      ([, value]) => /^\$\{\{ needs\.([\w-]+)\.result \}\}$/u.exec(value)?.[1],
-    );
-    expect(wired.sort()).toEqual([...needs].sort());
-    expect(env.REPOSITORY_LINT_RESULT).toBe("${{ needs.repository-lint.result }}");
-    expect(env.CORE_QUALITY_RESULT).toBe("${{ needs.core-quality.result }}");
+    expect(steps).toHaveLength(1);
+    expect(steps[0].env.RESULTS).toBe("${{ toJSON(needs) }}");
+    expect(steps[0].env.EVENT_NAME).toBe("${{ github.event_name }}");
+    // The aggregate and the hosted Mac jobs must read one condition, or a skip would pass.
+    for (const job of HOSTED_MAC_JOBS) {
+      expect(steps[0].env.HOSTED_MAC).toBe(`\${{ ${ciWorkflow.jobs[job].if} }}`);
+    }
+    const everyJob = Object.keys(ciWorkflow.jobs).filter((job) => job !== "ci");
+    expect([...needs].sort()).toEqual(everyJob.sort());
   });
 
   it("runs the Windows native toolchain canary on relevant dev pull requests and daily", () => {
@@ -117,13 +109,7 @@ describe("dev quality workflows", () => {
       { maxAliasCount: 0 },
     );
     expect(workflow.permissions).toEqual({});
-    expect(Object.keys(workflow.jobs)).toEqual(["input-plan", "verify"]);
-    expect(workflow.jobs["input-plan"].permissions).toEqual({
-      contents: "read",
-      actions: "read",
-      "pull-requests": "read",
-    });
-    expect(workflow.jobs.verify.needs).toBe("input-plan");
+    expect(Object.keys(workflow.jobs)).toEqual(["verify"]);
     const job = workflow.jobs.verify;
     expect(job).toMatchObject({
       "runs-on": "windows-2025",
@@ -253,7 +239,6 @@ describe("dev quality workflows", () => {
       if: "${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}",
       id: "sonar-pull-request-scope",
       env: {
-        KEIKO_CI_TEST_PACKAGES: "${{ needs.change-scope.outputs.test-packages }}",
         BASE_SHA: "${{ github.event.pull_request.base.sha }}",
         HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
         SONAR_TOKEN_AVAILABLE: "${{ secrets.SONAR_TOKEN != '' }}",
@@ -316,34 +301,32 @@ describe("dev quality workflows", () => {
     expect(ci).not.toContain("check-sonar-main-quality-gate.mjs");
     expect(ci).not.toContain("--require-full-analysis\n");
 
-    const rules = ciWorkflow.jobs["core-quality"].steps.find(
-      (step) => step.name === "SonarJS rules on the changed files",
-    );
-    expect(rules).toEqual({
+    const quality = ciWorkflow.jobs.quality;
+    const qualityStep = (name) => quality.steps.find((step) => step.name === name);
+    expect(qualityStep("SonarJS rules on the changed files")).toEqual({
       name: "SonarJS rules on the changed files",
-      if: "${{ github.event_name == 'pull_request' }}",
+      if: "matrix.check == 'core' && github.event_name == 'pull_request'",
       env: { KEIKO_NEW_CODE_BASE_REF: "${{ github.event.pull_request.base.sha }}" },
       run: "npm run check:sonar-rules -- --scope=changed",
     });
 
-    // A rule engine change is checked over every source file in its own job, beside Core quality,
-    // whose bound the whole-tree analysis outlasted (#4667); the aggregate requires its success.
-    const engine = ciWorkflow.jobs["sonar-rules-engine"];
-    expect(engine.needs).toEqual(["verified-tree", "coverage-first"]);
-    expect(engine["timeout-minutes"]).toBe(75);
-    // The type-aware rules read keiko-ui's imports of the shared packages through their built
-    // declarations, so the packages are built first, as Core quality's typecheck builds them.
-    expect(engine.steps.at(-2)).toEqual({
-      run: "npm run build:packages",
-      if: "${{ github.event_name == 'pull_request' }}",
-    });
-    expect(engine.steps.at(-1)).toEqual({
+    // A rule engine change is checked over every source file in its own leg, whose failure fails
+    // the run. The type-aware rules read keiko-ui's imports of the shared packages through their
+    // built declarations, so the packages are built first.
+    expect(quality.strategy.matrix.check).toContain("rules");
+    expect(quality["continue-on-error"]).toBe("${{ matrix.check == 'advice' }}");
+    const engineAt = quality.steps.findIndex(
+      (step) => step.name === "SonarJS rules over every source file after a rule engine change",
+    );
+    const rulesLeg = "matrix.check == 'rules' && github.event_name == 'pull_request'";
+    expect(quality.steps[engineAt - 1]).toEqual({ run: "npm run build:packages", if: rulesLeg });
+    expect(quality.steps[engineAt]).toEqual({
       name: "SonarJS rules over every source file after a rule engine change",
-      if: "${{ github.event_name == 'pull_request' }}",
+      if: rulesLeg,
       env: { KEIKO_NEW_CODE_BASE_REF: "${{ github.event.pull_request.base.sha }}" },
       run: "npm run check:sonar-rules -- --scope=engine",
     });
-    expect(ciWorkflow.jobs.ci.needs).toContain("sonar-rules-engine");
+    expect(ciWorkflow.jobs.ci.needs).toContain("quality");
   });
 
   it("runs full mutation on a daily or explicit bounded lane, never on the PR critical path", () => {
@@ -463,11 +446,6 @@ describe("dev quality workflows", () => {
     );
     expect(gate.if).toBe("${{ github.event_name == 'pull_request' }}");
     expect(gate.env.KEIKO_PR_BASE_SHA).toBe("${{ github.event.pull_request.base.sha }}");
-    const versionGate = ciWorkflow.jobs["plan-checks"].steps.find(
-      (step) => step.if === "needs.change-scope.outputs.ci-plan == 'Version cut'",
-    );
-    expect(versionGate.run.split("\n")).toContain("node scripts/check-release-pr-evidence.mjs");
-    expect(versionGate.env.KEIKO_PR_BASE_SHA).toBe(gate.env.KEIKO_PR_BASE_SHA);
     for (const pin of RELEASE_PR_CHECKS)
       expect(packageJson.scripts.prepack).toContain("npm run " + pin);
     const tagBuild = parse(
@@ -525,7 +503,7 @@ describe("dev quality workflows", () => {
   });
 
   it("keeps functional UI checks blocking and moves hosted performance to post-merge evidence", () => {
-    const uiJob = ci.match(/ {2}ui:\n[\s\S]*$/u)?.[0];
+    const uiJob = ci.match(/\n {2}ui:\n[\s\S]*?(?=\n {2}ui-smoke:\n)/u)?.[0];
     const evidenceStep = uiJob?.match(
       /- name: Build internal packages[\s\S]*?(?=\n\s+- name: Security audit UI dependencies)/u,
     )?.[0];
@@ -533,10 +511,15 @@ describe("dev quality workflows", () => {
       /- name: Refresh workspace performance evidence\n[\s\S]*?(?=\n\s+- name: Performance evidence freshness)/u,
     )?.[0];
     const freshnessStep = uiJob?.match(
-      /- name: Performance evidence freshness \+ budget gate\n[\s\S]*?(?=\n\s+# The packaged payload and its \/api\/health smoke)/u,
+      /- name: Performance evidence freshness \+ budget gate\n[\s\S]*?(?=\n\s+- name: Upload UI SBOM)/u,
     )?.[0];
     expect(uiJob).toBeDefined();
-    expect(uiJob).toContain("Release smoke E2E");
+    const smoke = ciWorkflow.jobs["ui-smoke"].steps.find(
+      (step) => step.name === "Release smoke E2E",
+    );
+    expect(smoke.run).toBe('npm run test:e2e:smoke -- --shard="$SHARD/3"');
+    expect(ciWorkflow.jobs["ui-smoke"].strategy.matrix.shard).toEqual([1, 2, 3]);
+    expect(smoke["continue-on-error"]).toBeUndefined();
     // Issue #2705 / ADR-0158 D4: the two jsdom coverage steps this job used to own were the second,
     // discarded execution of a suite `coverage-ui` already measures for the whole lane. Their
     // enforcement is asserted at its new home in the block below; here the pin is inverted, so the
@@ -647,20 +630,23 @@ describe("dev quality workflows", () => {
   });
 
   it("binds every full-tree quality lane to the same immutable merge candidate", () => {
-    const candidateJobs = [
-      "core-quality",
-      "repository-lint",
-      "coverage-packages",
-      "coverage-ui",
-      "coverage-scripts",
-      "coverage-sonar",
-      "build-scan-sbom-smoke",
-      "cross-platform-smoke",
-      "firefox-smoke",
-      "webkit-smoke",
-      "ui",
-      "ui-journeys",
-    ];
+    // Jobs that measure something else than the candidate tree. The secret scan runs the base's
+    // rules, the Mac job the verifier of dev, provenance runs after a push only, and the npm
+    // admission measures the published runtime.
+    const own = ["secret-scan", "mac", "sbom-provenance", "windows-npm-admission", "ci"];
+    const candidateJobs = Object.keys(ciWorkflow.jobs).filter((job) => !own.includes(job));
+    expect(candidateJobs).toEqual(
+      expect.arrayContaining([
+        "quality",
+        "coverage",
+        "coverage-sonar",
+        "build-scan-sbom-smoke",
+        "cross-platform-smoke",
+        "browsers",
+        "ui",
+        "ui-smoke",
+      ]),
+    );
 
     for (const jobName of candidateJobs) {
       const job = ciWorkflow.jobs[jobName];
@@ -671,23 +657,12 @@ describe("dev quality workflows", () => {
         (step) => step.name === "Verify pull-request merge candidate consistency",
       );
       const checkout = steps[checkoutAt];
-      const candidateCheck = steps[candidateCheckAt];
 
-      if (jobName === "cross-platform-smoke") {
-        expect(job["timeout-minutes"]).toBe("${{ startsWith(matrix.os, 'windows') && 105 || 75 }}");
-      } else {
-        expect(job["timeout-minutes"], `${jobName} must have a bounded timeout`).toBeGreaterThan(0);
-      }
+      expect(job["timeout-minutes"], `${jobName} must have a bounded timeout`).toBeGreaterThan(0);
       expect(checkout, `${jobName} checkout must exist`).toBeDefined();
       expect(checkout.with.ref, `${jobName} must pin the run revision`).toBe("${{ github.sha }}");
-      // A coverage job our Mac proved runs nothing of the candidate but the restore, whose files are
-      // bound to the tree by a signed statement; without them it verifies and measures as always.
-      const provable = ["coverage-packages", "coverage-ui", "coverage-scripts"].includes(jobName);
-      const unproven = provable ? "steps.mac-proof.outputs.restored != 'true' && " : "";
-      // The macOS smoke leg our Mac proved runs nothing of the candidate at all.
-      const proven = jobName === "cross-platform-smoke" ? "env.OURS != 'true' && " : unproven;
-      expect(candidateCheck, `${jobName} must verify its candidate`).toMatchObject({
-        if: `\${{ ${proven}github.event_name == 'pull_request' }}`,
+      expect(steps[candidateCheckAt], `${jobName} must verify its candidate`).toMatchObject({
+        if: "${{ github.event_name == 'pull_request' }}",
         env: {
           KEIKO_CANDIDATE_BASE_SHA: "${{ github.event.pull_request.base.sha }}",
           KEIKO_CANDIDATE_HEAD_SHA: "${{ github.event.pull_request.head.sha }}",
@@ -700,16 +675,7 @@ describe("dev quality workflows", () => {
       expect(
         candidateCheckAt,
         `${jobName} must verify before another action or candidate command runs`,
-      ).toBe(setupNodeAt + (provable ? 3 : 1));
-      if (provable) {
-        expect(steps.slice(setupNodeAt + 1, candidateCheckAt).map((step) => step.name)).toEqual([
-          "Restore what our Mac measured",
-          "Fetch the history after a failed restore",
-        ]);
-      }
-      expect(steps.some((step) => step.name === "Verify candidate tree remains immutable")).toBe(
-        false,
-      );
+      ).toBe(setupNodeAt + 1);
     }
 
     const sonarEvidence = sonarDevWorkflow.jobs.analyze.steps.find(
@@ -930,7 +896,10 @@ describe("dev quality workflows", () => {
     const scanRun = ciWorkflow.jobs["coverage-sonar"].steps.find(
       (step) => step.id === "sonar-scan",
     ).run;
-    const guard = scanRun.slice(scanRun.indexOf("scope_args=()"), scanRun.indexOf("# ADR-0139 D6"));
+    const guard = scanRun.slice(
+      scanRun.indexOf("scope_args=()"),
+      scanRun.indexOf("for attempt in"),
+    );
     const runGuard = (eventName, scopeLines) => {
       const temp = mkdtempSync(join(tmpdir(), "keiko-sonar-scope-guard-"));
       try {
@@ -1062,134 +1031,109 @@ describe("dev quality workflows", () => {
   // never queuing behind the unrelated package, retrieval, editor and architecture gates — is now
   // asserted directly instead of through the proxy "this job has no dependencies at all".
   it("keeps Sonar off the unrelated gate queue and fails closed on every coverage suite", () => {
-    // Sliced to the next top-level key, not to `ci:` by name: a job inserted between the two
-    // would otherwise be pulled into this block and the ordering assertions would hold over it.
-    const coverageJob = ci.match(/ {2}coverage-sonar:\n[\s\S]*?(?=\n {2}\S)/u)?.[0];
-    expect(coverageJob).toBeDefined();
-    // Set equality, not a denylist: a job added to this `needs:` later must fail here rather than
-    // slip through because nobody thought to enumerate it.
-    const declaredNeeds = (coverageJob.match(/\n {4}needs:\n((?: {6}- \S+\n)+)/u)?.[1] ?? "")
-      .split("\n")
-      .map((line) => line.replace(/^ {6}- /u, "").trim())
-      .filter(Boolean)
-      .sort();
-    // ADR-0178 adds `verified-tree`, and the invariant this pin protects is unchanged: Sonar still
-    // queues behind nothing but its own three coverage suites. `verified-tree` is not a gate — it is
-    // the ~20-second resolver that answers whether this exact tree was already proven, and the job
-    // cannot read `needs.verified-tree.outputs` without declaring it. Set equality is kept so the
-    // NEXT addition still has to be justified here rather than slipping through.
-    expect(declaredNeeds).toEqual([
-      "change-scope",
-      "coverage-packages",
-      "coverage-scripts",
-      "coverage-ui",
-      "verified-tree",
-    ]);
-    // !cancelled() plus an explicit per-suite success check: failure, cancelled AND skipped must all
-    // turn this context red, so a silently skipped shard can never pass it with a suite unexecuted.
-    // ADR-0157: `!cancelled()` runs this job after a failed need exactly as `always()` did, and
-    // unlike `always()` it lets the cancellation of a superseded run stop it. The reuse guard is
-    // pinned alongside it, exactly, so that neither the status function nor the guard can be
-    // altered without failing here.
-    // ADR-0178 D1 amendment (2026-09-25): on a push to `dev` the analysis runs even for a proven
-    // tree, so SonarCloud's branch history keeps moving. The clause is pinned exactly together with
-    // `!cancelled()` and the guard, so none of the three can be altered without failing here.
-    expect(coverageJob).toContain(
-      "if: ${{ !contains(needs.verified-tree.outputs.ci-out, ',coverage-sonar,') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && (!contains(needs.verified-tree.outputs.proven-gates, ',coverage-sonar,') || (github.event_name == 'push' && github.ref == 'refs/heads/dev')) && needs.verified-tree.outputs.hotfix-lane != 'true' && needs.verified-tree.outputs.measurements-only != 'true' }}",
-    );
-    expect(coverageJob).toContain('if [ "${entry#*:}" != "$expected" ]');
-    expect(coverageJob).toContain("needs.coverage-packages.result");
-    expect(coverageJob).toContain("needs.coverage-scripts.result");
-    expect(coverageJob).toContain("needs.coverage-ui.result");
+    const job = ciWorkflow.jobs["coverage-sonar"];
+    expect(job.needs).toBe("coverage");
+    // `!cancelled()` runs the job after a failed suite, so that it says which one is missing.
+    expect(job.if).toBe("${{ !cancelled() }}");
+    const gate = job.steps.find((step) => step.name === "Require all coverage jobs to succeed");
+    expect(gate.env.RESULT).toBe("${{ needs.coverage.result }}");
+    expect(gate["continue-on-error"]).toBeUndefined();
+    for (const [result, status] of [
+      ["success", 0],
+      ["failure", 1],
+      ["skipped", 1],
+      ["cancelled", 1],
+      ["", 1],
+    ]) {
+      const run = spawnSync("bash", ["-euo", "pipefail", "-c", gate.run], {
+        env: { ...process.env, RESULT: result },
+      });
+      expect(run.status, result).toBe(status);
+    }
     // Reassembly must precede every evaluation: a per-file floor read off a shard-local summary
     // under-reports.
-    // Issue #2705 / ADR-0158 D4: with the `ui` job's duplicate execution removed, this download is
-    // the ONLY way keiko-ui's summary reaches the ratchet, the strict 88 release target and Sonar.
-    // If it is dropped, the consolidated evaluation loses its keiko-ui input entirely.
-    expect(coverageJob).toContain("Download keiko-ui coverage evidence");
-    const mergeAt = coverageJob.indexOf("npm run test:coverage:packages:merge");
-    const judgeAt = coverageJob.indexOf("npm run check:coverage:quality");
-    const scanAt = coverageJob.indexOf("SonarCloud CI-based analysis");
-    expect(mergeAt).toBeGreaterThan(-1);
-    expect(judgeAt).toBeGreaterThan(mergeAt);
-    expect(scanAt).toBeGreaterThan(mergeAt);
+    const at = (run) => job.steps.findIndex((step) => step.run === run);
+    const judgeAt = at("npm run check:coverage:quality");
+    const scanAt = job.steps.findIndex((step) => step.id === "sonar-scan");
+    for (const command of [
+      "npm run test:coverage:packages:merge",
+      "npm run test:coverage:scripts:merge",
+    ]) {
+      expect(at(command), command).toBeGreaterThan(-1);
+      expect(judgeAt, command).toBeGreaterThan(at(command));
+    }
+    expect(scanAt).toBeGreaterThan(judgeAt);
   });
 
-  it("keeps every package shard, its command and the complete-blob guard aligned", () => {
-    const job = ciWorkflow.jobs["coverage-packages"];
-    const shards = job.strategy.matrix.shard;
-    const measure = job.steps.find((step) => step.name === "Measure package coverage shard");
-    const guard = ciWorkflow.jobs["coverage-sonar"].steps.find(
-      (step) => step.name === "Verify every package coverage shard delivered its evidence",
-    );
-    expect(shards).toEqual(Array.from({ length: shards.length }, (_, index) => index + 1));
-    expect(job.name).toBe(`Coverage shard (packages \${{ matrix.shard }}/${shards.length})`);
-    expect(measure.run).toContain(`--shard=\${{ matrix.shard }}/${shards.length} `);
-    expect(guard.run).toMatch(new RegExp(`^expected=${shards.length}$`, "mu"));
-    expect(job["timeout-minutes"]).toBe(45);
-    expect(job.strategy["fail-fast"]).toBe(false);
-    expect(measure.env.NODE_OPTIONS).toBe("--max-old-space-size=3072");
-  });
-
-  it.each(["empty", "missing", "complete", "extra"])(
-    "runs the actual package shard evidence guard against a %s blob set",
-    (kind) => {
-      const shards = ciWorkflow.jobs["coverage-packages"].strategy.matrix.shard;
-      const guard = ciWorkflow.jobs["coverage-sonar"].steps.find(
-        (step) => step.name === "Verify every package coverage shard delivered its evidence",
-      );
-      const counts = {
-        empty: 0,
-        missing: shards.length - 1,
-        complete: shards.length,
-        extra: shards.length + 1,
-      };
-      const scratch = mkdtempSync(join(tmpdir(), "keiko-coverage-shards-"));
-      try {
-        const reports = join(scratch, ".vitest-reports");
-        mkdirSync(reports);
-        for (let index = 1; index <= counts[kind]; index += 1) {
-          writeFileSync(join(reports, `blob-${index}-${shards.length}.json`), "{}");
-        }
-        const result = spawnSync("bash", ["-euo", "pipefail", "-c", guard.run], {
-          cwd: scratch,
-          encoding: "utf8",
-        });
-        expect(result.error).toBeUndefined();
-        expect(result.status).toBe(kind === "complete" ? 0 : 1);
-      } finally {
-        rmSync(scratch, { recursive: true, force: true });
-      }
-    },
+  const suiteLegs = (suite) =>
+    ciWorkflow.jobs.coverage.strategy.matrix.include
+      .filter((leg) => leg.suite === suite)
+      .map((leg) => leg.shard);
+  const reportGuard = ciWorkflow.jobs["coverage-sonar"].steps.find(
+    (step) => step.name === "Require each Vitest report by index and suite size",
   );
+  const SUITES = {
+    packages: { shards: 14, directory: ".vitest-reports" },
+    scripts: { shards: 3, directory: ".vitest-reports-scripts" },
+    ui: { shards: 2, directory: ".vitest-reports-ui" },
+  };
 
-  // #4288: the whole `scripts/__tests__` suite ran in ONE 30-minute job and was cancelled at the
-  // limit (about 2475 s of test time plus about 4 min of setup). It is sharded exactly like the
-  // package suite, and the timeout is NOT raised: the shards buy distance to the unchanged limit.
-  describe("script coverage shards (#4288)", () => {
-    const SCRIPT_SHARDS = 3;
-    const job = ciWorkflow.jobs["coverage-scripts"];
-    const sonarSteps = ciWorkflow.jobs["coverage-sonar"].steps;
-    const stepNamed = (name) => sonarSteps.find((step) => step.name === name);
-    const guardName = "Verify every script coverage shard delivered its evidence";
-
-    it("splits the suite across a three-shard matrix without raising the 30-minute limit", () => {
-      expect(job.strategy["fail-fast"]).toBe(false);
-      expect(job.strategy.matrix.shard).toEqual([1, 2, 3]);
-      expect(job.name).toBe(`Coverage shard (scripts \${{ matrix.shard }}/${SCRIPT_SHARDS})`);
-      expect(job["timeout-minutes"]).toBe(30);
-      const measure = job.steps.find((step) => step.name === "Measure script coverage shard");
-      expect(measure.run).toBe(
-        `npm run test:coverage:scripts:shard -- --shard=\${{ matrix.shard }}/${SCRIPT_SHARDS} --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs`,
+  it("keeps every coverage shard, its command and the complete-blob guard aligned", () => {
+    const job = ciWorkflow.jobs.coverage;
+    expect(job.strategy["fail-fast"]).toBe(false);
+    expect(job["timeout-minutes"]).toBe(45);
+    expect(job.name).toBe("Coverage (${{ matrix.suite }} ${{ matrix.shard }})");
+    for (const [suite, { shards }] of Object.entries(SUITES)) {
+      expect(suiteLegs(suite)).toEqual(Array.from({ length: shards }, (_, index) => index + 1));
+      const measure = job.steps.find(
+        (step) => step.if === `matrix.suite == '${suite}'` && step.run?.includes("--shard="),
       );
-    });
+      expect(measure.run, suite).toContain(`--shard=\${{ matrix.shard }}/${shards} `);
+      expect(reportGuard.run).toMatch(new RegExp(`^require_shards ${suite} ${shards}$`, "mu"));
+    }
+    const packages = job.steps.find((step) => step.name === "Measure package coverage shard");
+    expect(packages.env.NODE_OPTIONS).toBe("--max-old-space-size=3072");
+  });
+
+  it.each(
+    Object.keys(SUITES).flatMap((suite) =>
+      ["empty", "missing", "complete", "extra"].map((kind) => [suite, kind]),
+    ),
+  )("runs the actual report guard against a %s suite with a %s blob set", (suite, kind) => {
+    const scratch = mkdtempSync(join(tmpdir(), "keiko-coverage-shards-"));
+    try {
+      for (const [name, { shards, directory }] of Object.entries(SUITES)) {
+        const count =
+          name === suite
+            ? { empty: 0, missing: shards - 1, complete: shards, extra: shards + 1 }[kind]
+            : shards;
+        mkdirSync(join(scratch, directory));
+        for (let index = 1; index <= count; index += 1) {
+          writeFileSync(join(scratch, directory, `blob-${index}-${shards}.json`), "{}");
+        }
+      }
+      const result = spawnSync("bash", ["-c", reportGuard.run], {
+        cwd: scratch,
+        encoding: "utf8",
+      });
+      expect(result.error).toBeUndefined();
+      expect(result.status).toBe(kind === "complete" ? 0 : 1);
+    } finally {
+      rmSync(scratch, { recursive: true, force: true });
+    }
+  });
+
+  // #4288: the script suite is sharded like the package suite, and each shard's blob has its own
+  // artifact name and directory.
+  describe("coverage shard evidence (#4288)", () => {
+    const sonarSteps = ciWorkflow.jobs["coverage-sonar"].steps;
 
     it("uploads each shard blob under its own artifact name", () => {
-      const upload = job.steps.find(
-        (step) => step.name === "Upload script coverage shard evidence",
+      const upload = ciWorkflow.jobs.coverage.steps.find(
+        (step) => step.name === "Upload the coverage blob for this shard",
       );
-      expect(upload.with.name).toBe("coverage-blob-scripts-${{ matrix.shard }}");
-      expect(upload.with.path).toBe(".vitest-reports/");
+      expect(upload.with.name).toBe("coverage-blob-${{ matrix.suite }}-${{ matrix.shard }}");
+      expect(upload.with.path).toBe(".vitest-reports/blob-*.json");
       expect(upload.with["include-hidden-files"]).toBe(true);
       expect(upload.with["if-no-files-found"]).toBe("error");
       expect(upload.with["retention-days"]).toBe(1);
@@ -1208,104 +1152,41 @@ describe("dev quality workflows", () => {
       );
     });
 
-    it("merges script blobs from a directory the package merge can never absorb", () => {
-      const download = stepNamed("Download script coverage shard evidence");
-      expect(download.with.path).toBe(".vitest-reports-scripts");
-      expect(download.with.pattern).toBe("coverage-blob-scripts-*");
-      expect(download.with["merge-multiple"]).toBe(true);
-      const packages = stepNamed("Download package coverage shard evidence");
-      expect(packages.with.path).toBe(".vitest-reports");
-      expect(packages.with.pattern).toBe("coverage-blob-packages-*");
-      expect(download.with.path).not.toBe(packages.with.path);
-      expect(JSON.stringify(sonarSteps)).not.toContain("coverage-report-scripts");
-      const merge = sonarSteps.find((step) => step.run === "npm run test:coverage:scripts:merge");
-      expect(merge, "the scripts merge step must exist").toBeDefined();
-      const order = (name) => sonarSteps.findIndex((step) => step.name === name);
-      expect(order(guardName)).toBeGreaterThan(order(download.name));
-      expect(sonarSteps.indexOf(merge)).toBeGreaterThan(order(guardName));
-      expect(sonarSteps.indexOf(merge)).toBeLessThan(
-        sonarSteps.findIndex((step) => step.run === "npm run check:coverage:quality"),
+    it("merges each suite's blobs from a directory no other merge can absorb", () => {
+      for (const [suite, { directory }] of Object.entries(SUITES)) {
+        const download = sonarSteps.find(
+          (step) => step.with?.pattern === `coverage-blob-${suite}-*`,
+        );
+        expect(download.with.path, suite).toBe(directory);
+        expect(download.with["merge-multiple"], suite).toBe(true);
+        expect(sonarSteps.indexOf(reportGuard)).toBeGreaterThan(sonarSteps.indexOf(download));
+      }
+    });
+
+    it("discards every blob directory so the Sonar scope never sees them", () => {
+      const discard = sonarSteps.find(
+        (step) => step.name === "Discard the shard blobs now that the merged coverage exists",
       );
-    });
-
-    it.each(["empty", "missing", "complete", "extra"])(
-      "runs the actual script shard evidence guard against a %s blob set",
-      (kind) => {
-        const guard = stepNamed(guardName);
-        expect(guard.run).toMatch(new RegExp(`^expected=${SCRIPT_SHARDS}$`, "mu"));
-        const counts = {
-          empty: 0,
-          missing: SCRIPT_SHARDS - 1,
-          complete: SCRIPT_SHARDS,
-          extra: SCRIPT_SHARDS + 1,
-        };
-        const scratch = mkdtempSync(join(tmpdir(), "keiko-script-shards-"));
-        try {
-          const reports = join(scratch, ".vitest-reports-scripts");
-          mkdirSync(reports);
-          // A package blob must never count toward the script guard.
-          mkdirSync(join(scratch, ".vitest-reports"));
-          writeFileSync(join(scratch, ".vitest-reports", "blob-1-4.json"), "{}");
-          for (let index = 1; index <= counts[kind]; index += 1) {
-            writeFileSync(join(reports, `blob-${index}-${SCRIPT_SHARDS}.json`), "{}");
-          }
-          const result = spawnSync("bash", ["-euo", "pipefail", "-c", guard.run], {
-            cwd: scratch,
-            encoding: "utf8",
-          });
-          expect(result.error).toBeUndefined();
-          expect(result.status).toBe(kind === "complete" ? 0 : 1);
-        } finally {
-          rmSync(scratch, { recursive: true, force: true });
-        }
-      },
-    );
-
-    it("discards both blob directories so the Sonar scope never sees them", () => {
-      const discard = stepNamed("Discard the shard blobs now that the merged coverage exists");
-      expect(discard.run).toContain(".vitest-reports");
-      expect(discard.run).toContain(".vitest-reports-scripts");
       expect(discard.run).toMatch(/^rm -rf /u);
-      const order = (name) => sonarSteps.findIndex((step) => step.name === name);
-      const merge = sonarSteps.find((step) => step.run === "npm run test:coverage:scripts:merge");
-      expect(order(discard.name)).toBeGreaterThan(sonarSteps.indexOf(merge));
-    });
-
-    it("still fails closed on the script matrix result", () => {
-      const gate = stepNamed("Require every coverage suite to have executed");
-      expect(gate.env.SCRIPTS_RESULT).toBe("${{ needs.coverage-scripts.result }}");
-      expect(gate.run).toContain('"scripts:${SCRIPTS_RESULT}"');
-      expect(gate.run).toContain('if [ "${entry#*:}" != "$expected" ]');
+      for (const { directory } of Object.values(SUITES)) expect(discard.run).toContain(directory);
+      const merge = sonarSteps.findIndex(
+        (step) => step.run === "npm run test:coverage:scripts:merge",
+      );
+      expect(sonarSteps.indexOf(discard)).toBeGreaterThan(merge);
     });
   });
 
-  // The live isolation proof the coverage run depends on moved with the suites. Asserting it on all
-  // three jobs is stricter than the single assertion it replaces.
-  // KEIKO-1020: the identical `Install sandbox isolation backend (bubblewrap)` + AppArmor-relax
-  // block that was previously inlined 7 times was extracted into
-  // `.github/actions/setup-sandbox-isolation`. The invariant this test pins is unchanged:
-  // every coverage suite job must call for the sandbox backend before running its coverage
-  // command; the assertion targets the composite-action invocation rather than the inline shell.
-  it("gives every coverage suite job a real bubblewrap isolation backend", () => {
-    // Sliced to the NEXT top-level job key rather than to a named follower, so reordering jobs in
-    // ci.yml cannot silently change what each iteration asserts.
-    for (const job of ["coverage-packages", "coverage-ui", "coverage-scripts"]) {
-      const block = ci.match(new RegExp(` {2}${job}:\\n[\\s\\S]*?(?=\\n {2}\\S)`, "u"))?.[0];
-      const steps = ciWorkflow.jobs[job].steps;
-      const sandboxAt = steps.findIndex(
-        (step) => step.uses === "./.github/actions/setup-sandbox-isolation",
-      );
-      const provisionAt = steps.findIndex((step) => step.run === "npm run provision:usearch");
-      const measureAt = steps.findIndex((step) => step.run?.startsWith("npm run test:coverage:"));
-      expect(block, `${job} job block must exist`).toBeDefined();
-      expect(block).toContain("uses: ./.github/actions/setup-sandbox-isolation");
-      expect(block).toContain("npm run provision:usearch");
-      expect(sandboxAt).toBeGreaterThan(-1);
-      expect(provisionAt).toBeGreaterThan(sandboxAt);
-      expect(measureAt).toBeGreaterThan(provisionAt);
-    }
-    // The composite action itself must still install bubblewrap AND relax AppArmor — this pin
-    // moved from the caller to the callee, and losing it defeats the whole isolation proof.
+  it("gives every coverage suite a real bubblewrap isolation backend", () => {
+    const steps = ciWorkflow.jobs.coverage.steps;
+    const sandboxAt = steps.findIndex(
+      (step) => step.uses === "./.github/actions/setup-sandbox-isolation",
+    );
+    const provisionAt = steps.findIndex((step) => step.run === "npm run provision:usearch");
+    const measureAt = steps.findIndex((step) => step.run?.startsWith("npm run test:coverage:"));
+    expect(sandboxAt).toBeGreaterThan(-1);
+    expect(steps[sandboxAt].if).toBeUndefined();
+    expect(provisionAt).toBeGreaterThan(sandboxAt);
+    expect(measureAt).toBeGreaterThan(provisionAt);
     const compositeAction = readFileSync(
       resolve(root, ".github/actions/setup-sandbox-isolation/action.yml"),
       "utf8",
@@ -1397,98 +1278,39 @@ describe("dev quality workflows", () => {
       expect(at(gate), gate).toBeLessThan(ordinaryAt);
     }
     for (const index of [ordinaryAt, optionalAt]) {
-      expect(job.steps[index].if).toBe("needs.verified-tree.outputs.ci-plan != 'Version cut'");
+      expect(job.steps[index].if).toBeUndefined();
       expect(job.steps[index]["continue-on-error"]).toBeUndefined();
     }
   });
 
-  it("aggregates required CI fail closed", () => {
-    // Sliced to the NEXT top-level key rather than to the `actionlint:` job, which ADR-0159 moved
-    // into the `workflow hygiene` context. Same idiom as the coverage-suite test above, and it can
-    // no longer be silently re-scoped by removing or reordering whatever job happens to follow.
-    const aggregateJob = ci.match(/ {2}ci:\n[\s\S]*?(?=\n {2}\S|$)/u)?.[0];
-    expect(aggregateJob, "ci aggregate job block must exist").toBeDefined();
-    expect(aggregateJob).toContain(
-      "if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}",
-    );
-    expect(aggregateJob).toContain("- core-quality");
-    expect(aggregateJob).toContain("- repository-lint");
-    expect(aggregateJob).toContain("REPOSITORY_LINT_RESULT");
-    expect(aggregateJob).toContain("- build-scan-sbom-smoke");
-    expect(aggregateJob).toContain("- coverage-sonar");
-    expect(aggregateJob).toContain("- cross-platform-smoke");
-    expect(aggregateJob).toContain("- firefox-smoke");
-    expect(aggregateJob).toContain("FIREFOX_RESULT");
-    expect(aggregateJob).toContain("- webkit-smoke");
-    expect(aggregateJob).toContain("WEBKIT_RESULT");
-    expect(aggregateJob).not.toContain("- runtime-qualification");
-    expect(aggregateJob).toContain("- ui");
-    expect(aggregateJob).toContain("BUILD_SCAN_SBOM_SMOKE_RESULT");
-    expect(aggregateJob).toContain("CHANGE_SCOPE_RESULT");
-    expect(aggregateJob).toContain("CROSS_PLATFORM_RESULT");
-    expect(aggregateJob).toContain("EDITOR_FAST_PR");
-    expect(aggregateJob).not.toContain("RUNTIME_QUALIFICATION_RESULT");
-    expect(aggregateJob).toContain("UI_RESULT");
-    // The two result states are named once (SonarCloud S1192) and every comparison uses the name,
-    // so the fail-closed check still compares against exactly `success`.
-    expect(aggregateJob).toContain('readonly SUCCESS="success" SKIPPED="skipped"');
-    expect(aggregateJob).toContain('if [ "$result" != "$SUCCESS" ]');
-    expect(aggregateJob).not.toMatch(/(?:!=|=) "(?:success|skipped)"/u);
+  it("passes the aggregate only when every job ended as its event expects", () => {
+    expect(ciWorkflow.jobs.ci.if).toBe("${{ !cancelled() }}");
+    for (const options of [
+      {},
+      { event: "push" },
+      { event: "merge_group" },
+      { event: "schedule", hostedMac: true },
+    ]) {
+      expect(runCiAggregate({}, options).status, JSON.stringify(options)).toBe(0);
+    }
   });
 
-  it("allows the build skip only for editor fast-path pull requests", () => {
-    const editor = runCiAggregate({
-      BUILD_SCAN_SBOM_SMOKE_RESULT: "skipped",
-      EDITOR_FAST_PR: "true",
-    });
-    const nonEditor = runCiAggregate({
-      BUILD_SCAN_SBOM_SMOKE_RESULT: "skipped",
-      EDITOR_FAST_PR: "false",
-    });
-
-    expect(editor.status).toBe(0);
-    expect(editor.stdout).toContain("editor fast-path PR");
-    expect(nonEditor.status).not.toBe(0);
-    expect(nonEditor.stdout).toContain("skipped outside an editor fast-path PR");
+  it.each(ciWorkflow.jobs.ci.needs)("fails the aggregate unless %s ends as expected", (job) => {
+    for (const result of ["failure", "cancelled", "", "unknown"]) {
+      expect(runCiAggregate({ [job]: result }).status, result).not.toBe(0);
+    }
+    // Skipped passes only for the hosted Mac jobs and provenance, which this event leaves out.
+    const leftOut = [...HOSTED_MAC_JOBS, "sbom-provenance"].includes(job);
+    expect(runCiAggregate({ [job]: "skipped" }).status).toBe(leftOut ? 0 : 1);
+    expect(runCiAggregate({ [job]: "success" }).status).toBe(leftOut ? 1 : 0);
   });
 
-  it("fails the aggregate when change-scope does not succeed", () => {
-    const result = runCiAggregate({ CHANGE_SCOPE_RESULT: "failure" });
-
-    expect(result.status).not.toBe(0);
-    expect(result.stdout).toContain("Required CI dependency did not succeed: failure");
+  it("requires the hosted Mac jobs and provenance where they run", () => {
+    for (const job of HOSTED_MAC_JOBS) {
+      expect(runCiAggregate({ [job]: "skipped" }, { hostedMac: true }).status, job).not.toBe(0);
+    }
+    expect(runCiAggregate({ "sbom-provenance": "skipped" }, { event: "push" }).status).not.toBe(0);
   });
-
-  it("omits the Windows matrix leg only for positively scoped non-Windows changes", () => {
-    const osExpression = String(ciWorkflow.jobs["cross-platform-smoke"].strategy.matrix.os);
-
-    expect(osExpression).toBe(
-      "${{ fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os) }}",
-    );
-    expect(ciWorkflow.jobs["change-scope"].outputs["cross-platform-os"]).toBe(
-      "${{ steps.select.outputs.cross-platform-os || steps.classify.outputs.cross-platform-os }}",
-    );
-  });
-
-  it.each(["failure", "skipped", "cancelled", "", "unknown"])(
-    "fails the aggregate when the repository lint result is %s",
-    (lintResult) => {
-      const result = runCiAggregate({ REPOSITORY_LINT_RESULT: lintResult });
-
-      expect(result.status).not.toBe(0);
-      expect(result.stdout).toContain(`Required CI dependency did not succeed: ${lintResult}`);
-    },
-  );
-
-  it.each(["failure", "skipped", "cancelled", "", "unknown"])(
-    "fails the aggregate when the UI result is %s",
-    (uiResult) => {
-      const result = runCiAggregate({ UI_RESULT: uiResult });
-
-      expect(result.status).not.toBe(0);
-      expect(result.stdout).toContain(`Required CI dependency did not succeed: ${uiResult}`);
-    },
-  );
 
   it("retries transient npm audit service failures without weakening advisory enforcement", () => {
     const rootAudit = ciWorkflow.jobs["build-scan-sbom-smoke"].steps.find(
@@ -1518,7 +1340,9 @@ describe("dev quality workflows", () => {
     "installs the pinned Windows runtime toolchain before %s builds a shipping helper",
     (jobId, proof, windowsOnly) => {
       const job = ciWorkflow.jobs[jobId];
-      expect(job.permissions).toEqual({ contents: "read" });
+      // The workflow grants nothing by default; a job may add read access to the code, no more.
+      expect(ciWorkflow.permissions).toEqual({});
+      expect([undefined, { contents: "read" }]).toContainEqual(job.permissions);
       const proofAt = job.steps.findIndex((step) => step.name === proof);
       const installAt = job.steps.findIndex(
         (step) => step.name === "Install the pinned Windows runtime toolchain",
@@ -1534,57 +1358,41 @@ describe("dev quality workflows", () => {
     },
   );
 
-  it("gives only the secure-read legs with a second proof more than ten minutes", () => {
-    expect(ciWorkflow.jobs["portable-secure-read"]["timeout-minutes"]).toBe(
-      "${{ matrix.platform_target == 'windows-x64' && 60 || matrix.platform_target == 'macos-arm64' && 25 || 10 }}",
-    );
-  });
-
-  // #4931: the Windows native quality gate runs in the secure-read job, under the condition of the
-  // Windows `full` leg it left. Only the two exact answers that leave that leg out skip it; an
-  // unreadable or missing answer runs it.
-  it("runs the Windows native quality gate exactly when the Windows full leg would have", () => {
-    const { steps, needs } = ciWorkflow.jobs["portable-secure-read"];
-    expect(needs).toEqual(["change-scope", "verified-tree", "mac-proof"]);
-    const quality = steps.findIndex((step) => step.run === "npm run check:native:windows");
-    const condition =
-      "runner.os == 'Windows' && needs.change-scope.outputs.hotfix-lane != 'true' && needs.change-scope.outputs.cross-platform-os != '" +
-      JSON.stringify(crossPlatformOsForEvent(false, "pull_request")) +
-      "'";
-    const owned = steps.slice(quality - 2, quality + 1);
-    expect(owned.map((step) => step.if)).toEqual([condition, condition, condition]);
+  // #4931: the Windows native quality gate runs in the secure-read job, on its Windows leg.
+  it("runs the Windows native quality gate once, on the Windows secure-read leg", () => {
+    const job = ciWorkflow.jobs["portable-secure-read"];
+    expect(job.strategy.matrix.include.map((leg) => leg.platform_target)).toContain("windows-x64");
+    const quality = job.steps.findIndex((step) => step.run === "npm run check:native:windows");
+    const owned = job.steps.slice(quality - 2, quality + 1);
+    expect(owned.map((step) => step.if)).toEqual(Array(3).fill("runner.os == 'Windows'"));
     expect(owned[0].run).toBe("npm run build:packages");
     expect(owned[1].uses).toMatch(/^actions\/setup-dotnet@[0-9a-f]{40}$/u);
     expect(owned[1].with).toEqual({ "dotnet-version": "8.0.x" });
-    const everywhere = Object.values(ciWorkflow.jobs).flatMap((job) => job.steps ?? []);
+    expect(owned[2]["continue-on-error"]).toBeUndefined();
+    const everywhere = Object.values(ciWorkflow.jobs).flatMap((entry) => entry.steps ?? []);
     expect(everywhere.filter((step) => step.run === "npm run check:native:windows")).toHaveLength(
       1,
     );
   });
 
-  it("runs native compensation on its owning platforms and aggregates it fail closed", () => {
-    const crossPlatform = ci.match(
-      / {2}cross-platform-smoke:\n[\s\S]*?(?=\n {2}firefox-smoke:\n)/u,
-    )?.[0];
-    expect(crossPlatform).toBeDefined();
-    expect(crossPlatform).toContain(
-      "fromJSON(needs.verified-tree.outputs.plan-os || needs.change-scope.outputs.cross-platform-os)",
+  it("runs native compensation on its owning platforms", () => {
+    const mac = ciWorkflow.jobs["mac-hosted-smoke"].steps.find(
+      (step) => step.run === "npm run check:native:macos",
     );
-    expect(crossPlatform).toContain("npm run check:native:macos");
+    expect(mac).toBeDefined();
+    expect(mac.if).toBeUndefined();
+    expect(mac["continue-on-error"]).toBeUndefined();
     // #3350: the command-spawn wrapper smoke needs no MSVC, so it runs before the compiler config.
-    const cmdSpawnSmoke = ciWorkflow.jobs["cross-platform-smoke"].steps.find(
+    const setupSteps = ciWorkflow.jobs["cross-platform-smoke"].steps;
+    const cmdSpawnSmoke = setupSteps.find(
       (step) => step.name === "Smoke the Windows command spawn wrapper",
     );
     expect(cmdSpawnSmoke, "command spawn wrapper smoke step must exist").toBeDefined();
     expect(cmdSpawnSmoke.if).toBe(WINDOWS_FULL_LEG);
     expect(cmdSpawnSmoke.run).toContain("node scripts/__tests__/windows-cmd-spawn-smoke.mjs");
-    // A step-level `continue-on-error: true` soft-fails the step while the job (and therefore
-    // the cross-platform matrix result in the `ci` aggregate) still reports success,
-    // defeating the fail-closed aggregation the .if/.run pins above assume. Neither smoke step
-    // carries it today; this pin catches the one edit that would silently disarm them.
+    // A soft failure would leave the job, and with it the aggregate, green.
     expect(cmdSpawnSmoke["continue-on-error"]).toBeUndefined();
     // #2992: the setup bootstrap smoke compiles the C stub with its production builder.
-    const setupSteps = ciWorkflow.jobs["cross-platform-smoke"].steps;
     const setupBootstrapSmoke = setupSteps.find(
       (step) => step.name === "Smoke the Windows setup bootstrap",
     );
@@ -1593,11 +1401,7 @@ describe("dev quality workflows", () => {
     expect(setupBootstrapSmoke.run).toContain(
       "node scripts/__tests__/windows-setup-bootstrap-smoke.mjs",
     );
-    // Same fail-closed reasoning as the command-spawn smoke step above.
     expect(setupBootstrapSmoke["continue-on-error"]).toBeUndefined();
-    expect(crossPlatform).not.toContain(
-      "github.event_name == 'pull_request' && github.base_ref == 'feat/keiko-editor'",
-    );
   });
 
   it("runs the Git executable reparse regression on the required Windows host", () => {
@@ -1681,7 +1485,7 @@ describe("every Sonar scan", () => {
 
   it("finds the scans of the pull request, the early signal and dev", () => {
     expect(scans.map(({ job }) => job)).toEqual(
-      expect.arrayContaining(["sonar-early", "coverage-sonar"]),
+      expect.arrayContaining(["quality", "coverage-sonar"]),
     );
     expect(new Set(scans.map(({ file }) => file))).toEqual(
       new Set(["ci.yml", "sonar-dev-analysis.yml"]),
@@ -1691,10 +1495,11 @@ describe("every Sonar scan", () => {
   it.each(scans.map((scan) => [`${scan.file} ${scan.job}`, scan]))(
     "%s builds the packages first",
     (_name, { step, before }) => {
-      const build = before.find((earlier) => earlier.run === "npm run build:packages");
-      expect(build).toBeDefined();
       // A build that runs on fewer events than the scan would leave the scan without it.
-      expect([undefined, step.if]).toContain(build.if);
+      const built = before.filter((earlier) => earlier.run === "npm run build:packages");
+      expect(
+        built.map((build) => build.if).filter((when) => [undefined, step.if].includes(when)),
+      ).not.toEqual([]);
     },
   );
 });

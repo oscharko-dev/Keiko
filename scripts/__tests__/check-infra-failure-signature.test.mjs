@@ -468,7 +468,7 @@ describe("the ci aggregate of a run that lacked a runner", () => {
     expect(jobs.ci.name).toContain("&& 'ci' ||");
     expect(jobs.ci.needs.length).toBeGreaterThan(1);
     expect(jobs.ci.steps.map((step) => step.name)).toEqual([
-      "Aggregate required CI results fail closed",
+      "Require every result, including provenance on push",
     ]);
   });
 
