@@ -49522,6 +49522,12 @@
               "required": true
             },
             {
+              "name": "chatTurnCarried",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "method",
               "type": "string",
               "dataClass": "opaque-id",

@@ -141,6 +141,7 @@ interface ListenerSurface {
 // req/res-close shapes for the same reason).
 export interface RequestLogContext {
   routeTemplate?: string;
+  chatTurnCarried?: true;
   queryParamNames?: readonly string[];
   queryParamDroppedCount?: number;
 }
@@ -306,13 +307,19 @@ async function dispatchApi(
     );
     return;
   }
-  await runRoute(handlerDeps, { req, res, params: match.params, url, correlationId }, match);
+  await runRoute(
+    handlerDeps,
+    { req, res, params: match.params, url, correlationId },
+    match,
+    context,
+  );
 }
 
 async function runRoute(
   handlerDeps: UiHandlerDeps,
   ctx: RouteContext,
   match: Exclude<ReturnType<typeof matchListenerRoute>, undefined | "method-not-allowed">,
+  context: RequestLogContext,
 ): Promise<void> {
   const { req, res } = ctx;
   const selection =
@@ -341,6 +348,7 @@ async function runRoute(
     return;
   }
   try {
+    context.chatTurnCarried = true;
     await answerRoute(handler, turn.ctx, selection.deps);
   } catch (error) {
     // The short request was already answered, so the failure reaches the reader on its page.
@@ -639,6 +647,7 @@ const HTTP_REQUEST_OPERATION = defineActivityLogOperation({
       maxItems: 16,
     },
     queryParamDroppedCount: { type: "integer", dataClass: "count", required: false },
+    chatTurnCarried: { type: "boolean", dataClass: "closed-enum", required: false },
     responseBytes: { type: "integer", dataClass: "count", required: true },
     aborted: { type: "boolean", dataClass: "closed-enum", required: true },
   },
@@ -669,6 +678,7 @@ function buildHttpRequestExtra(
     ...(context.queryParamDroppedCount === undefined
       ? {}
       : { queryParamDroppedCount: context.queryParamDroppedCount }),
+    ...(context.chatTurnCarried === true ? { chatTurnCarried: true } : {}),
     responseBytes: outcome.responseBytes,
     aborted: outcome.aborted,
   };

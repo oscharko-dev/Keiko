@@ -4287,6 +4287,7 @@
     "keiko-ui/lib/chat-source-flow",
     "keiko-ui/lib/chat-tool-consent",
     "keiko-ui/lib/chat-tool-events",
+    "keiko-ui/lib/chat-turn-connection",
     "keiko-ui/lib/chat-turn-transport",
     "keiko-ui/lib/chatSentPicture",
     "keiko-ui/lib/client-diagnostics",

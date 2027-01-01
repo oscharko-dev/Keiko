@@ -2069,7 +2069,8 @@ its route finished it, for example a streamed answer whose browser session ended
 (the browser gave the turn up: a stop, a closed window, a switch to another Chat or its own limit
 for a silent stream) or `page-closed` (the page's connection ended with the turn still open, also
 because the browser session ended or the reader stopped reading), and `openTurns` counts the turns the same page still carried.
-The line's `status` is the turn's own; the `request` line shows the 202 of the short request.
+The `request` line with `chatTurnCarried: true` records admission to the page (HTTP 202).
+Read `chat.turn.carried` under the same correlation id for the turn's own status and ending.
 `page-closed` for several turns at the same moment is one lost connection or one ended browser
 session, not several failed turns. A lost connection stops the running turns; an ended browser
 session cuts what already streams, while a turn answered in one piece whose model call was under way

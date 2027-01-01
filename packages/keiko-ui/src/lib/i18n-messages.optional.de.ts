@@ -6191,8 +6191,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Deine nächste Nachricht kann gesendet werden, sobald diese Antwort fertig ist – oder brich die Antwort zuerst ab.",
   "chat.send.statusQueued": "Nachricht wird gesendet…",
   "chat.send.statusContacting": "Antwort wird vorbereitet…",
-  "chat.send.statusWaitingForConnection":
-    "Wartet auf eine freie Verbindung. Andere Vorgänge in Keiko nutzen sie gerade; diese Antwort beginnt, sobald eine frei ist.",
+  "chat.send.statusWaitingForConnection": "Wartet auf eine Verbindung zu Keiko…",
   "chat.send.statusAwaitingDecision": "Deine Entscheidung steht aus",
   "chat.send.statusStreaming": "Antwort wird empfangen…",
   "chat.send.statusCancelled": "Antwort abgebrochen.",

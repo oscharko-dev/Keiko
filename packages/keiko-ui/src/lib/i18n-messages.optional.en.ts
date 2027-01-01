@@ -5898,8 +5898,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Your next message can be sent when this response is complete, or cancel the response first.",
   "chat.send.statusQueued": "Submitting your message…",
   "chat.send.statusContacting": "Preparing response…",
-  "chat.send.statusWaitingForConnection":
-    "Waiting for a free connection. Other work in Keiko is using them; this answer starts as soon as one is free.",
+  "chat.send.statusWaitingForConnection": "Waiting for a connection to Keiko…",
   "chat.send.statusAwaitingDecision": "Waiting for your decision",
   "chat.send.statusStreaming": "Receiving response…",
   "chat.send.statusCancelled": "Response cancelled.",
