@@ -250,7 +250,7 @@
   },
   "src/app/components/desktop/hooks/useEditorThemeVariant.test.tsx": {
     "@typescript-eslint/explicit-function-return-type": {
-      "count": 5
+      "count": 3
     }
   },
   "src/app/components/desktop/hooks/useModalInteractionLock.ts": {
