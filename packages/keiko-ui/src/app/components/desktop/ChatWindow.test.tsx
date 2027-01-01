@@ -1,3 +1,4 @@
+import { unboundComposerControls } from "./composer/_composerMenuTestSupport";
 import { expectDiagnosticWireAccepted } from "@/test-utils/diagnostic-wire";
 import { regexScanGrowth } from "@/test-utils/regex-scan-work";
 // Issue #185 AC3 — tests for the grounded-request cancel button in ChatWindow.
@@ -3888,6 +3889,7 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
       Boolean(plus.compareDocumentPosition(modelTrigger) & Node.DOCUMENT_POSITION_FOLLOWING),
     ).toBe(true);
     expect(plus.querySelector('path[d="M12 5v14M5 12h14"]')).not.toBeNull();
+    expect(unboundComposerControls()).toEqual([]);
   });
 
   it.each([9, 10, 20])(

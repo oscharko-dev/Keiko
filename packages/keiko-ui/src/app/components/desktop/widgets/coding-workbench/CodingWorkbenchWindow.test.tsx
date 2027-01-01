@@ -1,7 +1,7 @@
 import type { ChatDraft, CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { windowClosePreparation } from "../../windows/chatWindowActivity";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
-import { openComposerMenu } from "../../composer/_composerMenuTestSupport";
+import { openComposerMenu, unboundComposerControls } from "../../composer/_composerMenuTestSupport";
 import { draftDeliveryReview, draftDeliverySnapshot } from "./_draftDeliveryTestSupport";
 import {
   loadSavedCodingModel,
@@ -1057,6 +1057,19 @@ describe("CodingWorkbenchWindow", () => {
 
   // Review of #4923: a draft held for another task locked the shown run's own controls and blamed "a
   // runtime action" for it.
+  it.each(["starting", "running", "paused", "succeeded"] as const)(
+    "gives every control of the composer's row its class while a run is %s",
+    (state) => {
+      renderWorkbench(
+        liveState({
+          run: { status: "ready", error: null, value: snapshot({ state, runId: "run-1" }) },
+        }),
+      );
+      expect(screen.getByRole("button", { name: /^Add and more/u })).toBeVisible();
+      expect(unboundComposerControls()).toEqual([]);
+    },
+  );
+
   it("keeps Pause working while a draft is held for another task, and names the hold", async () => {
     const user = userEvent.setup();
     const callbacks = actions();

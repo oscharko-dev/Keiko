@@ -118,8 +118,8 @@ import { WorkbenchPickers, useWorkbenchModelSetupStep } from "./workbenchSetupSt
 import { useComposerMenuPress } from "./useComposerMenuPress";
 import { ComposerDraftNote, type ComposerDraftLine } from "./CodingWorkbenchDraftLine";
 
-// The model picker trigger: the global look plus the chip's own unbounded width.
 const MODE_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModeChipSelect ?? ""}`;
+// The model picker trigger: the global look plus the chip's own unbounded width.
 const MODEL_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpModelChipSelect ?? ""}`;
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
