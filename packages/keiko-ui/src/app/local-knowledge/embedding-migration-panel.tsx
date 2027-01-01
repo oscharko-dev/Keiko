@@ -47,7 +47,7 @@ import { createVisibilityPoller } from "@/lib/visibility-poller";
 import { formatError } from "./format-error";
 import { useConfirmDialogEscape } from "./disconnect-dialog";
 import { LevelGlyph } from "./level-glyph";
-import { KnowledgePodDialog } from "./knowledge-pod-dialog";
+import { Dialog, dialogParts } from "@/app/components/desktop/widgets/shared/Dialog";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
@@ -839,12 +839,12 @@ function ConfirmStep({ status }: { readonly status: EmbeddingMigrationStatusResp
   const documentCount = status.pods.reduce((sum, pod) => sum + pod.documentCount, 0);
   return (
     <>
-      <p className="mc-dialog-body">
+      <p className={dialogParts.body}>
         {status.activeConfigured
           ? t("localKnowledge.migration.confirm.body", modelValues(status))
           : t("localKnowledge.migration.confirm.bodyUnconfigured", modelValues(status))}
       </p>
-      <p className="mc-dialog-body">
+      <p className={dialogParts.body}>
         {status.pods.length === 1
           ? t("localKnowledge.migration.confirm.onePod")
           : t("localKnowledge.set.podCountText", { count: status.pods.length.toString() })}
@@ -1291,7 +1291,7 @@ interface ActionsProps {
 function DialogActions(props: ActionsProps): ReactNode {
   const t = useTranslate();
   return (
-    <div className="mc-dialog-actions">
+    <div className={dialogParts.actions}>
       <Button
         ref={props.cancelRef}
         variant="ghost"
@@ -1490,7 +1490,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
   const cancel = useGuardedCancel(starting, props.onCancel);
   const { dialogRef, titleRef, cancelRef, focus } = useDialogFocus(step, cancel);
   return (
-    <KnowledgePodDialog
+    <Dialog
       dialogRef={dialogRef}
       titleRef={titleRef}
       title={t(STEP_TITLE_KEYS[step])}
@@ -1523,7 +1523,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
           }}
         />
       </div>
-    </KnowledgePodDialog>
+    </Dialog>
   );
 }
 

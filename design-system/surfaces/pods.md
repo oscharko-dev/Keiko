@@ -16,6 +16,12 @@ The overview uses small shared buttons for the next step, Delete and More. Give 
 next step one column width across states. A translated label may wrap to stay legible.
 The detail header uses the regular height for all three actions, including More.
 
+## Dialogs
+
+Creation, migration, deletion and connector forms share the native Dialog shell and its
+fluid width. The caller manages initial focus, Escape and pending actions. Use the shared
+Button for actions and InlineMessage for validation and broad-folder questions.
+
 ## Connector forms and Pod cards
 
 Use the compact inline message beside the field or card it describes. A plug marks connection
@@ -48,7 +54,6 @@ validation message. Live connection cards announce a completed check once in the
 - [connector-graph.tsx](../../packages/keiko-ui/src/app/local-knowledge/connector-graph.tsx)
 - [delete-pod-dialog.tsx](../../packages/keiko-ui/src/app/local-knowledge/delete-pod-dialog.tsx)
 - [disconnect-dialog.tsx](../../packages/keiko-ui/src/app/local-knowledge/disconnect-dialog.tsx)
-- [knowledge-pod-dialog.tsx](../../packages/keiko-ui/src/app/local-knowledge/knowledge-pod-dialog.tsx)
 - [embedding-migration-panel.module.css](../../packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.module.css)
 - [embedding-migration-panel.tsx](../../packages/keiko-ui/src/app/local-knowledge/embedding-migration-panel.tsx)
 - [detail-help.tsx](../../packages/keiko-ui/src/app/local-knowledge/detail-help.tsx)

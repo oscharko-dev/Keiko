@@ -651,7 +651,6 @@
       "globalSelectors": [
         ".lkd-connect-path-group",
         ".lkd-connect-path-group",
-        ".lkd-connect-path-group .lk-btn",
         ".lkd-connect-row",
         ".lkd-metric-card",
         ".lkd-status-bar-row"

@@ -135,3 +135,20 @@ it("uses the same compact control height for the next step, Delete and More", ()
     expect(rule.toString()).toContain("min-height: var(--control-height-sm)");
   });
 });
+
+it("keeps Pod controls on shared buttons, inline messages and the shared dialog shell", () => {
+  const sources = [
+    "connector-graph.tsx",
+    "capsule-set-compose.tsx",
+    "delete-pod-dialog.tsx",
+    "disconnect-dialog.tsx",
+    "embedding-migration-panel.tsx",
+    "[capsuleId]/broad-folder-confirm.tsx",
+    "[capsuleId]/add-documents.tsx",
+    "capsule-detail.module.css",
+  ];
+  for (const file of sources) {
+    const source = readFileSync(join(import.meta.dirname, file), "utf8");
+    expect(source, file).not.toMatch(/\b(?:lk-btn|mc-dialog|cmpMsg\w*)\b/u);
+  }
+});

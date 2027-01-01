@@ -38,7 +38,7 @@ import {
   restoreModalTriggerFocus,
   useModalInteractionLock,
 } from "@/app/components/desktop/hooks/useModalInteractionLock";
-import { KnowledgePodDialog } from "./knowledge-pod-dialog";
+import { Dialog, dialogParts } from "@/app/components/desktop/widgets/shared/Dialog";
 import {
   knowledgePodGuidanceText,
   manualRefreshReasonText,
@@ -257,7 +257,7 @@ function CreateCapsuleDialog({
   const dialogError = validationError ?? error;
   // A missing entry is said at the field; a create the server refused is a failed action.
   return (
-    <KnowledgePodDialog
+    <Dialog
       dialogRef={dialogRef}
       title={t("localKnowledge.create.title")}
       descriptionId={descriptionId}
@@ -265,12 +265,12 @@ function CreateCapsuleDialog({
       {/* Copy used to promise "creates and indexes it" — POST /capsules only
           creates a Draft; indexing is a separate step on the capsule page
           (uiux-fix F032, C232). */}
-      <p id={descriptionId} className="mc-dialog-body">
+      <p id={descriptionId} className={dialogParts.body}>
         {t("localKnowledge.create.description")}
       </p>
       <form onSubmit={(event) => void handleSubmit(event)}>
-        <label className="mc-dialog-field" htmlFor={inputId}>
-          <span className="mc-dialog-label">{t("localKnowledge.create.nameLabel")}</span>
+        <label className={dialogParts.field} htmlFor={inputId}>
+          <span className={dialogParts.label}>{t("localKnowledge.create.nameLabel")}</span>
           <input
             id={inputId}
             ref={inputRef}
@@ -300,7 +300,7 @@ function CreateCapsuleDialog({
         {validationError === null && error !== null ? (
           <PodErrorNotice id={errorId} failed="create" message={error} />
         ) : null}
-        <div className="mc-dialog-actions">
+        <div className={dialogParts.actions}>
           <Button type="button" variant="ghost" disabled={busy} onClick={onCancel}>
             {t("common.cancel")}
           </Button>
@@ -309,7 +309,7 @@ function CreateCapsuleDialog({
           </Button>
         </div>
       </form>
-    </KnowledgePodDialog>
+    </Dialog>
   );
 }
 
