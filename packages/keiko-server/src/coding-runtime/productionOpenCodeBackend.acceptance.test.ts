@@ -1610,6 +1610,7 @@ function settledFacts(
   | "buildSettings"
   | "relayLines"
   | "governedVerifications"
+  | "verificationTrace"
   | "dependencyBootstraps"
 > {
   const settled = log.events.find(
