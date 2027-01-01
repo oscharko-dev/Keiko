@@ -2988,14 +2988,26 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   Release requires its own reservation, a qualified process-end receipt for that run, or evidence
   of a kernel restart. Schema 120 also binds a new reservation to the server's direct runtime
   child or supervisor before dispatch. Store its PID and exact kernel start time plus the Darwin
-  fork identity. On Windows this is the
-  identity that the run's own process tracking has recorded, when it has one; it is not read again at
-  admission. Otherwise the host is read once, and the child's own row is enough for that: a program that starts or ends during
-  the reading leaves a gap, which is ordinary on a busy host and never another run. If the OS
-  cannot identify this direct child, admission answers `check-unconfirmed` before the shell can
-  start and the model is told to run the command again, never that another run is active. At startup and on a blocked retry, a matching live owner explains the wait. Two
+  fork identity. On macOS the host is read once for it, and the child's own row is enough: a program
+  that starts or ends during the reading leaves a gap, which is ordinary on a busy host and never
+  another run. If the OS cannot identify this direct child, admission answers `check-unconfirmed`
+  before the shell can start and the model is told to run the command again, never that another run
+  is active. On Windows no process list is read at admission (amended 2027-01-01): it needs
+  PowerShell, which a policy may refuse for good and which can need longer than a server may wait. The
+  reservation takes the exact creation time that the run's own process tracking has recorded;
+  without one it takes the process id that Keiko received at the start, and ten minutes before the
+  run was admitted as the earliest possible creation (`>=` in `owner_started`); the margin covers a
+  clock that is set back in between. Keiko holds that process open,
+  so its id cannot pass to another process while it is tracked. Such a bound never proves that the
+  process is the owner, only that it has gone: every holder of the id, child of it or orphan
+  created since keeps the reservation. At startup and on a blocked retry, a matching live owner explains the wait. Two
   complete host observations must exclude the original instance and any possible surviving branch
-  before the reservation alone is removed. A reading with a gap proves no end; it is repeated, three
+  before the reservation alone is removed. The same applies to a reservation whose run has ended in
+  this server without a receipt for its tree. Where the host gives no list, the commit is refused as
+  `verification-unreadable`, which names the restart of the computer as the way out; the kernel's
+  start is then read with Windows' own `wevtutil.exe` when PowerShell does not answer. `tasklist.exe`
+  cannot take the place of the list, because it names neither parents nor creation times, and
+  Windows 11 no longer contains `wmic.exe`. A reading with a gap proves no end; it is repeated, three
   times at most. PID reuse grants no right to signal the new holder.
   A timeout or a durable supervisor receipt alone cannot cover a crash before the receipt is
   written. Legacy rows and inconclusive observations retain the prior recovery rules. Releasing

@@ -73,7 +73,7 @@ it("retains a reservation across an unavailable host and a conflicting second ob
     .mockReturnValue(undefined);
   const restored = ledger(db);
   expect(restored.busy("folder")).toBe(true);
-  expect(restored.blockReason?.("folder")).toBe("verification-unconfirmed");
+  expect(restored.blockReason?.("folder")).toBe("verification-unreadable");
   probe.mockReturnValue(darwin(false));
   ledger(db);
   expect(db.prepare("SELECT count(*) AS held FROM coding_native_checks").get()).toEqual({
@@ -88,8 +88,8 @@ it("does not mistake the server, a different child or an unobservable runtime fo
   vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
   expect(ledger(db).acquire("folder", "unbound")).toBe("check-unconfirmed");
   expect(ledger(db).busy("folder")).toBe(false);
-  expect(darwin(true).child(process.pid)).toBeUndefined();
-  expect(darwin(true).child(72)).toBeUndefined();
+  expect(darwin(true).child?.(process.pid)).toBeUndefined();
+  expect(darwin(true).child?.(72)).toBeUndefined();
 });
 
 it("distinguishes Darwin pid reuse from a surviving detached branch", () => {
@@ -122,7 +122,6 @@ it("matches Windows FILETIME exactly and retains a child or disconnected branch 
   const root = { pid: 71, parentPid: process.pid, createdAt: "133456789000000010" };
   const owner = { pid: 71, started: root.createdAt, unique: null };
   const table = host.windowsOwners([parent, root]);
-  expect(table.child(71)).toEqual(owner);
   expect(table.inspect(owner)).toBe("live");
   expect(table.inspect({ ...owner, started: "133456789000000020" })).toBe("absent");
   const detached = { pid: 72, parentPid: 71, createdAt: "133456789000000020" };
@@ -132,7 +131,6 @@ it("matches Windows FILETIME exactly and retains a child or disconnected branch 
   );
   expect(host.windowsOwners([]).inspect(owner)).toBe("uncertain");
   expect(host.windowsOwners([parent]).inspect(owner)).toBe("absent");
-  expect(table.child(72)).toBeUndefined();
 });
 
 it("remembers a failed capture as unknown, verifies direct parenthood again and forgets the binding on exit", () => {
@@ -200,8 +198,9 @@ it("passes the exact Windows creation stamp through framed WMI and rejects a par
   const line = `snapshot 1 3|${String(process.pid)} 1 ${stamp}|731 ${String(process.pid)} ${stamp}|732 ${String(process.pid)} ${stamp}|done 1 3\r\n`;
   const frame = decodeFrame(Buffer.from(line), 1, 731);
   if (!frame) throw new Error("Missing host frame");
-  const owner = host.windowsOwners(frame).child(732);
-  if (!owner) throw new Error("Missing WMI owner");
+  const row = frame.find(({ pid }) => pid === 732);
+  if (!row) throw new Error("Missing WMI owner");
+  const owner = { pid: row.pid, started: row.createdAt, unique: null };
   expect(owner.started.endsWith("10")).toBe(true);
   expect(host.windowsOwners(frame).inspect(owner)).toBe("live");
   expect(decodeFrame(Buffer.from(line.slice(0, -2)), 1, 731)).toBeUndefined();

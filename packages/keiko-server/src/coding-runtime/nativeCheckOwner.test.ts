@@ -1,4 +1,8 @@
 import type * as ChildProcess from "node:child_process";
+import { EventEmitter, once } from "node:events";
+import { PassThrough } from "node:stream";
+import { forgetWindowsPowerShellForTest } from "@oscharko-dev/keiko-security";
+import type * as KeikoSecurity from "@oscharko-dev/keiko-security";
 import { DatabaseSync } from "node:sqlite";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
@@ -13,22 +17,53 @@ import type { ServerDiagnosticRecord } from "../diagnostics-log.js";
 import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
 import { runMigrations } from "../store/schema.js";
 import { createCodingRuntimeRunStore } from "./codingRuntimeSnapshotStore.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import { verificationProcesses } from "./nativeCheckOwner.js";
 import type { InterruptedWindowsRoot } from "./windowsUnguardedRuntime.js";
 import { gateKey } from "./nativeWriteGate.js";
 
-const host = vi.hoisted(() => ({ readings: [] as (string | Error)[], reads: 0 }));
+const host = vi.hoisted(() => ({
+  readings: [] as (string | Error)[],
+  reads: 0,
+  powershell: [] as object[],
+  starts: 0,
+  slow: undefined as EventEmitter | undefined,
+}));
+
+vi.mock("./nativeCheckBoot.js", () => ({ nativeCheckBootDigest: (): string => "b".repeat(64) }));
+vi.mock("@oscharko-dev/keiko-security", async (original) => ({
+  ...(await original<typeof KeikoSecurity>()),
+  // The one program that is left running until a slow PowerShell answers; it is never a real one here.
+  watchSilentWindowsPowerShell: (
+    _file: string,
+    _program: string,
+    _sink: unknown,
+    machine: KeikoSecurity.WindowsPowerShellHost,
+  ): void => {
+    const child = Object.assign(new EventEmitter(), {
+      stdout: new PassThrough(),
+      unref: vi.fn(),
+    });
+    host.slow = child;
+    machine.watch(() => child as unknown as ChildProcess.ChildProcess, vi.fn());
+  },
+  resolveWindowsSystemDirectory: (): string => String.raw`C:\Windows`,
+  resolveWindowsPowerShellExecutable: (): string =>
+    String.raw`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`,
+}));
 
 // The kernel's answers are scripted here: a real process table is different on every read.
 vi.mock("node:child_process", async (importOriginal) => {
   const actual = await importOriginal<typeof ChildProcess>();
   return {
     ...actual,
-    // Never the real PowerShell of a Windows test machine: every reading there fails at once.
-    spawnSync: (...call: Parameters<typeof actual.spawnSync>): unknown =>
-      call[0].toLowerCase().endsWith("powershell.exe")
-        ? { status: null, error: new Error("no-reading") }
-        : actual.spawnSync(...call),
+    // Never a real program of a Windows test machine: without a scripted answer it cannot start.
+    spawnSync: (...call: Parameters<typeof actual.spawnSync>): unknown => {
+      if (!call[0].toLowerCase().endsWith("powershell.exe")) return actual.spawnSync(...call);
+      host.starts += 1;
+      const next = host.powershell.length > 1 ? host.powershell.shift() : host.powershell[0];
+      return next ?? { status: null, error: new Error("no-reading") };
+    },
     execFileSync: (file: string, args: readonly string[], options: object): unknown => {
       if (file !== "/usr/bin/perl") return actual.execFileSync(file, args, options);
       host.reads += 1;
@@ -74,6 +109,9 @@ beforeEach(() => {
   vi.spyOn(process, "platform", "get").mockReturnValue("darwin");
   host.readings = [];
   host.reads = 0;
+  host.powershell = [];
+  host.starts = 0;
+  forgetWindowsPowerShellForTest();
   return (): void => {
     vi.restoreAllMocks();
   };
@@ -142,23 +180,25 @@ describe("the next run checks as soon as the one before has verified and tried t
   });
 });
 
-// A cold PowerShell needs 6.5 to 20 s under x64 emulation, a blocked one never answers. The run's own
-// tracking has asked it once and waited, so a check must not depend on a second answer.
-describe("a check on Windows, where the process list is slow", () => {
-  const CREATED = "133456789000000010";
-  const failedReading = vi.fn<(line: ServerDiagnosticRecord) => void>();
+// A cold PowerShell needs 6.5 to 20 s under x64 emulation, a policy may refuse it for good, and a slow
+// reading holds up the whole server. So a check never waits for a process list; the list is needed
+// only to prove that a check an earlier run left has ended.
+describe("a check on Windows, where the process list may be slow or refused", () => {
+  const AT = "2026-09-05T00:00:00.000Z";
+  // Ten minutes before AT in the process table's own unit: 2026-09-05 is 155,475 days after 1601-01-01.
+  const ADMITTED = 134_330_394_000_000_000n;
+  const CREATED = String(ADMITTED + 15n);
+  const READER = 900;
+  const diagnostics = vi.fn<(line: ServerDiagnosticRecord) => void>();
   beforeEach(() => {
-    failedReading.mockClear();
-  });
-  function windowsRun(
-    db: DatabaseSync,
-    ...roots: readonly InterruptedWindowsRoot[]
-  ): ReturnType<typeof admission> {
-    runMigrations(db);
+    diagnostics.mockClear();
     vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+  });
+
+  function createRun(db: DatabaseSync, ...roots: readonly InterruptedWindowsRoot[]): void {
+    runMigrations(db);
     const snapshots = createCodingRuntimeRunStore(db).forWorkbench(0);
     const digest = "a".repeat(64);
-    const at = "2026-09-05T00:00:00.000Z";
     snapshots.create({
       schemaVersion: "1",
       runId: RUN,
@@ -167,8 +207,8 @@ describe("a check on Windows, where the process list is slow", () => {
       requestedMode: "governed-assist",
       runtimeSource: "keiko-sidecar",
       modelSource: "keiko-model-gateway",
-      createdAt: at,
-      updatedAt: at,
+      createdAt: AT,
+      updatedAt: AT,
       taskDigest: digest,
       workspaceDigest: digest,
       operatorDigest: digest,
@@ -179,30 +219,164 @@ describe("a check on Windows, where the process list is slow", () => {
       modelRequestCount: 0,
     });
     for (const root of roots) snapshots.recordWindowsRoot?.(RUN, root);
-    return admission(db, { runId: "server-start", diagnostics: { record: failedReading } });
+  }
+  const start = (db: DatabaseSync): ReturnType<typeof admission> =>
+    admission(db, { runId: "server-start", diagnostics: { record: diagnostics } });
+  const owner = (db: DatabaseSync): unknown =>
+    db.prepare("SELECT owner_pid, owner_started, owner_unique FROM coding_native_checks").get();
+
+  /** A process list: id, parent, and whole seconds after the run was admitted. */
+  function list(...rows: readonly (readonly [number, number, number])[]): object {
+    // The restarted server itself is younger than the run, and its launcher has ended.
+    const all: (readonly [number, number, number])[] = [
+      [process.pid, 5, 80],
+      [READER, process.pid, 99],
+      ...rows,
+    ];
+    const lines = all.map(([pid, parent, second]) => {
+      const at = new Date(Date.parse(AT) + second * 1000).toISOString();
+      return `${String(pid)} ${String(parent)} ${at.slice(0, 19).replace(/\D/gu, "")}.000000+000`;
+    });
+    const tag = `1 ${String(all.length)}`;
+    const text = `snapshot ${tag}|${lines.join("|")}|done ${tag}\r\n`;
+    return { status: 0, pid: READER, stdout: Buffer.from(text, "latin1") };
+  }
+  const STALLED = {
+    status: null,
+    stdout: Buffer.alloc(0),
+    error: Object.assign(new Error("powershell secret"), { code: "ETIMEDOUT" }),
+  };
+  const ENDED_BY_POLICY = { status: 1, pid: READER, stdout: Buffer.from("Blocked\r\n") };
+  const NOT_CREATED = {
+    status: null,
+    stdout: null,
+    error: Object.assign(new Error("powershell secret"), { code: "EPERM" }),
+  };
+  const REFUSALS = [
+    ["application control ends PowerShell", ENDED_BY_POLICY, ["host-ended", "refused-earlier"]],
+    ["Windows does not create PowerShell", NOT_CREATED, ["EPERM", "EPERM"]],
+    ["PowerShell stays silent", STALLED, ["host-start-timeout", "not-answered-yet"]],
+  ] as const;
+
+  it("takes the root the run has already identified", () => {
+    using db = new DatabaseSync(":memory:");
+    createRun(db, { pid: 72 }, { pid: 72, createdAt: CREATED });
+    expect(start(db)()).toBeTypeOf("object");
+    expect(owner(db)).toEqual({ owner_pid: 72, owner_started: CREATED, owner_unique: null });
+    expect(host.starts).toBe(0);
+  });
+
+  it.each([
+    ["no list has named it yet", [{ pid: 72 }]],
+    ["a list named another process", [{ pid: 71, createdAt: CREATED }]],
+  ])("admits the check by what Keiko knows from the start itself while %s", (_case, roots) => {
+    using db = new DatabaseSync(":memory:");
+    createRun(db, ...roots);
+    const reserve = start(db);
+    const check = reserve();
+    expect(check).toBeTypeOf("object");
+    expect(owner(db)).toEqual({
+      owner_pid: 72,
+      owner_started: `>=${String(ADMITTED)}`,
+      owner_unique: null,
+    });
+    expect([host.starts, diagnostics.mock.calls.length]).toEqual([0, 0]);
+    releaseCheck(check);
+    expect(owner(db)).toBeUndefined();
+  });
+
+  it("refuses a check for a run whose process it does not track", () => {
+    using db = new DatabaseSync(":memory:");
+    createRun(db);
+    const ledger = createCodingRuntimeRunStore(db).forWorkbench(0).nativeVerification;
+    expect(ledger?.acquire(gateKey(ROOT), RUN)).toBe("check-unconfirmed");
+  });
+
+  /** Keiko crashed during a check; `answers` are what the next one reads. */
+  function restarted(db: DatabaseSync, ...answers: object[]): () => string | undefined {
+    createRun(db, { pid: 72 });
+    start(db)();
+    host.powershell = answers;
+    const ledger = createCodingRuntimeRunStore(db, undefined, {
+      runId: "server-start",
+      diagnostics: { record: diagnostics },
+    }).forWorkbench(0).nativeVerification;
+    return () => ledger?.blockReason?.(gateKey(ROOT));
   }
 
-  it("takes the root the run has already identified, without another reading", () => {
+  it.each(REFUSALS)("keeps the folder blocked and says why when %s", (_case, answer, reasons) => {
     using db = new DatabaseSync(":memory:");
-    const reserve = windowsRun(db, { pid: 72 }, { pid: 72, createdAt: CREATED });
-    expect(reserve()).toBeTypeOf("object");
-    expect(failedReading).not.toHaveBeenCalled();
+    const trace = vi.spyOn(processServerLogSink(), "write");
+    const blocked = restarted(db, answer);
+    expect(blocked()).toBe("verification-unreadable");
+    // Where the policy ended it, a further start would only open another window.
+    expect(host.starts).toBe(answer === NOT_CREATED ? 2 : 1);
+    expect(owner(db)).toBeDefined();
+    expect(diagnostics.mock.calls.map(([line]) => [line.source, line.errorClass]).at(-1)).toEqual([
+      "coding-runtime.check-owner",
+      "Error",
+    ]);
     expect(
-      db.prepare("SELECT owner_pid, owner_started, owner_unique FROM coding_native_checks").get(),
-    ).toEqual({ owner_pid: 72, owner_started: CREATED, owner_unique: null });
+      trace.mock.calls
+        .map(([line]) => line)
+        .filter((line) => line.op === "security.windows-program.run")
+        .map((line) => [line.correlationId, line.extra?.program, line.extra?.failureKind]),
+    ).toEqual(
+      // The first reading belongs to the start, the retry to the run whose check is asked about.
+      reasons.map((reason, i) => [i === 0 ? "server-start" : RUN, "process-table", reason]),
+    );
+    expect(JSON.stringify(diagnostics.mock.calls)).not.toContain("secret");
   });
 
-  it("never binds a check to a recorded root that is not the process it tracks", () => {
+  it("frees the folder without a restart of the computer once a list proves the end", async () => {
     using db = new DatabaseSync(":memory:");
-    expect(windowsRun(db, { pid: 71, createdAt: CREATED })()).toBe("check-unconfirmed");
-    expect(failedReading).toHaveBeenCalledOnce();
+    const blocked = restarted(db, STALLED);
+    host.powershell = [list()];
+    // No second wait of five seconds while the slow host has not answered.
+    expect(blocked()).toBe("verification-unreadable");
+    expect(host.starts).toBe(1);
+    const { stdout } = host.slow as unknown as { stdout: PassThrough };
+    const answered = once(stdout, "close");
+    stdout.write("KEIKO_PROGRAM_STARTED\n");
+    await answered;
+    expect(blocked()).toBeUndefined();
+    expect(owner(db)).toBeUndefined();
   });
 
-  it("still refuses a check while the root has no creation time", () => {
+  it.each([
+    ["the process itself", [72, 1, 1]],
+    ["a later holder of its id", [72, 1, 90]],
+    ["a child it left", [73, 72, 2]],
+    ["a grandchild whose parent has ended", [74, 73, 3]],
+    ["a process created at the very time of the admission", [72, 1, 0]],
+    ["a process stamped before it, because the clock was set back", [72, 1, -240]],
+  ] as const)("keeps the folder blocked while the list shows %s", (_case, survivor) => {
     using db = new DatabaseSync(":memory:");
-    const reserve = windowsRun(db, { pid: 72 });
-    expect(reserve()).toBe("check-unconfirmed");
-    expect(db.prepare("SELECT 1 FROM coding_native_checks").get()).toBeUndefined();
+    const blocked = restarted(db, list(survivor));
+    expect(blocked()).toBe("verification-unconfirmed");
+    // The same survivor in the second list alone is enough.
+    host.powershell = [list(), list(survivor)];
+    expect(blocked()).toBe("verification-unconfirmed");
+    expect(owner(db)).toBeDefined();
+  });
+
+  it("is not held up by processes older than the run", () => {
+    using db = new DatabaseSync(":memory:");
+    const blocked = restarted(db, list([72, 1, -900], [73, 72, -800], [74, 99, -700]));
+    expect(blocked()).toBeUndefined();
+  });
+
+  it("says why a check blocks the commit after its run was stopped, not that another run works", () => {
+    using db = new DatabaseSync(":memory:");
+    createRun(db, { pid: 72 });
+    const ledger = createCodingRuntimeRunStore(db).forWorkbench(0).nativeVerification;
+    const exit = ledger?.track?.(RUN, 72);
+    ledger?.acquire(gateKey(ROOT), RUN);
+    host.powershell = [ENDED_BY_POLICY];
+    expect(ledger?.blockReason?.(gateKey(ROOT))).toBe("checkout-busy");
+    expect(host.starts).toBe(0);
+    exit?.();
+    expect(ledger?.blockReason?.(gateKey(ROOT))).toBe("verification-unreadable");
   });
 });
 
@@ -254,7 +428,7 @@ describe("a check that still runs, hidden in the gap of a reading", () => {
 describe("what a reading with a gap proves", () => {
   it("never takes a process that only took over the number of the run's process for it", () => {
     host.readings = [SERVER + row(71, 901, 41)];
-    expect(verificationProcesses(undefined, "one-process")?.child(71)).toBeUndefined();
+    expect(verificationProcesses(undefined, "one-process")?.child?.(71)).toBeUndefined();
     expect(host.reads).toBe(1);
   });
 

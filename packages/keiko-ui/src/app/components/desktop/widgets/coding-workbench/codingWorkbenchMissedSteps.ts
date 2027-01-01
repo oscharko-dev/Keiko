@@ -21,6 +21,7 @@ export type MissedStepCause =
   | "conflicts"
   | "failed"
   | "verification-unconfirmed"
+  | "verification-unreadable"
   | "verification-running"
   | "git-busy"
   | "git-refused"
@@ -50,6 +51,7 @@ const COMMIT_CAUSES: Readonly<
   "authority-denied": "not-allowed",
   "checkout-busy": "git-busy",
   "verification-unconfirmed": "verification-unconfirmed",
+  "verification-unreadable": "verification-unreadable",
   "verification-running": "verification-running",
   "verification-missing": "unchecked",
   "candidate-not-staged": "unchecked",

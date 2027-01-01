@@ -1,14 +1,30 @@
-import { execFileSync, spawnSync } from "node:child_process";
+import { execFileSync, spawnSync, type SpawnSyncReturns } from "node:child_process";
 import {
   darwinVerificationProcesses,
   type DarwinVerificationReading,
   type ProcessRecord,
 } from "@oscharko-dev/keiko-sandbox";
 import {
+  bindSecurityLogCorrelation,
+  emitWindowsProgramUnavailable,
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemDirectory,
+  watchSilentWindowsPowerShell,
+  windowsPowerShellHost,
+  WindowsProgramHostStartError,
+  WindowsProgramNotRunError,
+  type SecurityLogSink,
+  type WindowsPowerShellHost,
 } from "@oscharko-dev/keiko-security";
-import { decodeFrame, processQuery, type UnguardedProcessEntry } from "./windowsProcessTable.js";
+import {
+  decodeFrame,
+  fileTimeAt,
+  OWN_REPLY,
+  processQuery,
+  type UnguardedProcessEntry,
+} from "./windowsProcessTable.js";
+import { correlationIdOrUnknown } from "../correlation.js";
+import { processServerLogSink } from "../process-log-sink.js";
 import { hasUnlinkedProcess } from "./windowsForeignProcessEvidence.js";
 import {
   reportRuntimeCleanupFailure,
@@ -17,13 +33,37 @@ import {
 
 export interface VerificationOwner {
   readonly pid: number;
+  /** The exact creation time, or on Windows also `>=` and a time it was not created before. */
   readonly started: string;
   readonly unique: string | null;
 }
 
+const NOT_BEFORE = ">=";
+// The clock may be set back between the admission and the start, and Windows stamps a process with a
+// coarser clock than the one Keiko reads. An earlier bound only keeps a reservation longer.
+const CLOCK_MARGIN_MS = 10 * 60_000;
+
+/**
+ * A Windows process Keiko started itself, while nothing has read its exact creation time: the
+ * machine may refuse or delay every process list. Node holds the process open, so its id cannot
+ * change hands while it is tracked; the run that started it is older than the process.
+ */
+export function startedNotBefore(pid: number, epochMs: number): VerificationOwner {
+  return { pid, started: NOT_BEFORE + fileTimeAt(epochMs - CLOCK_MARGIN_MS), unique: null };
+}
+
+function createdNotBefore(started: string): string {
+  return started.startsWith(NOT_BEFORE) ? started.slice(NOT_BEFORE.length) : started;
+}
+
+export function validOwnerStart(started: string): boolean {
+  return validStamp(createdNotBefore(started));
+}
+
 export type OwnerState = "live" | "absent" | "uncertain";
 export interface VerificationProcesses {
-  child(pid: number): VerificationOwner | undefined;
+  /** macOS: the server's own child under this id. Windows runs are named without a list. */
+  child?(pid: number): VerificationOwner | undefined;
   inspect(owner: VerificationOwner): OwnerState;
 }
 
@@ -91,29 +131,73 @@ export function darwinOwners(
   };
 }
 
+// A started Keiko often outlives its launcher and is then an orphan younger than the run. It is no
+// check that an earlier run left, and would otherwise keep every reservation for its whole life.
+const THIS_SERVER = {
+  includes: (entry: UnguardedProcessEntry): boolean => entry.pid === process.pid,
+};
+
+function createdSince(row: UnguardedProcessEntry, since: bigint): boolean {
+  return BigInt(row.createdAt) >= since;
+}
+
 export function windowsOwners(rows: readonly UnguardedProcessEntry[]): VerificationProcesses {
   return {
-    child(pid): VerificationOwner | undefined {
-      const row = rows.find((entry) => entry.pid === pid && entry.parentPid === process.pid);
-      return row && validStamp(row.createdAt)
-        ? { pid, started: row.createdAt, unique: null }
-        : undefined;
-    },
     inspect({ pid, started, unique }): OwnerState {
-      if (unique !== null || !validStamp(started) || !rows.length) return "uncertain";
+      if (unique !== null || !validOwnerStart(started) || !rows.length) return "uncertain";
       if (rows.some((row) => row.pid === pid && row.createdAt === started)) return "live";
-      // A child of a reused pid is ambiguous even if the new parent appears older.
-      if (rows.some((row) => row.parentPid === pid && BigInt(row.createdAt) >= BigInt(started)))
+      const earliest = createdNotBefore(started);
+      const since = BigInt(earliest);
+      // Without the exact time a later holder of the id cannot be told from the owner itself.
+      if (earliest !== started && rows.some((row) => row.pid === pid && createdSince(row, since)))
         return "uncertain";
-      return hasUnlinkedProcess(started, rows) ? "uncertain" : "absent";
+      // A child of a reused pid is ambiguous even if the new parent appears older.
+      if (rows.some((row) => row.parentPid === pid && createdSince(row, since))) return "uncertain";
+      return hasUnlinkedProcess(earliest, rows, THIS_SERVER) ? "uncertain" : "absent";
     },
   };
 }
 
-function windowsTable(): VerificationProcesses {
+// What this start shows about the machine's PowerShell counts for every later one (ADR-0182 D7): where
+// application control ends it or puts a message in its place, each further start opens another window.
+function learn(
+  machine: WindowsPowerShellHost,
+  result: SpawnSyncReturns<Buffer>,
+): Error | undefined {
+  if (stalled(result.error)) return new WindowsProgramHostStartError();
+  if (result.error !== undefined || result.status === null) return result.error;
+  if (OWN_REPLY.test(result.stdout.toString("latin1", 0, 9))) {
+    machine.answered = true;
+    return undefined;
+  }
+  machine.endedWithoutAnswer();
+  return new WindowsProgramNotRunError("host-ended");
+}
+
+function stalled(error: unknown): boolean {
+  return error instanceof Error && "code" in error && error.code === "ETIMEDOUT";
+}
+
+// The same line that every other Windows program of Keiko leaves when it did not run (ADR-0182).
+function reportNotRun(context: RuntimeCleanupContext | undefined, failure: Error): void {
+  emitWindowsProgramUnavailable(logOf(context), "process-table", failure);
+}
+
+function logOf(context: RuntimeCleanupContext | undefined): SecurityLogSink | undefined {
+  return bindSecurityLogCorrelation(processServerLogSink(), correlationIdOrUnknown(context?.runId));
+}
+
+function windowsTable(context: RuntimeCleanupContext | undefined): VerificationProcesses {
   const root = resolveWindowsSystemDirectory();
+  const executable = resolveWindowsPowerShellExecutable();
+  const machine = windowsPowerShellHost(executable);
+  if (machine.refusal !== undefined) {
+    const refused = new WindowsProgramNotRunError(machine.refusal);
+    reportNotRun(context, refused);
+    throw refused;
+  }
   const result = spawnSync(
-    resolveWindowsPowerShellExecutable(),
+    executable,
     [
       "-NoLogo",
       "-NoProfile",
@@ -132,6 +216,11 @@ function windowsTable(): VerificationProcesses {
       env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
     },
   );
+  const failure = learn(machine, result);
+  if (failure !== undefined) reportNotRun(context, failure);
+  // Until a slow host has answered once, no further question holds up the server.
+  if (failure instanceof WindowsProgramHostStartError)
+    watchSilentWindowsPowerShell(executable, "process-table", logOf(context), machine);
   const rows =
     result.status === 0 && !result.error ? decodeFrame(result.stdout, 1, result.pid) : undefined;
   if (!rows) throw result.error ?? new Error("verification-table-unavailable");
@@ -160,8 +249,7 @@ function darwinTable(scope: VerificationScope): VerificationProcesses {
 // The class alone tells a reader that stalled from one whose answer was unusable.
 function probeFailure(error: unknown): Error {
   const failure = new Error("verification-probe-failed");
-  if (error instanceof Error && "code" in error && error.code === "ETIMEDOUT")
-    failure.name = "TimeoutError";
+  if (stalled(error)) failure.name = "TimeoutError";
   return failure;
 }
 
@@ -176,7 +264,7 @@ export function verificationProcesses(
   scope: VerificationScope,
 ): VerificationProcesses | undefined {
   try {
-    if (process.platform === "win32") return windowsTable();
+    if (process.platform === "win32") return windowsTable(context);
     if (process.platform === "darwin") return darwinTable(scope);
     return undefined;
   } catch (error) {

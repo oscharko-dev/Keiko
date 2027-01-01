@@ -11320,6 +11320,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "verification-summarized",
   "verification-unavailable",
   "verification-unconfirmed",
+  "verification-unreadable",
   "verification-verifier-unsupported",
   "verification:result",
   "verificationEditRevision",

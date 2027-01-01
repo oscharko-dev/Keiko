@@ -107,6 +107,7 @@ const VERIFIED_COMMIT_RESULT_REASONS = [
   "checkout-busy",
   "verification-running",
   "verification-unconfirmed",
+  "verification-unreadable",
   "verification-missing",
   "candidate-not-staged",
   "buffers-dirty",

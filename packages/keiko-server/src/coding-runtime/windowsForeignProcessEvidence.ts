@@ -51,7 +51,7 @@ function foreignBranches(
 export function hasUnlinkedProcess(
   rootCreatedAt: string,
   table: readonly UnguardedProcessEntry[],
-  foreign?: WindowsForeignProcessEvidence,
+  foreign?: Pick<WindowsForeignProcessEvidence, "includes">,
 ): boolean {
   const holders = new Map(table.map((entry) => [entry.pid, BigInt(entry.createdAt)]));
   const since = BigInt(rootCreatedAt);

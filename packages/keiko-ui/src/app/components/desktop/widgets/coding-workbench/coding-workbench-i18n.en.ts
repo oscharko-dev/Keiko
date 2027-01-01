@@ -197,9 +197,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.missedWhy.conflicts": "Files still hold merge conflicts.",
   "codingWorkbench.turnSummary.missedWhy.failed": "Git reported an error.",
   "codingWorkbench.turnSummary.missedWhy.verification-unconfirmed":
-    "Keiko could not confirm that all verification processes stopped after the restart. This checkout stays locked until Keiko can confirm they have finished. Retry the commit to check again.",
+    "Keiko could not confirm that all processes of an earlier check have ended. The commit waits until it can. Try it again. If that does not help, restart the computer.",
+  "codingWorkbench.turnSummary.missedWhy.verification-unreadable":
+    "An earlier check was interrupted, and this computer does not tell Keiko whether it has ended, because the list of running programs is not available. Try the commit again. If that does not help, choose Restart on the computer, not Shut down.",
   "codingWorkbench.turnSummary.missedWhy.verification-running":
-    "A verification process was still running after the restart. Wait for it to finish, then retry the commit.",
+    "An earlier check is still running in this folder. Wait for it to finish, then try the commit again.",
   "codingWorkbench.turnSummary.missedWhy.git-busy":
     "Another run or Git step was using this folder.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
@@ -1594,9 +1596,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.authority-denied":
     "Current authority does not permit this commit.",
   "codingWorkbench.commitResult.reason.verification-unconfirmed":
-    "Keiko could not confirm that all verification processes stopped after the restart. This checkout stays locked until Keiko can confirm they have finished. Retry the commit to check again.",
+    "Keiko could not confirm that all processes of an earlier check have ended. The commit waits until it can. Try it again. If that does not help, restart the computer.",
+  "codingWorkbench.commitResult.reason.verification-unreadable":
+    "An earlier check was interrupted, and this computer does not tell Keiko whether it has ended, because the list of running programs is not available. Try the commit again. If that does not help, choose Restart on the computer, not Shut down.",
   "codingWorkbench.commitResult.reason.verification-running":
-    "A verification process from before the restart is still running in this checkout. Wait for it to finish, then retry the commit.",
+    "An earlier check is still running in this folder. Wait for it to finish, then try the commit again.",
   "codingWorkbench.commitResult.reason.checkout-busy":
     "Another Coding run or Git operation is using this checkout. Wait until it is finished, then try the same commit again.",
   "codingWorkbench.commitResult.reason.verification-missing":

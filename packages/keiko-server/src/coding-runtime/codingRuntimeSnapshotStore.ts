@@ -2,9 +2,10 @@ import type { RuntimeCleanupContext } from "./codingRuntimeReapEvidence.js";
 import {
   recoverCheckOwners,
   verificationRoots,
-  type RecordedRoot,
+  type WindowsRunRoot,
   type RecoveryReason,
 } from "./nativeCheckRecovery.js";
+import { startedNotBefore } from "./nativeCheckOwner.js";
 import { nativeCheckBootDigest } from "./nativeCheckBoot.js";
 import { randomUUID } from "node:crypto";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
@@ -719,16 +720,22 @@ function recoverNativeChecks(db: DatabaseSync, context?: RuntimeCleanupContext):
   });
 }
 
-function windowsRootOwner(db: DatabaseSync): RecordedRoot {
+// The run's own process tracking stores the exact creation time as soon as PowerShell has given a list.
+// Until then, and where that never happens, the time the run was admitted is the earliest possible one.
+// A ledger without that run still has a bound: no child is older than this server.
+function windowsRootOwner(db: DatabaseSync): WindowsRunRoot {
+  const admitted = db.prepare("SELECT created_at FROM coding_runtime_snapshots WHERE run_id = ?");
   const root = db.prepare(
     `SELECT pid, created_at FROM coding_windows_runtime_recovery
      WHERE run_id = ? AND pid IS NOT NULL AND created_at IS NOT NULL AND cleanup IS NULL`,
   );
-  return (runId) => {
+  return (runId, pid) => {
     const row = root.get(runId);
-    if (row === undefined) return undefined;
-    const { pid, createdAt } = checkedWindowsRoot(row.pid, row.created_at, undefined);
-    return createdAt === undefined ? undefined : { pid, started: createdAt, unique: null };
+    const recorded = row && checkedWindowsRoot(row.pid, row.created_at, undefined);
+    if (recorded?.pid === pid && recorded.createdAt !== undefined)
+      return { pid, started: recorded.createdAt, unique: null };
+    const since = Date.parse(String(admitted.get(runId)?.created_at));
+    return startedNotBefore(pid, Number.isNaN(since) ? performance.timeOrigin : since);
   };
 }
 
@@ -747,7 +754,7 @@ function nativeVerificationStore(
   const held = db.prepare("SELECT 1 FROM coding_native_checks WHERE checkout_digest = ? LIMIT 1");
   const clear = db.prepare("DELETE FROM coding_native_checks WHERE run_id = ?");
   recoverNativeChecks(db, context);
-  const reconcile = recoverCheckOwners(db, context);
+  const reconcile = recoverCheckOwners(db, owners.ended, context);
   function blockReason(checkout: string): RecoveryReason | "checkout-busy" | undefined {
     const digest = sha256Hex(checkout);
     const reason = reconcile(digest);

@@ -214,9 +214,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.missedWhy.conflicts": "In Dateien stehen noch Merge-Konflikte.",
   "codingWorkbench.turnSummary.missedWhy.failed": "Git hat einen Fehler gemeldet.",
   "codingWorkbench.turnSummary.missedWhy.verification-unconfirmed":
-    "Nach dem Neustart konnte Keiko das Ende aller Prüfprozesse noch nicht bestätigen. Der Checkout bleibt bis dahin gesperrt. Versuche den Commit erneut, damit Keiko noch einmal nachsieht.",
+    "Keiko konnte noch nicht bestätigen, dass alle Prozesse einer früheren Prüfung beendet sind. So lange wartet der Commit. Versuche ihn erneut. Hilft das nicht, starte den Rechner neu.",
+  "codingWorkbench.turnSummary.missedWhy.verification-unreadable":
+    "Eine frühere Prüfung wurde unterbrochen, und dieser Rechner sagt Keiko nicht, ob sie beendet ist, weil die Liste der laufenden Programme nicht verfügbar ist. Versuche den Commit erneut. Hilft das nicht, wähle am Rechner „Neu starten“, nicht „Herunterfahren“.",
   "codingWorkbench.turnSummary.missedWhy.verification-running":
-    "Nach dem Neustart lief noch eine Prüfung. Warte, bis sie fertig ist, und versuche den Commit erneut.",
+    "In diesem Ordner läuft noch eine frühere Prüfung. Warte, bis sie fertig ist, und versuche den Commit dann erneut.",
   "codingWorkbench.turnSummary.missedWhy.git-busy":
     "Ein anderer Lauf oder Git-Schritt hat diesen Ordner gerade benutzt.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
@@ -1662,9 +1664,11 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.commitResult.reason.authority-denied":
     "Die aktuelle Berechtigung erlaubt diesen Commit nicht.",
   "codingWorkbench.commitResult.reason.verification-unconfirmed":
-    "Nach dem Neustart konnte Keiko das Ende aller Prüfprozesse noch nicht bestätigen. Der Checkout bleibt bis dahin gesperrt. Versuche den Commit erneut, damit Keiko noch einmal nachsieht.",
+    "Keiko konnte noch nicht bestätigen, dass alle Prozesse einer früheren Prüfung beendet sind. So lange wartet der Commit. Versuche ihn erneut. Hilft das nicht, starte den Rechner neu.",
+  "codingWorkbench.commitResult.reason.verification-unreadable":
+    "Eine frühere Prüfung wurde unterbrochen, und dieser Rechner sagt Keiko nicht, ob sie beendet ist, weil die Liste der laufenden Programme nicht verfügbar ist. Versuche den Commit erneut. Hilft das nicht, wähle am Rechner „Neu starten“, nicht „Herunterfahren“.",
   "codingWorkbench.commitResult.reason.verification-running":
-    "In diesem Checkout läuft noch eine Prüfung aus der Zeit vor dem Neustart. Warte, bis sie fertig ist, und versuche den Commit erneut.",
+    "In diesem Ordner läuft noch eine frühere Prüfung. Warte, bis sie fertig ist, und versuche den Commit dann erneut.",
   "codingWorkbench.commitResult.reason.checkout-busy":
     "Ein anderer Coding-Lauf oder Git-Vorgang verwendet diesen Checkout. Warte, bis er fertig ist, und versuche denselben Commit erneut.",
   "codingWorkbench.commitResult.reason.verification-missing":

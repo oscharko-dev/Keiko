@@ -5261,12 +5261,27 @@ received &quot;1.0 s&quot;</pre>
             <tr>
               <td><code>verification-unconfirmed</code></td>
               <td>
-                Keiko could not confirm that all verification processes stopped after the restart.
-                This checkout stays locked until Keiko can confirm they have finished. Retry the
-                commit to check again.<br /><span lang="de"
-                  >Nach dem Neustart konnte Keiko das Ende aller Prüfprozesse noch nicht bestätigen.
-                  Der Checkout bleibt bis dahin gesperrt. Versuche den Commit erneut, damit Keiko
-                  noch einmal nachsieht.</span
+                Keiko could not confirm that all processes of an earlier check have ended. The
+                commit waits until it can. Try it again. If that does not help, restart the
+                computer.<br /><span lang="de"
+                  >Keiko konnte noch nicht bestätigen, dass alle Prozesse einer früheren Prüfung
+                  beendet sind. So lange wartet der Commit. Versuche ihn erneut. Hilft das nicht,
+                  starte den Rechner neu.</span
+                >
+              </td>
+              <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
+            </tr>
+            <tr>
+              <td><code>verification-unreadable</code></td>
+              <td>
+                An earlier check was interrupted, and this computer does not tell Keiko whether it
+                has ended, because the list of running programs is not available. Try the commit
+                again. If that does not help, choose Restart on the computer, not Shut down.<br /><span
+                  lang="de"
+                  >Eine frühere Prüfung wurde unterbrochen, und dieser Rechner sagt Keiko nicht, ob
+                  sie beendet ist, weil die Liste der laufenden Programme nicht verfügbar ist.
+                  Versuche den Commit erneut. Hilft das nicht, wähle am Rechner „Neu starten“, nicht
+                  „Herunterfahren“.</span
                 >
               </td>
               <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
@@ -5274,10 +5289,10 @@ received &quot;1.0 s&quot;</pre>
             <tr>
               <td><code>verification-running</code></td>
               <td>
-                A verification process was still running after the restart. Wait for it to finish,
-                then retry the commit.<br /><span lang="de"
-                  >Nach dem Neustart lief noch eine Prüfung. Warte, bis sie fertig ist, und versuche
-                  den Commit erneut.</span
+                An earlier check is still running in this folder. Wait for it to finish, then try
+                the commit again.<br /><span lang="de"
+                  >In diesem Ordner läuft noch eine frühere Prüfung. Warte, bis sie fertig ist, und
+                  versuche den Commit dann erneut.</span
                 >
               </td>
               <td>Try again<br /><span lang="de">Erneut versuchen</span></td>

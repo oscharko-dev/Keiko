@@ -1355,7 +1355,8 @@ runtime process, so the project check was not reserved and did not run. The mode
 same command again. `server.diagnostic.failure` with the source `coding-runtime.check-owner` and the
 run's correlation precedes it: its error class is `TimeoutError` when the reader of the process list
 stalled, and `Error` when it did not start, ended with an error, gave an unusable answer, or gave one
-that does not name the run's process. A run without a tracked process leaves no such line.
+that does not name the run's process. A run without a tracked process leaves no such line. Windows
+admits a check without reading the list.
 `file-changed` means that a file named by an edit was not the one the change was computed from, or
 could no longer be read: found before the question (then nobody was asked, and no
 `coding-runtime.approval.decided` line follows for its `requestId`) or after the approval. The edit
@@ -1538,6 +1539,10 @@ At startup and on a retry, `coding-runtime.reap.stage` with `verification-recove
 have gone, or `unproven` when the reservation must stay. On macOS a reading during which a program
 started or ended is taken again, three times at most, before it counts as `unproven`. Only the run correlation and elapsed
 probe duration accompany the decision. Process identities stay in the private SQLite ledger.
+A list that could not be read is `unproven` as well, and `server.diagnostic.failure` with the source
+`coding-runtime.check-owner` precedes it. On Windows `security.windows-program.run` with
+`process-table` says why PowerShell gave no answer. The commit is then refused as
+`verification-unreadable`.
 
 `coding-runtime.reap.stage` records each step by which the runtime manager ends a run's process
 tree under the run's correlation id. It includes the closed `stage` (`control-write-failed`,
@@ -3061,7 +3066,7 @@ otherwise it lasts until the configuration changes or Keiko restarts (state
 `learned-until-restart`). A demands file that cannot be read or is damaged records
 `reasoning-demands.read`, one that cannot be written `reasoning-demands.write`, both under the
 correlation of the request that asked.
-If the kernel session probe fails, the server records `coding-runtime.check-boot` on
+If the kernel session probe fails, on Windows with PowerShell and with `wevtutil.exe`, the server records `coding-runtime.check-boot` on
 `coding-runtime.lifecycle` under the startup correlation. It keeps unresolved reservations.
 The verified commit operation reports `checkout-busy` on a conflicting writer. The lifecycle
 diagnostic contains no kernel identifiers, probe output, command line or checkout name.

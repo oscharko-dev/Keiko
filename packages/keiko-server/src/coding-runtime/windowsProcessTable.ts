@@ -123,6 +123,11 @@ function wmiFileTime(value: string): string | undefined {
   return String(BigInt(utc - FILETIME_EPOCH_MS) * 10_000n + BigInt(value.slice(15, 21)) * 10n);
 }
 
+/** A moment of this host's clock in the unit of the process table's creation times. */
+export function fileTimeAt(epochMs: number): string {
+  return String(BigInt(Math.floor(epochMs) - FILETIME_EPOCH_MS) * 10_000n);
+}
+
 export function decimalFileTime(value: string): string | undefined {
   return /^(0|[1-9]\d{0,18})$/u.test(value) && BigInt(value) <= 0x7fffffffffffffffn
     ? value
@@ -178,7 +183,7 @@ export function decodeFrame(bytes: Buffer, sequence: number, reader: number | un
 }
 
 // The first word of every reply of our own program. A program that ends without one never ran it.
-const OWN_REPLY = /^(?:snapshot|boot|denied) /u;
+export const OWN_REPLY = /^(?:snapshot|boot|denied) /u;
 
 /** What the readers of one run tell about the machine's PowerShell; see `ProcessTableHost`. */
 interface ReaderObserver {

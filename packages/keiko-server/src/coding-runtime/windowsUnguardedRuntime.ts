@@ -32,6 +32,7 @@ import {
   resolveWindowsPowerShellExecutable,
   resolveWindowsSystemBinary,
   resolveWindowsSystemDirectory,
+  windowsPowerShellHost,
 } from "@oscharko-dev/keiko-security";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -703,6 +704,9 @@ function knownParents(
 
 export function readWindowsBootSession(): string | undefined {
   const root = resolveWindowsSystemDirectory();
+  const executable = resolveWindowsPowerShellExecutable();
+  // Where PowerShell is known not to answer, another start could only open another message window.
+  if (windowsPowerShellHost(executable).refusal !== undefined) return undefined;
   // The trusted system start record survives wall-clock corrections during a boot. Only
   // its numeric identity and UTC ticks leave the fixed query. No event body is requested.
   const program = [
@@ -715,7 +719,7 @@ export function readWindowsBootSession(): string | undefined {
     "[string]$start.RecordId + '/' + [string]$start.TimeCreated.ToUniversalTime().Ticks }",
   ].join("\n");
   const result = spawnSync(
-    resolveWindowsPowerShellExecutable(),
+    executable,
     ["-NoLogo", "-NoProfile", "-NonInteractive", "-OutputFormat", "Text", "-Command", program],
     {
       encoding: "utf8",
