@@ -5614,19 +5614,21 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
     grant: OpenCodeNativeMcpAdmission,
     received: readonly unknown[],
   ): Promise<void> {
+    // A run id must be evidence-safe text; the shared RUN_ID is not, and the authority refuses it.
+    const runId = "run-2";
     const names = [...grant.grants.actions.keys()];
     const effort = createCodingRuntimeRunEffortRegistry();
-    effort.beginRun(RUN_ID);
+    effort.beginRun(runId);
     const owner = realNativeRuntime(50, "governed-assist", undefined, {
-      runId: RUN_ID,
+      runId: runId,
       onToolSettled: (action, status) => {
-        effort.toolSettled(RUN_ID, action, status);
+        effort.toolSettled(runId, action, status);
       },
     });
     try {
       await filePortable.before(async (portable) => {
         const prepared = preparedRun(
-          RUN_ID,
+          runId,
           run.fixture.state,
           run.fixture.workspace,
           run.password,
@@ -5654,7 +5656,7 @@ describe("pinned native OpenCode MCP servers from the operator's registry (C04, 
           names,
           settle,
           received,
-          () => effort.read(RUN_ID)?.toolInvocationCount,
+          () => effort.read(runId)?.toolInvocationCount,
         );
       });
     } finally {
