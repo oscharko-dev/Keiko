@@ -1,13 +1,4 @@
-import { spawnSync } from "node:child_process";
-import {
-  resolveWindowsSystemBinary,
-  resolveWindowsSystemDirectory,
-} from "@oscharko-dev/keiko-security";
-
-const KERNEL_START =
-  "*[System[Provider[@Name='Microsoft-Windows-Kernel-General'] and (EventID=12)]]";
 const TICKS_AT_UNIX_EPOCH = 621_355_968_000_000_000n;
-const MAX_EVENT_BYTES = 16 * 1024;
 
 /**
  * The same record of the system's last start that the PowerShell query reads, asked from Windows' own
@@ -39,24 +30,4 @@ function utcTicks(system: string): string | undefined {
   const epochMs = Date.parse(`${second}Z`);
   if (Number.isNaN(epochMs)) return undefined;
   return String(BigInt(epochMs) * 10_000n + BigInt(fraction) + TICKS_AT_UNIX_EPOCH);
-}
-
-/** For a machine whose PowerShell is refused or too slow; undefined when Windows gives no answer. */
-export function readWindowsBootEvent(): string | undefined {
-  const root = resolveWindowsSystemDirectory();
-  const result = spawnSync(
-    resolveWindowsSystemBinary("wevtutil.exe"),
-    ["qe", "System", `/q:${KERNEL_START}`, "/c:1", "/rd:true", "/f:xml"],
-    {
-      encoding: "latin1",
-      windowsHide: true,
-      timeout: 3000,
-      maxBuffer: MAX_EVENT_BYTES,
-      cwd: root,
-      env: { SystemRoot: root, WINDIR: root, SystemDrive: root.slice(0, 2) },
-    },
-  );
-  return result.status === 0 && result.error === undefined
-    ? bootSessionFromEvent(result.stdout)
-    : undefined;
 }
