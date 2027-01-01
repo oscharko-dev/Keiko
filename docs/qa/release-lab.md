@@ -75,7 +75,7 @@ the lab version, test counts and every journey's state.
 | `not-run`    | The journey has cases, none ran (they live in another lane or `--grep`)  |
 | `gap`        | The catalogue names the goal, no case exists yet                         |
 
-The lab version is the catalogue's `labVersion` number plus a digest of the tracked sources under
+The lab version is the catalogue's `labVersion` number plus a digest of the working sources (including untracked additions and excluding ignored additions and deleted files) under
 `tests/e2e/` and `scripts/testing/release-lab/`. It changes with any journey or lab change, so a
 result is only compared with another of the same lab version; an instrument change never reads as
 product progress.
@@ -85,9 +85,7 @@ product progress.
 `tests/e2e/journeys/catalogue.json` counts coverage in user goals, not code lines. Each journey has
 a goal in the person's words, a status (`covered`, `partial` with the missing part in `gap`, or
 `gap`), its cases and the user findings it guards. A case names a spec file and a test title exactly
-as written in the source; `${…}` placeholders each match at least one character. Include literal text
-outside the placeholders so a case cannot match every test in a file. Keep escapes as written in
-the spec.
+as written in the source; `${…}` placeholders each match at least one character. Include literal text outside the placeholders so a case cannot match every test in a file. Keep escapes as written in the spec.
 `tests/e2e/journey-catalogue.static.test.ts` fails when a case names no active test or a status
 disagrees with its cases. The same matcher
 (`scripts/testing/release-lab/journey-match.mjs`) decides what the report counts.
