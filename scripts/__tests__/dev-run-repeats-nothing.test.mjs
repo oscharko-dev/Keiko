@@ -64,17 +64,24 @@ function scopeOf(contexts) {
   );
 }
 
-function needsOf(verifiedTree) {
-  return {
-    "verified-tree": { result: "success", outputs: verifiedTree },
-    "change-scope": { result: "success", outputs: CHANGE_SCOPE },
-    "mac-proof": { result: "skipped", outputs: {} },
-    "mac-smoke-proof": { result: "skipped", outputs: {} },
-  };
-}
-
 /** These two measure nothing: each says who answers a leg that no run has proven yet. */
 const DECIDES = ["mac-proof", "mac-smoke-proof"];
+
+function needsOf(verifiedTree, covered = []) {
+  const needs = {
+    "verified-tree": { result: "success", outputs: verifiedTree },
+    "change-scope": { result: "success", outputs: CHANGE_SCOPE },
+  };
+  for (const id of DECIDES) {
+    const job = workflow.jobs[id];
+    const steps = { decide: { outputs: { covered: JSON.stringify(covered) } } };
+    const scope = scopeOf({ github: DEV_PUSH, needs, steps });
+    needs[id] = evaluateCondition(job.if, scope)
+      ? { result: "success", outputs: { ours: String(interpolate(job.outputs.ours, scope)) } }
+      : { result: "skipped", outputs: {} };
+  }
+  return needs;
+}
 
 /** The gates of ci.yml that may be reused, found by their condition, not by a list kept here. */
 const GATES = Object.entries(workflow.jobs).filter(
@@ -379,6 +386,40 @@ describe("the dev run after a merge of a measured tree", () => {
     const published = await verifiedTree(pullRequestRun({ [ARM64]: end }));
     const scope = scopeOf({ github: DEV_PUSH, needs: needsOf(published) });
     expect(evaluateCondition(workflow.jobs["mac-proof"].if, scope)).toBe(asked);
+  });
+
+  it.each([
+    [
+      "mac-proof",
+      ARM64,
+      "portable-secure-read",
+      { platform_target: "macos-arm64" },
+      "mac-arm64-secure-read",
+    ],
+    [
+      "mac-smoke-proof",
+      "Cross-platform smoke (macos-latest)",
+      "cross-platform-smoke",
+      { os: "macos-latest" },
+      "mac-arm64-smoke",
+    ],
+  ])("passes the decision of %s to the measuring job", async (id, name, leg, matrix, check) => {
+    const published = await verifiedTree(pullRequestRun({ [name]: "cancelled" }));
+    const job = workflow.jobs[leg];
+    const requireProof = job.steps.find(
+      (step) => step.name === "Require the signed proof of our Mac",
+    );
+    expect(requireProof.if).toContain(id);
+    for (const covered of [[], [check]]) {
+      const needs = needsOf(published, covered);
+      expect(needs[id].result).toBe("success");
+      const scope = scopeOf({ github: DEV_PUSH, matrix, needs });
+      const env = { OURS: String(interpolate(job.env.OURS, scope)), PROVEN: "false" };
+      expect(evaluateCondition(requireProof.if, scopeOf({ github: DEV_PUSH, needs, env }))).toBe(
+        covered.length > 0,
+      );
+    }
+    expect(measuringLegs(published)).toContain(name);
   });
 
   it("measures nothing after a green pull-request run", async () => {
