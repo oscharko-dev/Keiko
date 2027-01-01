@@ -26,7 +26,7 @@ import {
   writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
-import { tmpdir } from "node:os";
+import { release, tmpdir } from "node:os";
 import { playwrightEnvironment } from "./playwright-environment.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -142,6 +142,20 @@ export function journeyReport(catalogue, results) {
   });
 }
 
+function failureSection(result) {
+  const failures = result.journeys.flatMap((journey) =>
+    journey.cases
+      .filter(({ outcome }) => outcome === "failed" || outcome === "flaky")
+      .map((entry) => `- ${journey.id} · ${entry.outcome} · ${entry.spec} · ${entry.title}`),
+  );
+  if (result.globalErrors > 0) failures.push(`- Playwright errors: ${String(result.globalErrors)}`);
+  const { failed, flaky } = result.counts;
+  if (failed + flaky > 0) {
+    failures.unshift(`- Runner totals: ${String(failed)} failed, ${String(flaky)} flaky`);
+  }
+  return failures.length ? ["", "## Failures", "", ...failures] : [];
+}
+
 function summaryMarkdown(result) {
   const lines = [
     `# Release lab: Keiko ${result.productVersion} (${result.from})`,
@@ -155,6 +169,7 @@ function summaryMarkdown(result) {
     ...result.journeys.map(
       (entry) => `| ${entry.id} | ${entry.state} | ${entry.goal.replaceAll("|", "\\|")} |`,
     ),
+    ...failureSection(result),
   ];
   return `${lines.join("\n")}\n`;
 }
@@ -194,35 +209,67 @@ function countStatuses(results) {
   };
 }
 
+function journeyCounts(journeys) {
+  const counts = { green: 0, partial: 0, red: 0, "partly-run": 0, "not-run": 0, gap: 0 };
+  for (const { state } of journeys) counts[state] += 1;
+  return counts;
+}
+
 export function runReleaseLab(argv, { prepare = prepareArtifact, play = runPlaywright } = {}) {
   const { prepare: args, run } = splitArgs(argv);
   mkdirSync(run.out, { recursive: true });
   // A report from an earlier run must never stand in for this one.
   for (const name of REPORT_FILES) rmSync(join(run.out, name), { force: true });
+  const metadata = {
+    schemaVersion: 1,
+    date: new Date().toISOString(),
+    nodeVersion: process.version,
+    os: `${process.platform} ${release()}`,
+    playwrightVersion: createRequire(import.meta.url)("@playwright/test/package.json").version,
+    grep: run.grep,
+  };
+  const resultPath = join(run.out, "result.json");
+  let evidence;
+  try {
+    evidence = gatherEvidence(run, args, prepare, play);
+  } catch (error) {
+    writeFileSync(resultPath, JSON.stringify({ ...metadata, trustworthy: false }) + "\n");
+    throw error;
+  }
+  const exit = evidence?.exit ?? 2;
+  const result = { ...metadata, ...evidence?.result, trustworthy: exit !== 2 };
+  if (evidence) writeFileSync(join(run.out, "summary.md"), summaryMarkdown(result));
+  writeFileSync(resultPath, `${JSON.stringify(result, null, 2)}\n`);
+  process.stdout.write(`release-lab: report in ${run.out}\n`);
+  return exit;
+}
+
+function gatherEvidence(run, args, prepare, play) {
   const version = labVersion();
   const artifact = prepare(parsePrepareArgs(args));
   const jsonPath = join(run.out, "playwright.json");
   const playwright = play(run, jsonPath);
   if (!existsSync(jsonPath)) {
     process.stderr.write("release-lab: Playwright wrote no report; see its output above.\n");
-    return 2;
+    return undefined;
   }
   const report = JSON.parse(readFileSync(jsonPath, "utf8"));
   const results = collectResults(report);
+  const journeys = journeyReport(
+    JSON.parse(readFileSync(join(repoRoot, CATALOGUE), "utf8")),
+    results,
+  );
   const result = {
-    schemaVersion: 1,
+    grep: run.grep,
     productVersion: artifact.productVersion,
     from: artifact.from,
     labVersion: version,
-    grep: run.grep,
     counts: countStatuses(results),
     globalErrors: (report.errors ?? []).length,
-    journeys: journeyReport(JSON.parse(readFileSync(join(repoRoot, CATALOGUE), "utf8")), results),
+    journeys,
+    journeyCounts: journeyCounts(journeys),
   };
-  writeFileSync(join(run.out, "result.json"), `${JSON.stringify(result, null, 2)}\n`);
-  writeFileSync(join(run.out, "summary.md"), summaryMarkdown(result));
-  process.stdout.write(`release-lab: report in ${run.out}\n`);
-  return releaseLabExitCode(result, playwright.status);
+  return { result, exit: releaseLabExitCode(result, playwright.status) };
 }
 
 function hasTimeAdvanceProof(journeys) {
@@ -237,7 +284,8 @@ function hasTimeAdvanceProof(journeys) {
 
 export function releaseLabExitCode(result, playwrightStatus) {
   // A run in which nothing passed proves nothing, even when nothing failed.
-  if (result.globalErrors > 0 || result.counts.passed === 0) return 2;
+  if (!Number.isInteger(playwrightStatus) || result.globalErrors > 0 || result.counts.passed === 0)
+    return 2;
   const red = playwrightStatus !== 0 || result.counts.failed > 0 || result.counts.flaky > 0;
   if (red) return 1;
   if (result.counts.skipped > 0) return 2;

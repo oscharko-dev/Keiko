@@ -64,7 +64,10 @@ An expected failure cannot qualify a release. A focused `--grep` run only covers
 ### Reading the result
 
 `<out>/result.json` and `<out>/summary.md` are body-free: product version, how it was installed,
-the lab version, test counts and every journey's state.
+the lab version, test counts and every journey's state. The JSON includes the UTC date, Node, OS
+and Playwright versions, journey counts by state and `trustworthy`. Exit 2 marks the evidence as
+untrustworthy. A failed preparation or missing report leaves a metadata-only result. A completed
+report lists failed and flaky cases and the count of runner errors under **Failures** when present.
 
 | State        | Meaning                                                                  |
 | ------------ | ------------------------------------------------------------------------ |
