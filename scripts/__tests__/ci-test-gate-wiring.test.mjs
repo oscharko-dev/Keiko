@@ -691,7 +691,7 @@ describe("CI test/gate wiring guard", () => {
     const job = parse(ci).jobs["build-scan-sbom-smoke"];
     expect(job).not.toHaveProperty("continue-on-error");
     for (const command of [
-      "npm run check:editor-release-evidence",
+      "npm run check:editor-release-evidence -- --json",
       "npm run check:editor-bundle-size -- --require-static-export",
     ]) {
       const gate = job.steps.find((step) => step.run === command);
