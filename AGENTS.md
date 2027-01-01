@@ -171,22 +171,22 @@ CI/Linux evidence with macOS values unless the repository documents macOS as aut
 
 Once at the end of the pull request, like the full suites; a light one may run earlier.
 
-| You changed…                                    | Also run                                                                                                                                                                                                                                                 |
-| ----------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Anything under `packages/keiko-ui/`             | `npm run typecheck --workspace @oscharko-dev/keiko-ui`, `npm run lint --workspace @oscharko-dev/keiko-ui`, `npm run test:coverage:ui`, `npm run check:editor-release-evidence`, and `npm run check:update-ui-evidence` when a source it declares changed |
-| A package's **public exports** / a new package  | `npm run check:package-surface:assembled` (read §9 first)                                                                                                                                                                                                |
-| Retrieval / RAG / grounding                     | `check:retrieval-quality`, `check:grounded-retrieval-quality`, `check:grounded-faithfulness`                                                                                                                                                             |
-| Workspace pattern or symbol-line grounding      | `npm run gates:local:performance` on an idle machine; no hosted run judges these time limits                                                                                                                                                             |
-| Context lanes / compaction                      | `check:context-quality`                                                                                                                                                                                                                                  |
-| Server error handling / diagnostics             | `check:error-observability`                                                                                                                                                                                                                              |
-| A new or changed activity-log line or `op`      | `npm run generate:op-catalog`, then `npm run check:activity-log` (§8)                                                                                                                                                                                    |
-| An ADR (added/renumbered)                       | `npm run check:adr-index`                                                                                                                                                                                                                                |
-| Anything under `tests/e2e/` — including an edit | `npm run check:e2e-suite-wiring` after `npm run build:packages`                                                                                                                                                                                          |
-| The ESLint toolchain or `eslint.config.*`       | `npm run check:eslint-lane` and `npm run check:dependency-hygiene`                                                                                                                                                                                       |
-| Any file under `.github/workflows/`             | **`npm run list:workflow-consumers` FIRST**, then `npm run check:zizmor-anchors` (`-- --fix` re-pins anchors that only shifted)                                                                                                                          |
-| A pinned GitHub Action                          | `npm run check:dependency-currency`                                                                                                                                                                                                                      |
-| Package versions / release metadata             | `check:version-consistency`, `check:release-impact`                                                                                                                                                                                                      |
-| Coverage-sensitive code                         | `npm run test:coverage:quality` (also before you call a release-affecting change green)                                                                                                                                                                  |
+| You changed…                                    | Also run                                                                                                                                                                       |
+| ----------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| Anything under `packages/keiko-ui/`             | `npm run typecheck --workspace @oscharko-dev/keiko-ui`, `npm run lint --workspace @oscharko-dev/keiko-ui`, `npm run test:coverage:ui`, `npm run check:editor-release-evidence` |
+| A package's **public exports** / a new package  | `npm run check:package-surface:assembled` (read §9 first)                                                                                                                      |
+| Retrieval / RAG / grounding                     | `check:retrieval-quality`, `check:grounded-retrieval-quality`, `check:grounded-faithfulness`                                                                                   |
+| Workspace pattern or symbol-line grounding      | `npm run gates:local:performance` on an idle machine; no hosted run judges these time limits                                                                                   |
+| Context lanes / compaction                      | `check:context-quality`                                                                                                                                                        |
+| Server error handling / diagnostics             | `check:error-observability`                                                                                                                                                    |
+| A new or changed activity-log line or `op`      | `npm run generate:op-catalog`, then `npm run check:activity-log` (§8)                                                                                                          |
+| An ADR (added/renumbered)                       | `npm run check:adr-index`                                                                                                                                                      |
+| Anything under `tests/e2e/` — including an edit | `npm run check:e2e-suite-wiring` after `npm run build:packages`                                                                                                                |
+| The ESLint toolchain or `eslint.config.*`       | `npm run check:eslint-lane` and `npm run check:dependency-hygiene`                                                                                                             |
+| Any file under `.github/workflows/`             | **`npm run list:workflow-consumers` FIRST**, then `npm run check:zizmor-anchors` (`-- --fix` re-pins anchors that only shifted)                                                |
+| A pinned GitHub Action                          | `npm run check:dependency-currency`                                                                                                                                            |
+| Package versions / release metadata             | `check:version-consistency`, `check:release-impact`                                                                                                                            |
+| Coverage-sensitive code                         | `npm run test:coverage:quality` (also before you call a release-affecting change green)                                                                                        |
 
 ---
 
@@ -304,8 +304,6 @@ is the first defect to fix.
 
 Each line is dated; delete it when its cause is gone. Prefer turning a trap into a test or gate.
 
-- 2026-10-19 — `keiko-ui` `globals.css` is SHA-pinned by the #1300 visual proof: style with
-  component-scoped classes.
 - 2026-10-19 — Editor perf evidence is regenerated (`npm run perf:evidence:regen`) only when a diff
   touches the measurement toolchain; measure on the reference machine, never a hosted runner, which
   reads about 2x slower ([`docs/qa/perf-evidence.md`](docs/qa/perf-evidence.md)).

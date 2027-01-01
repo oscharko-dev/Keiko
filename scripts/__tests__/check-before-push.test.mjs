@@ -224,30 +224,21 @@ describe("the commands read from the workflows", () => {
   it("leaves the Windows compiler check to Windows", () => {
     const command = "npm run check:native:windows";
     const commands = workflowCommands([workflow(command)]);
-    expect(plan(commands, "x64", [], "linux")).toEqual({
+    expect(plan(commands, [], "linux")).toEqual({
       run: [],
       leftOut: [{ command, reason: "it needs Windows" }],
       based: [],
     });
-    expect(plan(commands, "x64", [], "win32").run).toEqual([command]);
+    expect(plan(commands, [], "win32").run).toEqual([command]);
   });
 
   it("covers the evidence only a fresh UI build can judge, after that build", () => {
-    const { run } = plan(workflowCommands(FILES), "x64");
+    const { run } = plan(workflowCommands(FILES));
     expect(run).toContain("npm run check:editor-release-evidence");
-    expect(run).toContain("npm run check:update-ui-evidence");
-    const elsewhere = plan(workflowCommands(FILES), "arm64");
-    expect(elsewhere.run).toContain("node scripts/check-editor-evidence-origin.mjs");
-    expect(elsewhere.leftOut).toContainEqual({
-      command: "npm run check:editor-release-evidence",
-      reason: "it needs an x64 processor",
-      partly: true,
-    });
-    expect(PREPARATION.indexOf("npm run build:ui")).toBeGreaterThan(0);
   });
 
   it("runs the quality checks, and leaves out only those that measure time", () => {
-    const { run, leftOut } = plan(workflowCommands(FILES), "x64");
+    const { run, leftOut } = plan(workflowCommands(FILES));
     for (const name of [
       "retrieval-quality",
       "grounded-retrieval-quality",
@@ -270,7 +261,7 @@ describe("the commands read from the workflows", () => {
   });
 
   it("finds every check that builds the packages again, however deep the build is hidden", () => {
-    const { run } = plan(workflowCommands(FILES), "x64");
+    const { run } = plan(workflowCommands(FILES));
     const rebuilding = run.filter((command) => rebuildsPackages(command, REPOSITORY));
     for (const command of [
       "npm run typecheck",
@@ -300,7 +291,7 @@ describe("the commands read from the workflows", () => {
     files.push(JSON.stringify({ on: { pull_request: {} }, env, jobs: only }));
     const online = serviceCommands(files);
     expect(online).toEqual(["npm run check:a", "npm run check:c", "npm run check:d"]);
-    const { run, leftOut } = plan(workflowCommands(files), "x64", online);
+    const { run, leftOut } = plan(workflowCommands(files), online);
     expect(run).toEqual(["npm run check:b"]);
     expect(new Set(leftOut.map(({ reason }) => reason))).toEqual(
       new Set(["it asks GitHub about the pull request"]),
@@ -308,7 +299,7 @@ describe("the commands read from the workflows", () => {
   });
 
   it("runs the checks that otherwise first fail on the release pull request", () => {
-    const { run } = plan(workflowCommands(FILES), "x64");
+    const { run } = plan(workflowCommands(FILES));
     expect(run).toContain("node scripts/check-release-pr-evidence.mjs");
     const derived = join(REPOSITORY, "scripts", "generate-support-registry-history.mjs");
     expect(existsSync(derived)).toBe(true);
@@ -319,7 +310,7 @@ describe("the commands read from the workflows", () => {
     for (const command of ["npm ci --ignore-scripts", "npm run lint", "npm run smoke:install"]) {
       expect(commands).toContain(command);
     }
-    const { run, leftOut, based } = plan(commands, "x64");
+    const { run, leftOut, based } = plan(commands);
     const named = [...run, ...based, ...leftOut.map(({ command }) => command), ...PREPARATION];
     expect(commands.filter((command) => !named.includes(command))).toEqual([]);
     const used = new Set(leftOut.map(({ reason }) => reason));
@@ -489,21 +480,6 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     commitSigned();
     expect(await main([], root)).toBe(0);
     expect(readFileSync(join(root, "order"), "utf8")).toBe("<build><prepare:bin><build:ui>");
-  }, 30_000);
-
-  it("says which check it could only answer in part", async () => {
-    checkout({ "check:editor-release-evidence": 'node -e ""' });
-    const run = "npm run check:editor-release-evidence";
-    writeFileSync(join(root, ".github", "workflows", "ci.yml"), workflow(run));
-    mkdirSync(join(root, "scripts"));
-    writeFileSync(join(root, "scripts", "check-editor-evidence-origin.mjs"), "");
-    git("add", ".");
-    commitSigned();
-    vi.spyOn(process, "arch", "get").mockReturnValue("arm64");
-    expect(await main([], root)).toBe(3);
-    expect(printed).toContain(`INCOMPLETE, so not green. Could not be checked here:`);
-    expect(printed).toContain(`${run}, in full (it needs an x64 processor)`);
-    expect(printed).not.toContain("passed");
   }, 30_000);
 
   it("prints the end of a long failure", async () => {

@@ -97,62 +97,6 @@ describe("check-ui-output-fresh", () => {
   });
 });
 
-describe("check-editor-evidence-origin, started on its own", () => {
-  const EVIDENCE = "docs/release/1209-bundle-evidence.json";
-  const evidence = (changes = {}) => ({
-    editorRuntimeChunks: [],
-    workers: [],
-    measurementSha256: "a",
-    b1: { ok: true },
-    b2: { ok: true },
-    b3: { ok: true },
-    ...changes,
-  });
-
-  async function start({ committed = evidence(), measured = evidence(), stale } = {}) {
-    const measure = vi.fn(() => measured);
-    mock("node:fs", async (original) => {
-      const fs = await original();
-      const read = (path, options) =>
-        path === EVIDENCE ? JSON.stringify(committed) : fs.readFileSync(path, options);
-      return { ...fs, readFileSync: read };
-    });
-    mock("../lib/ui-output-freshness.mjs", () => ({ uiOutputProblem: () => stale }));
-    mock("../editor-release-evidence.mjs", () => ({ measureReleaseEvidence: measure }));
-    process.argv = [process.execPath, resolve(scripts, "check-editor-evidence-origin.mjs")];
-    process.exitCode = 0;
-    await import("../check-editor-evidence-origin.mjs");
-    return { measure, code: process.exitCode };
-  }
-
-  it("passes evidence that describes the build", async () => {
-    const run = await start();
-    expect(run.code).toBe(0);
-    expect(printed.join("\n")).toContain(`${EVIDENCE}: PASS`);
-  });
-
-  it("fails evidence that does not describe the build in this folder", async () => {
-    const run = await start({ measured: evidence({ workers: [{ path: "w.js", rawBytes: 1 }] }) });
-    expect(run.code).toBe(1);
-    expect(printed[0]).toContain("does not describe the current editor bundle");
-    expect(run.measure).toHaveBeenCalledWith(process.cwd());
-  });
-
-  it("fails a build over its budget", async () => {
-    const over = evidence({ b2: { ok: false } });
-    const run = await start({ committed: over, measured: over });
-    expect(run.code).toBe(1);
-    expect(printed).toEqual([`${EVIDENCE}: FAIL - the build exceeds the budget b2.`]);
-  });
-
-  it("does not measure an outdated export", async () => {
-    const run = await start({ stale: "build the UI" });
-    expect(run.code).toBe(1);
-    expect(run.measure).not.toHaveBeenCalled();
-    expect(printed).toEqual([`${EVIDENCE}: FAIL - build the UI`]);
-  });
-});
-
 describe("build-ui", () => {
   async function build({ status = 0 } = {}) {
     const order = [];

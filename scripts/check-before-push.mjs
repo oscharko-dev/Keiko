@@ -32,7 +32,7 @@ import { affectedIn, suiteRuns } from "./lib/affected-tests.mjs";
 import { judgeReview, NOTE } from "./lib/review-record/check.mjs";
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { hostNpmInvocation } from "./lib/host-npm-invocation.mjs";
-import { pullRequestTrigger, X64_ONLY_COMMANDS } from "./lib/ci-local/plan.mjs";
+import { pullRequestTrigger } from "./lib/ci-local/plan.mjs";
 import { releaseRepository, releaseTagProblem } from "./lib/release-tags.mjs";
 import { startedDirectly } from "./lib/started-directly.mjs";
 import { rebuildsPackages } from "./lib/package-rebuilds.mjs";
@@ -128,9 +128,6 @@ export const OTHER_STEPS = Object.freeze({
   "GitHub only: it reports a deferred measurement in the run summary": [
     "stage/Report the scope of this dev push",
     "pr-status/Explain the published runtime dependency",
-  ],
-  "not run here: it only fails on what an earlier step of its own job found": [
-    "build-scan-sbom-smoke/Fail on drifted updater UI evidence",
   ],
   "run here: the analyzer over every changed file, where Docker runs": [
     "quality/Report Sonar findings on new lines",
@@ -286,21 +283,15 @@ function reasonToLeaveOut(command, platform) {
  * Splits the commands into those that run now and those left out, with their reason. `online` names
  * the commands that ask a service.
  */
-export function plan(commands, arch = process.arch, online = [], platform = process.platform) {
+export function plan(commands, online = [], platform = process.platform) {
   const leftOut = [];
   const run = [];
   const based = [];
   for (const command of commands.filter((entry) => !PREPARATION.includes(entry))) {
     const service = online.includes(command) ? "it asks GitHub about the pull request" : undefined;
     const reason = reasonToLeaveOut(command, platform) ?? service;
-    const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
     if (reason !== undefined) leftOut.push({ command, reason });
-    else if (standIn === undefined || arch === "x64")
-      listFor(command, { run, based }).push(command);
-    else {
-      run.push(standIn.run);
-      leftOut.push({ command, reason: "it needs an x64 processor", partly: true });
-    }
+    else listFor(command, { run, based }).push(command);
   }
   return { run, leftOut, based };
 }
@@ -890,7 +881,7 @@ function admittedRange({ git, cwd, planned, analyze }) {
 export async function main(argv, cwd, { machine = machineProblems, analyze = extraAnalysis } = {}) {
   const workflows = readWorkflows(cwd);
   const online = serviceCommands(workflows);
-  const planned = plan(workflowCommands(workflows), process.arch, online);
+  const planned = plan(workflowCommands(workflows), online);
   planned.steps = otherStepReasons(otherSteps(workflows));
   const git = gitIn(cwd);
   const elsewhere = argv.includes(WITHOUT_SUITES);

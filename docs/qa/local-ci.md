@@ -159,10 +159,7 @@ taken from the shared image. Jobs, steps and commands of this repository that ne
 by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
 
 - **`X64_ONLY_LEGS`**: jobs whose subject is an x64 binary. They run only where containers are x64.
-- **`DECLARED_STEPS`**: the question whether GitHub already proved this tree. A local run always
-  measures, so the answer is no.
-- **`X64_ONLY_COMMANDS`**: checks whose verdict depends on the processor, with a command that answers part
-  of them elsewhere.
+- **`LOCAL_MAC_JOBS`**: Mac jobs GitHub leaves to the night on a pull request. A local run takes them.
 - **`PULL_REQUEST_TEXT_COMMANDS`**: checks of the pull request's title and text, which do not exist yet.
 - **`STAND_INS`**: a repository command that answers part of a step only GitHub can run. Today that is
   the new-code coverage condition in place of the SonarCloud analysis.
@@ -212,11 +209,6 @@ the memory and processor seconds of each Linux job.
 **arm64 instead of x64.** On an Apple silicon Mac the Linux containers are arm64, and GitHub's runners are x64. Native
 modules, browser builds and timing-sensitive tests can differ. A Linux job that passes here and fails
 there for that reason is a finding about the job or the product, not noise.
-
-The editor release evidence records compressed sizes, and the same file can compress to another size
-on another processor. The evidence is measured on Linux x64. Elsewhere `check-editor-evidence-origin.mjs`
-compares the built files and the budgets and does not judge the sizes: where both processors compress a
-build alike, equal sizes are correct evidence. Only GitHub proves the compressed sizes.
 
 **Software of the hosted image.** This image carries less of it. A job that relies on a missing tool fails
 here. A test that skips itself without its tool passes here without an answer, which is why the image installs

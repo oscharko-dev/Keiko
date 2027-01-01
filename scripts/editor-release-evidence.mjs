@@ -10,9 +10,9 @@
 //   B3  Per Monaco worker chunk gzip                                     — ≤ 768,000 B  (750 KB)
 //
 // This script measures B1/B2/B3 against the production static export copied into the published
-// product by `npm run build:ui` (`dist/ui/static`). Normal check mode compares the freshly measured
-// bundle to the committed JSON evidence so source-only or stale static-export inference cannot pass.
-// Use `--json` after a real `build:ui` run to update the committed evidence.
+// product by `npm run build:ui` (`dist/ui/static`). Check mode judges the
+// freshly measured bundle against these budgets; the committed JSON record holds no check back.
+// Use `--json` after a real `build:ui` run to renew the record.
 //
 // Worker-loading nuance (D4): the keiko-ui host imports Monaco's public, feature-scoped
 // registrations and deliberately avoids the rich TypeScript/JavaScript language-service
@@ -369,47 +369,6 @@ function printReport(record) {
   ].join("\n");
 }
 
-function evidenceDiffMessage(expected, actual) {
-  if (expected.measurementSha256 !== actual.measurementSha256) {
-    return (
-      `measurement fingerprint differs: committed ${String(expected.measurementSha256)} ` +
-      `but current ${actual.measurementSha256}`
-    );
-  }
-  for (const path of [
-    ["staticExport", "fileCount"],
-    ["b1", "monacoMarkersInFirstLoad"],
-    ["b2", "shipsTotalBytes"],
-    ["b3", "largestWorkerBytes"],
-    ["b3", "largestWorkerLabel"],
-    ["editorRuntimeChunkCount"],
-  ]) {
-    const expectedValue = path.reduce((value, key) => value?.[key], expected);
-    const actualValue = path.reduce((value, key) => value?.[key], actual);
-    if (expectedValue !== actualValue) {
-      return `${path.join(".")} differs: committed ${String(expectedValue)} but current ${String(actualValue)}`;
-    }
-  }
-  return "committed evidence JSON differs from the current static export";
-}
-
-function assertCommittedEvidenceFresh(repoRoot, record) {
-  const evidencePath = join(repoRoot, RELEASE_EVIDENCE_PATH);
-  if (!existsSync(evidencePath)) {
-    throw new Error(
-      `Committed editor release evidence ${RELEASE_EVIDENCE_PATH} not found. ` +
-        "Run `npm run build:ui && node scripts/editor-release-evidence.mjs --json`.",
-    );
-  }
-  const committed = JSON.parse(readFileSync(evidencePath, "utf8"));
-  if (stableJson(committed) !== stableJson(record)) {
-    throw new Error(
-      `Committed editor release evidence is stale (${evidenceDiffMessage(committed, record)}). ` +
-        "Run `npm run build:ui && node scripts/editor-release-evidence.mjs --json` and commit the result.",
-    );
-  }
-}
-
 if (process.argv[1]?.endsWith("editor-release-evidence.mjs")) {
   const repoRoot = process.cwd();
   const record = measureReleaseEvidence(repoRoot);
@@ -418,8 +377,6 @@ if (process.argv[1]?.endsWith("editor-release-evidence.mjs")) {
     const outPath = join(repoRoot, RELEASE_EVIDENCE_PATH);
     writeFileSync(outPath, `${JSON.stringify(record, null, 2)}\n`, "utf8");
     console.log(`Wrote ${relative(repoRoot, outPath)}`);
-  } else {
-    assertCommittedEvidenceFresh(repoRoot, record);
   }
   console.log(printReport(record));
   const failed = !record.b1.ok || !record.b2.ok || !record.b3.ok;

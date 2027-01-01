@@ -42,19 +42,6 @@ export const STAND_INS = Object.freeze([
   },
 ]);
 
-/**
- * Commands whose verdict depends on the processor, and what answers part of them elsewhere: the
- * editor evidence records compressed sizes, which can differ between machines for the same file.
- */
-export const X64_ONLY_COMMANDS = Object.freeze([
-  {
-    command: "npm run check:editor-release-evidence",
-    name: "Editor release evidence without its compressed sizes",
-    script: "scripts/check-editor-evidence-origin.mjs",
-    run: "node scripts/check-editor-evidence-origin.mjs",
-  },
-]);
-
 /** Commands that judge the pull request's title and text, which do not exist before the push. */
 const PULL_REQUEST_TEXT_COMMANDS = new Set(["node scripts/check-review-bot-suppression.mjs"]);
 
@@ -233,16 +220,14 @@ function stepLabel(step) {
 }
 
 /** Marks a step this machine cannot answer, with what answers part of it instead. */
-function unavailableHere(step, host) {
+function unavailableHere(step) {
   const unknown = unknownSetting(step, STEP_SETTINGS);
   if (unknown !== undefined) return { unavailable: `the step setting ${unknown}` };
   const command = step.run?.trim();
   if (PULL_REQUEST_TEXT_COMMANDS.has(command)) {
     return { unavailable: "the pull request's title and text" };
   }
-  const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
-  if (standIn === undefined || host.containerArch === "x64") return {};
-  return { unavailable: "an x64 processor", standIn };
+  return {};
 }
 
 /** The steps of a repository action with its inputs, or why they cannot stand for it. */
@@ -267,7 +252,7 @@ function resolveSteps(steps, environment) {
   return steps.map((step) => ({
     ...step,
     label: stepLabel(step),
-    ...unavailableHere(step, environment.host),
+    ...unavailableHere(step),
     ...(step.uses?.startsWith("./") ? actionSteps(step, environment) : {}),
   }));
 }

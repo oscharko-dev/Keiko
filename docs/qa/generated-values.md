@@ -58,7 +58,6 @@ These run after the repairs, offline and in seconds. A failure names what to do;
 | Golden Lastenheft                                       | `node scripts/generate-lastenheft-golden.mjs`                         | `--check` of the same script                             |
 | One file icon family, one file display                  | the author, through `files/FileTypeIcon.tsx` and `files/FileCard.tsx` | `check:file-type-icons`                                  |
 | Lift icon geometry in two design-system files           | the author of the icon change                                         | `check:lift-icon-parity`                                 |
-| Updater UI evidence source digests                      | the updater UI Playwright run (`test:e2e:update-ui-1696`)             | `check:update-ui-evidence`                               |
 | Performance evidence digests                            | a re-measurement ([`perf-evidence.md`](perf-evidence.md))             | `check:perf-evidence`                                    |
 
 ## Kept elsewhere on purpose
