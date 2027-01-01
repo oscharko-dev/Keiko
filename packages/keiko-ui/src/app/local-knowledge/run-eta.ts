@@ -77,7 +77,7 @@ function advancePoints(readings: readonly RunReading[]): readonly RunReading[] {
 }
 
 /** The first and last readings, once they span two minutes and five percent of the total. */
-function observedLongEnough(
+export function observedLongEnough(
   measure: RunMeasure,
 ): { readonly first: RunReading; readonly last: RunReading } | undefined {
   const first = measure.readings[0];
