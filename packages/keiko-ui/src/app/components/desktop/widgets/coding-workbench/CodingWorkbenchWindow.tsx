@@ -11,7 +11,10 @@ import { ModelSpeedReadingProvider } from "../../model-speed/ModelSpeedReadingCo
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
 import type { GitHubReviewConfirmation } from "@oscharko-dev/keiko-contracts/runtime/github-connectors";
-import { isCodingWorkbenchBuiltInAgent } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
+import {
+  isCodingWorkbenchBuiltInAgent,
+  type CodingWorkbenchRuntimeRevertState,
+} from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 import {
   codingWorkbenchRequestDraftId,
   isCodingWorkbenchDraftWindowId,
@@ -4078,6 +4081,27 @@ function canStartAtLocation(
 }
 
 /**
+ * What an undo cut off halfway holds back: a new request would work on half-written files and take
+ * the notice about them away.
+ */
+function undoHold(
+  revert: CodingWorkbenchRuntimeRevertState | null,
+  t: CodingWorkbenchTranslate,
+): string | undefined {
+  const interrupted = revert?.interrupted;
+  return interrupted !== undefined && interruptedFilesOpen(interrupted)
+    ? t("codingWorkbench.composer.blocked.undoOpen")
+    : undefined;
+}
+
+function withoutRetry(
+  state: CodingWorkbenchRuntimeState,
+  held: boolean,
+): CodingWorkbenchRuntimeState {
+  return held ? { ...state, canRetry: false } : state;
+}
+
+/**
  * The server retains a run's reviewable proposal under the run's task workspace root
  * (`descriptionApplicationTarget`: `workspace.binding.activeRoot`), never under the repository root
  * this settled Workbench labels, so the governed pull request card opens on that exact root. That
@@ -4920,9 +4944,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
     revision: state.run.value?.revision,
     changeSignal: changesSignal,
   });
-  // A new request would work on half-written files and take the notice about them away.
-  const interruptedRevert = revert.revert?.interrupted;
-  const undoOpen = interruptedRevert !== undefined && interruptedFilesOpen(interruptedRevert);
+  const openUndo = undoHold(revert.revert, t);
   // ONE read of the run's changes serves the journey summary and the Changes list below, and it
   // refreshes when a status event, a diff summary or a settled workspace-changing tool says the
   // worktree may have moved (native edits emit no runtime event of their own, #3897), and when an undo or
@@ -5021,7 +5043,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       draftOwner={draftOwner}
       draftSettlement={draftSettlement}
       composerHandle={composerHandle}
-      canStart={!undoOpen && canStartAtLocation(state, locationState, taskBranchMove)}
+      canStart={openUndo === undefined && canStartAtLocation(state, locationState, taskBranchMove)}
       startSelection={JSON.stringify([
         props.location,
         props.draftOwner,
@@ -5058,7 +5080,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
       startBusy={issuePending || isCodingWorkbenchRunAdmission(pendingMutation)}
       startAwaitsAnswer={state.mutation.unprotectedReason !== undefined}
       startCancellable={pendingMutation === "start"}
-      startBlockedReason={undoOpen ? t("codingWorkbench.composer.blocked.undoOpen") : startBlocker}
+      startBlockedReason={openUndo ?? startBlocker}
       onStartBlocked={(): void =>
         reportCodingWorkbenchInteraction({
           interaction: "start-blocked",
@@ -5278,8 +5300,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
                 />
                 <CodingShownRunNote
                   run={{
-                    state:
-                      taskBranchMove === null && !undoOpen ? state : { ...state, canRetry: false },
+                    state: withoutRetry(state, taskBranchMove !== null || openUndo !== undefined),
                     taskIntent,
                     savedAnswer: savedAnswerOf(props.askHuman),
                     restartChoice: restartChoiceOf(props.askHuman),

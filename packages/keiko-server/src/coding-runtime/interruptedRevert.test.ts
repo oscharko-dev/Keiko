@@ -161,7 +161,7 @@ async function crash(
   const calls = request.mock.calls.length;
   void made.port.revertTurn(RUN_ID, action, undefined, include);
   await vi.waitFor(() => {
-    expect(request.mock.calls.length).toBe(calls + 1);
+    expect(request.mock.calls).toHaveLength(calls + 1);
   });
 }
 
