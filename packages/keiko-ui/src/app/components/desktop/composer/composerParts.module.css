@@ -155,8 +155,7 @@ div:has(> .cmpComposerInputStack) {
   overflow-wrap: anywhere;
 }
 
-.cmpComposerNotice[data-tone="warning"],
-.cmpComposerNotice[data-tone="error"] {
+.cmpComposerNotice[data-actionable="true"] {
   font-size: var(--text-body-sm);
 }
 

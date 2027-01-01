@@ -175,7 +175,12 @@ function DictationFeedback({
       )}
     </>
   );
-  if (isMicrophoneSetup(error.reason)) return <ComposerNotice tone="hint">{text}</ComposerNotice>;
+  if (isMicrophoneSetup(error.reason))
+    return (
+      <ComposerNotice tone="hint" actionable>
+        {text}
+      </ComposerNotice>
+    );
   return (
     <p className="cmp-voice-error-text" role="alert">
       {text}

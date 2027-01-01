@@ -2825,7 +2825,11 @@ function GitHubModelNotice({ session }: { readonly session: ChatSessionApi }): R
   if (model === undefined) return null;
   if (model.toolCalling === true && isToolCallingVerificationFresh(model.toolCallingVerification))
     return null;
-  return <ComposerNotice tone="hint">{t("chat.connectors.githubModelUnavailable")}</ComposerNotice>;
+  return (
+    <ComposerNotice tone="hint" actionable>
+      {t("chat.connectors.githubModelUnavailable")}
+    </ComposerNotice>
+  );
 }
 
 // What the composer's controls have to say stands in one line each under the input, never in the
@@ -6813,7 +6817,11 @@ function useFilesBeforeSend(chatId: string | undefined): FilesBeforeSend {
 
 function FilesBeingReadNotice({ shown }: { readonly shown: boolean }): ReactNode {
   const t = useFileText();
-  return shown ? <ComposerNotice tone="hint">{t("send.waits")}</ComposerNotice> : null;
+  return shown ? (
+    <ComposerNotice tone="hint" actionable>
+      {t("send.waits")}
+    </ComposerNotice>
+  ) : null;
 }
 
 function ChatWindowComposerFooter({

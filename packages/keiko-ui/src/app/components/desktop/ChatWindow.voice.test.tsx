@@ -309,6 +309,7 @@ describe("ChatWindow dictation integration", () => {
 
     const hint = await screen.findByText(/Microphone access was denied/u);
     expect(hint.closest("output")).toHaveAttribute("data-tone", "hint");
+    expect(hint.closest("output")).toHaveAttribute("data-actionable", "true");
     expect(hint).toHaveTextContent(/Allow microphone access/u);
     // The composer is still fully usable after a denied permission.
     expect(screen.getByRole("textbox", { name: "Chat message" })).toBeInTheDocument();
@@ -1217,7 +1218,9 @@ describe("ChatWindow voice dialogue-session controller (Issue #1560)", () => {
             failed: false,
             refresh: vi.fn(),
             select: vi.fn(),
-            view: busy ? undefined : { availability: "none", selection: { revision: 3, skill: null } },
+            view: busy
+              ? undefined
+              : { availability: "none", selection: { revision: 3, skill: null } },
           },
         })}
       >

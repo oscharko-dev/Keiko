@@ -6,6 +6,9 @@ ComposerShell exists. The one-row footer and its narrow order (components.html#c
 
 - ComposerShell and MarkdownComposer
 - Draft, attachments and paste
+- Use body-small for a notice asking for action, including a blocked send, microphone
+  setup, model selection or attachment recovery. Its size follows the action independently
+  of severity. Keep a passive model check or delivery receipt at caption size.
 - Markdown source and formatting
 - Speed, start and stop
 
