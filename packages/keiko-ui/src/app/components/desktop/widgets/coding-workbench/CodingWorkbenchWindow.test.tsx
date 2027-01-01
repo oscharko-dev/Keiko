@@ -16266,6 +16266,30 @@ describe("the result card of the window", () => {
     expect(vi.mocked(start).mock.calls[0]?.[0]).toBe("My own follow-up");
   });
 
+  it("keeps the saved draft failure and retry beside an offered request", async () => {
+    const user = userEvent.setup();
+    await waitingRequest("My own follow-up");
+    show({ draftKey: "coding" });
+    await draftsRead();
+    vi.mocked(writeCodingWorkbenchDraft).mockRejectedValueOnce(new TypeError("offline"));
+    await user.clear(messageField());
+    expect(await screen.findByText(/^This draft could not be saved/u)).toBeVisible();
+    act(() => {
+      within(card()).getByRole("button", { name: "Prepare commit" }).focus();
+    });
+    expect(messageField()).toHaveTextContent(/^Prepare a commit proposal/u);
+    expect(screen.getByText(REQUEST_NOTICE)).toBeVisible();
+    vi.mocked(writeCodingWorkbenchDraft).mockRejectedValueOnce(new TypeError("offline"));
+    fireEvent.change(messageField(), { target: { value: "Prepare only the staged files" } });
+    const request = await screen.findByRole("group", { name: "Summary request" });
+    const saved = screen.getByRole("group", { name: "Saved task draft" });
+    await user.click(within(saved).getByRole("button", { name: "Retry draft save" }));
+    expect(within(request).getByRole("button", { name: "Retry draft save" })).toBeVisible();
+    await user.click(within(request).getByRole("button", { name: "Retry draft save" }));
+    await waitFor(() => expect(screen.queryByText(/^This draft could not be saved/u)).toBeNull());
+    expect(screen.getByText(REQUEST_NOTICE)).toBeVisible();
+  });
+
   it("keeps a cleared field empty for the next keys, and shows the request once it is left", async () => {
     const user = userEvent.setup();
     await waitingRequest("My own follow-up");

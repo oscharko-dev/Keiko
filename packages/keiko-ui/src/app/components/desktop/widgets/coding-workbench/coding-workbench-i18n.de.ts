@@ -129,6 +129,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.prepareCommit": "Commit vorbereiten",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
+  "codingWorkbench.turnSummary.savedTask": "Gespeicherter Aufgabenentwurf",
+  "codingWorkbench.turnSummary.request": "Anfrage aus der Zusammenfassung",
   "codingWorkbench.turnSummary.temporaryDraft":
     "Diese Anfrage gehört zu diesem Repository und Branch. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
   "codingWorkbench.turnSummary.earlierDraftPending":

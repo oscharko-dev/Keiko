@@ -120,6 +120,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.prepareCommit": "Prepare commit",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Prepare a commit proposal for these changes. Stop for my review before committing.",
+  "codingWorkbench.turnSummary.savedTask": "Saved task draft",
+  "codingWorkbench.turnSummary.request": "Summary request",
   "codingWorkbench.turnSummary.temporaryDraft":
     "This request belongs to this repository and branch. Clear it to return to your saved draft.",
   "codingWorkbench.turnSummary.earlierDraftPending":
