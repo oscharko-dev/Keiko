@@ -91,11 +91,6 @@
       "count": 1
     }
   },
-  "src/app/components/desktop/VoiceDialogMode.test.tsx": {
-    "@typescript-eslint/explicit-function-return-type": {
-      "count": 2
-    }
-  },
   "src/app/components/desktop/VoiceDictation.tsx": {
     "complexity": {
       "count": 1

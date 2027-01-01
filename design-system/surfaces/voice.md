@@ -8,6 +8,11 @@ The avatar, microphone, waveform and conversation controls lack an equivalent si
 - Playback and realtime dialogue
 - Avatar and aura
 
+The composer uses the dialogue switch and the interrupt button. Its connected and recovery
+announcement uses VoiceDialogAnnouncement, and VoiceRealtimeStatus offers recovery on a connection
+failure. Keep the active persona choice in Settings. Use a
+distinct description id in each Chat, including when two interruption controls are disabled.
+
 While the interface hides MemoriaViva, the connected voice status omits the memory region,
 recalled count and earlier proposals even if a restored session supplies them.
 

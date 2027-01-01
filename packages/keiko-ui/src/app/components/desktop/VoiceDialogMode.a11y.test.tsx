@@ -1,13 +1,13 @@
 // GEN-UI-TEST-GAP-005 (test-plan #6) — jest-axe smoke coverage for the spoken-dialogue control
 // surfaces. jsdom does not compute colour contrast or focus rings; these cases verify the STRUCTURAL
 // WCAG 2.2 AA contract (roles, names, aria-* wiring, no orphaned describedby) for every meaningful
-// state of the four surfaces the voice UX composes. Rendered in isolation so a single surface's
+// state of the surfaces the voice UX composes. Rendered in isolation so a single surface's
 // violation is attributable.
 
 import { render } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { describe, expect, it, vi } from "vitest";
-import { VoiceDialogModeSwitch, VoiceDialogTurnControls } from "./VoiceDialogMode";
+import { VoiceDialogModeSwitch, VoiceDialogInterruptButton } from "./VoiceDialogMode";
 import { VoicePlaybackMuteButton } from "./VoicePlayback";
 import { VoiceRealtimeStatus } from "./VoiceRealtime";
 
@@ -24,29 +24,17 @@ describe("Voice dialogue controls a11y (jest-axe)", () => {
     });
   });
 
-  describe("VoiceDialogTurnControls", () => {
-    it("has no violations while listening (Interrupt available)", async () => {
+  describe("VoiceDialogInterruptButton", () => {
+    it("has no violations when interruption is available", async () => {
       const { container } = render(
-        <VoiceDialogTurnControls
-          listening
-          speaking={false}
-          canInterrupt
-          onListen={vi.fn()}
-          onInterrupt={vi.fn()}
-        />,
+        <VoiceDialogInterruptButton canInterrupt onInterrupt={vi.fn()} />,
       );
       expect(await axe(container)).toHaveNoViolations();
     });
 
     it("has no violations while idle (Interrupt aria-disabled + described)", async () => {
       const { container } = render(
-        <VoiceDialogTurnControls
-          listening={false}
-          speaking={false}
-          canInterrupt={false}
-          onListen={vi.fn()}
-          onInterrupt={vi.fn()}
-        />,
+        <VoiceDialogInterruptButton canInterrupt={false} onInterrupt={vi.fn()} />,
       );
       expect(await axe(container)).toHaveNoViolations();
     });

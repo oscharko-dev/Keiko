@@ -243,7 +243,11 @@ import {
   type VoiceAuraState,
   type VoiceAuraStateSnapshot,
 } from "./hooks/voice-dialog-state";
-import { VoiceDialogInterruptButton, VoiceDialogModeSwitch } from "./VoiceDialogMode";
+import {
+  VoiceDialogAnnouncement,
+  VoiceDialogInterruptButton,
+  VoiceDialogModeSwitch,
+} from "./VoiceDialogMode";
 import styles from "./ChatWindow.module.css";
 import type {
   OpenEditorFileRequest,
@@ -2597,9 +2601,7 @@ interface VoiceDialogComposerControlsProps {
   readonly onToggleVoiceDialog: () => void;
   readonly voiceDialogButtonRef: Ref<HTMLButtonElement>;
   // Issue #2894 (KEIKO-0217) — the barge-in affordance. `onInterrupt` is defined only once a
-  // dialogue session is actually connected (mirrors VoiceDialogControls's own presence gate:
-  // the button mounts when the caller has something to interrupt); `canInterrupt` then governs
-  // whether the mounted button is actionable, exactly as VoiceDialogInterruptButton expects.
+  // dialogue session is connected. The button then stays focusable between answers.
   readonly canInterrupt: boolean;
   readonly onInterrupt: (() => void) | undefined;
   readonly compact: boolean | undefined;
@@ -3899,11 +3901,7 @@ function ComposerVoiceOverlay({
 }): ReactNode {
   return (
     <>
-      {voiceAuraActive ? (
-        <span className="sr-only" role="status" aria-live="polite" aria-atomic="true">
-          {announcedVoiceHeadline}
-        </span>
-      ) : null}
+      {voiceAuraActive ? <VoiceDialogAnnouncement headline={announcedVoiceHeadline} /> : null}
       {voiceDialogAvailable ? (
         <div
           ref={voiceLayerRef}
