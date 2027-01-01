@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "ec0e600e72a7c3298820f03a595856b4d5f350b6fe2f66d5d130cb30a396131b",
+    "catalogDigest": "c76894e8e7dbe7123f05cab4fd93ecfa389bd2476e58d37883dddff2dfebc94f",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -11449,8 +11449,8 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.expired.observation"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:239",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:383"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:240",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:384"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12069,8 +12069,8 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.proof.refused.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:302",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:344"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:303",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:345"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12148,8 +12148,8 @@
         "failureClasses": ["coding-app-session-rotation"],
         "proofIds": ["coding-app-session.rotation.state.observation"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:264",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:294"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:265",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:295"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -66030,7 +66030,7 @@
             "type": "string",
             "dataClass": "closed-enum",
             "required": true,
-            "values": ["chats", "knowledge", "memory"]
+            "values": ["chats", "knowledge", "memory", "editor"]
           },
           "fileCount": {
             "type": "integer",
@@ -66044,8 +66044,8 @@
         "failureClasses": ["ui-store-corruption"],
         "proofIds": ["store.damaged-notice-closed.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/damaged-data.ts:44",
-        "emitterSites": ["packages/keiko-server/src/damaged-data.ts:200"]
+        "registrationSite": "packages/keiko-server/src/damaged-data.ts:45",
+        "emitterSites": ["packages/keiko-server/src/damaged-data.ts:202"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -66261,6 +66261,11 @@
             "required": true,
             "values": ["plaintext"]
           },
+          "recoveredAnswerCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": false
+          },
           "migrationsAppliedCount": {
             "type": "integer",
             "dataClass": "count",
@@ -66290,7 +66295,7 @@
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/store/db.ts:185",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1440"]
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1466"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -66333,8 +66338,8 @@
         "failureClasses": ["ui-store-corruption"],
         "proofIds": ["store.quarantined.recovery"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:219",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1556"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:220",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1618"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -152464,6 +152469,12 @@
                   "required": true
                 },
                 {
+                  "name": "recoveredAnswerCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": false
+                },
+                {
                   "name": "store",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -160663,7 +160674,7 @@
     {
       "op": "coding-app-session.expired",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:242",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:243",
       "package": "keiko-server"
     },
     {
@@ -160730,7 +160741,7 @@
     {
       "op": "coding-app-session.proof.refused",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:305",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:306",
       "package": "keiko-server"
     },
     {
@@ -160742,7 +160753,7 @@
     {
       "op": "coding-app-session.rotation.state",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:267",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:268",
       "package": "keiko-server"
     },
     {
@@ -162457,6 +162468,13 @@
       "op": "editor.runtime-changeset.denied",
       "category": "security",
       "site": "packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:33",
+      "package": "keiko-server"
+    },
+    {
+      "op": "editor.settings.recover",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/editor/settings/editorSettingsStore.ts:559",
+      "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
@@ -165142,14 +165160,14 @@
     {
       "op": "store.damaged-data.read",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/damaged-data.ts:135",
+      "site": "packages/keiko-server/src/damaged-data.ts:137",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "store.damaged-notice-closed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/damaged-data.ts:47",
+      "site": "packages/keiko-server/src/damaged-data.ts:48",
       "package": "keiko-server"
     },
     {
@@ -165201,7 +165219,7 @@
     {
       "op": "store.quarantined",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store/db.ts:222",
+      "site": "packages/keiko-server/src/store/db.ts:223",
       "package": "keiko-server"
     },
     {
@@ -166310,6 +166328,7 @@
     "editor.local-history.rekey.failed",
     "editor.producer-turn.completed",
     "editor.runtime-changeset.denied",
+    "editor.settings.recover",
     "editor.testGeneration",
     "editor.verification.container-engine",
     "editor.verification.dependencies",
