@@ -116,8 +116,15 @@ export function restoreScopeHeaderFocus(
   // Defer until React has committed the unmount that follows onDisconnect.
   window.setTimeout(() => {
     if (previous?.isConnected === true) return;
+    if (!header.isConnected) return;
+    const opener = header.id
+      ? document
+          .getElementById(header.id)
+          ?.ownerDocument.querySelector<HTMLElement>(`[aria-controls="${header.id}"]`)
+      : null;
     const next =
       header.querySelector<HTMLElement>(".scope-pill-disconnect") ??
+      opener ??
       header.querySelector<HTMLElement>("button, select, input, a[href], [tabindex]");
     next?.focus();
   }, 0);

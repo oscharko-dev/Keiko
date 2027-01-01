@@ -71,7 +71,7 @@ async function ask(session, pod) {
     .getByRole("option", { name: "Knowledge Pod: " + pod.displayName, exact: true })
     .click();
   await expect(
-    chat.region.locator(".scope-pill").filter({ hasText: pod.displayName }),
+    chat.region.locator("[data-source-trigger]").filter({ hasText: pod.displayName }),
   ).toBeVisible();
   await chat.composer.fill(
     "What shipment references are recorded in inventory.pdf and inventory.xlsx? Cite each source. If a document is missing, explicitly say which document is unavailable.",

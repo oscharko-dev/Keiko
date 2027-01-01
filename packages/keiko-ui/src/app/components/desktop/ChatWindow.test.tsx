@@ -956,13 +956,57 @@ describe("ChatWindow cancel button", () => {
     expect(cancelSend).toHaveBeenCalledTimes(1);
   });
 
-  // Issue #982 originally pinned this header to the grounding dropdown alone, with no
-  // `.scope-pill` and no `.chat-ctx` blob. Epic #3384 (#3400) reverses the first half: the
-  // desktop connection/relationship engine's ConnectedScopePill is now mounted next to the
-  // grounding control precisely so a connected source is visible with its own disconnect
-  // action (this repo's #184/#532 UI has existed since #982 but was never wired in — a gap
-  // the epic closes). The narrower invariant survives unrelaxed: no raw path or excerpt blob
-  // (`.chat-ctx`) ever renders here — only the pill's basename label and disconnect control.
+  it("keeps both names and a failed Pod visible while its list is closed", async () => {
+    const first = makeCapsuleId("cap-first");
+    const second = makeCapsuleId("cap-second");
+    fetchCapsulesMock.mockResolvedValueOnce({
+      capsules: [
+        { id: first, displayName: "Alpha", lifecycleState: "ready", sourceCount: 1, updatedAt: 1 },
+        {
+          id: second,
+          displayName: "Budget",
+          lifecycleState: "error",
+          sourceCount: 1,
+          updatedAt: 1,
+        },
+      ],
+    });
+    fetchCapsuleSetsMock.mockResolvedValueOnce({ capsuleSets: [] });
+    const chat = makeChat({
+      localKnowledgeScopes: [
+        { kind: "capsule", capsuleId: first, connectedAtMs: 1 },
+        { kind: "capsule", capsuleId: second, connectedAtMs: 2 },
+      ],
+    });
+    renderWindow(makeSession({ activeChat: chat }));
+    const trigger = await screen.findByRole("button", {
+      name: /2 sources.*Alpha.*Budget.*1 not ready/iu,
+    });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    fireEvent.click(trigger);
+    const panel = screen.getByRole("region", { name: /2 sources/i });
+    expect(within(panel).getAllByRole("button", { name: /disconnect/i })).toHaveLength(2);
+    expect(within(panel).getByText(/Budget.*failed/iu)).toBeVisible();
+  });
+
+  it("keeps fifteen sources behind one keyboard disclosure", async () => {
+    const localKnowledgeScopes = Array.from({ length: 15 }, (_, index) => ({
+      kind: "capsule" as const,
+      capsuleId: makeCapsuleId("cap-" + String(index)),
+      connectedAtMs: index,
+    }));
+    renderWindow(makeSession({ activeChat: makeChat({ localKnowledgeScopes }) }));
+    const trigger = await screen.findByRole("button", { name: /15 sources/i });
+    expect(trigger).toHaveAttribute("aria-expanded", "false");
+    expect(screen.queryAllByRole("button", { name: /disconnect/i })).toHaveLength(0);
+    const user = userEvent.setup();
+    trigger.focus();
+    await user.keyboard("{Enter}");
+    expect(screen.getAllByRole("button", { name: /disconnect/i })).toHaveLength(15);
+    await user.keyboard("{Escape}");
+    expect(trigger).toHaveFocus();
+  });
+
   it("shows the connected resource as a named, disconnectable scope pill in the chat header", () => {
     const chat = makeChat({
       connectedScopes: [{ kind: "files", relativePaths: ["src/a.ts"], connectedAtMs: 1 }],
@@ -977,10 +1021,13 @@ describe("ChatWindow cancel button", () => {
       "Live Files context",
     );
     expect(container.querySelector(".scope-grounding")).toHaveAttribute("data-connected", "true");
-    expect(document.querySelector(".chat-scope-header")).toContainElement(
-      container.querySelector(".scope-pill"),
-    );
-    expect(screen.getByText("File: a.ts")).toBeInTheDocument();
+    fireEvent.click(screen.getByRole("button", { name: /1 source/i }));
+    expect(
+      screen.getByRole("region", { name: /1 source/i }).querySelector(".scope-pill"),
+    ).toBeInTheDocument();
+    expect(
+      within(screen.getByRole("region", { name: /1 source/i })).getByText("File: a.ts"),
+    ).toBeInTheDocument();
     expect(
       screen.getByRole("button", { name: "Disconnect File: a.ts (src/a.ts) from chat" }),
     ).toBeInTheDocument();
@@ -7590,8 +7637,9 @@ it("keeps connected Files sources visible without explanatory paragraphs", async
   await waitFor(() =>
     expect(screen.getByRole("combobox", { name: "Grounding mode" })).toBeEnabled(),
   );
-  expect(screen.getByTitle("/repo-a/src/example.ts")).toBeVisible();
-  expect(screen.getByTitle("/repo-b")).toBeVisible();
+  const summary = screen.getByRole("button", { name: /2 sources/i });
+  expect(within(summary).getByTitle("/repo-a/src/example.ts")).toBeVisible();
+  expect(within(summary).getByTitle("/repo-b")).toBeVisible();
   expect(screen.queryByTestId("grounding-help")).toBeNull();
   expect(screen.queryByText("No ready Knowledge Pods or Pod Sets are available.")).toBeNull();
   expect(screen.queryByText(/Keiko may inspect only/)).toBeNull();

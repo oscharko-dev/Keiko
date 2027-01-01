@@ -263,7 +263,14 @@ import {
   type ConversationTurn,
 } from "./conversationTurnWindow";
 import { ConnectedScopePill } from "./ConnectedScopePill";
-import { ConnectorScopePill } from "./ConnectorScopePill";
+import { ChatSourceList, type SourceListProps } from "./ChatSourceList";
+import {
+  connectedScopeLabel,
+  connectedScopeSignature,
+  connectedScopeFullPath,
+} from "./connectedScopePresentation";
+import { effectiveScopes, effectiveLocalKnowledgeScopes } from "./hooks/workspaceActions";
+import { ConnectorScopePill, scopeKey, scopeLabel } from "./ConnectorScopePill";
 
 import { useFollowNewest } from "@/lib/useFollowNewest";
 import {
@@ -5387,6 +5394,43 @@ function connectorScopeLabels(
   return labels;
 }
 
+function sourceSummary(
+  chat: Chat,
+  catalog: KnowledgeCatalog,
+  labels: ReadonlyMap<string, string>,
+  t: I18nTranslate,
+  lk: LocalKnowledgeTranslate,
+): Omit<SourceListProps, "children" | "failed"> {
+  const folders = effectiveScopes(chat);
+  const scopes = effectiveLocalKnowledgeScopes(chat);
+  const count = folders.length + scopes.length;
+  const names =
+    count > 2
+      ? []
+      : [
+          ...folders.map((scope) => ({
+            key: connectedScopeSignature([scope]),
+            title: connectedScopeFullPath(scope),
+            name: connectedScopeLabel(scope, t),
+          })),
+          ...scopes.map((scope) => ({
+            key: scopeKey(scope),
+            name: scopeLabel(scope, labels, catalog.loaded, lk),
+          })),
+        ];
+  const ready = new Set<string>();
+  for (const pod of catalog.capsules) {
+    if (pod.lifecycleState === "ready" && isReadyCapsule(pod)) ready.add(`capsule:${pod.id}`);
+  }
+  for (const set of catalog.capsuleSets) {
+    if (isReadyCapsuleSet(set)) ready.add(`set:${set.id}`);
+  }
+  const unavailable = catalog.loaded
+    ? scopes.filter((scope) => !ready.has(scopeKey(scope))).length
+    : 0;
+  return { count, names, unavailable, checking: scopes.length > 0 && !catalog.loaded };
+}
+
 interface ChatScopeHeaderProps {
   readonly chat: Chat;
   readonly onChatChanged: (chat: Chat) => void;
@@ -5394,16 +5438,14 @@ interface ChatScopeHeaderProps {
   readonly pendingGitChangeComparisons?: readonly WorkspaceLinkedGitChangeComparison[];
 }
 
-function ChatScopeHeaderImpl({
-  chat,
-  onChatChanged,
-  memoryControl,
-  pendingGitChangeComparisons,
-}: ChatScopeHeaderProps): ReactNode {
+function ChatScopeHeaderImpl(props: ChatScopeHeaderProps): ReactNode {
+  const { chat, onChatChanged, memoryControl, pendingGitChangeComparisons } = props;
   // uiux-fix F041 (C172) — one catalog load feeds both the connector-pill display
   // names and the grounding select's option lists.
-  const t = useTranslate();
   const catalog = useKnowledgeCatalog(currentConnectorScopes(chat));
+  const t = useTranslate();
+  const labels = connectorScopeLabels(catalog, t);
+  const summary = sourceSummary(chat, catalog, labels, t, useLocalKnowledgeTranslate());
   // uiux-fix F041 (C178/C179) — layout moved from inline styles to the
   // .chat-scope-header rule in globals.css (16px inset, themeable).
   const pendingGitChanges = pendingGitChangeComparisons ?? [];
@@ -5419,18 +5461,23 @@ function ChatScopeHeaderImpl({
         catalog={catalog}
         connected={connected}
       />
-      {memoryControl !== undefined ? (
+      {memoryControl !== undefined && (
         <div className="chat-scope-header-actions">{memoryControl}</div>
-      ) : null}
+      )}
       <ChatScopeNotice chat={chat} />
-      <ConnectedScopePill chat={chat} onDisconnect={onChatChanged} />
-      <ChatAppDataNotice chat={chat} />
-      <ConnectorScopePill
-        chat={chat}
-        onDisconnect={onChatChanged}
-        labels={connectorScopeLabels(catalog, t)}
-        labelsSettled={(!catalog.loading || catalog.refreshing) && catalog.loadError === null}
-      />
+      <ChatSourceList
+        key={chat.id + String(summary.count > 0)}
+        {...summary}
+        failed={catalog.loadError !== null && currentConnectorScopes(chat).length > 0}
+      >
+        <ConnectedScopePill chat={chat} onDisconnect={onChatChanged} />
+        <ConnectorScopePill
+          chat={chat}
+          onDisconnect={onChatChanged}
+          labels={labels}
+          labelsSettled={(!catalog.loading || catalog.refreshing) && catalog.loadError === null}
+        />
+      </ChatSourceList>
       {/* Issue #3400 — the git-change comparison connected via the Git window's "Connect to
           Chat" action renders here, alongside the grounding scope control, so its current /
           stale / blocked status and refresh/disconnect actions are visible where a turn is
@@ -5441,6 +5488,7 @@ function ChatScopeHeaderImpl({
         onDisconnect={onChatChanged}
         onRefreshed={onChatChanged}
       />
+      <ChatAppDataNotice chat={chat} />
     </div>
   );
 }

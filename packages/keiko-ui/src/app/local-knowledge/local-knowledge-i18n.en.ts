@@ -1,4 +1,10 @@
 export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
+  "localKnowledge.sources.failed": "Status unknown",
+  "localKnowledge.sources.one": "1 source",
+  "localKnowledge.sources.count": "{count} sources",
+  "localKnowledge.sources.unavailable": "{count} not ready",
+  "localKnowledge.sources.checking": "Checking",
+  "localKnowledge.sources.connected": "Connected",
   "common.cancel": "Cancel",
   "common.retry": "Retry",
   "common.dismissError": "Dismiss error",

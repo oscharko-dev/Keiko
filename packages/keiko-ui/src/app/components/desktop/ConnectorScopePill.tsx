@@ -49,13 +49,13 @@ export interface ConnectorScopePillProps {
   readonly labelsSettled?: boolean;
 }
 
-function scopeKey(scope: ChatLocalKnowledgeScope): string {
+export function scopeKey(scope: ChatLocalKnowledgeScope): string {
   return scope.kind === "capsule" ? `capsule:${scope.capsuleId}` : `set:${scope.capsuleSetId}`;
 }
 
 // The display name the catalog gave the scope. A scope it does not name reads as unavailable once
 // the catalog answered, and by its kind until then — never by its raw id (PR #3678, as the picker).
-function scopeLabel(
+export function scopeLabel(
   scope: ChatLocalKnowledgeScope,
   labels: ReadonlyMap<string, string>,
   labelsSettled: boolean,

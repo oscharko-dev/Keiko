@@ -5,6 +5,18 @@ The GitHub Release of each version carries the same text. Earlier releases keep 
 [GitHub Releases](https://github.com/oscharko-dev/Keiko/releases). How versions are numbered is
 described in the [release policy](docs/release/release-policy.md).
 
+## 1.17.1
+
+### Improved
+
+- Chat: See how many sources are connected and which need attention in one line. Open the list to inspect or remove individual sources.
+- Chat: Open Word and Excel citations to read the cited passage and its recorded location, and download the original document.
+
+### Fixed
+
+- Chat: Connecting many Knowledge Pods no longer pushes the conversation out of view.
+- Editor: Text citations now mark their indexed lines. Keiko explains when the source has changed.
+
 ## 1.17.0
 
 ### Before you update
