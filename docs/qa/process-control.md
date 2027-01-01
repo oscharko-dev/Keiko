@@ -26,7 +26,8 @@ node scripts/instrument-msa.mjs process-control             # reproduce the dete
 | **Red CI runs of pull requests**                    | decided CI run      | 0.53     | 0.70      | 6     | no                |
 | **Runs that were red, then green without a change** | decided CI run      | 0.02     | 0.06      | 3     | no                |
 
-CI reuses no proof of a pull request any more: every run on `dev` measures the merged commit. The
+CI reuses no proof of a pull request any more: every run on `dev` measures the merged commit. Where
+this page speaks of stopping proof reuse, nothing in CI acts on it any more. The
 last column records which charts counted against that reuse.
 
 - An **escaped defect** is one of: a red run on `dev` after a merge (several red workflows on one

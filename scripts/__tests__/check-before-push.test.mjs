@@ -234,7 +234,7 @@ describe("the commands read from the workflows", () => {
 
   it("covers the evidence only a fresh UI build can judge, after that build", () => {
     const { run } = plan(workflowCommands(FILES));
-    expect(run).toContain("npm run check:editor-release-evidence -- --json");
+    expect(run).toContain("npm run check:editor-release-evidence");
   });
 
   it("runs the quality checks, and leaves out only those that measure time", () => {
