@@ -19,6 +19,8 @@ import { registerWindowRender } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
 import type { UseWorkspaceResult } from "./useWorkspace.types";
 
+// Keep the frame’s default registrations from replacing this test’s render probes.
+vi.mock("../widgets", () => ({}));
 vi.mock("../WorkspaceShader", () => ({ WorkspaceShader: () => null }));
 
 const WS_LS = "keiko.workspace.v4";

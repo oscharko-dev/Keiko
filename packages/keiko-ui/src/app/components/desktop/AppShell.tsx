@@ -144,7 +144,6 @@ import { loadMissingNotice, loadMissingSetup, useMissingPartAtHand } from "./Mis
 import { askedPart, leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
 import { POD_LIST_VIEW, useWorkspaceConnectorWindows } from "./connector-windows-context";
-import "./widgets";
 import { WIN_TYPES, type WindowType } from "./windows/WindowsRegistry";
 import type { AppWindow, Connection } from "./windows/types";
 import { CHAT_TITLE_IS_DEFAULT_CFG_KEY } from "./windows/connectionUtils";
