@@ -731,6 +731,27 @@ async function gaugeBounds(page) {
       3,
     );
     for (const width of [320, 390, 900, 901, 980, 1280]) {
+      await page.setViewportSize({ width, height: 900 });
+      const offsets = await speed.locator(".sp-tl").evaluateAll((titles) =>
+        titles.map((title) => {
+          const tile = title.closest(".sp-tile");
+          if (!tile) throw new Error("Missing speed tile");
+          const rect = title.getBoundingClientRect();
+          return rect.top + rect.height / 2 - tile.getBoundingClientRect().top;
+        }),
+      );
+      assert.equal(offsets.length, 4);
+      assert.ok(Math.max(...offsets) - Math.min(...offsets) <= 1, lang + " at " + width);
+      for (const stage of await speed.locator(".sp-stage").all()) {
+        const blank = await stage.evaluate((node) => {
+          const bar = node.querySelector(".sp-comp");
+          if (!bar) throw new Error("Missing composer");
+          const frame = node.getBoundingClientRect();
+          const composer = bar.getBoundingClientRect();
+          return composer.top - frame.top - (frame.bottom - composer.bottom);
+        });
+        assert.ok(blank <= 1, "Closed gauge reserves no extra space above the composer");
+      }
       await gaugeEdges(page, width);
       await page.setViewportSize({ width, height: 900 });
       for (const face of await page.locator(".c-speed-face").all()) {
