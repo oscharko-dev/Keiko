@@ -901,3 +901,9 @@ in history accounting/compaction and the existing private recall index, and keep
 Publish staging keeps external ownership in vendor archives and the root, while the physical npm
 bundle omits equivalently promoted external edges. Preserve required/optional reachability and
 qualify project npm, isolated global npm and Yarn installs without bundling the external closure.
+
+### Editor file fidelity and Git change previews
+
+Monaco presents a single model line ending. The host retains mixed separators across edits
+and saves.
+

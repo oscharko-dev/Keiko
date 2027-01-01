@@ -58,6 +58,57 @@ type LineEndingAwareModel = Pick<UndoPreservingWritableModel, "getEOL" | "pushEO
 
 const LINE_BREAK = /\r\n|\r|\n/gu;
 
+// Monaco stores one separator for the entire model. A mixed document keeps its
+// per-line separators in the host buffer, including while the model is detached.
+function normalizedModelText(text: string, model: LineEndingAwareModel | null | undefined): string {
+  return needsLineMap(text) ? text.replace(LINE_BREAK, model?.getEOL?.() ?? "\n") : text;
+}
+
+export function needsLineMap(text: string): boolean {
+  return text.includes("\r") && /\r(?!\n)|(?<!\r)\n/u.test(text);
+}
+
+export function matchesModelText(value: string | undefined, text: string): boolean {
+  if (value === text) return true;
+  if (value === undefined || !needsLineMap(text)) return false;
+  return text.replace(LINE_BREAK, value.includes("\r\n") ? "\r\n" : "\n") === value;
+}
+
+interface LineEdit {
+  readonly range: { readonly startLineNumber: number; readonly endLineNumber: number };
+  readonly text: string;
+}
+
+// Monaco reports ranges against the previous model, last edit first. A break
+// belongs to the end of its line. Only breaks inside an edit are replaced.
+export function preserveLineBreaks(
+  previous: string,
+  value: string,
+  changes: readonly LineEdit[],
+): string {
+  if (!needsLineMap(previous)) return value;
+  const endings: readonly string[] = previous.match(LINE_BREAK) ?? [];
+  const result: string[] = [];
+  let cursor = 0;
+  const copyUntil = (end: number): void => {
+    while (cursor < end) result.push(endings[cursor++] ?? "\n");
+  };
+  // Visit earlier lines first so that all ranges still address the old model.
+  for (const { range, text } of [...changes].reverse()) {
+    const start = range.startLineNumber - 1;
+    const end = range.endLineNumber - 1;
+    const inserted = text.match(LINE_BREAK) ?? [];
+    copyUntil(start);
+    if (end - start !== inserted.length) {
+      for (const separator of inserted) result.push(separator);
+      cursor = end;
+    }
+  }
+  copyUntil(endings.length);
+  let index = 0;
+  return value.replace(LINE_BREAK, (separator) => result[index++] ?? separator);
+}
+
 function textLineEnding(text: string): "\n" | "\r\n" | null {
   if (text.includes("\r\n")) return "\r\n";
   return text.includes("\n") ? "\n" : null;
@@ -98,6 +149,10 @@ export function writeModelTextWithLineEnding(
   write: () => boolean,
   adopted?: (lineEnding: "lf" | "crlf") => void,
 ): boolean {
+  if (needsLineMap(text)) {
+    announce(normalizedModelText(text, model), true);
+    return write();
+  }
   const transition = lineEndingTransition(model, text);
   if (transition === null) {
     announce(text, true);
@@ -140,7 +195,7 @@ export function writeRetainedEditorModelValue(
     model.pushStackElement?.();
   } else {
     // `setValue` takes the line ending the text itself carries.
-    announce(text, true);
+    announce(normalizedModelText(text, model), true);
     model.setValue?.(text);
   }
 }
@@ -428,7 +483,8 @@ export class EditorModelRegistry {
     }
     const model =
       namespaceModel ?? input.namespace.createModel(input.text, input.language, input.uri);
-    if (model.getValue() !== input.text) writeRetainedEditorModelValue(model, input.text);
+    if (!matchesModelText(model.getValue(), input.text))
+      writeRetainedEditorModelValue(model, input.text);
     const entry = this.createEntry(identity, input, model);
     this.entries.set(identity, entry);
     return entry;
@@ -479,7 +535,7 @@ export class EditorModelRegistry {
     if (
       entry.attachmentCount === 0 &&
       !preserveDirtyBuffer &&
-      entry.model.getValue() !== input.text
+      !matchesModelText(entry.model.getValue(), input.text)
     ) {
       // Re-attach with newer host content (e.g. the editor remounting after an accepted agent
       // review, #3070): the retained model's undo history is the whole point of retention, so
