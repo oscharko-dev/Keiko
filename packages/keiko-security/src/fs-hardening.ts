@@ -159,15 +159,21 @@ function ancestorPathStat(
   }
 }
 
+// macOS owns the fixed root aliases. Descendants are still checked individually;
+// repository-created links (including links below the system temporary root) are refused.
+function isLinkedAncestor(ancestor: string, stat: BigIntStats | undefined): boolean {
+  if (isMacSystemAlias(ancestor, stat)) return false;
+  return stat !== undefined && (!stat.isDirectory() || stat.isSymbolicLink());
+}
+
+function ancestorFailure(kind: AncestorFailure): Error {
+  return safeFileError("manifest", kind);
+}
+
 function verifyAncestors(path: string, failure: (kind: AncestorFailure) => Error): void {
   for (const ancestor of directoryChain(dirname(resolve(path)))) {
-    const stat = ancestorPathStat(ancestor, failure);
-    // macOS owns these fixed root aliases. Descendants are still checked individually;
-    // repository-created links (including links below the system temporary root) are refused.
-    if (isMacSystemAlias(ancestor, stat)) continue;
-    if (stat !== undefined && (!stat.isDirectory() || stat.isSymbolicLink())) {
+    if (isLinkedAncestor(ancestor, ancestorPathStat(ancestor, failure)))
       throw failure("unsafe-ancestor");
-    }
   }
 }
 
@@ -189,6 +195,13 @@ export function assertSafeArtifactAncestors(path: string, artifactClass: SafeArt
 export function isRedirectedEntry(path: string): boolean {
   const named = join(realpathSync.native(dirname(path)), basename(path));
   return relative(realpathSync.native(path), named) !== "";
+}
+
+/** The same ancestor rule as `assertSafeArtifactAncestors`, asked as a question. */
+export function hasLinkedAncestor(path: string): boolean {
+  return directoryChain(dirname(resolve(path))).some((ancestor) =>
+    isLinkedAncestor(ancestor, ancestorPathStat(ancestor, ancestorFailure)),
+  );
 }
 
 function isMacSystemAlias(path: string, stat: BigIntStats | undefined): boolean {
