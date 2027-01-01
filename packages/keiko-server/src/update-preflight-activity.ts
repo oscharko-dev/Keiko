@@ -15,7 +15,6 @@ import type { ServerLogSink } from "./observability/index.js";
 import type {
   ReleaseFetchFailureReason,
   PortableAssetRedirectFailureReason,
-  PortableFetchFailureReason,
 } from "./update-preflight-portable-shared.js";
 import type { RegistryCheckFailure, RegistryOutcome } from "./update-preflight-registry.js";
 
