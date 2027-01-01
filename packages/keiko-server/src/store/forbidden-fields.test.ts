@@ -284,6 +284,7 @@ const EXPECTED_TABLES = new Set([
   "chat_answer_cuts",
   // Redacted answer text, owned by a pending question until settlement or deletion.
   "chat_answer_chunks",
+  "chat_answer_reserve",
   "coding_workbench_drafts",
   // V62 (#4213): how far each Chat has been learned, as a message position; no text.
   "chat_memory_learning",

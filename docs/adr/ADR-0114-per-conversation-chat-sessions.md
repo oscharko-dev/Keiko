@@ -345,10 +345,21 @@ completed-answer context, regeneration and delivery settlement.
 Before each SSE token can leave, the private Chat database appends its already
 redacted text to the pending question. The optional SQLite table
 `chat_answer_chunks` follows the additive answer-cut schema convention. It belongs
-to the question by cascading foreign key. Its settlement trigger clears chunks in
-the same transaction as completion, cancellation or failure. Restart recovery
-assembles the chunks in order once, before the pending-turn sweep, as a failed
-assistant row. It never submits a question to resume it.
+to the question by cascading foreign key. Settlement clears the chunks atomically
+unless a terminal assistant row needs them for history. Before the pending-turn sweep, restart
+recovery records an interrupted reply as failed. It never submits the question
+again.
+
+When an interrupted reply outgrows the space available, the fallback saves the
+checkpointed prefix and the terminal state in one transaction. The first chunk
+reserves the question's byte length plus eight SQLite pages. A state change
+can temporarily require another copy of a large question before SQLite frees
+the old pages. The extra pages cover the terminal rows and their indexes.
+If the full write fails or startup finds pending chunks, the interrupted
+assistant references the chunks under the original question. History reads
+join them in order. The fallback text stays outside the full-text indexes
+and model context. Deleting the question discards the chunks. A rollback preserves
+the checkpoint for recovery.
 
 A timed-out browser stops receiving frames at once. A plain answer already
 streaming for an admitted canonical turn may finish directly into the private

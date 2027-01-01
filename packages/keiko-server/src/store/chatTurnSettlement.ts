@@ -11,6 +11,7 @@ import {
 } from "../activity-line-fields.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import { processServerLogSink } from "../process-log-sink.js";
+import type { ChatMessage } from "./types.js";
 
 /**
  * A turn ends exactly once, but storage can refuse to record that end: a full disk that broke the
@@ -21,25 +22,23 @@ import { processServerLogSink } from "../process-log-sink.js";
 
 type EndedState = "failed" | "cancelled";
 
-interface TurnEnding<T> {
+type EndingWrite = () => ChatMessage | undefined;
+
+interface TurnEnding {
   readonly chatId: string;
   readonly storedTurnId: string;
   readonly state: EndedState;
-  readonly write: () => T;
-  /**
-   * Set when `write` also stores the text the person already saw: ends the turn without it. A disk
-   * without room for the text can still have room for this.
-   */
-  readonly writeWithoutText?: (() => void) | undefined;
+  readonly write: EndingWrite;
+  /** Retry with the published checkpoint when the whole reply does not fit. */
+  readonly fallback?: EndingWrite | undefined;
 }
 
 interface RefusedEnding {
   readonly chatId: string;
   readonly storedTurnId: string;
   readonly state: EndedState;
-  /** Answers what it stored, or nothing when the turn had no use for the text any more. */
-  readonly withText: (() => unknown) | undefined;
-  readonly plain: () => void;
+  readonly withText: EndingWrite | undefined;
+  readonly fallback: EndingWrite;
   refusals: number;
 }
 
@@ -168,7 +167,7 @@ export interface ChatTurnSettlements {
   /** Names the request a turn belongs to, so that a later recovery stays in its timeline. */
   readonly began: (storedTurnId: string, correlationId: string | undefined) => void;
   /** Runs the write that ends a turn and keeps it for a repeat when storage refuses it. */
-  readonly settle: <T>(ending: TurnEnding<T>) => T;
+  readonly settle: (ending: TurnEnding) => ChatMessage | undefined;
   /** The turn needs no ending any more: its answer is stored. */
   readonly completed: (storedTurnId: string) => void;
   /** Repeats what storage refused in this chat. A refusal leaves the reader what is stored. */
@@ -196,15 +195,19 @@ class RefusedEndings implements ChatTurnSettlements {
     if (correlationId !== undefined) this.correlations.set(storedTurnId, correlationId);
   }
 
-  public settle<T>(ending: TurnEnding<T>): T {
-    let result: T;
+  public settle(ending: TurnEnding): ChatMessage | undefined {
+    const known = this.refused.get(ending.storedTurnId);
+    // The handler follows a refused answer with failChatTurn. Use the same fallback
+    // here and on a later read so the terminal trigger cannot erase a saved prefix.
+    const write =
+      ending.fallback === undefined && known !== undefined ? known.fallback : ending.write;
+    let result: ChatMessage | undefined;
     try {
-      result = ending.write();
+      result = write();
     } catch (error) {
       if (isStorageRefusal(error)) this.keep(ending, error);
       throw error;
     }
-    const known = this.refused.get(ending.storedTurnId);
     if (known === undefined) this.completed(ending.storedTurnId);
     else this.recovered(known, result);
     return result;
@@ -239,15 +242,15 @@ class RefusedEndings implements ChatTurnSettlements {
     return [...this.refused.values()].filter((ending) => ending.chatId === chatId);
   }
 
-  private keep(ending: TurnEnding<unknown>, error: unknown): void {
-    const { chatId, storedTurnId, state, write, writeWithoutText } = ending;
+  private keep(ending: TurnEnding, error: unknown): void {
+    const { chatId, storedTurnId, state, write, fallback } = ending;
     // A plain ending follows a refused one that carries the text; the text stays kept.
     const known = this.refused.get(storedTurnId) ?? {
       chatId,
       storedTurnId,
       state,
-      withText: writeWithoutText === undefined ? undefined : write,
-      plain: writeWithoutText ?? write,
+      withText: fallback === undefined ? undefined : write,
+      fallback: fallback ?? write,
       refusals: 0,
     };
     this.refused.set(storedTurnId, known);
@@ -255,12 +258,12 @@ class RefusedEndings implements ChatTurnSettlements {
     logRefused(known, this.correlations.get(storedTurnId), error);
   }
 
-  // The same two steps as the request that ended the turn: with the text, then without it.
+  // The same two steps as the request that ended the turn: with all the text, then with what fits.
   private repeat(ending: RefusedEnding): Refusal | undefined {
     if (ending.withText !== undefined) {
       if (this.attempt(ending, ending.withText) === undefined) return undefined;
     }
-    return this.attempt(ending, ending.plain);
+    return this.attempt(ending, ending.fallback);
   }
 
   private attempt(ending: RefusedEnding, write: () => unknown): Refusal | undefined {
@@ -268,9 +271,9 @@ class RefusedEndings implements ChatTurnSettlements {
     try {
       stored = write();
     } catch (error) {
-      // Not a matter of space or access: repeating the plain ending would only fail again and hold
+      // Not a matter of space or access: repeating the fallback would only fail again and hold
       // up every later question of the chat. It is given up, and the next start settles the turn.
-      const abandoned = write === ending.plain && !isStorageRefusal(error);
+      const abandoned = write === ending.fallback && !isStorageRefusal(error);
       ending.refusals += 1;
       const correlationId = this.correlations.get(ending.storedTurnId);
       logRefused(ending, correlationId, error, abandoned);

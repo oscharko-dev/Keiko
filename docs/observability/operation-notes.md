@@ -2225,12 +2225,13 @@ Chat stream diagnostic path. Neither path records the answer text.
 When storage also refuses to record that a turn ended, as a full disk does, the ending is kept in
 memory and repeated before that Chat's messages or draft are read again or something is sent in it,
 so the question does not stay running until the next start. Text the person had already seen is tried
-first; if there is no room for it, the turn ends without it. A repeat that fails for another reason
+first. If that fails, the store retries with the checkpointed prefix in publication order.
+Only a turn without a matching checkpoint falls back to ending without text. A repeat that fails for another reason
 than storage is given up, is always recorded with `abandoned`, and leaves the turn to the next start.
 
 `chat.turn.settlement-refused` records refused attempts, with the error class and Keiko's stack
 frames, each time their number has doubled (1, 2, 4 and so on), so that a disk that stays full does
-not write a line per read. An attempt with the text and one without it count separately.
+not write a line per read. The full write and the fallback count separately.
 `answerWaiting` says that such text is still kept in memory. `chat.turn.settlement-recovered` records
 the attempt that went through: `refusalCount` is the number of refused attempts before it, and
 `answerKept` says whether the text was stored. Text that was waiting and is not kept is lost. Both
