@@ -4227,3 +4227,58 @@ run-memory ledger, which is shared on purpose so start context and recalls of on
   memory, `possible` when a live run's provenance is incomplete or a run gave way before it
   settled. The person reads that the running task keeps (or may keep) what it already received
   until its run ends and that its next continuation starts fresh.
+
+## Workbench transcript contracts (#4931, FU-1221-30.3)
+
+### Find across retained messages
+
+Find currently searches the messages loaded in this window. A task may have more saved pages.
+The unit of search is one visible user or assistant message, including a message inside a collapsed
+turn. When Find covers retained history, keep the query in the window and walk the existing
+operator-owned Coding History pages for the selected task. Sending a query to the server would
+expose search text and require a second implementation of matching. Use the same matcher on each
+page as on live text. Exclude hidden content, tool payloads and private reasoning. Keep the query,
+matched text and positions out of the Activity Log and evidence.
+
+- Follow the opaque `before` cursor in order, within the existing page and memory limits. Start
+  with the loaded lists. Count each message ID once across live and saved copies, in transcript
+  order. Keep the selected match anchored to its message and occurrence as pages arrive. A jump
+  reveals the matching turn and loads its page before moving focus.
+- Bind each search walk to one window, task, query and history revision. Cancel on change or close.
+  Discard late search results. A manual page read is independent of the query. Filter its messages
+  with the current query when the same task and revision are still selected. When the saved
+  revision changes, restart from the newest page. A cursor locates a page and cannot prove a
+  stable revision.
+- Require all lists to settle for that query and the final page to have no earlier cursor before
+  reporting an exhaustive result. A repeated cursor, a failed read, an outstanding page or a
+  `truncated` projection with missing text leaves coverage partial. Keep confirmed matches usable,
+  label the scope and offer a retry where possible. Retention defines the oldest searchable text.
+
+### Summaries of historical turns
+
+The server owns each settled summary. Bind it to the operator's task, run ID, user turn ID and the
+revision of the evidence for that turn. A verification continuation belongs to its initiating
+request. A new human request starts a new turn even within the same run. Keep the settlement
+outcome, elapsed time, verification results and per-file additions and deletions as facts of that
+revision. Preserve partial file lists and unavailable counts. A known zero requires a complete
+observation. A missing fact stays unknown.
+
+Show a summary only with its matching transcript revision. A late correction replaces that
+turn's facts together. Another run's current diff, elapsed time or green check cannot fill a gap.
+For older records without a trustworthy boundary and for imported transcripts, show the available
+conversation and omit unsupported facts. Historical summaries are read-only. Undo and Restore
+require the live runtime's own current target and checks. A historical count grants no authority.
+
+### Acceptance cases
+
+1. Save 205 messages at one timestamp. Put the only match in the oldest five. The initial page
+   yields a partial miss. Following its cursor finds one result. Replay the newest message in the
+   live list and saved page and confirm it counts once. Try the cursor with a different task or
+   operator and require refusal.
+2. Hold a search result and switch tasks or edit the query before releasing it. The obsolete reply
+   changes neither count nor focus. Repeat with a failed page and verify that retry can complete
+   the same search without losing the current match.
+3. Edit one file twice across two requests. Fail the first check and pass the second. Reload and
+   page back. Each summary must keep its own counts and outcome, even after a later edit to that
+   file. Replay an obsolete revision, then remove the first record's counts. The stale facts stay
+   hidden and the missing counts stay unknown. Only the newest eligible turn can offer Undo.
