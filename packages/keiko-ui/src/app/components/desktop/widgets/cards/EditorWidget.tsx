@@ -295,6 +295,8 @@ function dispatchEditorShortcut(
 ): boolean {
   if (commandId === "workspace.commands") return dispatchCommands(trigger);
   if (commandId === "open-editor-settings") return dispatchOpenEditorSettings(trigger);
+  if (!host.canSplit && (commandId === "view.splitRight" || commandId === "view.splitDown"))
+    return false;
   if (commandId === "view.splitRight") host.splitActive("row");
   else if (commandId === "view.splitDown") host.splitActive("column");
   else if (commandId === "view.closeSplit") host.closeActiveSplit();
@@ -429,6 +431,7 @@ function PaneActions({ pane, showClose, splitPane, closePane }: PaneActionsProps
         aria-label={tUi("editor.ui.splitRight", {
           file: pane.activeFile || tUi("editor.ui.editor"),
         })}
+        disabled={pane.openFiles.length < 2}
         onClick={() => splitPane(pane.id, "row")}
       >
         <SplitIcon size={14} />
@@ -439,6 +442,7 @@ function PaneActions({ pane, showClose, splitPane, closePane }: PaneActionsProps
         aria-label={tUi("editor.ui.splitDown", {
           file: pane.activeFile || tUi("editor.ui.editor"),
         })}
+        disabled={pane.openFiles.length < 2}
         onClick={() => splitPane(pane.id, "column")}
       >
         <PanelDownIcon size={14} />
@@ -1745,6 +1749,7 @@ export function EditorWidget({
       root: workspaceRoot,
       activePaneId: layout.activePaneId,
       paneCount: editorLayoutPaneIds(layout).length,
+      canSplit: currentPane.openFiles.length > 1,
       activeFile: activeFile.length > 0 ? activeFile : null,
       closedTabCount: closedTabsRef.current.length,
       dirtyCount: dirtyFileList.length,
@@ -1778,6 +1783,7 @@ export function EditorWidget({
       activeFile,
       closeActivePane,
       closeActiveTab,
+      currentPane,
       dirtyFileList.length,
       layout,
       nextTab,

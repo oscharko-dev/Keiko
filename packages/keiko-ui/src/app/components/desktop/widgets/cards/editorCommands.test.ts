@@ -26,6 +26,7 @@ function fakeHost(overrides: Partial<EditorPaletteHost> = {}): EditorPaletteHost
   return {
     root: "/repo",
     activePaneId: "pane-1",
+    canSplit: true,
     paneCount: 1,
     activeFile: "src/a.ts",
     closedTabCount: 0,
@@ -73,7 +74,7 @@ describe("editor command registry", () => {
   it("exposes only commands whose host preconditions are satisfied", () => {
     // No active file, no resolvable target: tab/split/save all require an active file, so only the
     // Problems entry and workspace-wide run commands remain.
-    const emptyHost = fakeHost({ activeFile: null, verifiableTarget: null });
+    const emptyHost = fakeHost({ activeFile: null, canSplit: false, verifiableTarget: null });
     expect(availablePaletteCommands(emptyHost).map((command) => command.id)).toEqual([
       "editor.openProblems",
       "run.typecheck",
@@ -82,6 +83,9 @@ describe("editor command registry", () => {
       "verification.revokeWorkspaceScriptTrust",
     ]);
 
+    expect(
+      availablePaletteCommands(fakeHost({ canSplit: false })).map((command) => command.id),
+    ).not.toContain("view.splitRight");
     const fullHost = fakeHost({ paneCount: 2, closedTabCount: 1, dirtyCount: 1 });
     expect(availablePaletteCommands(fullHost).map((command) => command.id)).toEqual([
       "view.splitRight",

@@ -905,7 +905,8 @@ qualify project npm, isolated global npm and Yarn installs without bundling the 
 ### Editor file fidelity and Git change previews
 
 Monaco presents a single model line ending. The host retains mixed separators across edits
-and saves.
+and saves. Unsupported previews offer a UTF-8 copy as the next step for text. A split moves
+one open tab to another pane and requires a second tab in the source pane.
 
 Stage hunk acts on the on-disk change shown in the unstaged gutter preview. The local stage
 route accepts one literal tracked file and one selector. The existing stage policy, approval,
