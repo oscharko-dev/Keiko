@@ -3,13 +3,12 @@
 # pull-request runs or unstable tests rise, and whether a scheduled quality run is missing. Alarms go
 # to one permanent issue, one comment each.
 #
-# An open alarm leaves the run green: it is no fault of the commit. Red means that nobody measured. Only
-# the job `Local proofs may count` permits a local proof; with a stopping alarm it is skipped.
+# An open alarm leaves the run green: it is no fault of the commit. Red means that nobody measured.
 #
 # `workflow_run` is the only trigger GitHub offers for "this check has finished"; on the push itself no
 # result exists yet. CodeQL was the last check of 15 of the 20 merges before 2026-12-22 04:48Z. One
 # start per merge keeps the requests below the hourly limit; a check that ends later is judged by the
-# next measurement, so until then the permission says nothing about that check.
+# next measurement.
 # Of the triggering run only its origin is read, nothing is executed: the checkout is always `dev`.
 #
 # It reads metadata only, never a log, an artifact or a pull request's code. No `npm ci`: the report
@@ -49,8 +48,6 @@ jobs:
     # A healthy measurement takes 15 seconds to about two minutes. The limits of the steps add up to less
     # than this one: when the job itself runs out of time, GitHub cancels it and no alarm step runs.
     timeout-minutes: 20
-    outputs:
-      calm: ${{ steps.measure.outputs.calm }}
     permissions:
       actions: read
       # Why a failed job never started stands in its annotation, which `actions` does not cover.
@@ -85,13 +82,9 @@ jobs:
           set +e
           node scripts/report-process-control.mjs --publish
           code=$?
-          # A word: `== '0'` compares numbers, and an unset output could count as 0.
-          if [ "${code}" -eq 0 ]; then
-            echo "calm=yes" >> "${GITHUB_OUTPUT}"
-          fi
           # Exit 3 is a measured alarm. It is on the notice board and in the summary of this run.
           if [ "${code}" -eq 3 ]; then
-            echo "::warning title=Process control alarm::No local proof may replace a check on GitHub. ${NOTICE_BOARD}"
+            echo "::warning title=Process control alarm::See the notice board: ${NOTICE_BOARD}"
             exit 0
           fi
           exit "${code}"
@@ -113,7 +106,7 @@ jobs:
             | jq -r --arg marker "${marker}" \
               '.[] | select(.user.login == "github-actions[bot]" and (.body | startswith($marker))) | .id')"
           if [ -z "${open}" ]; then
-            body="$(printf '%s\n### Alarm: the process control could not measure\n\n- %s\n\n**Reaction:** repair the measurement. Until the next one succeeds nobody knows whether defects rise.\n\nWhile it is open, no local proof replaces a check on GitHub.\n\nThis alarm closes by itself with the next successful measurement.\n' \
+            body="$(printf '%s\n### Alarm: the process control could not measure\n\n- %s\n\n**Reaction:** repair the measurement. Until the next one succeeds nobody knows whether defects rise.\n\nThis alarm closes by itself with the next successful measurement.\n' \
               "${marker}" "${RUN_URL}")"
             gh api -X POST "repos/${GITHUB_REPOSITORY}/issues/${issue}/comments" -f body="${body}" --silent
           fi
@@ -127,15 +120,3 @@ jobs:
           esac
           page="$(printf '%s%s\n\n%s\n' "${note}" "${RUN_URL}" "${page}")"
           gh api -X PATCH "repos/${GITHUB_REPOSITORY}/issues/${issue}" -f body="${page}" --silent
-
-  # The lock on proof reuse (docs/qa/process-control.md). Skipped is not a permission.
-  permit:
-    name: Local proofs may count
-    needs: measure
-    if: ${{ needs.measure.outputs.calm == 'yes' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions: {}
-    steps:
-      - name: Say what this success means
-        run: echo "Measured, and no open alarm stops local proofs."

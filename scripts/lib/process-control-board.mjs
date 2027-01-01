@@ -162,7 +162,7 @@ function alarmBody(alarm) {
     ...alarm.evidence.map((line) => `- ${linked(line)}`),
     "",
     `**Reaction:** ${alarm.reaction}`,
-    alarm.stopsReuse ? "\nWhile it is open, no local proof replaces a check on GitHub.\n" : "",
+    alarm.stopsReuse ? "\nStart no further gate change while it is open.\n" : "",
     ...close,
     "",
   ].join("\n");
