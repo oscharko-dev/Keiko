@@ -103,6 +103,12 @@ test("speed gauge examples use the Lift glyph stroke", () => {
     /\.c-speed svg\s*\{[^}]*stroke-width: ([0-9.]+);/u,
   )?.[1];
   assert.equal(width, stroke);
+  const gauges = read("components.html").matchAll(
+    /<svg\b[^>]*stroke-width="([0-9.]+)"[^>]*>\s*<path class="dial"/gu,
+  );
+  const widths = Array.from(gauges, (match) => match[1]);
+  assert.ok(widths.length > 0);
+  for (const inline of widths) assert.equal(inline, stroke);
 });
 
 test("speed gauge track uses readable secondary ink", () => {
