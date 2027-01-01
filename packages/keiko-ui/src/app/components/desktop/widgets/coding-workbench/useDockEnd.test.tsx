@@ -144,6 +144,16 @@ describe("useDockEnd", () => {
     expect(screen.getByTestId("dock").scrollTop).toBe(0);
   });
 
+  it("leaves the next move alone when a scroll came with the new size", () => {
+    render(<Dock />);
+    grow(180);
+    resizeDock(120);
+    scrollTo(40);
+    expect(screen.getByTestId("dock").scrollTop).toBe(180);
+    scrollTo(20);
+    expect(screen.getByTestId("dock").scrollTop).toBe(20);
+  });
+
   // Firefox and Chromium, 2026-12-22: opening the repository list removed a line and put it back in
   // one frame. The dock stayed 21 px short of its end, and the controls stood below the window's edge.
   it.each<[string, () => unknown]>([
