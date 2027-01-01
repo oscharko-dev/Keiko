@@ -356,7 +356,9 @@ function settlementAuthority(
   const refused = (): boolean => {
     // A cookie can be withdrawn during a memory read, before the next heartbeat.
     if (!isDetachedRequestResponse(ctx.res)) endSseStreamIfAuthorityEnded(ctx.res);
-    return requestIsAborted(signal) || (deps.chatTurnBrowserSessionEnded?.() === true && !expired());
+    return (
+      requestIsAborted(signal) || (deps.chatTurnBrowserSessionEnded?.() === true && !expired())
+    );
   };
   return { expired, refused };
 }
@@ -395,12 +397,7 @@ async function persistStreamedTurn(
     correlationId,
   );
   const updatedChat = commitChatAfterTurn(deps, chat, request, modelId, correlationId);
-  const [user, saved] = completeDesktopChatTurn(
-    deps,
-    prepared,
-    userMessage,
-    createdAssistant,
-  );
+  const [user, saved] = completeDesktopChatTurn(deps, prepared, userMessage, createdAssistant);
   if (!expired()) {
     const source = { ...request, sourceMessageId: userMessage.id };
     retainDeliveredTurnImages(deps, request, correlationId);

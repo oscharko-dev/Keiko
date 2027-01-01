@@ -5908,51 +5908,59 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
-  it.each([false, true])("settles the dispatched answer privately after expiry (signed out: %s)", async (signedOut) => {
-    const tail = "final paragraph";
-    const chatId = seedChat();
-    const req = makeReq({
-      chatId,
-      projectPath: projectDir,
-      content: "Question",
-      clientTurnId: "expiry",
-    });
-    const captured = captureResWithEvents();
-    Object.assign(captured.res, { req });
-    let live = true;
-    let runOut = false;
-    bindRequestStreamAuthority(
-      req,
-      () => live,
-      "session",
-      () => runOut,
-    );
-    const model: ModelPort = {
-      call: () => Promise.resolve(normalizedResponse("Buffered answer")),
-      async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
-        request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
-        yield await Promise.resolve({ type: "delta" as const, token: "Visible text.\n\nHeldTail" });
-        live = false;
-        runOut = true;
-        endSseStreamIfAuthorityEnded(captured.res);
-        if (signedOut) runOut = false;
-        yield { type: "delta", token: tail };
-        yield { type: "done", response: normalizedResponse("Visible text.\n\nHeldTail" + tail) };
-      },
-    };
-    await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
-    expect(captured.destroyed).toBe(true);
-    expect(captured.writes.join("")).not.toContain("HeldTail");
-    expect(captured.writes.join("")).not.toContain("event: done");
-    if (signedOut) {
-      expect(store.listMessages(chatId)).toMatchObject([{ role: "user", turnState: "cancelled" }]);
-      return;
-    }
-    expect(store.listMessages(chatId)).toMatchObject([
-      { role: "user", turnState: "completed" },
-      { role: "assistant", content: "Visible text.\n\nHeldTail" + tail },
-    ]);
-  });
+  it.each([false, true])(
+    "settles the dispatched answer privately after expiry (signed out: %s)",
+    async (signedOut) => {
+      const tail = "final paragraph";
+      const chatId = seedChat();
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        content: "Question",
+        clientTurnId: "expiry",
+      });
+      const captured = captureResWithEvents();
+      Object.assign(captured.res, { req });
+      let live = true;
+      let runOut = false;
+      bindRequestStreamAuthority(
+        req,
+        () => live,
+        "session",
+        () => runOut,
+      );
+      const model: ModelPort = {
+        call: () => Promise.resolve(normalizedResponse("Buffered answer")),
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield await Promise.resolve({
+            type: "delta" as const,
+            token: "Visible text.\n\nHeldTail",
+          });
+          live = false;
+          runOut = true;
+          endSseStreamIfAuthorityEnded(captured.res);
+          if (signedOut) runOut = false;
+          yield { type: "delta", token: tail };
+          yield { type: "done", response: normalizedResponse("Visible text.\n\nHeldTail" + tail) };
+        },
+      };
+      await handleSendDesktopChatStream(routeContext(req, captured.res), deps(model));
+      expect(captured.destroyed).toBe(true);
+      expect(captured.writes.join("")).not.toContain("HeldTail");
+      expect(captured.writes.join("")).not.toContain("event: done");
+      if (signedOut) {
+        expect(store.listMessages(chatId)).toMatchObject([
+          { role: "user", turnState: "cancelled" },
+        ]);
+        return;
+      }
+      expect(store.listMessages(chatId)).toMatchObject([
+        { role: "user", turnState: "completed" },
+        { role: "assistant", content: "Visible text.\n\nHeldTail" + tail },
+      ]);
+    },
+  );
 
   it("recovers the published prefix after restart before the provider settles", async () => {
     store.close();
