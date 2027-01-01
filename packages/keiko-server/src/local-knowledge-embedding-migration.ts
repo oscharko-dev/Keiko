@@ -695,16 +695,11 @@ async function reembedAndCutOver(
 ): Promise<RunEndReason | undefined> {
   let round = 0;
   const isAborted = (): boolean => signal.aborted;
-  // Each attempt stays recorded until an observed change reopens that Pod.
-  const attempted = new Set<string>();
-  if (recovering) {
-    for (const pod of listEmbeddingMigrationPods(store)) {
-      if (requiresHumanRetry(pod)) attempted.add(String(pod.capsuleId));
-    }
-  }
-  const enrolledAtStart = new Set(
-    listEmbeddingMigrationPods(store).map((pod) => String(pod.capsuleId)),
-  );
+  // Every attempt stays recorded until an observed change reopens that Pod.
+  const enrolled = listEmbeddingMigrationPods(store);
+  const refused = recovering ? enrolled.filter(requiresHumanRetry) : [];
+  const attempted = new Set(refused.map((pod) => String(pod.capsuleId)));
+  const enrolledAtStart = new Set(enrolled.map((pod) => String(pod.capsuleId)));
   for (;;) {
     const reachable = await reembedPendingPods({
       deps,
@@ -1097,6 +1092,17 @@ function readyForCutover(pod: EmbeddingMigrationPodStatus): boolean {
   );
 }
 
+function cutoverEligible(
+  run: EmbeddingMigrationRun | undefined,
+  starting: boolean,
+  recorded: CentralEmbeddingModel | undefined,
+  target: CentralEmbeddingModel | undefined,
+  pods: readonly EmbeddingMigrationPodStatus[],
+): boolean {
+  if (run === undefined || starting || run.state === "failed") return false;
+  return isSameCentralModel(recorded, target) && pods.every(readyForCutover);
+}
+
 export function embeddingMigrationStatus(
   deps: UiHandlerDeps,
   store: KnowledgeStore,
@@ -1135,12 +1141,7 @@ export function embeddingMigrationStatus(
     ...keepsWorkField(target, recorded),
     pods,
     totals: migrationTotals(pods),
-    canCutOver:
-      run !== undefined &&
-      !starting &&
-      run.state !== "failed" &&
-      isSameCentralModel(recorded, target) &&
-      pods.every(readyForCutover),
+    canCutOver: cutoverEligible(run, starting, recorded, target, pods),
   };
 }
 

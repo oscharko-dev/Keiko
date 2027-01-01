@@ -28,8 +28,8 @@ export interface CentralEmbeddingModel {
 
 const FINGERPRINTED_PROVIDER_PREFIX = "openai-compatible:";
 
-// Pods indexed before the endpoint fingerprint existed store a generic provider label. They stay
-// comparable by model id alone; a fingerprinted label must name the same endpoint.
+// A legacy label cannot identify an endpoint. Model id still has to match. Known dimensions
+// and metric are independent of this endpoint check for both generations of label.
 export function storedEmbeddingProviderMatches(
   storedProvider: string,
   configuredProvider: string,

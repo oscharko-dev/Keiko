@@ -100,12 +100,14 @@ export interface EmbeddingMigrationPodStatus {
   readonly externalEmbeddingsDenied?: boolean;
 }
 
-export interface EmbeddingMigrationTotals {
+// Pod totals use the same counting units as each row.
+export interface EmbeddingMigrationTotals extends Pick<
+  EmbeddingMigrationPodStatus,
+  "documentCount" | "chunkCount"
+> {
   readonly podCount: number;
   readonly readyPodCount: number;
   readonly failedPodCount: number;
-  readonly documentCount: number;
-  readonly chunkCount: number;
   readonly embeddedCount: number;
 }
 

@@ -2832,6 +2832,14 @@ to fit the model (`trimmed`) or could not fit a single one (`refused`), with the
 the prompt size and the input budget.
 `client.knowledge-catalog.unavailable` records the six counts of a Knowledge Pod picker that offered
 no usable pod (pods, ready pods, sets, bound, missing, not ready), never a name, path or id.
+
+`search.central-embedding-refused` records a Pod that retrieval excluded from the central model’s
+search. Older provider labels carry no endpoint fingerprint. For those labels Keiko compares only
+the model id when checking the connection. A matching id can therefore pass after an endpoint move.
+A fingerprinted label must match the configured endpoint. A known mismatch in vector dimensions or
+metric still excludes the Pod under either label. The absence of a refusal cannot establish which
+endpoint produced a legacy index.
+
 `search.knowledge-pod.ranked` counts observed group frequencies above the scope size in
 `excessiveGroupCount` before bounding their weights. It records one completed Knowledge Pod search, the question's own or a
 follow-up one, under the correlation its caller passes: mode, strategy and duration, the admitted and
