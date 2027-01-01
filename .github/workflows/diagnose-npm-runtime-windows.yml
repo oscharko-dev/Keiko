@@ -74,6 +74,8 @@ jobs:
           $sha = (Get-FileHash -Algorithm SHA256 $archive).Hash.ToLowerInvariant()
           if (-not $sha.StartsWith('82283aa3')) { throw "Unexpected root archive $sha" }
           $receipt = Join-Path $env:RUNNER_TEMP "npm-runtime-receipt.json"
+          $trace = ([Uri](Join-Path $env:GITHUB_WORKSPACE ".diagnosis/scripts/diagnose/trace-git-spawns.mjs")).AbsoluteUri
+          $env:NODE_OPTIONS = "--import $trace"
           node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-release windows-x64 $receipt $archive $sha 2>&1 |
             Tee-Object -FilePath (Join-Path $env:KEIKO_DIAG_DIR "output.txt")
           exit $LASTEXITCODE
