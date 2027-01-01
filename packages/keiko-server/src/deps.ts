@@ -2036,6 +2036,18 @@ function tryGatewayStorageRevision(path: string): GatewayStorageRevision | undef
   }
 }
 
+// What a start runs with when its configuration file did not load.
+function environmentOnlyConfiguration(
+  env: EnvSource,
+  path: string,
+  loadFailed: boolean,
+): ResolvedGatewayConfiguration {
+  const config = resolveEnvOnlyConfig(env);
+  // A first start names the file it will write: nothing stored is not an unreadable connection.
+  const configUnreadable = loadFailed && existsSync(path);
+  return { config, configPresent: config !== undefined, configUnreadable };
+}
+
 // Loads the config without leaking the path or any secret on failure: a missing/invalid config file
 // falls back to KEIKO_MODEL_* env wiring when present, otherwise it is a normal "no config" state.
 // Only a missing local file is that normal state; every other load failure is recorded.
@@ -2080,18 +2092,7 @@ function resolveConfig(
       recordConfigLoadIssue(error, failure);
     }
     const config = resolveEnvOnlyConfig(env);
-    // A first start names the file it will write: nothing stored is not an unreadable connection.
-    const configUnreadable = unreadable && !isAbsentFile(path);
-    return { config, configPresent: config !== undefined, configUnreadable };
-  }
-}
-
-// Only a proven absence counts; a file that cannot even be inspected stays unreadable.
-function isAbsentFile(path: string): boolean {
-  try {
-    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
-  } catch {
-    return false;
+    return environmentOnlyConfiguration(env, path, unreadable);
   }
 }
 

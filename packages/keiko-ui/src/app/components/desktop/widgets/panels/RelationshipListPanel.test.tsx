@@ -188,10 +188,11 @@ describe("RelationshipListPanel", () => {
         />
       </I18nProvider>,
     );
-    expect(await screen.findByTestId("list-empty")).toHaveTextContent("Keine aktiven Beziehungen");
-    await waitFor(() =>
-      expect(screen.getByTestId("list-empty")).not.toHaveTextContent(/No active relationships/iu),
-    );
+    await waitFor(() => {
+      const empty = screen.getByTestId("list-empty");
+      expect(empty).toHaveTextContent("Keine aktiven Beziehungen");
+      expect(empty).not.toHaveTextContent(/No active relationships/iu);
+    });
   });
 
   describe("empty state", () => {
