@@ -38,6 +38,7 @@ function reportDraftFailure(
   action: "read" | "save",
 ): void {
   entry.refusedAt = isBrowserSessionWait(error) ? performance.now() : undefined;
+  entry.readOnly = error instanceof ApiError && error.code === "STORAGE_READ_ONLY";
   entry.diskFull = error instanceof ApiError && error.code === "STORAGE_FULL";
   entry.phase = failurePhase(error, action);
   entry.conflict ||= entry.phase === "conflict";

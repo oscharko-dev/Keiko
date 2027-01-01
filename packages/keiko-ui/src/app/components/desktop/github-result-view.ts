@@ -39,6 +39,7 @@ const READ_REFUSALS = hintTable({
   "githubResults.targetNotFound": "github-target-not-found",
   "githubReview.pageExpired": "review-page-expired",
   "githubResults.ssoRequired": "sso-authorization-required",
+  "githubResults.unreachable": "unreachable",
   "githubResults.githubUnavailable": "github-unavailable",
   "githubResults.ipAllowList": "ip-allow-list-blocked",
 });
@@ -52,6 +53,7 @@ const WRITE_REFUSALS = hintTable({
   "githubChange.repeatBlocked": "identity-conflict reply-already-attempted",
   "githubChange.interrupted": "internal aborted",
   "githubChange.invalidRequest": "unknown-operation invalid-arguments",
+  "githubChange.issueStatePresent": "issue-state-present",
   "githubChange.unknown": "outcome-unknown",
   "githubChange.mergeBlocked": "merge-blocked",
   "githubChange.requireConfirmation": "confirmation-required",

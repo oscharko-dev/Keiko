@@ -7,7 +7,15 @@
  * DOM/Monaco edges are touched only inside the returned callbacks/effect, never at module scope.
  */
 import { type OnChange, type OnMount } from "@monaco-editor/react";
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from "react";
+import {
+  useCallback,
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type RefObject,
+} from "react";
 
 import { buildSaveRequest } from "./save-state.js";
 import { createTypedTextLedger, type TypedTextLedger } from "./typed-text-ledger.js";
@@ -80,6 +88,9 @@ import {
 } from "./inline-completion-telemetry.js";
 import { deriveLargeFileMode } from "./large-file-mode.js";
 import {
+  needsLineMap,
+  matchesModelText,
+  preserveLineBreaks,
   attachRetainedEditorModel,
   EditorModelOwnershipError,
   updateRetainedEditorModelProtection,
@@ -114,6 +125,7 @@ type CallHierarchyResultHandler = (response: EditorCallHierarchyResponse) => voi
 
 interface ProgrammaticEditorChange {
   readonly text: string;
+  readonly bufferText?: string;
   readonly origin?: EditorChangeOrigin;
   readonly suppress?: boolean;
 }
@@ -279,6 +291,42 @@ function useSaveEmitter(
   }, [editorRef, typed]);
 }
 
+// A second keystroke can arrive before the first host render.
+function pendingText(
+  typed: TypedTextLedger | undefined,
+  bufferText: string | undefined,
+): string | undefined {
+  return typed?.newest() ?? bufferText;
+}
+
+interface MixedLineHistory {
+  initial?: string;
+  beforeJoin?: string;
+}
+
+// Monaco normalizes even the text it reinserts on undo. Keep at most two
+// buffers per open editor, independently of the number of keystrokes.
+function editBufferValue(
+  previous: string | undefined,
+  value: string,
+  event: Parameters<OnChange>[1] | undefined,
+  history: MixedLineHistory,
+): string {
+  if (previous === undefined || event === undefined) return value;
+  if (event.isUndoing || event.isRedoing) {
+    const remembered = [history.beforeJoin, history.initial].find(
+      (candidate) => candidate !== undefined && matchesModelText(value, candidate),
+    );
+    if (remembered !== undefined) return remembered;
+  }
+  if (!needsLineMap(previous)) return value;
+  if (event.changes.some((change) => change.range.startLineNumber !== change.range.endLineNumber)) {
+    history.initial ??= previous;
+    history.beforeJoin = previous;
+  }
+  return preserveLineBreaks(previous, value, event.changes);
+}
+
 // Exported for the per-keystroke allocation regression test (GEN-PERF-EDITOR-005): the hot-path
 // change handler must reuse the module-scope encoder and never construct a fresh `TextEncoder` per
 // change. Not part of the public package surface.
@@ -287,19 +335,29 @@ export function useChangeHandler(
   readOnly: boolean,
   programmaticChangeRef?: ProgrammaticEditorChangeRef,
   typed?: TypedTextLedger,
+  bufferText?: string,
+  documentUri?: string,
 ): OnChange {
+  const undo = useRef<MixedLineHistory>({});
+  useEffect(() => {
+    undo.current = {};
+  }, [documentUri]);
   return useCallback<OnChange>(
-    (value): void => {
+    (value, event): void => {
       if (value === undefined || readOnly) {
         return;
       }
       const programmatic = consumeProgrammaticChange(value, programmaticChangeRef);
       if (programmatic?.suppress === true) return;
       const origin = programmatic?.origin ?? "human";
-      typed?.report(value);
-      onContentChange({ text: value, sizeBytes: CHANGE_UTF8_ENCODER.encode(value).length }, origin);
+      const text =
+        programmatic === null
+          ? editBufferValue(pendingText(typed, bufferText), value, event, undo.current)
+          : (programmatic.bufferText ?? value);
+      typed?.report(text);
+      onContentChange({ text, sizeBytes: CHANGE_UTF8_ENCODER.encode(text).length }, origin);
     },
-    [readOnly, onContentChange, programmaticChangeRef, typed],
+    [readOnly, onContentChange, programmaticChangeRef, typed, bufferText],
   );
 }
 
@@ -333,7 +391,7 @@ function modelAlreadyHoldsHostEdit(
   editor: NonNullable<EditorRefs["editorRef"]["current"]>,
   text: string,
 ): boolean {
-  return editor.getModel?.()?.getValue() === text;
+  return matchesModelText(editor.getModel?.()?.getValue(), text);
 }
 
 function applyHostEditRequest(
@@ -356,7 +414,7 @@ function applyHostEditRequest(
     request.text,
     (value, final) => {
       programmaticChangeRef.current = final
-        ? { text: value, origin: request.origin }
+        ? { text: value, bufferText: request.text, origin: request.origin }
         : { text: value, suppress: true };
     },
     () => editor.executeEdits?.("keiko.host-edit", [{ range, text: request.text }]) ?? false,
@@ -474,7 +532,7 @@ function syncControlledModel(
   sync: ControlledModelSync,
 ): void {
   const expected = sync.syncChange.text;
-  if (model.getValue() === expected || model.setValue === undefined) {
+  if (matchesModelText(model.getValue(), expected) || model.setValue === undefined) {
     sync.typed.settle(expected);
     return;
   }
@@ -484,7 +542,7 @@ function syncControlledModel(
   // buffer state (`expected`) catches up on its own commit. Writing the stale `expected`
   // back now would put a new → old → new pair on the undo stack, so the second keyboard
   // undo would return to the host-edit text instead of moving further back (#3071 review).
-  if (sync.ownedText !== undefined && model.getValue() === sync.ownedText) return;
+  if (sync.ownedText !== undefined && matchesModelText(model.getValue(), sync.ownedText)) return;
   sync.typed.settle(expected);
   writeControlledModelValue(
     model,
@@ -506,8 +564,23 @@ function useTypedTextSettlement(
   }, [props.fileModel.identity.uri, typed]);
   useEffect(() => {
     const expected = props.buffer.content.text;
-    if (refs.editorRef.current?.getModel?.()?.getValue() === expected) typed.settle(expected);
+    if (matchesModelText(refs.editorRef.current?.getModel?.()?.getValue(), expected))
+      typed.settle(expected);
   });
+}
+
+function forMountedModel(syncIfMounted: () => boolean): () => void {
+  let frame: number | null = null;
+  let cancelled = false;
+  const syncWhenMounted = (): void => {
+    if (cancelled || syncIfMounted()) return;
+    frame = window.requestAnimationFrame(syncWhenMounted);
+  };
+  syncWhenMounted();
+  return (): void => {
+    cancelled = true;
+    if (frame !== null) window.cancelAnimationFrame(frame);
+  };
 }
 
 function useControlledModelValueSync(
@@ -517,16 +590,16 @@ function useControlledModelValueSync(
   typed: TypedTextLedger,
 ): void {
   const reconciledHostEditIdRef = useRef<string | null>(null);
-  useEffect(() => {
+  const session = JSON.stringify([modelRootKey(props), props.fileModel.identity.uri]);
+
+  const synchronize = useCallback((): (() => void) => {
     const expected = props.buffer.content.text;
     const ownedText = owningHostEditText(reconciledHostEditIdRef, props.hostEditRequest, expected);
     const syncChange: ProgrammaticEditorChange =
       props.fileModel.lastChangeOrigin === null
         ? { text: expected, suppress: true }
         : { text: expected, origin: props.fileModel.lastChangeOrigin, suppress: true };
-    let frame: number | null = null;
-    let cancelled = false;
-    const syncIfMounted = (): boolean => {
+    return forMountedModel((): boolean => {
       const model = refs.editorRef.current?.getModel?.();
       if (model === undefined || model === null) return false;
       syncControlledModel(model, {
@@ -537,16 +610,7 @@ function useControlledModelValueSync(
         onLineEndingAdopted: props.onLineEndingAdopted,
       });
       return true;
-    };
-    const syncWhenMounted = (): void => {
-      if (cancelled || syncIfMounted()) return;
-      frame = window.requestAnimationFrame(syncWhenMounted);
-    };
-    syncWhenMounted();
-    return (): void => {
-      cancelled = true;
-      if (frame !== null) window.cancelAnimationFrame(frame);
-    };
+    });
   }, [
     programmaticChangeRef,
     props.buffer.content.text,
@@ -558,6 +622,22 @@ function useControlledModelValueSync(
     refs,
     typed,
   ]);
+  useAttachedBufferSync(session, synchronize);
+}
+
+// Apply a recovered buffer before paint in the same model. Wait until the
+// registry swaps models and clears pending typing when the file changes.
+function useAttachedBufferSync(session: string, synchronize: () => () => void): void {
+  const attached = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (attached.current === session) return synchronize();
+    return undefined;
+  }, [session, synchronize]);
+  useEffect(() => {
+    if (attached.current === session) return undefined;
+    attached.current = session;
+    return synchronize();
+  }, [session, synchronize]);
 }
 
 // Builds the completion wiring from the live props ref so a resolver swap (e.g. the host opening a
@@ -1510,6 +1590,22 @@ function useModelProtectionSync(props: KeikoCodeEditorProps, refs: EditorRefs): 
   ]);
 }
 
+function useBufferChange(
+  props: KeikoCodeEditorProps,
+  readOnly: boolean,
+  programmatic: ProgrammaticEditorChangeRef,
+  typed: TypedTextLedger,
+): OnChange {
+  return useChangeHandler(
+    props.onContentChange,
+    readOnly,
+    programmatic,
+    typed,
+    props.buffer.content.text,
+    props.fileModel.identity.uri,
+  );
+}
+
 /** Wire change/mount handlers and unmount disposal; returns the handlers for `<Editor>`. */
 export function useEditorHandlers(
   props: KeikoCodeEditorProps,
@@ -1521,7 +1617,7 @@ export function useEditorHandlers(
   const programmaticChangeRef = useRef<ProgrammaticEditorChange | null>(null);
   const [typed] = useState(createTypedTextLedger);
   const emitSave = useSaveEmitter(props, refs.editorRef, readOnly, typed);
-  const onChange = useChangeHandler(props.onContentChange, readOnly, programmaticChangeRef, typed);
+  const onChange = useBufferChange(props, readOnly, programmaticChangeRef, typed);
   const onMount = useMountHandler(props, refs, emitSave, onOverviewMarkers, onCallHierarchyResult);
   const formatDocument = useCallback((): void => {
     const editor = refs.editorRef.current;

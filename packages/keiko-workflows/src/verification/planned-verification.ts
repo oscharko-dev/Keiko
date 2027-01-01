@@ -76,6 +76,7 @@ export type VerificationStepScopeDeps = Pick<
   VerificationDeps,
   | "onDescendantsSwept"
   | "windowsStepSupervisor"
+  | "resolveExecutable"
   | "sandboxAvailability"
   | "stepFs"
   | "stepWorkspace"

@@ -17,7 +17,10 @@ import {
   updateSourceScopeInCapsule,
   type KnowledgeStore,
 } from "@oscharko-dev/keiko-local-knowledge";
-import { seedCapsuleWithVectors } from "@oscharko-dev/keiko-local-knowledge/testing";
+import {
+  seedCapsuleWithVectors,
+  type SeedVectorsOptions,
+} from "@oscharko-dev/keiko-local-knowledge/testing";
 import type { UiHandlerDeps } from "./deps.js";
 import * as files from "./files.js";
 import { buildRedactor, createRunRegistry } from "./index.js";
@@ -66,15 +69,47 @@ interface CitationFixture {
   readonly selection: KnowledgeCitationEditorTargetRequest;
 }
 
-async function fixture(filePath = "guide.txt"): Promise<CitationFixture> {
+function officeUnit(filePath: string, characterEnd: number): Pick<SeedVectorsOptions, "unit"> {
+  const span = { characterStart: 0, characterEnd };
+  if (filePath.endsWith(".xlsx"))
+    return { unit: { kind: "csv-row" as const, tableName: "Forecast", rowIndex: 149, ...span } };
+  if (filePath.endsWith(".docx"))
+    return {
+      unit: {
+        kind: "section" as const,
+        sectionPath: filePath === "guide.docx" ? ["Costs"] : [],
+        ...span,
+      },
+    };
+  return {};
+}
+
+async function fixture(
+  filePath = "guide.txt",
+  media = "text/plain",
+  text = CONTENT,
+  indexedText = text,
+): Promise<CitationFixture> {
   const root = join(tmp, "source");
   mkdirSync(dirname(join(root, filePath)), { recursive: true });
-  writeFileSync(join(root, filePath), CONTENT);
+  writeFileSync(join(root, filePath), text);
   const knowledge = knowledgeStore();
   const seeded = await seedCapsuleWithVectors(knowledge, {
-    text: CONTENT,
-    safeDisplayName: "guide.txt",
-    contentHash: createHash("sha256").update(CONTENT).digest("hex"),
+    text: indexedText,
+    chunkingOptions: { maxTokens: 512, minTokens: 0, overlapTokens: 0 },
+    ...(filePath === "long.txt"
+      ? {
+          unit: {
+            kind: "page" as const,
+            pageNumber: 1,
+            characterStart: text.indexOf("here"),
+            characterEnd: text.length,
+          },
+        }
+      : {}),
+    ...officeUnit(filePath, text.length),
+    safeDisplayName: filePath,
+    contentHash: createHash("sha256").update(text).digest("hex"),
   });
   updateSourceScopeInCapsule(knowledge, seeded.capsuleId, seeded.sourceId, {
     kind: "folder",
@@ -83,9 +118,9 @@ async function fixture(filePath = "guide.txt"): Promise<CitationFixture> {
   });
   knowledge._internal.db
     .prepare(
-      "UPDATE documents SET document_path = :path, media_type = 'text/plain', status = 'extracted', size_bytes = :size WHERE id = :id",
+      "UPDATE documents SET document_path = :path, media_type = :media, status = 'extracted', size_bytes = :size WHERE id = :id",
     )
-    .run({ path: filePath, size: Buffer.byteLength(CONTENT), id: String(seeded.documentId) });
+    .run({ media, path: filePath, size: Buffer.byteLength(text), id: String(seeded.documentId) });
   const chunkId = seeded.chunkIds[0];
   if (chunkId === undefined) throw new Error("Missing fixture chunk");
   const lineage = {
@@ -224,6 +259,96 @@ function refused(reason: string): RouteResult {
 }
 
 describe("provenance-bound Knowledge citation Editor target", () => {
+  it.each([
+    ["guide.docx", "application/vnd.openxmlformats-officedocument.wordprocessingml.document"],
+    ["guide.xlsx", "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"],
+  ])("returns a cited passage for %s only on explicit open", async (name, media) => {
+    const sample = await fixture(name, media);
+    const status = getPdfCitationPreviewStatus(deps(), sample.selection);
+    expect(status.citations[0]).toMatchObject({ documentOpenAvailable: true });
+    expect(JSON.stringify(status)).not.toContain(CONTENT.trim());
+    expect(await openTarget({ ...sample.selection, original: true })).toMatchObject({
+      body: { outcome: "authorized", original: Buffer.from(CONTENT).toString("base64") },
+    });
+    expect(await openTarget(sample.selection)).toMatchObject({
+      body: {
+        outcome: "authorized",
+        preview: {
+          ...(name.endsWith(".xlsx") ? { sheet: "Forecast", row: 150 } : { section: "Costs" }),
+          passage: CONTENT.trim(),
+        },
+      },
+    });
+  });
+
+  it("rejects a changed Office document on preview and original download", async () => {
+    const sample = await fixture(
+      "guide.xlsx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    writeFileSync(join(sample.root, "guide.xlsx"), "x".repeat(CONTENT.length));
+    expect(await openTarget(sample.selection)).toEqual(refused("source-modified"));
+    expect(await openTarget({ ...sample.selection, original: true })).toEqual(
+      refused("source-modified"),
+    );
+  });
+
+  it("refuses Office bytes and passages after the folder excludes the citation", async () => {
+    const sample = await fixture(
+      "guide.xlsx",
+      "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    );
+    changeScope(sample, {
+      kind: "folder",
+      rootPath: sample.root,
+      recursive: true,
+      excludeGlobs: ["*.xlsx"],
+    });
+    expect(await openTarget(sample.selection)).toEqual(refused("editor-scope-unsupported"));
+    expect(await openTarget({ ...sample.selection, original: true })).toEqual(
+      refused("editor-scope-unsupported"),
+    );
+  });
+
+  it("returns no invented position when an Office unit has no locator", async () => {
+    const sample = await fixture(
+      "other.docx",
+      "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    );
+    const result = await openTarget(sample.selection);
+    expect(result).toMatchObject({
+      body: { outcome: "authorized", preview: { extension: "docx" } },
+    });
+    expect(result).not.toHaveProperty("body.preview.section");
+    expect(result).not.toHaveProperty("body.preview.row");
+  });
+
+  it("refuses a conflicting stored offset even if the chunk identity still matches", async () => {
+    const sample = await fixture();
+    replaceCitations(sample, [{ ...sample.citation, characterStart: 1 }]);
+    expect(await openTarget(sample.selection)).toEqual(refused("lineage-mismatch"));
+  });
+
+  it("reveals the cited range at line 150", async () => {
+    const sample = await fixture("long.txt", "text/plain", "line\n".repeat(149) + "here");
+    expect(await openTarget(sample.selection)).toMatchObject({
+      body: { outcome: "authorized", target: { lineStart: 150, lineEnd: 150 } },
+    });
+  });
+
+  it("does not mark transformed text even with a valid content digest", async () => {
+    const sample = await fixture(
+      "records.csv",
+      "text/csv",
+      CONTENT,
+      "different normalized projection".padEnd(CONTENT.length),
+    );
+    const result = await openTarget(sample.selection);
+    expect(result).toMatchObject({ body: { outcome: "authorized" } });
+    expect(result).not.toHaveProperty("body.target.lineStart");
+    expect(result).toHaveProperty("body.target.positionUnknown", true);
+  });
+
   it("offers a text citation using the stored stable identity without making it a PDF", async () => {
     const sample = await fixture();
     expect(getPdfCitationPreviewStatus(deps(), sample.selection)).toMatchObject({
@@ -243,7 +368,13 @@ describe("provenance-bound Knowledge citation Editor target", () => {
       status: 200,
       body: {
         outcome: "authorized",
-        target: { root: sample.root, path: "guide.txt" },
+        target: {
+          root: sample.root,
+          path: "guide.txt",
+          lineStart: 1,
+          lineEnd: 1,
+          expectedContentHash: sample.citation.documentContentHash,
+        },
       },
     });
   });
@@ -255,7 +386,13 @@ describe("provenance-bound Knowledge citation Editor target", () => {
       status: 200,
       body: {
         outcome: "authorized",
-        target: { root: sample.root, path },
+        target: {
+          root: sample.root,
+          path,
+          lineStart: 1,
+          lineEnd: 1,
+          expectedContentHash: sample.citation.documentContentHash,
+        },
       },
     });
   });
@@ -340,16 +477,15 @@ describe("provenance-bound Knowledge citation Editor target", () => {
     },
   );
 
-  it.each([
-    "application/pdf",
-    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-    "application/octet-stream",
-  ])("keeps unsupported %s outside the Editor route", async (media) => {
-    const sample = await fixture();
-    changeDocument(sample, "media_type = :media", { media });
-    replaceCitations(sample, [{ ...sample.citation, documentMediaType: media }]);
-    expect(await openTarget(sample.selection)).toEqual(refused("editor-source-unsupported"));
-  });
+  it.each(["application/pdf", "application/octet-stream"])(
+    "keeps unsupported %s outside the Editor route",
+    async (media) => {
+      const sample = await fixture();
+      changeDocument(sample, "media_type = :media", { media });
+      replaceCitations(sample, [{ ...sample.citation, documentMediaType: media }]);
+      expect(await openTarget(sample.selection)).toEqual(refused("editor-source-unsupported"));
+    },
+  );
 
   it("refuses a changed indexed document revision", async () => {
     const sample = await fixture();

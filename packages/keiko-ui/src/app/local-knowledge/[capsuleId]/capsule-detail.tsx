@@ -1535,15 +1535,27 @@ function DiagnosticRow({
       className="lkd-diag-row"
       data-severity={diag.severity}
       title={t("localKnowledge.detail.help.diagnosticRow")}
-      aria-label={t("localKnowledge.detail.diagnostics.rowAria", {
-        severity: severityLabel,
-        code: runErrorText(diag.code, t),
-      })}
+      aria-label={
+        diag.safeDisplayName
+          ? undefined
+          : t("localKnowledge.detail.diagnostics.rowAria", {
+              severity: severityLabel,
+              code: runErrorText(diag.code, t),
+            })
+      }
     >
       <span className="lkd-diag-severity" aria-hidden="true">
         {severityLabel}
       </span>
-      <span className={detailStyles.cmpDiagnosticText}>{runErrorText(diag.code, t)}</span>
+      <span className={detailStyles.cmpDiagnosticText}>
+        {diag.safeDisplayName && (
+          <>
+            <FileTypeIcon name={diag.safeDisplayName} size={14} inline />
+            <bdi>{diag.safeDisplayName}</bdi>
+          </>
+        )}{" "}
+        {runErrorText(diag.code, t)}
+      </span>
       <code className={detailStyles.cmpDiagnosticCode}>{diag.code}</code>
       {diag.pageNumber !== undefined ? (
         <span className="lkd-diag-page">p.{diag.pageNumber.toString()}</span>

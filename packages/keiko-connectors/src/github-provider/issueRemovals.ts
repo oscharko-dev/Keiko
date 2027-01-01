@@ -104,3 +104,26 @@ export async function previewGitHubIssueRemovals(
     return { reason: "github-response-unavailable" };
   return removals(row, args, reply.exposesCredential ?? ((): boolean => false));
 }
+
+/** A failed request may have arrived. Only a state assignment can be reconciled by
+ * observing the exact issue again. Never infer absence of a comment or creation. */
+export async function inspectGitHubIssueState(
+  input: GitHubEverydayWriteInput,
+  read: GitHubReviewRead,
+): Promise<{ readonly id: number; readonly matches: boolean } | Refusal> {
+  const { number, state } = input.arguments;
+  if (!nativeNumber(number) || (state !== "closed" && state !== "open")) return unavailable;
+  const reply = gitHubReviewReadReply(
+    await read(repositoryRead(input.repository.id, "issues/" + String(number))),
+  );
+  if ("reason" in reply) return reply;
+  const row = gitHubJsonObject(reply.body);
+  if (row?.number !== number || !nativeNumber(row.id)) return unavailable;
+  if (row.pull_request !== undefined) return unavailable;
+  if (!issueStatus(row.state)) return unavailable;
+  return { id: row.id, matches: row.state === state };
+}
+
+function issueStatus(value: unknown): value is "open" | "closed" {
+  return value === "open" || value === "closed";
+}

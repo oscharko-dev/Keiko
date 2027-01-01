@@ -73,6 +73,7 @@ function PodNextButton({ action }: { readonly action: PodNextAction }): ReactNod
   return (
     <Button
       type="button"
+      size="sm"
       className={styles.cmpNext}
       aria-label={action.ariaLabel}
       disabled={action.disabled}

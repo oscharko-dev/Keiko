@@ -1198,7 +1198,7 @@ function ComposerBelowInput({
       )}
       <WorkbenchAttachmentNotice attachments={controller.attachments} t={t} />
       {helpId === undefined ? null : (
-        <ComposerNotice tone="hint" id={helpId}>
+        <ComposerNotice tone="hint" actionable id={helpId}>
           {t("codingWorkbench.composer.help")}
         </ComposerNotice>
       )}
@@ -1249,7 +1249,7 @@ function DeliveryNotice({ input, t }: ControlProps): ReactNode {
   // The mutation notice names and classifies the refusal or failure. This caption locates the
   // retained draft, including when a valid authority boundary refused the request.
   return (
-    <ComposerNotice tone={notice === "failed" ? "hint" : "info"}>
+    <ComposerNotice tone={notice === "failed" ? "hint" : "info"} actionable={notice === "failed"}>
       {t(`codingWorkbench.composer.delivery.${notice}`)}
     </ComposerNotice>
   );
@@ -1277,7 +1277,7 @@ function SubmitBlockedFeedback({
 }): ReactNode {
   if (controller.submitFeedback === null) return null;
   return (
-    <ComposerNotice tone="hint" id={controller.submitFeedbackId}>
+    <ComposerNotice tone="hint" actionable id={controller.submitFeedbackId}>
       {controller.submitFeedback}
     </ComposerNotice>
   );

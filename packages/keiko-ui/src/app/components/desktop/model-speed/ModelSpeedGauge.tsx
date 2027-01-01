@@ -130,16 +130,42 @@ function liveCopy(
   };
 }
 
+// The wait for the first output, shown until two counts give a rate.
+function measuringCopy(
+  firstMs: number,
+  { bounds, footId }: GaugeFoot,
+  locale: string,
+  t: OptionalWidgetTranslate,
+): GaugeCopy {
+  const label = t("modelSpeed.gauge.measuring");
+  const first = t("modelSpeed.gauge.firstText", { time: formatFirstTokenTime(firstMs, locale) });
+  return {
+    label: `${label} ${first}.`,
+    details: (
+      <>
+        <span className={styles.cmpSpeedTipTitle}>{label}</span>
+        <span className={styles.cmpSpeedTipLine}>{first}</span>
+        <span id={footId} className={styles.cmpSpeedTipFoot}>
+          {bounds}
+        </span>
+      </>
+    ),
+  };
+}
+
 function restCopy(
-  { last, outputSeen }: ModelSpeedGaugeSnapshot,
+  { last, outputSeen, measuringFirstMs }: ModelSpeedGaugeSnapshot,
   { bounds, footId, thresholds }: GaugeFoot,
   locale: string,
   t: OptionalWidgetTranslate,
 ): GaugeCopy {
   const rate =
-    last === undefined
+    last === undefined || measuringFirstMs === null
       ? undefined
       : formatTokensPerSecond(last.tokensPerSecond, locale, thresholds);
+  if (typeof measuringFirstMs === "number") {
+    return measuringCopy(measuringFirstMs, { bounds, footId, thresholds }, locale, t);
+  }
   const unavailable = outputSeen ? "modelSpeed.gauge.unrated" : "modelSpeed.gauge.none";
   const unavailableLabel = outputSeen
     ? "modelSpeed.gauge.unratedLabel"
@@ -350,7 +376,8 @@ function useGaugePlace(
 ): boolean {
   const t = useOptionalWidgetTranslate();
   const locale = useLocale();
-  const reading = snapshot.live ?? snapshot.last;
+  const reading =
+    snapshot.measuringFirstMs === undefined ? (snapshot.live ?? snapshot.last) : undefined;
   const level = snapshot.live?.level;
   const withoutReading = snapshot.outputSeen
     ? "modelSpeed.gauge.unratedShort"
@@ -367,7 +394,10 @@ function useGaugePlace(
     menu: {
       label: t("modelSpeed.gauge.title"),
       icon: <Dial />,
-      detail: detail === "" ? t(withoutReading) : detail,
+      detail:
+        typeof snapshot.measuringFirstMs === "number"
+          ? t("modelSpeed.gauge.measuring")
+          : detail || t(withoutReading),
     },
   }).reduced;
 }
@@ -399,6 +429,7 @@ export function ModelSpeedGauge(): ReactNode {
     <span
       className={styles.cmpSpeed}
       data-model-speed
+      data-measuring={snapshot.measuringFirstMs === undefined ? undefined : "true"}
       data-level={level}
       data-open={disclosure.open ? "" : undefined}
       data-dismissed={disclosure.dismissed ? "" : undefined}

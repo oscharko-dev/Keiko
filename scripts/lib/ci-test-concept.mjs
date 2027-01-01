@@ -465,6 +465,7 @@ const workflows = {
     "qualify-customer-shape": "M",
     "native-boundary": "M",
     publish: "T",
+    "request-mac-audit": "T",
   },
   "secret-scanning-queue": { "triage-queue": "N" },
   "sonar-dev-analysis": { coverage: "N", analyze: "N" },

@@ -4,6 +4,8 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 
 [Usage, cautions and accessibility](../guide.html#workbench) · [Shared states](../controls.html#matrix) · [Tokens](../tokens.html) · [Source index](../inventory/workbench.txt)
 
+- When a summary request sits in the composer, keep any failure of the saved task draft
+  visible beside it. Label independent recovery actions by draft, each with its own retry.
 - Frame and dock. The task menu counts active scheduled continuations. While it is closed, the
   scrollable notice above the transcript gives each distinct reason for waiting once. A failed
   list read takes precedence. Opening the panel puts the explanation beside each continuation.

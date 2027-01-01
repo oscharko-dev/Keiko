@@ -8,6 +8,8 @@ Globals, native resets and local picker geometry have no common target, density 
 - KeikoSelect and stepper
 - SetupHint, claim and failure notices
 - Semantic wrappers and icons
+- Dialog owns the portal, backdrop, native dialog and accessible title. Its caller owns
+  focus placement, keyboard handling and the decision about closing a busy operation.
 
 ## Migration package 1
 
@@ -39,6 +41,7 @@ Globals, native resets and local picker geometry have no common target, density 
 - [Button.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/Button.tsx)
 - [DisclosureSummary.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/DisclosureSummary.module.css)
 - [DisclosureSummary.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/DisclosureSummary.tsx)
+- [Dialog.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/Dialog.tsx)
 - [InlineMessage.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/InlineMessage.module.css)
 - [InlineMessage.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/InlineMessage.tsx)
 - [PaneResizer.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/shared/PaneResizer.tsx)

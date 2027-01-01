@@ -522,6 +522,8 @@ describe("EditorWidget workspace session", () => {
     const splitRight = screen.getByRole("button", { name: "Split src/a.ts right" });
     expect(splitRight).not.toHaveAttribute("data-tip");
     expect(splitRight).not.toHaveAttribute("title");
+    expect(splitRight).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Split src/a.ts down" })).toBeDisabled();
     onWorkspaceChange.mockClear();
     fireEvent.click(splitRight);
 

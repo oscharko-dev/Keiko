@@ -1416,7 +1416,11 @@ npm run check:release-alignment
 With one active stable channel, the newest ordinary tag, GitHub Latest, npm latest and
 the newest npm-publish deployment identify one release. During a split, Keiko additionally
 checks the public next release, its tag and its deployment as described above. The checkout
-can be one patch or minor ahead of latest during a cut. An unreadable source fails the check.
+is measured against the newest version on either channel: it may equal a published head, be a
+maintenance patch on latest, or be one patch or minor ahead of the newest during a cut. A number
+that was deliberately never published needs an entry with its reason in
+`docs/release/skipped-versions.json`; its tag then counts as no release, and the cut may step over
+it. An unreadable source fails the check.
 The ordinary CLI exits 0 when
 aligned, 1 for a divergence every source answered, and 2 when a source could not answer at all (a
 failed command or unparseable output); an empty tag or deployment list is an answer, not an

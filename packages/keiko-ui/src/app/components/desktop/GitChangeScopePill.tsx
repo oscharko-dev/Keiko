@@ -846,7 +846,10 @@ function PendingGitChangePillItem({
   const accessibleLabel = t("gitChangeScope.pending.accessible", { label });
   return (
     <span className={`scope-pill-wrap ${scopeNoticeStyles.cmpPillWrap}`}>
-      <span className="scope-pill" data-testid="git-change-scope-pending">
+      <span
+        className={`scope-pill ${scopeNoticeStyles.cmpPill}`}
+        data-testid="git-change-scope-pending"
+      >
         <BranchIcon size={14} />
         <span aria-label={accessibleLabel}>{label}</span>
         <span className="cmp-budget-badge cmp-budget-badge-moderate scope-pill-status">
@@ -877,13 +880,13 @@ function GitChangePillRow({
 }): ReactNode {
   const accessibleLabel = t("gitChangeScope.pill.accessible", { label: scope.comparisonLabel });
   return (
-    <span className="scope-pill">
+    <span className={`scope-pill ${scopeNoticeStyles.cmpPill}`}>
       <BranchIcon size={14} />
       <span aria-label={accessibleLabel}>{scope.comparisonLabel}</span>
       <ScopePillStatus status={status} t={t} />
       <button
         type="button"
-        className="scope-pill-disconnect"
+        className={`scope-pill-disconnect ${scopeNoticeStyles.cmpPillDisconnect}`}
         aria-disabled={busy}
         aria-label={t("gitChangeScope.refresh.aria", { label: scope.comparisonLabel })}
         title={t("gitChangeScope.refresh.title")}
@@ -894,7 +897,7 @@ function GitChangePillRow({
       <button
         type="button"
         ref={disconnectRef}
-        className="scope-pill-disconnect"
+        className={`scope-pill-disconnect ${scopeNoticeStyles.cmpPillDisconnect}`}
         aria-disabled={busy}
         aria-label={t("gitChangeScope.disconnect.aria", { label: scope.comparisonLabel })}
         title={t("gitChangeScope.disconnect.title", { label: scope.comparisonLabel })}
@@ -1047,7 +1050,7 @@ function GitChangeScopePillContent({
   t,
 }: GitChangeScopePillContentProps): ReactNode {
   return (
-    <span className="scope-pill-group">
+    <span className={`scope-pill-group ${scopeNoticeStyles.cmpPillGroup}`}>
       {announcer}
       <ScopePillError error={error} />
       {pending.map((comparison) => (

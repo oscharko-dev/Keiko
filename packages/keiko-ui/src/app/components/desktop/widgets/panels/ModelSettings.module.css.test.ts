@@ -31,3 +31,26 @@ describe("model settings in a narrow window", () => {
     expect(narrowDeclaration(".cmpRoleValue", "overflow-wrap")).toBe("anywhere");
   });
 });
+
+it("keeps check details as distinct as the model rows, with secondary text", () => {
+  const edges = new Map<string, string>();
+  let detailText: string | undefined;
+  sheet.walkRules((rule) => {
+    if (rule.selectors.includes(".cmpModelDetails")) {
+      rule.walkDecls("color", (decl) => {
+        detailText = decl.value;
+      });
+    }
+    for (const selector of rule.selectors) {
+      rule.walkDecls(/^border(?:-top)?$/u, (decl) => {
+        edges.set(selector, decl.value);
+      });
+    }
+  });
+  expect(detailText).toBe("var(--text-secondary)");
+  const separator = edges.get(".cmpModelItem + .cmpModelItem");
+  expect(separator).toContain("var(--border-strong)");
+  expect(edges.get(".cmpModelList")).toBe(separator);
+  expect(edges.get(".cmpModelDetails")).toBe(separator);
+  expect(edges.get(".cmpRoleSelect")).toBe(separator);
+});

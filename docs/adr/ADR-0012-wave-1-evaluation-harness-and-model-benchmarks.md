@@ -819,6 +819,17 @@ keiko evaluate
   [--help]                                        print usage and exit 0
 ```
 
+The evaluation spawn port simulates the verification process for apply fixtures in both modes.
+The verifier plans and admits the commands against an in-memory process backend, with its own
+executable resolver, independent of host tools and sandbox-engine availability. The transcript
+and the command exit code belong to the fixture. The CLI labels these results as simulated.
+The live option changes the model source only.
+
+The terminal verdict requires every scored dimension to pass before displaying GO. A failed
+verification therefore shows the fixture's verification status and failed dimension even when
+the narrower pilot thresholds are met. The scorecard retains the pilot indicator for threshold
+analysis.
+
 Exit codes:
 - `0` — all applicable dimensions passed AND surface-parity passed.
 - `1` — one or more dimensions failed, surface-parity failed, runtime error, or live-mode config

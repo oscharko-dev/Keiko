@@ -3371,3 +3371,11 @@ fieldset.questionOptions {
 .cmpFirstStepWait > svg {
   flex: none;
 }
+
+/* A named group without the browser's fieldset frame. */
+.cmpDraftGroup {
+  border: 0;
+  margin: 0;
+  min-width: 0;
+  padding: 0;
+}

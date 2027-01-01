@@ -11,7 +11,7 @@
  */
 import { useRef } from "react";
 import type { ReactElement } from "react";
-import { act, cleanup, render } from "@testing-library/react";
+import { act, cleanup, render, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { useWorkspace } from "./useWorkspace";
 import { Workspace } from "../Workspace";
@@ -19,6 +19,8 @@ import { registerWindowRender } from "../windows/WindowsRegistry";
 import type { AppWindow } from "../windows/types";
 import type { UseWorkspaceResult } from "./useWorkspace.types";
 
+// Keep the frame’s default registrations from replacing this test’s render probes.
+vi.mock("../widgets", () => ({}));
 vi.mock("../WorkspaceShader", () => ({ WorkspaceShader: () => null }));
 
 const WS_LS = "keiko.workspace.v4";
@@ -40,9 +42,13 @@ function win(patch: Partial<AppWindow> & Pick<AppWindow, "id">): AppWindow {
 
 let latest: UseWorkspaceResult | null = null;
 
-function Harness(): ReactElement {
+function Harness({
+  onPanelClosed,
+}: {
+  readonly onPanelClosed?: ((panel: AppWindow) => void) | undefined;
+}): ReactElement {
   const wsRef = useRef<HTMLDivElement>(null);
-  const ws = useWorkspace(wsRef);
+  const ws = useWorkspace(wsRef, { onPanelClosed });
   latest = ws;
   return <main ref={wsRef} className="workspace" data-testid="ws" />;
 }
@@ -66,6 +72,17 @@ function dispatchStorage(key: string, newValue: string): void {
   window.dispatchEvent(event);
 }
 
+// Closing a Workbench first acknowledges its task draft on the server.
+vi.mock("@/lib/chat-draft-api", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("@/lib/chat-draft-api")>()),
+  readCodingWorkbenchDraft: vi.fn((): Promise<{ text: string; revision: number }> =>
+    Promise.resolve({ text: "", revision: 0 }),
+  ),
+  writeCodingWorkbenchDraft: vi.fn((): Promise<{ text: string; revision: number }> =>
+    Promise.resolve({ text: "", revision: 1 }),
+  ),
+}));
+
 describe("useWorkspace cross-tab storage sync (STEP 07 cluster B)", () => {
   beforeEach(() => {
     window.localStorage.clear();
@@ -76,6 +93,27 @@ describe("useWorkspace cross-tab storage sync (STEP 07 cluster B)", () => {
     cleanup();
     vi.restoreAllMocks();
     setWebdriver(true);
+  });
+
+  it("adopts a peer open, move and close and retains the final layout on remount", () => {
+    const settings = win({ id: "settings", type: "settings", cfg: {} });
+    const history = win({ id: "history", type: "codingHistory", cfg: {}, x: 650, z: 2 });
+    const moved = { ...history, x: 420, y: 180 };
+    window.localStorage.setItem(WS_LS, JSON.stringify([settings]));
+    const view = render(<Harness />);
+    for (const layout of [[settings, history], [settings, moved], [moved]]) {
+      const encoded = JSON.stringify(layout);
+      act(() => {
+        window.localStorage.setItem(WS_LS, encoded);
+        dispatchStorage(WS_LS, encoded);
+      });
+      expect(latest?.wins?.map(({ id, x, y }) => ({ id, x, y }))).toEqual(
+        layout.map(({ id, x, y }) => ({ id, x, y })),
+      );
+    }
+    view.unmount();
+    render(<Harness />);
+    expect(latest?.wins).toMatchObject([{ id: "history", type: "codingHistory", x: 420, y: 180 }]);
   });
 
   it("keeps window object identity for windows unchanged by a storage event (PERSISTENCE-001)", () => {
@@ -115,6 +153,56 @@ describe("useWorkspace cross-tab storage sync (STEP 07 cluster B)", () => {
     // A no-op storage event must not swap in a fresh array (identity preserved),
     // so memoized WindowFrames and useLinkRevision are untouched.
     expect(after).toBe(before);
+  });
+
+  it("reports only a successful explicit close of the bound panel", async () => {
+    const onPanelClosed = vi.fn();
+    render(<Harness onPanelClosed={onPanelClosed} />);
+    act(() => {
+      latest?.api.add("search", { root: "/fixture" });
+    });
+    const panel = latest?.wins?.find((win) => win.type === "search");
+    if (panel === undefined) throw new Error("Missing open search panel");
+    await act(async () => {
+      latest?.api.close("missing");
+      latest?.api.close(panel.id);
+    });
+    expect(onPanelClosed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "search",
+        cfg: expect.objectContaining({ root: "/fixture" }),
+      }),
+    );
+  });
+
+  it("keeps a closed Coding Workbench out of the panel history", async () => {
+    const onPanelClosed = vi.fn();
+    render(<Harness onPanelClosed={onPanelClosed} />);
+    act(() => {
+      latest?.api.add("coding", {});
+    });
+    const workbench = latest?.wins?.find((win) => win.type === "coding");
+    if (workbench === undefined) throw new Error("Missing open Workbench");
+    await act(async () => {
+      latest?.api.close(workbench.id);
+    });
+    await waitFor(() => expect(latest?.wins?.some((win) => win.id === workbench.id)).toBe(false));
+    expect(onPanelClosed).not.toHaveBeenCalled();
+  });
+
+  it("persists a close inside the incoming snapshot's debounce interval", () => {
+    window.localStorage.setItem(WS_LS, JSON.stringify([win({ id: "agents-1" })]));
+    const view = render(<Harness />);
+    const incoming = JSON.stringify([win({ id: "agents-1" }), win({ id: "agents-2" })]);
+    window.localStorage.setItem(WS_LS, incoming);
+    act(() => dispatchStorage(WS_LS, incoming));
+    act(() => latest?.api.close("agents-1"));
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    view.unmount();
+    const saved: unknown = JSON.parse(window.localStorage.getItem(WS_LS) ?? "[]");
+    expect(saved).toEqual([expect.objectContaining({ id: "agents-2" })]);
   });
 
   it("does not re-write localStorage for a snapshot that just arrived via storage (PERSISTENCE-012)", () => {

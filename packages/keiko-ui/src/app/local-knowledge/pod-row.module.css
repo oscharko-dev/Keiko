@@ -119,7 +119,7 @@
   inline-size: var(--pod-action-width, 12rem);
   min-inline-size: 0;
   height: auto;
-  min-height: var(--control-height);
+  min-height: var(--control-height-sm);
   padding-block: var(--space-1);
   white-space: normal;
   overflow-wrap: anywhere;

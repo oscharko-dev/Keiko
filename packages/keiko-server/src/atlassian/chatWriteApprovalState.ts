@@ -5,6 +5,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts";
 import { validateChatToolWriteApprovalView } from "@oscharko-dev/keiko-contracts/runtime/chat-tool-authority";
 import type {
+  JiraApprovalChoices,
   JiraApprovalNamedId,
   JiraApprovalProject,
   JiraApprovalTransition,
@@ -33,6 +34,7 @@ export interface JiraChatWriteActionIdentity extends ChatToolWriteActionIdentity
   readonly transition?: JiraApprovalTransition;
   /** The names of the fields the call carries, read when requested; never identity. */
   readonly fields?: readonly JiraApprovalNamedId[];
+  readonly choices?: JiraApprovalChoices;
   /** An earlier write of this kind is unconfirmed; the card says so and a person decides (#4905). */
   readonly sentBefore?: true;
 }

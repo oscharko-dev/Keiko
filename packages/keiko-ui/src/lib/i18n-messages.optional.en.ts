@@ -944,7 +944,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "filePreview.error.unreadable": "Unable to read this file.",
   "filePreview.binary.tooLarge": "Preview disabled because this file exceeds {maxBytes}.",
   "filePreview.binary.unsupported":
-    "No safe text or image preview is available for this file type.",
+    "Keiko can’t open this file as UTF-8 text or display it as an image. If it contains text, save a copy as UTF-8 and open the copy.",
   "filePreview.metadata.type": "Type",
   "filePreview.metadata.size": "Size",
   "filePreview.metadata.modified": "Modified",
@@ -1300,6 +1300,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.fact.projectAssignee": "Default assignee",
   "chat.jira.fact.issueType": "Issue type",
   "chat.jira.fact.transition": "Transition",
+  "chat.jira.fact.choiceUnnamed": "Name unavailable",
   "chat.jira.fact.idUnnamed": "{id} (Jira gave no name for it)",
   "chat.jira.fact.fieldUnnamed": "Field {id} (Jira gave no name for it)",
   "chat.jira.fact.transitionUnread":
@@ -2409,6 +2410,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.review.details": "View review result",
   "chat.mcp.details": "View MCP result",
   "chat.jira.details": "View Jira result",
+  "chat.tool.mcpInput": "Tool input",
+  "chat.tool.mcpOutput": "Tool output",
   "chat.tool.readableResultUnavailable": "A readable view of this result is unavailable.",
   "chat.tool.readableResultHelp":
     "Ask for a supported result view. Do not repeat an action just to recover its display; check its existing outcome first.",
@@ -3130,6 +3133,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko could not verify the change. Check the current state on GitHub before trying again.",
   "githubChange.targetChanged":
     "The pull request changed after the preview. Keiko did not send the merge. Review the current revisions and request it again.",
+  "githubChange.issueStatePresent":
+    "GitHub already shows the requested issue state. Keiko did not send another change.",
   "githubChange.unknown":
     "GitHub did not confirm the outcome. Check the target before trying again.",
   "githubChange.runInProgress":
@@ -3328,6 +3333,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "githubResults.rateLimitReset": "The limit resets at {time}.",
   "githubResults.rateLimitRetry": "Try again in {seconds} seconds.",
   "githubResults.rateLimitRetryOne": "Try again in 1 second.",
+  "githubResults.unreachable":
+    "Keiko could not reach GitHub. Check your connection and try the read again.",
   "githubResults.refused": "This GitHub read could not be completed.",
   "githubResults.morePages": "Only this page is shown. More results are available.",
   "githubResults.morePagesAsk":
@@ -3671,6 +3678,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.draft.loadFailedUnsaved":
     "The saved draft could not be loaded. Your changes have not been saved. Keep this window open and retry.",
   "chat.draft.failed": "This draft could not be saved. Keep this window open and retry.",
+  "chat.draft.readOnly":
+    "Keiko cannot write to the Keiko data folder. Keep this window open. Allow your account to write to the folder and retry.",
   "chat.draft.diskFull":
     "The disk of this computer is full. Keep this window open, free some space and retry.",
   "chat.draft.awaitsBrowser": "Your draft stays in this window.",
@@ -5109,12 +5118,13 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gatewaySetup.ui.copy.titleSetup": "Connect Keiko to your internal LLMs",
   "gatewaySetup.ui.copy.descriptionUpdate":
     "Leave stored gateway fields blank to keep the current value. Keiko never returns existing secrets to the browser.",
+  "gatewaySetup.ui.copy.connectionUnreadable":
+    "Keiko could not read the saved connection settings. Restore or repair the configuration file and restart Keiko before saving a new connection.",
   "gatewaySetup.ui.copy.descriptionSetup":
     "Keiko needs the internal gateway URL and API token before chat and agent workflows can run. The token is tested once and stored only on this machine.",
   "gatewaySetup.ui.copy.requirementsUpdate":
     "Enter at least one field to update. Blank stored gateway fields keep their current value.",
-  "gatewaySetup.ui.copy.requirementsSetup":
-    "Base URL and API token are required. The Figma access token is optional.",
+  "gatewaySetup.ui.copy.requirementsSetup": "Base URL and API token are required.",
   "gatewaySetup.ui.success.figmaOnly": "Verified Figma access token.",
   "gatewaySetup.ui.success.gatewayAndFigma":
     "Updated model gateway settings and verified Figma access token.",
@@ -6610,6 +6620,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "relationships.health.hide": "Hide health",
   "relationships.health.show": "Graph health",
   "relationships.create.aria": "Create new relationship",
+  "relationships.list.empty":
+    "No active relationships. Choose “+ New relationship” or connect a source.",
+  "relationships.list.noMatches": "No relationships match the current filter.",
   "relationships.create.button": "+ New relationship",
   "relationships.health.panelTitle": "Graph health",
   "relationships.health.refresh": "Refresh",
@@ -7468,6 +7481,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.branchName": "Branch name",
   "gitClientWindow.ui.baseBranch": "Base branch",
   "gitClientWindow.ui.current": "current",
+  "gitClientWindow.ui.checkBranchName":
+    "Check the starting point and enter a valid branch name without spaces or two consecutive dots.",
+  "gitClientWindow.ui.branchExists": "A branch with this name already exists. Choose another name.",
   "gitClientWindow.ui.branchHint":
     "The branch starts from the selected base branch. Commit hashes stay internal.",
   "gitClientWindow.ui.currentCommit": "Current commit {commit}",
@@ -7906,6 +7922,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "modelSpeed.gauge.bounds":
     "Green from {fast} tokens/s, amber from {slow}, red below {slow}. Estimated from the text the model streams.",
   "modelSpeed.gauge.last": "Last measured speed: {rate}",
+  "modelSpeed.gauge.measuring": "Model speed. Measuring the rate.",
   "modelSpeed.gauge.noneShort": "No measurement yet",
   "modelSpeed.gauge.unratedShort": "Too few samples",
   "modelSpeed.gauge.none": "No answer measured yet.",

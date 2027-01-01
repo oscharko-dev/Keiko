@@ -104,6 +104,7 @@ export interface KeikoCodeEditorProps {
   readonly buffer: EditorBuffer;
   readonly fileModel: EditorFileModel;
   readonly loadState: KeikoEditorLoadState;
+  readonly loadingLabel?: string;
   readonly saveStatus: EditorSaveStatus;
   readonly saveError?: string | undefined;
   readonly readOnly?: boolean | undefined;

@@ -60,6 +60,7 @@ export const SHARED_SOURCES = Object.freeze(
     ["scripts", "testing", "release-lab", "prepare-artifact.mjs"],
     ["scripts", "testing", "release-lab", "entry-point.mjs"],
     ["scripts", "testing", "release-lab", "windows-command.mjs"],
+    ["scripts", "testing", "release-lab", "flag-value.mjs"],
     ["scripts", "lib", "smoke-browser-pairing.mjs"],
     ["scripts", "lib", "is-main-module.mjs"],
   ].map((parts) => join(REPO_ROOT, ...parts)),

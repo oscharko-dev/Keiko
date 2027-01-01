@@ -202,8 +202,10 @@ export async function withApprovalNames(
     options.transitionPreview?.(action),
     options.fieldNamesPreview?.(action),
   ]);
+  const choices = options.choicePreview?.(action);
   return {
     ...identity,
+    ...(choices === undefined ? {} : { choices }),
     ...(projects === undefined ? {} : { projects }),
     ...(transition === undefined ? {} : { transition }),
     ...(fields === undefined ? {} : { fields }),

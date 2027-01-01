@@ -33,6 +33,8 @@ import {
 } from "../../../lib/client-diagnostics";
 import { cutResult, workspaceApiFixture } from "../../../test-utils/workspace-api-fixture";
 
+// Keep the frame’s default registrations from replacing this test’s render probes.
+vi.mock("./widgets", () => ({}));
 vi.mock("./WorkspaceShader", () => ({
   WorkspaceShader: () => null,
 }));

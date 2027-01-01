@@ -87,6 +87,8 @@ export type KnowledgeCitationEditorSource =
       readonly absolutePath: string;
       readonly contentHash: string;
       readonly byteLength: number;
+      readonly citation: PdfCitationPreviewAuthority["citation"];
+      readonly current: NonNullable<PdfCitationPreviewAuthority["current"]>;
       readonly statSnapshot: ReturnType<typeof nodeWorkspaceFs.stat>;
     }
   | { readonly kind: "rejected"; readonly reason: KnowledgeCitationEditorTargetReason };
@@ -102,8 +104,36 @@ function unrestrictedFolder(
   );
 }
 
+const DOCX = "application/vnd.openxmlformats-officedocument.wordprocessingml.document";
+const XLSX = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet";
+
+export function officeExtension(media: string): "docx" | "xlsx" | undefined {
+  if (media === DOCX) return "docx";
+  if (media === XLSX) return "xlsx";
+  return undefined;
+}
+
 function isLocalTextMedia(mediaType: string): boolean {
   return mediaType.startsWith("text/") || mediaType === "application/json";
+}
+
+function supportedCitationMedia(mediaType: string): boolean {
+  return isLocalTextMedia(mediaType) || officeExtension(mediaType) !== undefined;
+}
+
+function allowedSourceScope(source: KnowledgeSource, document: ExistingDocumentRow): boolean {
+  return unrestrictedFolder(source.scope) || selectedOfficeFile(source, document);
+}
+
+function selectedOfficeFile(source: KnowledgeSource, document: ExistingDocumentRow): boolean {
+  // The Office viewer grants only one contained file, never folder navigation.
+  return (
+    officeExtension(document.media_type) !== undefined &&
+    source.scope.kind === "files" &&
+    source.scope.files.some(
+      (path) => normalizeScopePath(path) === normalizeScopePath(document.document_path),
+    )
+  );
 }
 
 // A text editor exposes folder navigation. Never promote a files-only, filtered or shallow
@@ -123,7 +153,7 @@ export function probeKnowledgeCitationEditorSource(
     return { kind: "rejected", reason: "lineage-missing" };
   if (document.status !== "extracted") return { kind: "rejected", reason: "document-not-ready" };
   if (
-    !isLocalTextMedia(document.media_type) ||
+    !supportedCitationMedia(document.media_type) ||
     document.media_type !== citation.documentMediaType
   ) {
     return { kind: "rejected", reason: "editor-source-unsupported" };
@@ -135,15 +165,24 @@ export function probeKnowledgeCitationEditorSource(
     String(citation.lineage.sourceId),
   );
   if (source === undefined) return { kind: "rejected", reason: "preview-source-missing" };
-  if (!unrestrictedFolder(source.scope))
+  if (!allowedSourceScope(source, document))
     return { kind: "rejected", reason: "editor-scope-unsupported" };
-  return resolveEditorSourcePath(source, document, authority.correlationId);
+  if (authority.current === undefined) return { kind: "rejected", reason: "lineage-missing" };
+  return resolveEditorSourcePath(
+    source,
+    document,
+    authority.correlationId,
+    citation,
+    authority.current,
+  );
 }
 
 function resolveEditorSourcePath(
   source: KnowledgeSource,
   document: ExistingDocumentRow,
   correlationId: string | undefined,
+  citation: PdfCitationPreviewAuthority["citation"],
+  current: NonNullable<PdfCitationPreviewAuthority["current"]>,
 ): KnowledgeCitationEditorSource {
   const target = verifySourcePath(source, document.document_path, correlationId);
   if (target === undefined) return { kind: "rejected", reason: "source-needs-rebind" };
@@ -167,6 +206,8 @@ function resolveEditorSourcePath(
     root,
     path: normalizeScopePath(target.realRelative),
     absolutePath,
+    citation,
+    current,
     contentHash: document.content_hash,
     byteLength: stat.size,
     statSnapshot: stat,

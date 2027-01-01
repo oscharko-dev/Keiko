@@ -1,0 +1,8 @@
+.cmpPassage {
+  min-height: 0;
+  overflow: auto;
+  padding: var(--space-4);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}

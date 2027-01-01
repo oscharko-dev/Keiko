@@ -263,7 +263,14 @@ import {
   type ConversationTurn,
 } from "./conversationTurnWindow";
 import { ConnectedScopePill } from "./ConnectedScopePill";
-import { ConnectorScopePill } from "./ConnectorScopePill";
+import { ChatSourceList, type SourceListProps } from "./ChatSourceList";
+import {
+  connectedScopeLabel,
+  connectedScopeSignature,
+  connectedScopeFullPath,
+} from "./connectedScopePresentation";
+import { effectiveScopes, effectiveLocalKnowledgeScopes } from "./hooks/workspaceActions";
+import { ConnectorScopePill, scopeKey, scopeLabel } from "./ConnectorScopePill";
 
 import { useFollowNewest } from "@/lib/useFollowNewest";
 import {
@@ -436,6 +443,18 @@ function canonicalVoiceTurnAlreadyAdmitted(
   deliveryKey: string,
 ): boolean {
   return ids.has(deliveryKey) || deliveries.has(deliveryKey);
+}
+
+// Realtime retries a refused final through its original callback. Only a blocked
+// selection may resolve later, and only for the chat that heard the turn.
+function voiceSelectionRevision(
+  chatId: string,
+  initial: ChatMarkdownSkill | undefined,
+  current: ChatMarkdownSkill | undefined,
+): number | null | undefined | "blocked" {
+  if (!chatSkillBlocksSend(initial)) return expectedMarkdownSkillSelection(initial);
+  if (current?.chatId !== chatId || chatSkillBlocksSend(current)) return "blocked";
+  return expectedMarkdownSkillSelection(current);
 }
 
 function queuedVoiceCaptureMustPause(
@@ -2806,7 +2825,11 @@ function GitHubModelNotice({ session }: { readonly session: ChatSessionApi }): R
   if (model === undefined) return null;
   if (model.toolCalling === true && isToolCallingVerificationFresh(model.toolCallingVerification))
     return null;
-  return <ComposerNotice tone="hint">{t("chat.connectors.githubModelUnavailable")}</ComposerNotice>;
+  return (
+    <ComposerNotice tone="hint" actionable>
+      {t("chat.connectors.githubModelUnavailable")}
+    </ComposerNotice>
+  );
 }
 
 // What the composer's controls have to say stands in one line each under the input, never in the
@@ -3183,6 +3206,7 @@ function ChatComposerBar({
         {voiceDialogAvailable ? (
           <VoiceDialogModeSwitch
             active={voiceDialogActive}
+            disabled={!voiceDialogActive && chatSkillBlocksSend(session.markdownSkill)}
             onToggle={onToggleVoiceDialog}
             buttonRef={voiceDialogButtonRef}
           />
@@ -4158,11 +4182,17 @@ function ComposerCoreImpl({
     onSettled: (assistantMessageId) => batchSpeechSettledRef.current?.(assistantMessageId),
   });
   const primeAudioOutput = playback.primeAudioOutput;
-  const expectedSkillSelectionRevision = expectedMarkdownSkillSelection(session.markdownSkill);
+  const voiceSkillBlocked = chatSkillBlocksSend(session.markdownSkill);
+  const voiceTarget = useMemo(() => {
+    if (activeChat === undefined || canonicalVoiceTargetModelId === undefined) return undefined;
+    return { chat: activeChat, modelId: canonicalVoiceTargetModelId };
+  }, [activeChat, canonicalVoiceTargetModelId]);
+  const currentSkill = useRef(session.markdownSkill);
+  currentSkill.current = session.markdownSkill;
   const commitCanonicalVoiceTurn = useCallback(
     ({ turnId, text, correlationId }: CanonicalVoiceTurnInput): boolean | "accepted-stop" => {
-      if (activeChat === undefined || canonicalVoiceTargetModelId === undefined) return false;
-      const chatId = activeChat.id;
+      if (voiceTarget === undefined) return false;
+      const chatId = voiceTarget.chat.id;
       const dialogGeneration = voiceDialogGenerationRef.current;
       const deliveryKey = `${chatId}:${turnId}`;
       if (
@@ -4173,14 +4203,15 @@ function ComposerCoreImpl({
         )
       )
         return true;
+      const revision = voiceSelectionRevision(chatId, session.markdownSkill, currentSkill.current);
+      if (revision === "blocked") return false;
       const queued = enqueueCanonicalVoiceTurn?.({
         text,
         clientTurnId: turnId,
         ...(correlationId === undefined ? {} : { correlationId }),
         target: {
-          chat: activeChat,
-          modelId: canonicalVoiceTargetModelId,
-          expectedSkillSelectionRevision,
+          ...voiceTarget,
+          expectedSkillSelectionRevision: revision,
         },
         allowReservedCapacity: true,
       });
@@ -4209,10 +4240,9 @@ function ComposerCoreImpl({
         : true;
     },
     [
-      activeChat,
       canonicalVoiceCaptureMustPause,
-      canonicalVoiceTargetModelId,
-      expectedSkillSelectionRevision,
+      voiceTarget,
+      session.markdownSkill,
       enqueueCanonicalVoiceTurn,
       sendMessage,
     ],
@@ -4247,8 +4277,8 @@ function ComposerCoreImpl({
     setPendingVoiceAnswer(null);
   }, [interruptCanonicalVoiceDelivery, playback]);
   const canStartCanonicalVoiceCapture = useCallback(
-    (): boolean => canonicalVoiceCaptureMustPause?.() !== true,
-    [canonicalVoiceCaptureMustPause],
+    (): boolean => !voiceSkillBlocked && canonicalVoiceCaptureMustPause?.() !== true,
+    [canonicalVoiceCaptureMustPause, voiceSkillBlocked],
   );
   // Issue #2894 (KEIKO-0364) — ADR-0154 D1/D5: grounded retrieval runs in the canonical chat
   // pipeline AFTER the spoken final is handed off, never inside Realtime itself, so this reads
@@ -4311,7 +4341,7 @@ function ComposerCoreImpl({
     return () => clearTimeout(timer);
   }, [voiceAura.active, voiceAura.state, t]);
   const enterVoiceDialog = useCallback(() => {
-    if (!voiceDialogAvailable) {
+    if (!voiceDialogAvailable || voiceSkillBlocked) {
       return;
     }
     primeAudioOutput();
@@ -4328,6 +4358,7 @@ function ComposerCoreImpl({
     primeAudioOutput,
     voiceDialog,
     voiceDialogAvailable,
+    voiceSkillBlocked,
     realtimeVoice,
   ]);
   const leaveVoiceDialog = useCallback(() => {
@@ -5171,7 +5202,7 @@ function GroundingModeSelect({
   ];
   return (
     <KeikoSelect
-      triggerClassName="scope-grounding-select"
+      triggerClassName={`scope-grounding-select ${scopeNoticeStyles.cmpGroundingSelect}`}
       value={value}
       disabled={disabled}
       ariaLabel={t("chat.grounding.mode")}
@@ -5387,6 +5418,43 @@ function connectorScopeLabels(
   return labels;
 }
 
+function sourceSummary(
+  chat: Chat,
+  catalog: KnowledgeCatalog,
+  labels: ReadonlyMap<string, string>,
+  t: I18nTranslate,
+  lk: LocalKnowledgeTranslate,
+): Omit<SourceListProps, "children" | "failed"> {
+  const folders = effectiveScopes(chat);
+  const scopes = effectiveLocalKnowledgeScopes(chat);
+  const count = folders.length + scopes.length;
+  const names =
+    count > 2
+      ? []
+      : [
+          ...folders.map((scope) => ({
+            key: connectedScopeSignature([scope]),
+            title: connectedScopeFullPath(scope),
+            name: connectedScopeLabel(scope, t),
+          })),
+          ...scopes.map((scope) => ({
+            key: scopeKey(scope),
+            name: scopeLabel(scope, labels, catalog.loaded, lk),
+          })),
+        ];
+  const ready = new Set<string>();
+  for (const pod of catalog.capsules) {
+    if (pod.lifecycleState === "ready" && isReadyCapsule(pod)) ready.add(`capsule:${pod.id}`);
+  }
+  for (const set of catalog.capsuleSets) {
+    if (isReadyCapsuleSet(set)) ready.add(`set:${set.id}`);
+  }
+  const unavailable = catalog.loaded
+    ? scopes.filter((scope) => !ready.has(scopeKey(scope))).length
+    : 0;
+  return { count, names, unavailable, checking: scopes.length > 0 && !catalog.loaded };
+}
+
 interface ChatScopeHeaderProps {
   readonly chat: Chat;
   readonly onChatChanged: (chat: Chat) => void;
@@ -5394,16 +5462,14 @@ interface ChatScopeHeaderProps {
   readonly pendingGitChangeComparisons?: readonly WorkspaceLinkedGitChangeComparison[];
 }
 
-function ChatScopeHeaderImpl({
-  chat,
-  onChatChanged,
-  memoryControl,
-  pendingGitChangeComparisons,
-}: ChatScopeHeaderProps): ReactNode {
+function ChatScopeHeaderImpl(props: ChatScopeHeaderProps): ReactNode {
+  const { chat, onChatChanged, memoryControl, pendingGitChangeComparisons } = props;
   // uiux-fix F041 (C172) — one catalog load feeds both the connector-pill display
   // names and the grounding select's option lists.
-  const t = useTranslate();
   const catalog = useKnowledgeCatalog(currentConnectorScopes(chat));
+  const t = useTranslate();
+  const labels = connectorScopeLabels(catalog, t);
+  const summary = sourceSummary(chat, catalog, labels, t, useLocalKnowledgeTranslate());
   // uiux-fix F041 (C178/C179) — layout moved from inline styles to the
   // .chat-scope-header rule in globals.css (16px inset, themeable).
   const pendingGitChanges = pendingGitChangeComparisons ?? [];
@@ -5419,18 +5485,23 @@ function ChatScopeHeaderImpl({
         catalog={catalog}
         connected={connected}
       />
-      {memoryControl !== undefined ? (
+      {memoryControl !== undefined && (
         <div className="chat-scope-header-actions">{memoryControl}</div>
-      ) : null}
+      )}
       <ChatScopeNotice chat={chat} />
-      <ConnectedScopePill chat={chat} onDisconnect={onChatChanged} />
-      <ChatAppDataNotice chat={chat} />
-      <ConnectorScopePill
-        chat={chat}
-        onDisconnect={onChatChanged}
-        labels={connectorScopeLabels(catalog, t)}
-        labelsSettled={(!catalog.loading || catalog.refreshing) && catalog.loadError === null}
-      />
+      <ChatSourceList
+        key={chat.id + String(summary.count > 0)}
+        {...summary}
+        failed={catalog.loadError !== null && currentConnectorScopes(chat).length > 0}
+      >
+        <ConnectedScopePill chat={chat} onDisconnect={onChatChanged} />
+        <ConnectorScopePill
+          chat={chat}
+          onDisconnect={onChatChanged}
+          labels={labels}
+          labelsSettled={(!catalog.loading || catalog.refreshing) && catalog.loadError === null}
+        />
+      </ChatSourceList>
       {/* Issue #3400 — the git-change comparison connected via the Git window's "Connect to
           Chat" action renders here, alongside the grounding scope control, so its current /
           stale / blocked status and refresh/disconnect actions are visible where a turn is
@@ -5441,6 +5512,7 @@ function ChatScopeHeaderImpl({
         onDisconnect={onChatChanged}
         onRefreshed={onChatChanged}
       />
+      <ChatAppDataNotice chat={chat} />
     </div>
   );
 }
@@ -6745,7 +6817,11 @@ function useFilesBeforeSend(chatId: string | undefined): FilesBeforeSend {
 
 function FilesBeingReadNotice({ shown }: { readonly shown: boolean }): ReactNode {
   const t = useFileText();
-  return shown ? <ComposerNotice tone="hint">{t("send.waits")}</ComposerNotice> : null;
+  return shown ? (
+    <ComposerNotice tone="hint" actionable>
+      {t("send.waits")}
+    </ComposerNotice>
+  ) : null;
 }
 
 function ChatWindowComposerFooter({

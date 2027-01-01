@@ -171,7 +171,7 @@ export async function sourceFixture({ page, root, theme }, useAlias) {
   await assertTheme(page, theme);
   const files = page.locator('[data-window-id="sources"]');
   const bound = page.locator('[data-window-id="bound"]');
-  const pill = bound.locator(".scope-pill");
+  const pill = bound.locator("[data-source-trigger]");
   await expect(files.locator('.tr-file[data-path="original.ts"]')).toBeVisible();
   if (useAlias) await connectFiles(files, bound);
   await expect(pill).toHaveText(/Folder:/u);
@@ -275,7 +275,7 @@ export async function independentSources({ page, root, theme }) {
   for (const { files, bound } of controls) {
     await expect(files.locator('.tr-dir-enter[data-path="docs"]')).toBeVisible();
     await connectFiles(files, bound);
-    await expect(bound.locator(".scope-pill")).toContainText("Folder:");
+    await expect(bound.locator("[data-source-trigger]")).toContainText("Folder:");
   }
   return controls;
 }

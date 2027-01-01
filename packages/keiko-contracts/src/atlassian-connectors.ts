@@ -2098,6 +2098,8 @@ export {
   isJiraApprovalProjects,
   isJiraApprovalNamedId,
   isJiraApprovalNamedIds,
+  isJiraApprovalChoices,
+  type JiraApprovalChoices,
   JIRA_APPROVAL_NAMES_MAX,
   type JiraApprovalNamedId,
   isJiraApprovalTransition,

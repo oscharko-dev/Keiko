@@ -22,7 +22,8 @@ const checkouts = Object.entries(jobs).flatMap(([job, { steps = [] }]) =>
 );
 
 it("checks out no named revision where a finished release can start it", () => {
-  expect(on.workflow_run).toBeDefined();
+  // The release run asks for the audit by dispatch once it published.
+  expect(on.workflow_dispatch.inputs.audit_release_run).toBeDefined();
   expect(checkouts.filter(({ ref }) => ref !== undefined).map(({ job }) => job)).toEqual([]);
 });
 

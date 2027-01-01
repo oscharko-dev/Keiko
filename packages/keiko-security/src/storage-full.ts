@@ -17,3 +17,22 @@ export function isStorageFullError(error: unknown): boolean {
   }
   return false;
 }
+
+/** SQLite READONLY (8) and its extended results. A generic EACCES could concern an unrelated file. */
+export function isStorageReadOnlyError(error: unknown): boolean {
+  let current = error;
+  for (let depth = 0; depth < MAX_CAUSE_DEPTH && current !== undefined; depth += 1) {
+    const { code, errcode } = sqliteErrorLike(current);
+    if (code === "SQLITE_READONLY") return true;
+    if (
+      code === "ERR_SQLITE_ERROR" &&
+      typeof errcode === "number" &&
+      Number.isSafeInteger(errcode) &&
+      errcode > 0 &&
+      errcode % 256 === 8
+    )
+      return true;
+    current = current instanceof Error ? current.cause : undefined;
+  }
+  return false;
+}

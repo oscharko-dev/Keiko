@@ -6,6 +6,7 @@
 
 import { relative } from "node:path";
 import {
+  WorkspaceReadError,
   PathDeniedError,
   assertContainedRealPath,
   isDenied,
@@ -34,12 +35,25 @@ export function assertTargetWithinWorkspace(
   target: UnitTestTarget,
   fs: WorkspaceFs,
 ): void {
-  for (const candidate of targetInputPaths(target)) {
+  const paths = targetInputPaths(target).map((candidate) => {
     const absolute = resolveWithinWorkspace(workspace.root, candidate);
     const normalizedRelative = toPosix(relative(workspace.root, absolute));
     if (normalizedRelative !== "" && isDenied(normalizedRelative)) {
-      throw new PathDeniedError(`path is denied by workspace policy: ${candidate}`, candidate);
+      throw new PathDeniedError("path is denied by workspace policy: " + candidate, candidate);
     }
     assertContainedRealPath(fs, workspace.root, absolute, "unit-test-target");
+    return { absolute, normalizedRelative };
+  });
+  // Apply containment and policy to the entire set before checking the requested input kinds.
+  const directory = target.kind === "module";
+  for (const { absolute, normalizedRelative } of paths) {
+    const stat = fs.exists(absolute) ? fs.stat(absolute) : undefined;
+    if (directory ? stat?.isDirectory : stat?.isFile) continue;
+    const display = normalizedRelative.replace(/[\p{Cc}\p{Cf}]/gu, "?");
+    const kind = directory ? "directory" : "file";
+    throw new WorkspaceReadError(
+      "Expected an existing " + kind + ": " + display,
+      normalizedRelative,
+    );
   }
 }

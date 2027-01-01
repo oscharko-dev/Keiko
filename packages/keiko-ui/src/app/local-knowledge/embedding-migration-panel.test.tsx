@@ -293,7 +293,7 @@ describe("EmbeddingMigrationPanel", () => {
   });
 
   it("shows each pod's state in words while the change runs, and can stop it", async () => {
-    fetchMock.mockResolvedValue(RUNNING);
+    fetchMock.mockResolvedValueOnce(RUNNING).mockResolvedValue(NEEDED);
     cancelMock.mockResolvedValue(NEEDED);
     render(<EmbeddingMigrationPanel onPodsChanged={vi.fn()} />);
 
@@ -305,6 +305,9 @@ describe("EmbeddingMigrationPanel", () => {
     expect(screen.getByText(/pods processed with old-embed keep answering with it/)).toBeVisible();
     await userEvent.setup().click(screen.getByRole("button", { name: "Stop processing" }));
     await waitFor(() => expect(cancelMock).toHaveBeenCalledExactlyOnceWith("run-1"));
+    await waitFor(() => expect(screen.queryByText("Processing: 4 of 9 passages")).toBeNull());
+    expect(screen.queryByText("Stopped")).toBeNull();
+    expect(screen.queryByRole("button", { name: "Stop processing" })).toBeNull();
   });
 
   it("suspends running polls while hidden and catches up once on return", async () => {

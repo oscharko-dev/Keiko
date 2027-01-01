@@ -7,6 +7,8 @@
 // UI's lib/types re-export. Citations are static evidence references until a future change wires
 // them to the Files-window preview at the cited line range.
 
+import { useLocalKnowledgeTranslate } from "@/app/local-knowledge/local-knowledge-i18n";
+import { CitationPassageDialog } from "./CitationPassageDialog";
 import { FileTypeIcon } from "./files/FileTypeIcon";
 import { fileTypeOf } from "./files/file-types";
 import { useCallback, useId, useMemo, useState } from "react";
@@ -1270,6 +1272,21 @@ function pdfPreviewActionText(
   return { actionLabel: t("grounded.pdf.open"), actionTitle: t("grounded.pdf.openTitle") };
 }
 
+function citationStatus(
+  state: KnowledgeCitationEditorState,
+  displayPath: string,
+  t: I18nTranslate,
+  sourceT: ReturnType<typeof useLocalKnowledgeTranslate>,
+): string {
+  let status = "";
+  if (state === "opening") status = t("chat.repository.opening", { path: displayPath });
+  if (state === "opened") status = t("chat.repository.opened", { path: displayPath });
+  if (state === "failed") status = t("grounded.knowledge.editorUnavailable");
+  if (state === "unknown") status = sourceT("localKnowledge.sources.unknown");
+  if (state === "changed") status = sourceT("localKnowledge.sources.changed");
+  return status;
+}
+
 function KnowledgeEditorCitationChip({
   citation,
   label,
@@ -1288,11 +1305,11 @@ function KnowledgeEditorCitationChip({
   const accessibleLabel = useSupportAwareLabel(label, unverified);
   const displayPath = stripUnsafeFormatChars(citation.label);
   const opening = state === "opening";
-  const actionLabel = t("filePreview.openInEditor");
-  let status = "";
-  if (opening) status = t("chat.repository.opening", { path: displayPath });
-  if (state === "opened") status = t("chat.repository.opened", { path: displayPath });
-  if (state === "failed") status = t("grounded.knowledge.editorUnavailable");
+  const sourceT = useLocalKnowledgeTranslate();
+  const actionLabel = controller.documentFor?.(citation)
+    ? sourceT("localKnowledge.sources.preview")
+    : t("filePreview.openInEditor");
+  const status = citationStatus(state, displayPath, t, sourceT);
   return (
     <span>
       <button
@@ -1313,6 +1330,7 @@ function KnowledgeEditorCitationChip({
         <span className="grounded-citation-action-label">{actionLabel}</span>
       </button>
       <output id={statusId}>{status}</output>
+      <DocumentPreview state={state} controller={controller} citation={citation} />
     </span>
   );
 }
@@ -2241,5 +2259,26 @@ export function GroundedAnswer({
         />
       </GroundedEvidenceDisclosure>
     </div>
+  );
+}
+
+function DocumentPreview({
+  state,
+  controller,
+  citation,
+}: {
+  readonly state: KnowledgeCitationEditorState;
+  readonly controller: KnowledgeCitationEditorController;
+  readonly citation: LocalKnowledgeEvidenceCitation;
+}): ReactNode {
+  if (typeof state !== "object") return null;
+  return (
+    <CitationPassageDialog
+      preview={state.preview}
+      onClose={() => controller.closePreview?.(citation)}
+      onDownload={() => {
+        void controller.saveOriginal?.(citation);
+      }}
+    />
   );
 }

@@ -9,6 +9,12 @@ import settingsMessages from "./settings-i18n.messages.json";
 import { useSettingsTranslate } from "./settings-i18n";
 
 describe("settings tab translations", () => {
+  it("describes the operating mode without advertising hidden memory", () => {
+    for (const copy of Object.values(settingsMessages["settings.autonomy.description"])) {
+      expect(copy).not.toMatch(/memory|gedächtnis|speicher/iu);
+    }
+  });
+
   it("uses the Knowledge Pods search model label and processing terms", () => {
     expect(settingsMessages["settings.models.roleEmbedding"]).toEqual({
       en: "Search model",

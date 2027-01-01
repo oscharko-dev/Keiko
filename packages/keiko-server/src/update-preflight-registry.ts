@@ -75,6 +75,7 @@ export type RegistrySourceKind = NpmPackageSource["status"];
 export interface RegistryOutcome {
   readonly status: "ok" | "unavailable" | "malformed";
   readonly source?: RegistrySourceKind;
+  readonly registryHost?: string;
   readonly manualUpdateReason?: string;
   readonly latestVersion?: string;
   readonly warning?: string;
@@ -410,12 +411,14 @@ export async function fetchRegistryLatestVersion(
       warning:
         source.manualUpdateReason ?? "The configured npm registry for Keiko could not be used.",
     };
+  const registryHost = new URL(source.registryUrl).host;
   try {
     const { response, latest } = await readLatestTag({ deps, source, correlationId });
     if (!response.ok) {
       return {
         status: "unavailable",
         source: source.status,
+        registryHost,
         failure: "http-status",
         httpStatus: response.status,
         ...statusCause(source, response.status),
@@ -424,13 +427,14 @@ export async function fetchRegistryLatestVersion(
     }
     return {
       ...registryLatest(latest, currentVersion),
+      registryHost,
       source: source.status,
       ...(source.manualUpdateReason === undefined
         ? {}
         : { manualUpdateReason: source.manualUpdateReason }),
     };
   } catch (error) {
-    return thrownOutcome(source.status, error);
+    return { ...thrownOutcome(source.status, error), registryHost };
   }
 }
 

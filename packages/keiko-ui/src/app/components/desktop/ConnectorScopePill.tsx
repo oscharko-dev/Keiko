@@ -49,13 +49,13 @@ export interface ConnectorScopePillProps {
   readonly labelsSettled?: boolean;
 }
 
-function scopeKey(scope: ChatLocalKnowledgeScope): string {
+export function scopeKey(scope: ChatLocalKnowledgeScope): string {
   return scope.kind === "capsule" ? `capsule:${scope.capsuleId}` : `set:${scope.capsuleSetId}`;
 }
 
 // The display name the catalog gave the scope. A scope it does not name reads as unavailable once
 // the catalog answered, and by its kind until then — never by its raw id (PR #3678, as the picker).
-function scopeLabel(
+export function scopeLabel(
   scope: ChatLocalKnowledgeScope,
   labels: ReadonlyMap<string, string>,
   labelsSettled: boolean,
@@ -137,7 +137,7 @@ function ConnectorPillItem(props: ConnectorPillItemProps): ReactNode {
 
   return (
     <span className={`scope-pill-wrap ${scopeNoticeStyles.cmpPillWrap}`}>
-      <span className="scope-pill scope-pill--connector">
+      <span className={`scope-pill scope-pill--connector ${scopeNoticeStyles.cmpPill}`}>
         <PodIcon size={14} />
         {/* GEN-UI-STATE-001 (WCAG 4.1.3): plain label span — NOT a live region. A per-pill
             role="status" re-announced the unchanged label on every routine re-render / chat switch.
@@ -149,7 +149,7 @@ function ConnectorPillItem(props: ConnectorPillItemProps): ReactNode {
         <button
           type="button"
           ref={disconnectRef}
-          className="scope-pill-disconnect"
+          className={`scope-pill-disconnect ${scopeNoticeStyles.cmpPillDisconnect}`}
           aria-disabled={busy}
           aria-label={disconnectLabel}
           title={disconnectLabel}
@@ -228,7 +228,9 @@ export function ConnectorScopePill({
     return emptyScopePill(announcement, announcer, error);
   }
   return (
-    <span className="scope-pill-group scope-pill-group--connector">
+    <span
+      className={`scope-pill-group scope-pill-group--connector ${scopeNoticeStyles.cmpPillGroup}`}
+    >
       {announcer}
       <ScopePillError error={error} />
       {missing ? <output>{translate("chat.grounding.chooseSource")}</output> : null}

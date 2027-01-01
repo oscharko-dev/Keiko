@@ -5,7 +5,7 @@
 // (SettingsPanel.tsx); this view renders it with one row shape, one button size and the one
 // severity mapping (design-system/messages.html#mapping): red only when a check ran and failed.
 
-import { useEffect, useEffectEvent, useId, useRef, useState } from "react";
+import { useEffect, useId, useRef, useState } from "react";
 import type { ReactNode, RefObject } from "react";
 import type { GatewayVerificationState } from "@oscharko-dev/keiko-contracts";
 import { isInconclusiveReadinessProbe } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -14,7 +14,7 @@ import {
   gatewayVerificationFromProbeOutcome,
   UNVERIFIED_GATEWAY,
 } from "@oscharko-dev/keiko-contracts/runtime/gateway-verification";
-import { applyGatewayVerifiedCapabilities, type VerifiedGatewayCapabilityFields } from "@/lib/api";
+import { CapabilityDisagreementActions } from "./CapabilityDisagreementActions";
 import { copyTextToClipboard } from "@/lib/clipboard";
 import { formatClockTime, formatMediumDateTime } from "@/lib/format";
 import { useLocale, useTranslate as useGlobalTranslate } from "@/lib/i18n";
@@ -33,12 +33,10 @@ import { Icons } from "../../Icons";
 import { PodGlyphs } from "@/app/local-knowledge/pod-glyphs";
 import { InlineMessage } from "../shared/InlineMessage";
 import { SetupHint } from "../../SetupHint";
-import { useDialogTabTrap } from "../../hooks/useDialogTabTrap";
 import { ActionsMenu, type ActionsMenuItem } from "../shared/ActionsMenu";
 import { Button } from "../shared/Button";
 import { StatusLabel, type StatusTone } from "../shared/StatusLabel";
 import { requestGatewaySetup } from "../shared/gatewaySetupBus";
-import editorStyles from "./EditorSettingsPanel.module.css";
 import styles from "./ModelSettings.module.css";
 import { RerankerControl, SearchModelControl, useRoleSettings } from "./ModelRoleControls";
 import {
@@ -49,7 +47,6 @@ import {
   formatGatewayReadinessReport,
   isDeactivationFailed,
   isDeactivationPending,
-  readinessErrorMessage,
   readinessResult,
   toolCallingNote,
   toolCallingOutcomeOf,
@@ -60,226 +57,6 @@ import { useSettingsTranslate as useTranslate, type I18nTranslate } from "./sett
 import { LevelGlyph } from "@/app/local-knowledge/level-glyph";
 
 const { alert: AlertGlyph } = PodGlyphs;
-
-type ObservableCapabilityField = keyof VerifiedGatewayCapabilityFields;
-
-interface CapabilityDisagreement {
-  readonly field: ObservableCapabilityField;
-  readonly configured: boolean | number;
-  readonly observed: boolean | number;
-}
-
-const BOOLEAN_CAPABILITY_PROBES = [
-  ["streaming", "streaming"],
-  ["toolCalling", "tool_calling"],
-  ["structuredOutput", "json_schema"],
-  ["supportsImageInput", "image_input"],
-  ["supportsDocumentInput", "document_input"],
-] as const satisfies readonly (readonly [
-  Exclude<ObservableCapabilityField, "contextWindow">,
-  string,
-])[];
-
-function observedProbeValue(
-  report: GatewayReadinessReport,
-  probeName: string,
-): boolean | undefined {
-  const probe = report.probes.find((candidate) => candidate.name === probeName);
-  if (probe?.status === "passed") return true;
-  return probe?.capabilityObservation;
-}
-
-function capabilityDisagreements(
-  model: ModelCapability,
-  report: GatewayReadinessReport,
-): readonly CapabilityDisagreement[] {
-  const disagreements: CapabilityDisagreement[] = [];
-  for (const [field, probe] of BOOLEAN_CAPABILITY_PROBES) {
-    const observed = observedProbeValue(report, probe);
-    const configured = model[field];
-    if (observed !== undefined && configured !== observed) {
-      disagreements.push({ field, configured, observed });
-    }
-  }
-  // The long-context probe proves a lower bound: offer it only when it RAISES the stored window.
-  // A gateway that declares no token limits leaves the 4,096 setup placeholder in place, and the
-  // Coding Workbench refuses any model under 32,000 (customer report on 1.1.0).
-  const testedContextTokens = report.verifiedCapabilities.testedContextTokens;
-  if (testedContextTokens !== undefined && testedContextTokens > model.contextWindow) {
-    disagreements.push({
-      field: "contextWindow",
-      configured: model.contextWindow,
-      observed: testedContextTokens,
-    });
-  }
-  return disagreements;
-}
-
-function capabilityFieldLabel(field: ObservableCapabilityField, t: I18nTranslate): string {
-  if (field === "contextWindow") return t("settings.models.capabilityContextWindow");
-  if (field === "toolCalling") return t("settings.models.capabilityTools");
-  if (field === "structuredOutput") return t("settings.models.capabilityJson");
-  if (field === "supportsImageInput") return t("settings.models.capabilityImage");
-  if (field === "supportsDocumentInput") return t("settings.models.capabilityPdf");
-  return t("settings.models.capabilityStreaming");
-}
-
-// Numbers follow the UI language, never the host's default locale (#4068: a de-DE Windows host
-// rendered "4.096" inside English copy).
-function displayCapabilityValue(value: boolean | number, t: I18nTranslate, locale: string): string {
-  if (typeof value === "number") return new Intl.NumberFormat(locale).format(value);
-  return value ? t("settings.models.yes") : t("settings.models.no");
-}
-
-function CapabilityApplyConfirmDialog({
-  onAccept,
-  onDecline,
-}: {
-  readonly onAccept: () => void;
-  readonly onDecline: () => void;
-}): ReactNode {
-  const t = useTranslate();
-  const dialogRef = useRef<HTMLDivElement>(null);
-  const decline = useEffectEvent(onDecline);
-  useDialogTabTrap(dialogRef);
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null;
-    dialogRef.current?.focus();
-    const onKeyDown = (event: globalThis.KeyboardEvent): void => {
-      if (event.key === "Escape") decline();
-    };
-    document.addEventListener("keydown", onKeyDown);
-    return (): void => {
-      document.removeEventListener("keydown", onKeyDown);
-      if (opener?.isConnected === true) opener.focus();
-    };
-  }, []);
-  return (
-    <div className={editorStyles.confirmBackdrop}>
-      <div
-        ref={dialogRef}
-        className={editorStyles.confirmDialog}
-        role="alertdialog"
-        aria-modal="true"
-        aria-labelledby="capability-apply-confirm-title"
-        aria-describedby="capability-apply-confirm-body"
-        tabIndex={-1}
-      >
-        <h4 className={editorStyles.confirmTitle} id="capability-apply-confirm-title">
-          {t("settings.models.applyVerifiedConfirmTitle")}
-        </h4>
-        <p className={editorStyles.confirmBody} id="capability-apply-confirm-body">
-          {t("settings.models.applyVerifiedConfirm")}
-        </p>
-        <div className={editorStyles.confirmActions}>
-          <Button onClick={onDecline}>{t("settings.models.applyVerifiedDecline")}</Button>
-          <Button variant="primary" onClick={onAccept}>
-            {t("settings.models.applyVerifiedAccept")}
-          </Button>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function useApplyVerifiedCapabilities(
-  model: ModelCapability,
-  disagreements: readonly CapabilityDisagreement[],
-  observedGeneration: number,
-  onApplied: (model: ModelCapability, observedGeneration: number) => void,
-): {
-  readonly applying: boolean;
-  readonly applyError: string | undefined;
-  readonly apply: () => Promise<void>;
-} {
-  const t = useTranslate();
-  const [applying, setApplying] = useState(false);
-  const [applyError, setApplyError] = useState<string | undefined>();
-  const apply = async (): Promise<void> => {
-    setApplying(true);
-    setApplyError(undefined);
-    try {
-      const fields = Object.fromEntries(
-        disagreements.map(({ field, observed }) => [field, observed]),
-      ) as VerifiedGatewayCapabilityFields;
-      const response = await applyGatewayVerifiedCapabilities(model.id, fields);
-      onApplied(response.model, observedGeneration);
-    } catch (error) {
-      setApplyError(readinessErrorMessage(error, t));
-    } finally {
-      setApplying(false);
-    }
-  };
-  return { applying, applyError, apply };
-}
-
-function DisagreementLines({
-  disagreements,
-}: {
-  readonly disagreements: readonly CapabilityDisagreement[];
-}): ReactNode {
-  const t = useTranslate();
-  const locale = useLocale();
-  return disagreements.map(({ field, configured, observed }) => (
-    <div className={styles.cmpModelNoteLine} key={field}>
-      {t("settings.models.capabilityDifference", {
-        field: capabilityFieldLabel(field, t),
-        configured: displayCapabilityValue(configured, t, locale),
-        observed: displayCapabilityValue(observed, t, locale),
-      })}
-    </div>
-  ));
-}
-
-function CapabilityDisagreementActions({
-  model,
-  report,
-  observedGeneration,
-  onApplied,
-}: {
-  readonly model: ModelCapability;
-  readonly report: GatewayReadinessReport;
-  readonly observedGeneration: number;
-  readonly onApplied: (model: ModelCapability, observedGeneration: number) => void;
-}): ReactNode {
-  const t = useTranslate();
-  const [confirmOpen, setConfirmOpen] = useState(false);
-  const disagreements = capabilityDisagreements(model, report);
-  const { applying, applyError, apply } = useApplyVerifiedCapabilities(
-    model,
-    disagreements,
-    observedGeneration,
-    onApplied,
-  );
-  if (disagreements.length === 0) return null;
-  return (
-    <div className={styles.cmpModelNote} data-testid="capability-disagreements">
-      <div>{t("settings.models.capabilityDisagreement")}</div>
-      <DisagreementLines disagreements={disagreements} />
-      <div>
-        <Button size="sm" disabled={applying} onClick={() => setConfirmOpen(true)}>
-          {applying
-            ? t("settings.models.applyingVerified")
-            : t("settings.models.applyVerifiedValues")}
-        </Button>
-      </div>
-      {applyError === undefined ? null : (
-        <div role="alert">
-          {t("settings.models.applyVerifiedFailed")} {applyError}
-        </div>
-      )}
-      {confirmOpen ? (
-        <CapabilityApplyConfirmDialog
-          onAccept={() => {
-            setConfirmOpen(false);
-            void apply();
-          }}
-          onDecline={() => setConfirmOpen(false)}
-        />
-      ) : null}
-    </div>
-  );
-}
 
 // What Keiko learned about this deployment (#4351), shown so an operator can see it.
 function ReasoningOnToolTurnsNote({ model }: { readonly model: ModelCapability }): ReactNode {
@@ -856,18 +633,19 @@ interface ModelRowProps {
   readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
 }
 
-function RowFrame({
-  busy,
-  glyph: Glyph,
-  name,
-  meta,
-  status,
-  actions,
-  testId,
-  innerTestId,
-  modelId,
-  children,
-}: {
+const COST_TEXT = {
+  low: "settings.models.costLow",
+  medium: "settings.models.costMedium",
+  high: "settings.models.costHigh",
+} as const;
+
+const SPEED_TEXT = {
+  fast: "settings.models.speedFast",
+  standard: "settings.models.speedStandard",
+  slow: "settings.models.speedSlow",
+} as const;
+
+interface RowFrameProps {
   readonly glyph: (typeof Icons)[keyof typeof Icons];
   readonly name: string;
   readonly meta: string;
@@ -877,24 +655,86 @@ function RowFrame({
   readonly testId?: string;
   readonly innerTestId?: string;
   /** Names the model a row stands for, so tools can find the row without reading its text. */
-  readonly modelId?: string;
+  readonly model?: ModelCapability;
   readonly children?: ReactNode;
-}): ReactNode {
+}
+
+// A row without its own action shows Details there; a chat row keeps the name as the disclosure.
+function offersDetailsInActions(actions: ReactNode, model: ModelCapability | undefined): boolean {
+  return actions == null && model?.kind !== "chat";
+}
+
+function useModelDetails({ name, actions, model }: RowFrameProps): {
+  caption: ReactNode;
+  rowActions: ReactNode;
+  profile: ReactNode;
+} {
+  const t = useTranslate();
+  const detailsId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const title = t("settings.models.detailsFor", { model: name });
+  const showInActions = offersDetailsInActions(actions, model);
+  const details =
+    model === undefined ? null : (
+      <Button
+        size="sm"
+        aligned
+        aria-expanded={expanded}
+        aria-controls={expanded ? detailsId : undefined}
+        aria-label={title}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        {showInActions ? (
+          t("settings.models.details")
+        ) : (
+          <span className={styles.cmpModelCaption}>{name}</span>
+        )}
+      </Button>
+    );
+  return {
+    caption: showInActions ? name : (details ?? name),
+    rowActions: showInActions ? details : actions,
+    profile: model !== undefined && expanded ? modelProfile(model, title, detailsId, t) : null,
+  };
+}
+
+function modelProfile(
+  model: ModelCapability,
+  title: string,
+  detailsId: string,
+  t: I18nTranslate,
+): ReactNode {
   return (
-    <li className={styles.cmpModelItem} data-model-row={modelId} aria-busy={busy}>
+    <section id={detailsId} aria-label={title} className={styles.cmpModelDetails}>
+      <div className={styles.cmpModelNoteLine}>
+        {t("settings.models.profile", {
+          cost: t(COST_TEXT[model.costClass]),
+          speed: t(SPEED_TEXT[model.latencyClass]),
+        })}
+      </div>
+    </section>
+  );
+}
+
+function RowFrame(props: RowFrameProps): ReactNode {
+  const { busy, glyph: Glyph, meta, status, testId, innerTestId, model, children } = props;
+  const { caption, rowActions, profile } = useModelDetails(props);
+  return (
+    <li className={styles.cmpModelItem} data-model-row={model?.id} aria-busy={busy}>
       <div className={styles.cmpModelRow}>
         <span className={styles.cmpModelGlyph} aria-hidden="true">
           <Glyph size={16} />
         </span>
         <div className={styles.cmpModelText}>
           <div className={styles.cmpModelName} data-row-name="">
-            {name}
+            {caption}
           </div>
           <div className={styles.cmpModelMeta}>{meta}</div>
         </div>
         <RowStatusLabel status={status} testId={testId} innerTestId={innerTestId} />
-        {actions == null ? null : <div className={styles.cmpModelActions}>{actions}</div>}
+        {rowActions == null ? null : <div className={styles.cmpModelActions}>{rowActions}</div>}
       </div>
+      {profile}
       {children}
     </li>
   );
@@ -914,7 +754,7 @@ function ChatModelRow(
       meta={chatMeta(model, t, locale)}
       status={chatModelStatus(model, readiness, t)}
       testId={`model-status-${model.id}`}
-      modelId={model.id}
+      model={model}
       innerTestId="conv-elig-ok"
       actions={
         <ChatRowActions
@@ -964,7 +804,7 @@ function OtherModelRow({
       meta={otherMeta(model, embeddingModelId, t)}
       status={otherModelStatus(model, embeddingModelId, t)}
       testId={`model-status-${model.id}`}
-      modelId={model.id}
+      model={model}
       innerTestId={otherStatusTestId(model)}
       actions={
         voiceIssue ? (

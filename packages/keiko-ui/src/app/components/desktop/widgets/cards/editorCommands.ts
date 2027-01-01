@@ -15,6 +15,7 @@ export interface EditorPaletteHost {
   readonly root: string;
   readonly activePaneId: string;
   readonly paneCount: number;
+  readonly canSplit: boolean;
   readonly activeFile: string | null;
   readonly closedTabCount: number;
   readonly dirtyCount: number;
@@ -60,13 +61,13 @@ export const EDITOR_PALETTE_COMMANDS: readonly EditorPaletteCommand[] = [
     title: "Split Editor Right",
     keybinding: "Ctrl/⌘ ⌥ \\",
     run: (host) => host.splitActive("row"),
-    isAvailable: (host) => host.activeFile !== null,
+    isAvailable: (host) => host.canSplit,
   },
   {
     id: "view.splitDown",
     title: "Split Editor Down",
     run: (host) => host.splitActive("column"),
-    isAvailable: (host) => host.activeFile !== null,
+    isAvailable: (host) => host.canSplit,
   },
   {
     id: "view.closeSplit",

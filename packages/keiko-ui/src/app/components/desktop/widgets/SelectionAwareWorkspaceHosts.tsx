@@ -1915,6 +1915,7 @@ function useDepartedRootRetarget(args: {
       file: undefined,
       openFiles: undefined,
       layoutJson: undefined,
+      revealContentHash: undefined,
       revealLineStart: undefined,
       revealLineEnd: undefined,
       revealRequestId: undefined,
@@ -2013,14 +2014,19 @@ function updateEditorCfg(
     // A reveal belongs to the root and file selected when it was issued. Preserve layout-only
     // commits, but never persist the old request onto a newly selected document.
     ...(rootChanged || fileChanged
-      ? { revealLineStart: undefined, revealLineEnd: undefined, revealRequestId: undefined }
+      ? {
+          revealLineStart: undefined,
+          revealLineEnd: undefined,
+          revealRequestId: undefined,
+          revealContentHash: undefined,
+        }
       : {}),
   });
 }
 
 type EditorRevealSessionProps = Pick<
   EditorWidgetProps,
-  "revealLineEnd" | "revealLineStart" | "revealRequestId"
+  "revealLineEnd" | "revealLineStart" | "revealRequestId" | "revealContentHash"
 >;
 
 // Issue #2621 — a reveal names its addressee in the same cfg patch that carries the line range, so
@@ -2039,6 +2045,9 @@ function addressedRevealProps(
 
 function revealSessionProps(cfg: Record<string, unknown>): EditorRevealSessionProps {
   return {
+    ...(str(cfg, "revealContentHash") === undefined
+      ? {}
+      : { revealContentHash: str(cfg, "revealContentHash") }),
     ...(num(cfg, "revealLineStart") === undefined
       ? {}
       : { revealLineStart: num(cfg, "revealLineStart") }),

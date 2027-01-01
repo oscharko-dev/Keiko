@@ -31,6 +31,25 @@ describe("assertTargetWithinWorkspace", () => {
     }).not.toThrow();
   });
 
+  it("rejects missing and wrong-kind workflow targets", () => {
+    expect(() => {
+      assertTargetWithinWorkspace(workspace, { kind: "file", filePath: "src" }, fs);
+    }).toThrow(/file/u);
+    expect(() => {
+      assertTargetWithinWorkspace(workspace, { kind: "module", moduleDir: "src/add.ts" }, fs);
+    }).toThrow(/directory/u);
+    expect(() => {
+      assertTargetWithinWorkspace(workspace, { kind: "module", moduleDir: "absent" }, fs);
+    }).toThrow(/absent/u);
+    expect(() => {
+      assertTargetWithinWorkspace(
+        workspace,
+        { kind: "changedFiles", filePaths: ["src/add.ts", "missing.ts"] },
+        fs,
+      );
+    }).toThrow(/missing.ts/u);
+  });
+
   it("rejects an escaped file target with PathEscapeError", () => {
     expect(() => {
       assertTargetWithinWorkspace(workspace, { kind: "file", filePath: "../package.json" }, fs);

@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2ef4d5865d2ff8a9961697686e7de3cad86f3917b845640114ac72d9dc23249e",
+    "catalogDigest": "f849ef9e6e19faa6016e71a858f0209f2721b39ece645b7d8d8dc3af168d458d",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -6094,8 +6094,8 @@
         "failureClasses": ["chat-turn"],
         "proofIds": ["chat.turn.settlement-recovered.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/chatTurnSettlement.ts:81",
-        "emitterSites": ["packages/keiko-server/src/store/chatTurnSettlement.ts:142"]
+        "registrationSite": "packages/keiko-server/src/store/chatTurnSettlement.ts:80",
+        "emitterSites": ["packages/keiko-server/src/store/chatTurnSettlement.ts:141"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -6163,8 +6163,8 @@
         "failureClasses": ["chat-turn"],
         "proofIds": ["chat.turn.settlement-refused.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/chatTurnSettlement.ts:57",
-        "emitterSites": ["packages/keiko-server/src/store/chatTurnSettlement.ts:112"]
+        "registrationSite": "packages/keiko-server/src/store/chatTurnSettlement.ts:56",
+        "emitterSites": ["packages/keiko-server/src/store/chatTurnSettlement.ts:111"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -13084,9 +13084,9 @@
         "failureClasses": ["coding-runtime-agent-selection"],
         "proofIds": ["coding-runtime.agent-models.bound.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3658",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3660",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3690"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3692"
         ]
       },
       {
@@ -13134,7 +13134,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:684",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2427"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2429"
         ]
       },
       {
@@ -17006,7 +17006,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:532",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3715"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3717"
         ]
       },
       {
@@ -17047,7 +17047,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:592",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3759"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3761"
         ]
       },
       {
@@ -17094,7 +17094,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:567",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3739"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3741"
         ]
       },
       {
@@ -17142,7 +17142,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:502",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:1539"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:1541"
         ]
       },
       {
@@ -17623,9 +17623,9 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-step.changed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7030",
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7032",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7071"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7073"
         ]
       },
       {
@@ -18361,7 +18361,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:636",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3804"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3806"
         ]
       },
       {
@@ -22658,7 +22658,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:468",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4513"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4515"
         ]
       },
       {
@@ -23582,7 +23582,7 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:611",
         "emitterSites": [
-          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3777"
+          "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3779"
         ]
       },
       {
@@ -28328,8 +28328,8 @@
         "lifecycle": "end",
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.cancelled.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:257",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:1338"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:260",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:1505"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28372,8 +28372,8 @@
         "lifecycle": "end",
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.cut-over.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:211",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:618"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:214",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:642"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28411,8 +28411,8 @@
         "lifecycle": "state",
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.model-adopted.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:1700",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:1734"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:1703",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:1737"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28484,8 +28484,8 @@
         "lifecycle": "state",
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.pod-settled.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:162",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:352"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:165",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:355"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28523,8 +28523,8 @@
         "lifecycle": "state",
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.pod-started.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:147",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:337"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:150",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:340"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28572,8 +28572,8 @@
         "lifecycle": "failure",
         "analyzerProjection": "failure-cluster",
         "proofIds": ["embedding-migration.refused.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:244",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:318"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:247",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:321"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28610,8 +28610,8 @@
         "lifecycle": "state",
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.round.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:189",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:648"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:192",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:672"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28664,8 +28664,8 @@
         "lifecycle": "failure",
         "analyzerProjection": "failure-cluster",
         "proofIds": ["embedding-migration.run-failed.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:268",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:375"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:271",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:378"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28713,8 +28713,8 @@
         "lifecycle": "start",
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.started.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:105",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:1094"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:108",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:1261"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -28747,8 +28747,8 @@
         "lifecycle": "state",
         "analyzerProjection": "timeline",
         "proofIds": ["embedding-migration.waiting.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:200",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:524"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:203",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-embedding-migration.ts:548"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38973,6 +38973,11 @@
             "dataClass": "closed-enum",
             "required": true
           },
+          "totalsAvailable": {
+            "type": "boolean",
+            "dataClass": "closed-enum",
+            "required": true
+          },
           "shownBytes": {
             "type": "integer",
             "dataClass": "count",
@@ -38996,7 +39001,7 @@
         "proofIds": ["git.diff.view-bounded.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDiffView.ts:25",
-        "emitterSites": ["packages/keiko-server/src/gitDiffView.ts:72"]
+        "emitterSites": ["packages/keiko-server/src/gitDiffView.ts:76"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40472,8 +40477,8 @@
         "failureClasses": ["git-path-containment-unverified"],
         "proofIds": ["git.path.containment-unverified.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitRoutes.ts:1193",
-        "emitterSites": ["packages/keiko-server/src/gitRoutes.ts:1225"]
+        "registrationSite": "packages/keiko-server/src/gitRoutes.ts:1194",
+        "emitterSites": ["packages/keiko-server/src/gitRoutes.ts:1226"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48350,8 +48355,8 @@
         "failureClasses": ["gateway-egress"],
         "proofIds": ["http.gateway.egress.planned.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/http.ts:110",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2088"]
+        "registrationSite": "packages/keiko-model-gateway/src/http.ts:128",
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2157"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48393,8 +48398,8 @@
         "failureClasses": ["gateway-http-fetch"],
         "proofIds": ["http.gateway.fetch.completed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/http.ts:161",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2308"]
+        "registrationSite": "packages/keiko-model-gateway/src/http.ts:179",
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2375"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48442,8 +48447,8 @@
         "failureClasses": ["gateway-http-fetch", "gateway-egress"],
         "proofIds": ["http.gateway.fetch.failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/http.ts:179",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2365"]
+        "registrationSite": "packages/keiko-model-gateway/src/http.ts:197",
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2432"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48501,8 +48506,51 @@
         "failureClasses": ["gateway-http-fetch"],
         "proofIds": ["http.gateway.fetch.started.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-model-gateway/src/http.ts:140",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2267"]
+        "registrationSite": "packages/keiko-model-gateway/src/http.ts:158",
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:2334"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "http.gateway.proxy-tunnel.resent",
+        "category": "http",
+        "owner": "keiko-model-gateway",
+        "emitter": "http.logProxyTunnelResent",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "endpointClass": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": [
+              "hostname",
+              "public",
+              "loopback",
+              "private",
+              "link-local",
+              "metadata",
+              "multicast",
+              "unspecified"
+            ]
+          }
+        },
+        "causal": "none",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["gateway-egress"],
+        "proofIds": ["http.gateway.proxy-tunnel.resent.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-model-gateway/src/http.ts:110",
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1713"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48545,7 +48593,7 @@
         "proofIds": ["http.gateway.tls.ca-bundle-fallback.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:92",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1843"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1912"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48593,7 +48641,7 @@
         "proofIds": ["http.gateway.tls.trust-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-model-gateway/src/http.ts:69",
-        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1824"]
+        "emitterSites": ["packages/keiko-model-gateway/src/http.ts:1893"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48810,8 +48858,8 @@
         "analyzerProjection": "timeline",
         "failureClasses": ["indexing-cancellation"],
         "proofIds": ["indexing.cancel.accepted.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3411",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3884"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3419",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3892"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48850,8 +48898,8 @@
         "analyzerProjection": "failure-cluster",
         "failureClasses": ["indexing-cancellation"],
         "proofIds": ["indexing.cancel.refused.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3391",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3870"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3399",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3878"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48884,8 +48932,8 @@
         "analyzerProjection": "timeline",
         "failureClasses": ["indexing-cancellation"],
         "proofIds": ["indexing.cancel.requested.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3377",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3905"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3385",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3913"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49033,8 +49081,8 @@
         "analyzerProjection": "failure-cluster",
         "failureClasses": ["indexing-detached-run"],
         "proofIds": ["indexing.detached-run.failed.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3311",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3659"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3319",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3667"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -49072,8 +49120,8 @@
         "analyzerProjection": "process-lifecycle",
         "failureClasses": ["indexing-detached-run"],
         "proofIds": ["indexing.detached-run.launched.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3346",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3706"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3354",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3714"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50732,8 +50780,8 @@
         "analyzerProjection": "process-lifecycle",
         "failureClasses": ["indexing-route"],
         "proofIds": ["indexing.start.accepted.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3361",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3788"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3369",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3796"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -50783,8 +50831,8 @@
         "analyzerProjection": "failure-cluster",
         "failureClasses": ["indexing-route"],
         "proofIds": ["indexing.start.refused.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3280",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3505"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3288",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:3513"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -53168,6 +53216,12 @@
             "required": true,
             "values": ["authorized", "rejected"]
           },
+          "action": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["passage", "original"]
+          },
           "reason": {
             "type": "string",
             "dataClass": "closed-enum",
@@ -53212,7 +53266,7 @@
         "proofIds": ["knowledge.citation.editor-target.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/knowledge-citation-editor-activity.ts:9",
-        "emitterSites": ["packages/keiko-server/src/knowledge-citation-editor-activity.ts:46"]
+        "emitterSites": ["packages/keiko-server/src/knowledge-citation-editor-activity.ts:52"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -53974,8 +54028,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-local-knowledge/src/embedding-migration-repair.ts:37",
         "emitterSites": [
-          "packages/keiko-local-knowledge/src/embedding-migration-repair.ts:162",
-          "packages/keiko-local-knowledge/src/embedding-migration-repair.ts:174"
+          "packages/keiko-local-knowledge/src/embedding-migration-repair.ts:161",
+          "packages/keiko-local-knowledge/src/embedding-migration-repair.ts:173"
         ]
       },
       {
@@ -54031,8 +54085,8 @@
         "analyzerProjection": "timeline",
         "failureClasses": ["indexing-route"],
         "proofIds": ["local-knowledge.source.confirmation-required.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:3996",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:4287"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:4004",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:4295"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -54140,8 +54194,8 @@
         "analyzerProjection": "timeline",
         "failureClasses": ["indexing-route"],
         "proofIds": ["local-knowledge.source.connect.line"],
-        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:4024",
-        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:4183"]
+        "registrationSite": "packages/keiko-server/src/local-knowledge-handlers.ts:4032",
+        "emitterSites": ["packages/keiko-server/src/local-knowledge-handlers.ts:4191"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58076,8 +58130,8 @@
         "failureClasses": ["process-stall", "memory-pressure"],
         "proofIds": ["process.heartbeat.resources", "process.heartbeat.event-loop"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/ui.ts:106",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1299"]
+        "registrationSite": "packages/keiko-cli/src/ui.ts:111",
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1332"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58242,8 +58296,8 @@
           "process.started.temp-recovery"
         ],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/ui.ts:135",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1437"]
+        "registrationSite": "packages/keiko-cli/src/ui.ts:140",
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1470"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -59728,9 +59782,9 @@
         "failureClasses": ["central-embedding-index-mismatch"],
         "proofIds": ["search.central-embedding-refused.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-local-knowledge/src/retrieval/central-embedding-model.ts:67",
+        "registrationSite": "packages/keiko-local-knowledge/src/retrieval/central-embedding-model.ts:75",
         "emitterSites": [
-          "packages/keiko-local-knowledge/src/retrieval/central-embedding-model.ts:103"
+          "packages/keiko-local-knowledge/src/retrieval/central-embedding-model.ts:111"
         ]
       },
       {
@@ -66356,8 +66410,8 @@
         "failureClasses": ["ui-store-open"],
         "proofIds": ["store.opened.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:185",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1466"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:187",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1488"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -66400,8 +66454,8 @@
         "failureClasses": ["ui-store-corruption"],
         "proofIds": ["store.quarantined.recovery"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/store/db.ts:220",
-        "emitterSites": ["packages/keiko-server/src/store/db.ts:1618"]
+        "registrationSite": "packages/keiko-server/src/store/db.ts:222",
+        "emitterSites": ["packages/keiko-server/src/store/db.ts:1641"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -70391,8 +70445,8 @@
         "failureClasses": ["legacy-update-audit-import"],
         "proofIds": ["update.runtime.legacy-import-deferred.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-cli/src/ui.ts:266",
-        "emitterSites": ["packages/keiko-cli/src/ui.ts:1741"]
+        "registrationSite": "packages/keiko-cli/src/ui.ts:271",
+        "emitterSites": ["packages/keiko-cli/src/ui.ts:1774"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -78562,16 +78616,23 @@
         "requiredProductSurfaces": ["keiko-model-gateway"],
         "requiredLifecycleOperations": {
           "start": [],
-          "state": ["http.gateway.egress.planned"],
+          "state": ["http.gateway.egress.planned", "http.gateway.proxy-tunnel.resent"],
           "end": [],
           "failure": ["http.gateway.fetch.failed"],
           "loss": []
         },
         "requiredCausalOperations": [],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["http.gateway.egress.planned", "http.gateway.fetch.failed"],
+        "requiredProofOperations": [
+          "http.gateway.egress.planned",
+          "http.gateway.fetch.failed",
+          "http.gateway.proxy-tunnel.resent"
+        ],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["http.gateway.egress.planned"],
+        "requiredResourceOperations": [
+          "http.gateway.egress.planned",
+          "http.gateway.proxy-tunnel.resent"
+        ],
         "requiredEvidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
@@ -122374,7 +122435,7 @@
           "lifecycleTransitions": ["failure", "state"],
           "lifecycleOperations": {
             "start": [],
-            "state": ["http.gateway.egress.planned"],
+            "state": ["http.gateway.egress.planned", "http.gateway.proxy-tunnel.resent"],
             "end": [],
             "failure": ["http.gateway.fetch.failed"],
             "loss": []
@@ -122387,10 +122448,14 @@
             {
               "op": "http.gateway.fetch.failed",
               "mode": "none"
+            },
+            {
+              "op": "http.gateway.proxy-tunnel.resent",
+              "mode": "none"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["http.gateway.egress.planned"],
+          "resourceSignals": ["http.gateway.egress.planned", "http.gateway.proxy-tunnel.resent"],
           "replayReferences": [],
           "operations": [
             {
@@ -122462,6 +122527,30 @@
                 "causeChain": false
               },
               "proofIds": ["http.gateway.fetch.failed.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "http.gateway.proxy-tunnel.resent",
+              "owner": "keiko-model-gateway",
+              "category": "http",
+              "lifecycle": "state",
+              "causal": "none",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "endpointClass",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["http.gateway.proxy-tunnel.resent.emitted-line"],
               "replayReferences": [],
               "missingObligations": []
             }
@@ -129033,6 +129122,12 @@
                   "name": "shownBytes",
                   "type": "integer",
                   "dataClass": "count",
+                  "required": true
+                },
+                {
+                  "name": "totalsAvailable",
+                  "type": "boolean",
+                  "dataClass": "closed-enum",
                   "required": true
                 },
                 {
@@ -136888,6 +136983,12 @@
               "causal": "correlation",
               "analyzerProjection": "timeline",
               "safeContextFields": [
+                {
+                  "name": "action",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
                 {
                   "name": "outcome",
                   "type": "string",
@@ -157239,13 +157340,13 @@
     {
       "op": "process.heartbeat",
       "category": "process",
-      "site": "packages/keiko-cli/src/ui.ts:109",
+      "site": "packages/keiko-cli/src/ui.ts:114",
       "package": "keiko-cli"
     },
     {
       "op": "process.started",
       "category": "process",
-      "site": "packages/keiko-cli/src/ui.ts:138",
+      "site": "packages/keiko-cli/src/ui.ts:143",
       "package": "keiko-cli"
     },
     {
@@ -157377,7 +157478,7 @@
     {
       "op": "update.runtime.legacy-import-deferred",
       "category": "diagnostic",
-      "site": "packages/keiko-cli/src/ui.ts:269",
+      "site": "packages/keiko-cli/src/ui.ts:274",
       "package": "keiko-cli"
     },
     {
@@ -158397,7 +158498,7 @@
     {
       "op": "search.central-embedding-refused",
       "category": "search",
-      "site": "packages/keiko-local-knowledge/src/retrieval/central-embedding-model.ts:70",
+      "site": "packages/keiko-local-knowledge/src/retrieval/central-embedding-model.ts:78",
       "package": "keiko-local-knowledge"
     },
     {
@@ -158847,25 +158948,31 @@
     {
       "op": "http.gateway.egress.planned",
       "category": "http",
-      "site": "packages/keiko-model-gateway/src/http.ts:113",
+      "site": "packages/keiko-model-gateway/src/http.ts:131",
       "package": "keiko-model-gateway"
     },
     {
       "op": "http.gateway.fetch.completed",
       "category": "http",
-      "site": "packages/keiko-model-gateway/src/http.ts:164",
+      "site": "packages/keiko-model-gateway/src/http.ts:182",
       "package": "keiko-model-gateway"
     },
     {
       "op": "http.gateway.fetch.failed",
       "category": "http",
-      "site": "packages/keiko-model-gateway/src/http.ts:182",
+      "site": "packages/keiko-model-gateway/src/http.ts:200",
       "package": "keiko-model-gateway"
     },
     {
       "op": "http.gateway.fetch.started",
       "category": "http",
-      "site": "packages/keiko-model-gateway/src/http.ts:143",
+      "site": "packages/keiko-model-gateway/src/http.ts:161",
+      "package": "keiko-model-gateway"
+    },
+    {
+      "op": "http.gateway.proxy-tunnel.resent",
+      "category": "http",
+      "site": "packages/keiko-model-gateway/src/http.ts:113",
       "package": "keiko-model-gateway"
     },
     {
@@ -159365,21 +159472,21 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2013",
+      "site": "packages/keiko-server/src/deps.ts:2014",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3949",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:3952",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/agentRoutes.ts:4047",
+      "site": "packages/keiko-server/src/editor/agentRoutes.ts:4050",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -159507,14 +159614,14 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1802",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1804",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitRoutes.ts:2141",
+      "site": "packages/keiko-server/src/gitRoutes.ts:2147",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -160517,13 +160624,13 @@
     {
       "op": "chat.turn.settlement-recovered",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatTurnSettlement.ts:84",
+      "site": "packages/keiko-server/src/store/chatTurnSettlement.ts:83",
       "package": "keiko-server"
     },
     {
       "op": "chat.turn.settlement-refused",
       "category": "process",
-      "site": "packages/keiko-server/src/store/chatTurnSettlement.ts:60",
+      "site": "packages/keiko-server/src/store/chatTurnSettlement.ts:59",
       "package": "keiko-server"
     },
     {
@@ -160978,7 +161085,7 @@
     {
       "op": "coding-runtime.agent-models.bound",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3661",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3663",
       "package": "keiko-server"
     },
     {
@@ -161072,7 +161179,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8627",
+      "site": "packages/keiko-server/src/deps.ts:8643",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161199,7 +161306,7 @@
     {
       "op": "coding-runtime.handshake",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5194",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5196",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161212,14 +161319,14 @@
     {
       "op": "coding-runtime.history",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4851",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4853",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.history",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4870",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4872",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161375,7 +161482,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7294",
+      "site": "packages/keiko-server/src/deps.ts:7310",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161488,7 +161595,7 @@
     {
       "op": "coding-runtime.native-step.changed",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7033",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7035",
       "package": "keiko-server"
     },
     {
@@ -161506,28 +161613,28 @@
     {
       "op": "coding-runtime.opencode-composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2508",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2510",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.opencode-composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2530",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:2532",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.opencode-composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3011",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3013",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.opencode-composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3034",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:3036",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -162007,70 +162114,70 @@
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:1457",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:1459",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4103",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:4105",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5967",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:5969",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6236",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:6238",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7153",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7155",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7188",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7190",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7303",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7305",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7759",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7761",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7827",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7829",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "coding-runtime.tool-bridge",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7900",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeRuntimeComposition.ts:7902",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -162363,7 +162470,7 @@
     {
       "op": "coding.jira-pod.audit",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodMcp.ts:909",
+      "site": "packages/keiko-server/src/coding-runtime/codingJiraPodMcp.ts:916",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -162799,61 +162906,61 @@
     {
       "op": "embedding-migration.cancelled",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:259",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:262",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.cut-over",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:213",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:216",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.model-adopted",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:1707",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:1710",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.pod-settled",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:164",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:167",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.pod-started",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:149",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:152",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.refused",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:246",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:249",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.round",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:191",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:194",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.run-failed",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:270",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:273",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.started",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:107",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:110",
       "package": "keiko-server"
     },
     {
       "op": "embedding-migration.waiting",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:202",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:205",
       "package": "keiko-server"
     },
     {
@@ -162968,7 +163075,7 @@
     {
       "op": "gateway.activation.persist",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2226",
+      "site": "packages/keiko-server/src/deps.ts:2240",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -162981,7 +163088,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:9295",
+      "site": "packages/keiko-server/src/deps.ts:9311",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -163013,7 +163120,7 @@
     {
       "op": "gateway.config.load",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2005",
+      "site": "packages/keiko-server/src/deps.ts:2006",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -163108,7 +163215,7 @@
     {
       "op": "gateway.readiness",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:2121",
+      "site": "packages/keiko-server/src/deps.ts:2135",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -163760,7 +163867,7 @@
     {
       "op": "git.path.containment-unverified",
       "category": "security",
-      "site": "packages/keiko-server/src/gitRoutes.ts:1196",
+      "site": "packages/keiko-server/src/gitRoutes.ts:1197",
       "package": "keiko-server"
     },
     {
@@ -164061,43 +164168,43 @@
     {
       "op": "indexing.cancel.accepted",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3413",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3421",
       "package": "keiko-server"
     },
     {
       "op": "indexing.cancel.refused",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3393",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3401",
       "package": "keiko-server"
     },
     {
       "op": "indexing.cancel.requested",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3379",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3387",
       "package": "keiko-server"
     },
     {
       "op": "indexing.detached-run.failed",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3313",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3321",
       "package": "keiko-server"
     },
     {
       "op": "indexing.detached-run.launched",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3348",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3356",
       "package": "keiko-server"
     },
     {
       "op": "indexing.start.accepted",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3363",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3371",
       "package": "keiko-server"
     },
     {
       "op": "indexing.start.refused",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3282",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3290",
       "package": "keiko-server"
     },
     {
@@ -164290,7 +164397,7 @@
     {
       "op": "jira.template-preflight-failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/atlassian/jiraChatTemplatePreflight.ts:245",
+      "site": "packages/keiko-server/src/atlassian/jiraChatTemplatePreflight.ts:247",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -164367,14 +164474,14 @@
     {
       "op": "local-knowledge.embedding-migration",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:393",
+      "site": "packages/keiko-server/src/local-knowledge-embedding-migration.ts:396",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "local-knowledge.indexing",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3679",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3687",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -164388,7 +164495,7 @@
     {
       "op": "local-knowledge.job-history",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:1082",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:1085",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -164402,13 +164509,13 @@
     {
       "op": "local-knowledge.source.confirmation-required",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:3998",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:4006",
       "package": "keiko-server"
     },
     {
       "op": "local-knowledge.source.connect",
       "category": "indexing",
-      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:4026",
+      "site": "packages/keiko-server/src/local-knowledge-handlers.ts:4034",
       "package": "keiko-server"
     },
     {
@@ -164457,7 +164564,7 @@
     {
       "op": "managed-lsp.trust.restrict",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:3243",
+      "site": "packages/keiko-server/src/deps.ts:3259",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -165199,7 +165306,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5728",
+      "site": "packages/keiko-server/src/deps.ts:5744",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -165352,13 +165459,13 @@
     {
       "op": "store.opened",
       "category": "setup",
-      "site": "packages/keiko-server/src/store/db.ts:188",
+      "site": "packages/keiko-server/src/store/db.ts:190",
       "package": "keiko-server"
     },
     {
       "op": "store.quarantined",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store/db.ts:223",
+      "site": "packages/keiko-server/src/store/db.ts:225",
       "package": "keiko-server"
     },
     {
@@ -165449,7 +165556,7 @@
     {
       "op": "task-workspace.reconcile.startup",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:4171",
+      "site": "packages/keiko-server/src/deps.ts:4187",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -166785,6 +166892,7 @@
     "http.gateway.fetch.completed",
     "http.gateway.fetch.failed",
     "http.gateway.fetch.started",
+    "http.gateway.proxy-tunnel.resent",
     "http.gateway.tls.ca-bundle-fallback",
     "http.gateway.tls.trust-failed",
     "http.request.body.cancelled",

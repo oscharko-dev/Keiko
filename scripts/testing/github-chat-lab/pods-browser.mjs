@@ -90,7 +90,7 @@ async function selectRepository(form, repository) {
 /** Creates the connection and the Pod in the one Pod form, as a person does. */
 export async function createPod(page, token, repository) {
   const form = await openPodForm(page);
-  await form.getByLabel("Label", { exact: true }).fill(POD_LABEL);
+  await form.getByLabel("Name", { exact: true }).fill(POD_LABEL);
   await connectInPodForm(page, form, token);
   await selectRepository(form, repository);
   const [response] = await Promise.all([
@@ -111,31 +111,39 @@ export async function createPod(page, token, repository) {
       pod.repositories[0].permissions.pullRequestWrite === "not-yet-verified",
     "pod-repository-read-proof-missing",
   );
-  const card = page
-    .getByRole("region", { name: "GitHub Pods", exact: true })
-    .getByTestId("github-pod")
-    .filter({ hasText: POD_LABEL });
+  await form.waitFor({ state: "hidden" });
+  const card = githubPodCard(await openPodHub(page));
   await card.waitFor();
   return { podId: pod.id, card };
 }
 
-async function bindByLasso(page, card, chat, context) {
-  await card
-    .getByRole("button", { name: `Add ${POD_LABEL} to workspace`, exact: true })
-    .press("Enter");
+export function githubPodCard(hub) {
+  return hub
+    .getByRole("region", { name: "GitHub", exact: true })
+    .getByTestId("github-pod")
+    .filter({
+      has: hub.page().getByRole("button", { name: `More actions: ${POD_LABEL}`, exact: true }),
+    });
+}
+
+export async function bindByLasso(page, card, chat, context) {
+  await card.getByRole("button", { name: `More actions: ${POD_LABEL}`, exact: true }).click();
+  await page.getByRole("menuitem", { name: "Place on canvas", exact: true }).click();
   await page
-    .getByRole("region", { name: /^Knowledge Pods(?: —.*)?$/u })
     .getByRole("button", { name: "Minimize Knowledge Pods window", exact: true })
     .press("Enter");
   const node = page.locator(".window").filter({
     has: page.getByTestId("knowledge-connector-node").filter({ hasText: POD_LABEL }),
   });
   await node.waitFor();
+  await node.locator(".connector-node-kicker").waitFor({ state: "detached" });
   const { region } = await focusWorkflowChat(page, context, chat.id);
   const from = node.getByRole("button", { name: /^Connect .* from right edge$/u });
   const to = region.getByRole("button", { name: /^Connect .* from left edge$/u });
+  await from.focus();
   await from.press("Enter");
   await region.and(page.locator('[data-conn="valid"]')).waitFor();
+  await to.focus();
   await to.press("Enter");
   await page.locator(".conn-path:not(.conn-temp)").waitFor({ state: "attached" });
 }
@@ -204,12 +212,7 @@ async function runBrowserWalk(page, context, token, repository) {
   await currentBindings(page, context, [fromContext], podId);
 
   const hub = await openPodHub(page);
-  await bindByLasso(
-    page,
-    hub.getByTestId("github-pod").filter({ hasText: POD_LABEL }),
-    fromLasso,
-    context,
-  );
+  await bindByLasso(page, githubPodCard(hub), fromLasso, context);
   await page.reload();
   await currentBindings(page, context, [fromContext, fromLasso], podId);
   await verifyContextAfterReload(page, context, fromLasso, podId);

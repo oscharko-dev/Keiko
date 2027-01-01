@@ -2945,6 +2945,12 @@ describe("validatePortableManifest", () => {
 });
 
 describe("validatePortableReleaseSet", () => {
+  function candidateFor(set, platformTarget) {
+    const candidate = set.find((item) => item.artifact.platformTarget === platformTarget);
+    expect(candidate, `missing release fixture for ${platformTarget}`).toBeDefined();
+    return candidate;
+  }
+
   function candidateSet() {
     return PORTABLE_RELEASE_TARGETS.map((target) => {
       const candidate = manifest();
@@ -2974,8 +2980,8 @@ describe("validatePortableReleaseSet", () => {
   // "Re-run failed jobs": two targets come from earlier attempts of the run that now assembles.
   it("accepts targets staged in different attempts of the same run", () => {
     const set = candidateSet();
-    set[1].provenance.buildWorkflowAttempt = 2;
-    set[2].provenance.buildWorkflowAttempt = 3;
+    candidateFor(set, "macos-arm64").provenance.buildWorkflowAttempt = 2;
+    candidateFor(set, "macos-x64").provenance.buildWorkflowAttempt = 3;
     expect(validatePortableReleaseSet(set, { ...expected, runAttempt: 3 })).toEqual([]);
   });
 
@@ -3022,7 +3028,7 @@ describe("validatePortableReleaseSet", () => {
     ],
   ])("still binds every stable lane to one release identity through %s", (_label, mutate) => {
     const set = stableLaneSet();
-    mutate(set[1]);
+    mutate(candidateFor(set, "macos-arm64"));
 
     expect(validatePortableReleaseSet(set, expected).join("\n")).toContain(
       "portable targets do not share one release identity",
@@ -3031,7 +3037,7 @@ describe("validatePortableReleaseSet", () => {
 
   it("holds every target to the production or release-trust lane", () => {
     const set = candidateSet();
-    setVerificationState(set[0], {
+    setVerificationState(candidateFor(set, "windows-x64"), {
       verificationPolicy: "pull-request",
       verificationReasonCodes: ["non-production-artifact"],
       verificationStatus: "verified-non-production",
@@ -3044,7 +3050,7 @@ describe("validatePortableReleaseSet", () => {
 
   it("rejects a verified non-production target during assembly qualification", () => {
     const set = candidateSet();
-    setVerificationState(set[0], {
+    setVerificationState(candidateFor(set, "windows-x64"), {
       verificationPolicy: "pull-request",
       verificationReasonCodes: ["non-production-artifact"],
       verificationStatus: "verified-non-production",
@@ -3056,13 +3062,24 @@ describe("validatePortableReleaseSet", () => {
   });
 
   it.each([
-    ["missing", (set) => set.slice(1), "exactly 3"],
+    [
+      "missing",
+      (set) => set.filter((item) => item.artifact.platformTarget !== "windows-x64"),
+      "exactly 3",
+    ],
     ["extra", (set) => [...set, manifest()], "exactly 3"],
-    ["duplicate", (set) => [...set.slice(0, 2), set[0]], "duplicate portable target"],
+    [
+      "duplicate",
+      (set) => [
+        ...set.filter((item) => item.artifact.platformTarget !== "macos-x64"),
+        candidateFor(set, "windows-x64"),
+      ],
+      "duplicate portable target",
+    ],
     [
       "case collision",
       (set) => {
-        set[0].artifact.platformTarget = "Windows-X64";
+        candidateFor(set, "windows-x64").artifact.platformTarget = "Windows-X64";
         return set;
       },
       "unsupported or relabelled",
@@ -3070,7 +3087,7 @@ describe("validatePortableReleaseSet", () => {
     [
       "relabelled",
       (set) => {
-        set[0].artifact.platformTarget = "solaris-x64";
+        candidateFor(set, "windows-x64").artifact.platformTarget = "solaris-x64";
         return set;
       },
       "unsupported or relabelled",
@@ -3078,7 +3095,7 @@ describe("validatePortableReleaseSet", () => {
     [
       "a no longer released Linux target (#4851)",
       (set) => {
-        set[0].artifact.platformTarget = "linux-x64";
+        candidateFor(set, "windows-x64").artifact.platformTarget = "linux-x64";
         return set;
       },
       "unsupported or relabelled portable target linux-x64",
@@ -3086,7 +3103,7 @@ describe("validatePortableReleaseSet", () => {
     [
       "architecture drift",
       (set) => {
-        set[2].runtime.nodeArchitecture = "arm64";
+        candidateFor(set, "macos-x64").runtime.nodeArchitecture = "arm64";
         return set;
       },
       "runtime.nodeArchitecture",
@@ -3094,7 +3111,7 @@ describe("validatePortableReleaseSet", () => {
     [
       "SHA drift",
       (set) => {
-        set[2].release.commitSha = "f".repeat(40);
+        candidateFor(set, "macos-x64").release.commitSha = "f".repeat(40);
         return set;
       },
       "release.commitSha",
@@ -3102,7 +3119,7 @@ describe("validatePortableReleaseSet", () => {
     [
       "version drift",
       (set) => {
-        set[2].product.packageVersion = "9.9.9";
+        candidateFor(set, "macos-x64").product.packageVersion = "9.9.9";
         return set;
       },
       "product.packageVersion",
@@ -3110,7 +3127,7 @@ describe("validatePortableReleaseSet", () => {
     [
       "tag drift",
       (set) => {
-        set[2].release.releaseTag = "v9.9.9";
+        candidateFor(set, "macos-x64").release.releaseTag = "v9.9.9";
         return set;
       },
       "release.releaseTag",
@@ -3118,7 +3135,7 @@ describe("validatePortableReleaseSet", () => {
     [
       "run id drift",
       (set) => {
-        set[2].provenance.buildWorkflowRunId = 222;
+        candidateFor(set, "macos-x64").provenance.buildWorkflowRunId = 222;
         return set;
       },
       "buildWorkflowRunId",
@@ -3126,7 +3143,7 @@ describe("validatePortableReleaseSet", () => {
     [
       "a target of an attempt newer than the running one",
       (set) => {
-        set[2].provenance.buildWorkflowAttempt = 2;
+        candidateFor(set, "macos-x64").provenance.buildWorkflowAttempt = 2;
         return set;
       },
       "buildWorkflowAttempt",
@@ -3134,15 +3151,15 @@ describe("validatePortableReleaseSet", () => {
     [
       "a target without an attempt",
       (set) => {
-        set[2].provenance.buildWorkflowAttempt = 0;
+        candidateFor(set, "macos-x64").provenance.buildWorkflowAttempt = 0;
         return set;
       },
       "buildWorkflowAttempt",
     ],
   ])("rejects %s target sets", (_name, mutate, message) => {
-    expect(validatePortableReleaseSet(mutate(candidateSet()), expected).join("\n")).toContain(
-      message,
-    );
+    expect(
+      validatePortableReleaseSet(mutate(candidateSet().toReversed()), expected).join("\n"),
+    ).toContain(message);
   });
 });
 

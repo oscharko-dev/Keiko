@@ -36465,7 +36465,7 @@
       "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["http.gateway.egress.planned"],
+        "state": ["http.gateway.egress.planned", "http.gateway.proxy-tunnel.resent"],
         "end": [],
         "failure": ["http.gateway.fetch.failed"],
         "loss": []
@@ -36478,10 +36478,14 @@
         {
           "op": "http.gateway.fetch.failed",
           "mode": "none"
+        },
+        {
+          "op": "http.gateway.proxy-tunnel.resent",
+          "mode": "none"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["http.gateway.egress.planned"],
+      "resourceSignals": ["http.gateway.egress.planned", "http.gateway.proxy-tunnel.resent"],
       "replayReferences": [],
       "operations": [
         {
@@ -36553,6 +36557,30 @@
             "causeChain": false
           },
           "proofIds": ["http.gateway.fetch.failed.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "http.gateway.proxy-tunnel.resent",
+          "owner": "keiko-model-gateway",
+          "category": "http",
+          "lifecycle": "state",
+          "causal": "none",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "endpointClass",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["http.gateway.proxy-tunnel.resent.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         }
@@ -43084,6 +43112,12 @@
               "name": "shownBytes",
               "type": "integer",
               "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "totalsAvailable",
+              "type": "boolean",
+              "dataClass": "closed-enum",
               "required": true
             },
             {
@@ -50915,6 +50949,12 @@
           "causal": "correlation",
           "analyzerProjection": "timeline",
           "safeContextFields": [
+            {
+              "name": "action",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
             {
               "name": "outcome",
               "type": "string",

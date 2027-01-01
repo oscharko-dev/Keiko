@@ -1,3 +1,4 @@
+import { isJiraApprovalChoices, type JiraApprovalChoices } from "./jira-tool-execution.js";
 import {
   isCodingRuntimeDeliveryReview,
   type CodingRuntimeDeliveryReview,
@@ -167,6 +168,7 @@ export interface CodingWorkbenchNativeJiraWriteReview {
     readonly projects: CodingWorkbenchNativeJiraNames;
     readonly issueTypes: CodingWorkbenchNativeJiraNames;
     readonly fields: CodingWorkbenchNativeJiraNames;
+    readonly choices?: JiraApprovalChoices;
   };
 }
 
@@ -634,8 +636,14 @@ function validateNativeJiraReview(value: unknown, errors: string[]): void {
     return;
   }
   errors.push(
-    ...exactKeys(value.names, ["projects", "issueTypes", "fields"], "nativeAction.jira.names"),
+    ...exactKeys(
+      value.names,
+      ["projects", "issueTypes", "fields", "choices"],
+      "nativeAction.jira.names",
+    ),
   );
+  if (Object.hasOwn(value.names, "choices") && !isJiraApprovalChoices(value.names.choices))
+    errors.push("nativeAction.jira.names.choices is invalid");
   for (const family of ["projects", "issueTypes", "fields"] as const)
     if (!validNativeJiraNames(value.names[family]))
       errors.push(`nativeAction.jira.names.${family} must be bounded [id, name] pairs`);

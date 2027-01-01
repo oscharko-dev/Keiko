@@ -696,7 +696,7 @@ function makeAdd(args: MutateArgs): WorkspaceApi["add"] {
 
 function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
   const { setWins, zc, worldVP, winsRef } = args;
-  return ({ root, path, lineStart, lineEnd, rootBinding }) => {
+  return ({ root, path, lineStart, lineEnd, rootBinding, expectedContentHash }) => {
     // Root-relative file-identifier contract (Issue #1374): a chat repository reference is opened
     // UNDER the selected root (it is root-relative by construction), so the root is kept and the
     // path is coerced to a contained root-relative identifier rather than deriving a new root.
@@ -724,7 +724,7 @@ function makeOpenEditorFile(args: MutateArgs): WorkspaceApi["openEditorFile"] {
         reason: "not-ready",
       };
     }
-    const reveal = revealCfg(lineStart, lineEnd);
+    const reveal = { ...revealCfg(lineStart, lineEnd), revealContentHash: expectedContentHash };
     const currentWins = winsRef?.current ?? [];
     const pinsRepository = rootBinding !== null && !isManagedTaskWorktreePath(normalizedRoot);
     const explicitBinding = rootBinding !== undefined;

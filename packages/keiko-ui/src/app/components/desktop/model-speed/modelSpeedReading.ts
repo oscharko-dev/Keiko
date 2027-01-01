@@ -16,6 +16,8 @@ export interface ModelSpeedReading {
 export interface ModelSpeedGaugeSnapshot {
   /** Includes steps too short or too sparse to yield a sustained rate. */
   readonly outputSeen: boolean;
+  /** While sampling, null means the first output predated this observer. */
+  readonly measuringFirstMs?: number | null | undefined;
   /** The reading coloured on the dial: the live scope's latest reading, else undefined. */
   readonly live: ModelSpeedReading | undefined;
   /** The last reading this window measured, shown in the details at rest. */
@@ -74,14 +76,17 @@ function nextSnapshot(
   state: StoreState,
   last: ModelSpeedReading | undefined,
   outputSeen = state.snapshot.outputSeen,
+  firstTokenMs?: number | null,
 ): ModelSpeedGaugeSnapshot {
   const live = last !== undefined && last.scope === state.activeScope ? last : undefined;
+  const measuringFirstMs = live === undefined ? firstTokenMs : undefined;
   const current = state.snapshot;
-  return current.outputSeen === outputSeen &&
+  return current.measuringFirstMs === measuringFirstMs &&
+    current.outputSeen === outputSeen &&
     sameReading(current.live, live) &&
     sameReading(current.last, last)
     ? current
-    : { outputSeen, live, last };
+    : { outputSeen, live, last, measuringFirstMs };
 }
 
 function createStoreCore(): {
@@ -136,10 +141,15 @@ export function createModelSpeedReadingStore(): ModelSpeedReadingStore {
       cancelRest();
       state.activeScope = scope;
       const outputSeen = state.snapshot.outputSeen || view.phase === "streaming";
-      publish(nextSnapshot(state, readingOf(scope, view) ?? state.snapshot.last, outputSeen));
+      const first = view.phase === "streaming" ? (view.firstTokenMs ?? null) : undefined;
+      publish(
+        nextSnapshot(state, readingOf(scope, view) ?? state.snapshot.last, outputSeen, first),
+      );
     },
     setOutputSeen: (seen): void => {
-      if (!state.disposed) publish(nextSnapshot(state, state.snapshot.last, seen));
+      if (!state.disposed) {
+        publish(nextSnapshot(state, state.snapshot.last, seen, state.snapshot.measuringFirstMs));
+      }
     },
     reset: (): void => {
       cancelRest();

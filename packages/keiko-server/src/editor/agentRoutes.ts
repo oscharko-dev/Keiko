@@ -3682,8 +3682,11 @@ function projectDiffFile(
       status: file.status,
       binary: file.binary,
       hunks,
-      addedLines: file.addedLines,
-      removedLines: file.removedLines,
+      addedLines: file.lineTotals?.addedLines ?? file.addedLines,
+      removedLines: file.lineTotals?.removedLines ?? file.removedLines,
+      ...(file.truncated && !file.binary && !file.lineTotals
+        ? { countsAreMinimum: true as const }
+        : {}),
       truncated,
     },
     consumed: hunks.length,

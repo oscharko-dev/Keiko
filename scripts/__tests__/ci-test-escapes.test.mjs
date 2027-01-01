@@ -209,6 +209,28 @@ describe("CI test escape report and green receipts", () => {
     expect(shell.spawn).not.toHaveBeenCalled();
   });
 
+  it.each([
+    [null, "error"],
+    [undefined, "error"],
+    [{ code: "pretend" }, "error"],
+    [new Error("private text"), "error"],
+    [Object.assign(new Error("details"), { code: "ENOENT\nprivate" }), "error"],
+    [Object.assign(new Error("private text"), { code: "ENOTDIR" }), "ENOTDIR"],
+  ])("fails closed when directory validation throws case %#", (failure, label) => {
+    const io = { error: vi.fn() };
+    const env = {
+      get RUNNER_TEMP() {
+        throw failure;
+      },
+    };
+    expect(runReportEscapes(["node", "script", "inventory"], env, io)).toBe(1);
+    expect(io.error).toHaveBeenCalledWith(
+      `report-ci-test-escapes: FAIL cannot read the failure inventory folder (${label})`,
+    );
+    expect(shell.exec).not.toHaveBeenCalled();
+    expect(shell.spawn).not.toHaveBeenCalled();
+  });
+
   it("runs the report for a permitted inventory folder from the command line", () => {
     const env = fixture();
     mockGitHub();
@@ -327,6 +349,9 @@ describe("CI test escape report and green receipts", () => {
 
   it.each([
     [Object.assign(new Error("Command failed: gh api\n    at x"), { status: 4 }), "exit 4"],
+    [null, "error"],
+    [Object.assign(new Error("private details"), { code: "bad-code" }), "error"],
+    [new Error("private details"), "error"],
     [Object.assign(new Error("spawnSync gh ETIMEDOUT"), { code: "ETIMEDOUT" }), "ETIMEDOUT"],
   ])("ends red with one bounded line when GitHub cannot answer (%#)", (failure, label) => {
     const env = fixture({ failure: skipped });

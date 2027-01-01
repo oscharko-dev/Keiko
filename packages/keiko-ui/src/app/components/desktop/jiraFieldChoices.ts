@@ -1,4 +1,5 @@
 import type { ChatToolExchange, ChatToolTranscript } from "@oscharko-dev/keiko-contracts/bff-wire";
+import type { JiraApprovalChoices } from "@oscharko-dev/keiko-contracts/runtime/atlassian-connectors";
 import type { JiraDraftValue } from "./jiraDraftTree";
 
 type Raw = Readonly<Record<string, unknown>>;
@@ -134,27 +135,69 @@ export function jiraChoicesOf(
     collectRead(exchange, binding, projects, fields);
   return { projects, fields };
 }
-function namedValue(value: JiraDraftValue, choices: readonly Choice[]): JiraDraftValue {
+function uniqueName(choices: readonly Choice[], label: string | undefined): label is string {
+  return label !== undefined && choices.filter((choice) => choice.label === label).length === 1;
+}
+
+function namedValue(
+  value: JiraDraftValue,
+  choices: readonly Choice[],
+  unnamed: () => string,
+): JiraDraftValue {
   if (value.kind === "list")
     return {
       ...value,
-      items: value.items.map((entry) => ({ ...entry, value: namedValue(entry.value, choices) })),
+      items: value.items.map((entry) => ({
+        ...entry,
+        value: namedValue(entry.value, choices, unnamed),
+      })),
+    };
+  if (
+    value.kind === "group" &&
+    value.members.length === 2 &&
+    value.members.some((member) => member.name === "child") &&
+    value.members.some((member) => member.name === "id")
+  )
+    return {
+      ...value,
+      members: value.members.map((member) => ({
+        ...member,
+        value: namedValue(member.value, choices, unnamed),
+      })),
     };
   if (value.kind !== "text") return value;
   const matches = choices.filter((choice) => choice.identities.includes(value.text));
   const label = matches.length === 1 ? matches[0]?.label : undefined;
   // Missing or ambiguous metadata never invents a name or hides which identity was requested.
-  return label === undefined || choices.filter((choice) => choice.label === label).length !== 1
-    ? value
+  return !uniqueName(choices, label)
+    ? { kind: "group", members: [{ name: unnamed(), value }] }
     : { kind: "text", text: label };
 }
+function standardReference(fieldId: string, value: JiraDraftValue): boolean {
+  return (
+    value.kind === "text" &&
+    [
+      "priority",
+      "reporter",
+      "assignee",
+      "components",
+      "versions",
+      "fixVersions",
+      "sprint",
+    ].includes(fieldId)
+  );
+}
+
 export function jiraChoiceValue(
   fieldId: string,
   value: JiraDraftValue,
   target: JiraFieldTarget,
   choices: JiraChoices,
   binding: string | undefined,
+  reviewed: JiraApprovalChoices | undefined,
+  unnamed: () => string,
 ): JiraDraftValue {
+  if (reviewed !== undefined) return reviewedValue(reviewed, fieldId, value, unnamed);
   if (binding === undefined) return value;
   const project = choices.projects.get(JSON.stringify([binding, target.projectId]));
   const scope = scopeOf({ ...target, projectId: project ?? target.projectId });
@@ -162,5 +205,24 @@ export function jiraChoiceValue(
     scope === undefined
       ? undefined
       : choices.fields.get(JSON.stringify([binding, ...scope, fieldId]));
-  return options === undefined ? value : namedValue(value, options);
+  return options === undefined ? value : namedValue(value, options, unnamed);
+}
+
+function reviewedValue(
+  reviewed: JiraApprovalChoices,
+  fieldId: string,
+  value: JiraDraftValue,
+  unnamed: () => string,
+): JiraDraftValue {
+  const selected = reviewed.filter(([field]) => field === fieldId);
+  if (selected?.length)
+    return namedValue(
+      value,
+      selected.map(([, id, name]) => ({
+        identities: [id],
+        label: id === name ? undefined : name,
+      })),
+      unnamed,
+    );
+  return standardReference(fieldId, value) ? namedValue(value, [], unnamed) : value;
 }

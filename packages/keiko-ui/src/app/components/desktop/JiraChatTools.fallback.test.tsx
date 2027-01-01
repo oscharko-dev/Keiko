@@ -51,6 +51,44 @@ describe.each(["en", "de"] as const)("closed result fallback in %s", (locale) =>
     localStorage.setItem(I18N_STORAGE_KEY, locale);
   });
 
+  it.each(["keiko.mcp.t" + "a".repeat(64), "keiko.mcp.tbad"])(
+    "identifies a configured MCP call by its full reference %s",
+    async (canonicalId) => {
+      const exchange = result("mcp_inventory_lookup", {
+        content: [{ type: "text", text: "<b>Stock 42</b>" }],
+        _meta: { private: "never show metadata" },
+      });
+      if (exchange.result?.status !== "completed") throw new Error("Missing MCP result");
+      const completed = exchange.result;
+      const transcript = restored({
+        call: { ...exchange.call, arguments: { part: "bolt-771" } },
+        result: {
+          ...exchange.result,
+          toolRef: {
+            canonicalId: canonicalId as NonNullable<typeof completed.toolRef>["canonicalId"],
+            contractVersion: 1,
+          },
+        },
+      });
+      const { container } = render(
+        <I18nProvider>
+          <JiraChatTools transcript={transcript} turnState="completed" />
+        </I18nProvider>,
+      );
+      const summary = container.querySelector("summary");
+      if (canonicalId.endsWith("bad")) {
+        expect(container).not.toHaveTextContent(/bolt-771|Stock 42/u);
+        return;
+      }
+      if (summary === null) throw new Error("Missing MCP disclosure");
+      await userEvent.setup().click(summary);
+      expect(container).toHaveTextContent("bolt-771");
+      expect(container).toHaveTextContent("<b>Stock 42</b>");
+      expect(container.querySelector("b")).toBeNull();
+      expect(container).not.toHaveTextContent("never show metadata");
+    },
+  );
+
   it.each([
     "knowledge_requirements",
     "knowledge_documents",

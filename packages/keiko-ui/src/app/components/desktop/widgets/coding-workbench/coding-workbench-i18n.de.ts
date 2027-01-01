@@ -129,6 +129,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.prepareCommit": "Commit vorbereiten",
   "codingWorkbench.turnSummary.prepareCommitPrompt":
     "Bereite für diese Änderungen einen Commit-Vorschlag vor. Warte vor dem Commit auf meine Prüfung.",
+  "codingWorkbench.turnSummary.savedTask": "Gespeicherter Aufgabenentwurf",
+  "codingWorkbench.turnSummary.request": "Anfrage aus der Zusammenfassung",
   "codingWorkbench.turnSummary.temporaryDraft":
     "Diese Anfrage gehört zu diesem Repository und Branch. Leere die Eingabe, um zum gespeicherten Entwurf zurückzukehren.",
   "codingWorkbench.turnSummary.earlierDraftPending":
@@ -874,6 +876,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Die Modellquelle ist gerade nicht nutzbar. Prüfe sie unter Einstellungen > Modelle.",
   "codingWorkbench.composer.blocked.modelSourceUnreachable":
     "Keiko konnte das Modell-Gateway bei der letzten Prüfung nicht erreichen. Prüfe die Verbindung unter Einstellungen > Modelle.",
+  "codingWorkbench.composer.blocked.workspaceUnbound":
+    "Wähle das Repository oder den Ordner, in dem Keiko arbeiten soll.",
   "codingWorkbench.composer.blocked.workspaceUnhealthy":
     "Der Task-Workspace kann gerade keinen Lauf aufnehmen (Zustand: {health}). Prüfe den Ordner oder wähle ein anderes Repository oder einen anderen Ordner.",
   "codingWorkbench.composer.blocked.runActive":
@@ -1263,12 +1267,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.diff.gitError": "Git konnte diese Datei nicht vergleichen.",
   "codingWorkbench.changes.diff.error": "Der Git-Diff der ausgewählten Datei ist nicht verfügbar",
   "codingWorkbench.changes.diff.truncated":
-    "Dieses begrenzte Datei-Diff ist unvollständig, weil es das Serverlimit erreicht hat.",
+    "Das Diff ist unvollständig. Die Vorschau hat ihre Größenbegrenzung erreicht.",
+  "codingWorkbench.diffWindow.preview":
+    "Vorschau: {rows} Zeilen · {size} · Dateien: {files}. Wähle eine Datei oder Seite, um bis zu {page} Zeilen auf einmal zu lesen.",
   "codingWorkbench.diffWindow.notice":
     "Dieses Diff ist groß: {rows} Zeilen in {files} Dateien, insgesamt {size}. Es wird jeweils nur eine Datei mit bis zu {page} ihrer Zeilen angezeigt, nichts wird ausgelassen. Wähle eine Datei oder eine Seite, um den Rest zu lesen.",
   "codingWorkbench.diffWindow.files": "Dateien in diesem Diff",
   "codingWorkbench.diff.openInEditor": "{path} im Editor öffnen",
-  "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} Zeilen",
+  "codingWorkbench.diffWindow.previewMeta": "{added} {removed} · Vorschau: {size} · {rows} Zeilen",
+  "codingWorkbench.diffWindow.fileMeta": "{added} {removed} · {size} · {rows} Zeilen",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binärdatei",
   "codingWorkbench.diffWindow.position":
     "Datei {file} von {files}, Zeilen {from} bis {to} von {rows}",
@@ -1407,9 +1414,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Wähle ein anderes Modell, um fortzufahren",
   "codingWorkbench.setupHint.choose-another-model.body":
     "Das Modell, das du gewählt hast, ist nicht mehr verfügbar. Wähle ein anderes für die nächste Aufgabe.",
-  "codingWorkbench.setupHint.choose-repository.title": "Wähle, wo Keiko arbeitet",
-  "codingWorkbench.setupHint.choose-repository.body":
-    "Wähle das Repository oder den Ordner, in dem Keiko arbeiten soll.",
   "codingWorkbench.setupHint.action.choose-model": "Modell einrichten",
   "codingWorkbench.setupHint.action.activate-model": "Modell aktivieren",
   "codingWorkbench.setupHint.action.choose-another-model": "Modell wählen",

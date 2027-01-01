@@ -1,4 +1,4 @@
-import { isStorageFullError } from "@oscharko-dev/keiko-security";
+import { isStorageFullError, isStorageReadOnlyError } from "@oscharko-dev/keiko-security";
 import {
   isMarkdownSkillRefusalReason,
   type GitCloneKept,
@@ -36,12 +36,19 @@ export function errorBody(
   };
 }
 
-/** What a person learns about a failure no route answered itself: a full disk by name, else nothing. */
+/** What a person learns about a failure no route answered itself: a storage remedy or an opaque failure. */
 export function unhandledFailure(error: unknown): {
   readonly status: 500 | 507;
   readonly code: string;
   readonly message: string;
 } {
+  if (isStorageReadOnlyError(error))
+    return {
+      status: 507,
+      code: "STORAGE_READ_ONLY",
+      message:
+        "Keiko cannot write to the Keiko data folder. Allow your account to write to the folder and retry.",
+    };
   return isStorageFullError(error)
     ? {
         status: 507,
@@ -51,7 +58,7 @@ export function unhandledFailure(error: unknown): {
     : { status: 500, code: "INTERNAL", message: "An unexpected error occurred." };
 }
 
-/** The answer for a full disk where a route maps its own failures; undefined for any other one. */
+/** The answer for a storage failure where a route maps its own failures; undefined for any other one. */
 export function storageFullResult(
   error: unknown,
   correlationId?: string,

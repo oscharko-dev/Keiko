@@ -613,6 +613,7 @@ export async function runUpdateRemediationAction(
 // ---------------------------------------------------------------------------
 
 interface FetchConfigResponse {
+  readonly configUnreadable?: boolean;
   readonly config: SafeGatewayConfig | null;
   readonly configPresent: boolean;
   readonly effectiveGroundingLimits: GroundingLimits;
@@ -627,11 +628,13 @@ export function resetConfigRequestCache(): void {
 export async function fetchConfig(): Promise<FetchConfigResponse> {
   configRequest ??= fetchJson<{
     config: SafeGatewayConfig | null;
+    configUnreadable?: boolean;
     configPresent: boolean;
     effectiveGroundingLimits?: GroundingLimits;
   }>("/api/config")
     .then((raw) => ({
       config: raw.config,
+      ...(raw.configUnreadable === true ? { configUnreadable: true } : {}),
       configPresent: raw.configPresent,
       effectiveGroundingLimits: raw.effectiveGroundingLimits ?? DEFAULT_GROUNDING_LIMITS,
     }))
@@ -3218,6 +3221,7 @@ export async function initializeGitRepository(
 }
 
 export interface GitDeliveryStageInput {
+  readonly hunkId?: string;
   readonly projectId: string;
   readonly pathspecs: readonly string[];
   readonly includeUntracked: boolean;

@@ -17,7 +17,7 @@ const SENTENCES: Readonly<Record<BlockedStartFolder, string>> = {
   "disk-full":
     "The disk with your Keiko data is full, so Keiko can't start. Your chats and settings are still there. Free some space and start Keiko again.",
   "data-folder-not-writable":
-    "Keiko is not allowed to write to its data folder, so it can't start. Your chats and settings are still there. Allow your account to write to that folder and start Keiko again.",
+    "Keiko cannot write to its data folder. Your chats and settings are still there. Allow your account to write to that folder and start Keiko again.",
 };
 
 export function blockedStartFolderSentence(reason: BlockedStartFolder): string {

@@ -1,4 +1,19 @@
 export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
+  "localKnowledge.sources.failed": "Status unknown",
+  "localKnowledge.sources.count.one": "1 source",
+  "localKnowledge.sources.count": "{count} sources",
+  "localKnowledge.sources.unavailable": "{count} not ready",
+  "localKnowledge.sources.checking": "Checking",
+  "localKnowledge.sources.connected": "Connected",
+  "localKnowledge.sources.preview": "Show cited passage",
+  "localKnowledge.sources.changed":
+    "The file has changed since this answer. Keiko cannot mark this passage.",
+  "localKnowledge.sources.page": "Page {page}",
+  "localKnowledge.sources.row": "Row {row}",
+  "localKnowledge.sources.close": "Close",
+  "localKnowledge.sources.original": "Download original",
+  "localKnowledge.sources.large": "The original exceeds the 16 MiB download limit.",
+  "localKnowledge.sources.unknown": "Exact location unknown.",
   "common.cancel": "Cancel",
   "common.retry": "Retry",
   "common.dismissError": "Dismiss error",
@@ -1105,7 +1120,6 @@ export const EN_LOCAL_KNOWLEDGE_MESSAGES = {
   "localKnowledge.migration.state.reindexing": "Processing: {embedded} of {total} passages",
   "localKnowledge.migration.state.reindexing.one": "Processing: {embedded} of 1 passage",
   "localKnowledge.migration.state.ready": "Ready",
-  "localKnowledge.migration.state.stopped": "Stopped",
   "localKnowledge.migration.state.failed": "Failed: {reason}",
   "localKnowledge.migration.state.notProcessed": "Not processed: {reason}",
   "localKnowledge.migration.notProcessedSummary":

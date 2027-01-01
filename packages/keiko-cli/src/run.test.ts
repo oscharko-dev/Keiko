@@ -91,6 +91,46 @@ describe("runAgentCli dry-run", () => {
     expect(c.err()).toContain("Usage:");
   });
 
+  it("prints the terminal-safe explanation without writing evidence", async () => {
+    const c = capture();
+    const code = await runAgentCli(
+      ["explain-plan", "--file", "src/foo.ts", "--model", "test-model", "--no-evidence"],
+      c.io,
+      {},
+      {
+        model: {
+          call: () =>
+            Promise.resolve({
+              ...response("test-model"),
+              content: "CRANE\nsubtracts\u001b[2J\nBearer synthetic-token-value",
+            }),
+        },
+      },
+    );
+    expect(code).toBe(0);
+    expect(c.out()).toContain("CRANE\n  subtracts");
+    expect(c.out()).not.toContain("\u001b");
+    expect(c.out()).not.toContain("synthetic-token-value");
+  });
+
+  it("never verifies a one-sentence dry-run response", async () => {
+    const c = capture();
+    await runAgentCli(
+      ["generate-unit-tests", "--file", "src/foo.ts", "--model", "test-model"],
+      c.io,
+      {},
+      {
+        store: createInMemoryEvidenceStore(),
+        model: {
+          call: () =>
+            Promise.resolve({ ...response("test-model"), content: "I cannot help with that." }),
+        },
+      },
+    );
+    expect(c.out()).toContain("verification   not-run");
+    expect(c.out()).not.toContain("verification:result passed=true");
+  });
+
   it("runs explain-plan to completion and exits 0", async () => {
     const c = capture();
     const code = await runAgentCli(
@@ -104,6 +144,8 @@ describe("runAgentCli dry-run", () => {
     );
     expect(code).toBe(0);
     expect(c.out()).toContain("run:started");
+    expect(c.out()).toContain("Explanation:");
+    expect(c.out()).toContain("[REDACTED]");
     expect(c.out()).toContain("run:completed");
     expect(c.out()).toContain("completed");
   });
@@ -378,7 +420,7 @@ describe("runAgentCli evidence-by-default", () => {
     expect(c.out()).toContain("known limitations");
   });
 
-  it("reports harness verification results from the evidence report", async () => {
+  it("reports no verification for a dry-run proposal", async () => {
     const c = capture();
     const store = createInMemoryEvidenceStore();
     const code = await runAgentCli(
@@ -388,7 +430,7 @@ describe("runAgentCli evidence-by-default", () => {
       { store, model: testModel() },
     );
     expect(code).toBe(0);
-    expect(c.out()).toContain("verification   passed");
+    expect(c.out()).toContain("verification   not-run");
   });
 
   it("makes zero filesystem writes when --no-evidence is passed (mocked writers throw)", async () => {

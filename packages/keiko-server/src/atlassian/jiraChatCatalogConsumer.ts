@@ -68,7 +68,10 @@ import {
   jiraChatWritePermission,
   requestCatalogWriteApproval,
 } from "./jiraChatCatalogWrite.js";
-import type { ChatWriteApprovalClaim } from "./chatWriteApprovalState.js";
+import type {
+  JiraChatWriteActionIdentity,
+  ChatWriteApprovalClaim,
+} from "./chatWriteApprovalState.js";
 import { jiraApprovalExpiredResult, type HeldJiraDraft } from "./jiraApprovalExpiry.js";
 import { recordJiraDraftActivity } from "./jiraDraftActivity.js";
 import {
@@ -90,6 +93,7 @@ export interface JiraChatCatalogContext extends ToolConsumerContext {
   readonly privateLifetime?: ReturnType<
     typeof import("./httpPrivateIdentity.js").createJiraPrivateLifetime
   >;
+  readonly humanInputCancelled?: (actionId: string, digest: string) => boolean;
   readonly activeHumanInput?: () =>
     import("@oscharko-dev/keiko-connectors").JiraHumanInputSelection | undefined;
   readonly humanInputFor?: (
@@ -370,6 +374,9 @@ export interface JiraChatAdmissionOptions {
     action: JiraChatCatalogAction,
   ) => Promise<JiraApprovalTransition | undefined>;
   /** The names Jira gives the fields this write carries, read when the approval is requested. */
+  readonly choicePreview?: (
+    action: JiraChatCatalogAction,
+  ) => JiraChatWriteActionIdentity["choices"];
   readonly fieldNamesPreview?: (
     action: JiraChatCatalogAction,
   ) => Promise<readonly JiraApprovalNamedId[] | undefined>;
@@ -460,6 +467,16 @@ function grantPermission(
     : REVIEW;
 }
 
+function writeAvailability(
+  options: JiraChatAdmissionOptions,
+  context: JiraChatCatalogContext,
+  action: JiraChatCatalogAction,
+  claim: ChatWriteApprovalClaim | undefined,
+): ToolAuthorityAvailability {
+  if (context.humanInputCancelled?.(action.actionId, action.argumentsDigest)) return REVIEW;
+  return jiraChatWritePermission(options, action, claim);
+}
+
 function preview(
   options: JiraChatAdmissionOptions,
   capability: string | undefined,
@@ -471,7 +488,7 @@ function preview(
   const read = valid ? readPermission(options, action) : DENIED;
   const outcome =
     read.ok && !READ_TOOLS.has(action.tool)
-      ? jiraChatWritePermission(options, action, claim)
+      ? writeAvailability(options, context, action, claim)
       : read;
   recordChatAuthorityResult(
     READ_TOOLS.has(action.tool) ? "catalog-read" : "catalog-write",
@@ -589,6 +606,18 @@ function expiredApprovalFault(
   });
 }
 
+/** Cancelling private input decides this one proposal. No second prompt or dispatch. */
+function awaitingReview(
+  options: JiraChatAdmissionOptions,
+  context: JiraChatCatalogContext,
+  action: JiraChatCatalogAction,
+): boolean {
+  return (
+    reviewableAction(options, action) &&
+    !context.humanInputCancelled?.(action.actionId, action.argumentsDigest)
+  );
+}
+
 async function requestConsent(
   options: JiraChatAdmissionOptions,
   action: JiraChatCatalogAction,
@@ -596,12 +625,9 @@ async function requestConsent(
 ): Promise<JiraChatCatalogAction | undefined> {
   const before = preview(options, context.authority, action);
   if (before.ok) return action;
-  if (
-    before.reason !== "approval-required" ||
-    options.requestReadConsent === undefined ||
-    !reviewableAction(options, action)
-  )
+  if (before.reason !== "approval-required" || options.requestReadConsent === undefined)
     return undefined;
+  if (!awaitingReview(options, context, action)) return undefined;
   const request = requestJiraChatReadGrant(
     options.deps,
     context.chatId,

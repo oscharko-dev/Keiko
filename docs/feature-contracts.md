@@ -901,3 +901,16 @@ in history accounting/compaction and the existing private recall index, and keep
 Publish staging keeps external ownership in vendor archives and the root, while the physical npm
 bundle omits equivalently promoted external edges. Preserve required/optional reachability and
 qualify project npm, isolated global npm and Yarn installs without bundling the external closure.
+
+### Editor file fidelity and Git change previews
+
+Monaco presents a single model line ending. The host retains mixed separators across edits
+and saves. Unsupported previews offer a UTF-8 copy as the next step for text. A split moves
+one open tab to another pane and requires a second tab in the source pane.
+
+Stage hunk acts on the on-disk change shown in the unstaged gutter preview. The local stage
+route accepts one literal tracked file and one selector. The existing stage policy, approval,
+index transaction and body-free execution evidence apply. A failed stage leaves the worktree
+and prior staged changes intact. The action supports regular UTF-8 files within the inline
+Git staging budget, with byte-preserving checkout settings and a complete diff. Larger files
+and changes involving conversions keep the file-level action in Git.

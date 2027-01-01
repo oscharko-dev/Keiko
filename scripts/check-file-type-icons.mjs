@@ -131,8 +131,6 @@ const STATE_SELECTOR =
 /** Product rules from before the colour rule. This list only shrinks: move one, delete its line. */
 export const BRAND_AS_STATE_LEFT = Object.freeze({
   "packages/keiko-ui/src/app/globals.css": [
-    ".ml-rstatus.ready",
-    ".ml-status.connected",
     ".evl-score.ok",
     '.evl-row[data-state="pass"] .evl-ico',
     ".gw-success",

@@ -123,6 +123,8 @@ import {
   countMessages as sqlCountMessages,
   findClientTurn as sqlFindClientTurn,
   findClientTurnOwner as sqlFindClientTurnOwner,
+  checkpointedAnswer,
+  INTERRUPTED_ID_PREFIX,
   findMessageById as sqlFindMessageById,
   precedingUserForChatResponse,
   attachGroundedAnswer as sqlAttachGroundedAnswer,
@@ -938,18 +940,24 @@ function insertInterruptedAnswer(
   content: string,
   endedAt: number,
   state: InterruptedChatAnswer["state"],
+  keepChunks = false,
 ): ChatMessage | undefined {
   const { id: userMessageId, chatId, canonicalTurnRef: storedTurnId } = user;
   // The admitted user row supplies a stable identity even for callers without a client turn id.
-  const messageId = `interrupted-${userMessageId}`;
+  const messageId = `${INTERRUPTED_ID_PREFIX}${userMessageId}`;
   if (sqlFindMessageById(db, messageId) !== undefined) return undefined;
-  return createMessageRecord(
+  // The text and its two FTS indexes can cost more pages than the chunks. When
+  // space runs out, leave the chunks in place under the admitted user id.
+  if (keepChunks)
+    db.prepare("DELETE FROM chat_answer_reserve WHERE user_id = ?").run(userMessageId);
+  else db.prepare("DELETE FROM chat_answer_chunks WHERE user_id = ?").run(userMessageId);
+  const saved = createMessageRecord(
     db,
     options,
     {
       chatId,
       role: "assistant",
-      content,
+      content: keepChunks ? "…" : content,
       timestamp: endedAt,
       runId: undefined,
       workflowId: undefined,
@@ -959,6 +967,7 @@ function insertInterruptedAnswer(
     },
     { kind: "interrupt", messageId, clientTurnId: storedTurnId, state },
   );
+  return keepChunks ? { ...saved, content } : saved;
 }
 
 function retainInterruptedChatAnswerRecord(
@@ -967,6 +976,7 @@ function retainInterruptedChatAnswerRecord(
   staged: StagedTurnAssistants,
   answer: InterruptedChatAnswer,
   endedAt: number,
+  keepChunks = false,
 ): ChatMessage | undefined {
   const { chatId, userMessageId, clientTurnId, state, content } = answer;
   if (content === "") return undefined;
@@ -980,7 +990,7 @@ function retainInterruptedChatAnswerRecord(
       !sqlIsLatestChatMessage(db, chatId, userMessageId, "dialogue")
     )
       return undefined;
-    const message = insertInterruptedAnswer(db, options, user, content, endedAt, state);
+    const message = insertInterruptedAnswer(db, options, user, content, endedAt, state, keepChunks);
     if (message === undefined) return undefined;
     if (clientTurnId !== undefined) failChatTurnRecord(db, chatId, clientTurnId, state);
     return message;
@@ -1289,8 +1299,19 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         storedTurnId: storedClientTurnId(chatId, clientTurnId),
         state,
         write,
-        writeWithoutText: () => {
+        fallback: () => {
+          const prefix = checkpointedAnswer(db, answer.userMessageId);
+          if (prefix !== "" && answer.content.startsWith(prefix))
+            return retainInterruptedChatAnswerRecord(
+              db,
+              options,
+              stagedTurnAssistants,
+              { ...answer, content: prefix },
+              endedAt,
+              true,
+            );
           endTurn(chatId, clientTurnId, state);
+          return undefined;
         },
       });
     },
@@ -1301,6 +1322,7 @@ function buildStore(db: DatabaseSync, options: ResolvedFactoryOptions): UiStore 
         state,
         write: () => {
           endTurn(chatId, clientTurnId, state);
+          return undefined;
         },
       });
     },
@@ -1530,19 +1552,19 @@ export function createInMemoryUiStore(opts?: UiStoreFactoryOptions): UiStore {
 // Group one answer at a time in publication order. The owning question and its
 // canonical reference come from the store, never from a browser-supplied id.
 function recoverPublishedAnswers(db: DatabaseSync): number {
-  const interrupted = db.prepare("SELECT DISTINCT user_id FROM chat_answer_chunks").all();
+  const interrupted = db
+    .prepare(
+      `SELECT DISTINCT user_id FROM chat_answer_chunks
+    JOIN chat_messages ON id = user_id WHERE client_turn_state = 'pending'`,
+    )
+    .all();
   if (interrupted.length === 0) return 0;
-  const prefix = db.prepare(`SELECT content FROM chat_answer_chunks
-    WHERE user_id = ? ORDER BY sequence`);
   let recovered = 0;
   for (const { user_id } of interrupted) {
     if (typeof user_id !== "string") continue;
     const user = sqlFindMessageById(db, user_id);
     if (user?.turnState !== "pending" || user.canonicalTurnRef === undefined) continue;
-    const content = prefix
-      .all(user_id)
-      .map((chunk) => chunk.content)
-      .join("");
+    const content = checkpointedAnswer(db, user_id);
     const saved = insertInterruptedAnswer(
       db,
       resolveOptions(),
@@ -1550,6 +1572,7 @@ function recoverPublishedAnswers(db: DatabaseSync): number {
       content,
       user.timestamp,
       "failed",
+      true,
     );
     if (saved !== undefined) recovered += 1;
   }

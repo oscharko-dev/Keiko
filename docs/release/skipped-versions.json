@@ -1,0 +1,12 @@
+{
+  "versions": [
+    {
+      "version": "1.16.0",
+      "reason": "Tagged but not published: the Windows start check of the tagged build failed. Its changes ship with a later version."
+    },
+    {
+      "version": "1.17.0",
+      "reason": "Not published by decision of the release owner. Its changes ship with a later version."
+    }
+  ]
+}

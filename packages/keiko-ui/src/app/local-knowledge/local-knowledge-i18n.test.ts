@@ -33,6 +33,13 @@ it.each([
   );
 });
 
+it("keeps stopping the run separate from the states of its pods", () => {
+  for (const messages of [EN_LOCAL_KNOWLEDGE_MESSAGES, DE_LOCAL_KNOWLEDGE_MESSAGES]) {
+    expect(Object.hasOwn(messages, "localKnowledge.migration.state.stopped")).toBe(false);
+    expect(messages["localKnowledge.migration.state.pending"]).toBeTruthy();
+  }
+});
+
 describe("local knowledge translations", () => {
   it("uses the Knowledge Pods processing glossary across the search model migration", () => {
     const migrationText = (messages: Readonly<Record<string, string>>): string =>

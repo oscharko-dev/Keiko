@@ -219,6 +219,7 @@ describe("ModelSpeedGauge", () => {
     const speed = view({ level: undefined, tokensPerSecond: undefined, firstTokenMs: undefined });
     const { rerender } = renderWindow("de", { scope: "run-1", speed });
     expect(gauge()).not.toHaveAttribute("data-level");
+    expect(gauge()).toHaveAttribute("data-measuring", "true");
     expect(face()).toHaveAccessibleName(
       "Modellgeschwindigkeit. Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
     );
@@ -237,6 +238,44 @@ describe("ModelSpeedGauge", () => {
       "No answer measured yet.",
     );
     expect(await axe(container)).toHaveNoViolations();
+  });
+
+  it("shows a first timed output in German before a measured rate", () => {
+    const speed = view({ level: undefined, tokensPerSecond: undefined });
+    renderWindow("de", { scope: "turn-1", speed });
+    expect(gauge()).toHaveAttribute("data-measuring", "true");
+    expect(face()).toHaveAccessibleName(
+      "Modellgeschwindigkeit. Die Geschwindigkeit wird gemessen. Erste Ausgabe des gemessenen Schritts nach 4,2 s.",
+    );
+  });
+
+  it("moves off rest at the first output without claiming an unmeasured speed", () => {
+    vi.useFakeTimers();
+    const starting = view({ level: undefined, tokensPerSecond: undefined });
+    const { rerender } = renderWindow("en", { scope: "turn-1", speed: view({}) });
+    rerender(windowWith({ scope: "turn-2", speed: { ...starting, phase: "waiting" } }));
+    expect(gauge()).not.toHaveAttribute("data-measuring");
+    rerender(windowWith({ scope: "turn-2", speed: starting }));
+    expect(gauge()).toHaveAttribute("data-measuring", "true");
+    expect(gauge()).not.toHaveAttribute("data-level");
+    expect(face()).toHaveAccessibleName(
+      "Model speed. Measuring the rate. First output of the measured step after 4.2 s.",
+    );
+    expect(screen.getByRole("tooltip", { hidden: true })).toHaveTextContent(
+      "First output of the measured step after 4.2 s",
+    );
+    rerender(windowWith({ scope: "turn-2", speed: view({}) }));
+    expect(gauge()).not.toHaveAttribute("data-measuring");
+    expect(gauge()).toHaveAttribute("data-level", "fast");
+    rerender(windowWith({ scope: "turn-2", speed: starting }));
+    expect(gauge()).toHaveAttribute("data-level", "fast");
+    rerender(windowWith({ scope: "turn-3", speed: starting }));
+    rerender(windowWith({}));
+    act(() => {
+      vi.advanceTimersByTime(MODEL_SPEED_REST_DELAY_MS);
+    });
+    expect(gauge()).not.toHaveAttribute("data-measuring");
+    expect(face()).toHaveAccessibleName(/Last measured speed/u);
   });
 
   it("shows the live level, rate, first-text time and bounds while the model answers", async () => {

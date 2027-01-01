@@ -47,7 +47,7 @@ import { createVisibilityPoller } from "@/lib/visibility-poller";
 import { formatError } from "./format-error";
 import { useConfirmDialogEscape } from "./disconnect-dialog";
 import { LevelGlyph } from "./level-glyph";
-import { KnowledgePodDialog } from "./knowledge-pod-dialog";
+import { Dialog, dialogParts } from "@/app/components/desktop/widgets/shared/Dialog";
 import {
   useLocalKnowledgeTranslate as useTranslate,
   type I18nTranslate,
@@ -109,7 +109,6 @@ function errorCount(status: EmbeddingMigrationStatusResponse): number {
   return status.pods.filter(
     (pod) =>
       pod.state === "failed" &&
-      pod.errorCode !== "cancelled" &&
       !ENDED_FROM_OUTSIDE.has(pod.errorCode ?? "") &&
       !NOT_PROCESSED.has(pod.errorCode ?? ""),
   ).length;
@@ -123,8 +122,7 @@ function notProcessedCount(status: EmbeddingMigrationStatusResponse): number {
 
 // Every pod that still needs a new attempt, whatever ended the last one.
 function failedPodCount(status: EmbeddingMigrationStatusResponse): number {
-  return status.pods.filter((pod) => pod.state === "failed" && pod.errorCode !== "cancelled")
-    .length;
+  return status.pods.filter((pod) => pod.state === "failed").length;
 }
 
 function report(message: string, error: unknown): void {
@@ -334,10 +332,6 @@ function podStateText(
   }
   if (pod.waitingForProcessing === true) return t("localKnowledge.migration.state.waiting");
   if (pod.state === "ready") return t("localKnowledge.migration.state.ready");
-  // A stop the person asked for is not a failure.
-  if (pod.state === "failed" && pod.errorCode === "cancelled") {
-    return t("localKnowledge.migration.state.stopped");
-  }
   if (pod.state === "failed") return failedStateText(pod, view, t);
   return t("localKnowledge.migration.state.pending");
 }
@@ -354,7 +348,7 @@ function podTone(
   if (isCurrentPod(pod, mode)) return "neutral";
   if (pod.choice === "leave") return "warn";
   if (pod.state === "ready") return "ok";
-  if (pod.state === "failed" && pod.errorCode !== "cancelled") return failedTone(pod.errorCode);
+  if (pod.state === "failed") return failedTone(pod.errorCode);
   return "neutral";
 }
 
@@ -839,12 +833,12 @@ function ConfirmStep({ status }: { readonly status: EmbeddingMigrationStatusResp
   const documentCount = status.pods.reduce((sum, pod) => sum + pod.documentCount, 0);
   return (
     <>
-      <p className="mc-dialog-body">
+      <p className={dialogParts.body}>
         {status.activeConfigured
           ? t("localKnowledge.migration.confirm.body", modelValues(status))
           : t("localKnowledge.migration.confirm.bodyUnconfigured", modelValues(status))}
       </p>
-      <p className="mc-dialog-body">
+      <p className={dialogParts.body}>
         {status.pods.length === 1
           ? t("localKnowledge.migration.confirm.onePod")
           : t("localKnowledge.set.podCountText", { count: status.pods.length.toString() })}
@@ -1291,7 +1285,7 @@ interface ActionsProps {
 function DialogActions(props: ActionsProps): ReactNode {
   const t = useTranslate();
   return (
-    <div className="mc-dialog-actions">
+    <div className={dialogParts.actions}>
       <Button
         ref={props.cancelRef}
         variant="ghost"
@@ -1490,7 +1484,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
   const cancel = useGuardedCancel(starting, props.onCancel);
   const { dialogRef, titleRef, cancelRef, focus } = useDialogFocus(step, cancel);
   return (
-    <KnowledgePodDialog
+    <Dialog
       dialogRef={dialogRef}
       titleRef={titleRef}
       title={t(STEP_TITLE_KEYS[step])}
@@ -1523,7 +1517,7 @@ function MigrationDialog(props: DialogProps): ReactNode {
           }}
         />
       </div>
-    </KnowledgePodDialog>
+    </Dialog>
   );
 }
 

@@ -58,6 +58,7 @@ function paletteHost(): EditorPaletteHost {
   return {
     root: "/repo",
     activePaneId: "pane-1",
+    canSplit: true,
     paneCount: 2,
     activeFile: "src/app.ts",
     closedTabCount: 1,

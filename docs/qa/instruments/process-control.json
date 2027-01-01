@@ -243,6 +243,36 @@
       "pullRequest": 5055,
       "change": "Two weekly gateway runs exist, the infrastructure retry also covers the dev Sonar scan, the portable tag guard is one script, and the quality config and Windows native checks judge more strictly.",
       "switchBack": "Revert gateway-negative-control.yml, installed-gateway-cases.yml, infra-failure-retry.yml, portable-assets.yml and the two check scripts of #5055."
+    },
+    {
+      "at": "2026-12-31T19:24:11Z",
+      "pullRequest": 5059,
+      "change": "The check before a push also judges performance evidence against the branch base, the new lines of the interface and shell rules, lint checks script entry points, the search latency gate covers Pod keyword coverage, the coding runtime latency maxima are lower, the import policy allows two fixed process table readers, a partly re-run release pull request build is refused, and release pull requests without a Mac runner may be retried.",
+      "switchBack": "Revert the check scripts, budgets, package.json lint step, portable-assets.yml and infra-failure-retry.yml changes of #5059."
+    },
+    {
+      "at": "2026-12-31T22:54:09Z",
+      "pullRequest": 5060,
+      "change": "The check before a push also refuses commits whose committer GitHub cannot verify and runs the search evaluation with its own state folders, the file type icon check refuses a file name shown without its icon, and the Windows leg runs four owner-private file and named pipe cases.",
+      "switchBack": "Revert check-before-push.mjs, check-file-type-icons.mjs and the Windows step in ci.yml of #5060."
+    },
+    {
+      "at": "2027-01-01T02:10:11Z",
+      "pullRequest": 5063,
+      "change": "The check before a push also runs rules that only SonarCloud measured and the design system reference tests, the translation guard also reads single word labels, the lift icon parity check refuses what it cannot read, and the browser smoke run also runs the site tests.",
+      "switchBack": "Revert check-before-push.mjs, push-gates.mjs, check-ui-i18n-guard.mjs, check-lift-icon-parity.mjs and the test:e2e:smoke script of #5063."
+    },
+    {
+      "at": "2027-01-01T09:52:28Z",
+      "pullRequest": 5064,
+      "change": "CI checks the instrument register, mutation security has a third stores part, the SonarCloud gate waits for the analysis of the exact head, the local Sonar rules add S6557, and the error observability check has 17 more exemptions.",
+      "switchBack": "Revert ci.yml, mutation-security.yml, the two Sonar scripts and check-error-observability-exemptions.json of #5064."
+    },
+    {
+      "at": "2027-01-01T18:36:05Z",
+      "pullRequest": 5067,
+      "change": "Release alignment measures against the newest published version of either channel and reads skipped versions from a register; the release run requests the Mac audit itself.",
+      "switchBack": "Revert check-release-alignment.mjs, check-published-mac-control.mjs, release.yml, coding-workbench-customer-shape.yml, skipped-versions.json, ci-test-concept.mjs and test-concept.md of this change."
     }
   ],
   "reviewer": {
