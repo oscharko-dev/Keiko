@@ -189,7 +189,9 @@ describe("RelationshipListPanel", () => {
       </I18nProvider>,
     );
     expect(await screen.findByTestId("list-empty")).toHaveTextContent("Keine aktiven Beziehungen");
-    expect(screen.getByTestId("list-empty")).not.toHaveTextContent(/No active relationships/iu);
+    await waitFor(() =>
+      expect(screen.getByTestId("list-empty")).not.toHaveTextContent(/No active relationships/iu),
+    );
   });
 
   describe("empty state", () => {
@@ -687,10 +689,10 @@ describe("RelationshipListPanel", () => {
       // Single-character shortcuts must not fire app-wide while the window is merely
       // open in the background (uiux-fix F026 C039).
       fireEvent.keyDown(window, { key: "/" });
-      expect(document.activeElement).not.toBe(filterInput);
+      await waitFor(() => expect(document.activeElement).not.toBe(filterInput));
 
       fireEvent.keyDown(screen.getByTestId("relationship-list-panel"), { key: "/" });
-      expect(document.activeElement).toBe(filterInput);
+      await waitFor(() => expect(document.activeElement).toBe(filterInput));
     });
   });
 

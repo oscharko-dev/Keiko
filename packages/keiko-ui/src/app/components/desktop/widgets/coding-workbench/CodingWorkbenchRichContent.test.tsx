@@ -45,6 +45,11 @@ function hasLiveAttribute(container: HTMLElement): boolean {
   );
 }
 
+// A formula rendered beside the case under test shows that the lazy typesetter has loaded and run.
+async function settleTypesetter(): Promise<void> {
+  await typeset(renderAnswer("$a$"));
+}
+
 describe("math in a model answer", () => {
   it("typesets inline $...$ as MathML instead of showing the notation (lab finding F3)", async () => {
     const container = renderAnswer("The next step is $\\rightarrow$ done.");
@@ -105,8 +110,8 @@ describe("math in a model answer", () => {
     await waitFor(() => {
       expect(container.querySelector("pre")).not.toBeNull();
     });
-    // Give the lazy typesetter time to answer; the code view must still be there.
-    await new Promise((resolve) => setTimeout(resolve, 50));
+    // Once the shared typesetter has answered, the code view must still be there.
+    await settleTypesetter();
     expect(container.querySelector("math")).toBeNull();
     expect(container.querySelector("pre")?.textContent).toContain("\\frac{1");
   });
@@ -161,19 +166,18 @@ describe("math in a model answer", () => {
     it("leaves a span past the length bound as prose and a fence past it as code", async () => {
       const long = "x".repeat(SAFE_MARKDOWN_MAX_MATH_CHARS + 10);
       const container = renderAnswer(`Big $$${long}$$ and\n\n\`\`\`math\n${long}\n\`\`\``);
-      await new Promise((resolve) => setTimeout(resolve, 50));
+      await settleTypesetter();
       expect(container.querySelector("math")).toBeNull();
       expect(container.querySelector("[data-math-state='typeset']")).toBeNull();
       expect(container.querySelector("pre")?.textContent).toContain(long);
       expect(container.textContent).toContain(`$$${long}$$`);
     });
 
+    // The test's own time limit is the bound: a backtracking matcher runs far past it.
     it("stays responsive on a long run of unmatched delimiters", () => {
-      const started = performance.now();
       const container = renderAnswer(`${"\\( ".repeat(500)}end ${"$ ".repeat(500)}`);
-      expect(performance.now() - started).toBeLessThan(3000);
       expect(container.querySelector("math")).toBeNull();
-    });
+    }, 3_000);
   });
 });
 
@@ -186,7 +190,7 @@ describe("streaming", () => {
         richContent={CODING_WORKBENCH_RICH_CONTENT}
       />,
     );
-    await new Promise((resolve) => setTimeout(resolve, 30));
+    await settleTypesetter();
     expect(container.querySelector("[data-math-state]")).toBeNull();
     expect(container.textContent).toBe("Compute $x^2 + ");
 

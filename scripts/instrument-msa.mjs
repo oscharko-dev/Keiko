@@ -164,7 +164,7 @@ function rateLabel(rate) {
   if (Number.isInteger(rate * 1000)) return percent(rate);
   return rate
     .toLocaleString("en-US", { style: "percent", maximumSignificantDigits: 17 })
-    .replace("%", " %");
+    .replaceAll("%", " %");
 }
 
 export function formatStabilityPower(repeats, nights, rates = STABILITY_FAILURE_RATES) {
