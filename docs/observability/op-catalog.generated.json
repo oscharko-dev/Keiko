@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "1aabecb2d23aa8bfc30405629ff3dfb8c79ad580646079ec84cf1bff2a8fa8cc",
+    "catalogDigest": "1d8b461fb10de5eaf9013c3e8e009fe65c0ce9743836d1f7644e21d697f14c59",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -36145,51 +36145,6 @@
       {
         "contractKind": "activity-log-operation",
         "schemaVersion": 1,
-        "op": "git.abandoned-lock.released",
-        "category": "diagnostic",
-        "owner": "keiko-server",
-        "emitter": "gitDelivery/abandonedGitLocks.logAbandonedGitLocksReleased",
-        "fields": {
-          "completeness": {
-            "type": "string",
-            "dataClass": "completeness-state",
-            "required": true
-          },
-          "loss": {
-            "type": "string",
-            "dataClass": "loss-state",
-            "required": true
-          },
-          "caller": {
-            "type": "string",
-            "dataClass": "closed-enum",
-            "required": true,
-            "values": [
-              "git-mutation",
-              "pull",
-              "pull-request-switch",
-              "branch-selection",
-              "turn-index"
-            ]
-          },
-          "lockCount": {
-            "type": "integer",
-            "dataClass": "count",
-            "required": true
-          }
-        },
-        "causal": "correlation",
-        "lifecycle": "state",
-        "analyzerProjection": "timeline",
-        "failureClasses": ["git-delivery-precondition"],
-        "proofIds": ["git.abandoned-lock.released.emitted-line"],
-        "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/abandonedGitLocks.ts:21",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/abandonedGitLocks.ts:51"]
-      },
-      {
-        "contractKind": "activity-log-operation",
-        "schemaVersion": 1,
         "op": "git.ci-observation",
         "category": "process",
         "owner": "keiko-server",
@@ -40216,6 +40171,51 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitRepositoryReads.ts:305",
         "emitterSites": ["packages/keiko-server/src/gitRepositoryReads.ts:342"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "git.leftover-lock.released",
+        "category": "diagnostic",
+        "owner": "keiko-server",
+        "emitter": "gitDelivery/abandonedGitLocks.logAbandonedGitLocksReleased",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "caller": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": true,
+            "values": [
+              "git-mutation",
+              "pull",
+              "pull-request-switch",
+              "branch-selection",
+              "turn-index"
+            ]
+          },
+          "lockCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["git-delivery-precondition"],
+        "proofIds": ["git.leftover-lock.released.emitted-line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/gitDelivery/abandonedGitLocks.ts:21",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/abandonedGitLocks.ts:51"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -79171,7 +79171,7 @@
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
           "start": [],
-          "state": ["git.abandoned-lock.released"],
+          "state": ["git.leftover-lock.released"],
           "end": [],
           "failure": [
             "git.delivery.commit-refused",
@@ -79182,22 +79182,22 @@
           "loss": []
         },
         "requiredCausalOperations": [
-          "git.abandoned-lock.released",
           "git.delivery.commit-refused",
           "git.delivery.mutation.failed",
           "git.index-transaction.cleanup-incomplete",
+          "git.leftover-lock.released",
           "git.sync.destination-pin.stopped"
         ],
         "requiredLossOperations": [],
         "requiredProofOperations": [
-          "git.abandoned-lock.released",
           "git.delivery.commit-refused",
           "git.delivery.mutation.failed",
           "git.index-transaction.cleanup-incomplete",
+          "git.leftover-lock.released",
           "git.sync.destination-pin.stopped"
         ],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["git.abandoned-lock.released"],
+        "requiredResourceOperations": ["git.leftover-lock.released"],
         "requiredEvidenceClasses": [
           "closed-enum",
           "completeness-state",
@@ -127622,7 +127622,7 @@
           "lifecycleTransitions": ["failure", "state"],
           "lifecycleOperations": {
             "start": [],
-            "state": ["git.abandoned-lock.released"],
+            "state": ["git.leftover-lock.released"],
             "end": [],
             "failure": [
               "git.delivery.commit-refused",
@@ -127633,10 +127633,6 @@
             "loss": []
           },
           "causalEdges": [
-            {
-              "op": "git.abandoned-lock.released",
-              "mode": "correlation"
-            },
             {
               "op": "git.delivery.commit-refused",
               "mode": "correlation"
@@ -127650,44 +127646,18 @@
               "mode": "correlation"
             },
             {
+              "op": "git.leftover-lock.released",
+              "mode": "correlation"
+            },
+            {
               "op": "git.sync.destination-pin.stopped",
               "mode": "correlation"
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["git.abandoned-lock.released"],
+          "resourceSignals": ["git.leftover-lock.released"],
           "replayReferences": [],
           "operations": [
-            {
-              "op": "git.abandoned-lock.released",
-              "owner": "keiko-server",
-              "category": "diagnostic",
-              "lifecycle": "state",
-              "causal": "correlation",
-              "analyzerProjection": "timeline",
-              "safeContextFields": [
-                {
-                  "name": "caller",
-                  "type": "string",
-                  "dataClass": "closed-enum",
-                  "required": true
-                },
-                {
-                  "name": "lockCount",
-                  "type": "integer",
-                  "dataClass": "count",
-                  "required": true
-                }
-              ],
-              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
-              "frameCauseEvidence": {
-                "frames": false,
-                "causeChain": false
-              },
-              "proofIds": ["git.abandoned-lock.released.emitted-line"],
-              "replayReferences": [],
-              "missingObligations": []
-            },
             {
               "op": "git.delivery.commit-refused",
               "owner": "keiko-server",
@@ -127884,6 +127854,36 @@
                 "causeChain": true
               },
               "proofIds": ["git.index-transaction.cleanup-incomplete.emitted-line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
+            {
+              "op": "git.leftover-lock.released",
+              "owner": "keiko-server",
+              "category": "diagnostic",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "caller",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": true
+                },
+                {
+                  "name": "lockCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["git.leftover-lock.released.emitted-line"],
               "replayReferences": [],
               "missingObligations": []
             },
@@ -162501,12 +162501,6 @@
       "package": "keiko-server"
     },
     {
-      "op": "git.abandoned-lock.released",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/abandonedGitLocks.ts:24",
-      "package": "keiko-server"
-    },
-    {
       "op": "git.ci-observation",
       "category": "process",
       "site": "packages/keiko-server/src/gitDelivery/ciObservationService.ts:51",
@@ -162890,6 +162884,12 @@
       "op": "git.last-sync.omitted",
       "category": "process",
       "site": "packages/keiko-server/src/gitRepositoryReads.ts:308",
+      "package": "keiko-server"
+    },
+    {
+      "op": "git.leftover-lock.released",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/gitDelivery/abandonedGitLocks.ts:24",
       "package": "keiko-server"
     },
     {
@@ -165778,7 +165778,6 @@
     "git-change.chat.refreshed",
     "git-change.chat.stale",
     "git-delivery.github-pull",
-    "git.abandoned-lock.released",
     "git.ci-observation",
     "git.ci-repair.budget",
     "git.clone.outcome",
@@ -165833,6 +165832,7 @@
     "git.journey-readiness.refreshed",
     "git.large-files-streamed",
     "git.last-sync.omitted",
+    "git.leftover-lock.released",
     "git.path.containment-unverified",
     "git.pr-description",
     "git.pr-description.receipt",

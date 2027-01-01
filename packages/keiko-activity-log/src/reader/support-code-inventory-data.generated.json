@@ -3463,6 +3463,7 @@
     "keiko-ui/app/components/desktop/composer/composer-input-rules",
     "keiko-ui/app/components/desktop/composer/composer-markdown",
     "keiko-ui/app/components/desktop/composer/composerBarPlan",
+    "keiko-ui/app/components/desktop/composer/composerClasses",
     "keiko-ui/app/components/desktop/composer/composerFiles",
     "keiko-ui/app/components/desktop/composer/svgAttachment",
     "keiko-ui/app/components/desktop/connected-folder-tool-presentation",

@@ -42097,7 +42097,7 @@
       "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["git.abandoned-lock.released"],
+        "state": ["git.leftover-lock.released"],
         "end": [],
         "failure": [
           "git.delivery.commit-refused",
@@ -42108,10 +42108,6 @@
         "loss": []
       },
       "causalEdges": [
-        {
-          "op": "git.abandoned-lock.released",
-          "mode": "correlation"
-        },
         {
           "op": "git.delivery.commit-refused",
           "mode": "correlation"
@@ -42125,44 +42121,18 @@
           "mode": "correlation"
         },
         {
+          "op": "git.leftover-lock.released",
+          "mode": "correlation"
+        },
+        {
           "op": "git.sync.destination-pin.stopped",
           "mode": "correlation"
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["git.abandoned-lock.released"],
+      "resourceSignals": ["git.leftover-lock.released"],
       "replayReferences": [],
       "operations": [
-        {
-          "op": "git.abandoned-lock.released",
-          "owner": "keiko-server",
-          "category": "diagnostic",
-          "lifecycle": "state",
-          "causal": "correlation",
-          "analyzerProjection": "timeline",
-          "safeContextFields": [
-            {
-              "name": "caller",
-              "type": "string",
-              "dataClass": "closed-enum",
-              "required": true
-            },
-            {
-              "name": "lockCount",
-              "type": "integer",
-              "dataClass": "count",
-              "required": true
-            }
-          ],
-          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
-          "frameCauseEvidence": {
-            "frames": false,
-            "causeChain": false
-          },
-          "proofIds": ["git.abandoned-lock.released.emitted-line"],
-          "replayReferences": [],
-          "missingObligations": []
-        },
         {
           "op": "git.delivery.commit-refused",
           "owner": "keiko-server",
@@ -42359,6 +42329,36 @@
             "causeChain": true
           },
           "proofIds": ["git.index-transaction.cleanup-incomplete.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
+        {
+          "op": "git.leftover-lock.released",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "caller",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            },
+            {
+              "name": "lockCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.leftover-lock.released.emitted-line"],
           "replayReferences": [],
           "missingObligations": []
         },
