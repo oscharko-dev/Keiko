@@ -20,6 +20,7 @@ interface ReportFields {
   readonly status: UpdatePreflightReport["status"];
   readonly registryStatus: UpdatePreflightReport["registryStatus"];
   readonly packageSourceCause?: UpdatePreflightReport["packageSourceCause"];
+  readonly registryHost?: string;
   readonly packageSourceHttpStatus?: number;
   readonly releaseMetadataStatus: UpdatePreflightReport["releaseMetadataStatus"];
   readonly installabilitySource?: UpdatePreflightReport["installabilitySource"];
@@ -190,6 +191,7 @@ function buildReport(base: ReportBase, fields: ReportFields): UpdatePreflightRep
     availabilityState: fields.status,
     severity: maxSeverity([fields.severity, ...blockers.map((item) => item.severity)]),
     registryStatus: fields.registryStatus,
+    ...(fields.registryHost === undefined ? {} : { registryHost: fields.registryHost }),
     ...(fields.packageSourceCause === undefined
       ? {}
       : { packageSourceCause: fields.packageSourceCause }),
@@ -238,6 +240,7 @@ export function degradedRegistryReport(
     updateAvailable: false,
     status: "degraded",
     registryStatus: registry.status,
+    ...(registry.registryHost === undefined ? {} : { registryHost: registry.registryHost }),
     ...(registry.sourceCause === undefined ? {} : { packageSourceCause: registry.sourceCause }),
     ...(registry.sourceCause === undefined || registry.httpStatus === undefined
       ? {}

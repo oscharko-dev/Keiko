@@ -131,7 +131,9 @@ describe("the update check's npm registry (#4877)", () => {
       warning: expect.stringContaining("in a terminal") as string,
     });
     const own = npmConfig("registry=https://u:p@nexus.example.test/npm/");
-    expect(await fetchRegistryLatestVersion(deps(own), "1.0.0", "check-4877")).toMatchObject({
+    const refused = await fetchRegistryLatestVersion(deps(own), "1.0.0", "check-4877");
+    expect(refused).not.toHaveProperty("registryHost");
+    expect(refused).toMatchObject({
       warning: "The configured npm registry for Keiko could not be used.",
     });
   });
@@ -151,13 +153,17 @@ describe("the update check's npm registry (#4877)", () => {
 
   it("carries the cause and status of a refusal into the report and the log (#4931)", async () => {
     const registry = await fakeRegistry(() => ({ status: 401 }));
-    const env = npmConfig(`registry=${registry.base}`);
+    const host = new URL(registry.base).host;
+    const env = npmConfig(`registry=${registry.base}\n//${host}/repository/npm-group/:_authToken=${TOKEN}`);
     const outcome = await fetchRegistryLatestVersion(deps(env), "1.0.0", "check-4931");
 
     const report = degradedRegistryReport(reportBase("1.0.0", new Date(0).toISOString()), outcome);
 
+    expect(registry.seen[0]?.headers.authorization).toBe(`Bearer ${TOKEN}`);
+    expect(JSON.stringify(report)).not.toContain(TOKEN);
+    expect(JSON.stringify(report)).not.toContain("/repository/npm-group/");
     expect(report).toMatchObject({
-      packageSourceCause: "login-missing",
+      packageSourceCause: "login-rejected",
       packageSourceHttpStatus: 401,
       registryHost: new URL(registry.base).host,
     });
@@ -168,6 +174,7 @@ describe("the update check's npm registry (#4877)", () => {
 
     const outcome = await fetchRegistryLatestVersion(deps(env), "1.0.0", "check-4931");
 
+    expect(outcome.registryHost).toBe("127.0.0.1:1");
     expect(outcome).toMatchObject({ status: "unavailable", sourceCause: "unreachable" });
   });
 });
