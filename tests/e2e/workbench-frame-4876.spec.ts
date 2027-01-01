@@ -160,6 +160,7 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
     throw new Error("Missing Workbench frame geometry.");
   expect(noticeBox?.height ?? 0).toBeLessThanOrEqual(48);
   const top = headerBox.y + headerBox.height;
+  expect((noticeBox?.y ?? transcript.y) - top).toBeLessThanOrEqual(8);
   expect(transcript.y + transcript.height - top + place.height).toBeGreaterThanOrEqual(
     frame.height * 0.75 - 2,
   );
