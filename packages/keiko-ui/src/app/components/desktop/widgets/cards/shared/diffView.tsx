@@ -434,6 +434,21 @@ function presentationLanguage(
   return langOf(name) === "code" ? undefined : name;
 }
 
+/** A clipped preview without an independent count can only establish a lower bound. */
+export function diffLineCounts(
+  file: DiffFile,
+  format: (value: number) => string = String,
+): {
+  readonly added: string;
+  readonly removed: string;
+} {
+  const minimum = file.truncated && !file.binary && file.lineTotals === undefined ? "≥" : "";
+  return {
+    added: "+" + minimum + format(file.lineTotals?.addedLines ?? file.addedLines),
+    removed: "−" + minimum + format(file.lineTotals?.removedLines ?? file.removedLines),
+  };
+}
+
 export function DiffFileSection({
   file,
   index,
@@ -461,6 +476,7 @@ export function DiffFileSection({
   const cf = changedFiles.find((c) => c.path === file.path);
   const ext = file.path.includes(".") ? (file.path.split(".").pop() ?? "code") : "code";
   const lang = presentationLanguage(file.path, ext, presentation);
+  const counts = diffLineCounts(file);
   const fileState = labels?.fileState?.(file.status);
 
   return (
@@ -481,10 +497,10 @@ export function DiffFileSection({
         )}
         {fileState !== undefined && <span className="rv-oldpath">{fileState}</span>}
         <span className="spacer" />
-        {labels?.noLines !== undefined && file.hunks.length === 0 ? null : (
+        {labels?.noLines !== undefined && file.hunks.length === 0 && !file.truncated ? null : (
           <>
-            <span className="rv-stat add">+{file.addedLines}</span>
-            <span className="rv-stat del">−{file.removedLines}</span>
+            <span className="rv-stat add">{counts.added}</span>
+            <span className="rv-stat del">{counts.removed}</span>
           </>
         )}
         {cf?.elevatedReview === true && (
@@ -504,7 +520,8 @@ export function DiffFileSection({
         tabIndex={0}
         onFocusCapture={reportDirectDiffViewportFocus}
       >
-        {file.binary || (file.hunks.length === 0 && labels?.noLines !== undefined) ? (
+        {file.binary ||
+        (file.hunks.length === 0 && labels?.noLines !== undefined && !file.truncated) ? (
           <p className="rv-empty-p" data-diff-part="empty">
             {file.binary
               ? (labels?.binaryFile ?? "Binary file — no text diff to display.")
@@ -517,7 +534,7 @@ export function DiffFileSection({
                 key={
                   windowHunks === undefined ? hunk.header : `${hunk.header}:${String(hunkIndex)}`
                 }
-                hunk={hunk}
+                hunk={showFileTruncated || !hunk.truncated ? hunk : { ...hunk, truncated: false }}
                 lang={lang}
                 viewLabels={labels}
                 presentation={presentation}

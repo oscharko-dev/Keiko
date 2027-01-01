@@ -999,8 +999,10 @@ describe("Coding Workbench native profile copy", () => {
 
   // #4108: the windowed diff view names its totals, position and controls in both languages.
   it.each([
+    "codingWorkbench.diffWindow.preview",
     "codingWorkbench.diffWindow.notice",
     "codingWorkbench.diffWindow.files",
+    "codingWorkbench.diffWindow.previewMeta",
     "codingWorkbench.diffWindow.fileMeta",
     "codingWorkbench.diffWindow.fileMetaBinary",
     "codingWorkbench.diffWindow.position",

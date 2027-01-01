@@ -17,6 +17,7 @@ import { formatBytes } from "@/lib/format";
 import { useLocale } from "@/lib/i18n";
 import {
   DiffFileSection,
+  diffLineCounts,
   DiffLineKeyboardScope,
   type DiffLineComment,
   type DiffOpenFile,
@@ -37,6 +38,7 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { Icons } from "../../Icons";
 import { FileOfFolder } from "./CodingWorkbenchTurnFiles";
 import styles from "./CodingWorkbenchWindow.module.css";
 
@@ -75,6 +77,7 @@ export function CodingWorkbenchDiffFiles({
   labels,
   unnamed,
   readOnly = false,
+  incomplete = false,
 }: {
   /** Which Workbench surface shows the diff, for the one-time windowing report. */
   readonly surface: ClientCodingWorkbenchDiffSurface;
@@ -84,7 +87,9 @@ export function CodingWorkbenchDiffFiles({
   /** Files shown under a display label because the diff named no path. */
   readonly unnamed?: ReadonlySet<GitEditorDiffFile>;
   readonly readOnly?: boolean;
+  readonly incomplete?: boolean;
 }): ReactNode {
+  const t = useCodingWorkbenchTranslate();
   const windowed = useMemo(() => isWindowedDiff(files), [files]);
   const contextualTargets = useDiffTargets(surface);
   const targets = readOnly ? NO_DIFF_TARGETS : contextualTargets;
@@ -95,8 +100,15 @@ export function CodingWorkbenchDiffFiles({
         files.some((file) => !unnamed?.has(file) && file.addedLines + file.removedLines > 0)
       }
     >
+      {incomplete ? (
+        <output className={`rv-truncated ${styles.changesMessage ?? ""}`} data-tone="info">
+          <Icons.info size={16} aria-hidden="true" />
+          {t("codingWorkbench.changes.diff.truncated")}
+        </output>
+      ) : null}
       {windowed ? (
         <WindowedDiff
+          incomplete={incomplete}
           surface={surface}
           files={files}
           idPrefix={idPrefix}
@@ -111,6 +123,7 @@ export function CodingWorkbenchDiffFiles({
             file={file}
             index={index}
             idPrefix={idPrefix}
+            showFileTruncated={!incomplete}
             sectionRef={ignoreSectionRef}
             labels={labels}
             {...targetsFor(file, targets, unnamed)}
@@ -198,6 +211,7 @@ function useDiffTargets(surface: ClientCodingWorkbenchDiffSurface): DiffTargets 
 }
 
 interface WindowedDiffProps {
+  readonly incomplete: boolean;
   readonly surface: ClientCodingWorkbenchDiffSurface;
   readonly files: readonly GitEditorDiffFile[];
   readonly idPrefix: string;
@@ -207,6 +221,7 @@ interface WindowedDiffProps {
 }
 
 function WindowedDiff({
+  incomplete,
   surface,
   files,
   idPrefix,
@@ -223,7 +238,12 @@ function WindowedDiff({
   );
   return (
     <>
-      <WindowNotice files={files} formatNumber={formatNumber} t={t} />
+      <WindowNotice
+        incomplete={incomplete || files.some((file) => file.truncated)}
+        files={files}
+        formatNumber={formatNumber}
+        t={t}
+      />
       <WindowFileIndex
         files={files}
         active={fileIndex}
@@ -241,6 +261,7 @@ function WindowedDiff({
       />
       {pages}
       <WindowedFileSection
+        incomplete={incomplete}
         file={file}
         fileIndex={fileIndex}
         view={view}
@@ -254,6 +275,7 @@ function WindowedDiff({
 }
 
 function WindowedFileSection({
+  incomplete,
   file,
   fileIndex,
   view,
@@ -262,6 +284,7 @@ function WindowedFileSection({
   openFile,
   commentLine,
 }: {
+  readonly incomplete: boolean;
   readonly file: GitEditorDiffFile;
   readonly fileIndex: number;
   readonly view: DiffPage;
@@ -279,7 +302,7 @@ function WindowedFileSection({
       sectionRef={ignoreSectionRef}
       labels={labels}
       windowHunks={view.hunks}
-      showFileTruncated={view.page === view.pageCount - 1}
+      showFileTruncated={!incomplete && view.page === view.pageCount - 1}
       openFile={openFile}
       commentLine={commentLine}
     />
@@ -317,10 +340,12 @@ function WindowStatus({
 }
 
 function WindowNotice({
+  incomplete,
   files,
   formatNumber,
   t,
 }: {
+  readonly incomplete: boolean;
   readonly files: readonly GitEditorDiffFile[];
   readonly formatNumber: (value: number) => string;
   readonly t: CodingWorkbenchTranslate;
@@ -329,7 +354,7 @@ function WindowNotice({
   const totals = diffTotals(files);
   return (
     <p className={styles.changesNotice}>
-      {t("codingWorkbench.diffWindow.notice", {
+      {t(incomplete ? "codingWorkbench.diffWindow.preview" : "codingWorkbench.diffWindow.notice", {
         rows: formatNumber(totals.rows),
         files: totals.fileCount,
         size: formatBytes(totals.bytes, locale),
@@ -385,12 +410,16 @@ function fileMeta(
   const metrics = diffFileMetrics(file);
   const size = formatBytes(metrics.bytes, locale);
   if (file.binary) return t("codingWorkbench.diffWindow.fileMetaBinary");
-  return t("codingWorkbench.diffWindow.fileMeta", {
-    added: formatNumber(file.addedLines),
-    removed: formatNumber(file.removedLines),
-    size,
-    rows: formatNumber(metrics.rows),
-  });
+  return t(
+    file.truncated
+      ? "codingWorkbench.diffWindow.previewMeta"
+      : "codingWorkbench.diffWindow.fileMeta",
+    {
+      ...diffLineCounts(file, formatNumber),
+      size,
+      rows: formatNumber(metrics.rows),
+    },
+  );
 }
 
 function WindowPages({

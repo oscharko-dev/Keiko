@@ -355,7 +355,7 @@ function DiffBody({
       </output>
     );
   }
-  if (state.response === null || state.response.files.length === 0) {
+  if (state.response === null || (state.response.files.length === 0 && !state.response.truncated)) {
     return <NoDiff conflicted={conflicted} />;
   }
   return (
@@ -369,7 +369,13 @@ function DiffBody({
         </output>
       ) : null}
       {state.response.files.map((file, index) => (
-        <DiffFileSection key={file.path} file={file} index={index} sectionRef={() => undefined} />
+        <DiffFileSection
+          showFileTruncated={!state.response?.truncated}
+          key={file.path}
+          file={file}
+          index={index}
+          sectionRef={() => undefined}
+        />
       ))}
     </div>
   );

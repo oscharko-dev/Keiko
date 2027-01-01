@@ -1263,12 +1263,15 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.diff.gitError": "Git konnte diese Datei nicht vergleichen.",
   "codingWorkbench.changes.diff.error": "Der Git-Diff der ausgewählten Datei ist nicht verfügbar",
   "codingWorkbench.changes.diff.truncated":
-    "Dieses begrenzte Datei-Diff ist unvollständig, weil es das Serverlimit erreicht hat.",
+    "Das Diff ist unvollständig. Die Vorschau hat ihre Größenbegrenzung erreicht.",
+  "codingWorkbench.diffWindow.preview":
+    "Vorschau: {rows} Zeilen · {size} · Dateien: {files}. Wähle eine Datei oder Seite, um bis zu {page} Zeilen auf einmal zu lesen.",
   "codingWorkbench.diffWindow.notice":
     "Dieses Diff ist groß: {rows} Zeilen in {files} Dateien, insgesamt {size}. Es wird jeweils nur eine Datei mit bis zu {page} ihrer Zeilen angezeigt, nichts wird ausgelassen. Wähle eine Datei oder eine Seite, um den Rest zu lesen.",
   "codingWorkbench.diffWindow.files": "Dateien in diesem Diff",
   "codingWorkbench.diff.openInEditor": "{path} im Editor öffnen",
-  "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} Zeilen",
+  "codingWorkbench.diffWindow.previewMeta": "{added} {removed} · Vorschau: {size} · {rows} Zeilen",
+  "codingWorkbench.diffWindow.fileMeta": "{added} {removed} · {size} · {rows} Zeilen",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binärdatei",
   "codingWorkbench.diffWindow.position":
     "Datei {file} von {files}, Zeilen {from} bis {to} von {rows}",

@@ -897,17 +897,17 @@ function DiffContent({
       />
     );
   }
+  if (changes.diffTruncated && (changes.diff === null || changes.diff.files.length === 0))
+    return <ChangesMessage role="status" text={t("codingWorkbench.changes.diff.truncated")} />;
   if (changes.diffStatus === "empty" || changes.diff === null) {
     return <ChangesMessage text={t("codingWorkbench.changes.diff.empty")} />;
   }
   return (
     <div className="rv-body">
-      {changes.diffTruncated ? (
-        <output className="rv-truncated">{t("codingWorkbench.changes.diff.truncated")}</output>
-      ) : null}
       <CodingWorkbenchDiffFiles
         surface="run-changes"
         files={changes.diff.files}
+        incomplete={changes.diffTruncated}
         idPrefix={inViewer ? "coding-workbench-viewer-file" : "coding-workbench-change-file"}
         labels={labels}
         readOnly={inViewer}

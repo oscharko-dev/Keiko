@@ -35,6 +35,9 @@ export const MAX_DIFF_BYTES = GIT_EDITOR_DIFF_MAX_BYTES;
  */
 export interface DiffParseOptions {
   readonly maxBytes?: number;
+  /** Upstream can clip the patch before this parser sees it. */
+  readonly sourceTruncated?: boolean;
+  readonly lineTotals?: GitEditorDiffFile["lineTotals"];
 }
 
 // Issue #645: hard cap on the number of files surfaced to the Review widget. The remaining file
@@ -95,6 +98,7 @@ interface MutableHunk {
 }
 
 interface MutableFile {
+  lineTotals?: NonNullable<GitEditorDiffFile["lineTotals"]>;
   path: string;
   oldPath?: string;
   layer: "worktree";
@@ -128,6 +132,7 @@ interface ParserState {
   oldLine: number;
   newLine: number;
   truncated: boolean;
+  readonly countsOnly?: boolean;
 }
 
 // A hunk with no added or removed line changes nothing. `git diff` never emits one, but a
@@ -181,10 +186,20 @@ function splitDiffLines(input: string): string[] {
   return rawLines.at(-1) === "" ? rawLines.slice(0, -1) : rawLines;
 }
 
-function markLastFileTruncated(files: MutableFile[]): void {
-  const file = files.at(-1);
+function markLastFileTruncated(
+  file: MutableFile | undefined,
+  totals: DiffFile["lineTotals"],
+): void {
   if (file !== undefined) {
     file.truncated = true;
+    if (
+      totals &&
+      !file.binary &&
+      totals.addedLines >= file.addedLines &&
+      totals.removedLines >= file.removedLines
+    ) {
+      file.lineTotals = totals;
+    }
     const hunk = file.hunks.at(-1);
     if (hunk !== undefined) hunk.truncated = true;
   }
@@ -258,7 +273,7 @@ function hunkContentLine(line: string, state: ParserState): DiffLine | null {
 
 // Appends one hunk line and advances the per-side line cursors and remaining counts it consumes.
 function recordHunkLine(state: ParserState, hunk: MutableHunk, dl: DiffLine): void {
-  hunk.lines.push(dl);
+  if (state.countsOnly !== true) hunk.lines.push(dl);
   if (dl.kind === "add" || dl.kind === "ctx") {
     hunk.newRemaining--;
     state.newLine++;
@@ -283,7 +298,7 @@ function handleFileHeaderMinusLine(line: string, state: ParserState): boolean {
   // `--- /dev/null` as a status update on the finished first file let the following
   // `+++ b/<second>` overwrite its path: the first file vanished from change review and both
   // hunks were reported under the second (#3381 review).
-  if (state.current === null || state.current.hunks.length > 0) {
+  if (state.current === null || state.current.hunks.length > 0 || state.countsOnly === true) {
     flushFile(state);
     const next = mutableFile(addsFile ? UNKNOWN_PATH : stripGitPrefix(rest));
     if (addsFile) next.status = "added";
@@ -365,13 +380,62 @@ function processDiffLine(line: string, state: ParserState): void {
   handleBinaryMarkerLine(line, state);
 }
 
+// The complete patch is already in memory for a local display cut. Continue the same
+// grammar for the current section without retaining any more lines, hunks or files.
+function countRemainingChanges(raw: string, offset: number, state: ParserState): void {
+  const file = state.current;
+  if (!file || offset === 0 || raw[offset - 1] !== "\n") return;
+  const counted: MutableFile = { ...file, hunks: [] };
+  const tail: ParserState = {
+    ...state,
+    countsOnly: true,
+    files: [],
+    current: counted,
+    currentHunk: state.currentHunk === null ? null : { ...state.currentHunk, lines: [] },
+  };
+
+  for (let start = offset; start < raw.length;) {
+    const end = raw.indexOf("\n", start);
+    const line = raw.slice(start, end === -1 ? raw.length : end);
+    if (line.startsWith("diff --git ")) break;
+    processDiffLine(line, tail);
+    if (tail.current !== counted || end === -1) break;
+    start = end + 1;
+  }
+  file.lineTotals = { addedLines: counted.addedLines, removedLines: counted.removedLines };
+}
+
+function finishPreview(
+  state: ParserState,
+  raw: string,
+  input: string,
+  byteTruncated: boolean,
+  options: DiffParseOptions,
+): void {
+  const last = state.current;
+  // A quoted or redacted header can disappear from the UI grammar. Fail closed if its
+  // sections do not correspond one-to-one with the files we were able to retain.
+  const sections = options.lineTotals ? input.match(/^diff --git /gmu)?.length : undefined;
+  const nextFile = byteTruncated && raw.startsWith("diff --git ", input.length);
+  const clipped = byteTruncated || options.sourceTruncated === true;
+  if (byteTruncated && options.sourceTruncated !== true && last && !last.binary)
+    countRemainingChanges(raw, input.length, state);
+  flushFile(state);
+  if (clipped && !nextFile && last === state.files.at(-1)) {
+    markLastFileTruncated(
+      last,
+      !byteTruncated && sections === state.files.length ? options.lineTotals : undefined,
+    );
+  }
+}
+
 // --- main parser ------------------------------------------------------------
 
 export function parseUnifiedDiff(raw: string, options: DiffParseOptions = {}): DiffParseResult {
   const totalBytes = new TextEncoder().encode(raw).byteLength;
 
   if (raw.length === 0) {
-    return { files: [], truncated: false, totalBytes: 0 };
+    return { files: [], truncated: options.sourceTruncated === true, totalBytes: 0 };
   }
 
   const {
@@ -387,7 +451,7 @@ export function parseUnifiedDiff(raw: string, options: DiffParseOptions = {}): D
     currentHunk: null,
     oldLine: 0,
     newLine: 0,
-    truncated: initialTruncated,
+    truncated: initialTruncated || options.sourceTruncated === true,
   };
 
   let i = 0;
@@ -398,11 +462,7 @@ export function parseUnifiedDiff(raw: string, options: DiffParseOptions = {}): D
     i++;
   }
 
-  flushFile(state);
-
-  if (byteTruncated) {
-    markLastFileTruncated(state.files);
-  }
+  finishPreview(state, raw, input, byteTruncated, options);
 
   return { files: state.files, truncated: state.truncated, totalBytes };
 }

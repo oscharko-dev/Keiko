@@ -391,7 +391,10 @@ function failedDiff(cause: unknown, gitError = false): DiffReadState {
 
 function diffState(response: GitRepositoryDiffResponse): DiffReadState {
   if (!response.available) return failedDiff(response, response.reason === "git-error");
-  const parsed = parseUnifiedDiff(response.diff);
+  const parsed = parseUnifiedDiff(response.diff, {
+    sourceTruncated: response.truncated,
+    lineTotals: response.lineTotals,
+  });
   return {
     diff: parsed,
     diffStatus: parsed.files.length === 0 ? "empty" : "ready",

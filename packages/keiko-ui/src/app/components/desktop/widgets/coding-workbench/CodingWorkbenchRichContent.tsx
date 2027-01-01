@@ -190,8 +190,8 @@ function plainDiffLine(line: string): GitEditorDiffLine {
 function plainDiffFile(text: string, path: string): GitEditorDiffFile | null {
   const rows = text.split("\n");
   const lines = rows.slice(0, MAX_PLAIN_DIFF_LINES).map(plainDiffLine);
-  const addedLines = lines.filter((line) => line.kind === "add").length;
-  const removedLines = lines.filter((line) => line.kind === "del").length;
+  const addedLines = rows.filter((row) => row.startsWith("+")).length;
+  const removedLines = rows.filter((row) => row.startsWith("-")).length;
   if (addedLines + removedLines === 0) return null;
   const truncated = rows.length > MAX_PLAIN_DIFF_LINES;
   return {
@@ -200,13 +200,15 @@ function plainDiffFile(text: string, path: string): GitEditorDiffFile | null {
     status: "modified",
     binary: false,
     hunks: [{ header: "@@", oldStart: 0, oldCount: 0, newStart: 0, newCount: 0, lines, truncated }],
-    addedLines,
-    removedLines,
+    addedLines: lines.filter((line) => line.kind === "add").length,
+    removedLines: lines.filter((line) => line.kind === "del").length,
+    ...(truncated ? { lineTotals: { addedLines, removedLines } } : {}),
     truncated,
   };
 }
 
 interface ShownDiff {
+  readonly incomplete?: boolean;
   readonly files: readonly GitEditorDiffFile[];
   /** Files the diff named no path for: they carry the display label, never a repository path. */
   readonly unnamed: ReadonlySet<GitEditorDiffFile>;
@@ -219,7 +221,9 @@ function diffFiles(text: string, unnamedPath: string, requireComplete: boolean):
   if (requireComplete && (parsed.truncated || parsed.files.length === 0)) return null;
   if (parsed.files.length === 0) {
     const plain = plainDiffFile(text, unnamedPath);
-    return plain === null ? null : { files: [plain], unnamed: new Set([plain]) };
+    return plain === null
+      ? null
+      : { files: [plain], incomplete: plain.truncated, unnamed: new Set([plain]) };
   }
   const unnamed = new Set<GitEditorDiffFile>();
   const files = parsed.files
@@ -230,7 +234,7 @@ function diffFiles(text: string, unnamedPath: string, requireComplete: boolean):
       unnamed.add(labelled);
       return labelled;
     });
-  return files.length === 0 ? null : { files, unnamed };
+  return files.length === 0 ? null : { files, unnamed, incomplete: parsed.truncated };
 }
 
 // A model also writes hunks without line numbers (`@@ ... @@`), which `git apply` refuses.
@@ -263,6 +267,7 @@ function DiffSections({
       <CodingWorkbenchDiffFiles
         surface={surface}
         files={diff.files}
+        incomplete={diff.incomplete === true}
         unnamed={diff.unnamed}
         idPrefix={idPrefix}
         labels={labels}

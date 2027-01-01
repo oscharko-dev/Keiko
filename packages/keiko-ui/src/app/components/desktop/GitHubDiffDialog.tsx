@@ -6,7 +6,7 @@ import { Icons } from "./Icons";
 import { ViewerDialog, VIEWER_SCROLL_REGION } from "./modals/ViewerDialog";
 import { ViewerFileJump } from "./modals/ViewerFileJump";
 import { parseUnifiedDiff } from "./widgets/cards/shared/diffParser";
-import { DiffFileSection } from "./widgets/cards/shared/diffView";
+import { DiffFileSection, diffLineCounts } from "./widgets/cards/shared/diffView";
 import { CopyButton } from "./copy/CopyButton";
 import { fileDiff, patchText } from "./copy/patch-text";
 import styles from "./GitHubResults.module.css";
@@ -99,7 +99,9 @@ interface ParsedDiff {
 // A file section without lines that is neither binary nor a changed mode carries its change in
 // header lines the structured view cannot show.
 function parsedDiff(subject: GitHubDiffSubject): ParsedDiff {
-  const { files, truncated } = parseUnifiedDiff(unifiedDiff(subject));
+  const { files, truncated } = parseUnifiedDiff(unifiedDiff(subject), {
+    sourceTruncated: subject.shortened,
+  });
   const { byPath: modes, unattached } = fileModes(subject.patch);
   const hidden = files.some(
     (file) => file.hunks.length === 0 && !file.binary && !modes.has(file.path),
@@ -202,8 +204,12 @@ function FileEntry({
           </span>
           {folder === "" ? null : <span className={styles.cmpDiffFileFolder}>{folder}</span>}
         </span>
-        <span className={`rv-stat add ${styles.cmpDiffFileStat ?? ""}`}>+{file.addedLines}</span>
-        <span className={`rv-stat del ${styles.cmpDiffFileStat ?? ""}`}>−{file.removedLines}</span>
+        <span className={`rv-stat add ${styles.cmpDiffFileStat ?? ""}`}>
+          {diffLineCounts(file).added}
+        </span>
+        <span className={`rv-stat del ${styles.cmpDiffFileStat ?? ""}`}>
+          {diffLineCounts(file).removed}
+        </span>
       </button>
     </li>
   );
@@ -358,6 +364,7 @@ function DiffBody({
                   if (element === null) sections.current.delete(index);
                   else sections.current.set(index, element);
                 }}
+                showFileTruncated={false}
                 translate={t}
                 idPrefix="github-diff-file"
                 presentation={presentation}
@@ -387,8 +394,8 @@ function DiffMeta({
       {source === "" ? null : <span>{source}</span>}
       {file === undefined ? null : (
         <>
-          <span className="rv-stat add">+{file.addedLines}</span>
-          <span className="rv-stat del">−{file.removedLines}</span>
+          <span className="rv-stat add">{diffLineCounts(file).added}</span>
+          <span className="rv-stat del">{diffLineCounts(file).removed}</span>
         </>
       )}
     </>

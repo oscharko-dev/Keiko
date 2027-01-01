@@ -1203,12 +1203,15 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.changes.diff.gitError": "Git could not compare this file.",
   "codingWorkbench.changes.diff.error": "The selected file diff is unavailable",
   "codingWorkbench.changes.diff.truncated":
-    "This bounded file diff is incomplete because it reached the server limit.",
+    "This diff is incomplete. The preview reached its size limit.",
+  "codingWorkbench.diffWindow.preview":
+    "Preview: {rows} lines · {size} · Files: {files}. Choose a file or page to view up to {page} lines at a time.",
   "codingWorkbench.diffWindow.notice":
     "This diff is large: {rows} lines in {files} files, {size} in total. Only one file and up to {page} of its lines are shown at a time, and nothing is left out. Choose a file or a page to read the rest.",
   "codingWorkbench.diffWindow.files": "Files in this diff",
   "codingWorkbench.diff.openInEditor": "Open {path} in the Editor",
-  "codingWorkbench.diffWindow.fileMeta": "+{added} −{removed} · {size} · {rows} lines",
+  "codingWorkbench.diffWindow.previewMeta": "{added} {removed} · Preview: {size} · {rows} lines",
+  "codingWorkbench.diffWindow.fileMeta": "{added} {removed} · {size} · {rows} lines",
   "codingWorkbench.diffWindow.fileMetaBinary": "Binary file",
   "codingWorkbench.diffWindow.position": "File {file} of {files}, lines {from} to {to} of {rows}",
   "codingWorkbench.diffWindow.positionEmpty": "File {file} of {files}, no text lines",
