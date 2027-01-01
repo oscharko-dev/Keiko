@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "df5e4df198c6558ae7512d8da5eb4165fa104efd06f96932880b3cf84a0cff4f",
+    "catalogDigest": "fab9c5fba49f0c19548f94adeadca9676cf8f110de73ad2d7df2e91bb8a72050",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2565,7 +2565,7 @@
         "proofIds": ["bff.route-authority.internal-dispatch.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:54",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:191"]
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:194"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -2605,7 +2605,7 @@
         "proofIds": ["bff.route-authority.operator-capability.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:80",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:210"]
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:213"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -2649,7 +2649,7 @@
         "proofIds": ["bff.route-authority.refused.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/bff-route-authority.ts:31",
-        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:238"]
+        "emitterSites": ["packages/keiko-server/src/bff-route-authority.ts:241"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -5969,8 +5969,8 @@
         "failureClasses": ["chat-turn-page"],
         "proofIds": ["chat.turn.carried.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-turn-page.ts:71",
-        "emitterSites": ["packages/keiko-server/src/chat-turn-page.ts:293"]
+        "registrationSite": "packages/keiko-server/src/chat-turn-page.ts:70",
+        "emitterSites": ["packages/keiko-server/src/chat-turn-page.ts:292"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -6050,8 +6050,8 @@
         "failureClasses": ["chat-turn-page"],
         "proofIds": ["chat.turn.page-refused.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-turn-page.ts:93",
-        "emitterSites": ["packages/keiko-server/src/chat-turn-page.ts:215"]
+        "registrationSite": "packages/keiko-server/src/chat-turn-page.ts:92",
+        "emitterSites": ["packages/keiko-server/src/chat-turn-page.ts:214"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -11449,8 +11449,8 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.expired.observation"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:232",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:376"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:236",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:380"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12069,8 +12069,8 @@
         "failureClasses": ["coding-app-session-pairing"],
         "proofIds": ["coding-app-session.proof.refused.reason"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:295",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:337"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:299",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:341"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -12148,8 +12148,8 @@
         "failureClasses": ["coding-app-session-rotation"],
         "proofIds": ["coding-app-session.rotation.state.observation"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:257",
-        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:287"]
+        "registrationSite": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:261",
+        "emitterSites": ["packages/keiko-server/src/coding-app-session/sessionRegistry.ts:291"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -48034,7 +48034,7 @@
         "proofIds": ["http.byte-stream.authority-ended.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/sse-write.ts:92",
-        "emitterSites": ["packages/keiko-server/src/sse-write.ts:349"]
+        "emitterSites": ["packages/keiko-server/src/sse-write.ts:366"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -158322,7 +158322,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/bff-route-authority.ts:170",
+      "site": "packages/keiko-server/src/bff-route-authority.ts:173",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -158877,7 +158877,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/sse-write.ts:560",
+      "site": "packages/keiko-server/src/sse-write.ts:577",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -159653,7 +159653,7 @@
     {
       "op": "chat.turn.carried",
       "category": "http",
-      "site": "packages/keiko-server/src/chat-turn-page.ts:74",
+      "site": "packages/keiko-server/src/chat-turn-page.ts:73",
       "package": "keiko-server"
     },
     {
@@ -159672,7 +159672,7 @@
     {
       "op": "chat.turn.page-refused",
       "category": "http",
-      "site": "packages/keiko-server/src/chat-turn-page.ts:96",
+      "site": "packages/keiko-server/src/chat-turn-page.ts:95",
       "package": "keiko-server"
     },
     {
@@ -159954,7 +159954,7 @@
     {
       "op": "coding-app-session.channel.subscribe",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/coding-app-session/sessionChannel.ts:435",
+      "site": "packages/keiko-server/src/coding-app-session/sessionChannel.ts:437",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -159968,7 +159968,7 @@
     {
       "op": "coding-app-session.expired",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:235",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:239",
       "package": "keiko-server"
     },
     {
@@ -160035,7 +160035,7 @@
     {
       "op": "coding-app-session.proof.refused",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:298",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:302",
       "package": "keiko-server"
     },
     {
@@ -160047,7 +160047,7 @@
     {
       "op": "coding-app-session.rotation.state",
       "category": "http",
-      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:260",
+      "site": "packages/keiko-server/src/coding-app-session/sessionRegistry.ts:264",
       "package": "keiko-server"
     },
     {
@@ -164397,7 +164397,7 @@
     {
       "op": "sse.stream.stalled-reader",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/sse-write.ts:494",
+      "site": "packages/keiko-server/src/sse-write.ts:511",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
