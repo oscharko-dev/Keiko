@@ -64,17 +64,12 @@ import { createWorkspaceMutexRegistry, fileWriteKeys } from "../task-workspace/m
 
 import type { WindowsLaunchRefusal } from "../coding-runtime/windowsProgramProbe.js";
 import { recordProcessGuardUnavailable } from "../coding-runtime/windowsUnguardedRuntime.js";
-import {
-  noteUnguardedCheckBegun,
-  unguardedCheckAnswer,
-  type UnguardedOutcome,
-} from "../coding-runtime/unguardedRunChoice.js";
+import type { UnguardedOutcome } from "../coding-runtime/unguardedRunChoice.js";
 import { resolveVerificationRuntimeTarget } from "./verificationRuntimeTarget.js";
 import { windowsScriptProbeRecorder } from "./windowsScriptProbe.js";
 import {
   StepNodePinMismatchError,
   StepNodeStartUnavailableError,
-  UnguardedCheckChoiceError,
 } from "./verificationRunnerErrors.js";
 import {
   nodeStepNodeCopyPorts,
@@ -603,12 +598,8 @@ export interface ExecuteVerificationArgs {
   readonly windowsWorkbenchNarrow?: (() => boolean) | undefined;
   readonly onWindowsWorkbenchHost?: (() => void) | undefined;
   // Told once, as the plan starts: after the queue and the probe, before the dependencies and the
-  // steps. A run that is refused or cancelled earlier wrote nothing and never tells it; the question
-  // about the missing sandbox ends a run before this, too. A run that loses its sandbox only at a
-  // step has told it: by then its dependencies may be installed, and the steps before it have run.
+  // steps. A run that is refused or cancelled earlier wrote nothing and never tells it.
   readonly onPlanStart?: (() => void) | undefined;
-  // The coding run these checks belong to: a no to unguarded checks holds for that run alone.
-  readonly codingRunId?: string | undefined;
   // Hermetic test seam: the file and pin ports of the private step Node.js copy.
   readonly stepNodeCopy?: StepNodeCopyPorts | undefined;
 }
@@ -622,9 +613,6 @@ export const VERIFICATION_NETWORK_ENFORCEMENT =
 
 export interface ExecuteVerificationResult {
   readonly report: VerificationReport;
-  // A step lost its Windows sandbox after the check began and the person has not allowed going on
-  // without it (ADR-0043 D21). The report is real; the caller settles it, then asks.
-  readonly heldUnguarded?: UnguardedOutcome | undefined;
   readonly probe: NetworkIsolationProbe;
   // Wall time of the isolation probe, in whole milliseconds. It runs before the report's own clock
   // starts, so no duration on the report accounts for it. Optional so a caller-supplied execution
@@ -1045,26 +1033,23 @@ function canProbeWorkbench(args: ExecuteVerificationArgs, probe: NetworkIsolatio
 // backend and distinguish verified absence from a missing or invalid attestation.
 type WorkbenchBackend = "none" | "isolated" | "probed" | "host";
 
-function unguardedCheckAllowed(args: ExecuteVerificationArgs): boolean {
-  return unguardedCheckAnswer(args.codingRunId) === "allow";
-}
-
 // A plan whose every step is already skipped starts nothing, so there is nothing to ask about.
 function startsNothing({ steps }: VerificationPlan): boolean {
   return steps.length > 0 && steps.every((step) => step.skipReason !== undefined);
 }
 
-/** The one way to the Windows host: every path to it needs the person's yes first (ADR-0043 D21). */
+/**
+ * The one way to the Windows host. A Workbench task works there without the sandbox anyway, so its
+ * checks follow it and nobody is asked; the person was informed once (ADR-0043 1.28).
+ */
 function recordWorkbenchHost(
   args: ExecuteVerificationArgs,
   log: ServerLogSink,
   reason: UnguardedOutcome,
 ): void {
   if (startsNothing(args.plan)) return;
-  if (!unguardedCheckAllowed(args)) throw new UnguardedCheckChoiceError(reason);
   recordProcessGuardUnavailable(log, args.correlationId ?? UNKNOWN_CORRELATION_ID, reason);
   workspaceAdmission(args, "windows-workbench-host");
-  noteUnguardedCheckBegun(args.codingRunId);
   args.onWindowsWorkbenchHost?.();
 }
 
@@ -1206,7 +1191,6 @@ async function disposeStepNode(
 interface StepNodeRun {
   targetRefusal?: string | undefined;
   /** A step could only have gone on without its sandbox, which the person has not allowed. */
-  heldUnguarded?: UnguardedOutcome;
   workbench: WorkbenchBackend;
   readonly args: ExecuteVerificationArgs;
   readonly timed: TimedNetworkIsolationProbe;
@@ -1251,7 +1235,6 @@ async function executeWithStepNode(run: StepNodeRun): Promise<ExecuteVerificatio
   const { report, cleanup } = await runInStepCopy(args.plan, deps, stepCopy);
   return {
     report: withTargetRefusal(run, report),
-    ...(run.heldUnguarded === undefined ? {} : { heldUnguarded: run.heldUnguarded }),
     probe: run.workbench === "host" ? hostProbe : probe,
     probeDurationMs,
     ...windowsExecutionFields((windowsStep ?? resolvedStep)?.attestation, cleanup),
@@ -1397,12 +1380,7 @@ function lateWorkbenchPolicy(run: StepNodeRun): Partial<VerificationDeps> {
     platform: currentPlatform(),
     windowsWorkbenchNarrow: narrow,
     windowsWorkbenchFallback: {
-      admit: (reason): boolean => {
-        if (!admit()) return false;
-        if (unguardedCheckAllowed(run.args)) return true;
-        run.heldUnguarded ??= reason ?? "stopped-before-start";
-        return false;
-      },
+      admit,
       select: (reason): void => {
         run.workbench = "host";
         recordWorkbenchHost(run.args, run.activityLog, reason);

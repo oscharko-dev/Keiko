@@ -86,7 +86,6 @@ import {
 } from "./verificationExecutionLog.js";
 import {
   PackageSelectionRequiredError,
-  UnguardedCheckChoiceError,
   VerificationPlanChangedError,
   VerificationRunnerError,
   WorkspaceTrustRequiredError,
@@ -768,21 +767,6 @@ function targetedProjectSelectionFields(plan: VerificationPlan): {
 
 // ─── Manager ─────────────────────────────────────────────────────────────────────
 
-function anyStepRan(report: VerificationReport): boolean {
-  return report.results.some((step) => step.status !== "denied" && step.status !== "skipped");
-}
-
-/** What only the person can decide before this check is worth another attempt. */
-function heldForPerson(
-  { pendingTrust }: InFlightRun,
-  { heldUnguarded, report }: ExecuteVerificationResult,
-): VerificationRunnerError | undefined {
-  if (pendingTrust !== undefined) return pendingTrust;
-  return heldUnguarded === undefined
-    ? undefined
-    : new UnguardedCheckChoiceError(heldUnguarded, anyStepRan(report));
-}
-
 interface InFlightRun extends CancellableRunnerExecution {
   readonly correlationId: string;
   terminalEmitted: boolean;
@@ -1083,11 +1067,9 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
     entry: InFlightRun,
     execution: ExecuteVerificationResult,
   ): void {
-    const held = entry.controller.signal.aborted ? undefined : heldForPerson(entry, execution);
-    // Steps may have run before the sandbox was lost: the log keeps what they did.
-    if (held === undefined || execution.heldUnguarded !== undefined)
-      this.recordRunnerCompletion(workspace, entry.correlationId, execution);
+    const held = entry.controller.signal.aborted ? undefined : entry.pendingTrust;
     if (held !== undefined) throw held;
+    this.recordRunnerCompletion(workspace, entry.correlationId, execution);
   }
 
   private requireImmediateAdmission(
@@ -1202,7 +1184,6 @@ class VerificationRunnerManagerImpl implements VerificationRunnerManager {
           chosen();
           input.onWindowsWorkbenchHost?.();
         },
-        codingRunId: input.codingRunId,
         onPlanStart: input.onPlanStart,
         ...(sharedHostPlatform === undefined ? {} : { sharedHostPlatform }),
         ...(isolation === undefined ? {} : { isolation }),

@@ -264,8 +264,11 @@ The model's commands have the signed-in user's Windows rights. The same modes, t
 rules as on macOS apply. The run does not consult the project choice or probe the supervisor.
 Old preferences and chat history are readable by older stores and have no effect on new runs.
 One information message per installation explains the rights and approvals. Run details retain
-the explanation. The installation's user preferences hold the display marker. Windows project
-checks outside the Workbench keep their own protection rules.
+the explanation. The installation's user preferences hold the display marker. Keiko's own check
+step of such a task follows the same decision (2027-01-01): where Windows does not start the
+supervisor or the step Node.js, it goes on without the sandbox and asks nobody. Trust in the
+project's scripts is still asked for. Windows project checks outside the Workbench keep their own
+protection rules.
 
 When the Workbench restores a finished Windows run from before standalone execution, the
 installation notice uses the current runtime's command policy. The run details keep the recorded
@@ -1606,7 +1609,7 @@ execution-root boundary (D9) in this order:
    daemon permits reselection. A policy denial or inconclusive probe does not.
 2. without one, the pinned runtime supervisor's step backend (`windows-appcontainer`, D21);
 3. without a usable supervisor, only a live Windows Coding Workbench may use an approved
-   host step, and only after the person allowed checks without the sandbox (D21, 1.25 of 2026-12-24). The editor, workflow checks and other callers retain the strict refusal.
+   host step, without a question (D21, 1.28). The editor, workflow checks and other callers retain the strict refusal.
 
 The Workbench probes a verified private copy before executing the plan. A missing or
 policy-refused optional image requires a verified runtime discovery. A bad pin never permits
@@ -2049,7 +2052,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
   late reply for later runs after rechecking the installed file. The time each verdict took is
   recorded (`runtime.windows-start-check.completed`). A project check waits for the same verdict:
   no execution path starts before it, and a supervisor silent for 60 seconds takes the check to the
-  governed host route only after the person's yes (1.25 of 2026-12-24). A late reply brings the next check back
+  governed host route without a question (1.28). A late reply brings the next check back
   into its boundary. A check outside the Workbench's host route
   (`keiko verify`, the editor, workflow stages, governed commands) asks the same start check before
   it frames a step: a supervisor that could not be started, did not identify itself or stayed silent
@@ -2108,7 +2111,7 @@ Decision (`native/runtime-supervisor/windows/gateway_relay.c`, `--relay-supervis
     create the private Node.js probe, or the probe exits without identifying itself or gives no
     answer within the startup bound, a Workbench project check with a confirmed supervisor can
     select the existing host route for that check. The host route still requires the person's script
-    trust in every mode and, since 1.25 of 2026-12-24, the person's yes to checks without the sandbox. A creation
+    trust in every mode; since 1.28 nobody is asked about the missing sandbox. A creation
     refusal is evaluated again for the next check. A probe without
     an answer is not ended: later checks share it, so no second program starts, and a slow but
     genuine Node.js that identifies itself late brings the next check back into its boundary.
