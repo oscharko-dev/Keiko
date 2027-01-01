@@ -1386,3 +1386,101 @@ describe("governed remote publish (Node) — production push spawn contract (#46
     expect(push?.env.GIT_DIR).not.toBe("/elsewhere");
   });
 });
+
+// The account's own credential helper may carry its secret in the helper line itself. Keiko reads that
+// line to hand it to the push: Git must get it unchanged, and nothing Keiko reports may contain it.
+describe("governed remote publish (Node) — a credential helper that holds its secret", () => {
+  const destination = "https://git.example.invalid/team/repo.git";
+  const secret = `ghp_${"k".repeat(36)}`;
+  const helper = `!f() { echo username=x; echo password=${secret}; }; f`;
+
+  type Receiver = "accepts" | "is-gone" | "cannot-start" | "has-too-many-helpers";
+
+  // Everything the adapter hands its owner about a failure, with what a logger would read of it.
+  function described(error: unknown): string {
+    if (!(error instanceof Error)) return JSON.stringify(error);
+    return [error.message, error.stack, described(error.cause), JSON.stringify(error)].join("\n");
+  }
+
+  async function publishWithHelper(receiver: Receiver): Promise<{
+    readonly pushArguments: readonly string[];
+    readonly reported: string;
+    readonly outcome: string;
+  }> {
+    const home = join(work, "..", "home");
+    mkdirSync(home);
+    const config = join(home, ".gitconfig");
+    git(work, ["config", "--file", config, "credential.helper", helper]);
+    if (receiver === "has-too-many-helpers") {
+      // More entries than Keiko accepts: it refuses the listing, which holds the secret.
+      for (let index = 0; index < 130; index += 1)
+        git(work, ["config", "--file", config, "--add", "credential.helper", helper]);
+    }
+    git(work, ["remote", "set-url", "origin", destination]);
+    const terminations: CommandTerminationEvidence[] = [];
+    const failures: string[] = [];
+    let pushArguments: readonly string[] = [];
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home },
+      onTerminated: (evidence) => {
+        terminations.push(evidence);
+      },
+      onPreparationFailure: (error) => {
+        failures.push(described(error));
+      },
+      onUpstreamTrackingFailure: () => {
+        failures.push("upstream tracking");
+      },
+      spawn: (command, args, options) => {
+        if (!args.includes("push")) return nodeSpawnFn(command, args, options);
+        pushArguments = [...args];
+        if (receiver === "cannot-start") throw new Error(`spawn failed: ${args.join(" ")}`);
+        const target = receiver === "accepts" ? remote : join(work, "..", "missing.git");
+        return nodeSpawnFn(
+          command,
+          args.map((arg) => arg.replace(destination, target)),
+          options,
+        );
+      },
+    });
+    const result = await adapter.publish(pushCommand({ setUpstreamTracking: true }));
+    return {
+      pushArguments,
+      reported: JSON.stringify([result, terminations, failures]),
+      outcome: result.outcome,
+    };
+  }
+
+  it(
+    "hands Git the helper line unchanged",
+    async () => {
+      const { pushArguments, outcome } = await publishWithHelper("accepts");
+      expect(pushArguments).toContain(`credential.helper=${helper}`);
+      expect(outcome).toBe("succeeded");
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
+  it.each(["accepts", "is-gone", "cannot-start"] as const)(
+    "reports nothing of the secret when the receiver %s",
+    async (receiver) => {
+      const { pushArguments, reported } = await publishWithHelper(receiver);
+      expect(pushArguments.join(" ")).toContain(secret);
+      expect(reported).not.toContain(secret);
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
+  it(
+    "reports nothing of the secret when it refuses the helper listing",
+    async () => {
+      const { pushArguments, reported, outcome } = await publishWithHelper("has-too-many-helpers");
+      expect(pushArguments).toEqual([]);
+      expect(outcome).toBe("failed");
+      expect(reported).toContain("git-publish-credential-config-unavailable");
+      expect(reported).not.toContain(secret);
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+});

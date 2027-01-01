@@ -217,7 +217,11 @@ async function runPushExec(
   return (await runPush(ctx, argv)).exec;
 }
 
-function runPublishGit(ctx: RunContext, argv: readonly string[]): Promise<CommandResult> {
+function runPublishGit(
+  ctx: RunContext,
+  argv: readonly string[],
+  onStdoutBytes?: (bytes: Uint8Array) => void,
+): Promise<CommandResult> {
   return runCommand(
     {
       command: "git",
@@ -225,6 +229,7 @@ function runPublishGit(ctx: RunContext, argv: readonly string[]): Promise<Comman
       cwd: undefined,
       timeoutMs: ctx.timeoutMs,
       signal: ctx.signal,
+      onStdoutBytes,
     },
     ctx.runDeps,
   );
@@ -453,10 +458,17 @@ async function readForeignPushHelpers(
       commandRules,
     },
   };
-  const result = await runPublishGit(inspection, argv);
+  // A helper line may hold the account's own secret, and Git must get the line unchanged: the
+  // scrubbed result would hand the push a placeholder as password. The unscrubbed bytes only become
+  // arguments of that push. Nothing the adapter returns or reports carries them; the push's own
+  // CommandResult.args holds them and must not leave the adapter.
+  let listing = "";
+  const result = await runPublishGit(inspection, argv, (bytes) => {
+    listing = Buffer.from(bytes).toString("utf8");
+  });
   if (result.timedOut || result.truncated || (result.exitCode !== 0 && result.exitCode !== 1))
     throw new Error("git-publish-credential-config-unavailable");
-  const helpers = hostCredentialConfigArgs(result.stdout);
+  const helpers = hostCredentialConfigArgs(listing);
   if (helpers === undefined) throw new Error("git-publish-credential-config-unavailable");
   return helpers;
 }

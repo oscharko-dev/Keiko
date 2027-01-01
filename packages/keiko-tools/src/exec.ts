@@ -289,7 +289,8 @@ export interface RunCommandInput {
   // The complete stdout of a settled run before the scrub, for a typed reader that must compare
   // content byte for byte (Git blobs against the index or the working tree): a scrubbed copy is
   // different content. Never called for a truncated or window-retained run. The receiver may only
-  // compare or scrub the bytes; the CommandResult stays redacted (ADR-0006 D5).
+  // compare or scrub the bytes, or hand the account's own Git configuration back to Git (a push's
+  // credential helper lines); the CommandResult stays redacted (ADR-0006 D5).
   readonly onStdoutBytes?: ((bytes: Uint8Array) => void) | undefined;
 }
 

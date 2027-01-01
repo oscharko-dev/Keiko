@@ -557,6 +557,11 @@ Tool `output` strings are redacted at two points:
    it takes the credential floor (`machine-metadata`) rather than the full redactor: the one
    content-bearing read that may, on that condition. Blob
    text that is shown passes the default all-environment-value scrub first (`scrubGitBlobText`).
+   One other read takes the exact stdout bytes: a push without a GitHub connection lists the
+   account's `credential.helper` lines and hands them back to Git unchanged, because a scrubbed line
+   would give Git a placeholder as the password. Those bytes only become arguments of that push.
+   Nothing the adapter returns or reports carries them; the push's own `CommandResult.args` holds
+   them and must not leave the adapter.
    The verification runtime-target probe (`resolveVerificationRuntimeTarget`) uses the `credentials-only` scrub for
    one reason: it runs only a fixed, repository-independent Node metadata script whose output is
    bounded to 1 KiB and parsed against a closed key set, and a host that exports `NODE_VERSION` (the
