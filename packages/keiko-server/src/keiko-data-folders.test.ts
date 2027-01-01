@@ -232,6 +232,31 @@ describe("a place beside Keiko's data (#4847)", () => {
     expect(await insideKeikoDataFolderAsync(join(state, "nested"))).toBe(true);
   });
 
+  it("allows a clone beside a project's own state through either name and protects the state", async () => {
+    const { root, project } = layout();
+    const state = join(project, ".keiko");
+    mkdirSync(state);
+    const alias = join(root, "linked-project");
+    symlinkSync(project, alias, "junction");
+    vi.stubEnv("KEIKO_STATE_DIR", state);
+    for (const parent of [project, alias]) {
+      expect(await insideKeikoDataFolderAsync(parent)).toBe(false);
+      expect(await insideKeikoDataFolderAsync(join(parent, ".keiko"))).toBe(true);
+    }
+  });
+
+  it("recognizes backslash-delimited clone parents with Windows case folding", async () => {
+    const { project } = layout();
+    vi.spyOn(process, "platform", "get").mockReturnValue("win32");
+    const folders = [join(project, String.raw`nested\.keiko`)];
+    const parent = join(project, String.raw`nested\.KEIKO`);
+    expect(await overlapsKeikoDataFolderAsync(project, undefined, folders)).toBe(false);
+    expect(await insideKeikoDataFolderAsync(project, folders)).toBe(false);
+    expect(await insideKeikoDataFolderAsync(parent, folders)).toBe(true);
+    expect(await insideKeikoDataFolderAsync(join(parent, "state"), folders)).toBe(true);
+    expect(await insideKeikoDataFolderAsync(parent + "-old", folders)).toBe(false);
+  });
+
   it("records a refused restore of a data folder under the request that asked (#4847)", () => {
     const { uiData } = layout();
     const activityLog = createBufferedServerLogSink();

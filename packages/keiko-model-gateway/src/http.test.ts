@@ -2812,6 +2812,13 @@ describe("noProxyMatches rule forms (FU-1219-05.3)", () => {
     },
   );
 
+  it("exempts the base host and its descendants for a wildcard suffix", () => {
+    const rules = ["*.example.test"];
+    expect(matches(rules, "https://example.test/")).toBe(true);
+    expect(matches(rules, "https://api.example.test/")).toBe(true);
+    expect(matches(rules, "https://anotherexample.test/")).toBe(false);
+  });
+
   it("reads bracketed IPv6 rules with and without a port", () => {
     expect(matches(["[::1]"], "https://[::1]/")).toBe(true);
     expect(matches(["[::1]:443"], "https://[::1]/")).toBe(true);

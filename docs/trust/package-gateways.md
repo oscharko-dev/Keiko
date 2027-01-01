@@ -74,6 +74,11 @@ Shorten the configuration or use your package manager in a configured terminal.
    `cafile` or `ca` of your npm configuration. The update check and the Coding run's package
    sources do not read those two settings.
 
+For Keiko's gateway requests, `.example.org:443` and `*.example.org:443` bypass the proxy for
+the base domain and its subdomains on port 443, including HTTPS with the default port. Other ports
+still use the proxy unless another rule applies. A bare `*` bypasses every host on every port.
+A wildcard with a port such as `*:443` matches nothing. See [the outbound proxy rules](../adr/ADR-0038-outbound-egress.md).
+
 ## 3. Checklist
 
 - [ ] `npm view @oscharko-dev/keiko version` on the computer returns the latest release.
