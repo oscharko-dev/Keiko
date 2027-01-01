@@ -86,6 +86,11 @@ function boundsLine(
   });
 }
 
+function gaugeRate(t: OptionalWidgetTranslate, rate: string, spoken = false): string {
+  const unit = t(spoken ? "modelSpeed.gauge.spokenUnit" : "modelSpeed.gauge.unit");
+  return t("modelSpeed.gauge.rate", { rate, unit });
+}
+
 function liveCopy(
   reading: ModelSpeedReading,
   { bounds, footId, thresholds }: GaugeFoot,
@@ -98,10 +103,11 @@ function liveCopy(
     reading.firstTokenMs === undefined
       ? undefined
       : formatFirstTokenTime(reading.firstTokenMs, locale);
+  const spokenRate = gaugeRate(t, rate, true);
   const label =
     first === undefined
-      ? t("modelSpeed.details", { level, rate })
-      : t("modelSpeed.detailsWithFirst", { level, rate, firstToken: first });
+      ? t("modelSpeed.details", { level, rate: spokenRate })
+      : t("modelSpeed.detailsWithFirst", { level, rate: spokenRate, firstToken: first });
   return {
     label,
     details: (
@@ -110,7 +116,7 @@ function liveCopy(
           <span className={styles.cmpSpeedTipDot} aria-hidden="true" />
           {t("modelSpeed.gauge.title")} · {level}
         </span>
-        <span className={styles.cmpSpeedTipRate}>{t("modelSpeed.gauge.rate", { rate })}</span>
+        <span className={styles.cmpSpeedTipRate}>{gaugeRate(t, rate)}</span>
         {first === undefined ? null : (
           <span className={styles.cmpSpeedTipLine}>
             {t("modelSpeed.gauge.firstText", { time: first })}
@@ -139,12 +145,17 @@ function restCopy(
     ? "modelSpeed.gauge.unratedLabel"
     : "modelSpeed.gauge.noneLabel";
   return {
-    label: rate === undefined ? t(unavailableLabel) : t("modelSpeed.gauge.restLabel", { rate }),
+    label:
+      rate === undefined
+        ? t(unavailableLabel)
+        : t("modelSpeed.gauge.restLabel", { rate: gaugeRate(t, rate, true) }),
     details: (
       <>
         <span className={styles.cmpSpeedTipTitle}>{t("modelSpeed.gauge.title")}</span>
         <span className={styles.cmpSpeedTipLine}>
-          {rate === undefined ? t(unavailable) : t("modelSpeed.gauge.last", { rate })}
+          {rate === undefined
+            ? t(unavailable)
+            : t("modelSpeed.gauge.last", { rate: gaugeRate(t, rate) })}
         </span>
         <span id={footId} className={styles.cmpSpeedTipFoot}>
           {t("modelSpeed.gauge.live")} {bounds}
@@ -348,11 +359,7 @@ function useGaugePlace(
     ...(level === undefined ? [] : [t(LEVEL_KEYS[level])]),
     ...(reading === undefined
       ? []
-      : [
-          t("modelSpeed.gauge.rate", {
-            rate: formatTokensPerSecond(reading.tokensPerSecond, locale, thresholds),
-          }),
-        ]),
+      : [gaugeRate(t, formatTokensPerSecond(reading.tokensPerSecond, locale, thresholds))]),
   ].join(" · ");
   return useComposerControl({
     id: "speed",

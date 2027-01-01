@@ -8281,15 +8281,17 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.level.fast": "Zügig",
   "modelSpeed.level.moderate": "Mäßig",
   "modelSpeed.level.slow": "Langsam",
-  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde.",
+  "modelSpeed.details": "Modellgeschwindigkeit: {level}, etwa {rate}.",
   "modelSpeed.detailsWithFirst":
-    "Modellgeschwindigkeit: {level}, etwa {rate} Token pro Sekunde. Erste Ausgabe des gemessenen Schritts nach {firstToken}.",
+    "Modellgeschwindigkeit: {level}, etwa {rate}. Erste Ausgabe des gemessenen Schritts nach {firstToken}.",
   "modelSpeed.gauge.title": "Modellgeschwindigkeit",
-  "modelSpeed.gauge.rate": "{rate} Token/s",
+  "modelSpeed.gauge.rate": "{rate} {unit}",
+  "modelSpeed.gauge.unit": "Token/s",
+  "modelSpeed.gauge.spokenUnit": "Token pro Sekunde",
   "modelSpeed.gauge.firstText": "Erste Ausgabe des gemessenen Schritts nach {time}",
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
-  "modelSpeed.gauge.last": "Zuletzt gemessen: {rate} Token/s",
+  "modelSpeed.gauge.last": "Zuletzt gemessen: {rate}",
   "modelSpeed.gauge.noneShort": "Noch keine Messung",
   "modelSpeed.gauge.unratedShort": "Zu wenige Messwerte",
   "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
@@ -8297,8 +8299,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.unratedLabel":
     "Modellgeschwindigkeit. Ausgabe empfangen. Zu wenige Messwerte für eine Schätzung.",
   "modelSpeed.gauge.live": "Live, während das Modell antwortet.",
-  "modelSpeed.gauge.restLabel":
-    "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate} Token pro Sekunde.",
+  "modelSpeed.gauge.restLabel": "Modellgeschwindigkeit. Zuletzt gemessen: etwa {rate}.",
   "modelSpeed.gauge.noneLabel": "Modellgeschwindigkeit. Noch keine Antwort gemessen.",
   "modelWait.searchingAgain": "Keiko durchsucht die Dokumente erneut.",
   "modelWait.slow": "Das Modell antwortet gerade langsam. Keiko wartet weiter.",
