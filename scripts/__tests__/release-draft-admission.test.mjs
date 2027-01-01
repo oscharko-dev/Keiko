@@ -162,12 +162,23 @@ describe("one signed waiting period", () => {
     expect(releaseAlignmentExitCode(result)).toBe(3);
     expect(result.pendingUntil).toBe(observe().pendingUntil);
     const snapshot = JSON.stringify([
-      { id: 204, tag_name: tag, target_commitish: commit, draft: true, prerelease: false, assetCount: 1 },
+      {
+        id: 204,
+        tag_name: tag,
+        target_commitish: commit,
+        draft: true,
+        prerelease: false,
+        assetCount: 1,
+      },
     ]);
     expect(releaseAlignmentExitCode(observe({ job: publishing, snapshot }))).toBe(3);
     expect(releaseAlignmentExitCode(observe({ snapshot }))).toBe(1);
     expect(releaseAlignmentExitCode(observe({ job: publishing, draft: { assets: null } }))).toBe(1);
-    expect(releaseAlignmentExitCode(observe({ job: publishing, draft, now: new Date(now.valueOf() + PORTABLE_WAIT_MS) }))).toBe(1);
+    expect(
+      releaseAlignmentExitCode(
+        observe({ job: publishing, draft, now: new Date(now.valueOf() + PORTABLE_WAIT_MS) }),
+      ),
+    ).toBe(1);
   });
   it("reserves recovery for the protected run and refuses that purpose in the monitor", () => {
     const recovery = signedHandoff(claim, pem, trust, now, true);

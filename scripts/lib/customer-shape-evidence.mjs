@@ -1199,7 +1199,9 @@ const TAG_AUTHORIZATION_JOB = "Authorize the publish of this tag";
 const STAGE_AUTHORIZATION_JOB = "Validate the release inputs once";
 const ROOT_STAGING_JOB = "Stage the single root npm tarball";
 const NATIVE_ADMISSION_JOB = "Qualify the selected npm runtimes on their native targets";
-const OTHER_PRODUCT_QUALIFICATION_JOBS = TREE_PROVEN_RELEASE_JOBS.map(({ releaseJob }) => releaseJob);
+const OTHER_PRODUCT_QUALIFICATION_JOBS = TREE_PROVEN_RELEASE_JOBS.map(
+  ({ releaseJob }) => releaseJob,
+);
 
 function positiveReleaseId(id) {
   return Number.isSafeInteger(id) && id > 0;
@@ -1467,7 +1469,8 @@ function assertReleaseRunQualifications(input) {
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
     const job = latestQualificationJob(releaseJobs, releaseRun, name);
     if (successfulQualificationJob(job)) continue;
-    proof ??= typeof input.treeProvenJobs === "function" ? input.treeProvenJobs() : input.treeProvenJobs;
+    proof ??=
+      typeof input.treeProvenJobs === "function" ? input.treeProvenJobs() : input.treeProvenJobs;
     if (!treeProvenSkip(input, name, proof)) {
       throw new Error(`the tagged release qualification did not succeed for ${name}`);
     }
