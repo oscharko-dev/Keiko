@@ -2,6 +2,7 @@
 
 ## Pending release review
 
+- The CI escape report returns a bounded error when a dependency throws an unexpected value. #4885
 - The GitHub chat lab creates pods through the hub menu and places them using the canvas action. #4885
 - The translation check catches lower-case phrases in either branch of a returned condition. #4887
 - Register paths can include local names beginning with two dots. #4842

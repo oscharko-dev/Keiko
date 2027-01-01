@@ -111,7 +111,7 @@ function gh(args, options) {
   try {
     return execFileSync(resolveHostExecutable("gh"), args, { ...options, timeout: GH_TIMEOUT_MS });
   } catch (error) {
-    error.lookup = true;
+    if (error instanceof Error) error.lookup = true;
     throw error;
   }
 }
@@ -126,7 +126,7 @@ function lookupBudget() {
         try {
           return lookup();
         } catch (error) {
-          if (error.lookup !== true) throw error;
+          if (!(error instanceof Error) || error.lookup !== true) throw error;
         }
       }
       budget.unread += 1;
@@ -355,7 +355,7 @@ export function runReportEscapes(argv, env, io = console) {
     directory = permittedDirectoryPath(argument, inventoryRoots(env));
   } catch (error) {
     io.error(
-      `report-ci-test-escapes: FAIL cannot read the failure inventory folder (${error.code ?? "error"})`,
+      `report-ci-test-escapes: FAIL cannot read the failure inventory folder (${failureCode(error) ?? "error"})`,
     );
     return 1;
   }
@@ -376,10 +376,18 @@ export function runReportEscapes(argv, env, io = console) {
   }
 }
 
+function failureCode(error) {
+  if (!(error instanceof Error)) return undefined;
+  const code = Object.getOwnPropertyDescriptor(error, "code")?.value;
+  return typeof code === "string" && /^[A-Z][A-Z0-9_]{0,39}$/u.test(code) ? code : undefined;
+}
+
 function failureClass(error) {
-  if (error.code !== undefined) return String(error.code).slice(0, 40);
+  if (!(error instanceof Error)) return "error";
+  const code = failureCode(error);
+  if (code !== undefined) return code;
   if (Number.isInteger(error.status)) return `exit ${String(error.status)}`;
-  return String(error.message).split("\n")[0].slice(0, 120);
+  return "error";
 }
 
 function gitSha(ref) {
