@@ -325,7 +325,10 @@ export function AttachRejectionAlert({
   const optionalT = useOptionalWidgetTranslate();
   if (reason === undefined) return null;
   return (
-    <AttachRejectionNotice refused={refused}>
+    <AttachRejectionNotice
+      refused={refused}
+      tone={reason === "delivery-refused" ? "error" : "warning"}
+    >
       {rejectionMessageFor(reason, t, optionalT, mimeType)}
     </AttachRejectionNotice>
   );
@@ -340,15 +343,17 @@ const LISTED_REFUSED = 3;
  */
 export function AttachRejectionNotice({
   refused = [],
+  tone = "warning",
   children,
 }: {
+  readonly tone?: "warning" | "error";
   /** The files not attached, by name; empty when the notice is about no single file. */
   readonly refused?: readonly string[] | undefined;
   readonly children: ReactNode;
 }): ReactNode {
   const t = useFileText();
   const [name, ...others] = refused;
-  if (name === undefined) return <ComposerNotice tone="warning">{children}</ComposerNotice>;
+  if (name === undefined) return <ComposerNotice tone={tone}>{children}</ComposerNotice>;
   const listed = others.slice(0, LISTED_REFUSED).join(", ");
   const more = others.length - LISTED_REFUSED;
   const also =
@@ -356,7 +361,7 @@ export function AttachRejectionNotice({
       ? t("refused.alsoMore", { names: listed, count: more })
       : t("refused.also", { names: listed });
   return (
-    <ComposerNotice tone="warning">
+    <ComposerNotice tone={tone}>
       <strong>{t("refused.one", { name })}</strong> {children}
       {others.length === 0 ? null : ` ${also}`}
     </ComposerNotice>

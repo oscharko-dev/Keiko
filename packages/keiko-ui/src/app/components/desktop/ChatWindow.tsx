@@ -4672,8 +4672,9 @@ function ComposerCoreImpl({
                 session={session}
                 selectedModelCapability={selectedModelCapability}
               />
-              {/* Inline rejection notice above the draft; it is announced politely (AC #2) */}
-              <AttachRejectionAlert reason={undefined} {...intake.refusal} />
+              {intake.refusals.map((refusal) => (
+                <AttachRejectionAlert key={`${refusal.reason}:${refusal.mimeType}`} {...refusal} />
+              ))}
               {/* Issue #152 / AC#1 + AC#4 — lifecycle status announcement next to the textarea so
                 SR users hear the state without losing composer focus. Issue #495 — dictation
                 inline dictation error. */}

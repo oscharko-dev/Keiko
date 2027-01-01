@@ -13,7 +13,7 @@ export function userTurnCount(messages: readonly { readonly role: string }[]): n
   return messages.reduce((count, message) => (message.role === "user" ? count + 1 : count), 0);
 }
 
-/** The files not added: why the first was refused, its type, and every one of them by name. */
+/** Only files with the same reason and guidance share a notice. */
 interface IntakeRefusal {
   readonly reason: AttachmentRejectionReason;
   readonly mimeType: string;
@@ -29,7 +29,7 @@ interface ChatFileIntake {
    * turn, or another chat becomes active (the composer stays mounted), it is old. An answer
    * completing meanwhile keeps it, since the person has not sent anything yet.
    */
-  readonly refusal: IntakeRefusal | undefined;
+  readonly refusals: readonly IntakeRefusal[];
 }
 
 type Session = Pick<ChatSessionApi, "addPendingAttachment" | "removePendingAttachment">;
@@ -52,7 +52,9 @@ function sameTurn(one: ComposerTurn | undefined, other: ComposerTurn): boolean {
   return one?.chatId === other.chatId && one?.userTurns === other.userTurns;
 }
 
-type Notice = IntakeRefusal & ComposerTurn;
+interface Notice extends ComposerTurn {
+  readonly groups: readonly IntakeRefusal[];
+}
 
 function withRefused(
   last: Notice | undefined,
@@ -61,12 +63,14 @@ function withRefused(
   reason: AttachmentRejectionReason,
 ): Notice {
   // What an earlier turn refused is old, also when a spoken turn went out meanwhile.
-  const before = sameTurn(last, turn) ? last : undefined;
-  return {
-    ...(before ?? { reason, mimeType: file.type }),
-    refused: [...(before?.refused ?? []), file.name],
-    ...turn,
-  };
+  const groups = sameTurn(last, turn) ? [...(last?.groups ?? [])] : [];
+  const mimeType = reason === "unsupported-type" ? file.type : "";
+  const index = groups.findIndex((group) => group.reason === reason && group.mimeType === mimeType);
+  const refused = [...(groups[index]?.refused ?? []), file.name];
+  const next = { reason, mimeType, refused };
+  if (index < 0) groups.push(next);
+  else groups[index] = next;
+  return { ...turn, groups };
 }
 
 /** The files a person adds to a chat's next message, by the attach button, a drop or a paste. */
@@ -119,5 +123,5 @@ export function useChatFileIntake(
     [cards, removePendingAttachment],
   );
   const current = sameTurn(noticed, turn);
-  return { add, remove, refusal: current ? noticed : undefined };
+  return { add, remove, refusals: current ? (noticed?.groups ?? []) : [] };
 }
