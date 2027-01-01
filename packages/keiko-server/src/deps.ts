@@ -2080,7 +2080,18 @@ function resolveConfig(
       recordConfigLoadIssue(error, failure);
     }
     const config = resolveEnvOnlyConfig(env);
-    return { config, configPresent: config !== undefined, configUnreadable: unreadable };
+    // A first start names the file it will write: nothing stored is not an unreadable connection.
+    const configUnreadable = unreadable && !isAbsentFile(path);
+    return { config, configPresent: config !== undefined, configUnreadable };
+  }
+}
+
+// Only a proven absence counts; a file that cannot even be inspected stays unreadable.
+function isAbsentFile(path: string): boolean {
+  try {
+    return lstatSync(path, { throwIfNoEntry: false }) === undefined;
+  } catch {
+    return false;
   }
 }
 

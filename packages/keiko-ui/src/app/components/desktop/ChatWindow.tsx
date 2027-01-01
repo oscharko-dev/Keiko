@@ -5373,9 +5373,7 @@ function LocalKnowledgeScopeControl({
       className={`scope-grounding ${scopeNoticeStyles.cmpGrounding}`}
       data-connected={connected ? "true" : "false"}
     >
-      <span className={`scope-grounding-label mono ${scopeNoticeStyles.cmpGroundingLabel}`}>
-        {terminology.label}
-      </span>
+      <span className="scope-grounding-label mono">{terminology.label}</span>
       <GroundingModeSelect
         value={value}
         noneLabel={terminology.none}

@@ -101,11 +101,6 @@
   min-width: 0;
   max-width: 100%;
 }
-@container (max-width: 600px) {
-  .cmpGrounding[data-connected="true"] .cmpGroundingLabel {
-    display: none;
-  }
-}
 
 .cmpList[hidden] {
   display: none;
