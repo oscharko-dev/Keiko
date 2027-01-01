@@ -13,8 +13,8 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { parse } from "yaml";
 
-// #4931: the early Sonar signal. Its step turns the analyzer's answer into the result of the
-// `advice` leg of the `quality` job, and that leg must never decide the workflow run.
+// #4931: the early Sonar signal. Its step turns the analyzer's answer into the result of its
+// step in the `advice` leg of the `quality` job, which must never decide the workflow run.
 const workflow = parse(
   readFileSync(join(import.meta.dirname, "../../.github/workflows/ci.yml"), "utf8"),
 );
@@ -96,8 +96,13 @@ describe.skipIf(process.platform === "win32")("the early Sonar signal", () => {
     expect(workflow.jobs["coverage-sonar"].needs).not.toContain("quality");
   });
 
-  it("never turns the workflow run red, and only this leg of its job may fail", () => {
-    expect(job["continue-on-error"]).toBe("${{ matrix.check == 'advice' }}");
-    expect(step["continue-on-error"]).toBeUndefined();
+  it("never turns the workflow run red, and only the advice steps may fail", () => {
+    expect(job["continue-on-error"]).toBeUndefined();
+    const soft = job.steps.filter((entry) => entry["continue-on-error"] !== undefined);
+    expect(soft.map((entry) => entry.name)).toEqual([
+      "Build the packages for the local analyzer",
+      "Report Sonar findings on new lines",
+    ]);
+    for (const entry of soft) expect(entry.if).toMatch(/^matrix\.check == 'advice' && /u);
   });
 });

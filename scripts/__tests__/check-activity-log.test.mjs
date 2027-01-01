@@ -52,9 +52,8 @@ const read = (path) => readFileSync(join(repoRoot, path), "utf8");
 const FIXTURE_PROGRAM_TIMEOUT_MS = 2 * 60_000;
 const GATE_COMMAND = "npm run check:activity-log";
 // The gate is one step of the `core` leg of the `quality` job. The leg selector is the only condition
-// it may carry, and only the `advice` leg of that job may fail without failing the run.
+// it may carry, and no leg of that job may fail without failing the run.
 const GATE_STEP_CONDITION = "matrix.check == 'core'";
-const ADVISORY_LEG_ONLY = "${{ matrix.check == 'advice' }}";
 const GATE_HOST_HEADER = "    name: Quality (${{ matrix.check }})\n";
 const STEP_COUNT = ACTIVITY_LOG_GATE_STEPS.length;
 const REQUIRED_CONSTITUENTS = [
@@ -296,7 +295,7 @@ function hostingJobs(workflow) {
 
 /** What lets the hosting job or its step be skipped, or fail without failing the run. */
 function hostFindings(job, step) {
-  const advisory = ![undefined, ADVISORY_LEG_ONLY].includes(job["continue-on-error"]);
+  const advisory = job["continue-on-error"] !== undefined;
   const conditional = step.if !== GATE_STEP_CONDITION || step["continue-on-error"] !== undefined;
   const legs = job.strategy?.matrix?.check ?? [];
   return [
@@ -536,11 +535,7 @@ describe.each([
       "the gate's leg becomes advisory",
       (w) => ({
         ...w,
-        workflow: replaced(
-          w.workflow,
-          "continue-on-error: ${{ matrix.check == 'advice' }}",
-          "continue-on-error: ${{ matrix.check != 'rules' }}",
-        ),
+        workflow: replaced(w.workflow, "  quality:\n", "  quality:\n    continue-on-error: true\n"),
       }),
       "ci-job-advisory",
     ],

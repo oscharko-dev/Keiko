@@ -180,12 +180,12 @@ describe("the browser jobs of the pull-request workflow", () => {
 
   it("install their browsers through this script only", () => {
     expect(workflow).not.toContain("playwright install");
-    expect(installSteps).toHaveLength(4);
+    expect(installSteps).toHaveLength(5);
   });
 
   it("bound each install step well below the job limit", () => {
     for (const { step, job } of installSteps) {
-      expect(step["timeout-minutes"]).toBeLessThanOrEqual(25);
+      expect(step["timeout-minutes"]).toBeLessThanOrEqual(15);
       expect(step["timeout-minutes"]).toBeLessThan(job["timeout-minutes"]);
     }
   });

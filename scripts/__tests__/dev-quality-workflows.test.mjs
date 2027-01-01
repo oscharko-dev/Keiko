@@ -314,7 +314,7 @@ describe("dev quality workflows", () => {
     // the run. The type-aware rules read keiko-ui's imports of the shared packages through their
     // built declarations, so the packages are built first.
     expect(quality.strategy.matrix.check).toContain("rules");
-    expect(quality["continue-on-error"]).toBe("${{ matrix.check == 'advice' }}");
+    expect(quality["continue-on-error"]).toBeUndefined();
     const engineAt = quality.steps.findIndex(
       (step) => step.name === "SonarJS rules over every source file after a rule engine change",
     );
@@ -631,9 +631,9 @@ describe("dev quality workflows", () => {
 
   it("binds every full-tree quality lane to the same immutable merge candidate", () => {
     // Jobs that measure something else than the candidate tree. The secret scan runs the base's
-    // rules, the Mac job the verifier of dev, provenance runs after a push only, and the npm
+    // rules, provenance runs after a push only, and the npm
     // admission measures the published runtime.
-    const own = ["secret-scan", "mac", "sbom-provenance", "windows-npm-admission", "ci"];
+    const own = ["secret-scan", "sbom-provenance", "windows-npm-admission", "ci"];
     const candidateJobs = Object.keys(ciWorkflow.jobs).filter((job) => !own.includes(job));
     expect(candidateJobs).toEqual(
       expect.arrayContaining([
@@ -642,7 +642,9 @@ describe("dev quality workflows", () => {
         "coverage-sonar",
         "build-scan-sbom-smoke",
         "cross-platform-smoke",
-        "browsers",
+        "browser-firefox",
+        "browser-webkit",
+        "browser-chromium",
         "ui",
         "ui-smoke",
       ]),
@@ -1284,7 +1286,10 @@ describe("dev quality workflows", () => {
   });
 
   it("passes the aggregate only when every job ended as its event expects", () => {
-    expect(ciWorkflow.jobs.ci.if).toBe("${{ !cancelled() }}");
+    // A skipped required check counts as passed, so the aggregate runs on a cancelled run too.
+    expect(ciWorkflow.jobs.ci.if).toBe(
+      "${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}",
+    );
     for (const options of [
       {},
       { event: "push" },

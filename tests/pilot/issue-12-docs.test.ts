@@ -101,15 +101,14 @@ describe("Issue #12 docs drift", () => {
   });
 
   it("keeps the protected ci workflow and SDK alias contract aligned with issue #433", () => {
-    const coreQuality = readWorkflowJobBlock(".github/workflows/ci.yml", "core-quality");
+    const quality = readWorkflowJobBlock(".github/workflows/ci.yml", "quality");
     const ciAggregate = readWorkflowJobBlock(".github/workflows/ci.yml", "ci");
     const sdkIndex = readText("packages/keiko-sdk/src/index.ts");
     const versionGate = readText("scripts/check-version-consistency.mjs");
 
-    expect(coreQuality).toContain("      - run: npm run check:version-consistency");
-    expect(ciAggregate).toContain("      - core-quality");
-    expect(ciAggregate).toContain('readonly SUCCESS="success" SKIPPED="skipped"');
-    expect(ciAggregate).toContain('if [ "$result" != "$SUCCESS" ]');
+    expect(quality).toContain("          npm run check:version-consistency\n");
+    expect(ciAggregate).toContain("      - quality");
+    expect(ciAggregate).toContain('all(.[]; .result == "success")');
     expect(sdkIndex).toMatch(
       /^import\s+\{\s*KEIKO_PRODUCT_VERSION\s*\}\s+from\s+"@oscharko-dev\/keiko-contracts\/runtime\/version";$/m,
     );
