@@ -249,6 +249,8 @@
   --ed-indent-guide: var(--line);
   --ed-whitespace: color-mix(in oklch, var(--fg) 34%, transparent);
   --ed-ghost: oklch(0.74 0.004 160);
+  --ed-find-match-border: var(--ed-focus);
+  --ed-line-active-border: var(--line-strong);
 }
 [data-hc="more"][data-theme="light"] {
   --ed-bg: oklch(1 0 0);
@@ -274,10 +276,6 @@
     --ed-find-match-border: var(--ed-focus);
     --ed-line-active-border: var(--line-strong);
   }
-}
-[data-hc="more"] {
-  --ed-find-match-border: var(--ed-focus);
-  --ed-line-active-border: var(--line-strong);
 }
 
 /* ===== WINDOWS CONTRAST THEMES (forced colors). The editor switches forced
