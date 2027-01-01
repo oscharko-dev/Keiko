@@ -118,6 +118,7 @@ import {
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 import {
   activeWorkspaceBelongsTo,
+  pruneOpenReverts,
   pruneRetainedSessions,
   registeredProjectPathFor,
   removedRepository,
@@ -1135,7 +1136,7 @@ interface RemovalLeftovers {
 
 // Everything the removal ends once the registration is gone (the active pointer already went with
 // the write), in the order that keeps a failure from stranding the next step: the settled
-// worktrees, then the retained sessions of the deleted tasks, then each removed chat's in-memory
+// worktrees, then the retained sessions and cut-off undos of the deleted tasks, then each removed chat's in-memory
 // grants and indexes.
 async function cleanUpRemovedRepository(
   ctx: RouteContext,
@@ -1150,6 +1151,7 @@ async function cleanUpRemovedRepository(
     reportFailure,
   );
   const sessionsBlocked = pruneRetainedSessions(deps, reportFailure);
+  pruneOpenReverts(deps, reportFailure);
   for (const chatId of deletedChatIds) {
     revokeJiraChatAccess(deps, chatId, ctx.correlationId);
     clearGroundedContextIndexesForConversation(chatId);

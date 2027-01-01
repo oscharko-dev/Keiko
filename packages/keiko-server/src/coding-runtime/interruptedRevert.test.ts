@@ -598,6 +598,20 @@ describe("the look at a start", () => {
     expect(recordsOf(made.state)).toEqual([]);
   });
 
+  it("leaves no record, damaged or not, of a run that went with its project", async () => {
+    const made = await project();
+    await crash(made, "undo", ["a.txt"]);
+    const records = made.restarted();
+    const directory = join(made.state, "coding-runtime", "open-reverts");
+    writeFileSync(join(directory, "run-damaged.json"), "{");
+    records.prune(() => true);
+    expect(readdirSync(directory).sort()).toEqual([`${RUN_ID}.json`, "run-damaged.json.corrupt"]);
+    expect(made.log.events.some(({ extra }) => extra?.stage === "found")).toBe(false);
+    records.prune(() => false);
+    expect(readdirSync(directory)).toEqual([]);
+    expect(made.log.events.at(-1)).toMatchObject({ extra: { stage: "dropped" } });
+  });
+
   it("keeps a record whose run cannot be looked up, and clears what never became one", async () => {
     const made = await project();
     await crash(made, "undo", ["a.txt"]);

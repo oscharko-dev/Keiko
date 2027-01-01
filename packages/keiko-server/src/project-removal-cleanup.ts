@@ -16,7 +16,12 @@ import { parseWorkspaceManifestRecord, WorkspaceManifestError } from "./workspac
 
 /** Where a cleanup step failed; each is reported once, body-free, and never fails the removal. */
 export type RemovalCleanupSource =
-  "attachment-purge" | "binding-detach" | "binding-read" | "workspace-cleanup" | "session-prune";
+  | "attachment-purge"
+  | "binding-detach"
+  | "binding-read"
+  | "workspace-cleanup"
+  | "session-prune"
+  | "open-revert-prune";
 
 export type RemovalCleanupReporter = (error: unknown, source: RemovalCleanupSource) => void;
 
@@ -230,5 +235,17 @@ export function pruneRetainedSessions(
   } catch (error) {
     reportFailure(error, "session-prune");
     return 0;
+  }
+}
+
+/** An undo that a crash cut off keeps paths and contents: what is left of it goes with its task. */
+export function pruneOpenReverts(
+  deps: Pick<UiHandlerDeps, "pruneOpenReverts">,
+  reportFailure: RemovalCleanupReporter,
+): void {
+  try {
+    deps.pruneOpenReverts?.();
+  } catch (error) {
+    reportFailure(error, "open-revert-prune");
   }
 }

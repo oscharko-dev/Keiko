@@ -1,6 +1,6 @@
 import { execFileSync } from "node:child_process";
 import { createHash, generateKeyPairSync } from "node:crypto";
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import type { IncomingMessage } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -1528,6 +1528,34 @@ describe("parallel Coding Workbench slots", () => {
         }),
       ).resolves.toMatchObject({ ok: true });
       expect((await operations.revertState(runId))?.interrupted).toBeUndefined();
+    } finally {
+      await disposeComposedWorkbenches();
+      rmSync(directory, { recursive: true, force: true });
+    }
+  });
+
+  it("lets what a crash left of an undo go with its project", async () => {
+    const directory = tmp("keiko-removed-undo-");
+    const uiDbPath = join(directory, "keiko-ui.db");
+    const runId = "run-removed-undo";
+    const project = tmp("keiko-removed-undo-project-");
+    await seedInterruptedWorkbench(uiDbPath, runId, project);
+    createOpenRevertRecords(directory, undefined, () => undefined).open({
+      runId,
+      workspaceRoot: project,
+      action: "undo",
+      files: [{ path: "private.txt", before: "absent" }],
+      staged: false,
+    });
+    const records = (): readonly string[] =>
+      readdirSync(join(directory, "coding-runtime", "open-reverts"));
+    const deps = compose({ [PARALLEL_SESSION_LIMIT_ENV]: "1" }, false, uiDbPath);
+    try {
+      deps.pruneOpenReverts?.();
+      expect(records()).toEqual([`${runId}.json`]);
+      deps.store.deleteProject(project);
+      deps.pruneOpenReverts?.();
+      expect(records()).toEqual([]);
     } finally {
       await disposeComposedWorkbenches();
       rmSync(directory, { recursive: true, force: true });

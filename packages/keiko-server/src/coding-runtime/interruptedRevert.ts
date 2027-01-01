@@ -48,6 +48,7 @@ import { writeSelection } from "./opencodeSelectiveRevert.js";
 const DIRECTORY = "open-reverts";
 const RECORD_VERSION = 1;
 const RECORD_NAME = /^([A-Za-z0-9_-]{1,128})\.json$/u;
+const DAMAGED_NAME = /^([A-Za-z0-9_-]{1,128})\.json\.corrupt$/u;
 const STAGING_NAME = /^\.open-revert\..+\.tmp$/u;
 const SETTLED_RECORD = JSON.stringify({ version: RECORD_VERSION, settled: true });
 const FINGERPRINT = /^(?:absent|sha256:[0-9a-f]{64})$/u;
@@ -172,6 +173,8 @@ export interface OpenRevertRecords extends InterruptedRevertPort {
   readonly open: (record: OpenRevertRecord) => () => boolean;
   /** At a start: names what an earlier process left and drops what no known run owns. */
   readonly reconcile: (known: (runId: string) => boolean) => void;
+  /** With a removed project: a record holds paths and contents, and does not outlive its run. */
+  readonly prune: (known: (runId: string) => boolean) => void;
 }
 
 /** The folder a run works in, from Keiko's own records. */
@@ -204,6 +207,9 @@ export function createOpenRevertRecords(
     dismiss: (runId, correlationId) => dismissInterrupted(context, runId, correlationId),
     reconcile: (known): void => {
       reconcileRecords(context, known);
+    },
+    prune: (known): void => {
+      pruneRecords(context, known);
     },
   };
 }
@@ -472,18 +478,37 @@ function dismissInterrupted(
   return { ok: true, fileCount: 0, additions: 0, deletions: 0 };
 }
 
-function reconcileRecords(context: RecordContext, known: (runId: string) => boolean): void {
-  const names = directoryEntries(context);
-  for (const runId of names.flatMap((name) => RECORD_NAME.exec(name)?.[1] ?? [])) {
+function runsOf(names: readonly string[], pattern: RegExp): readonly string[] {
+  return names.flatMap((name) => pattern.exec(name)?.[1] ?? []);
+}
+
+/** Drops what no known run owns, a damaged record included, and returns what is still open. */
+function pruneRecords(
+  context: RecordContext,
+  known: (runId: string) => boolean,
+): readonly OpenRevertRecord[] {
+  const open: OpenRevertRecord[] = [];
+  for (const runId of runsOf(directoryEntries(context), RECORD_NAME)) {
     const record = readRecord(context, runId);
     if (record === undefined) continue;
-    const owned = isKnown(context, runId, known);
-    if (!owned) removeRecord(context, runId);
-    recordInterrupted(context.activityLog, record, owned ? "found" : "dropped");
+    if (isKnown(context, runId, known)) open.push(record);
+    else {
+      removeRecord(context, runId);
+      recordInterrupted(context.activityLog, record, "dropped");
+    }
   }
+  // Listed again: a record found damaged just now was set aside under this name.
+  for (const runId of runsOf(directoryEntries(context), DAMAGED_NAME))
+    if (!isKnown(context, runId, known)) removeLeftover(context, `${runId}.json.corrupt`);
+  return open;
+}
+
+function reconcileRecords(context: RecordContext, known: (runId: string) => boolean): void {
+  for (const record of pruneRecords(context, known))
+    recordInterrupted(context.activityLog, record, "found");
   // A crash while a record was being written: its write never began, so it tells nothing.
-  for (const name of names.filter((entry) => STAGING_NAME.test(entry)))
-    removeStaging(context, name);
+  for (const name of directoryEntries(context).filter((entry) => STAGING_NAME.test(entry)))
+    removeLeftover(context, name);
 }
 
 /** A run whose own record cannot be read is no unknown run: its open write stays told. */
@@ -500,7 +525,7 @@ function isKnown(
   }
 }
 
-function removeStaging(context: RecordContext, name: string): void {
+function removeLeftover(context: RecordContext, name: string): void {
   try {
     rmSync(join(context.directory(), name), { force: true });
   } catch (error) {

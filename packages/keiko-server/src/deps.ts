@@ -649,7 +649,10 @@ import {
   type ResolvedCodingRun,
   type RunResolver,
 } from "./coding-runtime/codingRunHost.js";
-import { createOpenRevertRecords } from "./coding-runtime/interruptedRevert.js";
+import {
+  createOpenRevertRecords,
+  type OpenRevertRecords,
+} from "./coding-runtime/interruptedRevert.js";
 import {
   CodingScheduledWakes,
   codingWakeCapacityBlock,
@@ -1098,6 +1101,8 @@ interface CodingWorkbenchRunDependencies {
   readonly codingRunHost?: CodingRunHost | undefined;
   /** Exact owner and durable scope of a coding run. */
   readonly resolveCodingRun?: RunResolver | undefined;
+  /** Drops what a crash left of an undo whose Coding task no longer exists. */
+  readonly pruneOpenReverts?: (() => void) | undefined;
   /** What Git held around each run's newest turn; it outlives the run's actor. */
   readonly codingTurnGit?: TurnGitOutcomeLedger | undefined;
   readonly codingHistory?: ReturnType<CodingWorkbenchRuntimeControl["getHistory"]>;
@@ -5859,6 +5864,7 @@ interface UiHandlerRuntimeServices {
     ReturnType<typeof createCodingRuntimeControlPlane> | undefined;
   readonly codingAppSessionChannel: ReturnType<typeof createCodingAppSessionChannel>;
   readonly resolveCodingRun: RunResolver | undefined;
+  readonly pruneOpenReverts: () => void;
   readonly codingTurnGit: TurnGitOutcomeLedger;
   readonly runControls: WorkbenchSlotSharedServices["runControls"];
   readonly admission: CodingRunAdmission;
@@ -6652,6 +6658,7 @@ type CodingRunWindowFields = Pick<
   | "codingAppSessionChannel"
   | "admission"
   | "resolveCodingRun"
+  | "pruneOpenReverts"
   | "codingTurnGit"
   | "runControls"
   | "workspaceLifecycle"
@@ -6670,8 +6677,10 @@ function codingRunWindowFields(
   const workbenchSlots = buildAdditionalWorkbenchViews(args, shared, bootstrap);
   shared.channel.workProbes.push(processWorkProbe(shared, [primary, ...workbenchSlots]));
   const content = codingAppSessionChannelFor(args, shared.channel, runProjection);
+  const openReverts = openRevertsOf(args);
   const resolveCodingRun = buildRunResolver(
     args,
+    openReverts.records,
     bootstrap,
     shared,
     [primary, ...workbenchSlots],
@@ -6689,6 +6698,7 @@ function codingRunWindowFields(
     codingAppSessionChannel: primary.codingAppSessionChannel,
     admission: shared.admission,
     resolveCodingRun,
+    pruneOpenReverts: openReverts.prune,
     codingTurnGit: shared.turnGit,
     runControls: shared.runControls,
     workspaceLifecycle: primary.workspaceLifecycle,
@@ -7678,6 +7688,7 @@ type RuntimeUiHandlerDeps = ReturnType<typeof codingSidecarGatewayModelSourceFie
     | "codingAppSessionChannel"
     | "resolveCodingRun"
     | "codingTurnGit"
+    | "pruneOpenReverts"
     | "codingHistory"
     | "hasLiveCodingRun"
     | "memoryHeldByLiveCodingRun"
@@ -7707,6 +7718,7 @@ function buildRuntimeUiHandlerDeps(
     codingAppSessionChannel: services.codingAppSessionChannel,
     resolveCodingRun: services.resolveCodingRun,
     codingTurnGit: services.codingTurnGit,
+    pruneOpenReverts: services.pruneOpenReverts,
     codingHistory: services.codingRuntimeControlPlane?.orchestrator.getHistory(),
     hasLiveCodingRun: () => hasLiveCodingRun(services, args.bundle.codingRuntimeRunStore),
     memoryHeldByLiveCodingRun: (memoryIds) =>
@@ -7759,8 +7771,34 @@ function hasLiveCodingRun(
   });
 }
 
+/** What a crash left of an undo belongs to a Coding task, and goes when the task does. */
+function openRevertsOf({ bundle, resolvedUiDbPath }: UiHandlerRuntimeAssemblyArgs): {
+  readonly records: OpenRevertRecords;
+  readonly prune: () => void;
+} {
+  const records = createOpenRevertRecords(
+    dirname(resolvedUiDbPath),
+    processServerLogSink(),
+    (runId) => readRunWorkspace(bundle, runId)?.binding.activeRoot,
+  );
+  // A run without a task, from before Coding History, belongs to the project it worked in.
+  const known = (runId: string): boolean => {
+    if (bundle.uiStore.codingHistory?.forRun(runId) !== undefined) return true;
+    const root = readRunWorkspace(bundle, runId)?.instance.repositoryRoot;
+    return bundle.uiStore.listProjects().some(({ path }) => path === root);
+  };
+  records.reconcile(known);
+  return {
+    records,
+    prune: (): void => {
+      records.prune(known);
+    },
+  };
+}
+
 function buildRunResolver(
   args: UiHandlerRuntimeAssemblyArgs,
+  interruptedRevert: OpenRevertRecords,
   plane: WorkbenchSlotServices["codingRuntimeControlPlane"],
   shared: WorkbenchSlotSharedServices,
   windows: readonly WorkbenchSlotServices[],
@@ -7771,12 +7809,6 @@ function buildRunResolver(
   if (plane === undefined || ledger === undefined) return undefined;
   const events = shared.eventHub;
   const records = plane.orchestrator.retainedRunRecords();
-  const interruptedRevert = createOpenRevertRecords(
-    dirname(args.resolvedUiDbPath),
-    processServerLogSink(),
-    (runId) => readRunWorkspace(args.bundle, runId)?.binding.activeRoot,
-  );
-  interruptedRevert.reconcile((runId) => ledger.get(runId) !== undefined);
   return (runId) => {
     const record = ledger.get(runId);
     if (record === undefined) return undefined;
