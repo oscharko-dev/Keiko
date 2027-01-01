@@ -8,7 +8,7 @@ const commands = (job) => job.steps.map((step) => step.run).join("\n");
 
 describe("fresh comparison checks", () => {
   it("keeps all work parallel except for merging reports, push provenance and the verdict", () => {
-    expect(Object.keys(jobs)).toHaveLength(14);
+    expect(Object.keys(jobs)).toHaveLength(16);
     expect(Object.keys(jobs).filter((key) => jobs[key].needs)).toEqual([
       "coverage-sonar",
       "sbom-provenance",
@@ -56,5 +56,17 @@ describe("fresh comparison checks", () => {
     expect(upload.with["if-no-files-found"]).toBe("error");
     expect(commands(jobs["coverage-sonar"])).toContain("--mergeReports=.vitest-reports-ui");
     expect(JSON.stringify(jobs.coverage)).not.toContain("restore-mac-coverage");
+  });
+
+  it("takes the hosted Mac measurements nightly and off dev, and requires them there", () => {
+    for (const key of ["mac-hosted-secure-read", "mac-hosted-smoke"]) {
+      expect(jobs[key].if).toContain("github.event_name == 'schedule'");
+      expect(jobs[key].if).toContain("github.base_ref != 'dev'");
+      expect(jobs.ci.needs).toContain(key);
+    }
+    expect(jobs["mac-hosted-secure-read"].strategy.matrix.include).toContain("macos-15-intel");
+    expect(commands(jobs["mac-hosted-smoke"])).toContain("npm run check:native:macos");
+    expect(commands(jobs["mac-hosted-smoke"])).toContain("npm run smoke:install:optional");
+    expect(jobs.ci.steps[0].env.HOSTED_MAC).toContain(jobs["mac-hosted-smoke"].if);
   });
 });

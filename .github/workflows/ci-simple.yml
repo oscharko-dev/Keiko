@@ -7,6 +7,10 @@ on:
     branches: [claude/project-thread-b2dcan]
   workflow_dispatch:
   workflow_call:
+    inputs:
+      run-intel-secure-read:
+        type: boolean
+        default: false
     secrets:
       SONAR_TOKEN:
         required: false
@@ -1134,6 +1138,94 @@ jobs:
           echo "Mac measurement deferred for $CHECK. Require the local run before merge." >> "$GITHUB_STEP_SUMMARY"
           echo "::warning::Mac measurement deferred. Merge only after the local Mac run."
 
+  # Measurements only a hosted Mac can take: nightly, by hand, and candidates that do not go to dev.
+  mac-hosted-secure-read:
+    name: Hosted Mac secure read (${{ matrix.platform_target }})
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && github.base_ref != 'dev' || github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/epic/updater-reliability')
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(format('[{{"platform_target":"macos-arm64","runner":"macos-26"}}{0}]', inputs.run-intel-secure-read && ',{"platform_target":"macos-x64","runner":"macos-15-intel"}' || '')) }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Compile and functionally qualify the real secure-read helper
+        run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
+      - name: Typecheck the complete package graph
+        if: matrix.platform_target == 'macos-arm64'
+        run: npm run typecheck
+
+  mac-hosted-smoke:
+    name: Hosted Mac install smoke
+    if: github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && github.base_ref != 'dev' || github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/epic/updater-reliability')
+    runs-on: macos-latest
+    timeout-minutes: 75
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Verify productive native sources on macOS
+        run: npm run check:native:macos
+      - name: Provision the approved USearch native runtime
+        run: npm run provision:usearch
+      - name: Verify local paths, timezone and runtime selection on macOS
+        env:
+          TZ: Europe/Berlin
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-server/src/knowledge-chat-turn.test.ts packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts packages/keiko-memory-capture/src/salience.test.ts packages/keiko-memory-capture/src/intent-explicit-stated-end.test.ts packages/keiko-git/src/git-executable.test.ts packages/keiko-sandbox/src/native-build-toolchain.test.ts scripts/__tests__/host-executable.test.mjs scripts/__tests__/github-native-https.test.mjs scripts/__tests__/host-npm-invocation.test.mjs scripts/__tests__/check-activity-log.test.mjs scripts/__tests__/qualify-npm-folder-package.test.mjs
+      - name: Build
+        run: npm run build
+      - name: Prepare packaged CLI
+        run: npm run prepare:bin
+      - name: Build UI (static export)
+        run: npm run build:ui
+      - name: Prepare trusted Corepack from the locked dependency tree
+        shell: bash
+        run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
+      - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)
+        timeout-minutes: 10
+        run: npm run provision:smoke
+      - name: Installable-package smoke
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: npm run smoke:install
+      - name: Installable-package smoke with native optional dependencies
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: npm run smoke:install:optional
+
   coverage-sonar:
     name: Comparison coverage and SonarCloud
     runs-on: ubuntu-latest
@@ -1413,6 +1505,8 @@ jobs:
       - ui-smoke
       - sbom-provenance
       - windows-npm-admission
+      - mac-hosted-secure-read
+      - mac-hosted-smoke
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions: {}
@@ -1420,9 +1514,11 @@ jobs:
       - name: Require every result, including provenance on push
         env:
           RESULTS: ${{ toJSON(needs) }}
+          HOSTED_MAC: ${{ github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' || github.event_name == 'pull_request' && github.base_ref != 'dev' || github.event_name == 'push' && (startsWith(github.ref, 'refs/heads/release/') || github.ref == 'refs/heads/epic/updater-reliability') }}
         run: |
           jq -e --arg event "comparison" '
-            length == 13 and
+            length == 15 and
+            ([.["mac-hosted-secure-read", "mac-hosted-smoke"].result] | all(. == (if env.HOSTED_MAC == "true" then "success" else "skipped" end))) and
             (.["sbom-provenance"].result == (if $event == "push" then "success" else "skipped" end)) and
-            (del(.["sbom-provenance"]) | all(.[]; .result == "success"))
+            (del(.["sbom-provenance"], .["mac-hosted-secure-read"], .["mac-hosted-smoke"]) | all(.[]; .result == "success"))
           ' <<< "$RESULTS"
