@@ -400,13 +400,16 @@ export async function withRelayBudgetStage(helper, runtime, argument, verify) {
 async function superviseRun(child, frames, gatewayPort, token) {
   child.stdio[3].write(frames);
   const deadline = setTimeout(() => child.kill(), DEADLINE_MS);
-  const answers = await exercise(child, gatewayPort, token);
-  const exited = new Promise((resolve) => child.once("exit", resolve));
-  child.stdio[3].write(terminateFrame());
-  const code = await exited;
-  clearTimeout(deadline);
-  assert.equal(code, 0, "the supervisor reaps the tree and exits cleanly");
-  return answers;
+  try {
+    const answers = await exercise(child, gatewayPort, token);
+    const exited = new Promise((resolve) => child.once("exit", resolve));
+    child.stdio[3].write(terminateFrame());
+    assert.equal(await exited, 0, "the supervisor reaps the tree and exits cleanly");
+    return answers;
+  } finally {
+    // A failed proof ends at once: a pending deadline would hold this process open.
+    clearTimeout(deadline);
+  }
 }
 
 async function main() {
