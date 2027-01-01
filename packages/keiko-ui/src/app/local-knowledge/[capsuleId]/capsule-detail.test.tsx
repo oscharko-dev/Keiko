@@ -1326,6 +1326,7 @@ describe("CapsuleDetail — health diagnostics section", () => {
           severity: "warning",
           code: "PAGE_PARSE_FAILED",
           message: "Page layout could not be determined",
+          safeDisplayName: "broken.pdf",
           pageNumber: 3,
         },
         {
@@ -1346,6 +1347,9 @@ describe("CapsuleDetail — health diagnostics section", () => {
     expect(screen.getAllByText(/Free up disk space/u)).toHaveLength(2);
     expect(screen.queryByText("Page layout could not be determined")).toBeNull();
     expect(screen.queryByText("Unsupported media type detected")).toBeNull();
+    expect(screen.getByText("broken.pdf").closest("li")).toHaveTextContent(
+      /could not read this page/u,
+    );
     // Page number rendered
     expect(screen.getByText("p.3")).toBeInTheDocument();
   });

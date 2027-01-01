@@ -40,9 +40,13 @@ function win(patch: Partial<AppWindow> & Pick<AppWindow, "id">): AppWindow {
 
 let latest: UseWorkspaceResult | null = null;
 
-function Harness(): ReactElement {
+function Harness({
+  onPanelClosed,
+}: {
+  readonly onPanelClosed?: ((panel: AppWindow) => void) | undefined;
+}): ReactElement {
   const wsRef = useRef<HTMLDivElement>(null);
-  const ws = useWorkspace(wsRef);
+  const ws = useWorkspace(wsRef, { onPanelClosed });
   latest = ws;
   return <main ref={wsRef} className="workspace" data-testid="ws" />;
 }
@@ -115,6 +119,41 @@ describe("useWorkspace cross-tab storage sync (STEP 07 cluster B)", () => {
     // A no-op storage event must not swap in a fresh array (identity preserved),
     // so memoized WindowFrames and useLinkRevision are untouched.
     expect(after).toBe(before);
+  });
+
+  it("reports only a successful explicit close of the bound panel", async () => {
+    const onPanelClosed = vi.fn();
+    render(<Harness onPanelClosed={onPanelClosed} />);
+    act(() => {
+      latest?.api.add("search", { root: "/fixture" });
+    });
+    const panel = latest?.wins?.find((win) => win.type === "search");
+    if (panel === undefined) throw new Error("Missing open search panel");
+    await act(async () => {
+      latest?.api.close("missing");
+      latest?.api.close(panel.id);
+    });
+    expect(onPanelClosed).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        type: "search",
+        cfg: expect.objectContaining({ root: "/fixture" }),
+      }),
+    );
+  });
+
+  it("persists a close inside the incoming snapshot's debounce interval", () => {
+    window.localStorage.setItem(WS_LS, JSON.stringify([win({ id: "agents-1" })]));
+    const view = render(<Harness />);
+    const incoming = JSON.stringify([win({ id: "agents-1" }), win({ id: "agents-2" })]);
+    window.localStorage.setItem(WS_LS, incoming);
+    act(() => dispatchStorage(WS_LS, incoming));
+    act(() => latest?.api.close("agents-1"));
+    act(() => {
+      window.dispatchEvent(new Event("pagehide"));
+    });
+    view.unmount();
+    const saved: unknown = JSON.parse(window.localStorage.getItem(WS_LS) ?? "[]");
+    expect(saved).toEqual([expect.objectContaining({ id: "agents-2" })]);
   });
 
   it("does not re-write localStorage for a snapshot that just arrived via storage (PERSISTENCE-012)", () => {

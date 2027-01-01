@@ -1150,6 +1150,116 @@ it.each(["transport", "settlement"] as const)(
   },
 );
 
+function decideIssueState(
+  f: ApprovalFixture,
+  view: Parameters<GitHubWaitForConsent>[0],
+  state: string,
+): void {
+  const { subject, authority } = f;
+  expect(view).toMatchObject({ githubMutation: { operation: "github.update-issue" } });
+  expect(f.request).toHaveBeenCalled();
+  expect(f.write).toHaveBeenCalledOnce();
+  if (state === "declined") {
+    f.registry.rejectChatWriteApproval(view.approvalId, subject, authority, view);
+    return;
+  }
+  if (state === "changed" || state === "switched")
+    f.request.mockResolvedValue(
+      native({
+        id: state === "switched" ? 9 : 8,
+        number: 7,
+        state: state === "changed" ? "closed" : "open",
+      }),
+    );
+  expect(
+    f.registry.acceptChatWriteApproval(view.approvalId, subject, authority, view, DIGEST).ok,
+  ).toBe(true);
+}
+
+function newStateTurn(
+  f: ApprovalFixture,
+  prior: string,
+  next: string,
+): ChatReviewOptions["message"] {
+  const { store } = f.options.deps;
+  store.failChatTurn(f.subject.chatId, prior);
+  const fresh = store.admitChatTurn(next, {
+    ...f.options.message,
+    timestamp: Date.now(),
+  });
+  if (fresh.kind !== "admitted") throw new Error("Missing fresh turn");
+  return fresh.userMessage;
+}
+
+async function requireThirdDecision(f: ApprovalFixture): Promise<void> {
+  const { subject, authority } = f;
+
+  const again = newStateTurn(f, "fixture-retry", "fixture-third");
+  const finalCard = vi.fn<GitHubWaitForConsent>((view): Promise<void> => {
+    f.registry.rejectChatWriteApproval(view.approvalId, subject, authority, view);
+    return Promise.resolve();
+  });
+  const third = createGitHubChatReviews({
+    ...f.options,
+    message: again,
+    consent: () => finalCard,
+  });
+  await third.write?.(ordinaryInput(), "third", f.signal, () => true);
+  expect(finalCard).toHaveBeenCalledTimes(1);
+  expect(f.write).toHaveBeenCalledTimes(2);
+}
+
+it.each(["open", "closed", "unreadable", "changed", "declined", "switched", "undispatched"])(
+  "checks the issue again after a lost write before a new human decision (%s)",
+  async (state) => {
+    const consent = vi.fn<GitHubWaitForConsent>();
+    const f = fixture("autonomous-delivery", "Close issue #7", consent);
+    f.write.mockRejectedValueOnce(new Error("synthetic transport loss"));
+    await expect(
+      f.reviews.write?.(ordinaryInput(), "first", f.signal, () => true),
+    ).resolves.toMatchObject({
+      data: { reason: "outcome-unknown" },
+    });
+    f.request.mockResolvedValue(
+      native({
+        id: 8,
+        number: 7,
+        state: state === "open" || state === "closed" || state === "unreadable" ? state : "open",
+      }),
+    );
+
+    await expect(
+      f.reviews.write?.(ordinaryInput(), "same-turn", f.signal, () => true),
+    ).resolves.toMatchObject({ isError: true });
+    expect(consent).not.toHaveBeenCalled();
+    const message = newStateTurn(f, "fixture-turn", "fixture-retry");
+    const later = createGitHubChatReviews({
+      ...f.options,
+      message,
+      consent:
+        () =>
+        (view): Promise<void> => {
+          decideIssueState(f, view, state);
+          return Promise.resolve();
+        },
+    });
+    f.write.mockImplementationOnce(() => {
+      if (state === "undispatched")
+        return Promise.resolve({ kind: "cancelled", notDispatched: true } as const);
+      f.request.mockResolvedValue(native({ id: 8, number: 7, state: "closed" }));
+      return Promise.resolve(native({ id: 8, number: 7 }));
+    });
+    const retry = await later.write?.(ordinaryInput(), "fresh", f.signal, () => true);
+    expect(f.write).toHaveBeenCalledTimes(state === "open" || state === "undispatched" ? 2 : 1);
+    if (state === "undispatched") await requireThirdDecision(f);
+    if (state === "open") expect(retry?.data).toMatchObject({ outcome: "completed" });
+    else expect(retry).toMatchObject({ isError: true, data: { outcome: "refused" } });
+    if (state === "closed") expect(retry?.data).toMatchObject({ reason: "issue-state-present" });
+    if (state === "unreadable")
+      expect(retry?.data).toMatchObject({ reason: "github-response-unavailable" });
+  },
+);
+
 it.each(["throw-write", "throw-readback", "native-rejection"] as const)(
   "settles an everyday %s in the durable journal and refuses an automatic repeat",
   async (failure) => {

@@ -3301,6 +3301,13 @@ describe.each([
     expect(screen.getByText(catalog[key])).toBeVisible();
   });
 
+  it("explains an unreachable GitHub read", () => {
+    renderTranscript(
+      refusalExchange({ operation: "github.issue", outcome: "refused", reason: "unreachable" }),
+    );
+    expect(screen.getByText(/could not reach GitHub|GitHub nicht erreichen/iu)).toBeVisible();
+  });
+
   it("says one repository in the singular for the search coverage", () => {
     renderTranscript(
       readExchange({

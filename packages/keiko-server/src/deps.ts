@@ -865,6 +865,7 @@ export interface RuntimeGatewayConfig {
     ((reporter: (report: ContextWindowReport) => void) => void) | undefined;
   readonly initializationCorrelationId?: string | undefined;
   readonly storagePath: string;
+  readonly unreadable?: () => boolean;
   /** Accepted storage snapshot. Null means the load could not establish a stable revision. */
   readonly storedConfigurationRevision?:
     (() => GatewayStorageRevision | null | undefined) | undefined;
@@ -2017,6 +2018,7 @@ function recordConfigLoadIssue(
 }
 
 interface ResolvedGatewayConfiguration {
+  readonly configUnreadable?: boolean;
   readonly config: GatewayConfig | undefined;
   readonly configPresent: boolean;
   readonly storageRevision?: GatewayStorageRevision | null | undefined;
@@ -2073,11 +2075,12 @@ function resolveConfig(
   } catch (error) {
     if (!(error instanceof GatewayError)) throw error;
     const expected = configPath !== undefined || existsSync(localConfigPath);
-    if (expected && !isEgressOnlyConfigFile(path, env)) {
+    const unreadable = expected && !isEgressOnlyConfigFile(path, env);
+    if (unreadable) {
       recordConfigLoadIssue(error, failure);
     }
     const config = resolveEnvOnlyConfig(env);
-    return { config, configPresent: config !== undefined };
+    return { config, configPresent: config !== undefined, configUnreadable: unreadable };
   }
 }
 
@@ -2526,6 +2529,8 @@ function createRuntimeGatewayConfig(
     current: (): GatewayConfig | undefined => state.config,
     replacedBySettings: (): boolean => state.replacedBySettings === true,
     ...runtimeCatalogFacets(state),
+    unreadable: (): boolean =>
+      loaded.configUnreadable === true && state.replacedBySettings !== true,
     present: (): boolean => state.present,
     set(next, present, correlationId): void {
       setRuntimeGateway(state, next, present, correlationId);

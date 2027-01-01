@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { githubConnectionEndpoints } from "../github-connection-url.js";
 import { createGitHubRepositoryScope } from "./repositoryScope.js";
-import { previewGitHubIssueRemovals } from "./issueRemovals.js";
+import { inspectGitHubIssueState, previewGitHubIssueRemovals } from "./issueRemovals.js";
 import type { GitHubEverydayWriteInput } from "./writeDispatcher.js";
 
 const repository = { id: 1, owner: "fixture", name: "work" };
@@ -9,18 +9,22 @@ const endpoints = githubConnectionEndpoints("https://github.com");
 if (!endpoints) throw new Error("Missing endpoints");
 const binding = { accountId: 7, endpoints, scope: createGitHubRepositoryScope([repository], 1, 1) };
 const credential = "ghp_" + "x".repeat(36);
-function preview(
-  row: Record<string, unknown>,
-  args: GitHubEverydayWriteInput["arguments"],
-  exposesCredential?: (value: string) => boolean,
-): ReturnType<typeof previewGitHubIssueRemovals> {
-  const input = {
+function issueInput(args: GitHubEverydayWriteInput["arguments"]): GitHubEverydayWriteInput {
+  return {
     operation: "github.update-issue",
     binding,
     repository,
     arguments: { number: 3, ...args },
     argumentsDigest: "a".repeat(64),
-  } as const;
+  };
+}
+
+function preview(
+  row: Record<string, unknown>,
+  args: GitHubEverydayWriteInput["arguments"],
+  exposesCredential?: (value: string) => boolean,
+): ReturnType<typeof previewGitHubIssueRemovals> {
+  const input = issueInput(args);
   return previewGitHubIssueRemovals(input, () =>
     Promise.resolve({
       kind: "response",
@@ -84,4 +88,38 @@ it("retains a bounded, credential-redacted milestone title and its native number
   expect(result.issueRemovals.removedMilestone).toBe(4);
   expect(result.issueRemovals.removedMilestoneTitle).toMatch(/^Winter \[REDACTED\]/u);
   expect(result.issueRemovals.removedMilestoneTitle?.length).toBeLessThanOrEqual(100);
+});
+
+it.each([
+  [
+    { number: 3, id: 17, state: "open" },
+    { id: 17, matches: false },
+  ],
+  [
+    { number: 3, id: 17, state: "closed" },
+    { id: 17, matches: true },
+  ],
+  [{ number: 4, id: 17, state: "closed" }, { reason: "github-response-unavailable" }],
+  [{ number: 3, state: "open" }, { reason: "github-response-unavailable" }],
+  [{ number: 3, id: 17, state: "hidden" }, { reason: "github-response-unavailable" }],
+  [
+    { number: 3, id: 17, state: "open", pull_request: {} },
+    { reason: "github-response-unavailable" },
+  ],
+])("accepts only the queried native issue and its observed state %#", async (body, expected) => {
+  const inspected = await inspectGitHubIssueState(issueInput({ state: "closed" }), () =>
+    Promise.resolve({ kind: "response", status: 200, body, headers: new Headers() }),
+  );
+  expect(inspected).toEqual(expected);
+});
+
+it.each([
+  { number: 0, state: "closed" },
+  { number: 3, state: "bad" },
+])("refuses a malformed state assignment before reading %#", async (args) => {
+  await expect(
+    inspectGitHubIssueState(issueInput(args), () => {
+      throw new Error("Cannot dispatch a malformed issue request");
+    }),
+  ).resolves.toEqual({ reason: "github-response-unavailable" });
 });

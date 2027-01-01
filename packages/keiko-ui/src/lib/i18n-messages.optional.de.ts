@@ -2556,6 +2556,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.review.details": "Bewertungsergebnis ansehen",
   "chat.mcp.details": "MCP-Ergebnis anzeigen",
   "chat.jira.details": "Jira-Ergebnis ansehen",
+  "chat.tool.mcpInput": "Werkzeugeingabe",
+  "chat.tool.mcpOutput": "Werkzeugausgabe",
   "chat.tool.readableResultUnavailable": "Für dieses Ergebnis ist keine lesbare Ansicht verfügbar.",
   "chat.tool.readableResultHelp":
     "Bitte um eine unterstützte Ergebnisansicht. Wiederhole eine Aktion nicht nur wegen der fehlenden Darstellung; prüfe zuerst ihren bisherigen Ausgang.",
@@ -3308,6 +3310,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko konnte die Änderung nicht verifizieren. Prüfe vor einem neuen Versuch den aktuellen Stand auf GitHub.",
   "githubChange.targetChanged":
     "Der Pull Request hat sich nach der Vorschau geändert. Keiko hat den Merge nicht gesendet. Prüfe die aktuellen Revisionen und fordere ihn erneut an.",
+  "githubChange.issueStatePresent":
+    "GitHub zeigt bereits den gewünschten Zustand des Issues. Keiko hat keine weitere Änderung gesendet.",
   "githubChange.unknown":
     "Das Ergebnis ist ungewiss. Prüfe das Ziel auf GitHub vor einem erneuten Versuch.",
   "githubChange.runInProgress":
@@ -3511,6 +3515,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "githubResults.rateLimitReset": "Das Limit wird am {time} zurückgesetzt.",
   "githubResults.rateLimitRetry": "Versuche es in {seconds} Sekunden erneut.",
   "githubResults.rateLimitRetryOne": "Versuche es in 1 Sekunde erneut.",
+  "githubResults.unreachable":
+    "Keiko konnte GitHub nicht erreichen. Prüfe deine Verbindung und versuche erneut, die Daten zu lesen.",
   "githubResults.refused": "Dieser GitHub-Lesezugriff konnte nicht abgeschlossen werden.",
   "githubResults.morePages": "Nur diese Seite wird angezeigt. Weitere Ergebnisse sind verfügbar.",
   "githubResults.morePagesAsk":
@@ -5377,12 +5383,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.copy.titleSetup": "Keiko mit deinen internen LLMs verbinden",
   "gatewaySetup.ui.copy.descriptionUpdate":
     "Lass gespeicherte Gateway-Felder leer, um den aktuellen Wert zu behalten. Keiko gibt vorhandene Geheimnisse nie an den Browser zurück.",
+  "gatewaySetup.ui.copy.connectionUnreadable":
+    "Keiko konnte die gespeicherten Verbindungseinstellungen nicht lesen. Stelle die Konfigurationsdatei wieder her oder repariere sie und starte Keiko neu, bevor du eine neue Verbindung speicherst.",
   "gatewaySetup.ui.copy.descriptionSetup":
     "Keiko benötigt die interne Gateway-URL und das API-Token, bevor Chat und Agent-Workflows laufen können. Das Token wird einmal geprüft und nur auf diesem Rechner gespeichert.",
   "gatewaySetup.ui.copy.requirementsUpdate":
     "Gib mindestens ein Feld zum Aktualisieren ein. Leere gespeicherte Gateway-Felder behalten ihren aktuellen Wert.",
-  "gatewaySetup.ui.copy.requirementsSetup":
-    "Basis-URL und API-Token sind erforderlich. Das Figma-Zugriffstoken ist optional.",
+  "gatewaySetup.ui.copy.requirementsSetup": "Basis-URL und API-Token sind erforderlich.",
   "gatewaySetup.ui.success.figmaOnly": "Figma-Zugriffstoken geprüft.",
   "gatewaySetup.ui.success.gatewayAndFigma":
     "Modell-Gateway-Einstellungen aktualisiert und Figma-Zugriffstoken geprüft.",
@@ -6939,6 +6946,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "relationships.health.hide": "Health ausblenden",
   "relationships.health.show": "Graph Health",
   "relationships.create.aria": "Neue Relationship erstellen",
+  "relationships.list.empty":
+    "Keine aktiven Beziehungen. Wähle „+ Neue Beziehung“ oder verbinde eine Quelle.",
+  "relationships.list.noMatches": "Keine Beziehungen entsprechen dem aktuellen Filter.",
   "relationships.create.button": "+ Neue Beziehung",
   "relationships.health.panelTitle": "Graph Health",
   "relationships.health.refresh": "Aktualisieren",

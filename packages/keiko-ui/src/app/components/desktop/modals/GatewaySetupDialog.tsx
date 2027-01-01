@@ -26,6 +26,7 @@ import type {
 } from "@oscharko-dev/keiko-contracts/runtime/local-knowledge-embedding-migration";
 import {
   ApiError,
+  fetchConfig,
   fetchModels,
   setupGateway,
   type GatewaySetupInput,
@@ -2970,6 +2971,23 @@ export function GatewaySetupDialog({
   readonly storedApiKeyHeaderName?: string | undefined;
   readonly storedModels?: readonly ModelCapability[] | undefined;
 }): ReactNode {
+  const [unreadable, setUnreadable] = useState(false);
+  useEffect(() => {
+    if (preserveExisting) return;
+    let active = true;
+    void fetchConfig().then(
+      (stored) => {
+        if (active) setUnreadable(stored.configUnreadable === true);
+      },
+      () => {
+        // A transport failure carries no evidence about the local file.
+        if (active) setUnreadable(false);
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [preserveExisting]);
   const t = useGatewaySetupTranslate();
   const { theme, toggle: toggleTheme } = useTheme();
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -3881,7 +3899,7 @@ export function GatewaySetupDialog({
               {dialogCopy.title}
             </h1>
             <p id={embeddingChange === undefined ? "gw-setup-desc" : undefined}>
-              {dialogCopy.description}
+              {unreadable ? t("gatewaySetup.ui.copy.connectionUnreadable") : dialogCopy.description}
             </p>
           </div>
 

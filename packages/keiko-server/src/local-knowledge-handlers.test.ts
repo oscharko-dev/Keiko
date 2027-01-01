@@ -3061,7 +3061,14 @@ describe("local-knowledge handlers", () => {
         vectorCompatible: true,
       },
       sources: [{ sourceId: "src-1", displayName: "Policies", failedCount: 1 }],
-      parserDiagnostics: [{ code: "PARSE_ERR", message: "Parser failed", pageNumber: 1 }],
+      parserDiagnostics: [
+        {
+          code: "PARSE_ERR",
+          safeDisplayName: "policy.txt",
+          message: "Parser failed",
+          pageNumber: 1,
+        },
+      ],
       indexingJobs: [{ id: "job-1", status: "failed", failedDocuments: 1 }],
     });
   });

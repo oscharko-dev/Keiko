@@ -3076,6 +3076,7 @@ describe("buildUiHandlerDeps — UiStore wiring (ADR-0013)", () => {
       uiDbPath: join(tmp("config-unreadable-ui-"), "keiko-ui.db"),
     });
     try {
+      expect(deps.gatewayConfig?.unreadable?.()).toBe(true);
       const failures = diagnostics.filter((record) => record.operation === "gateway.config.load");
       expect(failures).toHaveLength(1);
       expect(failures[0]).toMatchObject({ source: "server.deps.resolveConfig" });

@@ -2898,9 +2898,13 @@ function AppShellInner(): ReactNode {
     },
     [],
   );
+  // Only successful explicit panel closes enter history. The rail and undo dispatcher
+  // have their own state transitions and never call this frame-close callback.
+  const recordPanelClose = useRef<(panel: AppWindow) => void>(() => undefined);
   const ws = useWorkspace(wsRef, {
     cameraSmoothness,
     parallelSessionLimit,
+    onPanelClosed: (panel) => recordPanelClose.current(panel),
     onWindowTypeLimitReached: reportWindowTypeLimit,
     onScopeBind: answering(sourceConnectionNotice, setSourceConnectionNotice, handleScopeBind),
     onScopeUnbind: handleScopeUnbind,
@@ -3241,6 +3245,19 @@ function AppShellInner(): ReactNode {
     [isPanelOpen, ws.api],
   );
   const undoStack = useUndoStack({ apply: applyUndoAction });
+  useLayoutEffect(() => {
+    recordPanelClose.current = (panelWindow): void => {
+      const panel = panelWindow.type;
+      undoStack.push({
+        kind: "ui.panel.toggle",
+        panel,
+        before: true,
+        after: false,
+        ...(panel === "search" ? { searchRoot: panelBindingRoot([panelWindow], panel) } : {}),
+        ...(panel === "governedGit" ? { projectRoot: panelBindingRoot([panelWindow], panel) } : {}),
+      });
+    };
+  }, [undoStack]);
 
   // W-4: reopening Git returns to the repository the person last chose in a Git window; the starting
   // project is only the fallback (gitReopenRoot owns the rule, ADR-0027).

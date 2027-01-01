@@ -7,6 +7,7 @@ import { GatewaySetupDialog } from "./GatewaySetupDialog";
 import { GATEWAY_CONFIG_UPDATED_EVENT } from "../widgets/shared/gatewaySetupBus";
 
 vi.mock("@/lib/api", () => ({
+  fetchConfig: vi.fn().mockResolvedValue({ configPresent: false }),
   ApiError: class ApiError extends Error {
     readonly code: string;
 
