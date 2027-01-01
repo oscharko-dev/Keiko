@@ -1447,10 +1447,10 @@ describe("memory learning passes", () => {
 
   it("settles a numbered sibling once when another item omits its turn", async () => {
     const learner = promptLearner((prompt) => {
-      const answer = JSON.parse(salienceAnswer(prompt)) as { items: Record<string, unknown>[] };
+      const answer = JSON.parse(salienceAnswer(prompt)) as { items: { turn?: number }[] };
       const second = answer.items[1];
       if (second === undefined) throw new Error("Missing sibling in the learner fixture");
-      delete second["turn"];
+      delete second.turn;
       return JSON.stringify(answer);
     });
     const deps = makeDeps({ modelPortFactory: () => learner.port });
