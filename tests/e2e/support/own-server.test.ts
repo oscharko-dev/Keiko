@@ -1,5 +1,4 @@
 import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { createServer } from "node:net";
 import { afterEach, describe, expect, it } from "vitest";
 import { choosePortForServer, recordServerErrors } from "./own-server.js";
@@ -18,18 +17,32 @@ describe("choosePortForServer", () => {
   });
 
   it("never returns the same port twice", async () => {
-    const first = await choosePortForServer(() => 0.25);
-    expect(await choosePortForServer(() => 0.25)).not.toBe(first);
+    const draws = [0.25, 0.25, 0.26];
+    const next = (): number => draws.shift() ?? 0.27;
+    const first = await choosePortForServer(next);
+    expect(await choosePortForServer(next)).not.toBe(first);
   });
 
   it("passes over a port that is in use", async () => {
-    const taken = (await choosePortForServer(() => 0.75)) + 1;
+    const taken = 24_000 + 6_000;
     const server = createServer();
     open.push(server);
-    const settled = Promise.race([once(server, "listening"), once(server, "error")]);
-    server.listen(taken, "127.0.0.1");
-    await settled;
-    expect(await choosePortForServer(() => 0.75)).toBeGreaterThan(taken);
+    // Another program may hold the port already; then it is in use as well.
+    await new Promise<void>((resolve) => {
+      server.once("listening", resolve);
+      server.once("error", () => {
+        resolve();
+      });
+      server.listen(taken, "127.0.0.1");
+    });
+    const draws = [0.75];
+    expect(await choosePortForServer(() => draws.shift() ?? Math.random())).not.toBe(taken);
+    expect(draws).toHaveLength(0);
+  });
+
+  it("gives up with a clear message when nothing is free", async () => {
+    await choosePortForServer(() => 0.1).catch(() => undefined);
+    await expect(choosePortForServer(() => 0.1)).rejects.toThrow("No free loopback port");
   });
 });
 

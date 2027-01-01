@@ -7,7 +7,7 @@ import { artifactUnderTest, assertArtifactShell } from "./support/artifact-under
 import { E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 import { HERMETIC_OUTBOUND_ENV } from "./support/dev-server-env.js";
 import { FILE_HISTORY_APP_SESSION_LAUNCHER_SECRET } from "./support/file-history-2531.js";
-import { choosePortForServer } from "./support/own-server.js";
+import { choosePortForServer, recordServerErrors } from "./support/own-server.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 
 // #4905: the journeys a person takes once, through the real stack with no route mocks: connect a
@@ -38,15 +38,12 @@ async function start(
     env: { ...process.env, ...HERMETIC_OUTBOUND_ENV, ...env },
     stdio: ["ignore", "ignore", "pipe"],
   });
-  let errors = "";
-  child.stderr.on("data", (chunk: Buffer) => {
-    errors = `${errors}${chunk.toString("utf8")}`.slice(-4_000);
-  });
+  const ended = recordServerErrors(child);
   try {
     await expect.poll(() => ready(child, readyUrl), { timeout: 60_000 }).toBe(true);
   } catch (error) {
     await stop(child);
-    throw new Error(`${args.join(" ")} did not start: ${errors}`, { cause: error });
+    throw new Error(`${args.join(" ")} did not start, ${await ended()}`, { cause: error });
   }
   return child;
 }
