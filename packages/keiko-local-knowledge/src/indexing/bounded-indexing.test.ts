@@ -1048,6 +1048,21 @@ describe("bounded large-document indexing", () => {
     expect(tableCount("extraction_checkpoints")).toBe(0);
   });
 
+  it("does not commit a batch checkpoint if writing job progress fails", async () => {
+    const { db } = store._internal;
+    db.exec(`
+      CREATE TEMP TRIGGER reject_progress BEFORE UPDATE OF resume_token ON indexing_jobs
+      WHEN NEW.status = 'running' AND NEW.resume_token IS NOT NULL AND OLD.resume_token IS NULL
+      BEGIN SELECT RAISE(ABORT, 'progress refused'); END;
+    `);
+    const events = await drain(runIndexingJob(options(syntheticDoc(6, 12), { batchSize: 1 })));
+    expect(
+      events.some((event) => event.kind === "document-failed" || event.kind === "job-failed"),
+    ).toBe(true);
+    expect(db.isTransaction).toBe(false);
+    expect(selectExtractionCheckpoint(db, capsuleId, documentId)?.embeddedChunkCursor).toBe(0);
+  });
+
   it("fails with a controlled checkpoint when the chunk count policy is exceeded", async () => {
     const content = syntheticDoc(6, 12);
     const logs: KnowledgeLogEvent[] = [];

@@ -3168,6 +3168,34 @@ function tableSourceText(store: KnowledgeStore, checkpoint: ExtractionCheckpoint
   return readDocumentTextRow(db, contentCipher, checkpoint.capsuleId, checkpoint.documentId) ?? "";
 }
 
+function commitEmbeddingWindow(
+  input: Pick<WriteBoundedCheckpointInput, "state" | "checkpoint" | "fingerprint"> & {
+    readonly chunkCount: number;
+  },
+  cursor: number,
+  lastId: ChunkId,
+): void {
+  const { state, checkpoint, fingerprint, chunkCount } = input;
+  const jobDb = state.options.store._internal.db;
+  // Staged readings also mirror their cursor into the live store, alongside the resume token.
+  inTransaction(jobDb, () => {
+    writeBoundedCheckpoint({
+      state,
+      checkpoint,
+      fingerprint,
+      phase: "embedding",
+      chunkCursor: chunkCount,
+      embeddedChunkCursor: cursor,
+      lastEmbeddedChunkId: lastId,
+    });
+    updateJobCounters(jobDb, state.jobId, {
+      ...buildCounters(state),
+      resumeToken: String(lastId),
+    });
+  });
+  state.lastResumeToken = lastId;
+}
+
 function boundedEmbedDeps(
   state: RunState,
   documentId: DocumentId,
@@ -3202,19 +3230,7 @@ function boundedEmbedDeps(
       ? {}
       : { logSink, logContext: documentLogContext(state, documentId) }),
     onBatch: (cursor, lastId): void => {
-      writeBoundedCheckpoint({
-        state,
-        checkpoint,
-        fingerprint,
-        phase: "embedding",
-        chunkCursor: chunkCount,
-        embeddedChunkCursor: cursor,
-        lastEmbeddedChunkId: lastId,
-      });
-      // The job stays resumable while one long document is under way: a restart between batches
-      // finds a resume token and continues from the checkpoint instead of failing the run.
-      state.lastResumeToken = lastId;
-      persistJobProgress(state);
+      commitEmbeddingWindow({ state, checkpoint, fingerprint, chunkCount }, cursor, lastId);
     },
   };
 }
