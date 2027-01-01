@@ -2879,7 +2879,6 @@ function AppShellInner(): ReactNode {
     };
   }, []);
 
-  useMissingPartAtHand();
   const backendHealth = useBackendHealth();
   // Memoized on the two numbers, so a health poll that changes nothing re-renders no indicator.
   const configuredSpeed = modelSpeedThresholdsOf(
@@ -3622,6 +3621,7 @@ export function AppShell(): ReactNode {
  * the boundary's position in this exact tree is asserted rather than assumed.
  */
 export function AppShellFrame({ children }: { readonly children: ReactNode }): ReactNode {
+  useMissingPartAtHand();
   return (
     <I18nProvider>
       <AppShellBoundary>{children}</AppShellBoundary>

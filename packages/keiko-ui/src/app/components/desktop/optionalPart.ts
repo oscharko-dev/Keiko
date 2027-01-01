@@ -16,14 +16,18 @@ export function leaveOutPart(
   return (): null => null;
 }
 
+// Written to the Activity Log only, never shown.
+const PART_FAILURE_RECORD = {
+  setup: "Model setup could not load.",
+  optional: "Optional desktop module could not load.",
+};
+
 export function reportPartFailure(
   error: unknown,
-  part: "setup" | "optional",
+  part: keyof typeof PART_FAILURE_RECORD,
   moduleLoadFailure?: ClientModuleLoadFailure,
 ): void {
-  const summary =
-    part === "setup" ? "Model setup could not load." : "Optional desktop module could not load.";
-  reportClientDiagnostic(summary, {
+  reportClientDiagnostic(PART_FAILURE_RECORD[part], {
     kind: "other",
     errorKind: "unavailable",
     correlationId: newClientCorrelationId(),

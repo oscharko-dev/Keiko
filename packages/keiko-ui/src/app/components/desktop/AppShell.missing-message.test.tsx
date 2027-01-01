@@ -1,11 +1,16 @@
 // The update took everything with it: the part, and the message that would say so. What the shell
 // fetched ahead never arrived either, so only the code of the first page is left to speak.
-import { act, fireEvent, render, renderHook, screen, waitFor } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { axe } from "jest-axe";
 import { beforeEach, expect, it, vi } from "vitest";
 import { I18nProvider } from "@/lib/i18n";
 import * as diagnostics from "@/lib/client-diagnostics";
-import { GatewaySetupDialog, NewWindowDialog, ShellFailureNotices } from "./AppShell";
+import {
+  AppShellFrame,
+  GatewaySetupDialog,
+  NewWindowDialog,
+  ShellFailureNotices,
+} from "./AppShell";
 import { missingPart } from "./optionalPart";
 
 vi.mock("next/dynamic", async () => {
@@ -20,14 +25,7 @@ const gone = vi.hoisted(() => (): never => {
 const asked = vi.hoisted(() => ({ message: 0 }));
 vi.mock("./MissingPartNotice", () => {
   asked.message += 1;
-  return {
-    get MissingPartMessage(): never {
-      return gone();
-    },
-    get MissingPartNotice(): never {
-      return gone();
-    },
-  };
+  return gone();
 });
 vi.mock("./ShellFailureNotices", () => ({
   get ShellFailureNotices(): never {
@@ -52,12 +50,18 @@ beforeEach(() => {
 });
 
 it("fetches the message with the desktop, while the old build is still there", async () => {
-  const { useMissingPartAtHand } = await import("./MissingPartFallback");
   expect(asked.message).toBe(0);
-  renderHook(() => useMissingPartAtHand());
+  render(
+    <AppShellFrame>
+      <p>Desktop</p>
+    </AppShellFrame>,
+  );
   await vi.waitFor(() => {
     expect(asked.message).toBe(1);
+    // Its own failed fetch is recorded and leaves the desktop alone.
+    expect(diagnostics.reportClientDiagnostic).toHaveBeenCalledOnce();
   });
+  expect(screen.getByText("Desktop")).toBeInTheDocument();
 });
 
 it("still offers the reload in the place of a missing model setup", async () => {

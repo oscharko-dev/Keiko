@@ -7742,7 +7742,7 @@
         "Known limits: Coding Workbench: On Windows, tasks run without a sandbox. Commands run with your Windows account’s permissions, so run only tasks you trust. #5058"
       ],
       "review": {
-        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#5012#8278642186",
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#5012#8279650254",
         "humanApproved": true,
         "reviewer": "release-owner",
         "status": "reviewed",
