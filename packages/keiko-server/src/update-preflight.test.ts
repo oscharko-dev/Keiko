@@ -884,53 +884,56 @@ describe("update preflight service", () => {
     deps.store.close();
   });
 
-  it("uses GitHub Release Assets instead of the npm registry for portable-managed preflight", async () => {
-    const target: UpdatePortableTarget = "macos-arm64";
-    const fetchImpl = vi.fn<typeof fetch>((input) => {
-      const url = requestUrl(input);
-      if (url.endsWith("/releases/latest"))
-        return Promise.resolve(jsonResponse(portableRelease(target)));
-      if (url.endsWith(`${target}-portable-manifest.json`)) {
-        return Promise.resolve(textResponse(JSON.stringify(portableManifest(target))));
-      }
-      if (url.endsWith(`${target}-SHA256SUMS.txt`)) {
-        return Promise.resolve(
-          textResponse(`${ARCHIVE_SHA}  ${UPDATE_PORTABLE_TARGET_ASSET_NAMES[target]}\n`),
-        );
-      }
-      return Promise.resolve(new Response("not found", { status: 404 }));
-    });
-    const deps = depsWith(fetchImpl);
+  it.each([undefined, "https://mirror.example"])(
+    "checks portable metadata and evidence via %s without npm",
+    async (mirror) => {
+      const target: UpdatePortableTarget = "macos-arm64";
+      const fetchImpl = vi.fn<typeof fetch>((input) => {
+        const url = requestUrl(input);
+        if (url.endsWith("/releases/latest"))
+          return Promise.resolve(jsonResponse(portableRelease(target)));
+        if (url.endsWith(`${target}-portable-manifest.json`)) {
+          return Promise.resolve(textResponse(JSON.stringify(portableManifest(target))));
+        }
+        if (url.endsWith(`${target}-SHA256SUMS.txt`)) {
+          return Promise.resolve(
+            textResponse(`${ARCHIVE_SHA}  ${UPDATE_PORTABLE_TARGET_ASSET_NAMES[target]}\n`),
+          );
+        }
+        return Promise.resolve(new Response("not found", { status: 404 }));
+      });
+      const deps = depsWith(fetchImpl, { env: { KEIKO_PORTABLE_RELEASE_MIRROR: mirror } });
 
-    const report = await runUpdatePreflight(deps, {
-      currentVersion: "0.2.10",
-      bundledCatalog: baseCatalog(),
-      installMode: () => portableMode(target),
-    });
+      const report = await runUpdatePreflight(deps, {
+        currentVersion: "0.2.10",
+        bundledCatalog: baseCatalog(),
+        installMode: () => portableMode(target),
+      });
 
-    expect(report.status).toBe("update-available");
-    expect(report.registryStatus).toBe("not-used");
-    expect(report.installabilitySource).toBe("github-release-asset");
-    expect(report.targetVersion).toBe("0.2.11");
-    expect(report.portableAsset).toMatchObject({
-      source: "github-release-asset",
-      target,
-      status: "eligible",
-      asset: {
-        assetId: 42,
-        releaseId: 987_654_321,
-        sha256: ARCHIVE_SHA,
-        checksumVerified: true,
-      },
-    });
-    expect(report.oneClickEligible).toBe(true);
-    expect(fetchImpl.mock.calls.map((call) => requestUrl(call[0]))).toEqual([
-      "https://api.github.com/repos/oscharko-dev/keiko/releases/latest",
-      `https://github.com/oscharko-dev/Keiko/releases/download/v0.2.11/${target}-portable-manifest.json`,
-      `https://github.com/oscharko-dev/Keiko/releases/download/v0.2.11/${target}-SHA256SUMS.txt`,
-    ]);
-    deps.store.close();
-  });
+      expect(report.status).toBe("update-available");
+      expect(report.registryStatus).toBe("not-used");
+      expect(report.installabilitySource).toBe("github-release-asset");
+      expect(report.targetVersion).toBe("0.2.11");
+      expect(report.portableAsset).toMatchObject({
+        source: "github-release-asset",
+        target,
+        status: "eligible",
+        asset: {
+          assetId: 42,
+          releaseId: 987_654_321,
+          sha256: ARCHIVE_SHA,
+          checksumVerified: true,
+        },
+      });
+      expect(report.oneClickEligible).toBe(true);
+      expect(fetchImpl.mock.calls.map((call) => requestUrl(call[0]))).toEqual([
+        `${mirror ?? "https://api.github.com"}/repos/oscharko-dev/keiko/releases/latest`,
+        `${mirror ?? "https://github.com"}/oscharko-dev/Keiko/releases/download/v0.2.11/${target}-portable-manifest.json`,
+        `${mirror ?? "https://github.com"}/oscharko-dev/Keiko/releases/download/v0.2.11/${target}-SHA256SUMS.txt`,
+      ]);
+      deps.store.close();
+    },
+  );
 
   it.each([true, false])(
     "allows release-trusted updates with platform-signed sidecars=%s",

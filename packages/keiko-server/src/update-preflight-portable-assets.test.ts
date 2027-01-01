@@ -20,6 +20,37 @@ function depsWith(fetchImpl: typeof fetch, overrides: Partial<UiHandlerDeps> = {
 }
 
 describe("portable release metadata response ownership", () => {
+  it.each([
+    "",
+    "http://mirror.example",
+    "https://user@mirror.example",
+    "https://mirror.example/path",
+    "https://mirror.example:444",
+    "https://mirror.example?query",
+    "https://mirror.example#fragment",
+    "invalid",
+  ])("fails closed for a malformed mirror %s", async (mirror) => {
+    const fetchImpl = vi.fn<typeof fetch>(() =>
+      Promise.resolve(new Response(null, { status: 404 })),
+    );
+    const write = vi.fn<NonNullable<UiHandlerDeps["activityLog"]>["write"]>();
+    const deps = depsWith(fetchImpl, {
+      env: { KEIKO_PORTABLE_RELEASE_MIRROR: mirror },
+      activityLog: { write },
+    });
+    await expect(
+      fetchPortableGitHubReleaseAssets(deps, "0.2.10", "windows-x64"),
+    ).resolves.toMatchObject({ status: "unavailable" });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(write.mock.calls[0]?.[0]).toMatchObject({
+      op: "update.portable-fetch.failed",
+      correlationId: UNKNOWN_CORRELATION_ID,
+      extra: { reason: "unexpected-failure" },
+    });
+    expect(JSON.stringify(write.mock.calls)).not.toContain("mirror.example");
+    deps.store.close();
+  });
+
   it("cancels a non-OK GitHub metadata body before returning unavailable", async () => {
     const response = new Response("not found", { status: 404 });
     const body = response.body;

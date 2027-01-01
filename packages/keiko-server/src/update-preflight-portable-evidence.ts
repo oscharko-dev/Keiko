@@ -103,21 +103,24 @@ async function fetchTextAsset(
   deadlineAt: number,
   correlationId: string | undefined,
 ): Promise<TextAsset | undefined> {
-  const response = await fetchGitHubReleaseAsset(asset.downloadUrl, (url) =>
-    fetchWithPortableRetry(
-      () =>
-        gatewayFetch(url, {
-          method: "GET",
-          headers: { Accept: "application/octet-stream", "User-Agent": "Keiko" },
-          fetchImpl: deps.gatewayReadinessFetch,
-          log: deps.activityLog ?? processServerLogSink(),
-          logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
-          timeoutMs: Math.max(1, Math.min(UPDATE_PREFLIGHT_TIMEOUT_MS, deadlineAt - Date.now())),
-          maxResponseBytes: maxBytes,
-          egress: updateEgress(currentGatewayEgressConfig(deps)),
-        }),
-      { deadlineAt },
-    ),
+  const response = await fetchGitHubReleaseAsset(
+    asset.downloadUrl,
+    (url) =>
+      fetchWithPortableRetry(
+        () =>
+          gatewayFetch(url, {
+            method: "GET",
+            headers: { Accept: "application/octet-stream", "User-Agent": "Keiko" },
+            fetchImpl: deps.gatewayReadinessFetch,
+            log: deps.activityLog ?? processServerLogSink(),
+            logContext: { correlationId: correlationId ?? UNKNOWN_CORRELATION_ID },
+            timeoutMs: Math.max(1, Math.min(UPDATE_PREFLIGHT_TIMEOUT_MS, deadlineAt - Date.now())),
+            maxResponseBytes: maxBytes,
+            egress: updateEgress(currentGatewayEgressConfig(deps)),
+          }),
+        { deadlineAt },
+      ),
+    deps.env,
   );
   if (!response.ok) {
     await response.body?.cancel();

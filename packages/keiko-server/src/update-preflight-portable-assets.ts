@@ -14,6 +14,7 @@ import {
   type GitHubAsset,
   type PortableRelease,
   fetchWithPortableRetry,
+  portableReleaseUrl,
   portableBlocker,
   portableFetchFailureReason,
   requiredAssetName,
@@ -29,8 +30,6 @@ import { processServerLogSink } from "./process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { updateEgress } from "./package-source-resolution.js";
 
-const RELEASE_OWNER = "oscharko-dev";
-const RELEASE_REPO = "keiko";
 const MAX_RELEASE_METADATA_BYTES = 256_000;
 const UPDATE_PREFLIGHT_TIMEOUT_MS = 8_000;
 const PORTABLE_RELEASE_DEADLINE_MS = 30_000;
@@ -66,10 +65,6 @@ export type PortableGitHubReleaseOutcome =
       readonly blockers: readonly UpdatePreflightBlocker[];
       readonly warnings: readonly string[];
     };
-
-function githubLatestReleaseUrl(): string {
-  return `https://api.github.com/repos/${RELEASE_OWNER}/${RELEASE_REPO}/releases/latest`;
-}
 
 function validDownloadUrl(value: unknown): value is string {
   try {
@@ -163,7 +158,7 @@ async function fetchLatestRelease(
   const deadlineAt = Date.now() + PORTABLE_RELEASE_DEADLINE_MS;
   const response = await fetchWithPortableRetry(
     () =>
-      gatewayFetch(githubLatestReleaseUrl(), {
+      gatewayFetch(portableReleaseUrl(deps.env, "latest"), {
         method: "GET",
         headers: { Accept: "application/vnd.github+json", "User-Agent": "Keiko" },
         fetchImpl: deps.gatewayReadinessFetch,

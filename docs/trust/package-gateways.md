@@ -3,7 +3,7 @@
 For administrators whose computers reach packages only through an artifact gateway, such as Sonatype
 Nexus Repository or JFrog Artifactory, and often only through a corporate forward proxy.
 
-Keiko has no package source setting of its own. It reads the same configuration that `npm`, `pip`,
+For package managers Keiko reads the same configuration that `npm`, `pip`,
 `uv` and Maven read on the computer, so a computer that already installs packages through the
 gateway is mostly set up. Keiko never takes a source or a credential from a file inside an opened
 project.
@@ -13,6 +13,7 @@ project.
 | Path                                               | Source                                                   |
 | -------------------------------------------------- | -------------------------------------------------------- |
 | Update check and in-app update (npm installations) | npm configuration, for the `@oscharko-dev` scope         |
+| Portable update check and download                 | [Release mirror](#portable-release-mirror) or GitHub     |
 | Dependency install of a governed check             | npm configuration, `registry` and `@scope:registry`      |
 | npm builds in a Coding run                         | npm configuration                                        |
 | `pip` and `uv` in a Coding run                     | pip and uv configuration; an index one names serves both |
@@ -97,6 +98,21 @@ A run has a private home directory. Keiko copies the index settings (`index-url`
 `PIP_NO_INDEX` or `trusted-host`. If your team installs from a folder of wheels, publish them
 to the configured index for Coding runs. For a private certificate authority, follow step 4 above.
 
+## Portable release mirror
+
+Set `KEIKO_PORTABLE_RELEASE_MIRROR=https://mirror.example` in the environment that starts
+Keiko and restart it. Use a lowercase HTTPS origin on the default port, without a login,
+path, query or fragment. The existing network and proxy policy must admit that destination.
+Remove the setting and restart to use GitHub again. A malformed setting or failed mirror
+blocks the portable update without a public fallback.
+
+Serve the original GitHub release JSON under `/repos/oscharko-dev/keiko/releases/latest`
+and `/repos/oscharko-dev/keiko/releases/<numeric-id>`. Keep the original GitHub asset URLs
+in those records. Keiko requests their paths on the mirror, for example
+`/oscharko-dev/Keiko/releases/download/v1.2.3/keiko-windows-x64.zip`. Serve all files directly,
+including manifests and checksums. Redirects fail the check. Keiko verifies the published
+release evidence before installing. The npm registry has its own settings.
+
 ## Not supported yet
 
 - A registry address that answers with a redirect. Keiko's update check does not follow it, so that
@@ -104,8 +120,6 @@ to the configured index for Coding runs. For a private certificate authority, fo
   `update.registry.checked`. Set `registry=` to the final address.
 - A forward proxy that requires a login
   ([#4879](https://github.com/oscharko-dev/Keiko/issues/4879)).
-- Updates of the portable installation through a mirror; they download from GitHub releases
-  ([#4880](https://github.com/oscharko-dev/Keiko/issues/4880)).
 - Installing packages from `keiko verify` on the command line; it checks what is installed. Only the
   checks inside the Keiko application install a project's packages.
 - Package managers other than npm, pip, uv and Maven in a Coding run, for example Yarn Berry, Go,

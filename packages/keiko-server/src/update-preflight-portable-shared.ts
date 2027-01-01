@@ -1,3 +1,4 @@
+import type { EnvSource } from "@oscharko-dev/keiko-model-gateway";
 import type { UpdatePreflightBlocker, UpdatePortableTarget } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_PORTABLE_TARGET_ASSET_NAMES } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import { blocker } from "./update-preflight-impact.js";
@@ -48,6 +49,28 @@ export class PortableAssetRedirectError extends Error {
     super(REDIRECT_FAILURE_MESSAGES[reason]);
     this.name = "PortableAssetRedirectError";
   }
+}
+
+// A mirror serves the original release records verbatim. Only the transport origin changes.
+// Compare the whole setting so URL normalization cannot silently discard a path or credentials.
+function mirrorOrigin(env: EnvSource): string | undefined {
+  const value = env.KEIKO_PORTABLE_RELEASE_MIRROR;
+  if (value === undefined) return undefined;
+  if (URL.canParse(value)) {
+    const url = new URL(value);
+    if (
+      url.protocol === "https:" &&
+      url.port === "" &&
+      (value === url.origin || value === url.origin + "/")
+    )
+      return url.origin;
+  }
+  throw new PortableAssetRedirectError("unsafe-origin");
+}
+
+export function portableReleaseUrl(env: EnvSource, id: number | "latest"): string {
+  const origin = mirrorOrigin(env) ?? "https://api.github.com";
+  return `${origin}/repos/oscharko-dev/keiko/releases/${String(id)}`;
 }
 
 function transientNetworkError(error: unknown): boolean {
@@ -254,10 +277,22 @@ async function followAssetRedirects(
 export async function fetchGitHubReleaseAsset(
   initialUrl: string,
   fetchHop: (url: string) => Promise<Response>,
+  env: EnvSource = {},
 ): Promise<Response> {
   const initial = new URL(initialUrl);
   if (!isApprovedAssetUrl(initial, true)) {
     throw new PortableAssetRedirectError("unsafe-origin");
+  }
+  const mirror = mirrorOrigin(env);
+  if (mirror !== undefined) {
+    // Preserve the approved repository path. A mirror must serve the bytes directly.
+    if (
+      initial.search ||
+      !/^\/oscharko-dev\/keiko\/releases\/download\/v[\d.]+\/[a-z0-9._-]+$/iu.test(initial.pathname)
+    ) {
+      throw new PortableAssetRedirectError("unsafe-origin");
+    }
+    return terminalAssetResponse(await fetchHop(mirror + initial.pathname));
   }
   return followAssetRedirects(initial.toString(), 0, new Set<string>(), fetchHop);
 }

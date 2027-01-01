@@ -32,6 +32,35 @@ function spyOnBodyCancellation(response: Response): MockInstance {
 }
 
 describe("portable GitHub release asset redirect policy", () => {
+  it.each([
+    INITIAL + "?query",
+    INITIAL.replace("v1.2.3", "%2e%2e%2fother"),
+    INITIAL.replace("github.com", "elsewhere.example"),
+  ])("refuses an unsafe mirror path %s", async (url) => {
+    const fetchHop = vi.fn(() => Promise.resolve(new Response(null)));
+    await expect(
+      fetchGitHubReleaseAsset(url, fetchHop, {
+        KEIKO_PORTABLE_RELEASE_MIRROR: "https://mirror.example",
+      }),
+    ).rejects.toMatchObject({ reason: "unsafe-origin" });
+    expect(fetchHop).not.toHaveBeenCalled();
+  });
+
+  it("cancels a mirror redirect without following it to the public CDN", async () => {
+    const response = new Response("redirect", {
+      status: 302,
+      headers: { location: "https://objects.githubusercontent.com/asset" },
+    });
+    const cancel = spyOnBodyCancellation(response);
+    const fetchHop = vi.fn(() => Promise.resolve(response));
+    const env = { KEIKO_PORTABLE_RELEASE_MIRROR: "https://mirror.example" };
+    await expect(fetchGitHubReleaseAsset(INITIAL, fetchHop, env)).resolves.toBe(response);
+    expect(fetchHop).toHaveBeenCalledExactlyOnceWith(
+      INITIAL.replace("github.com", "mirror.example"),
+    );
+    expect(cancel).toHaveBeenCalledOnce();
+  });
+
   it("walks a real GitHub asset redirect family through the governed fetch on every hop", async () => {
     const urls: string[] = [];
     const redirected = new Response("discarded", {

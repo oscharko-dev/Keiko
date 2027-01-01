@@ -926,6 +926,39 @@ describe("portable update staging", () => {
     expect(readdirSync(stageBase)).toEqual([]);
   });
 
+  it("uses only the mirror for the immutable release, evidence and archive", async () => {
+    const archive = await portableArchive();
+    const install = makeManagedInstall();
+    const localState = createUpdateLocalStateManager({ stateDir: install.stateDir });
+    const fetchImpl = responseFor(archive);
+    const stager = createPortableUpdateStager({
+      env: { KEIKO_PORTABLE_RELEASE_MIRROR: "https://mirror.example" },
+      localState,
+      fetchImpl,
+      platformVerifier: verifyPlatform,
+    });
+
+    const summary = await stager.stage({
+      candidate: candidate(archive),
+      sessionId: "session-1",
+      correlationId: "correlation-session-1",
+      targetVersion: TARGET_VERSION,
+      installMode: portableMode(),
+      runtimeFacts: { packageRoot: install.packageRoot },
+    });
+
+    const stageRoot = join(dirname(install.root), ".keiko-portable-updates", summary.stageId);
+    expect(existsSync(join(stageRoot, "Keiko", "Keiko.exe"))).toBe(true);
+    const urls = vi.mocked(fetchImpl).mock.calls.map(([input]) => requestUrl(input));
+    expect(urls).toContain(
+      `https://mirror.example/repos/oscharko-dev/keiko/releases/${String(RELEASE_ID)}`,
+    );
+    expect(urls).toContain(
+      assetUrl(ASSET_NAME).replace("https://github.com", "https://mirror.example"),
+    );
+    expect(urls.every((url) => new URL(url).origin === "https://mirror.example")).toBe(true);
+  });
+
   it("downloads, verifies, stages, and records content-free state", async () => {
     const archive = await portableArchive();
     const install = makeManagedInstall();
