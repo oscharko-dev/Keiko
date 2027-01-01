@@ -484,6 +484,14 @@ it("requires a native audit even if npm accepted the bytes but the publisher fai
 // GitHub touches a run again when its retention ends, 90 days after it ran (seen on the run of
 // v1.1.13). That touch is no publication.
 describe("published Mac monitor and late run updates", () => {
+  // The monitor asks npm which release `latest` names. No test reaches the registry for that.
+  const newerLatest = () => {
+    const npm = vi.mocked(spawnSync);
+    const old = npm.getMockImplementation();
+    npm.mockImplementation(() => ({ status: 0, stdout: '"9.9.9"' }));
+    return () => npm.mockImplementation(old);
+  };
+
   const now = Date.parse("2026-12-30T12:00:00Z");
   const night = {
     id: 14,
@@ -530,9 +538,11 @@ describe("published Mac monitor and late run updates", () => {
   });
 
   it("still demands the control when the publication itself is recent", () => {
+    const restore = newerLatest();
     const audit = () =>
       inspectPublishedControls("org/project", api, now, () => "2026-12-29T03:00:00.000Z");
     expect(audit).toThrow("post-publication Mac control for v1.1.13");
+    restore();
   });
 
   it("does not count an audit that was dispatched from another branch than dev", () => {
@@ -552,8 +562,10 @@ describe("published Mac monitor and late run updates", () => {
         now,
         () => "2026-12-29T03:00:00.000Z",
       );
+    const restore = newerLatest();
     expect(audit("feat/elsewhere")).toThrow("post-publication Mac control for v1.1.13");
     expect(audit("dev")).not.toThrow();
+    restore();
   });
 
   it("refuses to guess when the registry names no publication time", () => {
