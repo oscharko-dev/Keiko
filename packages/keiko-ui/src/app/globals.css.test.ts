@@ -1050,6 +1050,10 @@ describe("Fix 4 — dense desktop text clarity", () => {
     expect(css).not.toMatch(/empty-workspace-blob|emptyWorkspaceBlobPulse/u);
   });
 
+  it("leaves model rows, checks and badges to scoped model settings", () => {
+    expect(css).not.toMatch(/\.ml-[a-z]/u);
+  });
+
   it("keeps Files root controls above the micro-text floor", () => {
     expect(css).toContain(".files {\n  --files-root-action-reserve: 92px");
 
