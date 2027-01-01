@@ -35,6 +35,7 @@ const EMBEDDING_FAILURE_ACTIVITY_LOG_DEFAULTS = {
 } as const;
 
 const EMBEDDING_ITEM_FIELD_CONTRACTS = {
+  flushId: { type: "integer", dataClass: "count", required: false },
   capsuleIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
   documentIdDigest: { type: "string", dataClass: "digest", required: false, maxLength: 64 },
 } as const satisfies Readonly<Record<string, ActivityLogFieldContract>>;
@@ -350,12 +351,14 @@ interface FailureEnvelope {
 }
 
 function contextFields(context: IndexingLogContext | undefined): {
+  readonly flushId?: number;
   readonly capsuleIdDigest?: string;
   readonly documentIdDigest?: string;
 } {
   return context === undefined
     ? {}
     : {
+        ...(context.flush === undefined ? {} : { flushId: context.flush.flushId }),
         capsuleIdDigest: context.capsuleIdDigest,
         ...(context.documentIdDigest === undefined
           ? {}

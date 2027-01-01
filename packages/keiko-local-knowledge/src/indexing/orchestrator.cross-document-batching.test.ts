@@ -259,10 +259,24 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     // 10 one-chunk documents at a batch of 4: calls of 4, 4 and 2, never one per document.
     expect(recorded.calls).toEqual([4, 4, 2]);
     expect(run.vectorCount).toBe(10);
+    expect(run.logs.some((line) => line.op === "indexing.embedding.abandoned")).toBe(false);
+    expect(run.statuses).toEqual(Array.from({ length: 10 }, () => "extracted"));
     for (const path of Object.keys(files)) expect(run.vectorsOf(path)).toBe(1);
     expect(embeddedIds(run.events)).toEqual(Object.keys(files).sort().map(idOf));
     const flushed = startedLines(run.logs);
     expect(flushed).toHaveLength(10);
+    const receipts = run.logs.filter((line) => line.op === "indexing.embedding.flush");
+    expect(receipts).toHaveLength(2);
+    expect(receipts.map((line) => line.extra?.flushId)).toEqual([1, 2]);
+    expect(receipts[0]?.durationMs).toEqual(expect.any(Number));
+    const batches = run.logs.filter((line) => line.op === "embedding.batch.completed");
+    expect(batches.map((line) => line.extra?.flushId)).toEqual([1, 2]);
+    expect(receipts[0]?.extra).toMatchObject({
+      flushDocumentCount: 4,
+      flushChunkCount: 4,
+      retryCount: 0,
+    });
+    expect(flushed.map((line) => line.extra?.flushId)).toEqual([1, 1, 1, 1, 2, 2, 2, 2, 2, 2]);
     expect(flushed[0]?.extra).toMatchObject({
       chunkCount: 1,
       flushDocumentCount: 4,
@@ -419,6 +433,8 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     // The clean half succeeds together. Only the rejected pair needs singleton calls.
     expect(recorded.calls).toEqual([4, 2, 2, 1, 1]);
     const retried = startedLines(run.logs).filter((line) => line.extra?.isolationRetry === true);
+    const flush = run.logs.find((line) => line.op === "indexing.embedding.flush");
+    expect(flush?.extra).toMatchObject({ flushId: 1, retryCount: 4 });
     expect(retried).toHaveLength(6);
   });
 
@@ -569,15 +585,20 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       },
     });
     const abandoned = run.logs.filter((line) => line.op === "indexing.document.restored");
-    expect(abandoned.map((line) => line.extra)).toEqual(
-      Array.from({ length: 3 }, () =>
-        expect.objectContaining({
-          reason: "cancelled",
-          outcome: "no-snapshot",
-          restoredVectorCount: 0,
-        }),
-      ),
-    );
+    expect(
+      run.logs.find((line) => line.op === "indexing.embedding.abandoned")?.extra,
+    ).toMatchObject({
+      abandonedDocumentCount: 2,
+      reason: "cancelled",
+    });
+    expect(abandoned).toHaveLength(3);
+    for (const line of abandoned) {
+      expect(line.extra).toMatchObject({
+        reason: "cancelled",
+        outcome: "no-snapshot",
+        restoredVectorCount: 0,
+      });
+    }
     expect(run.statuses).toEqual(["pending", "pending", "pending"]);
     expect(recorded.calls).toEqual([]);
     expect(run.vectorCount).toBe(0);

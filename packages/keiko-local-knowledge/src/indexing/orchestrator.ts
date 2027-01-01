@@ -231,6 +231,7 @@ import {
   type ChunkToEmbed,
   type EmbedBatchResult,
   type IndexingEvent,
+  type EmbeddingFlushMetrics,
   type IndexingLogContext,
   type IndexingOptions,
   type IndexingResult,
@@ -431,6 +432,8 @@ interface RunState {
     { readonly causeKind: string; readonly count: number; readonly cause: unknown } | undefined;
   // Chunked documents waiting for a shared embedding flush (#4780), in discovery order. Their
   // restore snapshots stay captured until the flush finalizes them.
+  flushSequence: number;
+  activeFlush: EmbeddingFlushMetrics | undefined;
   readonly pendingEmbedding: PendingEmbeddingDocument[];
   // True while the events of one settled flush group leave. A stop (identity failure, outage
   // breaker) waits for the group's last event, so every document of it is reported.
@@ -1733,8 +1736,12 @@ async function embedOneChunkBatch(
     ...(state.options.logSink !== undefined
       ? {
           logSink: state.options.logSink,
-          logContext:
-            documentId === undefined ? state.logContext : documentLogContext(state, documentId),
+          logContext: {
+            ...(documentId === undefined
+              ? state.logContext
+              : documentLogContext(state, documentId)),
+            flush: state.activeFlush,
+          },
         }
       : {}),
   });
@@ -1825,6 +1832,7 @@ function logEmbeddingStarted(
     chunkCount,
     batchCount,
     batchSize: state.batchSize,
+    ...(state.activeFlush === undefined ? {} : { flushId: state.activeFlush.flushId }),
     ...(flush === undefined ? {} : { flush }),
   });
 }
@@ -2002,6 +2010,7 @@ async function retryAlone(
       evidence: NO_GATEWAY_EVIDENCE,
     };
   }
+  countIsolationRetry(state);
   const alone = { ...flush, isolationRetry: true };
   const answered = new Set(stored.map((vector) => vector.chunkId));
   const missing = entry.chunks.filter((chunk) => !answered.has(chunk.id));
@@ -2079,11 +2088,16 @@ function worthBisecting(
   );
 }
 
+function countIsolationRetry(state: RunState): void {
+  if (state.activeFlush !== undefined) state.activeFlush.retryCount += 1;
+}
+
 async function embedFlushGroup(
   state: RunState,
   group: readonly PendingEmbeddingDocument[],
   isolationRetry = false,
 ): Promise<readonly EmbedDocumentResult[]> {
+  if (isolationRetry) countIsolationRetry(state);
   const [only] = group;
   if (group.length === 1 && only !== undefined) {
     return [await embedDocumentChunks(state, only.documentId, only.chunks)];
@@ -2132,10 +2146,15 @@ function abandonPendingEmbedding(
   state: RunState,
   pending: readonly PendingEmbeddingDocument[],
 ): void {
-  for (const entry of pending) {
-    const reason = cancellationRequested(state) ? "cancelled" : "stopped";
-    returnToPreviousVersion(state, entry.documentId, reason);
-  }
+  if (pending.length === 0) return;
+  const reason = cancellationRequested(state) ? "cancelled" : "stopped";
+  for (const entry of pending) returnToPreviousVersion(state, entry.documentId, reason);
+  emitIndexingActivity(state.options.logSink, {
+    op: "indexing.embedding.abandoned",
+    context: state.logContext,
+    reason,
+    abandonedDocumentCount: pending.length,
+  });
 }
 
 const STOPPED_BEFORE_EMBEDDING: EmbedDocumentResult = Object.freeze({
@@ -2176,7 +2195,7 @@ async function embedFlushGroupContained(
     // One document after the other, so a stop or a dead gateway is seen.
     else
       results.push(
-        ...(await /* NOSONAR typescript:S9382 */ embedFlushGroupContained(state, [entry])),
+        ...(await /* NOSONAR typescript:S9382 */ embedFlushGroupContained(state, [entry], true)),
       );
   }
   return results;
@@ -2244,6 +2263,31 @@ function settlementFailed(reason: unknown): never {
   throw endsTheRun(reason) ? reason : new SettlementFailedError(reason);
 }
 
+async function measuredFlush(
+  state: RunState,
+  group: readonly PendingEmbeddingDocument[],
+): Promise<readonly IndexingEvent[] | undefined> {
+  const started = state.elapsed();
+  state.flushSequence += 1;
+  const metrics = { flushId: state.flushSequence, retryCount: 0 };
+  state.activeFlush = metrics;
+  try {
+    return await settleFlushGroup(state, group);
+  } finally {
+    state.activeFlush = undefined;
+    emitIndexingActivity(state.options.logSink, {
+      op: "indexing.embedding.flush",
+      context: state.logContext,
+      durationMs: Math.max(0, state.elapsed() - started),
+      counts: {
+        ...metrics,
+        flushDocumentCount: group.length,
+        flushChunkCount: group.reduce((sum, entry) => sum + entry.chunks.length, 0),
+      },
+    });
+  }
+}
+
 async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingEvent> {
   const unsettled = state.pendingEmbedding.splice(0);
   // Whatever ends this flush early (cancellation, a stop after a yielded event, a thrown error)
@@ -2253,7 +2297,7 @@ async function* flushPendingEmbedding(state: RunState): AsyncGenerator<IndexingE
       const group = nextFlushGroup(unsettled, embeddingWindow(state));
       if (group.length === 0) return;
       if (cancellationRequested(state) || embeddingStopped(state) !== undefined) return;
-      const events = await settleFlushGroup(state, group).catch(settlementFailed);
+      const events = await measuredFlush(state, group).catch(settlementFailed);
       if (events === undefined) return;
       unsettled.splice(0, group.length);
       state.yieldingSettledFlush = true;
@@ -4647,6 +4691,18 @@ function indexAtStart(
   };
 }
 
+function emptyEmbeddingQueue(): Pick<
+  RunState,
+  "flushSequence" | "activeFlush" | "pendingEmbedding" | "yieldingSettledFlush"
+> {
+  return {
+    flushSequence: 0,
+    activeFlush: undefined,
+    pendingEmbedding: [],
+    yieldingSettledFlush: false,
+  };
+}
+
 function buildInitialState(
   options: IndexingOptions,
   capsule: KnowledgeCapsule,
@@ -4688,8 +4744,7 @@ function buildInitialState(
     ...indexAtStart(options.store._internal.db, capsule),
     indexDropped: false,
     repeatedInternalFailure: undefined,
-    pendingEmbedding: [],
-    yieldingSettledFlush: false,
+    ...emptyEmbeddingQueue(),
     settledIdentityFailure: undefined,
     consecutiveTransientEmbedFailures: 0,
     gatewayAnswering: false,

@@ -1914,6 +1914,13 @@ zero restored vectors records that no earlier version existed. A model change st
 When an outage breaker stops an isolated embedding retry, `indexing.document.failed` carries
 `retryWithheld: true`. The unanswered call was counted earlier. The skipped retry adds no call.
 
+Within a job correlation, `flushId` joins each document's embedding start to the
+`embedding.batch.*` calls and one `indexing.embedding.flush` summary. The counts cover the
+original group and its chunks once. Duration includes the retries and settlement. `retryCount`
+counts transport retry decisions, including partial progress, and additional isolation attempts.
+`indexing.embedding.abandoned` counts waiting documents by stop or cancellation reason.
+A cancellation during preparation can also return the current document before it joins the queue.
+
 Documents can share one embedding request. `indexing.document.embedding-started` then carries
 `flushDocumentCount` and `flushChunkCount`, the documents and chunks in that request. When a shared
 request fails and a document is sent again on its own, its line carries `isolationRetry: true`. That line still gives the counts of the failed shared

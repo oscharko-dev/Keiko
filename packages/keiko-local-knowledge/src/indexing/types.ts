@@ -79,6 +79,12 @@ export class IndexingError extends KnowledgeStoreError {
   }
 }
 
+/** One run-local group and the retries it needed, including isolated groups. */
+export interface EmbeddingFlushMetrics {
+  readonly flushId: number;
+  retryCount: number;
+}
+
 // ─── Activity-log correlation ────────────────────────────────────────────────
 // With `concurrency` up to 4, several documents and several embedding batches are in flight at
 // the same time, so a log line without an owner cannot be attributed to the work that produced
@@ -96,6 +102,7 @@ export class IndexingError extends KnowledgeStoreError {
 // embeds the document's path, i.e. a customer file name. A truncated sha-256 correlates lines
 // exactly as well as the raw value and names nothing.
 export interface IndexingLogContext {
+  readonly flush?: EmbeddingFlushMetrics | undefined;
   readonly jobId: string;
   readonly capsuleIdDigest: string;
   readonly documentIdDigest?: string | undefined;

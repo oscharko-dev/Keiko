@@ -77,6 +77,40 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).toMatchObject({ lane: "bounded", cancelled: true });
   });
 
+  it("resolves indexing.embedding.flush.counts", () => {
+    const events = emitAndCapture({
+      op: "indexing.embedding.flush",
+      context: JOB_CONTEXT,
+      durationMs: 8,
+      counts: { flushId: 1, flushDocumentCount: 2, flushChunkCount: 4, retryCount: 0 },
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.embedding.flush.counts",
+      persistedLineFor("indexing.embedding.flush", events),
+    );
+    expect(persisted).toMatchObject({
+      durationMs: 8,
+      flushId: 1,
+      flushDocumentCount: 2,
+      flushChunkCount: 4,
+      retryCount: 0,
+    });
+  });
+
+  it("resolves indexing.embedding.abandoned.counts", () => {
+    const events = emitAndCapture({
+      op: "indexing.embedding.abandoned",
+      context: JOB_CONTEXT,
+      reason: "stopped",
+      abandonedDocumentCount: 2,
+    });
+    const persisted = expectActivityLogProof(
+      "indexing.embedding.abandoned.counts",
+      persistedLineFor("indexing.embedding.abandoned", events),
+    );
+    expect(persisted).toMatchObject({ reason: "stopped", abandonedDocumentCount: 2 });
+  });
+
   it("resolves indexing.document.embedding-started.counts", () => {
     const events = emitAndCapture({
       op: "indexing.document.embedding-started",
