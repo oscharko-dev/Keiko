@@ -324,15 +324,13 @@ function DiffScrollPane({
   );
 }
 
-function DiffBody({
-  subject,
-  diff,
-  layout,
-}: {
+interface DiffBodyProps {
   readonly subject: GitHubDiffSubject;
   readonly diff: ParsedDiff;
   readonly layout: DiffLayout;
-}): ReactNode {
+}
+
+function DiffBody({ subject, diff, layout }: DiffBodyProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const sections = useRef(new Map<number, HTMLElement>());
   const presentation = useMemo(

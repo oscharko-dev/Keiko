@@ -934,11 +934,6 @@
       "count": 1
     }
   },
-  "src/app/components/desktop/widgets/cards/shared/diffParser.ts": {
-    "complexity": {
-      "count": 1
-    }
-  },
   "src/app/components/desktop/widgets/cards/shared/diffView.tsx": {
     "complexity": {
       "count": 1

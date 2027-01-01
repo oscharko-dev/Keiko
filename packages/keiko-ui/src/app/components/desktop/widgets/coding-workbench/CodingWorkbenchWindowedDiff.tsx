@@ -38,6 +38,7 @@ import {
   useCodingWorkbenchTranslate,
   type CodingWorkbenchTranslate,
 } from "./coding-workbench-i18n";
+import { InlineMessage } from "../shared/InlineMessage";
 import { Icons } from "../../Icons";
 import { FileOfFolder } from "./CodingWorkbenchTurnFiles";
 import styles from "./CodingWorkbenchWindow.module.css";
@@ -85,10 +86,13 @@ interface WorkbenchFilesProps {
 function IncompleteDiffNotice(): ReactNode {
   const t = useCodingWorkbenchTranslate();
   return (
-    <output className={`rv-truncated ${styles.changesMessage ?? ""}`} data-tone="info">
-      <Icons.info size={16} aria-hidden="true" />
-      {t("codingWorkbench.changes.diff.truncated")}
-    </output>
+    <InlineMessage
+      tone="info"
+      compact
+      announce
+      icon={<Icons.info size={16} aria-hidden="true" />}
+      title={t("codingWorkbench.changes.diff.truncated")}
+    />
   );
 }
 
