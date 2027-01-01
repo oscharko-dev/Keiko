@@ -22677,7 +22677,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["opened", "closed", "hold-failed"],
+        values: ["opened", "closed", "hold-failed", "ended-with-keiko"],
       },
       reason: {
         type: "string",

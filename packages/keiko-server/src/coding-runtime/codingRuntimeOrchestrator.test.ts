@@ -128,7 +128,7 @@ import {
 } from "./codingRuntimeRefusalEscalation.js";
 import type { CodingToolEditOutcome } from "./codingToolFacadePorts.js";
 import { createCodingToolNativeSettlementFacet } from "./codingToolNativeEffect.js";
-import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { correlationIdOrUnknown, UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import type { ServerDiagnosticRecord, ServerDiagnosticSink } from "../diagnostics-log.js";
 import type { ServerLogEvent, ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import type {
@@ -16324,6 +16324,62 @@ describe("post-completion undo window", () => {
       await expect(retained(() => undefined).revertState("run-1")).resolves.toBeUndefined();
     },
   );
+
+  it("says after a restart of Keiko that the settled run can no longer be undone", async () => {
+    const run = heldRun(0);
+    await run.f.orchestrator.start(start);
+    run.finish("succeeded");
+    await settled(run, "succeeded");
+    await expect(run.f.orchestrator.revertState("run-1")).resolves.toBeUndefined();
+    // The stored rows outlive the process; what it remembered of its settled runs does not.
+    const rows = [...run.f.rows.values()];
+    const log = captureActivityLog();
+    const after = fixtureFrom({ seededRows: rows, activityLog: log.activityLog });
+    after.orchestrator.startupReconcileNow();
+
+    for (let read = 0; read < 2; read += 1) {
+      await expect(after.orchestrator.revertState("run-1")).resolves.toEqual({
+        staged: false,
+        fileCount: 0,
+        additions: 0,
+        deletions: 0,
+        unavailable: "keiko-restarted",
+      });
+    }
+    await expect(after.orchestrator.revertState("run-2")).resolves.toBeUndefined();
+    const lines = log.records.filter((event) => event.op === "coding-runtime.undo-window");
+    expect(lines).toHaveLength(1);
+    expect(lines[0]).toMatchObject({
+      correlationId: correlationIdOrUnknown("run-1"),
+      extra: { runId: "run-1", event: "ended-with-keiko" },
+    });
+  });
+
+  it("distinguishes a stopped run from one stopped before a restart", async () => {
+    const run = heldRun(0);
+    await run.f.orchestrator.start(start);
+    await run.f.orchestrator.stop("run-1", { requestId: "run-1" });
+    expect(run.f.rows.get("run-1")?.state).toBe("cancelled");
+    await expect(run.f.orchestrator.revertState("run-1")).resolves.toMatchObject({
+      unavailable: "run-stopped",
+    });
+    const after = fixtureFrom({ seededRows: [...run.f.rows.values()] });
+    await expect(after.orchestrator.revertState("run-1")).resolves.toMatchObject({
+      unavailable: "keiko-restarted",
+    });
+  });
+
+  it("does not call a run restarted that this Keiko is still settling", async () => {
+    const run = heldRun(0);
+    await run.f.orchestrator.start(start);
+    const running = run.f.rows.get("run-1");
+    if (running === undefined) throw new Error("the run has no row");
+    // The stored row ends first; what the process remembers of the run follows a moment later.
+    run.f.rows.set("run-1", { ...running, state: "succeeded" });
+
+    await expect(run.f.orchestrator.revertState("run-1")).resolves.toBeUndefined();
+    expect(windowLines(run)).toEqual([]);
+  });
 
   it("stops a pending Undo hold on the first incomplete rollback", async () => {
     const run = heldRun();

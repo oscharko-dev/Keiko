@@ -14,6 +14,7 @@ import type {
   CodingWorkbenchRuntimeRevertAction,
   CodingWorkbenchRuntimeRevertState,
   CodingWorkbenchRuntimeRevertUnavailable,
+  CodingWorkbenchRuntimeRevertRunUnavailable,
   CodingWorkbenchRuntimeUnattributedFiles,
 } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime-api";
 
@@ -55,8 +56,8 @@ export interface CodingWorkbenchRevertBarProps {
   ) => void;
   /** The last send was refused as an invalid intent; while a revert is unsettled this is why. */
   readonly sendRefused?: boolean;
-  /** LEGACY-WINDOWS-TOOLS: the route-wide reason for a changed turn on the direct profile. */
-  readonly unavailable?: boolean;
+  /** The reason Undo ended for this run, shown beside changed files. */
+  readonly unavailable?: CodingWorkbenchRuntimeRevertRunUnavailable | undefined;
 }
 
 // What an undo of an index-only turn did, said as it happened: the paths it put back, and the
@@ -240,13 +241,14 @@ function UnsettledNotice({ sendRefused }: { readonly sendRefused: boolean }): Re
   );
 }
 
-function UndoUnavailableNotice({
-  reason,
-}: {
-  readonly reason: CodingWorkbenchRuntimeRevertUnavailable;
-}): ReactNode {
+type UndoReason =
+  CodingWorkbenchRuntimeRevertRunUnavailable | CodingWorkbenchRuntimeRevertUnavailable;
+
+function UndoUnavailableNotice({ reason }: { readonly reason: UndoReason }): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const InfoIcon = Icons.info;
+  const singleLine =
+    reason === "windows" || reason === "keiko-restarted" || reason === "run-stopped";
   return (
     <section
       className={styles.cmpRevert}
@@ -258,12 +260,12 @@ function UndoUnavailableNotice({
         compact
         announce
         icon={<InfoIcon size={18} />}
-        title={t(
-          reason === "windows"
-            ? "codingWorkbench.revert.unavailable.windows"
-            : "codingWorkbench.revert.unavailable.title",
-        )}
-        body={reason === "windows" ? undefined : t(`codingWorkbench.revert.unavailable.${reason}`)}
+        title={
+          singleLine
+            ? t(`codingWorkbench.revert.unavailable.${reason}`)
+            : t("codingWorkbench.revert.unavailable.title")
+        }
+        body={singleLine ? undefined : t(`codingWorkbench.revert.unavailable.${reason}`)}
       />
     </section>
   );
@@ -271,9 +273,10 @@ function UndoUnavailableNotice({
 
 function undoUnavailableReason(
   revert: CodingWorkbenchRuntimeRevertState | null,
-  unavailable: boolean | undefined,
-): CodingWorkbenchRuntimeRevertUnavailable | undefined {
-  return revert === null && unavailable === true ? "windows" : revert?.unavailable;
+  unavailable: CodingWorkbenchRuntimeRevertRunUnavailable | undefined,
+): UndoReason | undefined {
+  if (revert?.interrupted !== undefined) return undefined;
+  return revert === null ? unavailable : revert.unavailable;
 }
 
 /**

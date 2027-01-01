@@ -700,13 +700,37 @@ describe("CodingWorkbenchRevertBar refused send while unsettled", () => {
 describe("CodingWorkbenchRevertBar where the system has no Undo", () => {
   it("says so in one calm line, politely announced, with nothing to press", async () => {
     const view = render(
-      <CodingWorkbenchRevertBar revert={null} unavailable busy={false} onRevert={vi.fn()} />,
+      <CodingWorkbenchRevertBar
+        revert={null}
+        unavailable="windows"
+        busy={false}
+        onRevert={vi.fn()}
+      />,
     );
 
     expect(screen.getByRole("status")).toHaveTextContent("Undo isn't available on Windows.");
     expect(screen.queryByRole("alert")).toBeNull();
     expect(screen.queryByRole("button")).toBeNull();
     expect(await axe(view.container)).toHaveNoViolations();
+  });
+
+  it("explains that a restart of Keiko ended Undo", async () => {
+    const view = render(
+      <CodingWorkbenchRevertBar
+        revert={null}
+        unavailable="keiko-restarted"
+        busy={false}
+        onRevert={vi.fn()}
+      />,
+    );
+
+    const notice = screen.getByRole("status");
+    expect(notice).toHaveTextContent("You can’t undo the last request because Keiko restarted.");
+    expect(screen.queryByRole("button")).toBeNull();
+    expect(await axe(view.container)).toHaveNoViolations();
+    expect(DE_CODING_WORKBENCH_MESSAGES["codingWorkbench.revert.unavailable.keiko-restarted"]).toBe(
+      "Nach dem Neustart von Keiko kannst du die letzte Anfrage nicht mehr rückgängig machen.",
+    );
   });
 
   it("explains an unrecorded turn without offering a destructive action", async () => {
@@ -794,6 +818,19 @@ describe("CodingWorkbenchRevertBar after Keiko ended inside an undo", () => {
       unclear: { count: 0, paths: [] },
       ...change,
     },
+  });
+
+  it("shows only the interrupted Undo when a restart also ended Undo", () => {
+    render(
+      <CodingWorkbenchRevertBar
+        revert={{ ...left(), unavailable: "turn-not-recorded" }}
+        unavailable="keiko-restarted"
+        busy={false}
+        onRevert={vi.fn()}
+      />,
+    );
+    expect(screen.getByRole("status")).toHaveTextContent("Undo not finished");
+    expect(screen.getByRole("button", { name: "Finish undo" })).toBeVisible();
   });
 
   it("says how far the undo came and finishes it with one button", async () => {

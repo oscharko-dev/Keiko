@@ -1202,8 +1202,13 @@ export const handleCodingRuntimeRevertState = runChannelProjection(
     return {
       revert: publicRevertState(state, git),
       git,
-      // LEGACY-WINDOWS-TOOLS: only the direct profile supplies a route-wide Undo reason.
-      unavailable: codingUndoUnavailable(process.platform, productionOpenCodeToolProfile()),
+      // A pending write always takes precedence over a run-wide reason.
+      unavailable:
+        state?.interrupted !== undefined
+          ? undefined
+          : state?.unavailable === "keiko-restarted" || state?.unavailable === "run-stopped"
+            ? state.unavailable
+            : codingUndoUnavailable(process.platform, productionOpenCodeToolProfile()),
     };
   },
 );

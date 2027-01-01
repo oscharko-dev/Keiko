@@ -2777,6 +2777,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Der Pfad von Keikos Datenordner ist zu lang, um die früheren Dateiversionen zu speichern.",
   "codingWorkbench.revert.unavailable.turn-not-recorded":
     "Keiko konnte die Änderungen für diese Anfrage nicht aufzeichnen.",
+  "codingWorkbench.revert.unavailable.keiko-restarted":
+    "Nach dem Neustart von Keiko kannst du die letzte Anfrage nicht mehr rückgängig machen.",
+  "codingWorkbench.revert.unavailable.run-stopped":
+    "Der Lauf wurde gestoppt. Du kannst die letzte Anfrage nicht mehr rückgängig machen.",
   "codingWorkbench.revert.undo": "Letzte Anfrage rückgängig machen",
   "codingWorkbench.revert.undo.short": "Rückgängig machen",
   "codingWorkbench.revert.undo.confirm":

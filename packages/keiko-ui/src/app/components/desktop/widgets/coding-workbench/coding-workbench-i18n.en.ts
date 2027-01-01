@@ -2674,6 +2674,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The path of Keiko’s data folder is too long to save the previous file versions.",
   "codingWorkbench.revert.unavailable.turn-not-recorded":
     "Keiko couldn’t record the changes for this request.",
+  "codingWorkbench.revert.unavailable.keiko-restarted":
+    "You can’t undo the last request because Keiko restarted.",
+  "codingWorkbench.revert.unavailable.run-stopped":
+    "You can’t undo the last request because the run was stopped.",
   "codingWorkbench.revert.undo": "Undo last request",
   "codingWorkbench.revert.undo.short": "Undo",
   "codingWorkbench.revert.undo.confirm":
