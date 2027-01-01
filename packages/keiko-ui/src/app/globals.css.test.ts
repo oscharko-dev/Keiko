@@ -1619,6 +1619,23 @@ describe("uiux-fix A11Y — contrast fixes (WCAG 1.4.3)", () => {
     expect(activeBlock).toContain("box-shadow: inset 0 -2px 0 var(--accent)");
   });
 
+  it("sizes the shared actions menu from the menu tokens within the available frame", () => {
+    const menu = readStylesheet(
+      resolve(here, "components/desktop/widgets/shared/ActionsMenu.module.css"),
+    );
+    const reference = readFileSync(resolve(here, "../../../../design-system/tokens.html"), "utf8");
+    const width = menu.match(/--menu-min-width: [\d.]+rem/u)?.[0];
+    expect(width).toBeDefined();
+    expect(reference).toContain(`<code>${width}</code>`);
+    expect(menu).toContain(
+      "min-width: min(var(--menu-min-width, 100%), var(--actions-frame, 100vw))",
+    );
+    expect(menu).toContain("min-height: var(--control-height)");
+    expect(menu).toContain("padding: 0 var(--row-pad-x)");
+    expect(menu).toContain("border-radius: var(--radius-control)");
+    expect(menu).toContain("font-size: var(--text-body-sm)");
+  });
+
   it("keeps shared dropdown menus proportional to compact trigger buttons", () => {
     const headBlock = cssBlock(".ksel-menu-head");
     expect(headBlock).toContain("min-height: 26px");
