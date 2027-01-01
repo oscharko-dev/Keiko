@@ -36,7 +36,7 @@ packages/keiko-ui/src/app/components/desktop/Header.tsx
 components LayoutButton WorkspaceZoomTools HeaderTools HeaderImpl
 
 packages/keiko-ui/src/app/components/desktop/KeikoDesktop.tsx
-components KeikoDesktop
+components DesktopStartup KeikoDesktop
 
 packages/keiko-ui/src/app/components/desktop/LeftRail.module.css
 10 local .cmpCappedGroup

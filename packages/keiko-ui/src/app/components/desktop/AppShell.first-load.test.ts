@@ -3,7 +3,7 @@ import {
   assertWindowRenderRegistryComplete,
   missingWindowRenderTypes,
 } from "./windows/WindowsRegistry";
-import "./KeikoDesktop";
+import "./AppShell";
 
 it("loads window renderers with the first frame, even when it restores a saved window", async () => {
   expect(missingWindowRenderTypes().length).toBeGreaterThan(0);
