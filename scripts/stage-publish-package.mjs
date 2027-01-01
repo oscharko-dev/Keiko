@@ -94,9 +94,12 @@ function srcsetTargets(value) {
   while (rest.length > 0) {
     const url = /^[,\s]*([^\s,]\S*)/u.exec(rest);
     if (!url) break;
-    targets.push(url[1].replace(/,+$/u, ""));
+    const candidate = url[1];
+    let end = candidate.length;
+    while (candidate[end - 1] === ",") end -= 1;
+    targets.push(candidate.slice(0, end));
     rest = rest.slice(url[0].length);
-    if (!url[1].endsWith(",")) {
+    if (end === candidate.length) {
       const comma = rest.indexOf(",");
       if (comma < 0) break;
       rest = rest.slice(comma + 1);

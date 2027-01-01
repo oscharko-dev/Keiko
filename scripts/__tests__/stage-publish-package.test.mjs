@@ -492,6 +492,13 @@ describe("staged publish package", () => {
     expect(readFileSync(join(root, "README.md"), "utf8")).toBe(markdown);
   });
 
+  it("retains commas in a URL but consumes repeated candidate separators", () => {
+    const commas = ",".repeat(1_024);
+    expect(
+      findRelativeReadmeTargets(`<source srcset="https://example.com/a,b${commas} x,y.png 2x">`),
+    ).toEqual(["x,y.png"]);
+  });
+
   it("finds no relative target in the repository README that npm publishes", () => {
     const readme = readFileSync(join(import.meta.dirname, "..", "..", "README.md"), "utf8");
     expect(findRelativeReadmeTargets(readme)).toEqual([]);
