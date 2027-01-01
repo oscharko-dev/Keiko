@@ -114,6 +114,22 @@ function assertPublisher(signed, { repository, tag, sha, run }) {
     throw new Error("portable handoff belongs to another request");
 }
 
+function matchesDraft(release, signed) {
+  return (
+    release?.id === signed.release.releaseId &&
+    release.tag_name === signed.tag &&
+    release.target_commitish === signed.commit &&
+    release.draft === true &&
+    release.prerelease === false
+  );
+}
+
+function expectedAssets(release, drafts, step) {
+  if (drafts === undefined && !Array.isArray(release.assets)) return false;
+  const count = drafts === undefined ? release.assets.length : release.assetCount;
+  return count === 0 || (step === publishing && safeId(count));
+}
+
 function recordedDraft(read, signed, drafts, step) {
   const id = signed.release.releaseId;
   if (!safeId(id)) throw new Error("invalid draft identity");
@@ -121,16 +137,7 @@ function recordedDraft(read, signed, drafts, step) {
     drafts === undefined
       ? read("releases/" + String(id))
       : JSON.parse(drafts).find((draft) => draft.id === id);
-  const count = drafts === undefined ? release?.assets?.length : release?.assetCount;
-  if (
-    release?.id !== id ||
-    release.tag_name !== signed.tag ||
-    release.target_commitish !== signed.commit ||
-    release.draft !== true ||
-    release.prerelease !== false ||
-    (drafts === undefined && !Array.isArray(release.assets)) ||
-    !(count === 0 || (step === publishing && safeId(count)))
-  )
+  if (!matchesDraft(release, signed) || !expectedAssets(release, drafts, step))
     throw new Error("missing or changed private draft");
 }
 
