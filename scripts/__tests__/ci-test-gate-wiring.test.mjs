@@ -141,7 +141,9 @@ it("restores the stock container access before every hosted Windows OpenCode qua
       expect(steps[proof - 1], `${file}:${name}`).toEqual({
         name: "Restore the stock container access of the hosted Windows image",
         // The cross-platform matrix runs Windows-only proofs in its `full` leg alone (#4855).
-        if: file === "ci.yml" ? WINDOWS_FULL_LEG : "runner.os == 'Windows'",
+        if: ["ci.yml", "ci-simple.yml"].includes(file)
+          ? WINDOWS_FULL_LEG
+          : "runner.os == 'Windows'",
         shell: "pwsh",
         "timeout-minutes": 5,
         run: "./scripts/restore-hosted-windows-container-access.ps1",
@@ -149,6 +151,7 @@ it("restores the stock container access before every hosted Windows OpenCode qua
     }
   }
   expect(qualified.toSorted()).toEqual([
+    "ci-simple.yml:cross-platform-smoke",
     "ci.yml:cross-platform-smoke",
     "coding-workbench-customer-shape.yml:qualify-npm-runtime",
     "opencode-runtime-qualification.yml:qualify",
@@ -541,7 +544,11 @@ describe("CI test/gate wiring guard", () => {
       expect(entry.verifications, GOVERNED_RUNTIME_WORKFLOWS[index]).toBe(pins);
     }
     const total = (field) => counts.reduce((sum, entry) => sum + entry[field], 0);
-    expect(total("basePins")).toBe(1);
+    expect(
+      counts.flatMap((entry, index) =>
+        Array(entry.basePins).fill(GOVERNED_RUNTIME_WORKFLOWS[index]),
+      ),
+    ).toEqual([".github/workflows/ci.yml", ".github/workflows/ci-simple.yml"]);
     const nodeSetupCount = total("fixedPins") + total("basePins");
     const verificationCount = total("verifications");
     // The pins are recorded per workflow in docs/qa/workflow-node-lanes.generated.json instead of a

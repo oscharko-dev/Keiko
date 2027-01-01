@@ -1,0 +1,1324 @@
+name: CI comparison
+
+# A separate caller can pass a PR event without changing the production triggers.
+on:
+  workflow_dispatch:
+  workflow_call:
+    secrets:
+      SONAR_TOKEN:
+        required: false
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-simple-${{ github.event_name == 'pull_request' && github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+
+  secret-scan:
+    name: Branch, hotfix and secrets
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      GITLEAKS_VERSION: "8.30.1"
+      GITLEAKS_LINUX_X64_SHA256: "551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb"
+      GIT_ATTR_SOURCE: "4b825dc642cb6eb9a060e54bf8d69288fbee4904"
+      GITLEAKS_LOG_OPTS: "--text --no-textconv"
+    steps:
+      - name: Confirm dev branch gate
+        run: |
+          # A manual comparison has a separate name and grants no branch admission.
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]]; then exit 0; fi
+          case "${GITHUB_REF}:${GITHUB_BASE_REF}" in
+            refs/heads/dev: \
+            | refs/heads/epic/updater-reliability: \
+            | refs/heads/release/*: \
+            | refs/heads/gh-readonly-queue/dev/*: \
+            | *:dev \
+            | *:epic/updater-reliability \
+            | *:release/*)
+              echo "Protected or integration branch gate satisfied."
+              ;;
+            *)
+              echo "This gate is only valid for protected dev, integration, and release branches."
+              exit 1
+              ;;
+          esac
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - id: base-runtime
+        name: Read the exact Node pin from the checked-out toolchain gate
+        run: |
+          set -euo pipefail
+          pin=$(sed -nE 's/^export const EXPECTED_NODE_BASELINE = "([0-9]+\.[0-9]+\.[0-9]+)";$/\1/p' scripts/check-runtime-toolchain.mjs)
+          [[ "$pin" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || exit 1
+          echo "node=$pin" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: ${{ steps.base-runtime.outputs.node }}
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Fetch the merge only as data for the rule in the base checkout
+        if: github.event_name == 'pull_request'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.sha }}
+          path: candidate
+          persist-credentials: false
+          fetch-depth: 0
+      - name: Enforce hotfix restrictions with the base revision
+        if: github.event_name == 'pull_request'
+        env:
+          KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_SHA: ${{ github.sha }}
+          KEIKO_HEAD_REF: ${{ github.event.pull_request.head.ref }}
+          KEIKO_HEAD_REPOSITORY: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          git fetch --no-tags --no-recurse-submodules ./candidate "$KEIKO_CANDIDATE_SHA"
+          node scripts/check-hotfix-lane.mjs
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        id: initial-checkout
+        timeout-minutes: 2
+        continue-on-error: true
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - name: Retry checkout once
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: ${{ !cancelled() && steps.initial-checkout.outcome == 'failure' }}
+        timeout-minutes: 2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.event.pull_request.head.sha || github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Install the checksum-pinned Gitleaks OSS binary
+        run: |
+          set -euo pipefail
+          archive="${RUNNER_TEMP}/gitleaks.tar.gz"
+          curl --fail --silent --show-error --location --proto '=https' --proto-redir '=https' \
+            --retry 3 --retry-all-errors \
+            "https://github.com/gitleaks/gitleaks/releases/download/v${GITLEAKS_VERSION}/gitleaks_${GITLEAKS_VERSION}_linux_x64.tar.gz" \
+            --output "$archive"
+          echo "${GITLEAKS_LINUX_X64_SHA256}  ${archive}" | sha256sum --check --strict
+          tar -xzf "$archive" -C "$RUNNER_TEMP" gitleaks
+          "${RUNNER_TEMP}/gitleaks" version
+      - name: Resolve immutable quality range
+        id: quality-range
+        env:
+          QUALITY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          QUALITY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          QUALITY_FALLBACK_BASE_REF: origin/dev
+        run: |
+          node scripts/resolve-quality-range.mjs >> "$GITHUB_OUTPUT"
+      - name: Reject secrets introduced anywhere in the pull-request history
+        env:
+          QUALITY_BASE_SHA: ${{ steps.quality-range.outputs.base }}
+          QUALITY_HEAD_SHA: ${{ steps.quality-range.outputs.head }}
+        run: |
+          "${RUNNER_TEMP}/gitleaks" git --redact=100 --no-banner --timeout=120 \
+            --log-opts="${GITLEAKS_LOG_OPTS} ${QUALITY_BASE_SHA}..${QUALITY_HEAD_SHA}" .
+      - name: Reject secrets the squash merge would introduce
+        env:
+          QUALITY_BASE_SHA: ${{ steps.quality-range.outputs.base }}
+          QUALITY_HEAD_SHA: ${{ steps.quality-range.outputs.head }}
+          GIT_AUTHOR_NAME: keiko-ci
+          GIT_AUTHOR_EMAIL: ci@keiko.invalid
+          GIT_COMMITTER_NAME: keiko-ci
+          GIT_COMMITTER_EMAIL: ci@keiko.invalid
+        run: |
+          set -euo pipefail
+          tree=$(git rev-parse "${QUALITY_HEAD_SHA}^{tree}")
+          squash=$(git commit-tree "$tree" -p "${QUALITY_BASE_SHA}" -m "squash-equivalent secret scan probe")
+          echo "Scanning the squash-equivalent commit ${squash} (${QUALITY_BASE_SHA}..${squash})."
+          "${RUNNER_TEMP}/gitleaks" git --redact=100 --no-banner --timeout=120 \
+            --log-opts="${GITLEAKS_LOG_OPTS} ${QUALITY_BASE_SHA}..${squash}" .
+
+  quality:
+    name: Quality (${{ matrix.check }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 75
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [core, lint-1, lint-2, duplication, rules, advice, records]
+    continue-on-error: ${{ matrix.check == 'advice' }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Setup Linux sandbox isolation
+        if: matrix.check == 'core'
+        uses: ./.github/actions/setup-sandbox-isolation
+      - name: Enforced sandbox egress proof (ADR-0043 / #1202)
+        if: matrix.check == 'core'
+        run: |
+          npm --workspace @oscharko-dev/keiko-contracts run build
+          npm --workspace @oscharko-dev/keiko-sandbox run build
+          npm --workspace @oscharko-dev/keiko-sandbox test
+      - name: Verify Keiko Editor package
+        if: matrix.check == 'core'
+        run: |
+          npm --workspace @oscharko-dev/keiko-editor run build
+          npm --workspace @oscharko-dev/keiko-editor run typecheck
+          npm --workspace @oscharko-dev/keiko-editor test
+      - run: npm run typecheck
+        if: matrix.check == 'core'
+      - name: Generated and derived files are current
+        if: matrix.check == 'core'
+        run: npm run verify:generated
+      - name: Check types, dependencies, repository policies and formatting
+        if: matrix.check == 'core'
+        run: |
+          npm run check:version-consistency
+          npm run check:dependency-hygiene
+          npm run check:eslint-lane
+          npm run check:dependency-currency
+          npm run check:osv-waiver-scope
+          npm run check:knip
+          npm run check:browser-baseline
+          npm run check:external-quality-config
+          npm run check:release-required-workflows
+          npm run check:portable-approvals
+          npm run check:git-client-evidence
+          npm run format:check
+      - name: SonarJS rules on the changed files
+        if: matrix.check == 'core' && github.event_name == 'pull_request'
+        env:
+          KEIKO_NEW_CODE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: npm run check:sonar-rules -- --scope=changed
+      - name: UI i18n guard
+        if: matrix.check == 'core'
+        env:
+          KEIKO_I18N_GUARD_BASE_REF: ${{ github.base_ref }}
+          KEIKO_I18N_GUARD_BASE_SHA: ${{ github.event.before }}
+        run: |
+          npm run check:ui-i18n
+      - name: Check documentation and workflow structure on the full tree
+        if: matrix.check == 'records'
+        run: |
+          npm run check:editor-doc-links
+          node --input-type=module <<'NODE'
+          import { readFileSync, readdirSync } from "node:fs";
+          import { parse } from "yaml";
+          for (const file of readdirSync(".github/workflows").filter(name => name.endsWith(".yml"))) {
+            if (!parse(readFileSync(".github/workflows/" + file, "utf8"))?.jobs) throw new Error(file);
+          }
+          NODE
+      - name: Check architecture decisions and instrument register
+        if: matrix.check == 'core'
+        run: |
+          npm run check:adr-index
+          npm run check:instrument-register
+      - name: End-to-end suite wiring gate (#2629, #2955)
+        if: matrix.check == 'core'
+        run: npm run check:e2e-suite-wiring
+      - name: Quality Intelligence supply-chain gate
+        if: matrix.check == 'core'
+        run: npm run check:qi-supply-chain
+      - name: Workspace search and Pod keyword coverage latency gate (enterprise retrieval M3)
+        if: matrix.check == 'core'
+        run: npm run check:retrieval-latency
+      - name: Retrieval quality gate (enterprise retrieval M4)
+        if: matrix.check == 'core'
+        run: npm run check:retrieval-quality
+      - name: Connected retrieval scale gate (epic #4429)
+        if: matrix.check == 'core'
+        timeout-minutes: 15
+        run: npm run check:retrieval-scale
+      - name: Grounded retrieval quality gate (RB-5, GEN-AI-RELEASE-GATE-001)
+        if: matrix.check == 'core'
+        run: npm run check:grounded-retrieval-quality
+      - name: Grounded retrieval latency gate (audit KEIKO-0053)
+        if: matrix.check == 'core'
+        timeout-minutes: 15
+        run: npm run check:grounded-retrieval-latency
+      - name: Grounded faithfulness gate (RB-4, GEN-AI-EVAL-003)
+        if: matrix.check == 'core'
+        run: npm run check:grounded-faithfulness
+      - name: Grounded entailment gate (Knowledge M1.2, Issue #2563)
+        if: matrix.check == 'core'
+        run: npm run check:grounded-entailment
+      - name: Provision the USearch HNSW runtime (Epic #2556)
+        if: matrix.check == 'core'
+        run: npm run provision:usearch
+      - name: Verify local paths, timezone and runtime selection (Linux)
+        if: matrix.check == 'core'
+        env:
+          TZ: Europe/Berlin
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          packages/keiko-server/src/knowledge-chat-turn.test.ts
+          packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts
+          packages/keiko-memory-capture/src/salience.test.ts
+          packages/keiko-memory-capture/src/stated-validity.test.ts
+          packages/keiko-git/src/git-executable.test.ts
+          packages/keiko-sandbox/src/native-build-toolchain.test.ts
+          scripts/__tests__/host-executable.test.mjs
+          scripts/__tests__/github-native-https.test.mjs
+          scripts/__tests__/host-npm-invocation.test.mjs
+          scripts/__tests__/check-activity-log.test.mjs
+          scripts/__tests__/qualify-npm-folder-package.test.mjs
+      - name: Activity Log implementation gate
+        if: matrix.check == 'core'
+        run: npm run check:activity-log
+      - name: Knowledge M2 closeout gate (Knowledge M2.8, Epic #2556)
+        if: matrix.check == 'core'
+        run: npm run check:knowledge-m2-closeout
+      - name: Context quality gate (ADR-0052, context-engineering PR1)
+        if: matrix.check == 'core'
+        run: npm run check:context-quality
+      - name: Lint the repository
+        if: startsWith(matrix.check, 'lint-')
+        run: npm run lint
+        env:
+          NODE_OPTIONS: --max-old-space-size=12288
+          KEIKO_LINT_LEG: ${{ matrix.check == 'lint-1' && '1' || '2' }}
+      - name: Resolve immutable quality range
+        if: matrix.check == 'duplication'
+        id: quality-range
+        env:
+          QUALITY_BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.merge_group.base_sha || github.event.before }}
+          QUALITY_HEAD_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          QUALITY_FALLBACK_BASE_REF: origin/dev
+        run: |
+          node scripts/resolve-quality-range.mjs >> "$GITHUB_OUTPUT"
+      - name: Reject semantic clone groups introduced by this change
+        if: matrix.check == 'duplication'
+        env:
+          QUALITY_BASE_SHA: ${{ steps.quality-range.outputs.base }}
+        run: npm run check:semantic-duplication -- --changed-since "$QUALITY_BASE_SHA"
+      - run: npm run build:packages
+        if: matrix.check == 'rules' && github.event_name == 'pull_request'
+      - name: SonarJS rules over every source file after a rule engine change
+        if: matrix.check == 'rules' && github.event_name == 'pull_request'
+        env:
+          KEIKO_NEW_CODE_BASE_REF: ${{ github.event.pull_request.base.sha }}
+        run: npm run check:sonar-rules -- --scope=engine
+      - name: Build the packages for the local analyzer
+        if: matrix.check == 'advice' && github.event_name == 'pull_request' && github.base_ref == 'dev'
+        run: npm run build:packages
+      - name: Report Sonar findings on new lines
+        if: matrix.check == 'advice' && github.event_name == 'pull_request' && github.base_ref == 'dev'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set +e
+          sudo sysctl -w vm.max_map_count=262144
+          timeout 12m ./docker/gates/run-sonar.sh --base "$BASE_SHA" --new-lines 2>&1 | tee "$RUNNER_TEMP/local-sonar.log"
+          status=${PIPESTATUS[0]}
+          if grep -Eq '^local-sonar: (PASS|[0-9]+ finding)' "$RUNNER_TEMP/local-sonar.log"; then
+            exit "$status"
+          fi
+          echo "::warning title=Sonar early signal::Not measured, the analyzer did not finish. SonarCloud still decides."
+      - run: npm run build:packages
+        if: matrix.check == 'records'
+      - run: npm run check:perf-evidence
+        if: matrix.check == 'records' && github.event_name == 'push'
+      - run: npm run check:perf-evidence:coding-runtime
+        if: matrix.check == 'records' && github.event_name == 'push'
+      - run: npm run check:tool-catalog-performance
+        if: matrix.check == 'records' && github.event_name == 'push'
+      - name: Validate release impact
+        if: matrix.check == 'records'
+        run: npm run check:release-impact
+      - name: Check committed measurement readers
+        if: matrix.check == 'records'
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          scripts/__tests__/coding-issue-journey-functional-evidence.test.mjs
+          scripts/__tests__/coding-runtime-performance-reference.test.mjs
+          scripts/__tests__/instrument-msa.test.mjs
+          scripts/__tests__/tool-catalog-conformance.test.mjs
+          scripts/__tests__/tool-catalog-portable-evidence.test.mjs
+
+  coverage:
+    name: Coverage (${{ matrix.suite }} ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { suite: packages, shard: 1 }
+          - { suite: packages, shard: 2 }
+          - { suite: packages, shard: 3 }
+          - { suite: packages, shard: 4 }
+          - { suite: packages, shard: 5 }
+          - { suite: packages, shard: 6 }
+          - { suite: packages, shard: 7 }
+          - { suite: packages, shard: 8 }
+          - { suite: packages, shard: 9 }
+          - { suite: packages, shard: 10 }
+          - { suite: packages, shard: 11 }
+          - { suite: packages, shard: 12 }
+          - { suite: packages, shard: 13 }
+          - { suite: packages, shard: 14 }
+          - { suite: scripts, shard: 1 }
+          - { suite: scripts, shard: 2 }
+          - { suite: scripts, shard: 3 }
+          - { suite: ui, shard: 1 }
+          - { suite: ui, shard: 2 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Setup Linux sandbox isolation
+        uses: ./.github/actions/setup-sandbox-isolation
+      - name: Restore the provisioned USearch runtime
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: .usearch
+          key: usearch-${{ runner.os }}-${{ hashFiles('scripts/provision-usearch.mjs', 'packages/keiko-local-knowledge/src/retrieval/usearch-runtime-manifest.ts') }}
+      - name: Provision the USearch HNSW runtime (Epic #2556)
+        run: npm run provision:usearch
+      - name: Build internal packages so workspace dist resolves
+        if: matrix.suite == 'ui'
+        run: npm run build:packages
+      - name: Provision the search helper for the full package tests
+        if: matrix.suite == 'packages'
+        run: npm run provision:ripgrep
+      - name: Measure package coverage shard
+        if: matrix.suite == 'packages'
+        env:
+          KEIKO_TEST_FAILURE_REPORT: ${{ runner.temp }}/ci-test-failures/packages-${{ matrix.shard }}.json
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: npm run test:coverage:packages:shard -- --shard=${{ matrix.shard }}/14 --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs
+      - name: Measure script coverage shard
+        if: matrix.suite == 'scripts'
+        env:
+          KEIKO_TEST_FAILURE_REPORT: ${{ runner.temp }}/ci-test-failures/scripts-${{ matrix.shard }}.json
+        run: npm run test:coverage:scripts:shard -- --shard=${{ matrix.shard }}/3 --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs
+      - name: Measure keiko-ui coverage
+        if: matrix.suite == 'ui'
+        env:
+          KEIKO_TEST_FAILURE_REPORT: ${{ runner.temp }}/ci-test-failures/ui-${{ matrix.shard }}.json
+        run: npm run test:coverage:ui -- --shard=${{ matrix.shard }}/2 --reporter=blob --reporter=default --reporter=github-actions --reporter=./scripts/lib/ci-test-failure-reporter.mjs
+      - name: Upload the coverage blob for this shard
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-blob-${{ matrix.suite }}-${{ matrix.shard }}
+          path: .vitest-reports/blob-*.json
+          include-hidden-files: true
+          if-no-files-found: error
+          retention-days: 1
+      - name: Upload full-run failure inventory
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ci-test-failures-${{ matrix.suite }}-${{ matrix.shard }}
+          path: ${{ runner.temp }}/ci-test-failures/*.json
+          if-no-files-found: ignore
+          overwrite: true
+          retention-days: 7
+
+  coverage-sonar:
+    name: Comparison coverage and SonarCloud
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    needs: coverage
+    concurrency:
+      group: ci-simple-sonar-${{ github.event_name == 'pull_request' && format('pr-{0}', github.event.pull_request.number) || github.run_id }}
+      cancel-in-progress: false
+    if: ${{ !cancelled() }}
+    permissions:
+      actions: read
+      contents: read
+      pull-requests: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - name: Download full-run failure inventories
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: ci-test-failures-*
+          merge-multiple: true
+          path: ${{ runner.temp }}/ci-test-failures
+      - name: Require all coverage jobs to succeed
+        env:
+          RESULT: ${{ needs.coverage.result }}
+        run: test "$RESULT" = success
+      - run: npm ci --ignore-scripts
+      - name: Download package coverage shard evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: .vitest-reports
+          pattern: coverage-blob-packages-*
+          merge-multiple: true
+      - name: Download UI coverage shards
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: coverage-blob-ui-*
+          path: .vitest-reports-ui
+          merge-multiple: true
+      - name: Download script coverage shard evidence
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: .vitest-reports-scripts
+          pattern: coverage-blob-scripts-*
+          merge-multiple: true
+      - name: Require each Vitest report by index and suite size
+        run: |
+          set -euo pipefail
+          require_shards() {
+            local suite=$1 count=$2 dir=".vitest-reports-$1" i
+            if [[ "$suite" == packages ]]; then dir=.vitest-reports; fi
+            for ((i=1; i<=count; i++)); do
+              [[ -s "$dir/blob-$i-$count.json" ]] || { echo "Missing $suite $i/$count"; exit 1; }
+            done
+            [[ $(find "$dir" -maxdepth 1 -type f | wc -l) -eq "$count" ]]
+          }
+          require_shards packages 14
+          require_shards scripts 3
+          require_shards ui 2
+      - name: Reassemble merged package coverage
+        env:
+          NODE_OPTIONS: --max-old-space-size=3072
+        run: npm run test:coverage:packages:merge
+      - name: Reassemble merged script coverage
+        run: npm run test:coverage:scripts:merge
+      - name: Reassemble merged UI coverage
+        run: node node_modules/vitest/vitest.mjs run --config packages/keiko-ui/vitest.coverage.config.ts --coverage --mergeReports=.vitest-reports-ui
+      - name: Discard the shard blobs now that the merged coverage exists
+        run: rm -rf .vitest-reports .vitest-reports-scripts .vitest-reports-ui
+      - name: Coverage quality gates
+        run: npm run check:coverage:quality
+      - name: Check coverage on new code
+        if: github.event_name == 'pull_request'
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: npm run check:coverage:new-code -- --base="$BASE_SHA"
+      - name: Verify governed Sonar analysis scope
+        run: npm run check:sonar-scope
+      - name: Verify changed production sources are mapped into LCOV
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-lcov-source-mapping.mjs --base "$BASE_SHA" --head "$HEAD_SHA"
+      - name: Scope the SonarCloud pull-request analysis to the changed files
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' }}
+        id: sonar-pull-request-scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SONAR_TOKEN_AVAILABLE: ${{ secrets.SONAR_TOKEN != '' }}
+          SONAR_TOKEN_EXPECTED: ${{ github.event.pull_request.head.repo.full_name == github.repository && github.event.pull_request.user.login != 'dependabot[bot]' }}
+        run: >-
+          node scripts/sonar-pull-request-scope.mjs
+          --base "$BASE_SHA"
+          --head "$HEAD_SHA"
+          --directory "$RUNNER_TEMP/sonar-pull-request-scope"
+      - name: Resolve project version for SonarCloud
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
+        id: sonar-version
+        run: echo "version=$(node -p "require('./package.json').version")" >> "$GITHUB_OUTPUT"
+      - name: Restore the pinned Sonar Scanner CLI archive
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}/sonar-scanner-cli.zip
+          key: sonar-scanner-cli-8.1.0.6389-linux-x64-bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b
+      - name: Download Sonar Scanner CLI
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
+        run: |
+          set -euo pipefail
+          scanner_zip="$RUNNER_TEMP/sonar-scanner-cli.zip"
+          if [ ! -f "$scanner_zip" ]; then
+            curl --proto '=https' -sSfL -o "$scanner_zip" "https://binaries.sonarsource.com/Distribution/sonar-scanner-cli/sonar-scanner-cli-8.1.0.6389-linux-x64.zip"
+          fi
+          echo "bb8f709f9cb73352f8d1260a3b3c506c0f41146754bc630762c126d795499d0b  $scanner_zip" | sha256sum --check
+          unzip -q "$scanner_zip" -d "$RUNNER_TEMP"
+          echo "SONAR_SCANNER_HOME=$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64" >> "$GITHUB_ENV"
+      - name: Build the packages for the SonarCloud scanner
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
+        run: npm run build:packages
+      - name: SonarCloud CI-based analysis (ADR-0131 / ADR-0134)
+        if: ${{ github.event_name == 'pull_request' && github.base_ref == 'dev' && steps.sonar-pull-request-scope.outputs.scan == 'true' }}
+        id: sonar-scan
+        env:
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+          STEPS_SONAR_VERSION_OUTPUTS_VERSION: ${{ steps.sonar-version.outputs.version }}
+          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SONAR_SCANNER_OPTS: "-Xmx512m"
+          SONAR_SCANNER_JAVA_OPTS: "-Xmx6144m"
+        run: |
+          echo "started=$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> "$GITHUB_OUTPUT"
+          sudo fallocate -l 8G /sonar-extra.swap
+          sudo chmod 600 /sonar-extra.swap
+          sudo mkswap /sonar-extra.swap >/dev/null
+          sudo swapon /sonar-extra.swap
+          free -m
+          scope_args=()
+          if [ "$GITHUB_EVENT_NAME" = "pull_request" ]; then
+            scope_file="$RUNNER_TEMP/sonar-pull-request-scope/scanner.args"
+            if [ -f "$scope_file" ]; then
+              while IFS= read -r scope_arg; do
+                scope_args+=("$scope_arg")
+              done < "$scope_file"
+            fi
+            case "${scope_args[0]:-}" in
+              -Dsonar.inclusions=?*) ;;
+              *)
+                echo "The pull-request analysis has no changed-file scope; refusing a whole-project scan."
+                exit 1
+                ;;
+            esac
+          fi
+          for attempt in 1 2 3; do
+            set +e
+            timeout --kill-after=60s 45m "$SONAR_SCANNER_HOME/bin/sonar-scanner" \
+              -Dsonar.projectBaseDir="$GITHUB_WORKSPACE" \
+              -Dsonar.projectVersion="${STEPS_SONAR_VERSION_OUTPUTS_VERSION}" \
+              -Dsonar.scm.revision="${SONAR_HEAD_SHA}" \
+              -Dsonar.analysisCache.enabled=false \
+              -Dsonar.sensor.cache.enable=false \
+              -Dsonar.qualitygate.wait=true \
+              -Dsonar.working.directory="$RUNNER_TEMP/sonar-work" \
+              ${scope_args[@]+"${scope_args[@]}"} \
+              2>&1 | tee "$RUNNER_TEMP/sonar-scanner.log"
+            scanner_status=${PIPESTATUS[0]}
+            set -e
+            if [ "$scanner_status" -eq 0 ]; then
+              break
+            fi
+            if [ "$scanner_status" -eq 124 ]; then
+              echo "Scanner attempt $attempt exceeded its 45-minute bound."
+            elif ! grep -qE "Gateway Timeout|Bad Gateway|Service (Temporarily )?Unavailable|Failed to query JRE metadata|connect timed out|Connection reset|Quality Gate check timeout exceeded|failed with HTTP 5[0-9]{2}|HttpTimeoutException" "$RUNNER_TEMP/sonar-scanner.log"; then
+              break
+            fi
+            if [ "$attempt" -lt 3 ]; then
+              echo "Transient SonarCloud failure (attempt $attempt); retrying after backoff."
+              sleep $((attempt * 30))
+            fi
+          done
+          exit "$scanner_status"
+      - name: Verify Sonar changed-file analysis log
+        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}
+        run: node scripts/check-sonar-analysis-log.mjs --log "$RUNNER_TEMP/sonar-scanner.log"
+      - name: Verify SonarCloud Banking Grade pull-request evidence
+        if: ${{ always() && steps.sonar-scan.outcome != 'skipped' && github.event_name == 'pull_request' }}
+        env:
+          SONAR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          SONAR_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          SONAR_PULL_REQUEST: ${{ github.event.pull_request.number }}
+          SONAR_SCAN_STARTED_AT: ${{ steps.sonar-scan.outputs.started }}
+          SONAR_TOKEN: ${{ secrets.SONAR_TOKEN }}
+        run: node scripts/check-sonar-pr-quality-gate.mjs
+      - name: Hand the merged coverage to the dev SonarCloud analysis
+        if: ${{ github.event_name == 'workflow_dispatch' || (github.event_name == 'push' && github.ref == 'refs/heads/dev') }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sonar-dev-coverage
+          path: |
+            coverage/packages/lcov.info
+            coverage/scripts/lcov.info
+            packages/keiko-ui/coverage/lcov.info
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 7
+
+  mac:
+    name: Local Mac (${{ matrix.check }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 35
+    strategy:
+      fail-fast: false
+      matrix:
+        check: [mac-arm64-smoke, mac-arm64-secure-read]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          ref: ${{ github.sha }}
+          fetch-depth: 0
+      - id: decide
+        name: Ask the verifier of dev whether a proof can count
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+        run: |
+          git show refs/remotes/origin/dev:scripts/verify-mac-proof.mjs > "$RUNNER_TEMP/verify-mac-proof.mjs"
+          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA"
+      - name: Confirm accepted measurements with the trusted verifier
+        if: contains(fromJSON(steps.decide.outputs.covered || '[]'), matrix.check)
+        env:
+          CHECK: ${{ matrix.check }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha || github.event.before || github.sha }}
+          WAIT_MINUTES: ${{ github.event_name == 'pull_request' && (matrix.check == 'mac-arm64-smoke' && '30' || '20') || '0' }}
+        run: |
+          node "$RUNNER_TEMP/verify-mac-proof.mjs" --base "$BASE_SHA" --require "$CHECK" --await "$CHECK" --wait-minutes "$WAIT_MINUTES"
+          grep -q "^covered=.*\"$CHECK\"" "$GITHUB_OUTPUT"
+      - name: Report a missing local measurement
+        env:
+          CHECK: ${{ matrix.check }}
+        if: ${{ !contains(fromJSON(steps.decide.outputs.covered || '[]'), matrix.check) }}
+        run: |
+          echo "Mac measurement deferred for $CHECK. Require the local run before merge." >> "$GITHUB_STEP_SUMMARY"
+          echo "::warning::Mac measurement deferred. Merge only after the local Mac run."
+
+  portable-secure-read:
+    name: Secure read (${{ matrix.platform_target }})
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { platform_target: linux-x64, runner: ubuntu-latest }
+          - { platform_target: windows-x64, runner: windows-latest }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Install the pinned Windows runtime toolchain
+        if: runner.os == 'Windows'
+        timeout-minutes: 30
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
+      - name: Compile and functionally qualify the real secure-read helper
+        run: node scripts/qualify-portable-secure-read.mjs ${{ matrix.platform_target }}
+      - name: Build the packages the native quality gate loads
+        if: runner.os == 'Windows'
+        run: npm run build:packages
+      - uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        if: runner.os == 'Windows'
+        with:
+          dotnet-version: "8.0.x"
+      - name: Verify productive native sources on Windows
+        if: runner.os == 'Windows'
+        run: npm run check:native:windows
+
+  cross-platform-smoke:
+    name: Windows (${{ matrix.leg }})
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    timeout-minutes: 105
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [full, install, install-optional]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Typecheck the complete package graph
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: npm run typecheck
+      - name: Provision the approved USearch native runtime
+        run: npm run provision:usearch
+      - name: Verify local paths, timezone and runtime selection on this OS
+        if: matrix.leg == 'full'
+        env:
+          TZ: Europe/Berlin
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          packages/keiko-server/src/knowledge-chat-turn.test.ts
+          packages/keiko-server/src/editor/verificationRuntimeTarget.test.ts
+          packages/keiko-memory-capture/src/salience.test.ts
+          packages/keiko-memory-capture/src/intent-explicit-stated-end.test.ts
+          packages/keiko-git/src/git-executable.test.ts
+          packages/keiko-sandbox/src/native-build-toolchain.test.ts
+          scripts/__tests__/host-executable.test.mjs
+          scripts/__tests__/github-native-https.test.mjs
+          scripts/__tests__/host-npm-invocation.test.mjs
+          scripts/__tests__/check-activity-log.test.mjs
+          scripts/__tests__/qualify-npm-folder-package.test.mjs
+      - name: Build
+        run: npm run build
+      - name: Prepare packaged CLI
+        run: npm run prepare:bin
+      - name: Build UI (static export)
+        if: matrix.leg != 'full'
+        run: npm run build:ui
+      - name: Prepare trusted Corepack from the locked dependency tree
+        shell: bash
+        run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
+      - name: Put the Windows install smoke on the fast drive
+        if: runner.os == 'Windows' && matrix.leg != 'full'
+        shell: bash
+        run: printf 'TEMP=%s\nTMP=%s\n' "$RUNNER_TEMP" "$RUNNER_TEMP" >> "$GITHUB_ENV"
+      - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130)
+        if: matrix.leg != 'full'
+        timeout-minutes: 10
+        run: npm run provision:smoke
+      - name: "Installable-package smoke (Issue #169 AC2 / #284 AC4 cross-platform)"
+        if: matrix.leg == 'install'
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: npm run smoke:install
+      - name: Check Windows upgrade with the previous release and this checkout
+        if: github.event_name == 'pull_request' && matrix.leg == 'install' && runner.os == 'Windows'
+        shell: bash
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          CUT_SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$CUT_SHA"
+          from=$(git show "$BASE_SHA:package.json" | node -pe 'JSON.parse(require("node:fs").readFileSync(0, "utf8")).version')
+          to=$(node -p 'require("./package.json").version')
+          test -n "$from"
+          if [[ "$from" == "$to" ]]; then exit 0; fi
+          node node_modules/@playwright/test/cli.js install chromium
+          npm run lab:upgrade -- --from "$from" --to checkout --out "$RUNNER_TEMP/keiko-cut-update"
+      - name: Installable-package smoke with native optional dependencies
+        if: matrix.leg == 'install-optional'
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: npm run smoke:install:optional
+      - name: Verify the Windows portable handoff protocol fixture
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-server/src/update-portable-handoff-plan.test.ts packages/keiko-server/src/update-portable-handoff-receipts.test.ts
+      - name: Verify Git executable Windows reparse containment
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: node scripts/__tests__/windows-git-reparse-smoke.mjs
+      - name: Verify Windows workbench checkout binding
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-server/src/task-workspace/local-checkout.test.ts
+      - name: Verify Windows owner-private file inspection and named pipe refusal
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        shell: pwsh
+        run: |
+          $report = Join-Path $env:GITHUB_WORKSPACE 'owner-private-windows.json'
+          $cases = 'the Windows owner-private check through an injected inspection|refuses a named pipe without connecting to its server'
+          node node_modules/vitest/vitest.mjs run packages/keiko-server/src/ownerPrivateStateFile.test.ts -t $cases --reporter=default --reporter=json --outputFile="$report"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          node scripts/check-vitest-report-ran.mjs "$report" --select $cases
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if ((Get-Content -Raw -LiteralPath $report | ConvertFrom-Json).numPassedTests -lt 4) {
+            throw 'The Windows owner-private check requires all four cases.'
+          }
+      - name: Verify the npm proxy userconfig custody on Windows
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-verification/src/registryEgressUserconfig.windows.real.test.ts
+      - name: Verify the browser opener's stdin handoff on Windows
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-url-opener.windows.real.test.ts
+      - name: Verify the Windows checks under PowerShell script rules
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: node node_modules/vitest/vitest.mjs run packages/keiko-security/src/windows-constrained-language.windows.real.test.ts
+      - name: Verify the same Windows checks as a standard user
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        shell: powershell
+        run: ./scripts/testing/run-windows-suite-as-standard-account.ps1 -Suite packages/keiko-security/src/windows-constrained-language.windows.real.test.ts
+      - name: Verify atomic replacement of existing files on NTFS
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          packages/keiko-tools/src/writer.test.ts
+          --testNamePattern 'real NTFS'
+      - name: Verify Windows path and watch pins
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          packages/keiko-verification/src/plan.test.ts
+          packages/keiko-server/src/store/paths.test.ts
+          packages/keiko-git/src/resolve.test.ts
+          packages/keiko-memory-vault/src/paths.test.ts
+          packages/keiko-server/src/editor/watch/workspaceWatchService.test.ts
+          --testNamePattern '^(?!.*link)'
+      - name: Verify recursive search suites on Windows
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        run: >-
+          node node_modules/vitest/vitest.mjs run
+          packages/keiko-workspace/src/discovery
+          packages/keiko-workspace/src/repoSearch.
+          packages/keiko-workspace/src/workspaceIndex
+          packages/keiko-workspace/src/workspacePathDiscovery
+          packages/keiko-workspace/src/realpath.
+          packages/keiko-workspace/src/fs.
+          packages/keiko-workspace/src/ignore.
+          packages/keiko-local-knowledge/src/discovery/walk.test.ts
+          packages/keiko-server/src/files
+          packages/keiko-server/src/grounded-metadata-intake.test.ts
+      - name: Smoke the Windows command spawn wrapper
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        timeout-minutes: 10
+        run: node scripts/__tests__/windows-cmd-spawn-smoke.mjs
+      - name: Install the pinned Windows runtime toolchain
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        timeout-minutes: 30
+        run: pwsh -NoProfile -NonInteractive -File scripts/install-windows-runtime-toolchain.ps1
+      - name: Smoke the Windows setup bootstrap
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        timeout-minutes: 20
+        run: node scripts/__tests__/windows-setup-bootstrap-smoke.mjs
+      - name: Restore the stock container access of the hosted Windows image
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        shell: pwsh
+        timeout-minutes: 5
+        run: ./scripts/restore-hosted-windows-container-access.ps1
+      - name: Qualify the selected Windows OpenCode through the shipping supervisor
+        if: runner.os == 'Windows' && matrix.leg == 'full'
+        shell: pwsh
+        timeout-minutes: 8
+        run: node scripts/testing/qualify-opencode-windows-candidate.mjs --compiled-package "$($PWD.Path)/node_modules/@oscharko-dev/keiko-coding-runtime-win32-x64"
+
+  browsers:
+    name: Browser (${{ matrix.engine }} ${{ matrix.shard }})
+    runs-on: ubuntu-latest
+    timeout-minutes: 55
+    strategy:
+      fail-fast: false
+      matrix:
+        engine: [firefox, webkit]
+        shard: [1, 2]
+        include:
+          - { engine: chromium, shard: 1 }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Setup Linux sandbox isolation
+        uses: ./.github/actions/setup-sandbox-isolation
+      - name: Build internal packages so contracts dist resolves for UI tsc
+        run: npm run build:packages
+      - name: Install Playwright engine
+        timeout-minutes: 15
+        env:
+          ENGINE: ${{ matrix.engine }}
+        run: node scripts/install-playwright.mjs "$ENGINE"
+      - name: Run both smoke shards per secondary browser
+        if: matrix.engine != 'chromium'
+        timeout-minutes: 20
+        env:
+          ENGINE: ${{ matrix.engine }}
+          SHARD: ${{ matrix.shard }}
+        run: |
+          case "$ENGINE" in
+            firefox) npm run test:e2e:smoke:firefox -- --shard="$SHARD/2" ;;
+            webkit) npm run test:e2e:smoke:webkit -- --shard="$SHARD/2" ;;
+            *) exit 1 ;;
+          esac
+      - name: Governed Jira Chat browser E2E (#4081)
+        if: matrix.engine == 'chromium'
+        timeout-minutes: 10
+        run: npm run test:e2e:jira-chat
+      - name: Governed updater real-BFF outage E2E (#3405)
+        if: matrix.engine == 'chromium'
+        timeout-minutes: 10
+        run: npm run test:e2e:update-ui-1696 -- --grep @real-bff-outage
+      - name: Editor run, verify, problems E2E (#2215)
+        if: matrix.engine == 'chromium'
+        run: npm run test:e2e:editor-run-verification-2215
+      - name: Governed editor debugging E2E (#2348)
+        if: matrix.engine == 'chromium'
+        run: npm run test:e2e:editor-debugging-2348
+      - name: M11 mixed-trust multi-root closeout E2E (#2533)
+        if: matrix.engine == 'chromium'
+        run: npm run test:e2e:editor-m11-closeout-2533
+      - name: Upload browser smoke traces on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-${{ matrix.engine }}-traces-${{ matrix.shard }}
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  build-scan-sbom-smoke:
+    name: Comparison build, scan, SBOM, smoke
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Build
+        run: npm run build
+      - name: Prepare packaged CLI and UI assets
+        id: packaged-assets
+        run: |
+          npm run prepare:bin
+          npm run build:ui
+      - name: Check Editor release evidence
+        id: editor-release-evidence
+        run: npm run check:editor-release-evidence
+      - name: Keiko Editor static-export bundle gate
+        run: npm run check:editor-bundle-size -- --require-static-export
+      - name: Record the current Editor bundle inventory after an evidence failure
+        id: editor-release-evidence-artifact
+        if: ${{ failure() && steps.editor-release-evidence.outcome == 'failure' }}
+        run: |
+          node --input-type=module <<'JS'
+          import { writeFileSync } from "node:fs";
+          import { join } from "node:path";
+          import { measureReleaseEvidence } from "./scripts/editor-release-evidence.mjs";
+          const inventory = measureReleaseEvidence(process.cwd());
+          const target = join(process.env.RUNNER_TEMP, "1209-bundle-evidence.json");
+          writeFileSync(target, JSON.stringify(inventory, null, 2) + "\n", { flag: "wx" });
+          JS
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ failure() && steps.editor-release-evidence-artifact.outcome == 'success' }}
+        with:
+          name: editor-bundle-evidence-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/1209-bundle-evidence.json
+          if-no-files-found: error
+          retention-days: 7
+      - name: Prepare trusted Corepack from the locked dependency tree
+        shell: bash
+        run: node scripts/prepare-trusted-corepack.mjs >> "$GITHUB_PATH"
+      - name: Prepare the offline smoke (pinned Yarn + vendor seed) (#3130/#3134)
+        timeout-minutes: 10
+        run: npm run provision:smoke
+      - name: Prune the publish payload
+        run: |
+          npm run prune:package-build-artifacts
+          npm run prune:package-native-optionals
+      - name: Verify package surface
+        run: npm run check:package-surface
+      - name: Prepack release gates not run elsewhere on this tree
+        run: |
+          npm run check:shell-spawn-guardrails
+          npm run check:security-regression-matrix
+          npm run check:publish-manifests
+          npm run check:portable-manifest
+      - name: Installable-package smoke (Issue #169 AC2)
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: npm run smoke:install
+      - name: Installable-package smoke with optional dependencies
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: npm run smoke:install:optional
+      - name: Installable memory smoke (Issue #216)
+        env:
+          KEIKO_SMOKE_PACK_IGNORE_SCRIPTS: "1"
+        run: npm run smoke:install:memory
+      - name: Smoke - offline evaluate exits 0
+        run: KEIKO_STATE_DIR="$HOME/keiko-smoke" KEIKO_EVIDENCE_DIR="$(mktemp -d)" node dist/cli/index.js evaluate --suite all
+      - name: Security audit (high and above)
+        run: node scripts/run-npm-audit-with-retry.mjs --audit-level=high --omit=dev
+      - name: Generate CycloneDX SBOM
+        run: npm sbom --sbom-format cyclonedx --omit dev > sbom.cdx.json
+      - name: Workspace SBOM and license gate (Issue #169 AC4)
+        run: npm run check:workspace-supply-chain
+      - name: Third-party install-script approvals (KEIKO-0314)
+        timeout-minutes: 1
+        run: npm run check:install-script-approvals
+      - name: Smoke - help exits 0
+        run: node dist/cli/index.js --help
+      - name: Smoke - version exits 0
+        run: node dist/cli/index.js --version
+      - name: Smoke - unknown command exits 2
+        run: |
+          set +e
+          node dist/cli/index.js definitely-not-a-command
+          code=$?
+          if [ "$code" -ne 2 ]; then echo "expected exit 2, got $code"; exit 1; fi
+          echo "unknown-command exit code correct: $code"
+      - name: Smoke - keiko ui serves /api/health
+        run: |
+          set -euo pipefail
+          KEIKO_STATE_DIR="$HOME/keiko-smoke" node dist/cli/index.js ui --port 4399 &
+          ui_pid=$!
+          trap 'kill "$ui_pid" 2>/dev/null || true' EXIT
+          body=$(curl --retry 10 --retry-connrefused --retry-delay 1 -fsS http://127.0.0.1:4399/api/health)
+          echo "health: $body"
+          echo "$body" | grep -q '"status":"ok"'
+      - name: Upload SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: sbom-cyclonedx
+          path: sbom.cdx.json
+          retention-days: 90
+      - name: Upload workspace SBOMs (Issue #169 AC4)
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: workspace-sboms-cyclonedx
+          path: sbom/
+          retention-days: 90
+      - name: Check tracked updater UI evidence for candidate capture
+        id: updater-ui-evidence-drift
+        shell: bash
+        run: |
+          if npm run check:update-ui-evidence; then
+            echo 'capture=false' >> "$GITHUB_OUTPUT"
+          else
+            echo 'capture=true' >> "$GITHUB_OUTPUT"
+          fi
+      - name: Generate the updater UI evidence from the PR candidate
+        id: updater-ui-evidence-capture
+        if: ${{ !cancelled() && github.event_name == 'pull_request' && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
+        timeout-minutes: 25
+        run: |
+          npm ci --ignore-scripts
+          node scripts/install-playwright.mjs chromium
+          npm run test:e2e:update-ui-1696
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: ${{ !cancelled() && steps.updater-ui-evidence-capture.outcome == 'success' }}
+        with:
+          name: updater-ui-evidence-${{ github.run_attempt }}
+          path: test-results/e2e-evidence/design-system/evidence/3405
+          if-no-files-found: error
+          retention-days: 7
+      - name: Fail on drifted updater UI evidence
+        if: ${{ !cancelled() && steps.updater-ui-evidence-drift.outputs.capture == 'true' }}
+        run: |
+          echo "The tracked updater UI evidence does not match this tree; commit the captured records (docs/design-system/evidence/3405/README.md)."
+          exit 1
+
+  ui:
+    name: Comparison ui
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+          ref: ${{ github.sha }}
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: "26.13.1"
+          package-manager-cache: false
+      - name: Verify pull-request merge candidate consistency
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_CANDIDATE_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          KEIKO_CANDIDATE_HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: node scripts/check-ci-merge-candidate.mjs
+      - name: Verify governed Node.js and npm toolchain
+        run: node scripts/check-runtime-toolchain.mjs --exact
+      - run: npm ci --ignore-scripts
+      - name: Setup Linux sandbox isolation
+        uses: ./.github/actions/setup-sandbox-isolation
+      - name: Build internal packages so contracts dist resolves for UI tsc
+        run: npm run build:packages
+      - name: Security audit UI dependencies (moderate and above)
+        run: node scripts/run-npm-audit-with-retry.mjs --audit-level=moderate --omit=dev --workspace=@oscharko-dev/keiko-ui
+      - name: Typecheck UI
+        run: npm run typecheck --workspace @oscharko-dev/keiko-ui
+      - name: Verify UI source compatibility with TypeScript 7
+        run: npm run typecheck:native --workspace @oscharko-dev/keiko-ui
+      - name: Build UI (static export)
+        run: npm run build --workspace @oscharko-dev/keiko-ui
+      - name: Generate UI CycloneDX SBOM
+        run: npm sbom --sbom-format cyclonedx --omit dev --workspace @oscharko-dev/keiko-ui > ui-sbom.cdx.json
+      - name: Install Playwright browser
+        timeout-minutes: 15
+        run: node scripts/install-playwright.mjs chromium
+      - name: Release smoke E2E
+        run: npm run test:e2e:smoke
+      - name: Upload browser smoke traces on failure
+        if: ${{ failure() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: playwright-smoke-traces
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
+      - name: Refresh workspace performance evidence
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        run: |
+          rm -f docs/release/1580-workspace-perf-evidence.json
+          npm run test:e2e:workspace-perf
+      - name: Performance evidence freshness + budget gate
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        run: npm run check:perf-evidence
+      - name: Release-only checks (blocking on the release-cut pull request)
+        if: ${{ github.event_name == 'pull_request' }}
+        env:
+          KEIKO_PR_BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/check-release-pr-evidence.mjs
+      - name: Upload redacted performance evidence
+        if: ${{ github.event_name == 'push' || github.event_name == 'workflow_dispatch' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: performance-evidence-${{ github.run_id }}-${{ github.run_attempt }}
+          path: |
+            docs/release/1209-perf-evidence.json
+            docs/release/1580-workspace-perf-evidence.json
+          if-no-files-found: warn
+          retention-days: 30
+      - name: Upload UI SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: ui-sbom-cyclonedx
+          path: ui-sbom.cdx.json
+          retention-days: 90
+
+  sbom-provenance:
+    name: Comparison SBOM provenance
+    if: ${{ github.event_name == 'push' }}
+    needs: [secret-scan, build-scan-sbom-smoke, ui]
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      actions: read
+      attestations: write
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: sbom-cyclonedx
+          path: root-sbom
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: workspace-sboms-cyclonedx
+          path: workspace-sboms
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ui-sbom-cyclonedx
+          path: ui-sbom
+      - name: Attest build provenance for root SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: root-sbom/sbom.cdx.json
+      - name: Attest build provenance for workspace SBOMs
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: workspace-sboms/workspace-*.cdx.json
+      - name: Attest build provenance for UI SBOM
+        uses: actions/attest@1e69f48acb82d1966a394da916b4c1698aa569d6 # v4.2.2
+        with:
+          subject-path: ui-sbom/ui-sbom.cdx.json
+
+  ci:
+    name: Comparison ci
+    if: ${{ !cancelled() }}
+    needs:
+      - secret-scan
+      - quality
+      - coverage
+      - coverage-sonar
+      - mac
+      - portable-secure-read
+      - cross-platform-smoke
+      - browsers
+      - build-scan-sbom-smoke
+      - ui
+      - sbom-provenance
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions: {}
+    steps:
+      - name: Require every result, including provenance on push
+        env:
+          RESULTS: ${{ toJSON(needs) }}
+        run: |
+          jq -e --arg event "$GITHUB_EVENT_NAME" '
+            length == 11 and
+            (.["sbom-provenance"].result == (if $event == "push" then "success" else "skipped" end)) and
+            (del(.["sbom-provenance"]) | all(.[]; .result == "success"))
+          ' <<< "$RESULTS"

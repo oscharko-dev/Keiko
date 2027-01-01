@@ -47,6 +47,11 @@ function actualLegs(key, job) {
   const shape = job.strategy?.matrix;
   if (!shape) return inputTargets(key, job["runs-on"]);
   const { include, exclude, ...axes } = shape;
+  if (key === "ci-simple/coverage") return include.map(({ suite, shard }) => `${suite}-${shard}`);
+  if (key === "ci-simple/browsers") {
+    const legs = axes.engine.flatMap((engine) => axes.shard.map((shard) => `${engine}-${shard}`));
+    return legs.concat(include.map(({ engine, shard }) => `${engine}-${shard}`));
+  }
   if (typeof exclude === "string") expect(exclude, key).toContain("needs.");
   else expect(exclude, key).toBeUndefined();
   if (
