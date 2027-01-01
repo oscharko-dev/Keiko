@@ -17,9 +17,12 @@ interface Notice {
   readonly id: string;
 }
 
-async function noticeRequest(
-  data: { readonly shown?: string; readonly refused?: true } = {},
-): Promise<Notice | null> {
+interface NoticeRequest {
+  readonly shown?: string;
+  readonly refused?: true;
+}
+
+async function noticeRequest(data: NoticeRequest = {}): Promise<Notice | null> {
   const { notice } = await bffFetchJson<{ readonly notice?: Notice | null }>(
     "/api/workspace/registry-login-notice",
     { method: "PUT", body: JSON.stringify(data), signal: AbortSignal.timeout(15_000) },
@@ -78,9 +81,8 @@ function useLoginNotices(): readonly [Notice | undefined, () => void] {
     let timer: number;
     const poll = async (): Promise<void> => {
       try {
-        const next = document.hidden
-          ? null
-          : await noticeRequest(info === undefined ? {} : { refused: true });
+        const query: NoticeRequest = info === undefined ? {} : { refused: true };
+        const next = document.hidden ? null : await noticeRequest(query);
         if (!active) return;
         if (next?.kind === "https-required") setHint(next);
         else if (next !== null && info === undefined) setInfo(next);
@@ -104,6 +106,7 @@ function useLoginNotices(): readonly [Notice | undefined, () => void] {
 
 /** One visible workspace claims each installation notice, including logins after startup. */
 export function RegistryLoginNotice(): ReactNode {
+  const InfoIcon = Icons.info;
   const t = useOptionalWidgetTranslate();
   const { announce } = useOptionalAnnouncer();
   const [notice, dismiss] = useLoginNotices();
@@ -120,7 +123,7 @@ export function RegistryLoginNotice(): ReactNode {
       key={notice.id}
       compact
       tone={refused ? "hint" : "info"}
-      icon={<Icons.info size={16} />}
+      icon={<InfoIcon size={16} />}
       title={title}
       body={body}
       close={{ label: t("registryLogin.close"), onClose: dismiss }}

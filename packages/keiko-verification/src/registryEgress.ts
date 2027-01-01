@@ -18,7 +18,6 @@ import {
   type RegistryLoginObserver,
 } from "@oscharko-dev/keiko-security";
 import { lookup } from "node:dns";
-import type { LookupFunction } from "node:net";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   createServer,
@@ -30,7 +29,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { connect, isIP, type Socket } from "node:net";
+import { connect, isIP, type LookupFunction, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { reachRegistry, UpstreamProxyError, type RegistryReachVerdict } from "./registryReach.js";
 import { npmTrustedCertificates, npmTrustEnvironment } from "./npmTrust.js";
