@@ -183,6 +183,93 @@ describe("OpenCode file change details", () => {
   });
 });
 
+describe("OpenCode V2 scheduled wake history", () => {
+  const wake = {
+    id: "msg_wake",
+    type: "synthetic",
+    time: { created: 1 },
+    metadata: { source: "automation", automation: { id: "aut_1" } },
+    text: "PRIVATE_WAKE",
+  };
+  const answer = {
+    id: "msg_answer",
+    type: "assistant",
+    time: { created: 2 },
+    content: [{ type: "text", text: "Done." }],
+  };
+  const idle = { id: "msg_idle", type: "idle", time: { created: 3 }, outcome: "succeeded" };
+
+  it("completes a wake with no earlier user in the resumed run", () => {
+    const history = createOpenCodeV2HistoryProjection();
+    const events = history.project("ses_wake", [wake, answer, idle], undefined);
+    expect(events.at(-1)?.kind).toBe("terminal");
+    expect(events.flatMap((event) => history.takeSignal(event) ?? [])).toContainEqual(
+      expect.objectContaining({ role: "assistant", parentMessageId: wake.id }),
+    );
+  });
+
+  it("preserves the runtime's failure even after an answer", () => {
+    const history = createOpenCodeV2HistoryProjection();
+    const events = history.project(
+      "ses_wake",
+      [wake, answer, { ...idle, outcome: "failed" }],
+      undefined,
+    );
+    expect(events.at(-1)?.kind).toBe("terminal-failure");
+  });
+
+  it("uses the wake across compaction, tail sync and a full reconnect without replaying it", () => {
+    const history = createOpenCodeV2HistoryProjection(undefined, { tailMargin: 1 });
+    const first = [
+      { id: "msg_prior", type: "user", time: { created: 0 }, text: "Earlier task" },
+      wake,
+      nativeCompaction("completed"),
+    ];
+    const checkpoint = history.project("ses_wake", first, undefined).at(-1)?.sequence;
+    const plan = history.readPlan(checkpoint);
+    expect(plan.anchorId).toBe(first.at(-1)?.id);
+    const tail = [...first.slice(-1), answer, idle];
+    const events = history.project("ses_wake", tail, checkpoint, {
+      anchored: true,
+      truncated: false,
+    });
+    expect(events.flatMap((event) => history.takeSignal(event) ?? [])).toContainEqual(
+      expect.objectContaining({ role: "assistant", parentMessageId: wake.id }),
+    );
+    expect(history.project("ses_wake", [...first, answer, idle], events.at(-1)?.sequence)).toEqual(
+      [],
+    );
+  });
+
+  it("names a truly missing parent when the reconnect loses the anchor", () => {
+    const history = createOpenCodeV2HistoryProjection();
+    const checkpoint = history.project("ses_wake", [wake], undefined).at(-1)?.sequence;
+    expect(history.readPlan(checkpoint).anchorId).toBe(wake.id);
+    expect(() => history.project("ses_wake", [answer, idle], checkpoint)).toThrow(
+      expect.objectContaining({
+        safeCode: "reason=opencode-v2-parent-message-missing",
+        permanent: true,
+      }),
+    );
+  });
+
+  it.each([
+    {},
+    { source: "subagent", childID: "ses_child" },
+    { source: "shell", shellID: "sh_1" },
+    { source: "automation" },
+    { source: "automation", automation: { id: "PRIVATE_INVALID" } },
+  ])("rejects orphan answers after unrelated or malformed metadata %j", (metadata) => {
+    const history = createOpenCodeV2HistoryProjection();
+    expect(() => history.project("ses_wake", [{ ...wake, metadata }, answer], undefined)).toThrow(
+      expect.objectContaining({
+        safeCode: "reason=opencode-v2-parent-message-missing",
+        permanent: true,
+      }),
+    );
+  });
+});
+
 describe("OpenCode 2.1.4 idle structured error (#3897)", () => {
   const structuredError = {
     type: "ProviderError",

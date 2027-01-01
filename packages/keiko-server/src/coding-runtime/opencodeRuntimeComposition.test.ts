@@ -9935,6 +9935,25 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
+  it("reports an orphan answer with its body-free cause and refuses the history", async () => {
+    const diagnostics = persistedDiagnostics();
+    const fixture = await startBridgeFixture(
+      { execute: vi.fn(() => Promise.resolve(completed)) },
+      undefined,
+      {
+        diagnostics: diagnostics.sink,
+        historyResponse: Promise.resolve(v2Envelope(completedTurnHistory().slice(1).reverse())),
+        expectedStart: { ok: false, failureCode: "protocol-schema-mismatch", retryable: false },
+      },
+    );
+    const record = expectPersistedDiagnostic(diagnostics.read(), "opencode.history");
+    expect(record).toMatchObject({
+      correlationId: FIXTURE_RUN_ID,
+      code: "stage=history:reason=opencode-v2-parent-message-missing",
+    });
+    await fixture.stop();
+  });
+
   it("records a body-free structural diagnostic for an unknown history message shape", async () => {
     const diagnostics = persistedDiagnostics();
     const sentinel = "SENTINEL_PRIVATE_HISTORY_BODY";

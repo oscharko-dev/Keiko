@@ -157,6 +157,7 @@ import {
   continuationWorkspaceKey,
   retainSettledRun,
   seedContinuation,
+  withoutBaseline,
   type SessionContinuationContext,
 } from "./opencodeSessionContinuation.js";
 import {
@@ -7354,8 +7355,11 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
         activityLog: successor.context.activityLog,
         host: wakeHost(run, successor),
       });
+      const before = await client.messages(run.sessionId);
       await observeWake(run, successor, wakes, store);
       await waitForIdleWakeSession(client);
+      const after = await client.messages(run.sessionId);
+      assertWakeHistory(run.sessionId, before, after);
       await stopChild(launched.child);
       retainSettledRun(
         successor.context,
@@ -7373,6 +7377,31 @@ describe("pinned native OpenCode scheduled wakes on automations (C09, #4546)", (
     } finally {
       await stopChild(launched.child);
     }
+  }
+
+  // The model receiving a prompt does not prove that the monitor can reconcile the answer.
+  function assertWakeHistory(
+    sessionId: string,
+    before: readonly Readonly<Record<string, unknown>>[],
+    after: readonly Readonly<Record<string, unknown>>[],
+  ): void {
+    const baseline = new Set(before.map((message) => String(message.id)));
+    const fresh = withoutBaseline(after, baseline);
+    expect(fresh.map((message) => message.type)).toEqual([
+      "system",
+      "synthetic",
+      "assistant",
+      "idle",
+    ]);
+    const wake = fresh[1];
+    expect(object(wake?.metadata)?.source).toBe("automation");
+    expect(wake?.text === PROMPT.prompt).toBe(true);
+    const projection = createOpenCodeV2HistoryProjection();
+    const events = projection.project(sessionId, fresh, undefined);
+    expect(events.at(-1)?.kind).toBe("terminal");
+    expect(events.flatMap((event) => projection.takeSignal(event) ?? [])).toContainEqual(
+      expect.objectContaining({ role: "assistant", parentMessageId: wake?.id }),
+    );
   }
 
   async function observeWake(
