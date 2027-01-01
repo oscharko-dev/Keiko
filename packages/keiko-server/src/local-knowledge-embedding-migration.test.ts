@@ -2338,7 +2338,7 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(status).toMatchObject({ activeConfigured: false, needed: true });
   });
 
-  it("keeps the active model when stopped after one pod is prepared before cutover", async () => {
+  it("keeps the active model when stopped after one pod is prepared before cutover and resends both Pods on restart", async () => {
     const tmp = tempWorkspace();
     const [first, second] = await podPair(tmp);
     const changed = depsFor(tmp, NEW_MODEL);
@@ -2357,6 +2357,22 @@ describe("central embedding-model migration routes (#4821)", () => {
       expect(podModel(tmp, second)).toBe(OLD_MODEL);
     } finally {
       release();
+    }
+
+    const sent: string[] = [];
+    const restarted = depsFor(tmp, NEW_MODEL, {
+      takesText: (text) => {
+        sent.push(text);
+        return Promise.resolve(true);
+      },
+    });
+    const retry = await startBoth(tmp, [first, second], restarted);
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    expect(retry.status).toBe(202);
+    expect(sent).toHaveLength(2);
+    for (const id of [first, second]) {
+      expect(sent.some((text) => text.includes(podName(tmp, id)))).toBe(true);
+      expect(podModel(tmp, id)).toBe(NEW_MODEL);
     }
   });
 
