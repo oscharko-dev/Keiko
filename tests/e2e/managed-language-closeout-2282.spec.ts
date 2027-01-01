@@ -9,11 +9,8 @@ import {
 } from "@playwright/test";
 
 import { formatViolations, runAxe, seriousOrCritical } from "./support/axe.js";
-import {
-  cleanupEditorWorkspaces,
-  createEditorWorkspace,
-  watchPageErrors,
-} from "./support/editorWorkspace.js";
+import { cleanupEditorWorkspaces, createEditorWorkspace } from "./support/editorWorkspace.js";
+import { watchPageErrors } from "./support/page-errors.js";
 import { chooseKeikoOption } from "./support/keiko-select.js";
 
 const MUTATION_HEADERS = { "X-Keiko-CSRF": "1" };

@@ -5,7 +5,7 @@
 // typed into the create form and never asserted back out — the write-only contract is unit-covered.
 
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { watchPageErrors } from "./support/editorWorkspace.js";
+import { watchPageErrors } from "./support/page-errors.js";
 
 const DOCS = {
   schemaVersion: "1",

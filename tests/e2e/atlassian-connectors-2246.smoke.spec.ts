@@ -8,7 +8,7 @@ import { workspaceStorageArgs } from "./support/workspace-storage.js";
 // browser quality gate exercises it; the typed API token is entered but never asserted back out.
 
 import { expect, test, type Page, type Route } from "@playwright/test";
-import { watchPageErrors } from "./support/editorWorkspace.js";
+import { watchPageErrors } from "./support/page-errors.js";
 
 // ─── Connector fixtures ────────────────────────────────────────────────────────
 const CONNECTOR = {

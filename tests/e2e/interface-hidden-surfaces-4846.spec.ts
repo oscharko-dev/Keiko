@@ -1,5 +1,5 @@
 import { expect, test } from "@playwright/test";
-import { watchPageErrors } from "./support/editorWorkspace.js";
+import { watchPageErrors } from "./support/page-errors.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 

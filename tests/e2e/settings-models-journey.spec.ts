@@ -1,5 +1,5 @@
 import { expect, test, type APIRequestContext, type Locator, type Page } from "@playwright/test";
-import { watchPageErrors } from "./support/editorWorkspace.js";
+import { watchPageErrors } from "./support/page-errors.js";
 import { alternateModelCatalog, readinessFor } from "./support/settings-model-responses.js";
 import { activateChatModel, E2E_CHAT_MODEL_ID } from "./support/chat-model-activation.js";
 
