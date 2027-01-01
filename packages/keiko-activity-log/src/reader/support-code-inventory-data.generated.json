@@ -2647,6 +2647,7 @@
     "keiko-server/gitDelivery/verifiedCommitVerification",
     "keiko-server/gitDelivery/verifiedRepositoryIdentity",
     "keiko-server/gitDiffParser",
+    "keiko-server/gitDiffTotals",
     "keiko-server/gitDiffTruncation",
     "keiko-server/gitDiffView",
     "keiko-server/gitPorcelainStatus",
