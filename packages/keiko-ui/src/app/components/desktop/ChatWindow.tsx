@@ -445,6 +445,18 @@ function canonicalVoiceTurnAlreadyAdmitted(
   return ids.has(deliveryKey) || deliveries.has(deliveryKey);
 }
 
+// Realtime retries a refused final through its original callback. Only a blocked
+// selection may resolve later, and only for the chat that heard the turn.
+function voiceSelectionRevision(
+  chatId: string,
+  initial: ChatMarkdownSkill | undefined,
+  current: ChatMarkdownSkill | undefined,
+): number | null | undefined | "blocked" {
+  if (!chatSkillBlocksSend(initial)) return expectedMarkdownSkillSelection(initial);
+  if (current?.chatId !== chatId || chatSkillBlocksSend(current)) return "blocked";
+  return expectedMarkdownSkillSelection(current);
+}
+
 function queuedVoiceCaptureMustPause(
   queued: unknown,
   mustPause: (() => boolean) | undefined,
@@ -3190,6 +3202,7 @@ function ChatComposerBar({
         {voiceDialogAvailable ? (
           <VoiceDialogModeSwitch
             active={voiceDialogActive}
+            disabled={!voiceDialogActive && chatSkillBlocksSend(session.markdownSkill)}
             onToggle={onToggleVoiceDialog}
             buttonRef={voiceDialogButtonRef}
           />
@@ -4165,11 +4178,17 @@ function ComposerCoreImpl({
     onSettled: (assistantMessageId) => batchSpeechSettledRef.current?.(assistantMessageId),
   });
   const primeAudioOutput = playback.primeAudioOutput;
-  const expectedSkillSelectionRevision = expectedMarkdownSkillSelection(session.markdownSkill);
+  const voiceSkillBlocked = chatSkillBlocksSend(session.markdownSkill);
+  const voiceTarget = useMemo(() => {
+    if (activeChat === undefined || canonicalVoiceTargetModelId === undefined) return undefined;
+    return { chat: activeChat, modelId: canonicalVoiceTargetModelId };
+  }, [activeChat, canonicalVoiceTargetModelId]);
+  const currentSkill = useRef(session.markdownSkill);
+  currentSkill.current = session.markdownSkill;
   const commitCanonicalVoiceTurn = useCallback(
     ({ turnId, text, correlationId }: CanonicalVoiceTurnInput): boolean | "accepted-stop" => {
-      if (activeChat === undefined || canonicalVoiceTargetModelId === undefined) return false;
-      const chatId = activeChat.id;
+      if (voiceTarget === undefined) return false;
+      const chatId = voiceTarget.chat.id;
       const dialogGeneration = voiceDialogGenerationRef.current;
       const deliveryKey = `${chatId}:${turnId}`;
       if (
@@ -4180,14 +4199,15 @@ function ComposerCoreImpl({
         )
       )
         return true;
+      const revision = voiceSelectionRevision(chatId, session.markdownSkill, currentSkill.current);
+      if (revision === "blocked") return false;
       const queued = enqueueCanonicalVoiceTurn?.({
         text,
         clientTurnId: turnId,
         ...(correlationId === undefined ? {} : { correlationId }),
         target: {
-          chat: activeChat,
-          modelId: canonicalVoiceTargetModelId,
-          expectedSkillSelectionRevision,
+          ...voiceTarget,
+          expectedSkillSelectionRevision: revision,
         },
         allowReservedCapacity: true,
       });
@@ -4216,10 +4236,9 @@ function ComposerCoreImpl({
         : true;
     },
     [
-      activeChat,
       canonicalVoiceCaptureMustPause,
-      canonicalVoiceTargetModelId,
-      expectedSkillSelectionRevision,
+      voiceTarget,
+      session.markdownSkill,
       enqueueCanonicalVoiceTurn,
       sendMessage,
     ],
@@ -4254,8 +4273,8 @@ function ComposerCoreImpl({
     setPendingVoiceAnswer(null);
   }, [interruptCanonicalVoiceDelivery, playback]);
   const canStartCanonicalVoiceCapture = useCallback(
-    (): boolean => canonicalVoiceCaptureMustPause?.() !== true,
-    [canonicalVoiceCaptureMustPause],
+    (): boolean => !voiceSkillBlocked && canonicalVoiceCaptureMustPause?.() !== true,
+    [canonicalVoiceCaptureMustPause, voiceSkillBlocked],
   );
   // Issue #2894 (KEIKO-0364) — ADR-0154 D1/D5: grounded retrieval runs in the canonical chat
   // pipeline AFTER the spoken final is handed off, never inside Realtime itself, so this reads
@@ -4318,7 +4337,7 @@ function ComposerCoreImpl({
     return () => clearTimeout(timer);
   }, [voiceAura.active, voiceAura.state, t]);
   const enterVoiceDialog = useCallback(() => {
-    if (!voiceDialogAvailable) {
+    if (!voiceDialogAvailable || voiceSkillBlocked) {
       return;
     }
     primeAudioOutput();
@@ -4335,6 +4354,7 @@ function ComposerCoreImpl({
     primeAudioOutput,
     voiceDialog,
     voiceDialogAvailable,
+    voiceSkillBlocked,
     realtimeVoice,
   ]);
   const leaveVoiceDialog = useCallback(() => {

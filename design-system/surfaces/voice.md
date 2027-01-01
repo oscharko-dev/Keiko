@@ -24,6 +24,12 @@ explain beside the files that the next spoken question will go without them. Aft
 is sent, confirm the omission in a dismissible notice and keep all files selected for retry.
 Restore the normal attachment label as soon as the selection returns to 16 files or fewer.
 
+## Skill selection
+
+Keep the dialogue switch disabled while the chat loads its skill. A person already in
+voice dialogue can still leave it. Retry a held final against the original chat's loaded
+selection before admitting the spoken turn.
+
 ## Migration package 2
 
 - [KeikoAvatarScene.module.css](../../packages/keiko-ui/src/app/components/desktop/KeikoAvatarScene.module.css)

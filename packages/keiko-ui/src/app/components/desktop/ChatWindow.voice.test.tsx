@@ -1170,6 +1170,54 @@ describe("ChatWindow voice dialogue-session controller (Issue #1560)", () => {
     });
   });
 
+  it("holds capture and new spoken finals while the skill selection loads", async () => {
+    vi.mocked(api.fetchVoiceCapability).mockResolvedValue({
+      voice: FULL_REALTIME_WITH_PERSONAS,
+    });
+    stubRealtimeBrowser(async () => ({}) as MediaStream);
+    const enqueueCanonicalVoiceTurn = vi.fn().mockResolvedValue({ status: "in-progress" });
+    const windowFor = (chatId: string, busy: boolean): ReactElement => (
+      <ChatSessionProvider
+        value={makeSession({
+          activeChat: { ...makeChat(), id: chatId },
+          enqueueCanonicalVoiceTurn,
+          markdownSkill: {
+            chatId,
+            busy,
+            failed: false,
+            refresh: vi.fn(),
+            select: vi.fn(),
+            view: busy ? undefined : { availability: "none", selection: { revision: 3, skill: null } },
+          },
+        })}
+      >
+        <ChatWindow />
+      </ChatSessionProvider>
+    );
+    const { rerender } = render(windowFor("chat-1", true));
+
+    await waitFor(() => expect(useRealtimeVoice).toHaveBeenCalled());
+    const options = vi.mocked(useRealtimeVoice).mock.calls.at(-1)?.[0];
+    const turn = { turnId: "pending", text: "Wait" };
+    expect(options?.onCanonicalUserTurn?.(turn)).toBe(false);
+    expect(enqueueCanonicalVoiceTurn).not.toHaveBeenCalled();
+    expect(options?.canStartCapture?.()).toBe(false);
+    expect(await screen.findByRole("switch", { name: "Voice dialogue mode" })).toBeDisabled();
+
+    // Realtime keeps the original delivery callback until the final is accepted.
+    rerender(windowFor("chat-2", false));
+    expect(options?.onCanonicalUserTurn?.(turn)).toBe(false);
+    rerender(windowFor("chat-1", false));
+    await act(async () => {
+      expect(options?.onCanonicalUserTurn?.(turn)).toBe(true);
+    });
+    expect(enqueueCanonicalVoiceTurn).toHaveBeenCalledExactlyOnceWith(
+      expect.objectContaining({
+        target: expect.objectContaining({ expectedSkillSelectionRevision: 3 }),
+      }),
+    );
+  });
+
   it("prevents Realtime capture from starting while the canonical queue is at its boundary", async () => {
     vi.mocked(api.fetchVoiceCapability).mockResolvedValue({
       voice: FULL_REALTIME_WITH_PERSONAS,
