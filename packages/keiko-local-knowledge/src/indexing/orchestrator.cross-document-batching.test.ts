@@ -238,6 +238,7 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     // 10 one-chunk documents at a batch of 4: calls of 4, 4 and 2, never one per document.
     expect(recorded.calls).toEqual([4, 4, 2]);
     expect(run.vectorCount).toBe(10);
+    for (const path of Object.keys(files)) expect(run.vectorsOf(path)).toBe(1);
     expect(embeddedIds(run.events)).toEqual(Object.keys(files).sort().map(idOf));
     const flushed = startedLines(run.logs);
     expect(flushed).toHaveLength(10);
@@ -463,6 +464,7 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
         batchSize: 4,
       });
       expect(calls).toEqual(["drift"]);
+      expect(run.vectorsOf("a-short.txt")).toBe(0);
       expect(run.vectorsOf(next)).toBe(0);
       if (next.endsWith(".pdf")) {
         expect(run.events).not.toContainEqual(
