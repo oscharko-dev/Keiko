@@ -148,6 +148,7 @@ import { strictRedactor } from "./content-redactor.js";
 import { createPairedBrowserFixture } from "./test-support/paired-browser.js";
 import * as mcpNativeProcessOwner from "./mcpNativeProcessOwner.js";
 import * as keikoTools from "@oscharko-dev/keiko-tools";
+import { processServerLogSink } from "./process-log-sink.js";
 import { signalGitTree } from "@oscharko-dev/keiko-git";
 
 const OCTO_REPO_DIGEST = githubOriginDigest(githubComOrigin("octo/repo"));
@@ -380,8 +381,9 @@ it("ends an abandoned Git transfer on Windows with the verified tree kill", asyn
   const ended: unknown[] = [];
   const kill = vi.spyOn(keikoTools, "nodeWindowsTreeKill").mockImplementation((pid) => {
     ended.push(pid);
-    return "succeeded";
+    return ended.length === 1 ? "succeeded" : "failed";
   });
+  const logged = vi.spyOn(processServerLogSink(), "write").mockImplementation(() => undefined);
   const deps = buildUiHandlerDeps({
     configPath: undefined,
     evidenceDir: tmp("git-tree-evidence-"),
@@ -398,7 +400,23 @@ it("ends an abandoned Git transfer on Windows with the verified tree kill", asyn
     );
     expect(ended).toEqual([4242]);
     expect(child.kill).not.toHaveBeenCalled();
+    const terminated = (): unknown[] =>
+      logged.mock.calls.map(([event]) => event).filter(({ op }) => op === "command.terminated");
+    expect(terminated()).toEqual([]);
+
+    // A transfer that could not be ended keeps running: that is said, and the child still signalled.
+    signalGitTree(
+      child as unknown as Parameters<typeof signalGitTree>[0],
+      "SIGKILL",
+      "timeout",
+      "win32",
+    );
+    expect(child.kill).toHaveBeenCalledWith("SIGKILL");
+    expect(terminated()).toMatchObject([
+      { extra: { reason: "timeout", childPid: 4242, windowsTreeKill: "failed" } },
+    ]);
   } finally {
+    logged.mockRestore();
     kill.mockRestore();
     await deps.dispose?.();
   }

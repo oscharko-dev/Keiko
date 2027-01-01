@@ -6852,7 +6852,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitChangeScope.connect.submit": "Verbinden",
   "gitChangeScope.connect.cancel": "Abbrechen",
   "gitChangeScope.connect.openButton": "Mit Chat verbinden",
-  "gitChangeScope.connect.noChats": "Für dieses Repository sind noch keine Chats geöffnet.",
+  "gitChangeScope.connect.newChat": "Neuer Chat für dieses Repository",
+  "gitChangeScope.connect.noChats":
+    "In diesem Repository wurde noch kein Chat gestartet. Wähle „Neuer Chat für dieses Repository“; du findest ihn im Chatverlauf.",
   "gitChangeScope.connect.noBaseBranch":
     "Wähle einen anderen Basis-Branch, bevor du diese Git-Änderung verbindest.",
   "gitChangeScope.connect.chatLoadError":
@@ -7799,7 +7801,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.loadingDiff": "Diff wird geladen…",
   "gitClientWindow.ui.noDiff": "Kein Diff-Inhalt für diese Änderung.",
   "gitClientWindow.ui.noConflictDiff":
-    "Diese Datei ist im Konflikt und lässt sich nicht zeilenweise vergleichen: Eine Seite hat sie gelöscht, oder sie ist keine Textdatei. Behalte die Fassung, die du willst, und merke die Datei dann vor.",
+    "Diese Datei ist noch im Konflikt, aber es gibt keine Zeilen zu vergleichen: Sie gleicht deiner Fassung, eine Seite hat sie gelöscht, oder sie ist keine Textdatei. Behalte die Fassung, die du willst, und merke die Datei dann vor.",
   "gitClientWindow.ui.selectChange": "Wähle eine Änderung, um ihren Diff zu sehen.",
   "gitClientWindow.ui.loadingHistory": "Verlauf wird geladen…",
   "gitClientWindow.ui.historyAfterSelect":

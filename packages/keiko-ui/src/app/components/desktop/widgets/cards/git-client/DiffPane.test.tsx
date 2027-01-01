@@ -164,7 +164,7 @@ describe("DiffPane — states", () => {
   // Git compares a deleted or binary side with nothing; "no diff content" hid the conflict.
   it("says why a file in conflict has no lines to show, and what to do", async () => {
     renderPane({ conflicted: true });
-    expect(await screen.findByText(/^This file is in conflict/u)).toHaveTextContent(
+    expect(await screen.findByText(/^This file is still in conflict/u)).toHaveTextContent(
       "Keep the version you want, then stage the file.",
     );
     expect(screen.queryByText("No diff content for this change.")).not.toBeInTheDocument();

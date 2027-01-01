@@ -239,6 +239,14 @@ export async function readEditorHotExitSnapshot(
     await deleteEditorHotExitSnapshot(workspaceRoot, relativePath);
     return null;
   }
+  return storedSnapshot(workspaceRoot, relativePath, record);
+}
+
+async function storedSnapshot(
+  workspaceRoot: string,
+  relativePath: string,
+  record: EditorHotExitIndexRecordV2 | null,
+): Promise<EditorHotExitSnapshotV1 | null> {
   const response = await readEditorHotExitContent({
     workspaceRoot,
     relativePath,

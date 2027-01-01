@@ -476,8 +476,8 @@ function logWorktreeTermination(
 }
 
 // Ends a Git run and its helpers on Windows. A kill that did not succeed leaves a transfer running
-// that the person has cancelled, so its disposition is logged. The leaf runner knows no operation:
-// `childPid` joins the line to that operation's own line of the ended run.
+// that the person has cancelled, so its disposition is logged. The leaf runner knows no operation,
+// so the line carries none: it stands beside the ended run's own line by its time.
 function endAbandonedGitTree(
   pid: number,
   env: NodeJS.ProcessEnv,

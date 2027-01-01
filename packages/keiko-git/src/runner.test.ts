@@ -20,6 +20,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { classifyGitRemoteFailure } from "./classify.js";
 import { networkGitEnv } from "./env.js";
+import type { GitProcessRunner } from "./types.js";
 import {
   createGitConnectorFetchRunner,
   createGitProcessRunner,

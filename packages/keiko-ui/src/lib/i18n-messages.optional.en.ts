@@ -6523,7 +6523,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitChangeScope.connect.submit": "Connect",
   "gitChangeScope.connect.cancel": "Cancel",
   "gitChangeScope.connect.openButton": "Connect to Chat",
-  "gitChangeScope.connect.noChats": "No chats are open for this repository yet.",
+  "gitChangeScope.connect.newChat": "New chat for this repository",
+  "gitChangeScope.connect.noChats":
+    "No chat was started in this repository yet. Choose “New chat for this repository”; you find it in the chat history.",
   "gitChangeScope.connect.noBaseBranch":
     "Choose a different base branch before connecting this Git change.",
   "gitChangeScope.connect.chatLoadError": "Unable to load chats for this repository.",
@@ -7441,7 +7443,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.loadingDiff": "Loading diff…",
   "gitClientWindow.ui.noDiff": "No diff content for this change.",
   "gitClientWindow.ui.noConflictDiff":
-    "This file is in conflict and cannot be compared line by line: one side deleted it, or it is not a text file. Keep the version you want, then stage the file.",
+    "This file is still in conflict, but there are no lines to compare: it matches your version, one side deleted it, or it is not a text file. Keep the version you want, then stage the file.",
   "gitClientWindow.ui.selectChange": "Select a change to view its diff.",
   "gitClientWindow.ui.loadingHistory": "Loading history…",
   "gitClientWindow.ui.historyAfterSelect": "Commit history appears after selecting a repository.",

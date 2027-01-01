@@ -303,6 +303,17 @@ function DiffReadFailure({
   );
 }
 
+function NoDiff({ conflicted }: { readonly conflicted: boolean }): ReactNode {
+  const t = useTranslate();
+  return (
+    <div className="rv-empty">
+      <p className="rv-empty-p">
+        {t(conflicted ? "gitClientWindow.ui.noConflictDiff" : "gitClientWindow.ui.noDiff")}
+      </p>
+    </div>
+  );
+}
+
 function DiffBody({
   conflicted,
   selectedChangePath,
@@ -338,13 +349,7 @@ function DiffBody({
     );
   }
   if (state.response === null || state.response.files.length === 0) {
-    return (
-      <div className="rv-empty">
-        <p className="rv-empty-p">
-          {t(conflicted ? "gitClientWindow.ui.noConflictDiff" : "gitClientWindow.ui.noDiff")}
-        </p>
-      </div>
-    );
+    return <NoDiff conflicted={conflicted} />;
   }
   return (
     <div className="rv-body">

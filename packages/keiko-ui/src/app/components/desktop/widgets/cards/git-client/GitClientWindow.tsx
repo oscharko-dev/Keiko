@@ -3468,7 +3468,10 @@ export function GitClientWindow({
                         revealRequestId={revealRequestId}
                         onRevealFile={revealEditorFile}
                         revision={statusRevision + diffRevision}
-                        conflicted={isConflictedChange(activeStatus, selectedChangePath)}
+                        conflicted={
+                          diffScope === "worktree" &&
+                          isConflictedChange(activeStatus, selectedChangePath)
+                        }
                       />
                     )}
                   </div>
