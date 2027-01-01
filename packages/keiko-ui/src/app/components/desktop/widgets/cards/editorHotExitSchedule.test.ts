@@ -5,6 +5,7 @@ import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
 import { editorHotExitLocatorHash, isEditorHotExitPending } from "./editorHotExitPending";
 import {
   discardEditorHotExitSnapshot,
+  provideEditorHotExitDigest,
   recoverEditorHotExitSnapshot,
   scheduleEditorHotExitSnapshot,
   type EditorHotExitDraft,
@@ -39,7 +40,6 @@ function draft(content: string, over: Partial<EditorHotExitDraft> = {}): EditorH
       paneId: "pane-1",
       windowId: "editor",
     },
-    digest: null,
     maxBytes: null,
     ...over,
   };
@@ -74,8 +74,28 @@ describe("scheduling unsaved editor text for recovery", () => {
     expect(written()).toHaveLength(1);
   });
 
+  it("lets news of the hash neither prolong the wait nor store the same text again", () => {
+    const digest = { hash: "f".repeat(64), sizeBytes: 1 };
+    scheduleEditorHotExitSnapshot(draft("a"));
+    vi.advanceTimersByTime(399);
+    provideEditorHotExitDigest(ROOT, PATH, "a", digest);
+    vi.advanceTimersByTime(1);
+    expect(written()).toHaveLength(1);
+    provideEditorHotExitDigest(ROOT, PATH, "a", digest);
+    vi.advanceTimersByTime(5_000);
+    expect(written()).toHaveLength(1);
+  });
+
+  it("does not take the hash of an older text", () => {
+    scheduleEditorHotExitSnapshot(draft("ab"));
+    provideEditorHotExitDigest(ROOT, PATH, "a", { hash: "f".repeat(64), sizeBytes: 1 });
+    vi.advanceTimersByTime(400);
+    expect(written()).toEqual([expect.objectContaining({ contentHash: sha256Hex("ab") })]);
+  });
+
   it("uses the digest the editor already has", () => {
-    scheduleEditorHotExitSnapshot(draft("a", { digest: { hash: "f".repeat(64), sizeBytes: 1 } }));
+    scheduleEditorHotExitSnapshot(draft("a"));
+    provideEditorHotExitDigest(ROOT, PATH, "a", { hash: "f".repeat(64), sizeBytes: 1 });
     vi.advanceTimersByTime(400);
     expect(written()[0]?.contentHash).toBe("f".repeat(64));
   });

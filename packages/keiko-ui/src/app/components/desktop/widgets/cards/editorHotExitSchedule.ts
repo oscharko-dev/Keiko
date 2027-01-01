@@ -21,12 +21,17 @@ const WRITE_DEBOUNCE_MS = 400;
 
 export interface EditorHotExitDraft {
   readonly snapshot: Omit<EditorHotExitSnapshotV1, "contentHash" | "updatedAt">;
-  /** Hash and size of the text once the editor knows them; without them the write works them out. */
-  readonly digest: { readonly hash: string; readonly sizeBytes: number } | null;
   readonly maxBytes: number | null;
 }
 
+interface TextDigest {
+  readonly hash: string;
+  readonly sizeBytes: number;
+}
+
 interface PendingDraft extends EditorHotExitDraft {
+  /** Hash and size of the text once the editor knows them; without them the write works them out. */
+  readonly digest: TextDigest | null;
   readonly timer: number;
 }
 
@@ -54,7 +59,7 @@ function takePending(key: string): PendingDraft | undefined {
   return entry;
 }
 
-function digestOf(content: string): { readonly hash: string; readonly sizeBytes: number } {
+function digestOf(content: string): TextDigest {
   const bytes = utf8ToBytes(content);
   return { hash: bytesToHex(sha256(bytes)), sizeBytes: bytes.length };
 }
@@ -100,7 +105,22 @@ export function scheduleEditorHotExitSnapshot(draft: EditorHotExitDraft): void {
   takePending(key);
   if (pending.size === 0) setPageEndListeners(true);
   const timer = window.setTimeout(() => void flush(key), WRITE_DEBOUNCE_MS);
-  pending.set(key, { ...draft, timer });
+  pending.set(key, { ...draft, digest: null, timer });
+}
+
+/**
+ * The editor knows the hash of a text it already handed over. Only a text that still waits takes it:
+ * news of the hash neither prolongs the wait nor stores the same text a second time.
+ */
+export function provideEditorHotExitDigest(
+  root: string,
+  path: string,
+  content: string,
+  digest: TextDigest,
+): void {
+  const key = pendingKey(root, path);
+  const entry = pending.get(key);
+  if (entry?.snapshot.content === content) pending.set(key, { ...entry, digest });
 }
 
 /** The recoverable text of a file, including text that was still waiting to be stored. */

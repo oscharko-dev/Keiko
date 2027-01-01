@@ -204,9 +204,10 @@ describe("EditorRuntimeWidget hot-exit pagehide flush (KEIKO-0337)", () => {
     );
 
     // The pending timer must have been cleared, not merely raced: waiting past its original 400ms
-    // schedule must not produce a second, redundant write.
+    // schedule must not produce a second, redundant write. Nor may the text's hash, which the
+    // editor works out 150 ms after the edit, start another wait for the same text.
     await new Promise<void>((resolve) => {
-      realSetTimeout(resolve, HOT_EXIT_WRITE_DEBOUNCE_MS + 150);
+      realSetTimeout(resolve, 150 + 2 * HOT_EXIT_WRITE_DEBOUNCE_MS);
     });
     expect(writeEditorHotExitSnapshot).toHaveBeenCalledTimes(1);
   });

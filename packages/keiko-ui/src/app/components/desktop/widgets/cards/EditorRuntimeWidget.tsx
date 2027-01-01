@@ -262,6 +262,7 @@ import type { EditorFileHistoryPanelProps } from "./EditorFileHistoryPanel";
 import { EditorGitHunkPeek } from "./EditorGitHunkPeek";
 import {
   discardEditorHotExitSnapshot,
+  provideEditorHotExitDigest,
   recoverEditorHotExitSnapshot,
   scheduleEditorHotExitSnapshot,
   type EditorHotExitDraft,
@@ -2430,7 +2431,6 @@ function EditorRuntimeWidget({
     lastHotExitSnapshotKeyRef.current = snapshotKey;
     scheduleEditorHotExitSnapshot({
       snapshot: hotExitSnapshotOf({ root, file, content, version, paneId, windowId }),
-      digest: readyContentDigest,
       maxBytes,
     });
   }, [
@@ -2441,11 +2441,14 @@ function EditorRuntimeWidget({
     hasTarget,
     maxBytes,
     paneId,
-    readyContentDigest,
     root,
     version,
     windowId,
   ]);
+  useEffect(() => {
+    if (root === undefined || file === undefined || readyContentDigest === null) return;
+    provideEditorHotExitDigest(root, file, content, readyContentDigest);
+  }, [content, file, readyContentDigest, root]);
   useEffect(() => {
     if (
       !hasTarget ||
