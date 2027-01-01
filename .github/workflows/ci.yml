@@ -1225,9 +1225,9 @@ jobs:
           npm run prepare:bin
           npm run build:ui
       - name: Check Editor release evidence
-        # --json renews the record in the job workspace and judges the budgets; the committed record
+        # Judges the measured bundle against its budgets and writes nothing; the committed record
         # holds no pull request back.
-        run: npm run check:editor-release-evidence -- --json
+        run: npm run check:editor-release-evidence
       - name: Keiko Editor static-export bundle gate
         run: npm run check:editor-bundle-size -- --require-static-export
       - name: Prepare trusted Corepack from the locked dependency tree
