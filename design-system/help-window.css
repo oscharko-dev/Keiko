@@ -1,0 +1,387 @@
+/* help-window.css: the help window of help-window.html. Lines, buttons, field and hint levels come from
+   components.css; this file places them and draws the window's own parts from design tokens. */
+.hw-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 460px), 1fr));
+  gap: var(--space-8);
+  align-items: start;
+}
+.hw-pair + .wf-rules,
+.wf-rules + .card {
+  margin-top: var(--space-8);
+}
+.hw-pair figure {
+  min-width: 0;
+  margin: 0;
+}
+.hw-pair figcaption {
+  margin-bottom: var(--space-4);
+  color: var(--text-secondary);
+  font-size: var(--text-body-sm);
+}
+/* Rules that stand beside a window, one card below the other. */
+.hw-pair > .wf-rules {
+  grid-template-columns: minmax(0, 1fr);
+}
+/* The place is as wide as its window, so it can answer the one question the figure depends on. */
+[data-hw] {
+  container: help-window / inline-size;
+}
+[data-hw="narrow"] {
+  max-inline-size: 300px;
+}
+
+/* ── the window ─────────────────────────────────────────────── */
+.hw-win {
+  position: relative;
+  border: 1px solid var(--card-border);
+  border-radius: var(--radius-surface);
+  background: var(--card-surface);
+  box-shadow: var(--card-shadow);
+  color: var(--text-primary);
+  font: var(--text-body-sm) / var(--leading-normal) var(--font-ui);
+}
+.hw-win p,
+.hw-win h3 {
+  margin: 0;
+}
+.hw-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  height: 38px;
+  padding: 0 var(--space-3) 0 var(--space-5);
+  border-bottom: 1px solid var(--border-subtle);
+}
+.hw-sign {
+  display: grid;
+  color: var(--text-accent);
+}
+.hw-name {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 13.5px;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+/* The path gives way before the title does. */
+.hw-path {
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  padding: var(--space-1) var(--space-4);
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-control);
+  background: var(--surface-secondary);
+  color: var(--text-secondary);
+  font: var(--text-caption) var(--font-mono);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.hw-traffic {
+  display: flex;
+  flex: none;
+  gap: 3px;
+  margin-inline-start: auto;
+}
+.hw-traffic-btn {
+  display: grid;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.hw-traffic-btn:hover {
+  color: var(--text-primary);
+}
+
+/* The two glyphs the icon system does not have yet. */
+.hw-q {
+  display: grid;
+  place-items: center;
+  width: var(--hw-q);
+  height: var(--hw-q);
+  border: 1.2px solid currentColor;
+  border-radius: 50%;
+  font: var(--weight-semibold) calc(var(--hw-q) * 0.62) / 1 var(--font-ui);
+}
+.hw-turned {
+  rotate: 180deg;
+}
+
+/* ── the question mark and its one sentence ─────────────────── */
+.hw-help {
+  position: absolute;
+  z-index: 1;
+  top: 44px;
+  right: 7px;
+  display: flex;
+  gap: var(--space-4);
+  align-items: center;
+}
+.hw-help-btn {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-control);
+  background: none;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+.hw-help-btn:hover {
+  color: var(--text-primary);
+}
+.hw-hint {
+  padding: var(--space-2) var(--space-5);
+  border: 1px solid var(--popover-border);
+  border-radius: var(--radius-control);
+  background: var(--tooltip-surface);
+  box-shadow: var(--popover-shadow);
+  color: var(--tooltip-text);
+  font-size: var(--text-body-sm);
+}
+/* The window keeps this column free, so the question mark never covers one of its controls. */
+.hw-files {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-3) 42px var(--space-7) var(--space-5);
+}
+.hw-tools,
+.hw-open {
+  display: flex;
+  gap: var(--space-4);
+}
+.hw-tools .c-iconbtn {
+  border-color: var(--border-subtle);
+}
+.hw-tools .c-iconbtn:disabled {
+  background: none;
+  color: var(--text-disabled);
+  cursor: default;
+}
+.hw-open .c-btn {
+  flex: none;
+}
+.hw-open .c-field {
+  min-width: 0;
+  font-family: var(--font-mono);
+}
+
+/* Keyboard focus as the pages draw it, held still so it can be seen without a keyboard. */
+.hw-focus {
+  outline: var(--focus-width) solid var(--control-focus);
+  outline-offset: var(--control-offset);
+}
+
+/* ── the guide ──────────────────────────────────────────────── */
+.hw-guide {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-5);
+  padding: var(--space-8);
+}
+.hw-top {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-4);
+  align-items: center;
+  justify-content: space-between;
+}
+.hw-top h3 {
+  font-size: var(--text-heading);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-snug);
+}
+.hw-lead {
+  color: var(--text-secondary);
+  font-size: var(--text-body);
+}
+/* A quiet action or link: text, no box. */
+.hw-link {
+  min-width: 0;
+  min-height: 24px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: var(--text-secondary);
+  font: var(--text-label) var(--font-ui);
+  text-align: start;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+.hw-link:hover {
+  color: var(--text-primary);
+}
+.hw-all {
+  justify-self: end;
+}
+/* The lines are pulled out by their own padding, so their text stands on the edge of the title. */
+.hw-steps {
+  display: grid;
+  gap: var(--space-1);
+  margin: 0 -6px;
+  padding: 0;
+  list-style: none;
+}
+.hw-show {
+  padding: var(--space-2) 6px;
+}
+/* The spoken word: a tint, never a new weight, so the line does not move. */
+.hw-word {
+  border-radius: 4px;
+  background: var(--accent-dim);
+  box-shadow: 0 0 0 2px var(--accent-dim);
+  color: inherit;
+}
+@media (forced-colors: active) {
+  .hw-word {
+    outline: 1px solid Highlight;
+  }
+}
+.hw-further {
+  display: grid;
+  gap: var(--space-3);
+  justify-items: start;
+  padding-top: var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+}
+.hw-further > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 var(--space-5);
+  align-items: center;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+}
+.hw-answer {
+  display: grid;
+  gap: var(--space-4);
+}
+.hw-answer > .ds-fold-answer,
+.hw-source {
+  padding-inline: var(--space-5);
+}
+.hw-source {
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+}
+.hw-source a {
+  color: var(--text-accent);
+  text-underline-offset: 3px;
+}
+
+/* ── what stays at the bottom while the guide scrolls ───────── */
+.hw-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-2) var(--space-5) var(--space-2) var(--space-8);
+  border-top: 1px solid var(--border-subtle);
+  color: var(--text-secondary);
+}
+.hw-controls {
+  display: flex;
+  margin-inline-start: auto;
+  gap: var(--space-2);
+}
+.hw-entry {
+  display: grid;
+  gap: var(--space-4);
+  padding: var(--space-5);
+  border-top: 1px solid var(--border-subtle);
+}
+.hw-ask {
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-2) var(--space-2) var(--space-5);
+}
+.hw-ask .c-iconbtn {
+  flex: none;
+}
+.hw-ask .c-iconbtn[aria-pressed="true"] {
+  background: var(--accent-dim);
+  color: var(--accent-on-tint);
+}
+.hw-ask .c-composer-send {
+  flex: none;
+  margin: 0;
+}
+.hw-ask .c-composer-send:disabled {
+  background: var(--border-strong);
+  color: var(--background-primary);
+  cursor: default;
+}
+.hw-pause {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3) var(--space-5);
+  align-items: center;
+  justify-content: space-between;
+  color: var(--text-secondary);
+  font-size: var(--text-label);
+}
+.hw-parts {
+  display: grid;
+  gap: var(--space-7);
+  padding: var(--space-8);
+}
+
+/* Forced colours drop the tints; what is on or chosen stays visible. */
+@media (forced-colors: active) {
+  .hw-ask .c-iconbtn[aria-pressed="true"],
+  .hw-pause .c-seg button[aria-pressed="true"] {
+    background: Highlight;
+    color: HighlightText;
+    forced-color-adjust: none;
+  }
+}
+
+/* ── the figure ─────────────────────────────────────────────────
+   The picture is 143px square; its fins rest on the window's edge at 84.3% of its height. The distance
+   is counted from the window buttons, never from the title. It takes no click: the header below it is
+   where the window is dragged. */
+.hw-figure {
+  position: absolute;
+  z-index: 1;
+  right: 122px;
+  bottom: calc(100% - 22px);
+  display: none;
+  pointer-events: none;
+}
+@container help-window (min-width: 460px) {
+  .hw-figure {
+    display: block;
+  }
+  .hw-win[data-figure] {
+    margin-top: 112px;
+  }
+}
+
+/* The edge of the workspace, for a window that has no room above it. */
+.hw-stage {
+  border: 1px solid var(--border-default);
+}
+.hw-edge {
+  padding: var(--space-3) var(--space-5);
+  border-bottom: 1px solid var(--border-default);
+  background: var(--surface-inset);
+  color: var(--text-secondary);
+  font: var(--text-label) var(--font-ui);
+}
+.hw-win[data-max] {
+  border: 0;
+  border-radius: 0;
+  box-shadow: none;
+}
