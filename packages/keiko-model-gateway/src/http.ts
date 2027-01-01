@@ -2393,6 +2393,8 @@ export interface GatewayPostRequest {
 }
 
 export interface GatewayPostTransport {
+  readonly prepareHeaders?: (() => Headers) | undefined;
+  readonly onAttemptDispatch?: (() => void) | undefined;
   readonly fetchImpl: typeof fetch | undefined;
   readonly egress: OutboundHttpEgressConfig | undefined;
   readonly log: ModelGatewayLogSink;
@@ -2417,6 +2419,8 @@ export async function dispatchGatewayPost<ErrorKind>(
     return await gatewayFetch(built.url, {
       method: "POST",
       headers: built.headers,
+      prepareHeaders: transport.prepareHeaders,
+      onAttemptDispatch: transport.onAttemptDispatch,
       body: built.body,
       signal: built.signal,
       log,

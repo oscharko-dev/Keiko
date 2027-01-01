@@ -101,6 +101,7 @@ import {
   openKnowledgeStoreForDeps,
   type IndexingRecoveryCandidate,
 } from "./local-knowledge-store-open.js";
+import { createPodEmbeddingAdapter } from "./pod-embedding-adapter.js";
 import { localOcrAdapterFromEnv } from "./local-knowledge-ocr-runtime.js";
 import { capsuleRunSummaries } from "./local-knowledge-run-summary.js";
 import { connectorPodAuthRef, hasOnlyConnectorSources } from "./atlassian/connectorPodSource.js";
@@ -148,17 +149,12 @@ import {
   EMBEDDING_NORMALIZATION,
   findConfiguredCapability,
   listConfiguredCapabilities,
-  requestOpenAIEmbedding,
-  requestOpenAIEmbeddingBatch,
   assertCompatibleEmbeddingIdentity,
   verifyEmbeddingCapability,
   type GatewayConfig,
   type ModelProviderConfig,
   type OpenAIEmbeddingAdapter,
-  type OpenAIEmbeddingBatchOutcome,
   type OpenAIEmbeddingBatchRequest,
-  type OpenAIEmbeddingOutcome,
-  type OpenAIEmbeddingRequest,
 } from "@oscharko-dev/keiko-model-gateway";
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
@@ -1377,54 +1373,6 @@ function buildCapsuleHealth(
   };
 }
 
-function createEmbeddingAdapter(
-  provider: ModelProviderConfig,
-  requestImpl: (request: OpenAIEmbeddingRequest) => Promise<OpenAIEmbeddingOutcome>,
-  batchImpl?: (request: OpenAIEmbeddingBatchRequest) => Promise<OpenAIEmbeddingBatchOutcome>,
-  fallbackEgress?: ModelProviderConfig["egress"],
-): OpenAIEmbeddingAdapter {
-  const egress = provider.egress ?? fallbackEgress;
-  const providerCreds = {
-    endpoint: provider.baseUrl,
-    apiKey: provider.apiKey,
-    ...(provider.apiKeyHeaderName !== undefined
-      ? { apiKeyHeaderName: provider.apiKeyHeaderName }
-      : {}),
-    ...(egress !== undefined ? { egress } : {}),
-  };
-  // The operator-configured provider timeout must govern the indexing embed path too. Without
-  // this default the adapter fell back to its built-in 30s for every batch/scalar item while
-  // the readiness probes honoured the configured value — raising timeoutMs visibly fixed the
-  // probe and silently did nothing for indexing, sending the operator's diagnosis in circles.
-  // Spread FIRST so an explicit per-request timeout (e.g. a preflight quick check) still wins.
-  //
-  // `log` rides the same defaults object, and it is what makes the whole model-gateway embedding
-  // ladder — batch dispatch, the per-item degradation, every retry and every endpoint rejection —
-  // visible for indexing, capability verification and connector sync alike. Without it those call
-  // sites resolve the frozen no-op sink and the six-minute wall this log exists to explain leaves
-  // no trace at all.
-  const requestDefaults = { timeoutMs: provider.timeoutMs, log: processServerLogSink() };
-  return {
-    ...providerCreds,
-    request: (request) => requestImpl({ ...requestDefaults, ...request, ...providerCreds }),
-    // #189 GRD-004: the indexing batcher prefers this array-batch port when present, turning
-    // up to batchSize per-chunk HTTPS round-trips into a single array call. Omitted when no
-    // batch impl is wired (scalar-stub tests) so those keep the one-request-per-chunk path.
-    ...(batchImpl !== undefined
-      ? {
-          requestBatch: (request: OpenAIEmbeddingBatchRequest) =>
-            batchImpl({ ...requestDefaults, ...request, ...providerCreds }),
-        }
-      : {}),
-  };
-}
-
-function requestEmbeddingImpl(
-  deps: UiHandlerDeps,
-): (request: OpenAIEmbeddingRequest) => Promise<OpenAIEmbeddingOutcome> {
-  return deps.localKnowledgeEmbeddingRequest ?? requestOpenAIEmbedding;
-}
-
 const LOCAL_KNOWLEDGE_EMBEDDING_PREFLIGHT_SCOPES = new WeakMap<
   UiHandlerDeps,
   WeakMap<ModelProviderConfig, object>
@@ -1456,24 +1404,13 @@ export function localKnowledgeEmbeddingAdapterForProvider(
   deps: UiHandlerDeps,
   provider: ModelProviderConfig,
 ): OpenAIEmbeddingAdapter {
-  return createEmbeddingAdapter(
-    provider,
-    requestEmbeddingImpl(deps),
-    requestEmbeddingBatchImpl(deps),
-    currentGatewayEgressConfig(deps),
-  );
-}
-
-// #189 GRD-004: returns the array-batch impl, or undefined to fall back to per-chunk scalar
-// embedding. A test that stubs only the scalar request (localKnowledgeEmbeddingRequest) gets
-// no batch port unless it also stubs the batch request — keeping existing call-count tests valid.
-function requestEmbeddingBatchImpl(
-  deps: UiHandlerDeps,
-): ((request: OpenAIEmbeddingBatchRequest) => Promise<OpenAIEmbeddingBatchOutcome>) | undefined {
-  if (deps.localKnowledgeEmbeddingRequest !== undefined) {
-    return deps.localKnowledgeEmbeddingBatchRequest;
-  }
-  return requestOpenAIEmbeddingBatch;
+  return createPodEmbeddingAdapter(provider, {
+    env: deps.env,
+    config: currentGatewayConfig(deps),
+    egress: currentGatewayEgressConfig(deps),
+    scalar: deps.localKnowledgeEmbeddingRequest,
+    batch: deps.localKnowledgeEmbeddingBatchRequest,
+  });
 }
 
 function canonicalizeScopeRoot(scope: KnowledgeSourceScope): KnowledgeSourceScope {
