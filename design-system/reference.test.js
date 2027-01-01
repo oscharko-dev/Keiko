@@ -898,6 +898,13 @@ async function primaryHover(page, name) {
 
 /** @param {import("@playwright/test").Page} page */
 async function guideNavigation(page) {
+  await page.goto(new globalThis.URL("guide.html", import.meta.url).href);
+  assert.ok(await page.locator("#foundation[open]").isVisible());
+  const jump = page.getByRole("navigation", { name: "Surface groups" });
+  const legend = page.locator("#main > .stack:has(+ .jump) > .box");
+  const box = await legend.boundingBox();
+  const links = await jump.boundingBox();
+  assert.ok(box && links && links.y > box.y + box.height, "Space below the guide legend");
   const pods = new globalThis.URL("guide.html#pods", import.meta.url).href;
   await page.goto(pods);
   const link = page.getByRole("link", { name: "Review choices and confirmation" });
