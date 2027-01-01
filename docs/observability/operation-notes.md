@@ -3000,7 +3000,9 @@ as `checkout-busy`. The projection also
 counts the native tool calls of the pass that ended in an error (`toolErrorCount`) and, of those, the
 calls the runtime refused for their arguments before the tool ran and asked the model to repeat
 (`toolArgumentErrorCount`, matched on the runtime's own message and pinned on the real binary, #4546);
-never the message itself. A sync
+never the message itself. `automationPromptCount` counts newly projected scheduled prompts that
+anchor a turn. It omits the prompt, message id and automation metadata. A missing parent records
+`stage=history:reason=opencode-v2-parent-message-missing` on the existing history diagnostic. A sync
 reads and projects only a bounded tail of the newest messages once the earlier pass is committed and
 caught up (#4104): the projection plans an anchor message, the read ends there, and the older messages
 are carried over unchanged. The runtime completes a streamed part in place, so every message from the

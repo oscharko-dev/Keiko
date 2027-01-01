@@ -23886,6 +23886,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "automationPromptCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "backgroundJobHoldCount",
               "type": "integer",
               "dataClass": "count",

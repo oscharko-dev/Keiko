@@ -235,6 +235,55 @@ function completedFeed(): ReturnType<
 }
 
 describe("paired coding conversation history", () => {
+  it.each(["native", "display"])(
+    "keeps the first human follow-up after a wake in %s history",
+    (source) => {
+      const { history, id } = fixture();
+      const runId = "b98ffdea-fc67-4e81-b1da-c5a987198123";
+      const display = createCodingSafeActivityProjection({ now: () => 1_721_323_200_000 });
+      display.open({
+        runId,
+        workspaceId: "ws-1",
+        authorityExpiresAt: "2030-01-01T00:00:00.000Z",
+        workspaceIsCurrent: () => true,
+      });
+      const native = createOpenCodeV2HistoryProjection({
+        runId,
+        activityLog: undefined,
+        captureMessages:
+          source === "native"
+            ? (messages): boolean => history.captureNative(runId, messages)
+            : undefined,
+      });
+      const messages = [
+        {
+          id: "msg_wake",
+          type: "synthetic",
+          time: { created: 1 },
+          text: "PRIVATE_WAKE",
+          metadata: { source: "automation", automation: { id: "aut_1" } },
+        },
+        {
+          id: "msg_reply",
+          type: "assistant",
+          time: { created: 2 },
+          content: [{ type: "text", text: "Done." }],
+        },
+        { id: "msg_next", type: "user", time: { created: 3 }, text: "Now add tests." },
+      ];
+      for (const event of native.project("ses_wake", messages, undefined)) {
+        const signal = native.takeSignal(event);
+        if (signal !== undefined) display.ingest(runId, signal);
+      }
+      if (source === "display") history.capture(runId, display.currentContent());
+      expect(history.detail(id, "after-wake")?.messages.map((message) => message.content)).toEqual([
+        "Inspect a private source file",
+        "Done.",
+        "Now add tests.",
+      ]);
+    },
+  );
+
   it("persists the canonical native history beyond display turn/byte limits and expiry", () => {
     const { history, id, sink } = fixture();
     const runId = "b98ffdea-fc67-4e81-b1da-c5a987198123";

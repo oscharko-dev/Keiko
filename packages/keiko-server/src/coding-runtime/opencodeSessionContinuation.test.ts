@@ -1392,6 +1392,43 @@ describe("binding a run to a fork of the retained session", () => {
     expect(fake.calls).toContain(`fork:${SESSION}:msg_2`);
   });
 
+  it.each([1, 2])(
+    "counts a scheduled prompt but only forks at an operator boundary (%i)",
+    async (ordinal) => {
+      const rows = turns().map((row) =>
+        row.id === "msg_2"
+          ? {
+              ...row,
+              type: "synthetic",
+              metadata: { source: "automation", automation: { id: "aut_1" } },
+            }
+          : row,
+      );
+      const fake = fakeClient({
+        sessions: (calls) =>
+          calls.includes(`remove:${SESSION}`) ? [session("ses_fork_1")] : [session(SESSION)],
+        messages: { [SESSION]: rows },
+      });
+      const bound = await bindContinuedSession(
+        fake.client,
+        FORK({
+          kind: "fork",
+          sourceTaskId: TASK,
+          boundary: { kind: "turn", ordinal, userTurnCount: 3 },
+        }),
+        WORKSPACE,
+        undefined,
+      );
+      if (ordinal === 1) {
+        expect(bound).toMatchObject({ ok: false, reason: "fork-boundary-unresolved" });
+        expect(fake.calls.some((call) => call.startsWith("fork:"))).toBe(false);
+      } else {
+        expect(bound).toMatchObject({ ok: true, sessionId: "ses_fork_1" });
+        expect(fake.calls).toContain(`fork:${SESSION}:msg_3`);
+      }
+    },
+  );
+
   it.each([
     ["more user turns than the runtime has", { ordinal: 1, userTurnCount: 4 }],
     ["fewer user turns than the runtime has", { ordinal: 1, userTurnCount: 2 }],

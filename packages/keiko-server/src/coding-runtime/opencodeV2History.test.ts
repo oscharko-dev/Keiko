@@ -208,6 +208,27 @@ describe("OpenCode V2 scheduled wake history", () => {
     );
   });
 
+  it("anchors the live turn without disclosing the schedule or repeating the private prompt", () => {
+    const activityLog = createBufferedServerLogSink();
+    const history = createOpenCodeV2HistoryProjection({ runId: "run-wake", activityLog });
+    const events = history.project("ses_wake", [wake, answer, idle], undefined);
+    const signals = events.flatMap((event) => history.takeSignal(event) ?? []);
+    expect(signals).toContainEqual(
+      expect.objectContaining({ kind: "message", role: "user", messageId: wake.id }),
+    );
+    expect(JSON.stringify({ signals, events })).not.toMatch(/PRIVATE_WAKE|aut_1/u);
+    const event = activityLog.events[0];
+    if (event === undefined) throw new Error("Missing wake projection evidence");
+    const line = formatActivityLogProofLine(event);
+    expect(
+      expectActivityLogProof("coding-runtime.history-projection.emitted-line", line),
+    ).toMatchObject({
+      correlationId: "run-wake",
+      automationPromptCount: 1,
+    });
+    expect(line).not.toMatch(/PRIVATE_WAKE|aut_1|msg_wake|Done\./u);
+  });
+
   it("preserves the runtime's failure even after an answer", () => {
     const history = createOpenCodeV2HistoryProjection();
     const events = history.project(
@@ -238,6 +259,18 @@ describe("OpenCode V2 scheduled wake history", () => {
     );
     expect(history.project("ses_wake", [...first, answer, idle], events.at(-1)?.sequence)).toEqual(
       [],
+    );
+  });
+
+  it.each([
+    { ...wake, metadata: { source: "automation" } },
+    { ...wake, text: null },
+    { ...wake, type: "user", text: null },
+  ])("never borrows a previous task for an invalid turn start %j", (bad) => {
+    const history = createOpenCodeV2HistoryProjection();
+    const prior = { id: "msg_prior", type: "user", time: { created: 0 }, text: "Earlier task" };
+    expect(() => history.project("ses_wake", [prior, bad, answer], undefined)).toThrow(
+      expect.objectContaining({ permanent: true }),
     );
   });
 

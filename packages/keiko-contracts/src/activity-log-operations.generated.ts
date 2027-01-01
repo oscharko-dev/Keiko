@@ -14471,6 +14471,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: false,
       },
+      automationPromptCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       mergedEventCount: {
         type: "integer",
         dataClass: "count",
