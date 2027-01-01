@@ -1209,29 +1209,34 @@ async function requireThirdDecision(f: ApprovalFixture): Promise<void> {
   expect(f.write).toHaveBeenCalledTimes(2);
 }
 
+async function loseIssueWrite(state: string): Promise<ApprovalFixture> {
+  const consent = vi.fn<GitHubWaitForConsent>();
+  const f = fixture("autonomous-delivery", "Close issue #7", consent);
+  f.write.mockRejectedValueOnce(new Error("synthetic transport loss"));
+  await expect(
+    f.reviews.write?.(ordinaryInput(), "first", f.signal, () => true),
+  ).resolves.toMatchObject({
+    data: { reason: "outcome-unknown" },
+  });
+  f.request.mockResolvedValue(
+    native({
+      id: 8,
+      number: 7,
+      state: ["open", "closed", "unreadable"].includes(state) ? state : "open",
+    }),
+  );
+
+  await expect(
+    f.reviews.write?.(ordinaryInput(), "same-turn", f.signal, () => true),
+  ).resolves.toMatchObject({ isError: true });
+  expect(consent).not.toHaveBeenCalled();
+  return f;
+}
+
 it.each(["open", "closed", "unreadable", "changed", "declined", "switched", "undispatched"])(
   "checks the issue again after a lost write before a new human decision (%s)",
   async (state) => {
-    const consent = vi.fn<GitHubWaitForConsent>();
-    const f = fixture("autonomous-delivery", "Close issue #7", consent);
-    f.write.mockRejectedValueOnce(new Error("synthetic transport loss"));
-    await expect(
-      f.reviews.write?.(ordinaryInput(), "first", f.signal, () => true),
-    ).resolves.toMatchObject({
-      data: { reason: "outcome-unknown" },
-    });
-    f.request.mockResolvedValue(
-      native({
-        id: 8,
-        number: 7,
-        state: state === "open" || state === "closed" || state === "unreadable" ? state : "open",
-      }),
-    );
-
-    await expect(
-      f.reviews.write?.(ordinaryInput(), "same-turn", f.signal, () => true),
-    ).resolves.toMatchObject({ isError: true });
-    expect(consent).not.toHaveBeenCalled();
+    const f = await loseIssueWrite(state);
     const message = newStateTurn(f, "fixture-turn", "fixture-retry");
     const later = createGitHubChatReviews({
       ...f.options,
@@ -1250,7 +1255,7 @@ it.each(["open", "closed", "unreadable", "changed", "declined", "switched", "und
       return Promise.resolve(native({ id: 8, number: 7 }));
     });
     const retry = await later.write?.(ordinaryInput(), "fresh", f.signal, () => true);
-    expect(f.write).toHaveBeenCalledTimes(state === "open" || state === "undispatched" ? 2 : 1);
+    expect(f.write).toHaveBeenCalledTimes(["open", "undispatched"].includes(state) ? 2 : 1);
     if (state === "undispatched") await requireThirdDecision(f);
     if (state === "open") expect(retry?.data).toMatchObject({ outcome: "completed" });
     else expect(retry).toMatchObject({ isError: true, data: { outcome: "refused" } });

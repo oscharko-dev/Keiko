@@ -130,7 +130,10 @@ function externalToolText(exchange: ChatToolExchange): string | undefined {
   const result = exchange.result;
   if (result?.status !== "completed" || !exchange.call.name.startsWith("mcp_")) return undefined;
   if (!/^keiko\.mcp\.t[0-9a-f]{64}$/u.test(result.toolRef?.canonicalId ?? "")) return undefined;
-  const data = result.data;
+  return mcpTextContent(result.data);
+}
+
+function mcpTextContent(data: unknown): string | undefined {
   if (typeof data !== "object" || data === null || Array.isArray(data) || !("content" in data))
     return undefined;
   return mcpTextBlocks(data.content);

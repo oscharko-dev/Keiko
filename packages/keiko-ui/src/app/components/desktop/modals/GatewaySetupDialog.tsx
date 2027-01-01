@@ -2984,7 +2984,7 @@ export function GatewaySetupDialog({
         if (active) setUnreadable(false);
       },
     );
-    return () => {
+    return (): void => {
       active = false;
     };
   }, [preserveExisting]);
