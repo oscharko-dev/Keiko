@@ -380,6 +380,7 @@ function jiraNamesOf(jira: CodingWorkbenchNativeJiraWriteReview): JiraNames {
     projects: namesOf(jira.names.projects),
     issueTypes: namesOf(jira.names.issueTypes),
     fields: namesOf(jira.names.fields),
+    reviewed: jira.names.choices,
     binding: WORKBENCH_NAMES_BINDING,
   };
 }

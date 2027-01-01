@@ -1,3 +1,4 @@
+import { approvalChoices } from "./jiraApprovalChoices.js";
 import { createJiraPullLinkSequence, verifyJiraLinkPull } from "../github/jiraPullLinkSequence.js";
 import { mintChatSourceWithGitHub } from "../github/chatSourceRegistration.js";
 import { planJiraPullLink, jiraPullLinkGuidance } from "../github/jiraPullLink.js";
@@ -14,6 +15,7 @@ import type { ChatMessage } from "../store/index.js";
 import {
   JIRA_MUTATION_OPERATIONS,
   isJiraAvatarUploadOperation,
+  type JiraApprovalChoices,
   type JiraApprovalNamedId,
   type JiraApprovalProject,
   type JiraApprovalTransition,
@@ -170,6 +172,7 @@ export type JiraChatTurnReviewPorts = Required<
     | "attachmentPreview"
     | "projectPreview"
     | "transitionPreview"
+    | "choicePreview"
     | "fieldNamesPreview"
     | "draftItemRefs"
     | "createsAnyway"
@@ -316,8 +319,19 @@ export function createJiraChatTurnReviewPorts(
   options: JiraChatTurnOptions,
   access: JiraChatTurnReviewAccess,
 ): JiraChatTurnReviewPorts {
+  const previews = new Map<string, ReturnType<typeof approvalChoices>>();
   return {
+    choicePreview: (action): JiraApprovalChoices | undefined => {
+      const preview = previews.get(action.actionId);
+      previews.delete(action.actionId);
+      return preview?.snapshot();
+    },
     preflightWrite: createJiraChatTemplatePreflight({
+      reviewFields: (action) => {
+        const preview = approvalChoices(options.deps.redactor);
+        previews.set(action.actionId, preview);
+        return preview.collect;
+      },
       deps: options.deps,
       writeArguments: (action) => proposedWriteArguments(access, action),
       readAllowed: access.readAllowed,
@@ -649,6 +663,7 @@ export function prepareJiraTurn(options: JiraChatTurnOptions): JiraTurnPreparati
     ...base,
     privateLifetime,
     humanInputFor: (operation, digest) => humanInput.selectionFor(operation, digest),
+    humanInputCancelled: humanInput.cancelled,
     activeHumanInput: () => humanInput.currentSelection(),
   };
   const sourcePreparation = jiraSourcePreparationForTurn(options, context);

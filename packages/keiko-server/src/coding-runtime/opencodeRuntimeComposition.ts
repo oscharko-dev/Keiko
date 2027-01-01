@@ -813,6 +813,7 @@ export interface OpenCodeRuntimeCompositionInput {
    */
   readonly jiraWritePreflight?:
     | ((call: {
+        readonly request?: object;
         readonly tool: string;
         readonly arguments: CatalogJsonObject;
       }) => Promise<string | undefined>)
@@ -824,6 +825,7 @@ export interface OpenCodeRuntimeCompositionInput {
   readonly githubWriteReview?: CodingGitHubReviewAdmission | undefined;
   readonly jiraWriteReview?:
     | ((call: {
+        readonly request?: object;
         readonly tool: string;
         readonly arguments: CatalogJsonObject;
       }) => CodingWorkbenchNativeJiraWriteReview)
@@ -6565,7 +6567,7 @@ async function jiraTemplateRefusal(
   const args = jsonArguments(request.mcpInput);
   return args === undefined
     ? undefined
-    : deps.jiraWritePreflight({ tool: mutation.toolName, arguments: args });
+    : deps.jiraWritePreflight({ request, tool: mutation.toolName, arguments: args });
 }
 
 /**
@@ -6589,7 +6591,7 @@ export function withJiraWriteReview(
     nativeAction === undefined
   )
     return decision;
-  const jira = deps.jiraWriteReview({ tool: mutation.toolName, arguments: args });
+  const jira = deps.jiraWriteReview({ request, tool: mutation.toolName, arguments: args });
   return {
     ...decision,
     event: { ...decision.event, nativeAction: { ...nativeAction, jira } },

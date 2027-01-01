@@ -273,6 +273,7 @@ import {
 type MutationValidation = { readonly ok: true } | Extract<JiraMutationAttempt, { ok: false }>;
 /** Only the write mode may dispatch. A template projection leaves duplicate lookup to admission. */
 interface MutationPolicy {
+  readonly reviewFields?: JiraManagedConnection["reviewFields"];
   readonly templates: JiraIssueTemplateSource | undefined;
   readonly mode: "write" | "check" | "templates";
   readonly descriptionConvertedHeadingCount?: number;
@@ -574,6 +575,7 @@ async function prepareWithAdmittedArguments(
   const { projectId, issueTypeId, fields, links } = create;
   const metadata = await jiraCreateMutationMetadata(request, projectId, issueTypeId);
   if (!metadata.ok) return metadata;
+  policy.reviewFields?.(metadata.fields, fields);
   // Staging checks the projected fields only. An unrelated search refusal must never
   // hide a template violation. Full admission still reconciles before any write.
   const twin: DraftTwin =
@@ -1092,6 +1094,7 @@ async function fieldMutation(
 ): Promise<JiraMutationAttempt> {
   const { purpose, issueKey, targetStatusId } = fieldTarget;
   if (!metadata.ok) return metadata;
+  policy.reviewFields?.(metadata.fields, args.fields);
   const linked = linkedFieldChanges(metadata.fields, args, purpose);
   if (!linked.ok) return linked;
   const { validated } = linked;
@@ -1697,6 +1700,7 @@ export async function jiraDraftFieldRefusals(
         items.map(async (item): Promise<readonly DraftFieldCandidate[]> => {
           const fields = metadata.get(draftTypeKey(item));
           if (fields === undefined) return [];
+          connection.reviewFields?.(fields, item.fields);
           const detail =
             draftItemFieldFailure(item, fields) ??
             (await draftItemEpicFailure(request, item, fields));
@@ -2259,7 +2263,7 @@ function checkedAttemptInner(
     operation,
     structuredClone(source),
     requestFor(connection, context),
-    { templates: connection.issueTemplates, mode },
+    { templates: connection.issueTemplates, mode, reviewFields: connection.reviewFields },
     trace,
   );
 }

@@ -1,3 +1,4 @@
+import { approvalChoices } from "../atlassian/jiraApprovalChoices.js";
 import type {
   CodingWorkbenchNativeJiraNames,
   CodingWorkbenchNativeJiraWriteReview,
@@ -32,8 +33,10 @@ function projectEntry(data: CatalogJsonObject): readonly (readonly [string, stri
  * card takes from the conversation's completed reads. Bounded; a later read of an id wins.
  */
 export interface CodingJiraRunNames {
+  readonly startReview?: (request: object) => ReturnType<typeof approvalChoices>["collect"];
   readonly note: (tool: string, data: CatalogJsonObject) => void;
   readonly review: (call: {
+    readonly request?: object;
     readonly tool: string;
     readonly arguments: CatalogJsonObject;
   }) => CodingWorkbenchNativeJiraWriteReview;
@@ -58,13 +61,19 @@ function bounded(map: ReadonlyMap<string, string>): CodingWorkbenchNativeJiraNam
   return [...map].slice(-MAX_NAMES);
 }
 
-export function createCodingJiraRunNames(): CodingJiraRunNames {
+export function createCodingJiraRunNames(): Required<CodingJiraRunNames> {
   const known: Record<Family, Map<string, string>> = {
     projects: new Map(),
     issueTypes: new Map(),
     fields: new Map(),
   };
+  const previews = new WeakMap<object, ReturnType<typeof approvalChoices>>();
   return {
+    startReview(request): ReturnType<typeof approvalChoices>["collect"] {
+      const preview = approvalChoices();
+      previews.set(request, preview);
+      return preview.collect;
+    },
     note: (tool, data): void => {
       const key = jiraOperationNameKey(tool);
       const family = key === SINGLE_PROJECT_READ ? "projects" : FAMILY_OF_READ[key];
@@ -82,6 +91,9 @@ export function createCodingJiraRunNames(): CodingJiraRunNames {
         projects: bounded(known.projects),
         issueTypes: bounded(known.issueTypes),
         fields: bounded(known.fields),
+        ...(call.request === undefined
+          ? {}
+          : { choices: previews.get(call.request)?.snapshot() ?? [] }),
       },
     }),
   };

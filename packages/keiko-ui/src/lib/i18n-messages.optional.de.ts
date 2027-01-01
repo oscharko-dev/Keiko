@@ -1371,6 +1371,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.jira.fact.projectAssignee": "Standardbearbeiter",
   "chat.jira.fact.issueType": "Vorgangstyp",
   "chat.jira.fact.transition": "Statusübergang",
+  "chat.jira.fact.choiceUnnamed": "Name nicht lesbar",
   "chat.jira.fact.idUnnamed": "{id} (Jira nennt keinen Namen dazu)",
   "chat.jira.fact.fieldUnnamed": "Feld {id} (Jira nennt keinen Namen dazu)",
   "chat.jira.fact.transitionUnread":

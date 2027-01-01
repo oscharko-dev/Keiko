@@ -1300,6 +1300,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.jira.fact.projectAssignee": "Default assignee",
   "chat.jira.fact.issueType": "Issue type",
   "chat.jira.fact.transition": "Transition",
+  "chat.jira.fact.choiceUnnamed": "Name unavailable",
   "chat.jira.fact.idUnnamed": "{id} (Jira gave no name for it)",
   "chat.jira.fact.fieldUnnamed": "Field {id} (Jira gave no name for it)",
   "chat.jira.fact.transitionUnread":

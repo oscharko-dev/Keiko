@@ -1,5 +1,6 @@
 import type { AtlassianConnectorWriteFailureReason } from "./atlassian-connectors.js";
 import type { JiraTemplateGateFact, JiraTemplateViolation } from "./jira-issue-template.js";
+import { stripUnsafeFormatChars } from "./text-safety.js";
 import { compareStrings } from "./comparators.js";
 
 export const JIRA_AVATAR_MUTATIONS = Object.freeze([
@@ -522,7 +523,38 @@ export const JIRA_APPROVAL_PROJECTS_MAX = 8;
 const APPROVAL_PROJECT_REF = /^\w{1,32}$/u;
 const APPROVAL_PROJECT_KEY = /^[A-Za-z0-9][A-Za-z0-9._~-]{0,127}$/u;
 const APPROVAL_PROJECT_NAME_CHARS_MAX = 255;
-/** A Jira id and the name Jira gives it to this person, for a card that must not show the id alone. */
+/** Only the selected references, scoped to this write and its exact field. */
+export type JiraApprovalChoices = readonly (readonly [string, string, string])[];
+
+function isJiraChoiceRow(row: unknown): row is readonly [string, string, string] {
+  if (!Array.isArray(row) || row.length !== 3) return false;
+  const field: unknown = row[0];
+  const id: unknown = row[1];
+  const label: unknown = row[2];
+  return (
+    isJiraApprovalProjectName(field) &&
+    APPROVAL_NAMED_ID.test(field) &&
+    isJiraApprovalProjectName(id) &&
+    stripUnsafeFormatChars(id) === id &&
+    isJiraApprovalProjectName(label) &&
+    stripUnsafeFormatChars(label) === label
+  );
+}
+
+export function isJiraApprovalChoices(value: unknown): value is JiraApprovalChoices {
+  if (!Array.isArray(value) || value.length > JIRA_APPROVAL_NAMES_MAX) return false;
+  const seen = new Set<string>();
+  for (const row of value) {
+    if (!isJiraChoiceRow(row)) return false;
+    const [field, id] = row;
+    const key = JSON.stringify([field, id]);
+    if (seen.has(key)) return false;
+    seen.add(key);
+  }
+  return true;
+}
+
+/** A Jira id and the name Jira gives it to this person. */
 export interface JiraApprovalNamedId {
   readonly id: string;
   readonly name: string;
