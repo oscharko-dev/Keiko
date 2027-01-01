@@ -1948,7 +1948,7 @@ describe("startBlockedReason readiness chain", () => {
   it("names the missing folder once the workspaces were read and none is bound", () => {
     const workspace = { status: "empty", value: null, error: null } as const;
     expect(startBlockedReason(readyState({ workspace }), t, false)).toBe(
-      "codingWorkbench.setupHint.choose-repository.body",
+      "codingWorkbench.composer.blocked.workspaceUnbound",
     );
   });
 

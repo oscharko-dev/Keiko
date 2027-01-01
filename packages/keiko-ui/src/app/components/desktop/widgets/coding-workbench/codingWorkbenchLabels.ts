@@ -1002,7 +1002,7 @@ const START_BLOCKED_KEYS = {
   "source-unreachable": "codingWorkbench.composer.blocked.modelSourceUnreachable",
   "workspace-checking": "codingWorkbench.composer.blocked.workspace",
   "workspace-read-failed": "codingWorkbench.alert.workspaceRefreshFailed",
-  "workspace-unbound": "codingWorkbench.setupHint.choose-repository.body",
+  "workspace-unbound": "codingWorkbench.composer.blocked.workspaceUnbound",
   "workspace-unhealthy": "codingWorkbench.composer.blocked.workspaceUnhealthy",
   "workspace-held": "codingWorkbench.repository.holdOther",
   "runtime-checking": "codingWorkbench.composer.blocked.runtime",

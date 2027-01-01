@@ -22,6 +22,16 @@ function designPageText(): string {
 }
 
 describe("Coding Workbench translations", () => {
+  it.each([EN_CODING_WORKBENCH_MESSAGES, DE_CODING_WORKBENCH_MESSAGES])(
+    "keeps the repository action and blocked reason without a standalone setup title",
+    (messages) => {
+      expect(messages).not.toHaveProperty(["codingWorkbench.setupHint.choose-repository.title"]);
+      expect(messages).not.toHaveProperty(["codingWorkbench.setupHint.choose-repository.body"]);
+      expect(messages["codingWorkbench.setupHint.action.choose-repository"]).toBeTruthy();
+      expect(messages["codingWorkbench.composer.blocked.workspaceUnbound"]).toBeTruthy();
+    },
+  );
+
   // FU-1222-04.25: one name per action, the one the design page's task menu uses.
   it("calls forking and scheduled continuations by one name in German and English", () => {
     const de = Object.values(DE_CODING_WORKBENCH_MESSAGES).join("\n");

@@ -823,6 +823,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "The model source cannot be used right now. Check it under Settings > Models.",
   "codingWorkbench.composer.blocked.modelSourceUnreachable":
     "Keiko could not reach the model gateway at its last check. Check the connection under Settings > Models.",
+  "codingWorkbench.composer.blocked.workspaceUnbound":
+    "Pick the repository or folder Keiko should work in.",
   "codingWorkbench.composer.blocked.workspaceUnhealthy":
     "The task workspace cannot take a run right now (state: {health}). Check the folder, or choose another repository or folder.",
   "codingWorkbench.composer.blocked.runActive":
@@ -1349,9 +1351,6 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setupHint.choose-another-model.title": "Choose another model to continue",
   "codingWorkbench.setupHint.choose-another-model.body":
     "The model you chose is no longer available. Pick another one for the next task.",
-  "codingWorkbench.setupHint.choose-repository.title": "Choose where Keiko works",
-  "codingWorkbench.setupHint.choose-repository.body":
-    "Pick the repository or folder Keiko should work in.",
   "codingWorkbench.setupHint.action.choose-model": "Set up a model",
   "codingWorkbench.setupHint.action.activate-model": "Activate a model",
   "codingWorkbench.setupHint.action.choose-another-model": "Choose a model",
