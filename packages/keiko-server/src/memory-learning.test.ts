@@ -1445,6 +1445,27 @@ describe("memory learning passes", () => {
     ).toMatchObject({ attemptCount: 3 });
   });
 
+  it("settles a numbered sibling once when another item omits its turn", async () => {
+    const learner = promptLearner((prompt) => {
+      const answer = JSON.parse(salienceAnswer(prompt)) as { items: Record<string, unknown>[] };
+      const second = answer.items[1];
+      if (second === undefined) throw new Error("Missing sibling in the learner fixture");
+      delete second["turn"];
+      return JSON.stringify(answer);
+    });
+    const deps = makeDeps({ modelPortFactory: () => learner.port });
+    const chat = makeChat(deps);
+    writeTurn(deps, chat, "I write Atlas in Rust.");
+    writeTurn(deps, chat, "I use Vim.");
+    const runtime = memoryLearningRuntime(deps);
+    await expect(runtime.runPass("inactivity", undefined)).resolves.toBe("completed");
+    await runtime.runPass("inactivity", undefined);
+    expect(learner.prompts).toHaveLength(1);
+    expect(windowTurns(learner.prompts[0] ?? "")).toHaveLength(2);
+    expect(bodies(deps, chat)).toEqual(["I write Atlas in Rust."]);
+    expect(deps.store.memoryLearning?.listChatsWithPending(8)).toEqual([]);
+  });
+
   it("keeps a window's turns pending when no item of the answer names one of its turns", async () => {
     // Turns counted from 0, or not named at all: nothing can be told about any turn.
     const learner = promptLearner(() =>
