@@ -10,6 +10,12 @@ Creation, set composition, indexing and local manual updates lack one lifecycle 
 - Manual refresh and jobs
 - [Embedding model change and recovery](../patterns.html#embedding-model-change)
 
+## Action rows
+
+The overview uses small shared buttons for the next step, Delete and More. Give the
+next step one column width across states. A translated label may wrap to stay legible.
+The detail header uses the regular height for all three actions, including More.
+
 ## Connector forms and Pod cards
 
 Use the compact inline message beside the field or card it describes. A plug marks connection

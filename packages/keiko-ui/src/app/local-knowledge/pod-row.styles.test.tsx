@@ -1,8 +1,9 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { parse } from "postcss";
-import { expect, it } from "vitest";
+import { expect, it, vi } from "vitest";
+import { PodRowActions, PodTrashButton } from "./pod-row";
 
 const styles = parse(readFileSync(join(import.meta.dirname, "pod-row.module.css"), "utf8"));
 
@@ -112,3 +113,25 @@ it.each(["documents", "jira", "github", "sets"])(
     expect([...rounded]).toEqual([container.querySelector("h2")]);
   },
 );
+
+it("uses the same compact control height for the next step, Delete and More", () => {
+  render(
+    <PodRowActions
+      next={{ label: "Add documents", ariaLabel: "Add documents to Docs", onClick: vi.fn() }}
+      trash={
+        <PodTrashButton label="Delete Docs" title="Delete" disabled={false} onClick={vi.fn()} />
+      }
+      menuLabel="More for Docs"
+      menuItems={[{ key: "show", label: "Show", onSelect: vi.fn() }]}
+      busy={false}
+    />,
+  );
+  expect(screen.getAllByRole("button").map((button) => button.dataset.size)).toEqual([
+    "sm",
+    "sm",
+    "sm",
+  ]);
+  styles.walkRules(".cmpPodActions .cmpNext", (rule) => {
+    expect(rule.toString()).toContain("min-height: var(--control-height-sm)");
+  });
+});
