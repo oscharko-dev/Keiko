@@ -41,7 +41,7 @@ does not create a GitHub branch-protection requirement. It invokes `/usr/bin/git
 only repository-relative safe paths, and distinguishes the dedicated debug-launch scope so local
 runs can select the strict DAP configuration without widening an unrelated mutation run.
 
-The scope is measured in parts: `gateway-1` and `-2`, `stores-1` and `-2`, `authority` and
+The scope is measured in parts: `gateway-1` and `-2`, `stores-1` to `-3`, `authority` and
 `debug-launch-1` to `-5`
 ([`security-mutation-parts.mjs`](../../scripts/lib/security-mutation-parts.mjs)). In the workflow
 every part has a machine of its own and ends before the time at which one run of everything lost its
