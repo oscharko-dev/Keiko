@@ -1465,9 +1465,13 @@ function assertReleaseRunQualifications(input) {
     return;
   }
   assertRouteUnused(input, SIGNED_ADMISSION_JOB);
+  assertHostedQualifications(input);
+}
+
+function assertHostedQualifications(input) {
   let proof;
   for (const name of OTHER_PRODUCT_QUALIFICATION_JOBS) {
-    const job = latestQualificationJob(releaseJobs, releaseRun, name);
+    const job = latestQualificationJob(input.releaseJobs, input.releaseRun, name);
     if (successfulQualificationJob(job)) continue;
     proof ??=
       typeof input.treeProvenJobs === "function" ? input.treeProvenJobs() : input.treeProvenJobs;
