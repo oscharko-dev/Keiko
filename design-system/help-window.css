@@ -310,7 +310,7 @@
 .hw-ask .c-iconbtn {
   flex: none;
 }
-.hw-ask .c-iconbtn[data-on] {
+.hw-ask .c-iconbtn[aria-pressed="true"] {
   background: var(--accent-dim);
   color: var(--accent-on-tint);
 }
@@ -340,7 +340,7 @@
 
 /* Forced colours drop the tints; what is on or chosen stays visible. */
 @media (forced-colors: active) {
-  .hw-ask .c-iconbtn[data-on],
+  .hw-ask .c-iconbtn[aria-pressed="true"],
   .hw-pause .c-seg button[aria-pressed="true"] {
     background: Highlight;
     color: HighlightText;

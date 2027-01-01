@@ -191,7 +191,7 @@
           ? ["Turn the microphone off", "Mikrofon ausschalten"]
           : ["Talk to Keiko", "Mit Keiko sprechen"],
         icon("mic", 18),
-        { more: listening ? " data-on" : "" },
+        { more: ` aria-pressed="${listening ? "true" : "false"}"` },
       )}
       <button type="submit" class="c-composer-send" aria-label="${esc(["Send question", "Frage senden"])}" disabled>${icon("send", 18)}</button>
     </form>`;
