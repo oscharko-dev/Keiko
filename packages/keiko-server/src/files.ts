@@ -2253,6 +2253,15 @@ function byteOrderMarkToKeep(current: Buffer, content: string): string {
   return marked && !content.startsWith(BYTE_ORDER_MARK) ? BYTE_ORDER_MARK : "";
 }
 
+function assertEditableSize(text: string): void {
+  if (Buffer.byteLength(text, "utf8") <= MAX_TEXT_PREVIEW_BYTES) return;
+  throw new FilesError(
+    413,
+    "FILE_TOO_LARGE",
+    `This file is too large to edit here (limit ${String(MAX_TEXT_PREVIEW_BYTES)} bytes).`,
+  );
+}
+
 async function writeResolvedFilesContent(args: {
   readonly target: ResolvedTarget;
   readonly testControl?: FileWriteTestControl | undefined;
@@ -2280,13 +2289,7 @@ async function writeResolvedFilesContent(args: {
     throw new FilesError(400, "UNSUPPORTED_FILE", "This file cannot be edited in the workspace.");
   }
   const mark = byteOrderMarkToKeep(prefix.buffer, args.content);
-  if (Buffer.byteLength(mark + args.content, "utf8") > MAX_TEXT_PREVIEW_BYTES) {
-    throw new FilesError(
-      413,
-      "FILE_TOO_LARGE",
-      `This file is too large to edit here (limit ${String(MAX_TEXT_PREVIEW_BYTES)} bytes).`,
-    );
-  }
+  assertEditableSize(mark + args.content);
   // KEIKO-0495: verify-then-write is a check-then-act. Two saves carrying the same baseVersion
   // could both clear assertNoWriteConflict and the second would silently overwrite the first, with
   // no STALE_SESSION for the loser. Serialising the whole verify→write region per file makes the
