@@ -94,10 +94,6 @@
       "Revoke this relationship",
       "Toggle the impact analysis card"
     ],
-    "packages/keiko-ui/src/app/components/desktop/widgets/panels/RelationshipListPanel.tsx": [
-      "No active relationships yet. Create one with \"+ New relationship\", or connect a source — connections appear here automatically.",
-      "No relationships match the current filter."
-    ],
     "packages/keiko-ui/src/app/components/desktop/widgets/quality-intelligence/ExportBar.tsx": [
       "Jira (preview)",
       "Markdown",

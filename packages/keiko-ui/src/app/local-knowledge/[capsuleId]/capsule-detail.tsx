@@ -1548,7 +1548,13 @@ function DiagnosticRow({
         {severityLabel}
       </span>
       <span className={detailStyles.cmpDiagnosticText}>
-        {diag.safeDisplayName && <bdi>{diag.safeDisplayName}</bdi>} {runErrorText(diag.code, t)}
+        {diag.safeDisplayName && (
+          <>
+            <FileTypeIcon name={diag.safeDisplayName} size={14} inline />
+            <bdi>{diag.safeDisplayName}</bdi>
+          </>
+        )}{" "}
+        {runErrorText(diag.code, t)}
       </span>
       <code className={detailStyles.cmpDiagnosticCode}>{diag.code}</code>
       {diag.pageNumber !== undefined ? (
