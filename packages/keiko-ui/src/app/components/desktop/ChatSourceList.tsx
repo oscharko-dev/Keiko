@@ -48,7 +48,7 @@ export function ChatSourceList({
   useSourceFocus(disclosure);
   if (count === 0 || typeof document === "undefined") return children;
   const label =
-    count === 1 ? t("localKnowledge.sources.one") : t("localKnowledge.sources.count", { count });
+    count === 1 ? t("localKnowledge.sources.count.one") : t("localKnowledge.sources.count", { count });
   let state = t(checking ? "localKnowledge.sources.checking" : "localKnowledge.sources.connected");
   if (unavailable > 0) state = t("localKnowledge.sources.unavailable", { count: unavailable });
   if (failed) state = t("localKnowledge.sources.failed");

@@ -2,7 +2,7 @@ import type { LocalKnowledgeMessageCatalog } from "./local-knowledge-i18n.en";
 
 export const DE_LOCAL_KNOWLEDGE_MESSAGES: LocalKnowledgeMessageCatalog = {
   "localKnowledge.sources.failed": "Status unbekannt",
-  "localKnowledge.sources.one": "1 Quelle",
+  "localKnowledge.sources.count.one": "1 Quelle",
   "localKnowledge.sources.count": "{count} Quellen",
   "localKnowledge.sources.unavailable": "{count} nicht bereit",
   "localKnowledge.sources.checking": "Prüfung läuft",
