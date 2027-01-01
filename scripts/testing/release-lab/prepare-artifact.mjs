@@ -26,6 +26,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { flagValue } from "./flag-value.mjs";
 import { isLabEntryPoint } from "./entry-point.mjs";
 import { assertCmdQuotable, hostCommand } from "./windows-command.mjs";
 
@@ -33,14 +34,6 @@ const repoRoot = resolve(dirname(fileURLToPath(import.meta.url)), "..", "..", ".
 const PACKAGE_NAME = "@oscharko-dev/keiko";
 const VERSION_PATTERN = /^\d+\.\d+\.\d+(?:-[0-9A-Za-z.-]+)?$/u;
 const INSTALL_TIMEOUT_MS = 900_000;
-
-function flagValue(argv, index, flag) {
-  const value = argv[index];
-  if (value === undefined || value === "" || value.startsWith("--")) {
-    throw new Error(`${flag} needs a value`);
-  }
-  return value;
-}
 
 function readArgs(argv) {
   const options = { out: undefined, from: "checkout", source: undefined };

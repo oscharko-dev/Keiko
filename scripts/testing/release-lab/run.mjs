@@ -29,6 +29,7 @@ import { tmpdir } from "node:os";
 import { playwrightEnvironment } from "./playwright-environment.mjs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { flagValue } from "./flag-value.mjs";
 import { isLabEntryPoint } from "./entry-point.mjs";
 import { namesConcreteTitle } from "./journey-match.mjs";
 import { parseArgs as parsePrepareArgs, prepareArtifact } from "./prepare-artifact.mjs";
@@ -39,21 +40,13 @@ const CATALOGUE = join(repoRoot, "tests", "e2e", "journeys", "catalogue.json");
 const LAB_SOURCE_ROOTS = ["tests/e2e", "scripts/testing/release-lab"];
 const REPORT_FILES = ["playwright.json", "result.json", "summary.md"];
 
-function flagValue(argv, index, flag) {
-  const value = argv[index + 1];
-  if (value === undefined || value === "" || value.startsWith("--")) {
-    throw new Error(`${flag} needs a value`);
-  }
-  return value;
-}
-
 export function splitArgs(argv, platform = process.platform) {
   const prepare = [];
   const run = { out: join(repoRoot, ".keiko-lab", "release"), grep: "@smoke" };
   for (let index = 0; index < argv.length; index += 1) {
     const argument = argv[index];
     if (argument === "--grep" || argument === "--out") {
-      const value = flagValue(argv, index, argument);
+      const value = flagValue(argv, index + 1, argument);
       if (argument === "--grep")
         run.grep = platform === "win32" ? assertCmdQuotable(value, "--grep") : value;
       else run.out = resolve(value);
