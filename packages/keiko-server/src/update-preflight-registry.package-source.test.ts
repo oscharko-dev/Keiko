@@ -159,6 +159,7 @@ describe("the update check's npm registry (#4877)", () => {
     expect(report).toMatchObject({
       packageSourceCause: "login-missing",
       packageSourceHttpStatus: 401,
+      registryHost: new URL(registry.base).host,
     });
   });
 

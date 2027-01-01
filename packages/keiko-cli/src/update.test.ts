@@ -596,6 +596,82 @@ describe("keiko update CLI", () => {
     expect(output(c)).not.toContain("unknown package manager");
   });
 
+  it.each(["apply", "check", "status"])("reports an unreachable registry for %s", async (command) => {
+    const c = makeIo();
+    const session = fakeSessionManager(baseStatus());
+    const report = baseReport({
+      status: "degraded",
+      availabilityState: "degraded",
+      registryStatus: "unavailable",
+      updateAvailable: false,
+      oneClickEligible: false,
+      blockers: [{
+        code: "registry-unavailable",
+        message: "The update registry could not be reached.",
+        severity: "low",
+        userActionRequired: false,
+      }],
+    });
+    const code = await runUpdate([command], c, {
+      preflight: fakePreflight(report).preflight,
+      session: session.manager,
+      remediation: fakeRemediation(),
+    });
+    expect(output(c)).not.toMatch(/No update available|Update available: no/u);
+    expect(code).toBe(3);
+    expect(c.out()).toContain("Result: could-not-check");
+    expect(c.out()).toContain("Could not check");
+    expect(c.out()).toContain("keiko update check");
+    expect(session.startedCandidateIds()).toEqual([]);
+  });
+
+  it.each([
+    ["current", baseReport({ status: "current", availabilityState: "current", updateAvailable: false })],
+    ["update-available", baseReport()],
+    ["blocked", baseReport({ oneClickEligible: false })],
+    ["could-not-check", baseReport({
+      status: "degraded",
+      availabilityState: "degraded",
+      updateAvailable: false,
+      registryStatus: "malformed",
+      registryHost: "nexus.example.test:8443",
+    })],
+  ] as const)("returns only the public %s summary in JSON", async (result, report) => {
+    const c = makeIo();
+    const code = await runUpdate(["check", "--json"], c, {
+      preflight: fakePreflight(report).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(result === "could-not-check" ? 3 : 0);
+    expect(JSON.parse(c.out())).toEqual({
+      result, exitCode: code,
+      ...(result === "could-not-check" ? {
+        source: "nexus.example.test:8443",
+        nextStep: expect.stringContaining("keiko update check"),
+      } : {}),
+    });
+    expect(c.err()).toBe("");
+  });
+
+  it("distinguishes a blocked installation from a failed release lookup", async () => {
+    const c = makeIo();
+    const code = await runUpdate(["apply"], c, {
+      preflight: fakePreflight(baseReport({
+        status: "degraded", availabilityState: "degraded",
+        updateAvailable: false, registryStatus: "not-used",
+        releaseMetadataStatus: "not-needed",
+        blockers: [{ code: "portable-install-managed-externally", severity: "normal",
+          userActionRequired: true, message: "Managed externally." }],
+      })).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(0);
+    expect(c.out()).toContain("Result: blocked");
+    expect(c.out()).not.toContain("No update available");
+  });
+
   it("omits backup guidance when already on the current release", async () => {
     const c = makeIo();
     const current = baseReport({

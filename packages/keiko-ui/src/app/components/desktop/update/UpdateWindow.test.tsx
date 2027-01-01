@@ -1343,6 +1343,8 @@ describe("UpdateWindow", () => {
       await screen.findByText("Checked just now. Update status could not be verified."),
     ).toBeInTheDocument();
     expect(screen.queryByText("Checked just now. No newer update is available.")).toBeNull();
+    expect(screen.queryByRole("heading", { name: "Keiko is up to date" })).toBeNull();
+    expect(screen.getByRole("heading", { name: "Update status unavailable" })).toBeInTheDocument();
   });
 
   it("shows pre-install remediation as a notice instead of a runnable action", async () => {
