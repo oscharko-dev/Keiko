@@ -21,15 +21,17 @@ export function useMissingPartAtHand(): void {
 export function MissingPartPanel({
   reload = (): void => window.location.reload(),
   onDismiss,
+  pending = false,
 }: {
+  readonly pending?: boolean | undefined;
   readonly reload?: (() => void) | undefined;
   readonly onDismiss?: (() => void) | undefined;
 }): ReactNode {
   const t = useTranslate();
   return (
-    <div className={styles.panel} role="alert">
-      <p className={styles.title}>{t("window.error.chunkTitle")}</p>
-      <p className={styles.hint}>{t("window.error.chunkBody")}</p>
+    <div className={styles.panel} role={pending ? "status" : "alert"}>
+      <p className={styles.title}>{t(pending ? "common.loading" : "window.error.chunkTitle")}</p>
+      {pending ? null : <p className={styles.hint}>{t("window.error.chunkBody")}</p>}
       {/* No error report: its code went with the missing part. */}
       <div className={styles.actions}>
         <button type="button" className={styles.action} onClick={reload}>
@@ -45,10 +47,10 @@ export function MissingPartPanel({
   );
 }
 
-function PlainSetup(): ReactNode {
+export function PlainSetup({ pending = false }: { readonly pending?: boolean } = {}): ReactNode {
   return (
     <div className={styles.surface}>
-      <MissingPartPanel />
+      <MissingPartPanel pending={pending} />
     </div>
   );
 }

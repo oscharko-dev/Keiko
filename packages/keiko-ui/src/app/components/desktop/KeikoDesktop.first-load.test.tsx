@@ -37,7 +37,9 @@ it("loads the desktop on mount and keeps retry available through a stall and a f
   await act(async () => {
     await vi.advanceTimersByTimeAsync(WINDOW_STAGE_STALL_MS);
   });
-  expect(screen.getByRole("alert")).toBeInTheDocument();
+  expect(screen.getByRole("status")).toHaveTextContent("Loading...");
+  expect(screen.queryByRole("alert")).toBeNull();
+  expect(screen.getByRole("button", { name: "Reload Keiko" })).toBeEnabled();
   expect(reportClientDiagnostic).toHaveBeenCalledWith(
     "Desktop module could not be loaded.",
     expect.objectContaining({ errorKind: "timeout", correlationId: expect.any(String) }),
@@ -51,5 +53,6 @@ it("loads the desktop on mount and keeps retry available through a stall and a f
     ),
   );
   expect(desktop.requested).toHaveBeenCalledOnce();
-  expect(screen.getByRole("button")).toBeEnabled();
+  expect(await screen.findByRole("alert")).toHaveTextContent("Part of Keiko could not be loaded");
+  expect(screen.getByRole("button", { name: "Reload Keiko" })).toBeEnabled();
 });
