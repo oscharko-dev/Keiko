@@ -195,6 +195,12 @@ test("the catalogue distinguishes deployed names from reference-only proposals",
     seen.add(name);
   }
   assert.deepEqual(seen, new Set([...deployed, ...scoped, ...documented]));
+  const additions = seen.size - deployed.size - scoped.size;
+  assert.ok(
+    read("AUDIT.md").includes(
+      `The current catalogue lists ${seen.size} names across ${deployed.size} compiled bindings, ${scoped.size} component names and ${additions} reference additions.`,
+    ),
+  );
 });
 
 test("surface inventory includes every window and presentation file exactly once", () => {
