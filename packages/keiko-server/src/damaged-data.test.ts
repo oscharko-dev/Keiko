@@ -134,13 +134,11 @@ describe("the message about data Keiko could not read", () => {
         activityLog,
       });
       expect(closed).toMatchObject({ status: 200, body: { files: [] } });
-      expect(activityLog.events).toContainEqual(
-        expect.objectContaining({
-          op: "store.damaged-notice-closed",
-          correlationId: "corr-damaged-data",
-          extra: expect.objectContaining({ store: "editor", fileCount: 1 }),
-        }),
-      );
+      const line = activityLog.events.find((event) => event.op === "store.damaged-notice-closed");
+      expect(line).toMatchObject({
+        correlationId: "corr-damaged-data",
+        extra: { store: "editor", fileCount: 1 },
+      });
       expect(JSON.stringify(activityLog.events)).not.toContain(stateDir);
     },
   );

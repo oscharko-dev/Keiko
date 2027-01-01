@@ -347,6 +347,20 @@ function writeTerminalFrame(ctx: RouteContext, frame: string): void {
   ctx.res.write(frame);
 }
 
+function settlementAuthority(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  signal: AbortSignal,
+): { expired: () => boolean; refused: () => boolean } {
+  const expired = (): boolean => answering.has(ctx.res) && requestAuthorityRanOut(ctx.req);
+  const refused = (): boolean =>
+    requestIsAborted(signal) ||
+    (isDetachedRequestResponse(ctx.res) &&
+      deps.chatTurnBrowserSessionEnded?.() === true &&
+      !expired());
+  return { expired, refused };
+}
+
 // Persists the streamed turn EXACTLY like persistModelChatTurn: redact content, create the
 // assistant message, collect memory actions, patch the chat. Returns the `done` event payload.
 // The user message is created BEFORE the prompt is built (mirroring the buffered path), so it is
@@ -354,26 +368,20 @@ function writeTerminalFrame(ctx: RouteContext, frame: string): void {
 async function persistStreamedTurn(
   ctx: RouteContext,
   deps: UiHandlerDeps,
-  prepared: PreparedDesktopChatSend,
+  admitted: AdmittedDesktopChatStream,
   assembly: ReturnType<typeof buildGatewayAssembly>,
   turn: StreamedTurn,
-  userMessage: ChatMessage,
   signal: AbortSignal,
   correlationId: string,
 ): Promise<DesktopChatSendResponse | undefined> {
+  const { prepared, userMessage } = admitted;
   const { request, chat, modelId, memoryContext: context } = prepared;
   const memory = memoryAsDelivered(deps, assembly.memory);
   const answer = keptChatAnswer(deps, turn.response, modelId);
   // A rejected terminal response cannot release text the browser has yet to see.
   await turn.publishTail();
-  const expired = (): boolean => answering.has(ctx.res) && requestAuthorityRanOut(ctx.req);
-  const refused = (): boolean =>
-    requestIsAborted(signal) ||
-    (isDetachedRequestResponse(ctx.res) &&
-      deps.chatTurnBrowserSessionEnded?.() === true &&
-      !expired());
+  const { expired, refused } = settlementAuthority(ctx, deps, signal);
   if (refused()) return undefined;
-  const redactedContent = answer.content;
   const actions = expired()
     ? []
     : await collectMemoryActions(deps, request, context, correlationId, userMessage.id);
@@ -387,26 +395,21 @@ async function persistStreamedTurn(
     correlationId,
   );
   const updatedChat = commitChatAfterTurn(deps, chat, request, modelId, correlationId);
-  const [canonicalUser, assistantMessage] = completeDesktopChatTurn(
+  const [user, saved] = completeDesktopChatTurn(
     deps,
     prepared,
     userMessage,
     createdAssistant,
   );
   if (!expired()) {
+    const source = { ...request, sourceMessageId: userMessage.id };
     retainDeliveredTurnImages(deps, request, correlationId);
-    runPostCommitConversationMemorySideEffects(
-      deps,
-      { ...request, sourceMessageId: userMessage.id },
-      context,
-      memory,
-      redactedContent,
-      assistantMessage.id,
-    );
+    const text = answer.content;
+    runPostCommitConversationMemorySideEffects(deps, source, context, memory, text, saved.id);
   }
   return {
     chat: updatedChat,
-    messages: browserChatMessages([canonicalUser, assistantMessage]),
+    messages: browserChatMessages([user, saved]),
     usage: turn.response.usage,
     memory: { ...memory, actions },
     ...turnDeliveryReceipts(request, assembly.documentDeliveries),
@@ -566,7 +569,7 @@ async function streamAndPersist(
   controller: AbortController,
   termination: StreamTermination,
 ): Promise<void> {
-  const { prepared, userMessage } = admitted;
+  const { prepared } = admitted;
   const { request, memoryContext } = prepared;
   const startedAt = Date.now();
   const memory =
@@ -593,10 +596,9 @@ async function streamAndPersist(
   const payload = await persistStreamedTurn(
     ctx,
     deps,
-    prepared,
+    admitted,
     assembly,
     turn,
-    userMessage,
     controller.signal,
     ctx.correlationId ?? UNKNOWN_CORRELATION_ID,
   );
@@ -689,17 +691,13 @@ async function streamWindowAttempt(
     deps.markdownSkillAuthority,
   );
   const callStream = countedCallStream(ctx, admitted.callStream, run.controller);
-  const stream =
-    admitted.toolTurn === undefined
-      ? callStream(request, run.controller.signal)
-      : admitted.toolTurn.stream(
-          callStream,
-          request,
-          run.controller.signal,
-          run.attempt.retryFollows,
-        );
+  const { signal } = run.controller;
   if (admitted.toolTurn === undefined && admitted.prepared.request.clientTurnId !== undefined)
     answering.add(ctx.res);
+  const stream =
+    admitted.toolTurn === undefined
+      ? callStream(request, signal)
+      : admitted.toolTurn.stream(callStream, request, signal, run.attempt.retryFollows);
   return {
     assembly,
     turn: await streamConversation(ctx, deps, stream, run.controller, run.termination),

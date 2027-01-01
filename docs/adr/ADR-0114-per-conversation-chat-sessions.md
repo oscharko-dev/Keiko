@@ -340,7 +340,9 @@ chat IDs while autonomy-mode changes still propagate globally.
 When an authorized Chat stream stops after publishing part of an answer, Chat atomically
 records the redacted prefix and the user turn's terminal state. The browser replaces its
 provisional interrupted answer with the saved interrupted row. The row stays outside
-completed-answer context, regeneration and delivery settlement. Before each SSE token can leave, the private Chat database appends its already
+completed-answer context, regeneration and delivery settlement.
+
+Before each SSE token can leave, the private Chat database appends its already
 redacted text to the pending question. The optional SQLite table
 `chat_answer_chunks` follows the additive answer-cut schema convention. It belongs
 to the question by cascading foreign key. Its settlement trigger clears chunks in
