@@ -938,15 +938,31 @@ const START_OUTPUT_LINES = 12;
 const START_OUTPUT_LINE_CHARS = 200;
 const START_LOG_LINES = 20;
 
+// A path may hold spaces and a credential may follow its name in any shape, so both take the rest of
+// the line with them: too little is said rather than too much.
+const START_OUTPUT_REDACTIONS = Object.freeze([
+  [/[\p{Cc}]/gu, " "],
+  [/\b(?:bearer|basic)\b.*$/iu, "<credential>"],
+  [
+    /\b[\w-]*(?:password|passwd|secret|token|api[-_]?key|authorization)[\w-]*\s*[=:].*$/iu,
+    "<credential>",
+  ],
+  [/\b[a-z][a-z0-9+.-]*:\/\/\S+/giu, "<url>"],
+  [/\S+@\S+/gu, "<address>"],
+  [/(?:[A-Za-z]:\\|\\\\|(?<![\w<])~?\/).*$/u, "<path>"],
+  [/\b(?:\d{1,3}\.){3}\d{1,3}(?::\d+)?\b/gu, "<host>"],
+  [/\[?\b(?:[0-9a-f]{0,4}:){3,}[0-9a-f]{0,4}\b\]?(?::\d+)?/giu, "<host>"],
+  [/\b(?:[a-z0-9-]+\.)+[a-z]{2,}(?::\d+)?\b/giu, "<host>"],
+  [/\blocalhost(?::\d+)?\b/giu, "<host>"],
+  [/[A-Za-z0-9+_=-]{24,}/gu, "<token>"],
+]);
+
 function redactStartOutputLine(line, secrets) {
-  return secrets
-    .reduce((text, secret) => text.replaceAll(secret, "<secret>"), line)
-    .replace(/[\p{Cc}]/gu, " ")
-    .replace(/\b[a-z][a-z0-9+.-]*:\/\/\S+/giu, "<url>")
-    .replace(/\S+@\S+/gu, "<address>")
-    .replace(/(?:[A-Za-z]:\\|\\\\|~?\/)[^\s"'`]*/gu, "<path>")
-    .replace(/[A-Za-z0-9+_=-]{24,}/gu, "<token>")
-    .slice(0, START_OUTPUT_LINE_CHARS);
+  const known = secrets.reduce((text, secret) => text.replaceAll(secret, "<secret>"), line);
+  return START_OUTPUT_REDACTIONS.reduce(
+    (text, [pattern, replacement]) => text.replace(pattern, replacement),
+    known,
+  ).slice(0, START_OUTPUT_LINE_CHARS);
 }
 
 function startOutputTail(output, secrets) {

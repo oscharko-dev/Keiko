@@ -256,7 +256,7 @@ describe("customer-shaped live model activation", () => {
       code: "ETIMEDOUT",
       signal: "SIGTERM",
       status: null,
-      stdout: `Keiko is still starting.\nstate /Users/runner/work/state ${secret}\n`,
+      stdout: `Keiko is still starting.\nkey ${secret} at /Users/runner/work/state\n`,
       stderr: "see http://127.0.0.1:1983/?pairing=x\n",
     });
     try {
@@ -273,7 +273,7 @@ describe("customer-shaped live model activation", () => {
           timedOut: true,
           signal: "SIGTERM",
           durationMs: 120_004,
-          stdoutTail: ["Keiko is still starting.", "state <path> <secret>"],
+          stdoutTail: ["Keiko is still starting.", "key <secret> at <path>"],
           stderrTail: ["see <url>"],
         },
         logTail: [{ op: "[redacted]" }],
@@ -283,6 +283,24 @@ describe("customer-shaped live model activation", () => {
     } finally {
       rmSync(f.root, { recursive: true, force: true });
     }
+  });
+
+  it.each([
+    ["state C:\\Users\\Jane Doe\\AppData\\Local\\keiko", "state <path>"],
+    ["open '/Users/Jane Doe/keiko/state' failed", "open '<path>"],
+    ["listen 10.1.2.3:8080 refused", "listen <host> refused"],
+    ["getaddrinfo ENOTFOUND proxy.corp.example", "getaddrinfo ENOTFOUND <host>"],
+    ["connect [fe80::1ff:fe23:4567:890a]:443", "connect <host>"],
+    ["connect localhost:1983", "connect <host>"],
+    ["Authorization: Bearer abc.def", "<credential>"],
+    ["sent Bearer abc.def", "sent <credential>"],
+    ["proxy password=hunter2 rejected", "proxy <credential>"],
+    ["KEIKO_API_KEY: short", "<credential>"],
+    ["user jane@corp.example", "user <address>"],
+  ])("keeps nothing private of the start output line %j", (line, expected) => {
+    const error = Object.assign(new Error("failed"), { status: 1, stdout: line });
+
+    expect(closedNpmStartFailure(error, 1, []).stdoutTail).toEqual([expected]);
   });
 
   it("keeps a failed fresh npm activation in its original phase and withholds report content", async () => {
