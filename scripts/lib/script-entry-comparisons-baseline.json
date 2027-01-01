@@ -58,7 +58,6 @@
   "scripts/check-sonar-rules.mjs\tinvokedPath === fileURLToPath(import.meta.url)",
   "scripts/check-typescript-toolchain.mjs\tresolve(process.argv[1]) === fileURLToPath(import.meta.url)",
   "scripts/check-ui-i18n-guard.mjs\timport.meta.url === pathToFileURL(process.argv[1]).href",
-  "scripts/check-update-ui-evidence.mjs\timport.meta.url === pathToFileURL(resolve(process.argv[1])).href",
   "scripts/check-vitest-report-ran.mjs\timport.meta.url === pathToFileURL(process.argv[1] ?? \"\").href",
   "scripts/check-windows-portable-authenticode-loader.mjs\timport.meta.url === pathToFileURL(resolve(process.argv[1])).href",
   "scripts/check-windows-portable-authenticode-verifier.mjs\timport.meta.url === pathToFileURL(resolve(process.argv[1])).href",
