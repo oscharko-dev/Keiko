@@ -100,6 +100,24 @@
   min-width: 0;
 }
 
+.cmpModelName:has(button) {
+  min-width: 0;
+  overflow: visible;
+}
+
+.cmpModelName > button {
+  min-width: 0;
+  max-width: 100%;
+}
+
+.cmpModelCaption {
+  display: block;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
 .cmpModelName {
   overflow: hidden;
   color: var(--text-primary);

@@ -645,18 +645,7 @@ const SPEED_TEXT = {
   slow: "settings.models.speedSlow",
 } as const;
 
-function RowFrame({
-  busy,
-  glyph: Glyph,
-  name,
-  meta,
-  status,
-  actions,
-  testId,
-  innerTestId,
-  model,
-  children,
-}: {
+interface RowFrameProps {
   readonly glyph: (typeof Icons)[keyof typeof Icons];
   readonly name: string;
   readonly meta: string;
@@ -668,11 +657,18 @@ function RowFrame({
   /** Names the model a row stands for, so tools can find the row without reading its text. */
   readonly model?: ModelCapability;
   readonly children?: ReactNode;
-}): ReactNode {
+}
+
+function useModelDetails({ name, actions, model }: RowFrameProps): {
+  caption: ReactNode;
+  rowActions: ReactNode;
+  profile: ReactNode;
+} {
   const t = useTranslate();
   const detailsId = useId();
   const [expanded, setExpanded] = useState(false);
   const title = t("settings.models.detailsFor", { model: name });
+  const showInActions = actions == null && model?.kind !== "chat";
   const details =
     model === undefined ? null : (
       <Button
@@ -683,9 +679,41 @@ function RowFrame({
         aria-label={title}
         onClick={() => setExpanded((open) => !open)}
       >
-        {name}
+        {showInActions ? (
+          t("settings.models.details")
+        ) : (
+          <span className={styles.cmpModelCaption}>{name}</span>
+        )}
       </Button>
     );
+  return {
+    caption: showInActions ? name : (details ?? name),
+    rowActions: showInActions ? details : actions,
+    profile: model !== undefined && expanded ? modelProfile(model, title, detailsId, t) : null,
+  };
+}
+
+function modelProfile(
+  model: ModelCapability,
+  title: string,
+  detailsId: string,
+  t: I18nTranslate,
+): ReactNode {
+  return (
+    <section id={detailsId} aria-label={title} className={styles.cmpModelDetails}>
+      <div className={styles.cmpModelNoteLine}>
+        {t("settings.models.profile", {
+          cost: t(COST_TEXT[model.costClass]),
+          speed: t(SPEED_TEXT[model.latencyClass]),
+        })}
+      </div>
+    </section>
+  );
+}
+
+function RowFrame(props: RowFrameProps): ReactNode {
+  const { busy, glyph: Glyph, meta, status, testId, innerTestId, model, children } = props;
+  const { caption, rowActions, profile } = useModelDetails(props);
   return (
     <li className={styles.cmpModelItem} data-model-row={model?.id} aria-busy={busy}>
       <div className={styles.cmpModelRow}>
@@ -694,23 +722,14 @@ function RowFrame({
         </span>
         <div className={styles.cmpModelText}>
           <div className={styles.cmpModelName} data-row-name="">
-            {model?.kind === "chat" ? details : name}
+            {caption}
           </div>
           <div className={styles.cmpModelMeta}>{meta}</div>
         </div>
         <RowStatusLabel status={status} testId={testId} innerTestId={innerTestId} />
-        {actions == null ? null : <div className={styles.cmpModelActions}>{actions}</div>}
+        {rowActions == null ? null : <div className={styles.cmpModelActions}>{rowActions}</div>}
       </div>
-      {model === undefined || !expanded ? null : (
-        <section id={detailsId} aria-label={title} className={styles.cmpModelDetails}>
-          <div className={styles.cmpModelNoteLine}>
-            {t("settings.models.profile", {
-              cost: t(COST_TEXT[model.costClass]),
-              speed: t(SPEED_TEXT[model.latencyClass]),
-            })}
-          </div>
-        </section>
-      )}
+      {profile}
       {children}
     </li>
   );
