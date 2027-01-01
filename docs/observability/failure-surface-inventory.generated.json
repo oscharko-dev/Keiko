@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "2187e348b14366ca62a0f81deb329af735fd9ed15896a8468ae1aa03a2080f9d"
+    "catalogDigest": "ec0e600e72a7c3298820f03a595856b4d5f350b6fe2f66d5d130cb30a396131b"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 933,
-    "proofCount": 967,
-    "resolvedProofCount": 967,
+    "operationCount": 935,
+    "proofCount": 969,
+    "resolvedProofCount": 969,
     "failureClassCount": 471,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -761,6 +761,8 @@
         "indexing.document.resume-decided",
         "indexing.document.skipped",
         "indexing.document.withdrawn",
+        "indexing.embedding.abandoned",
+        "indexing.embedding.flush",
         "indexing.job.finished",
         "indexing.job.received",
         "indexing.job.started",
@@ -1338,7 +1340,7 @@
     "embedding-identity-mismatch": ["memory-knowledge.rejection"],
     "embedding-identity-refresh": ["memory-knowledge.dependency-failure"],
     "embedding-identity-rejection": ["memory-knowledge.rejection"],
-    "embedding-not-started": ["memory-knowledge.dependency-failure"],
+    "embedding-not-started": ["memory-knowledge.crash"],
     "embedding-partial-failure": ["memory-knowledge.dependency-failure"],
     "embedding-partial-progress": ["memory-knowledge.dependency-failure"],
     "embedding-persistence": ["memory-knowledge.dependency-failure"],
@@ -3532,6 +3534,12 @@
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
     "indexing.document.withdrawn.reason": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
+    "indexing.embedding.abandoned.counts": [
+      "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
+    ],
+    "indexing.embedding.flush.counts": [
       "packages/keiko-local-knowledge/src/indexing/orchestrator-activity-log.test.ts"
     ],
     "indexing.job.finished.counts": [
