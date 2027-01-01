@@ -2,6 +2,7 @@
 
 ## Pending release review
 
+- The instrument register requires known-good references for released entries and reports invalid fields before dependent checks. #4887
 - The register checks that released instruments cite studies in the MSA folder. #4887
 - Stability power studies accept comma-separated probabilities with `--rates`. #4887
 - The release lab names the build commands needed for a missing CLI or UI export. #4842

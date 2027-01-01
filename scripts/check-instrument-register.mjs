@@ -10,7 +10,7 @@
 //
 //   1. SHAPE       every entry has exactly the documented fields, a unique kebab-case id and a
 //                  known kind and status.
-//   2. RELEASED    an instrument may be "released" only with a known-bad reference and its proof,
+//   2. RELEASED    an instrument may be "released" with known-good and known-bad references, evidence,
 //                  a repeatability result, a minimal detectable effect, a verification date and,
 //                  when a model judges, an agreement study.
 //   3. NOT RELEASED a "provisional" or "blocked" instrument names its reason and a tracking issue,
@@ -108,11 +108,14 @@ function issueNumberOrNull(value) {
 
 // Each field check: a predicate over the entry and the problem it names when the predicate fails.
 const FIELD_CHECKS = [
-  [(entry) => ID.test(String(entry.id)), "id must be kebab-case"],
+  [(entry) => typeof entry.id === "string" && ID.test(entry.id), "id must be kebab-case"],
   [(entry) => text(entry.title), "needs a title"],
   [(entry) => INSTRUMENT_KINDS.includes(entry.kind), "has an unknown kind"],
   [(entry) => INSTRUMENT_STATUSES.includes(entry.status), "has an unknown status"],
-  [(entry) => REPOSITORY.test(String(entry.repository)), "repository is not owner/name"],
+  [
+    (entry) => typeof entry.repository === "string" && REPOSITORY.test(entry.repository),
+    "repository is not owner/name",
+  ],
   [(entry) => nonEmptyTextList(entry.entryPoints), "needs at least one entry point"],
   [(entry) => text(entry.versionSource), "needs a version source"],
   [(entry) => typeof entry.releaseCritical === "boolean", "releaseCritical must be boolean"],
@@ -158,6 +161,7 @@ function statusProblems(entry, label) {
       : [`${label} is ${entry.status} and must name its reason and a tracking issue`];
   }
   const required = [
+    [entry.reference.knownGood, "a known-good reference"],
     [entry.reference.knownBad, "a known-bad reference"],
     [entry.reference.evidence, "negative-control evidence"],
     [entry.msa.repeatability, "a repeatability result"],
@@ -214,10 +218,9 @@ function entryProblems(entry, index, root) {
     isObject(entry) && text(entry.id) ? `instrument "${entry.id}"` : `instrument #${index + 1}`;
   const keys = exactKeys(entry, ENTRY_KEYS, label);
   if (keys.length > 0) return keys;
-  const nested = nestedProblems(entry, label);
-  if (nested.length > 0) return [...shapeProblems(entry, label), ...nested];
+  const shape = [...shapeProblems(entry, label), ...nestedProblems(entry, label)];
+  if (shape.length > 0) return shape;
   return [
-    ...shapeProblems(entry, label),
     ...statusProblems(entry, label),
     ...studyProblems(entry, label, root),
     ...pathProblems(entry, label, root),
@@ -235,7 +238,7 @@ export function registerProblems(register, root = ROOT) {
   );
   const seen = new Set();
   for (const entry of register.instruments) {
-    if (!isObject(entry)) continue;
+    if (!isObject(entry) || !text(entry.id)) continue;
     if (seen.has(entry.id)) problems.push(`instrument id "${entry.id}" is listed twice`);
     seen.add(entry.id);
   }

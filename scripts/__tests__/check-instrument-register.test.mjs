@@ -391,3 +391,35 @@ describe("released measurement studies", () => {
     expect(registerProblems(register(entry), root)).toEqual([]);
   });
 });
+
+describe("instrument prerequisites", () => {
+  it.each([null, 12, ["probe-lab"], { toString: "id" }])(
+    "requires a string id before matching %j",
+    (id) => {
+      expect(registerProblems(register(released({ id })), root)).toEqual([
+        "instrument #1 id must be kebab-case",
+      ]);
+    },
+  );
+
+  it("reports shape errors together and skips all checks that rely on those fields", () => {
+    const entry = released({ repository: [THIS_REPOSITORY], entryPoints: 123 });
+    entry.reference.knownGood = 7;
+    expect(registerProblems(register(entry), root)).toEqual([
+      expect.stringContaining("owner/name"),
+      expect.stringContaining("entry point"),
+      expect.stringContaining("knownGood must be text"),
+    ]);
+    expect(registerProblems(register(released({ entryPoints: [false] })), root)).toEqual([
+      expect.stringContaining("entry point"),
+    ]);
+  });
+
+  it("requires a positive control on a released instrument", () => {
+    const entry = released();
+    entry.reference.knownGood = null;
+    expect(registerProblems(register(entry), root)).toEqual([
+      'instrument "probe-lab" is released without a known-good reference',
+    ]);
+  });
+});
