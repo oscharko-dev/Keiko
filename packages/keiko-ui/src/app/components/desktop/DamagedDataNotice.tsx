@@ -78,20 +78,27 @@ function useDamagedData(): {
   return { files: files.filter(({ path }) => !closed.has(path)), close };
 }
 
-function DamagedDataMessage({
-  files,
-  latest,
-  onClose,
-}: {
+function useDamageTitle(store: DamagedDataStore): string {
+  const t = useOptionalWidgetTranslate();
+  const translate = useTranslate();
+  return store === "editor"
+    ? `${translate("window.type.editor.title")} · ${translate("settings.title")}`
+    : t(TITLES[store]);
+}
+
+interface DamagedDataMessageProps {
   readonly files: readonly DamagedDataFile[];
   readonly latest: DamagedDataFile;
   readonly onClose: () => void;
-}): ReactNode {
+}
+
+function DamagedDataMessage({ files, latest, onClose }: DamagedDataMessageProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   const translate = useTranslate();
   const editor = useEditorShellActions();
   const locale = useLocale();
   useWindowStageEvidence("damaged data notice");
+  const title = useDamageTitle(latest.store);
   const paths = files.map(({ path }) => path);
   return (
     <InlineMessage
@@ -99,11 +106,7 @@ function DamagedDataMessage({
       tone="danger"
       announce
       icon={<ErrorIcon size={18} />}
-      title={
-        latest.store === "editor"
-          ? `${translate("window.type.editor.title")} · ${translate("settings.title")}`
-          : t(TITLES[latest.store])
-      }
+      title={title}
       body={
         <>
           {t("damagedData.happened", { date: formatDate(latest.at, locale) })}{" "}
