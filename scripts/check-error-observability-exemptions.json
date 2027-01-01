@@ -300,6 +300,11 @@
     "reason": "A throwing terminal Node warning channel must preserve the already settled write or transform refusal. The exact owner stamp is already retained and queued before the warning. The locking test forces this warning failure and proves original-outcome preservation and exact recovery."
   },
   {
+    "path": "packages/keiko-git/src/runner.ts",
+    "owner": "signalledGroup",
+    "reason": "A process group that is gone or was never formed is the closed result false, and the caller then signals the Git child itself. The run still settles with its own exit, abort or timeout result."
+  },
+  {
     "path": "packages/keiko-local-knowledge/src/bounded-ooxml-package.ts",
     "owner": "readBoundedOoxmlPackage",
     "reason": "The catch returns the closed classifyOoxmlZipError reason (cancelled, budget or malformed) as the read result; the Jira attachment owner refuses the file as unscannable and records it on jira.attachment.source with refusal=unscannable (#4176)."

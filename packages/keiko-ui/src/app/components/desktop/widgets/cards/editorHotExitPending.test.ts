@@ -43,11 +43,22 @@ describe("the mark for unsaved text on its way to the recovery store", () => {
     expect(isEditorHotExitPending(FIRST)).toBe(true);
   });
 
-  it("does without the mark when the browser blocks its storage", () => {
+  it("does without the mark when the browser blocks its storage, and reports that once", async () => {
+    // A fresh module, because the report is made once for the life of the page.
+    vi.resetModules();
+    const pending = await import("./editorHotExitPending");
+    const report = vi.fn();
+    const { setClientDiagnosticWriter } = await import("@/lib/client-diagnostics");
+    setClientDiagnosticWriter(report);
     vi.spyOn(window, "localStorage", "get").mockImplementation(() => {
-      throw new Error("blocked");
+      throw new Error("blocked by C:/private/folder");
     });
-    expect(() => markEditorHotExitPending(FIRST)).not.toThrow();
-    expect(isEditorHotExitPending(FIRST)).toBe(false);
+    expect(() => pending.markEditorHotExitPending(FIRST)).not.toThrow();
+    expect(pending.isEditorHotExitPending(FIRST)).toBe(false);
+    expect(report).toHaveBeenCalledExactlyOnceWith(
+      "[keiko] editor recovery mark could not be kept",
+      expect.objectContaining({ errorKind: "unavailable" }),
+    );
+    expect(JSON.stringify(report.mock.calls)).not.toContain("private");
   });
 });
