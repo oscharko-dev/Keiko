@@ -887,6 +887,73 @@ describe("ConnectorGraph — with capsules", () => {
     },
   );
 
+  it("keeps a batched run quiet until its stored pause summary arrives", async () => {
+    vi.useFakeTimers();
+    const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
+    const run = {
+      startedAt: 1_000,
+      totalDocuments: 192,
+      failedDocuments: 0,
+      skippedDocuments: 0,
+      resumableDocuments: 0,
+    };
+    const reading = (processedDocuments: number, searchModelWaitMs = 0): CapsulesResponse => ({
+      capsules: [
+        makeCapsule({
+          lifecycleState: "indexing",
+          latestRun: { ...run, status: "running", processedDocuments, searchModelWaitMs },
+        }),
+      ],
+    });
+    let snapshot = reading(0);
+    const view = render(<ConnectorGraph fetchCapsulesImpl={async () => snapshot} />);
+    const poll = async (next: CapsulesResponse): Promise<void> => {
+      snapshot = next;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2_000);
+      });
+    };
+    try {
+      await act(async () => {
+        await Promise.resolve();
+      });
+      const live = "1 Knowledge Pod, 1 is being processed";
+      expect(podSummary()).toBe(live);
+      await poll(reading(64));
+      expect(screen.getByText("Document 65 of 192")).toBeVisible();
+      await poll(reading(64, 9_999));
+      expect(screen.queryByText(/keeps waiting/u)).toBeNull();
+      expect(podSummary()).toBe(live);
+      await poll(reading(64, 12_000));
+      expect(screen.getByText(/Keiko keeps waiting \(12 s\)/u)).toBeVisible();
+      expect(podSummary()).toBe(live);
+      await poll(reading(128));
+      expect(screen.getByText("Document 129 of 192")).toBeVisible();
+      expect(screen.queryByText(/keeps waiting/u)).toBeNull();
+      expect(podSummary()).toBe(live);
+      await poll({
+        capsules: [
+          makeCapsule({
+            lifecycleState: "error",
+            latestRun: {
+              ...run,
+              status: "cancelled",
+              finishedAt: 21_000,
+              processedDocuments: 128,
+            },
+          }),
+        ],
+      });
+      expect(screen.getByText("128 of 192 done")).toBeVisible();
+      expect(podSummary()).toBe("1 Knowledge Pod");
+    } finally {
+      view.unmount();
+      await vi.advanceTimersToNextTimerAsync();
+      visibility.mockRestore();
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps indexing polls behind a pending interactive overview refresh", async () => {
     vi.useFakeTimers();
     const visibility = vi.spyOn(document, "visibilityState", "get").mockReturnValue("visible");
