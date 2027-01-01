@@ -111,6 +111,14 @@ describe("release qualifications proven on the publication commit", () => {
     },
   );
 
+  it("binds the publishing checks to the same job names as the nightly proof", () => {
+    const { jobs } = parse(readFileSync(".github/workflows/release.yml", "utf8"));
+    expect(TREE_PROVEN_RELEASE_JOBS.map(({ releaseJob }) => releaseJob)).toEqual([
+      jobs["qualify-customer-shape"].name,
+      [jobs["native-boundary"].name, BOUNDARY.nightlyCheck].join(" / "),
+    ]);
+  });
+
   it("reuses green nightly qualifications from each committed workflow", () => {
     expect(proven(fakeGithub())).toStrictEqual([CUSTOMER.releaseJob, BOUNDARY.releaseJob]);
   });

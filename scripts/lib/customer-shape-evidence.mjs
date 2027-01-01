@@ -1,3 +1,4 @@
+import { TREE_PROVEN_RELEASE_JOBS } from "./release-qualification-jobs.mjs";
 import { STAGED_ROOT_NAME } from "./staged-npm-root.mjs";
 export { stagedNpmRootArtifact } from "./staged-npm-root.mjs";
 import { SIGNED_ADMISSION_JOB } from "./mac-evidence.mjs";
@@ -1198,10 +1199,7 @@ const TAG_AUTHORIZATION_JOB = "Authorize the publish of this tag";
 const STAGE_AUTHORIZATION_JOB = "Validate the release inputs once";
 const ROOT_STAGING_JOB = "Stage the single root npm tarball";
 const NATIVE_ADMISSION_JOB = "Qualify the selected npm runtimes on their native targets";
-const OTHER_PRODUCT_QUALIFICATION_JOBS = [
-  "Qualify staged Coding Workbench on customer shape",
-  "Prove the macOS native boundary / macOS native boundary from the model's shell",
-];
+const OTHER_PRODUCT_QUALIFICATION_JOBS = TREE_PROVEN_RELEASE_JOBS.map(({ releaseJob }) => releaseJob);
 
 function positiveReleaseId(id) {
   return Number.isSafeInteger(id) && id > 0;
