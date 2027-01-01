@@ -14,6 +14,8 @@ import { useRealtimeVoice } from "./hooks/useRealtimeVoice";
 import { clearVoiceCapabilityCacheForTests } from "./hooks/useVoiceCapability";
 import type { ChatSessionApi, SendMessageOutcome } from "./hooks/useChatSession";
 import * as api from "@/lib/api";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import { OPTIONAL_WIDGET_EN_MESSAGES } from "@/lib/i18n-messages.optional.en";
 import type { Chat, ModelCapability, VoiceCapabilityResolution } from "@/lib/types";
 import { chatCutAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
@@ -740,6 +742,34 @@ describe("ChatWindow voice dialog-mode switch (Issue #1559)", () => {
     expect(box).not.toHaveAttribute("data-voice-aura-state");
     expect(box).not.toHaveAttribute("data-voice-aura-intensity");
     expect(box.querySelector('[role="status"][aria-atomic="true"]')).toBeNull();
+  });
+
+  it("labels the microphone and announces the dialogue in German", async () => {
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      vi.mocked(api.fetchVoiceCapability).mockResolvedValue({ voice: FULL_REALTIME_WITH_PERSONAS });
+      stubRealtimeBrowser(async () => ({}) as MediaStream);
+      render(
+        <I18nProvider>
+          <ChatSessionProvider value={makeSession()}>
+            <ChatWindow />
+          </ChatSessionProvider>
+        </I18nProvider>,
+      );
+
+      await userEvent.click(await screen.findByRole("switch", { name: "Sprachdialogmodus" }));
+      const box = getComposerBox();
+      expect(
+        within(box).getByRole("button", { name: "Mikrofon im Sprachdialog stummschalten" }),
+      ).toBeInTheDocument();
+      expect(await within(box).findByText("Der Sprachdialog ist bereit.")).toHaveAttribute(
+        "role",
+        "status",
+      );
+    } finally {
+      window.localStorage.removeItem(I18N_STORAGE_KEY);
+    }
   });
 
   it("entering dialogue mode exposes only the centred dialogue controls", async () => {
