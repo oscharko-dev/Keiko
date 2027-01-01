@@ -2822,7 +2822,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.revert.interrupted.restore.text":
     "Das Wiederherstellen blieb auf halbem Weg stehen. Dateien, die die Änderungen wieder haben: {written} von {total}.",
   "codingWorkbench.revert.interrupted.unclear":
-    "Dateien mit keinem der beiden Stände: {count}. Sie können halb geschrieben oder seitdem geändert worden sein. Keiko lässt sie, wie sie sind; sieh sie dir in Git oder im Editor an.",
+    "Dateien mit keinem der beiden Stände: {count}. Diese Dateien können halb geschrieben oder seitdem geändert worden sein. Keiko lässt sie, wie sie sind; sieh sie dir in Git oder im Editor an.",
   "codingWorkbench.revert.interrupted.byHand":
     "Dateien, die Keiko nicht selbst schreiben kann: {count}. Hole sie mit Git oder im Editor zurück.",
   "codingWorkbench.revert.interrupted.close": "Schließen und nicht mehr zeigen",
