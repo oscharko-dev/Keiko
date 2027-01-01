@@ -325,10 +325,10 @@ export class ChatDraftActions {
     } catch (error) {
       // A send whose outcome is still open may take exactly this text back, so the same words saved
       // by another window stay a choice until then.
-      const settled = !entry.disposed && entry.holds.size === 0;
-      if (!settled || failurePhase(error, "save") !== "conflict") throw error;
+      const settled = (): boolean => !entry.disposed && entry.holds.size === 0;
+      if (!settled() || failurePhase(error, "save") !== "conflict") throw error;
       const saved = await this.transport.read(chatId);
-      if (entry.disposed || saved.text !== refused) throw error;
+      if (!settled() || saved.text !== refused) throw error;
       entry.base = saved;
       await this.writeComposer(chatId, entry, saved.revision);
     }

@@ -5943,6 +5943,50 @@ describe("desktop chat SSE streaming handler", () => {
     expect(sink.events.some((event) => event.op === "chat.stream.answer-retained")).toBe(ranOut);
   });
 
+  it.each([false, true])(
+    "settles a refused next attempt by whether the session ran out (%s)",
+    async (ranOut) => {
+      const chatId = seedChat();
+      const req = makeReq({
+        chatId,
+        projectPath: projectDir,
+        content: "Question",
+        clientTurnId: "ended-between-attempts",
+      });
+      const captured = captureResWithEvents();
+      let live = true;
+      bindRequestStreamAuthority(
+        req,
+        () => live,
+        "session",
+        () => ranOut,
+      );
+      const model: ModelPort = {
+        call: () => Promise.resolve(normalizedResponse("Buffered answer")),
+        async *callStream(request): AsyncGenerator<GatewayStreamChunk> {
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield await Promise.resolve({ type: "delta" as const, token: "Visible text.\n\n" });
+          live = false;
+          request.attemptAdmission?.({ promptTokens: 1, maxOutputTokens: 1 });
+          yield { type: "delta", token: "More text" };
+        },
+      };
+
+      await handleSendDesktopChatStream(
+        routeContext(req, captured.res),
+        deps(model, { chatTurnBrowserSessionEnded: () => !live }),
+      );
+
+      expect(captured.writes.join("")).not.toContain("More text");
+      expect(store.listMessages(chatId)).toMatchObject([
+        { role: "user", turnState: "cancelled" },
+        ...(ranOut
+          ? [{ role: "assistant", turnState: "cancelled", content: "Visible text.\n\n" }]
+          : []),
+      ]);
+    },
+  );
+
   it("keeps the original partial answer on a matching retry of the interrupted turn", async () => {
     const chatId = seedChat();
     const clientTurnId = "interrupted-retry";

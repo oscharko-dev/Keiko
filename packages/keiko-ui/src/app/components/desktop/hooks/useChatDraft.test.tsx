@@ -793,6 +793,27 @@ describe("private chat drafts", () => {
     expect(draft.hasUnsaved()).toBe(false);
   });
 
+  it("leaves the choice when a send starts while the refused draft is read again", async () => {
+    const saved = deferred<ChatDraft>();
+    vi.mocked(readChatDraft)
+      .mockResolvedValueOnce({ text: "", revision: 1 })
+      .mockReturnValueOnce(saved.promise);
+    vi.mocked(writeChatDraft).mockRejectedValueOnce(
+      new ApiError("INVALID_REQUEST", "Conflict", 409),
+    );
+    const draft = controller();
+    await draft.refresh("a");
+    draft.setText("a", "question", true);
+    const saving = draft.save("a");
+    await vi.waitFor(() => {
+      expect(readChatDraft).toHaveBeenCalledTimes(2);
+    });
+    draft.holdJoin("a", 1);
+    saved.resolve({ text: "question", revision: 2 });
+    await saving;
+    expect(vi.mocked(writeChatDraft)).toHaveBeenCalledOnce();
+  });
+
   it("asks for no choice when a send took its question out of the draft and failed", async () => {
     // The turn was admitted, so the server emptied the draft. A browser that is connected again
     // reads it before the failed turn has given the question back to the composer.

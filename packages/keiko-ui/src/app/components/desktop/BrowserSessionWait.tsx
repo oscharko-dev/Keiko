@@ -97,7 +97,9 @@ export function AnswerEndedWithSession({
   const t = useOptionalWidgetTranslate();
   const common = useTranslate();
   const connection = useBrowserConnectState();
-  const waits = connection !== "connected" && connection !== "unknown";
+  const returned = useSessionReturned();
+  // Without a word from the header only a session received since then proves the connection.
+  const waits = connection !== "connected" && !(connection === "unknown" && returned);
   const Mark = waits ? Icons.alert : Icons.info;
   return (
     <InlineMessage

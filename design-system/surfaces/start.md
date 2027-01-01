@@ -21,6 +21,7 @@ The original sign-in study missed the local browser handoff, first paint, browse
 - [DynamicChunkLoadFailure.tsx](../../packages/keiko-ui/src/app/components/desktop/DynamicChunkLoadFailure.tsx)
 - [LazyPairedBrowserBoundary.tsx](../../packages/keiko-ui/src/app/components/desktop/LazyPairedBrowserBoundary.tsx)
 - [PairedBrowserBoundary.tsx](../../packages/keiko-ui/src/app/components/desktop/PairedBrowserBoundary.tsx)
+- [MissingPartNotice.tsx](../../packages/keiko-ui/src/app/components/desktop/MissingPartNotice.tsx)
 - [ShellFailureNotices.tsx](../../packages/keiko-ui/src/app/components/desktop/ShellFailureNotices.tsx)
 - [BrowserApproval.module.css](../../packages/keiko-ui/src/app/components/desktop/browser/BrowserApproval.module.css)
 - [BrowserApprovalDialog.tsx](../../packages/keiko-ui/src/app/components/desktop/browser/BrowserApprovalDialog.tsx)

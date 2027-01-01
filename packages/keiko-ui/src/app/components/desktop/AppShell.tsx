@@ -140,7 +140,7 @@ import {
   OPEN_MODEL_SETTINGS_EVENT,
   openEditorSettingsPanel,
 } from "./widgets/panels/settingsPanelEvents";
-import { leaveOutPart } from "./optionalPart";
+import { askedPart, leaveOutPart } from "./optionalPart";
 import { OPEN_MODEL_MIGRATION_EVENT } from "./widgets/panels/model-retrieval-navigation";
 import { POD_LIST_VIEW, useWorkspaceConnectorWindows } from "./connector-windows-context";
 import "./widgets";
@@ -320,8 +320,14 @@ const GatewaySetupDialog = dynamic(
   { ssr: false, loading: GatewaySetupLoading },
 );
 
-const CommandPalette = dynamic(
-  () => import("./AppShellCommandPalette").then((mod) => mod.AppShellCommandPalette),
+export const CommandPalette = dynamic(
+  () =>
+    askedPart(
+      import("./AppShellCommandPalette").then((mod) => mod.AppShellCommandPalette),
+      (props) => {
+        props.onClose();
+      },
+    ),
   { ssr: false, loading: () => null },
 );
 
@@ -344,8 +350,14 @@ export function LeftRailLoading({ error }: Readonly<DynamicOptionsLoadingProps>)
 
 // Owner decision 2026-12-12: the type-limit notice is reached only once a limit refused a window,
 // so it stays out of the first-load chunk like the dialogs above (Issue #1207 initial-page budget).
-const WindowTypeLimitNotice = dynamic(
-  () => import("./WindowTypeLimitNoticeView").then((mod) => mod.WindowTypeLimitNotice),
+export const WindowTypeLimitNotice = dynamic(
+  () =>
+    askedPart(
+      import("./WindowTypeLimitNoticeView").then((mod) => mod.WindowTypeLimitNotice),
+      (props) => {
+        props.state.dismiss();
+      },
+    ),
   { ssr: false },
 );
 
@@ -361,8 +373,14 @@ const LeftRail = dynamic(() => import("./LeftRail").then((mod) => mod.LeftRail),
 // it must not sit in the first-load chunk. Its subtree includes the native file-dialog client. Loading it behind the same
 // `next/dynamic(..., { ssr: false })` boundary keeps the initial
 // desktop paint under the committed initialPageChunkGzipBytesCeiling.
-const NewWindowDialog = dynamic(
-  () => import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
+export const NewWindowDialog = dynamic(
+  () =>
+    askedPart(
+      import("./modals/NewWindowDialog").then((mod) => mod.NewWindowDialog),
+      (props) => {
+        props.onClose();
+      },
+    ),
   { ssr: false, loading: () => null },
 );
 
@@ -381,8 +399,14 @@ function answering<A extends unknown[], R>(
     return result;
   };
 }
-const SourceConnectionNotice = dynamic(
-  () => import("./SourceConnectionNotice").then((mod) => mod.SourceConnectionNotice),
+export const SourceConnectionNotice = dynamic(
+  () =>
+    askedPart(
+      import("./SourceConnectionNotice").then((mod) => mod.SourceConnectionNotice),
+      (props) => {
+        props.onDismiss();
+      },
+    ),
   { ssr: false },
 );
 

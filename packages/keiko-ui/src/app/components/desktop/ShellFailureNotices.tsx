@@ -7,6 +7,7 @@
 import { useEffect, type ReactNode } from "react";
 import { DamagedDataNotice } from "./DamagedDataNotice";
 import { DiagnosticReadinessNotice } from "./DiagnosticReadinessNotice";
+import { MissingPartNotice } from "./MissingPartNotice";
 import { GlobalSupportReportAction, preloadSupportReport } from "./SupportReportButton";
 
 export function ShellFailureNotices({
@@ -19,6 +20,7 @@ export function ShellFailureNotices({
   return (
     <>
       <DamagedDataNotice />
+      <MissingPartNotice />
       <DiagnosticReadinessNotice health={health} />
       <GlobalSupportReportAction />
     </>
