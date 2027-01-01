@@ -32,6 +32,10 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
+- Chat: When Keiko stops unexpectedly in the middle of a reply, the part you already saw is kept and marked as unfinished. #5012
+- Chat: A reply without tool steps that is being written when your browser session ends, after twelve hours or a long sleep of the computer, is now finished and saved in the chat. You see it after reconnecting. #5012
+- Chat: When the clock of your computer is set back during a reply, the text you already saw is kept while you reconnect. #5012
+- Editor: When your editor preferences file is cut short, Keiko keeps the damaged file, tells you where, and opens the Editor settings from the notice so you can save again. #5012
 - Chat: A spoken message is no longer lost when its model is no longer set up; Keiko keeps it until a model is available. #5012
 - Chat: A file that could not be uploaded is now reported as an error with the step to retry, apart from hints about files that cannot be used. #5012
 - Coding Workbench on Windows: Project checks now read the approved scripts from the same private copy in which they run. #4842
