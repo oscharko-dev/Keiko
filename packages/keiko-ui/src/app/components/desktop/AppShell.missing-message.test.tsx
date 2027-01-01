@@ -61,7 +61,7 @@ it("fetches the message with the desktop, while the old build is still there", a
     // Its own failed fetch is recorded and leaves the desktop alone.
     expect(diagnostics.reportClientDiagnostic).toHaveBeenCalledOnce();
   });
-  expect(screen.getByText("Desktop")).toBeInTheDocument();
+  expect(await screen.findByText("Desktop")).toBeInTheDocument();
 });
 
 it("still offers the reload in the place of a missing model setup", async () => {

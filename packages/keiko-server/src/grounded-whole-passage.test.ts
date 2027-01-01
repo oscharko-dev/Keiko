@@ -25,7 +25,7 @@ import {
 } from "./local-knowledge-grounded-qa.js";
 
 // The fixed instructions take their part of every window, so a small window is stated as the room
-// beside them: a longer instruction must not change what the passage itself has to give up.
+// beside them and follows them when they grow. The reserve for the answer grows a little with it.
 const INSTRUCTION_TOKENS = countGatewayPromptTokens({
   messages: [{ role: "system", content: LOCAL_KNOWLEDGE_SYSTEM_PROMPT }],
 });
