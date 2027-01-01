@@ -1608,6 +1608,7 @@ function resolveChunkSourceText(
 // ─── Batch boundaries ─────────────────────────────────────────────────────────
 // ─── Per-document embedding step ──────────────────────────────────────────────
 interface EmbedDocumentResult {
+  readonly retryWithheld?: boolean;
   /** What the search model answered. Only these say that it is there; see `trackGatewayEvidence`. */
   readonly vectorCount: number;
   /** The vectors this run had already made of the same texts. */
@@ -1975,6 +1976,7 @@ async function retryAlone(
     return {
       ...documentResultFrom(vectors, entry.documentId),
       errors: outage.errors,
+      retryWithheld: true,
       evidence: NO_GATEWAY_EVIDENCE,
     };
   }
@@ -2031,7 +2033,12 @@ async function bisectRefusedFlush(
     const errors = fatal.length > 0 ? fatal : [stop ?? cancellationError()];
     return [
       ...settled,
-      ...remaining.map(() => ({ ...NO_CHUNKS_EMBEDDED, errors, evidence: NO_GATEWAY_EVIDENCE })),
+      ...remaining.map(() => ({
+        ...NO_CHUNKS_EMBEDDED,
+        errors,
+        evidence: NO_GATEWAY_EVIDENCE,
+        ...(stop !== undefined && fatal.length === 0 ? { retryWithheld: true } : {}),
+      })),
     ];
   }
   return [...settled, ...(await embedFlushGroupContained(state, remaining, true))];
@@ -2788,7 +2795,11 @@ function appendDocumentFailure(
   documentId: DocumentId,
   relativePath: string,
   error: IndexingJobError,
-  options: { readonly deleteChunks: boolean; readonly keepProgress?: boolean },
+  options: {
+    readonly deleteChunks: boolean;
+    readonly keepProgress?: boolean;
+    readonly retryWithheld?: boolean;
+  },
 ): PersistedHandling {
   countFailedDocument(state, documentId);
   const keptVectorCount =
@@ -2813,6 +2824,7 @@ function appendDocumentFailure(
     failureKind: error.code,
     cause: failureCauseOf(error),
     failureClass: error.transient === true ? "transient" : "terminal",
+    ...(options.retryWithheld === true ? { retryWithheld: true } : {}),
     consecutiveTransientEmbedFailures: state.consecutiveTransientEmbedFailures,
     ...(causeKind === undefined ? {} : { causeKind }),
     ...(keptVectorCount === undefined ? {} : { keptVectorCount }),
@@ -2962,6 +2974,7 @@ function applyEmbedResult(
     };
     return appendDocumentFailure(state, events, sourceId, documentId, relativePath, firstErr, {
       deleteChunks: false,
+      ...(embedResult.retryWithheld === true ? { retryWithheld: true } : {}),
       keepProgress: resumesFromCheckpoint(state, documentId),
     });
   }

@@ -1908,6 +1908,9 @@ replacement was written.
 for the document at `batchSize`, written before the first one is sent; it is not the number of
 requests that were made. A document in a shared request reads 1.
 
+When an outage breaker stops an isolated embedding retry, `indexing.document.failed` carries
+`retryWithheld: true`. The unanswered call was counted earlier. The skipped retry adds no call.
+
 Documents can share one embedding request. `indexing.document.embedding-started` then carries
 `flushDocumentCount` and `flushChunkCount`, the documents and chunks in that request. When a shared
 request fails and a document is sent again on its own, its line carries `isolationRetry: true`. That line still gives the counts of the failed shared

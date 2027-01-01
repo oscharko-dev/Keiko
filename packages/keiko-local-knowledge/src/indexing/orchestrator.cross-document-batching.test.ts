@@ -643,6 +643,9 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(second).toBeGreaterThan(1);
     expect((first ?? 0) + (second ?? 0)).toBe(size);
     expect(run.vectorsOf("a-63.txt")).toBe(1);
+    const withheld = run.logs.filter((line) => line.extra?.retryWithheld === true);
+    expect(withheld.length).toBeGreaterThan(0);
+    expect(withheld.every((line) => line.op === "indexing.document.failed")).toBe(true);
     const terminal = run.events.at(-1);
     expect(terminal?.kind === "job-failed" ? terminal.error.code : terminal?.kind).toBe(
       EMBEDDING_GATEWAY_UNAVAILABLE_CODE,

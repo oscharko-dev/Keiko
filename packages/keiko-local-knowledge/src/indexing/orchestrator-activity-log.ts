@@ -409,6 +409,7 @@ const DOCUMENT_FAILED_OPERATION = defineActivityLogOperation({
       required: true,
       values: ["transient", "terminal"],
     },
+    retryWithheld: { type: "boolean", dataClass: "closed-enum", required: false },
     consecutiveTransientEmbedFailures: { type: "integer", dataClass: "count", required: true },
     failureKind: { type: "string", dataClass: "error-kind", required: true, maxLength: 64 },
     // The class of an unexpected throw that failed this one document. Absent otherwise.
@@ -806,6 +807,7 @@ export type IndexingActivity =
       readonly context: DocumentContext;
       readonly failureKind: string;
       readonly failureClass: "transient" | "terminal";
+      readonly retryWithheld?: boolean;
       readonly consecutiveTransientEmbedFailures: number;
       readonly causeKind?: string;
       readonly keptVectorCount?: number;
@@ -1138,6 +1140,7 @@ function emitDocumentTerminal(
         {
           ...documentFields(event.context),
           failureClass: event.failureClass,
+          ...(event.retryWithheld === true ? { retryWithheld: true } : {}),
           consecutiveTransientEmbedFailures: event.consecutiveTransientEmbedFailures,
           failureKind: event.failureKind,
           ...(event.causeKind === undefined ? {} : { causeKind: event.causeKind }),

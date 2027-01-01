@@ -253,6 +253,7 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
       failureKind: "unavailable",
       failureClass: "transient",
       consecutiveTransientEmbedFailures: 2,
+      retryWithheld: true,
       keptVectorCount: 24,
     });
     const persisted = expectActivityLogProof(
@@ -262,6 +263,7 @@ describe("emitIndexingActivity — Activity Log proofs", () => {
     expect(persisted).toMatchObject({
       failureClass: "transient",
       consecutiveTransientEmbedFailures: 2,
+      retryWithheld: true,
       keptVectorCount: 24,
     });
   });
