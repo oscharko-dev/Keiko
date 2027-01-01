@@ -342,6 +342,20 @@ describe("createSessionRegistry", () => {
     expect(registry.ranOut("sess_unknown", 0)).toBe(false);
   });
 
+  it("still knows that a proof ran out after its id was opened again, until a sign-out", () => {
+    const clock = fixedClock(1_000);
+    const registry = createSessionRegistry({ now: clock.now, absoluteTtlMs: 500 });
+    const approval = { approvalId: `bra_${"a".repeat(32)}`, expiresAtMs: 10_000 };
+    const { sessionId } = registry.mintForApproval("p", approval).session;
+    clock.advance(500);
+    expect(registry.inspectSession(sessionId)).toBeUndefined();
+    const renewed = registry.mintForApproval("p", approval, sessionId).session;
+    expect(renewed).toMatchObject({ sessionId, rotationCount: 1 });
+    expect([0, 1].map((count) => registry.ranOut(sessionId, count))).toEqual([true, false]);
+    registry.revoke(sessionId);
+    expect([0, 1].map((count) => registry.ranOut(sessionId, count))).toEqual([false, false]);
+  });
+
   it("rotation invalidates the prior cookie and issues a fresh one", () => {
     const registry = createSessionRegistry();
     const mint = registry.mint("p");

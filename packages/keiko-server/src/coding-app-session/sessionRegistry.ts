@@ -210,8 +210,11 @@ interface SessionIssue {
 interface IssuedSession {
   readonly rotationCount: number;
   readonly secretHash: Buffer;
-  /** Its time ran out, as opposed to a sign-out, a withdrawn approval or an eviction. */
-  readonly ranOut?: true;
+  /**
+   * The latest rotation whose time ran out, as opposed to a sign-out, a withdrawn approval or an
+   * eviction. An id opened again keeps it: a stream of the earlier proof may still have to settle.
+   */
+  readonly ranOutRotation?: number;
 }
 
 interface RegistryState {
@@ -647,8 +650,13 @@ function verifyForCookieRepair(
 
 function rememberIssuedSession(state: RegistryState, stored: StoredSession): void {
   const { sessionId, rotationCount, secretHash } = stored;
+  const ranOutRotation = state.issuedSessionIds.get(sessionId)?.ranOutRotation;
   state.issuedSessionIds.delete(sessionId);
-  state.issuedSessionIds.set(sessionId, { rotationCount, secretHash });
+  state.issuedSessionIds.set(sessionId, {
+    rotationCount,
+    secretHash,
+    ...(ranOutRotation === undefined ? {} : { ranOutRotation }),
+  });
   if (state.issuedSessionIds.size <= MAX_REMEMBERED_SESSION_IDS) return;
   const oldest = state.issuedSessionIds.keys().next();
   if (oldest.done !== true) state.issuedSessionIds.delete(oldest.value);
@@ -657,12 +665,21 @@ function rememberIssuedSession(state: RegistryState, stored: StoredSession): voi
 function rememberRunOut(state: RegistryState, sessionId: string): void {
   const issued = state.issuedSessionIds.get(sessionId);
   // A changed entry keeps its place, so remembering this never prolongs how long an id is known.
-  if (issued !== undefined) state.issuedSessionIds.set(sessionId, { ...issued, ranOut: true });
+  if (issued !== undefined)
+    state.issuedSessionIds.set(sessionId, { ...issued, ranOutRotation: issued.rotationCount });
+}
+
+// A sign-out is a decision, also when the time had already run out: nothing is kept after it.
+function revokeSession(state: RegistryState, sessionId: string): void {
+  endSession(state, sessionId);
+  const issued = state.issuedSessionIds.get(sessionId);
+  if (issued?.ranOutRotation === undefined) return;
+  const { rotationCount, secretHash } = issued;
+  state.issuedSessionIds.set(sessionId, { rotationCount, secretHash });
 }
 
 function sessionRanOut(state: RegistryState, sessionId: string, rotationCount: number): boolean {
-  const issued = state.issuedSessionIds.get(sessionId);
-  return issued?.ranOut === true && issued.rotationCount === rotationCount;
+  return state.issuedSessionIds.get(sessionId)?.ranOutRotation === rotationCount;
 }
 
 // Non-touching and non-mutating: an expired entry that nothing has swept yet is `ended`, never `valid`,
@@ -871,7 +888,7 @@ export function createSessionRegistry(deps: SessionRegistryDeps = {}): SessionRe
         options?.correlationId ?? UNKNOWN_CORRELATION_ID,
       ),
     revoke: (sessionId: string): void => {
-      endSession(state, sessionId);
+      revokeSession(state, sessionId);
     },
     revokeApproval: (approvalId: string): number => revokeApprovalSessions(state, approvalId),
     detachApprovalStore: (): void => {
