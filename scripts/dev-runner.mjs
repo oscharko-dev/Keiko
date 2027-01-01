@@ -285,6 +285,7 @@ export function createChildSupervisor(hooks) {
       const { input, ...spawnOptions } = options;
       const child = (hooks.spawnProcess ?? spawn)(command, args, {
         ...spawnOptions,
+        windowsHide: true,
         // A child handed the pairing secret reads it from a fresh pipe (ADR-0141 D2).
         stdio: input === undefined ? "inherit" : ["pipe", "inherit", "inherit"],
         env: { ...process.env, ...options.env },

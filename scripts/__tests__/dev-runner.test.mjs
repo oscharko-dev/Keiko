@@ -1055,6 +1055,7 @@ describe("child supervision", () => {
     let spawnedEnv;
     const { supervisor } = supervised((command, args, options) => {
       spawnedEnv = options.env;
+      expect(options.windowsHide).toBe(true);
       expect(options.stdio).toEqual(["pipe", "inherit", "inherit"]);
       expect(options).not.toHaveProperty("input");
       return spawn(command, args, { ...options, stdio: ["pipe", "pipe", "inherit"] });
