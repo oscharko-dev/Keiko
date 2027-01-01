@@ -1269,6 +1269,50 @@ function currentGitHubPodId(chat: Chat | undefined, chatId: string): string | un
   return chat?.id === chatId ? chat.githubPodBinding?.podId : undefined;
 }
 
+function cancelledQuestionAction(
+  message: ChatMessage | null,
+  latest: boolean,
+  editor: RefObject<ComposerInputHandle | null>,
+): ReactNode {
+  if (!latest || message?.turnState !== "cancelled") return null;
+  return <RetryCancelledQuestion message={message} editor={editor} />;
+}
+
+function RetryCancelledQuestion({
+  message,
+  editor,
+}: {
+  readonly message: ChatMessage;
+  readonly editor: RefObject<ComposerInputHandle | null>;
+}): ReactNode {
+  const session = useChatSessionComposer();
+  const t = useOptionalWidgetTranslate();
+  if (
+    session.activeChat?.id !== message.chatId ||
+    session.loading ||
+    session.sending ||
+    session.draft !== "" ||
+    (session.draftPersistence !== undefined && session.draftPersistence.phase !== "saved") ||
+    session.pendingAttachments.length > 0 ||
+    message.content.trim() === ""
+  )
+    return null;
+  return (
+    <button
+      type="button"
+      className="chat-msg-collapse"
+      onClick={() => {
+        // The editor publishes its text a frame later. A just-typed draft already belongs to the person.
+        if (editor.current?.currentMarkdown !== "") return;
+        session.setDraft(message.content);
+        editor.current.focus();
+      }}
+    >
+      {t("chat.turn.retryInComposer")}
+    </button>
+  );
+}
+
 function ChatTurnStatus({
   state,
   role,
@@ -1579,6 +1623,7 @@ interface ConversationThreadProps {
   readonly onRegenerate: (assistantMessageId: string) => Promise<void>;
   readonly onCancelRegenerate: () => void;
   readonly showRegenerateControls: boolean;
+  readonly retryEditor: RefObject<ComposerInputHandle | null>;
   readonly registerQuestionAnchor?: (messageId: string, node: HTMLDivElement | null) => void;
   readonly focusedMessageId: string | null;
   readonly loadEarlierMessages: LoadEarlierMessages | undefined;
@@ -1604,6 +1649,7 @@ function ConversationThreadImpl({
   onRegenerate,
   onCancelRegenerate,
   showRegenerateControls,
+  retryEditor,
   registerQuestionAnchor,
   focusedMessageId,
   loadEarlierMessages,
@@ -1671,6 +1717,7 @@ function ConversationThreadImpl({
                   layout="turn"
                 />
               ) : null}
+              {cancelledQuestionAction(userMessage, isLastTurn, retryEditor)}
             </div>
             <div className="chat-turn-cell chat-turn-answer">
               {turn.responses.map((response, index) => (
@@ -6443,6 +6490,7 @@ function ChatWindowLog({
   cancelGrounded,
   regenerateMessage,
   cancelSend,
+  retryEditor,
   registerQuestionAnchor,
   lastSentDocuments,
 }: {
@@ -6471,6 +6519,7 @@ function ChatWindowLog({
   readonly cancelGrounded: () => void;
   readonly regenerateMessage: (assistantMessageId: string) => Promise<void>;
   readonly cancelSend: () => void;
+  readonly retryEditor: RefObject<ComposerInputHandle | null>;
   readonly registerQuestionAnchor: (messageId: string, node: HTMLDivElement | null) => void;
   readonly lastSentDocuments: readonly SentDocumentDisclosure[];
 }): ReactNode {
@@ -6519,6 +6568,7 @@ function ChatWindowLog({
                 onRegenerate={regenerateMessage}
                 onCancelRegenerate={cancelSend}
                 showRegenerateControls={!effectiveMinimal}
+                retryEditor={retryEditor}
                 registerQuestionAnchor={registerQuestionAnchor}
                 focusedMessageId={focusedQuestionId}
                 loadEarlierMessages={loadEarlierMessages}
@@ -7094,6 +7144,7 @@ export function ChatWindow({
               cancelGrounded={cancelGrounded}
               regenerateMessage={regenerateMessage}
               cancelSend={cancelSend}
+              retryEditor={composerInputRef}
               registerQuestionAnchor={registerQuestionAnchor}
               lastSentDocuments={lastSentDocuments}
             />

@@ -686,6 +686,43 @@ describe("ChatWindow cancel button", () => {
     expect(screen.queryByRole("button", { name: /regenerate response/i })).toBeNull();
   });
 
+  it("puts a cancelled question back in the draft for review without sending it", async () => {
+    const user = userEvent.setup();
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [makeMessage({ content: "Try this question", turnState: "cancelled" })],
+    });
+    renderWindow(session);
+    await user.click(screen.getByRole("button", { name: "Retry in composer" }));
+    expect(session.setDraft).toHaveBeenCalledWith("Try this question");
+    expect(session.sendMessage).not.toHaveBeenCalled();
+  });
+
+  it("checks a live edit before the next draft publication when retrying", () => {
+    const session = makeSession({
+      activeChat: makeChat(),
+      messages: [makeMessage({ content: "Stopped question", turnState: "cancelled" })],
+    });
+    renderWindow(session);
+    const input = screen.getByRole("textbox", { name: "Chat message" });
+    const retry = screen.getByRole("button", { name: "Retry in composer" });
+    input.focus();
+    fireEvent.paste(input, { clipboardData: { getData: () => "Keep this", files: [] } });
+    fireEvent.click(retry);
+    expect(session.setDraft).not.toHaveBeenCalledWith("Stopped question");
+  });
+
+  it("does not replace a draft with a cancelled question", () => {
+    renderWindow(
+      makeSession({
+        activeChat: makeChat(),
+        draft: "Keep my text",
+        messages: [makeMessage({ content: "Older question", turnState: "cancelled" })],
+      }),
+    );
+    expect(screen.queryByRole("button", { name: "Retry in composer" })).not.toBeInTheDocument();
+  });
+
   it("does not offer regeneration on an answer a newer stopped question follows", () => {
     // The server regenerates only the last question-or-answer message; a stopped question after
     // the answer makes it refuse, so the control must not be offered there.

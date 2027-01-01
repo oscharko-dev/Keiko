@@ -4717,6 +4717,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.turn.answerInterrupted": "Antwort unterbrochen",
   "chat.turn.failed": "Beitrag fehlgeschlagen",
   "chat.turn.cancelled": "Beitrag abgebrochen",
+  "chat.turn.retryInComposer": "Im Eingabefeld erneut versuchen",
   "chat.answerCut.length.title": "Antwort am Längenlimit abgeschnitten",
   "chat.answerCut.length.body":
     "Das Modell hat seine maximale Länge erreicht. Der Text bleibt erhalten, ist aber nicht vollständig.",

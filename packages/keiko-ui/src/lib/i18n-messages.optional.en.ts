@@ -4481,6 +4481,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.turn.answerInterrupted": "Answer interrupted",
   "chat.turn.failed": "Turn failed",
   "chat.turn.cancelled": "Turn cancelled",
+  "chat.turn.retryInComposer": "Retry in composer",
   "chat.answerCut.length.title": "Answer stopped at the length limit",
   "chat.answerCut.length.body":
     "The model reached its maximum length. The text is kept, but it is not complete.",
