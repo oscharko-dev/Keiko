@@ -366,6 +366,8 @@ export interface EditorAgentQueryGitStatus {
 }
 
 export interface EditorAgentQueryGitDiffFile {
+  /** True when only the changes in the retained hunks can be counted. */
+  readonly countsAreMinimum?: true;
   readonly layer: GitEditorDiffLayer;
   readonly status: GitEditorDiffFileStatus;
   readonly binary: boolean;
@@ -1445,6 +1447,7 @@ function isQueryGitDiffFile(
       "hunks",
       "addedLines",
       "removedLines",
+      "countsAreMinimum",
       "truncated",
     ]) &&
     value.layer === expectedLayer &&
@@ -1465,6 +1468,11 @@ function hasValidQueryGitDiffCounts(value: Readonly<Record<string, unknown>>): b
     return false;
   }
   if (typeof value.truncated !== "boolean") return false;
+  if (
+    value.countsAreMinimum !== undefined &&
+    (value.countsAreMinimum !== true || !value.truncated || value.binary === true)
+  )
+    return false;
   return value.binary !== true || (value.addedLines === 0 && value.removedLines === 0);
 }
 

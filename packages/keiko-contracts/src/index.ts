@@ -1861,6 +1861,7 @@ export type {
   GitEditorDiffFileStatus,
   GitEditorDiffLine,
   GitEditorDiffHunk,
+  GitDiffLineTotals,
   GitEditorDiffFile,
   GitEditorDiffRequest,
   GitEditorDiffResponse,

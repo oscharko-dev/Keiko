@@ -1656,7 +1656,7 @@ describe("GET /api/git/diff", () => {
       const upstream = new AbortController();
       const runner = vi
         .fn<GitProcessRunner>()
-        .mockResolvedValueOnce(ok(root + "\n"))
+        .mockResolvedValueOnce(ok(`${root}\n`))
         .mockImplementation((_args, { abortSignal }) => {
           const stopped = deferred<Awaited<ReturnType<GitProcessRunner>>>();
           abortSignal?.addEventListener(
@@ -1920,7 +1920,11 @@ describe("GET /api/git/diff", () => {
       },
     );
     expect(raw.status).toBe(200);
-    expect(raw.body).toMatchObject({ available: true, truncated: true });
+    expect(raw.body).toMatchObject({
+      available: true,
+      truncated: true,
+      lineTotals: { addedLines: 16_000, removedLines: 16_000 },
+    });
     const diff = (raw.body as { readonly diff: string }).diff;
     expect(diff).toContain("diff --git a/stations.ts");
     // A whole-file rewrite lists every removal first, so the bounded prefix shows removals only.
@@ -1938,6 +1942,7 @@ describe("GET /api/git/diff", () => {
       extra: {
         truncated: true,
         maxBytes: 4_096,
+        totalsAvailable: true,
         shownBytes: Buffer.byteLength(diff, "utf8"),
         credentialFloorFileCount: 1,
       },
@@ -2079,10 +2084,27 @@ describe("GET /api/git/diff", () => {
     expect(JSON.stringify(diagnostics)).not.toContain(root);
   });
 
-  // Git's own notices are not error output. On Windows nearly every diff of a file with LF line
-  // endings carried the line-ending warning, and a large one was read as a failed diff.
+  it.each([
+    ["binary", "-\t-\ta.ts\0"],
+    ["mismatched path", "6000\t6000\tb.ts\0"],
+    ["incomplete stats", "6000\t6000\ta.ts"],
+  ])("keeps a clipped patch without claiming totals for %s", async (_reason, output) => {
+    const runner = vi
+      .fn<GitProcessRunner>()
+      .mockResolvedValueOnce(ok(`${root}\n`))
+      .mockResolvedValueOnce(cutRun({}))
+      .mockResolvedValueOnce(ok(output));
+    const response = await handleGitDiff(
+      ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),
+      deps(runner),
+    );
+    expect(response.body).toMatchObject({ available: true, truncated: true });
+    expect(response.body).not.toHaveProperty("lineTotals");
+  });
+
   it("counts a cut diff independently of the reconciled hunk", async () => {
-    const runner = vi.fn<GitProcessRunner>()
+    const runner = vi
+      .fn<GitProcessRunner>()
       .mockResolvedValueOnce(ok(root + "\n"))
       .mockResolvedValueOnce(cutRun({}))
       .mockResolvedValueOnce(ok("6000\t6000\ta.ts\0"));
@@ -2091,11 +2113,14 @@ describe("GET /api/git/diff", () => {
       deps(runner),
     );
     expect(response.body).toMatchObject({
-      truncated: true, lineTotals: { addedLines: 6000, removedLines: 6000 },
+      truncated: true,
+      lineTotals: { addedLines: 6000, removedLines: 6000 },
     });
     expect(runner.mock.calls[2]?.[0]).toContain("--numstat");
   });
 
+  // Git's own notices are not error output. On Windows nearly every diff of a file with LF line
+  // endings carried the line-ending warning, and a large one was read as a failed diff.
   it("keeps a cut diff a bounded view when git only printed warnings", async () => {
     const runner = vi
       .fn<GitProcessRunner>()
@@ -2105,7 +2130,8 @@ describe("GET /api/git/diff", () => {
           stderr:
             "warning: in the working copy of 'a.ts', LF will be replaced by CRLF the next time Git touches it\n",
         }),
-      );
+      )
+      .mockResolvedValueOnce(ok(""));
 
     const response = await handleGitDiff(
       ctx(`/api/git/diff?root=${encodeURIComponent(root)}&scope=worktree`),

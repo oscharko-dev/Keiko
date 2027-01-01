@@ -14,16 +14,58 @@ describe("parseUnifiedDiff", () => {
     ["+a\n+b\n+c\n", 3, 0],
     ["-a\n-b\n-c\n", 0, 3],
     ["-a\n-b\n+c\n+d\n", 2, 2],
-  ] as const)("keeps line totals across the byte boundary for %s", (body, addedLines, removedLines) => {
-    const first = "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n";
-    const next = "diff --git a/b b/b\n@@ -1," + String(removedLines) + " +1," + String(addedLines) + " @@\n";
-    const patch = first + next + body;
-    for (const delta of [-1, 0, 1]) {
-      const result = parseUnifiedDiff(patch, { maxBytes: patch.length + delta });
-      expect(result.truncated).toBe(delta < 0);
-      expect(result.files[0]).toMatchObject({ addedLines: 1, removedLines: 1, truncated: false });
-      expect(result.files[1]).toMatchObject({ addedLines, removedLines, truncated: delta < 0 });
-    }
+  ] as const)(
+    "keeps line totals across the byte boundary for %s",
+    (body, addedLines, removedLines) => {
+      const first = "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n";
+      const next =
+        "diff --git a/b b/b\n@@ -1," + String(removedLines) + " +1," + String(addedLines) + " @@\n";
+      const patch = first + next + body;
+      for (const delta of [-1, 0, 1]) {
+        const result = parseUnifiedDiff(patch, { maxBytes: patch.length + delta });
+        expect(result.truncated).toBe(delta < 0);
+        expect(result.files[0]).toMatchObject({ addedLines: 1, removedLines: 1, truncated: false });
+        const second = assertDefined(result.files[1]);
+        expect(second.truncated).toBe(delta < 0);
+        expect(second.lineTotals ?? second).toMatchObject({ addedLines, removedLines });
+      }
+    },
+  );
+
+  it("keeps the previous file exact when the next header is cut", () => {
+    const patch = "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n";
+    const next = "diff --git a/z b/z\n@@ -1 +1 @@\n-left\n+right\n";
+    const result = parseUnifiedDiff(patch + next, { maxBytes: patch.length + 2 });
+    expect(result.truncated).toBe(true);
+    expect(result.files).toMatchObject([{ path: "a", truncated: false }]);
+  });
+
+  it("keeps a binary and a rename separate from a clipped text file", () => {
+    const prefix =
+      "diff --git a/p b/p\nBinary files a/p and b/p differ\n" +
+      "diff --git a/b b/c\nsimilarity index 100%\nrename from b\nrename to c\n";
+    const patch = prefix + "diff --git a/d b/d\n@@ -1 +1,2 @@\n-old\n+one\n+two\n";
+    const result = parseUnifiedDiff(patch, { maxBytes: patch.length - 1 });
+    expect(result.files).toMatchObject([
+      { path: "p", binary: true, truncated: false, addedLines: 0, removedLines: 0 },
+      { path: "c", oldPath: "b", truncated: false, addedLines: 0, removedLines: 0 },
+      { path: "d", truncated: true, lineTotals: { addedLines: 2, removedLines: 1 } },
+    ]);
+  });
+
+  it("does not transfer numbers to the wrong section or accept contradictory counts", () => {
+    const patch = "diff --git a/a b/a\n@@ -1 +1 @@\n-x\n+y\n";
+    const sourceTruncated = true;
+    const inconsistent = parseUnifiedDiff(patch, {
+      sourceTruncated,
+      lineTotals: { addedLines: 0, removedLines: 0 },
+    });
+    expect(inconsistent.files[0]?.lineTotals).toBeUndefined();
+    const ambiguous = parseUnifiedDiff(patch + 'diff --git "a/b" "b/b"\n', {
+      sourceTruncated,
+      lineTotals: { addedLines: 6000, removedLines: 6000 },
+    });
+    expect(ambiguous.files[0]?.lineTotals).toBeUndefined();
   });
 
   it("returns empty result for empty input", () => {

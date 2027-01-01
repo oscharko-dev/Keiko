@@ -162,6 +162,17 @@ describe("git editor diff guards", () => {
     expect(isGitEditorDiffLine(diffLine({ kind: "ctx", oldLine: null }))).toBe(false);
   });
 
+  it("admits independent whole-file totals only for clipped text", () => {
+    const lineTotals = { addedLines: 6000, removedLines: 6000 };
+    const file = { ...diffFile(), truncated: true, lineTotals };
+    expect(isGitEditorDiffFile(file)).toBe(true);
+    expect(isGitEditorDiffFile({ ...file, binary: true })).toBe(false);
+    expect(isGitEditorDiffFile({ ...file, truncated: false })).toBe(false);
+    expect(isGitEditorDiffFile({ ...file, lineTotals: { ...lineTotals, addedLines: -1 } })).toBe(
+      false,
+    );
+  });
+
   it("accepts line, hunk, and file cap edges and rejects one over each edge", () => {
     expect(
       isGitEditorDiffLine(diffLine({ text: "x".repeat(GIT_EDITOR_DIFF_MAX_LINE_CHARS) })),

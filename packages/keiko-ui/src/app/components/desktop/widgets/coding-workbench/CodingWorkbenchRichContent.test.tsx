@@ -368,7 +368,8 @@ describe("diffs in a model answer", () => {
     const lines = Array.from({ length: 2500 }, (_, index) => `+line ${String(index)}`);
     renderAnswer(`\`\`\`diff\n${lines.join("\n")}\n\`\`\``);
     expect(document.querySelectorAll(".rv-line.rv-add")).toHaveLength(2000);
-    expect(document.querySelector(".rv-truncated")).not.toBeNull();
+    expect(document.querySelectorAll(".rv-truncated")).toHaveLength(1);
+    expect(document.querySelector(".rv-stat.add")?.textContent).toBe("+2500");
   });
 });
 

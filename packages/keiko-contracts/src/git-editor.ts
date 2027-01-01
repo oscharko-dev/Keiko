@@ -79,12 +79,31 @@ export interface GitEditorDiffHunk {
   readonly truncated: boolean;
 }
 
+/** Whole-file changes, independent of the displayed hunks. */
+export interface GitDiffLineTotals {
+  readonly addedLines: number;
+  readonly removedLines: number;
+}
+
+export function isGitDiffLineTotals(value: unknown): value is GitDiffLineTotals {
+  return (
+    isRecord(value) &&
+    hasOnlyKeys(value, ["addedLines", "removedLines"]) &&
+    Number.isSafeInteger(value.addedLines) &&
+    Number.isSafeInteger(value.removedLines) &&
+    isIntegerAtLeast(value.addedLines, 0) &&
+    isIntegerAtLeast(value.removedLines, 0)
+  );
+}
+
 export interface GitEditorDiffFile {
   readonly path: string;
   readonly oldPath?: string;
   readonly layer: GitEditorDiffLayer;
   readonly status: GitEditorDiffFileStatus;
   readonly binary: boolean;
+  /** A truncated text file without totals carries lower bounds in the two line counts. */
+  readonly lineTotals?: GitDiffLineTotals;
   readonly hunks: readonly GitEditorDiffHunk[];
   readonly addedLines: number;
   readonly removedLines: number;
@@ -320,6 +339,7 @@ export function isGitEditorDiffFile(value: unknown): value is GitEditorDiffFile 
       "status",
       "binary",
       "hunks",
+      "lineTotals",
       "addedLines",
       "removedLines",
       "truncated",
@@ -327,6 +347,11 @@ export function isGitEditorDiffFile(value: unknown): value is GitEditorDiffFile 
   ) {
     return false;
   }
+  if (
+    value.lineTotals !== undefined &&
+    (value.binary === true || value.truncated !== true || !isGitDiffLineTotals(value.lineTotals))
+  )
+    return false;
   return hasValidDiffFileValues(value);
 }
 
