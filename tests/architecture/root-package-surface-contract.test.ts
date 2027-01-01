@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import ts from "typescript";
 import { describe, expect, it, vi } from "vitest";
 import * as root from "../../src/index.js";
 import * as workspace from "@oscharko-dev/keiko-workspace";
@@ -25,6 +26,23 @@ function readRootManifest(path: string): RootManifest {
   return JSON.parse(readFileSync(path, "utf8")) as RootManifest;
 }
 
+/** Every name the root entry point declares, types included. */
+function declaredRootExports(): string[] {
+  const entry = resolve(repoRoot, "src", "index.ts");
+  const program = ts.createProgram([entry], {
+    module: ts.ModuleKind.NodeNext,
+    moduleResolution: ts.ModuleResolutionKind.NodeNext,
+    target: ts.ScriptTarget.ES2022,
+    noEmit: true,
+    skipLibCheck: true,
+  });
+  const checker = program.getTypeChecker();
+  const source = program.getSourceFile(entry);
+  const module = source === undefined ? undefined : checker.getSymbolAtLocation(source);
+  if (module === undefined) throw new Error("the root entry point has no module symbol");
+  return checker.getExportsOfModule(module).map((symbol) => symbol.getName());
+}
+
 const contract = readRootPackageSurfaceContract(
   resolve(repoRoot, "scripts", "root-package-surface.contract.json"),
 );
@@ -34,6 +52,10 @@ describe("root package surface contract", () => {
   it("records the canonical root SDK exports without additions or removals", () => {
     expect(Object.keys(root).sort()).toEqual(contract.runtimeExports);
   });
+  // The packed check compares this list too, but needs a pruned installation and so runs in CI only.
+  it("records the canonical root declaration exports without additions or removals", () => {
+    expect(declaredRootExports().sort()).toEqual([...contract.declarationExports].sort());
+  }, 120_000);
   it("keeps the root package monolithic-root only", () => {
     expect(manifest.exports).toEqual(contract.packageExports);
     expect(Object.keys(contract.packageExports)).toEqual(["."]);
