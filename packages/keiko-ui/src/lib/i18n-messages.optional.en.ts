@@ -944,7 +944,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "filePreview.error.unreadable": "Unable to read this file.",
   "filePreview.binary.tooLarge": "Preview disabled because this file exceeds {maxBytes}.",
   "filePreview.binary.unsupported":
-    "No safe text or image preview is available for this file type.",
+    "Keiko can’t open this file as UTF-8 text or display it as an image. If it contains text, save a copy as UTF-8 and open the copy.",
   "filePreview.metadata.type": "Type",
   "filePreview.metadata.size": "Size",
   "filePreview.metadata.modified": "Modified",
