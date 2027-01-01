@@ -21,7 +21,7 @@ export type AbandonedGitLockCaller = (typeof ABANDONED_LOCK_CALLERS)[number];
 const LOCK_RELEASED_OPERATION = defineActivityLogOperation({
   contractKind: "activity-log-operation",
   schemaVersion: 1,
-  op: "git.abandoned-lock.released",
+  op: "git.leftover-lock.released",
   category: "diagnostic",
   owner: "keiko-server",
   emitter: "gitDelivery/abandonedGitLocks.logAbandonedGitLocksReleased",
@@ -38,7 +38,7 @@ const LOCK_RELEASED_OPERATION = defineActivityLogOperation({
   lifecycle: "state",
   analyzerProjection: "timeline",
   failureClasses: ["git-delivery-precondition"],
-  proofIds: ["git.abandoned-lock.released.emitted-line"],
+  proofIds: ["git.leftover-lock.released.emitted-line"],
   releaseImpact: "patch",
 });
 

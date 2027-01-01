@@ -7857,7 +7857,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {
       start: [],
-      state: ["git.abandoned-lock.released"],
+      state: ["git.leftover-lock.released"],
       end: [],
       failure: [
         "git.delivery.commit-refused",
@@ -7868,7 +7868,7 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
       loss: [],
     },
     requiredCausalOperations: [
-      "git.abandoned-lock.released",
+      "git.leftover-lock.released",
       "git.delivery.commit-refused",
       "git.delivery.mutation.failed",
       "git.index-transaction.cleanup-incomplete",
@@ -7876,14 +7876,14 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
     ],
     requiredLossOperations: [],
     requiredProofOperations: [
-      "git.abandoned-lock.released",
+      "git.leftover-lock.released",
       "git.delivery.commit-refused",
       "git.delivery.mutation.failed",
       "git.index-transaction.cleanup-incomplete",
       "git.sync.destination-pin.stopped",
     ],
     requiredReplayProofIds: [],
-    requiredResourceOperations: ["git.abandoned-lock.released"],
+    requiredResourceOperations: ["git.leftover-lock.released"],
     requiredEvidenceClasses: [
       "closed-enum",
       "completeness-state",

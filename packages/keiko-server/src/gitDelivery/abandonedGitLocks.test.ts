@@ -33,7 +33,7 @@ const ok = (stdout = ""): GitProcessResult => ({
   stderr: "",
   truncated: false,
 });
-const RELEASED = "git.abandoned-lock.released";
+const RELEASED = "git.leftover-lock.released";
 
 describe("locks a crashed Keiko left before a Git write outside the mutation adapter", () => {
   it("are released and recorded without a path", () => {
@@ -44,7 +44,7 @@ describe("locks a crashed Keiko left before a Git write outside the mutation ada
 
     expect(activity.events).toHaveLength(1);
     const line = formatActivityLogProofLine(activity.events[0] ?? {});
-    expect(expectActivityLogProof("git.abandoned-lock.released.emitted-line", line)).toMatchObject({
+    expect(expectActivityLogProof("git.leftover-lock.released.emitted-line", line)).toMatchObject({
       op: RELEASED,
       correlationId: "corr-released-1",
       caller: "turn-index",
