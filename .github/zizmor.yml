@@ -36,7 +36,7 @@ rules:
       # checks out `dev` explicitly (never the triggering run's head), reads of the triggering run
       # only whether it is this repository's own and no pull request's, runs only committed repository
       # code and holds no secret. Its only write grant is `issues: write`, used for one fixed issue.
-      - process-control.yml:19
+      - process-control.yml:18
       # #5023: a published release is checked for coherence once Release has completed, and
       # `workflow_run` is the trigger that fires after the whole run. It is not the classic misuse.
       # On `workflow_run` every job that runs requires a release dispatch of this repository whose
