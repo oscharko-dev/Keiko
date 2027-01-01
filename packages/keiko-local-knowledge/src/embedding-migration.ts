@@ -209,6 +209,7 @@ export function startEmbeddingMigration(
   choices: readonly EmbeddingMigrationPodChoice[],
   runId: string = randomUUID(),
   startCorrelationId?: string,
+  deleting: readonly KnowledgeCapsuleId[] = [],
 ): void {
   const db = store._internal.db;
   const now = store._internal.now();
@@ -218,7 +219,20 @@ export function startEmbeddingMigration(
       db.exec("DELETE FROM vectors_shadow");
       db.exec("DELETE FROM embedding_migration_pods");
     }
-    writeMeta(db, TARGET_KEY, { identity: target, startedAt: now, runId, startCorrelationId });
+    writeMeta(db, TARGET_KEY, {
+      identity: target,
+      startedAt: now,
+      runId,
+      startCorrelationId,
+      runState: "running",
+    });
+    // A retry can change an earlier choice to deletion. A crash before deletion must leave
+    // that Pod undecided until the person confirms the remaining choices.
+    for (const id of deleting) {
+      db.prepare("DELETE FROM embedding_migration_pods WHERE capsule_id = :id").run({
+        id: String(id),
+      });
+    }
     for (const { capsuleId, choice } of choices) {
       // A retry to the same target keeps what is finished; a pod that is left has no use for it.
       if (choice === "leave") dropShadowRows(db, capsuleId);
@@ -649,11 +663,24 @@ export function reopenChangedPods(
 export function settleInterruptedEmbeddingMigration(
   store: KnowledgeStore,
   reason: EmbeddingMigrationPodErrorCode = "interrupted",
+  expectedRunId?: string,
 ): readonly EmbeddingMigrationPod[] {
-  const chosen = listEmbeddingMigrationPods(store).filter((pod) => pod.choice === "reindex");
-  const open = chosen.filter((pod) => pod.state === "pending" || pod.state === "reindexing");
-  const unexplained = chosen.every((pod) => pod.state === "ready");
-  return (unexplained ? chosen : open).map((pod) => settlePod(store, pod, "failed", reason));
+  return inTransaction(store._internal.db, () => {
+    const record = readEmbeddingMigrationTarget(store);
+    if (record === undefined || (expectedRunId !== undefined && record.runId !== expectedRunId))
+      return [];
+    if (record.runState !== "failed") {
+      writeMeta(store._internal.db, TARGET_KEY, {
+        ...record,
+        runState: "failed",
+        lastError: reason,
+      });
+    }
+    const chosen = listEmbeddingMigrationPods(store).filter((pod) => pod.choice === "reindex");
+    const open = chosen.filter((pod) => pod.state === "pending" || pod.state === "reindexing");
+    const unexplained = chosen.every((pod) => pod.state === "ready");
+    return (unexplained ? chosen : open).map((pod) => settlePod(store, pod, "failed", reason));
+  });
 }
 
 // A record with no pod left (every pod was deleted before its run could cut over) has nothing to

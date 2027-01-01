@@ -963,6 +963,32 @@ describe("central embedding-model migration (#4821)", () => {
 
   // Audit of #4821: pods of a change whose run is gone were left re-indexing with nothing to
   // finish them.
+  it("keeps a newer run intact when an old worker settles late", async () => {
+    const store = await twoPodStore();
+    const choice = { capsuleId: POD_A, choice: "reindex" } as const;
+    startEmbeddingMigration(store, TARGET, [choice], "old");
+    startEmbeddingMigration(store, TARGET, [choice], "new");
+    const newer = readEmbeddingMigrationTarget(store);
+    const pods = listEmbeddingMigrationPods(store);
+    expect(settleInterruptedEmbeddingMigration(store, "unexpected", "old")).toEqual([]);
+    expect(readEmbeddingMigrationTarget(store)).toEqual(newer);
+    expect(listEmbeddingMigrationPods(store)).toEqual(pods);
+  });
+
+  it("clears an obsolete choice before a same-target deletion can be interrupted", async () => {
+    const store = await twoPodStore();
+    const reindex = (
+      capsuleId: KnowledgeCapsuleId,
+    ): { capsuleId: KnowledgeCapsuleId; choice: "reindex" } => ({
+      capsuleId,
+      choice: "reindex",
+    });
+    startEmbeddingMigration(store, TARGET, [reindex(POD_A), reindex(POD_B)]);
+    startEmbeddingMigration(store, TARGET, [reindex(POD_A)], "retry", "corr-delete", [POD_B]);
+    expect(listEmbeddingMigrationPods(store).map((pod) => pod.capsuleId)).toEqual([POD_A]);
+    expect(cutOverEmbeddingMigration(store)).toEqual({ ok: false, reason: "undecided-pods" });
+  });
+
   it("settles the open pods of a change whose run is gone as interrupted", async () => {
     const store = await twoPodStore();
     startEmbeddingMigration(store, TARGET, [

@@ -1196,6 +1196,112 @@ describe("central embedding-model migration routes (#4821)", () => {
     expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
   });
 
+  it("keeps a provider refusal while resuming the pending Pod of a lost round", async () => {
+    const tmp = tempWorkspace();
+    const [first, second] = await podPair(tmp);
+    const changed = depsFor(tmp, NEW_MODEL, {
+      takesText: () => Promise.resolve(false),
+    });
+    await startBoth(tmp, [first, second], changed);
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    inStore(tmp, (store) => {
+      const record = readEmbeddingMigrationTarget(store);
+      if (record === undefined) throw new TypeError("expected an unfinished run");
+      startEmbeddingMigration(
+        store,
+        record.identity,
+        [{ capsuleId: second as KnowledgeCapsuleId, choice: "reindex" }],
+        "lost-round",
+        "corr-lost-round",
+      );
+    });
+    const retry = vi.fn(() => Promise.resolve(true));
+    recoverEmbeddingMigrationAtStartup(
+      depsFor(tmp, NEW_MODEL, { takesText: retry }),
+      "corr-hold-refusal",
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    expect(retry).toHaveBeenCalledTimes(1);
+    expect(recordedPod(tmp, first)).toMatchObject({
+      state: "failed",
+      errorCode: "EMBEDDING_ADAPTER_FAILED",
+    });
+    expect(recordedPod(tmp, second)).toMatchObject({ state: "ready" });
+    expect(podModel(tmp, first)).toBe(OLD_MODEL);
+  });
+
+  it("resumes a verified run once at startup and keeps the ready Pod's shadow vectors", async () => {
+    const tmp = tempWorkspace();
+    const [first, second] = await podPair(tmp);
+    const pods = [first, second].map((capsuleId) => ({ capsuleId, choice: "reindex" }));
+    const firstName = podName(tmp, first);
+    await handleStartEmbeddingMigration(
+      ctx("POST", { ...(await confirmedTarget(tmp)), pods }, "corr-resume-start"),
+      {
+        ...depsFor(tmp, NEW_MODEL, {
+          takesText: (text) => Promise.resolve(text.includes(firstName)),
+        }),
+      },
+    );
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    inStore(tmp, (store) => {
+      expect(listEmbeddingMigrationPods(store).map((pod) => pod.state)).toEqual([
+        "ready",
+        "failed",
+      ]);
+      const record = readEmbeddingMigrationTarget(store);
+      if (record === undefined) throw new Error("expected an unfinished run");
+      expect(record).toMatchObject({ runState: "failed", lastError: "unexpected" });
+      store._internal.db
+        .prepare(
+          "UPDATE embedding_migration_pods SET error_code = 'interrupted' WHERE capsule_id = ?",
+        )
+        .run(second);
+      // A retry has acquired the existing shadow rows but has not dispatched its next Pod yet.
+      startEmbeddingMigration(store, record.identity, [], "lost-verified-run", "corr-resume-start");
+    });
+    const sink = capture();
+    const sent: string[] = [];
+    const resumed = depsFor(tmp, NEW_MODEL, {
+      takesText: (text) => {
+        sent.push(text);
+        return Promise.resolve(true);
+      },
+    });
+    recoverEmbeddingMigrationAtStartup(resumed, "corr-resume");
+    recoverEmbeddingMigrationAtStartup(resumed, "corr-resume-again");
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    expect(lineFor(sink, "embedding-migration.started")).toMatchObject({
+      correlationId: "corr-resume",
+      parentCorrelationId: "corr-resume-start",
+    });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toContain(podName(tmp, second));
+    expect(podModel(tmp, first)).toBe(NEW_MODEL);
+    expect(podModel(tmp, second)).toBe(NEW_MODEL);
+    expect(inStore(tmp, readEmbeddingMigrationTarget)).toBeUndefined();
+  });
+
+  it("holds the change for confirmation when the verified space has changed at startup", async () => {
+    const tmp = tempWorkspace();
+    const capsuleId = await indexedPod(depsFor(tmp, OLD_MODEL), tmp, "alpha");
+    recordLostChange(tmp, capsuleId);
+    inStore(tmp, (store) => {
+      const record = readEmbeddingMigrationTarget(store);
+      if (record === undefined) throw new TypeError("expected an unfinished run");
+      startEmbeddingMigration(store, record.identity, [], "old-space", "corr-before-restart");
+    });
+    const sent = vi.fn(() => Promise.resolve(true));
+    recoverEmbeddingMigrationAtStartup(depsFor(tmp, NEW_MODEL, { takesText: sent }), "corr-hold");
+    await awaitEmbeddingMigrationRun(dbPathOf(tmp));
+    expect(sent).not.toHaveBeenCalled();
+    expect(podModel(tmp, capsuleId)).toBe(OLD_MODEL);
+    expect(inStore(tmp, readEmbeddingMigrationTarget)).toMatchObject({
+      runState: "failed",
+      lastError: "interrupted",
+    });
+  });
+
   // Audit of #4821: a record whose run is gone (Keiko restarted) showed its pods re-indexing for
   // ever, with nothing to finish them and no way to try again.
   it("shows a change whose run is gone as interrupted and lets the person try again", async () => {
@@ -2650,7 +2756,8 @@ describe("central embedding-model migration routes (#4821)", () => {
       );
 
       expect(linesFor(sink, "embedding-migration.pod-settled")).toEqual([]);
-      recoverEmbeddingMigrationAtStartup(depsFor(tmp, NEW_MODEL), "corr-boot-lost");
+      // The confirmed endpoint is no longer configured. Startup must settle with the original parent.
+      recoverEmbeddingMigrationAtStartup(depsFor(tmp, OLD_MODEL), "corr-boot-lost");
       expect(linesFor(sink, "embedding-migration.pod-settled")).toEqual([
         expect.objectContaining({
           correlationId: "corr-boot-lost",
@@ -2665,7 +2772,8 @@ describe("central embedding-model migration routes (#4821)", () => {
       const elsewhere = await confirmedTarget(tempWorkspace());
       const sink = capture();
 
-      recoverEmbeddingMigrationAtStartup(depsFor(tmp, NEW_MODEL), "corr-boot-again");
+      // The confirmed endpoint is no longer configured. Startup must settle with the original parent.
+      recoverEmbeddingMigrationAtStartup(depsFor(tmp, OLD_MODEL), "corr-boot-again");
       await handleStartEmbeddingMigration(
         ctx("POST", { ...elsewhere, pods: pods.map(reindex) }, "corr-start-again"),
         depsFor(tmp, NEW_MODEL),

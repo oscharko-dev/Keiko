@@ -1829,8 +1829,10 @@ one line for each: the first belongs to the earlier change and counts its vector
 to the new start, which has recorded nothing yet, and counts none.
 `embedding-migration.run-failed` records a run that threw, with its `failureKind`, frames and cause
 chain; the old model stays active. With a `capsuleIdDigest` it records instead a pod chosen for deletion whose deletion threw: the change goes on, and the pod stays as it is unless it was already gone. A run that ends on its own without publishing its change also writes `embedding-migration.pod-settled` for each pod it
-leaves open, under the run's correlation; a status read that finds a change without a run writes the
-same lines under its own request's correlation, linked to the start as above. No line carries a model endpoint, a pod name or id, or any text.
+leaves open, under the run's correlation; startup that must settle a lost run links these lines to the original start.
+When the server can resume a confirmed run, it records a new `embedding-migration.started` under the
+startup correlation with the original start as parent. The earlier completed Pod rows remain ready.
+No line carries a model endpoint, a pod name or id, or any text.
 
 Processing a single pod that is still on another model writes `indexing.pod.model-replaced` under the
 run's correlation: `outcome` is `reembedded` (the complete new index took the old one's place) or

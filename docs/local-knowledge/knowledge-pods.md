@@ -587,10 +587,13 @@ continue only in the first case. Either way the old model and every old index st
 second start while one runs is refused. Every run has its own id, and Stop names it, so a stop that
 arrives late never ends the run that followed.
 
-At server startup Keiko marks unfinished indexing work from a lost model change as interrupted.
-If every Pod was deleted before the interruption, startup completes the switch once. Reading the
-change panel or declining a start leaves the recorded change alone. To continue an interrupted
-change, confirm the model and Pod choices again.
+At server startup Keiko resumes a confirmed change that was running when the server stopped.
+It checks the configured endpoint and verifies the recorded embedding space before sending passages.
+Ready Pods keep their shadow rows. The runner continues pending and interrupted work and retries
+unexpected failures in the lost round. A provider refusal still needs another start by the person.
+An ended run, missing choices, an older record without a confirmed start
+or a changed embedding space requires a new confirmation. If every Pod was deleted before the
+interruption, startup completes the switch once. Reading the panel leaves the record alone.
 
 The start is bound to the model the dialog showed: the status names the target with a revision over
 the model and its connection, and a start whose revision no longer matches is refused, so the dialog
