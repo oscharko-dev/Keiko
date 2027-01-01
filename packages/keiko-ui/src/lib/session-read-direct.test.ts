@@ -59,6 +59,15 @@ describe("a read sent outside the shared transports' cache", () => {
     },
   );
 
+  it("repairs a refused sent picture read and checks the same address once more", async () => {
+    const { sent } = refusedOnce();
+    const { chatPictureAddress, chatPictureHeld } = await import("./chatSentPicture");
+    const address = chatPictureAddress("question", "picture");
+    await expect(chatPictureHeld(address)).resolves.toBe(true);
+    expect(sent.filter((path) => path === address)).toHaveLength(2);
+    expect(sent.filter((path) => path.endsWith("/local-session"))).toHaveLength(1);
+  });
+
   it("leaves a request that changes something to its caller", async () => {
     const { sent } = refusedOnce();
     const { sessionRead } = await import("./inflight-reads");
