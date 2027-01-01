@@ -17,6 +17,13 @@ ComposerShell exists. The one-row footer and its narrow order (components.html#c
 A file or model that cannot be used gets a warning with the next choice. A failed transfer
 gets an error and a retry step. Keep the affected file name and the reason in one announcement.
 
+## Speed while the first samples arrive
+
+On the first streamed output lift the needle just off rest and show a short neutral arc.
+When the start was observed, the details and accessible name include the time to first output. The live rate and level take over once
+two subsequent counts span two seconds. Keep the last speed through a brief tool step of
+the same run. Count-only history cannot start the dial.
+
 ## Migration package 2
 
 - [AttachmentStrip.tsx](../../packages/keiko-ui/src/app/components/desktop/AttachmentStrip.tsx)

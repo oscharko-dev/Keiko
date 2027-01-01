@@ -8301,6 +8301,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "modelSpeed.gauge.bounds":
     "Grün ab {fast} Token/s, Gelb ab {slow}, Rot unter {slow}. Geschätzt aus dem Text, den das Modell streamt.",
   "modelSpeed.gauge.last": "Zuletzt gemessen: {rate}",
+  "modelSpeed.gauge.measuring": "Modellgeschwindigkeit. Die Geschwindigkeit wird gemessen.",
   "modelSpeed.gauge.noneShort": "Noch keine Messung",
   "modelSpeed.gauge.unratedShort": "Zu wenige Messwerte",
   "modelSpeed.gauge.none": "Noch keine Antwort gemessen.",
