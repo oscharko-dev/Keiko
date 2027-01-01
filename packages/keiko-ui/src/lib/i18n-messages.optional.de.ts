@@ -3883,6 +3883,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Der gespeicherte Entwurf konnte nicht geladen werden. Deine Änderungen sind noch nicht gespeichert. Lass dieses Fenster geöffnet und versuche es erneut.",
   "chat.draft.failed":
     "Dieser Entwurf konnte nicht gespeichert werden. Lass dieses Fenster geöffnet und versuche es erneut.",
+  "chat.draft.readOnly":
+    "Keiko kann nicht in den Keiko-Datenordner schreiben. Lass dieses Fenster offen. Erlaube deinem Konto, dort zu schreiben, und versuche es erneut.",
   "chat.draft.diskFull":
     "Die Festplatte dieses Computers ist voll. Lass dieses Fenster geöffnet, gib Speicherplatz frei und versuche es erneut.",
   "chat.draft.awaitsBrowser": "Dein Entwurf bleibt in diesem Fenster.",

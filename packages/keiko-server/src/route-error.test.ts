@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { errorBody } from "./route-error.js";
+import { errorBody, unhandledFailure } from "./route-error.js";
 
 describe("the error body's closed refusal reason (F31)", () => {
   it("carries a reason from the closed vocabulary with its line", () => {
@@ -29,4 +29,19 @@ describe("the error body's closed refusal reason (F31)", () => {
       error: { code: "NOT_FOUND", message: "x", correlationId: "c-2" },
     });
   });
+});
+
+it.each([8, 264, 520, 1032, 1544])(
+  "names SQLite read-only code %i without exposing paths",
+  (errcode) => {
+    const cause = Object.assign(new Error("private-path"), { code: "ERR_SQLITE_ERROR", errcode });
+    const result = unhandledFailure(new Error("store", { cause }));
+    expect(result).toMatchObject({ status: 507, code: "STORAGE_READ_ONLY" });
+    expect(result.message).toMatch(/write.*data folder.*allow/iu);
+    expect(result.message).not.toContain("private-path");
+  },
+);
+
+it("keeps unrelated permission failures opaque", () => {
+  expect(unhandledFailure(Object.assign(new Error("denied"), { code: "EACCES" })).status).toBe(500);
 });

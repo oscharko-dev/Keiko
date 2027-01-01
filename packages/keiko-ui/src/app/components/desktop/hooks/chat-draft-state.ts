@@ -39,6 +39,7 @@ export interface DraftEntry {
   refusedAt?: number | undefined;
   /** The last read or save failed because this computer's disk is full. */
   diskFull?: boolean | undefined;
+  readOnly?: boolean | undefined;
   pending: boolean;
   refreshQueued: boolean;
   readonly idleWaiters: Array<() => void>;
