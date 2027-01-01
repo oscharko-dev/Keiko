@@ -8,6 +8,8 @@ import { useContextDisclosure } from "./useContextDisclosure";
 import menu from "./ConnectorsMenu.module.css";
 import styles from "./ChatScopeNotice.module.css";
 
+const ChevronIcon = Icons.chevron;
+
 export interface SourceListProps {
   readonly count: number;
   readonly names: readonly {
@@ -125,7 +127,7 @@ function SourceTrigger({
           </span>
         ))}
         <span className={styles.cmpSourceState}>{state}</span>
-        <Icons.chevron size={12} />
+        <ChevronIcon size={12} />
       </button>
     </>
   );

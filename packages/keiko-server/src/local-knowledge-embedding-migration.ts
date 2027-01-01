@@ -1062,15 +1062,6 @@ function isStarting(dbPath: string): boolean {
   return STARTING.has(dbPath) && !RUNS.has(dbPath);
 }
 
-function shownTarget(
-  running: boolean,
-  target: CentralEmbeddingModel | undefined,
-  recorded: CentralEmbeddingModel | undefined,
-  active: CentralEmbeddingModel | undefined,
-): CentralEmbeddingModel | undefined {
-  return running ? (recorded ?? target) : resolvedTarget(target, recorded, active);
-}
-
 // Configuration names an endpoint. Only a verified target or a published index knows its space.
 function resolvedTarget(
   target: CentralEmbeddingModel | undefined,
@@ -1140,11 +1131,12 @@ export function embeddingMigrationStatus(
   const run = currentRun(store, dbPath);
   const recorded = recordedTarget(store, dbPath);
   const starting = isStarting(dbPath);
+  const answering = activeConfigured ? guard : active;
   // Pods are compared with the model that answers, which also names the endpoint an old record of
   // the active model may lack.
   const pods = podStatuses(store, {
-    active: activeConfigured ? guard : active,
-    target: shownTarget(running, target, recorded, activeConfigured ? guard : active),
+    active: answering,
+    target: running ? (recorded ?? target) : resolvedTarget(target, recorded, answering),
     running,
     starting,
   });

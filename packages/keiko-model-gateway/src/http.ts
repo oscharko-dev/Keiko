@@ -1782,16 +1782,22 @@ function staticTunnelWire(
   return { headers: nodeBodyHeaders(init.method, headers, body), body };
 }
 
+// How one proxied call is to be sent, beside its request and its route.
+interface ProxyFetchPlan {
+  readonly responseLimit: ResponseByteLimit;
+  readonly pinnedAddress: LookupAddress | undefined;
+  readonly log: ModelGatewayLogSink;
+  readonly singleAttempt: boolean;
+}
+
 async function fetchHttpsViaProxy(
   target: URL,
   init: PreparedRequestInit,
   proxy: URL,
   ca: TunnelCa,
-  responseLimit: ResponseByteLimit,
-  pinnedAddress: LookupAddress | undefined,
-  log: ModelGatewayLogSink,
-  singleAttempt: boolean,
+  plan: ProxyFetchPlan,
 ): Promise<Response> {
+  const { responseLimit, pinnedAddress, log, singleAttempt } = plan;
   const staticBody = init.prepareBody === undefined ? await bodyToWire(init.body) : undefined;
   const originalHeaders =
     init.prepareHeaders === undefined ? dispatchHeaderRecord(init) : undefined;
@@ -1833,16 +1839,13 @@ function fetchViaProxy(
   init: PreparedRequestInit,
   proxy: URL,
   egress: OutboundHttpEgressConfig | undefined,
-  responseLimit: ResponseByteLimit,
-  pinnedAddress: LookupAddress | undefined,
-  log: ModelGatewayLogSink,
-  singleAttempt: boolean,
+  plan: ProxyFetchPlan,
 ): Promise<Response> {
   const proxyCa = gatewayTrustedCaCertificates(egress?.caBundlePath);
   const ca = { proxy: proxyCa, target: targetCaCertificates(target, egress) };
   return target.protocol === "https:"
-    ? fetchHttpsViaProxy(target, init, proxy, ca, responseLimit, pinnedAddress, log, singleAttempt)
-    : fetchHttpViaProxy(target, init, proxy, proxyCa, responseLimit, pinnedAddress);
+    ? fetchHttpsViaProxy(target, init, proxy, ca, plan)
+    : fetchHttpViaProxy(target, init, proxy, proxyCa, plan.responseLimit, plan.pinnedAddress);
 }
 
 // `pinnedAddresses` is set exactly when gatewayFetch itself resolved DNS for this target (no
@@ -2272,16 +2275,12 @@ async function performGatewayFetch(
   refuseUnpinnableResearchEgress(plan.proxy, egress);
   const dns = await resolveGatewayDns(plan, egress, init.signal ?? undefined);
   if (plan.proxy !== undefined) {
-    return fetchViaProxy(
-      plan.target,
-      init,
-      plan.proxy,
-      egress,
+    return fetchViaProxy(plan.target, init, plan.proxy, egress, {
       responseLimit,
-      dns.proxyPinnedAddress,
+      pinnedAddress: dns.proxyPinnedAddress,
       log,
       singleAttempt,
-    );
+    });
   }
   return fetchDirectWithCaFallback(url, init, {
     doFetch: plan.doFetch,
