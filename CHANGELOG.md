@@ -13,6 +13,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Improved
 
+- Coding Workbench on Windows: When Windows reports low virtual memory, Keiko briefly queues new starts while you can still stop a waiting task. #4929
 - Settings: The open tab is marked once, by its underline, without a second filled background. #5012
 - Chat and Coding Workbench: The hint for setting up a model is shorter and no longer repeats what its button does. #5012
 - Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931

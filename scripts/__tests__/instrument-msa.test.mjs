@@ -149,6 +149,15 @@ describe("coding-runtime repeatability", () => {
     }
   });
 
+  it("keeps every committed calibration sample inside the reviewed ceilings (#4887)", () => {
+    // At or below the ceiling even the largest possible resampled p95 passes, for any seed.
+    for (const row of codingRuntimeRepeatability(calibration, budget)) {
+      const values = calibration.samples.map((sample) => sample[row.metric]);
+      expect(Math.max(...values), row.metric).toBeLessThanOrEqual(row.ceiling);
+      expect(row.sameBuildFailureShare, row.metric).toBe(0);
+    }
+  });
+
   it("flags a budget set at the calibration p95 as failing the same build often", () => {
     const tight = {
       ...budget,

@@ -80,6 +80,8 @@ interface StartupMemoryAdmissionOptions {
    * byte budget alone held a run without end. An unreadable level leaves the decision to the budget.
    */
   readonly pressure?: () => HostMemoryPressure | undefined;
+  /** A Windows warning can hold a start. Its absence never overrides the byte checks. */
+  readonly warning?: (intervalMs: number) => Promise<"pressured" | "unknown" | undefined>;
   readonly activityLog: ServerLogSink;
 }
 
@@ -146,6 +148,7 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
   private pollTimer: NodeJS.Timeout | undefined;
   /** What the OS said in the current drain, for its log lines; undefined when nobody asked. */
   private pressureReading: PressureReading | undefined;
+  private readingWarning = false;
 
   public constructor(private readonly options: StartupMemoryAdmissionOptions) {
     this.budget = startupMemoryBudget(options.physicalBytes);
@@ -195,13 +198,31 @@ export class NativeRuntimeStartupMemoryAdmission implements RuntimeStartupMemory
   private drain(): void {
     clearTimeout(this.pollTimer);
     this.pollTimer = undefined;
-    if (this.waiters.size === 0) return;
+    if (this.waiters.size === 0 || this.readingWarning) return;
+    if (this.options.warning === undefined) {
+      this.evaluate(this.pressureOnce());
+      return;
+    }
+    // A query must leave Stop and other windows responsive. All arrivals share this read.
+    this.readingWarning = true;
+    const complete = (warning: "pressured" | "unknown" | undefined): void => {
+      this.readingWarning = false;
+      if (this.waiters.size === 0) return;
+      this.pressureReading = warning;
+      this.evaluate(() => warning ?? "unknown");
+    };
+    // A refused system executable has the same closed evidence as a failed read.
+    void this.options.warning(LONGEST_MEMORY_HOLD_MS).then(complete, () => {
+      complete("unknown");
+    });
+  }
+
+  private evaluate(pressure: () => PressureReading): void {
     const recordQueued = (waiter: StartupWaiter, reason: WaitReason): void => {
       if (waiter.reason === reason) return;
       waiter.reason = reason;
       this.record(waiter.runId, "queued", reason);
     };
-    const pressure = this.pressureOnce();
     let availableBytes = 0;
     try {
       availableBytes = this.options.availableBytes();

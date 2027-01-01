@@ -1574,8 +1574,10 @@ records the platform policies and qualification cases.
 record includes the reason `memory-pressure` for low available bytes, `os-memory-pressure` for an explicit
 system warning or critical reading, `in-flight-starts`, or `observation-unavailable`.
 On macOS a queued or admitted record also names the system's own memory `pressure` when the host
-asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. An admission at
-`normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
+asked for it: `normal`, `pressured`, `critical`, or `unknown` when the level could not be read. On Windows
+`pressured` records a recent Resource Exhaustion Detector warning and `unknown` an unavailable
+reading. An empty successful query omits the level. Only the closed status reaches this operation.
+An admission at `normal` can lie below the byte budget (ADR-0187). An admitted record carries `waitedMs`, and
 `holdEnded: true` when the run went ahead because it had waited the longest hold of one minute, not
 because memory became available. While the pressure is `critical` that longest hold does not end the
 wait.

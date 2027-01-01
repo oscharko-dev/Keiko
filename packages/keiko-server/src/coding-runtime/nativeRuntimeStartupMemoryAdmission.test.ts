@@ -9,6 +9,7 @@ import {
   NativeRuntimeStartupMemoryAdmission,
   startupMemoryBudget,
 } from "./nativeRuntimeStartupMemoryAdmission.js";
+import { deferred } from "../_support.js";
 import type { HostMemoryPressure } from "./hostMemoryPressure.js";
 
 const PHYSICAL_BYTES = 6_400;
@@ -18,6 +19,7 @@ function fixture(
   availableBytes: number,
   physicalBytes: number = PHYSICAL_BYTES,
   pressure?: () => HostMemoryPressure | undefined,
+  warning?: () => Promise<"pressured" | "unknown" | undefined>,
 ): {
   readonly admission: NativeRuntimeStartupMemoryAdmission;
   readonly lines: ServerLogEvent[];
@@ -30,6 +32,7 @@ function fixture(
     physicalBytes,
     availableBytes: sample,
     ...(pressure === undefined ? {} : { pressure }),
+    ...(warning === undefined ? {} : { warning }),
     activityLog: {
       write: (event): void => {
         lines.push(event);
@@ -230,6 +233,65 @@ describe("native startup memory admission", () => {
       expect(vi.getTimerCount()).toBe(0);
     },
   );
+
+  it("shares one Windows warning read across starts and admits only live waiters on recovery", async () => {
+    vi.useFakeTimers();
+    const reading = deferred<"pressured" | undefined>();
+    const warning = vi.fn(() => reading.promise).mockResolvedValueOnce("pressured");
+    const { admission, lines } = fixture(16 * GIB, 16 * GIB, undefined, warning);
+    const controller = new AbortController();
+    const first = admission.acquire("run-first", controller.signal);
+    const second = admission.acquire("run-second", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(warning).toHaveBeenCalledOnce();
+    expect(admittedRuns(lines)).toEqual([]);
+    expect(lines.at(-1)).toMatchObject({
+      extra: { state: "queued", reason: "os-memory-pressure", pressure: "pressured" },
+    });
+    await vi.advanceTimersByTimeAsync(1_000);
+    controller.abort();
+    expect(await first).toBeUndefined();
+    expect(warning).toHaveBeenCalledTimes(2);
+    reading.resolve(undefined);
+    (await second)?.();
+    expect(admittedRuns(lines)).toEqual(["run-second"]);
+    expect(vi.getTimerCount()).toBe(0);
+  });
+
+  it.each([undefined, "unknown"] as const)(
+    "keeps the Windows byte floor with a missing or unavailable warning (%s)",
+    async (level) => {
+      vi.useFakeTimers();
+      const warning = vi.fn<() => Promise<undefined>>().mockResolvedValue(undefined);
+      if (level === "unknown") warning.mockRejectedValue(new Error("unavailable"));
+      const { admission, lines } = fixture(1, 16 * GIB, undefined, warning);
+      const controller = new AbortController();
+      const pending = admission.acquire("run-poor", controller.signal);
+      await vi.advanceTimersByTimeAsync(0);
+      expect(lines.at(-1)).toMatchObject({
+        extra: { state: "queued", reason: "memory-pressure" },
+      });
+      expect(lines.at(-1)?.extra?.pressure).toBe(level);
+      controller.abort();
+      expect(await pending).toBeUndefined();
+      expect(vi.getTimerCount()).toBe(0);
+    },
+  );
+
+  it("ends a sustained Windows warning at the existing single-start hold", async () => {
+    vi.useFakeTimers();
+    const warning = vi.fn<() => Promise<"pressured">>().mockResolvedValue("pressured");
+    const { admission, lines } = fixture(16 * GIB, 16 * GIB, undefined, warning);
+    const pending = admission.acquire("run-held", new AbortController().signal);
+    await vi.advanceTimersByTimeAsync(LONGEST_MEMORY_HOLD_MS - 1);
+    expect(admittedRuns(lines)).toEqual([]);
+    await vi.advanceTimersByTimeAsync(1);
+    expect(lines.at(-1)).toMatchObject({
+      extra: { state: "admitted", pressure: "pressured", holdEnded: true },
+    });
+    (await pending)?.();
+    expect(vi.getTimerCount()).toBe(0);
+  });
 
   it("holds every start while the OS reports memory pressure and starts once it eases", async () => {
     vi.useFakeTimers();

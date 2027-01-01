@@ -233,6 +233,9 @@ interface SimulatedHostMemory {
 function roomyHostMemory(): SimulatedHostMemory {
   const available = vi.spyOn(process, "availableMemory");
   const pressure = vi.spyOn(hostMemoryPressure, "darwinMemoryPressure");
+  const warning = vi
+    .spyOn(hostMemoryPressure, "windowsMemoryPressure")
+    .mockResolvedValue(undefined);
   const simulate = (bytes: number, level: "normal" | "pressured"): void => {
     available.mockReturnValue(bytes);
     pressure.mockReturnValue(level);
@@ -248,6 +251,7 @@ function roomyHostMemory(): SimulatedHostMemory {
     },
     mockRestore: (): void => {
       available.mockRestore();
+      warning.mockRestore();
       pressure.mockRestore();
     },
   };
