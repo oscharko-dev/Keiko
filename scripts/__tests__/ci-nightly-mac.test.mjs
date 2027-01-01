@@ -5,6 +5,13 @@ import { interpolate, expressionScope } from "../lib/ci-local/expressions.mjs";
 
 const workflow = (file) => parse(readFileSync(file, "utf8"));
 const ci = workflow(".github/workflows/ci.yml");
+const HOSTED = ["mac-hosted-secure-read", "mac-hosted-smoke"];
+
+const runsHosted = (condition, event_name, ref = "refs/heads/dev", base_ref = "") =>
+  String(
+    interpolate(`\${{ ${condition} }}`, expressionScope({ github: { event_name, ref, base_ref } })),
+  ) === "true";
+
 describe("Mac scheduling", () => {
   it.each([
     ".github/workflows/macos-native-boundary.yml",
@@ -30,54 +37,24 @@ describe("Mac scheduling", () => {
       ],
     ).toBe(true);
   });
-  it.each([
-    ["portable-secure-read", "mac-proof", { platform_target: "macos-arm64", runner: "macos-26" }],
-    ["cross-platform-smoke", "mac-smoke-proof", { os: "macos-latest", leg: "full" }],
-  ])("avoids a hosted Mac in %s even with the decision disabled", (key, decision, matrix) => {
-    const job = ci.jobs[key];
-    const runner = (event_name, ours, run_id) =>
-      interpolate(
-        job["runs-on"],
-        expressionScope({
-          matrix,
-          github: { event_name, run_id, base_ref: "dev", ref: "refs/heads/dev" },
-          needs: { [decision]: { outputs: { ours } }, "verified-tree": { outputs: {} } },
-        }),
-      );
-    for (const state of [undefined, "true", "false"]) {
-      expect(runner("pull_request", state)).toBe("ubuntu-latest");
-      expect(runner("push", state)).toBe("ubuntu-latest");
-      expect(runner("pull_request", state, "5028")).toBe("ubuntu-latest");
-      expect(runner("push", state, "5028")).toBe("ubuntu-latest");
-    }
-    expect(runner("schedule")).toMatch(/^macos-/u);
-    expect(runner("workflow_dispatch")).toMatch(/^macos-/u);
-    expect(runner("merge_group")).toMatch(/^macos-/u);
-    const deferred = job.steps.find((step) => step.name === "Mac measurement deferred");
-    const secure = decision === "mac-proof" ? "env.PROVEN != 'true' && " : "";
-    const route = "env.OURS == 'true' && needs." + decision + ".outputs.ours";
-    expect(deferred.if).toBe(secure + route + " != 'true'");
-    expect(deferred.run).toContain("Nightly full control");
-    // A green job that measured nothing says so on the run's summary page, not only in its own log.
-    expect(deferred.run).toContain("::warning title=macOS not measured on this head::");
-    const installs = job.steps.filter((step) => step.run?.includes("npm ci"));
-    expect(installs.length).toBeGreaterThan(0);
-    for (const step of installs) expect(step.if).toContain("env.OURS != 'true'");
-    const required = job.steps.find((step) => step.name === "Require the signed proof of our Mac");
-    expect(required.if).toBe(route + " == 'true'");
-    expect(required.run).toContain("grep -q");
-    expect(deferred.run).not.toContain("check passed");
-    expect(deferred.run).toContain("not measured on this head");
-    expect(required.run).toContain("--require");
+  it("takes a hosted Mac only in its own two jobs", () => {
+    const onMac = Object.entries(ci.jobs).filter(([, job]) =>
+      JSON.stringify([job["runs-on"], job.strategy ?? null]).includes("macos-"),
+    );
+    expect(onMac.map(([id]) => id).sort()).toEqual(HOSTED);
   });
-});
-it("keeps local proof decisions, expiry and switches independent from runner selection", () => {
-  for (const id of ["mac-proof", "mac-smoke-proof"]) {
-    const job = ci.jobs[id];
-    expect(job.if).toContain("github.event.pull_request.head.repo.full_name == github.repository");
-    expect(job.if).toContain("!startsWith(github.head_ref, 'dependabot/')");
-    expect(job.if).toContain("vars.KEIKO_MAC_PROOF != 'off'");
-    expect(job.outputs.ours).toContain("steps.decide.outputs.covered");
-    expect(job.outputs.ours).not.toContain("outputs.open");
-  }
+  it.each(HOSTED)("runs %s nightly and on request, never for a pull request into dev", (id) => {
+    const condition = ci.jobs[id].if;
+    expect(runsHosted(condition, "schedule")).toBe(true);
+    expect(runsHosted(condition, "workflow_dispatch")).toBe(true);
+    expect(runsHosted(condition, "push", "refs/heads/release/1.0")).toBe(true);
+    expect(runsHosted(condition, "pull_request", "refs/pull/1/merge", "release/1.0")).toBe(true);
+    expect(runsHosted(condition, "pull_request", "refs/pull/1/merge", "dev")).toBe(false);
+    expect(runsHosted(condition, "push")).toBe(false);
+  });
+  it("requires the hosted Mac jobs in exactly the runs that start them", () => {
+    const required = ci.jobs.ci.steps.find((step) => step.env?.HOSTED_MAC).env.HOSTED_MAC;
+    for (const id of HOSTED) expect(required).toBe(`\${{ ${ci.jobs[id].if} }}`);
+    expect(ci.jobs.ci.needs).toEqual(expect.arrayContaining(HOSTED));
+  });
 });
