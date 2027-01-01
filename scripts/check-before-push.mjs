@@ -71,36 +71,14 @@ const QUOTED = /"[^"\n]*"|'[^'\n]*'/gu;
  * `job/step`, by what happens to them. A step that is not listed turns the check red.
  */
 export const OTHER_STEPS = Object.freeze({
-  "GitHub only: publish the measured base and exact candidate in the successful attempt's job record":
-    [
-      "change-scope/Version reproduction ${{ github.event.pull_request.base.sha }} ${{ github.sha }}",
-    ],
-  "GitHub only: read the merge object without running it so the trusted base can classify the diff":
-    [
-      "input-plan/Read portable-assets merge revision as data",
-      "input-plan/Read windows-governed-checks merge revision as data",
-      "input-plan/Read windows-native-toolchain merge revision as data",
-      "input-plan/Read workbench-journeys merge revision as data",
-    ],
-  "GitHub only: check all three hosted script blobs before accepting the scoped merge": [
-    "plan-checks/Require each applicable scripts shard",
-    "plan-checks/Verify every script coverage shard delivered its evidence",
-  ],
-
   "run here: the pull request's secret scan": [
     "secret-scan/Install the checksum-pinned Gitleaks OSS binary",
     "secret-scan/Reject secrets introduced anywhere in the pull-request history",
     "secret-scan/Reject secrets the squash merge would introduce",
   ],
   "prepares the runner or fetches its tools; it judges nothing": [
-    "change-scope/Read the exact Node pin from the checked-out toolchain gate",
-    "change-scope/Fetch the pull-request candidate as data for the base selector",
-    "verified-tree/CI base ${{ github.event.pull_request.base.sha }}",
-    "verified-tree/CI producers ${{ steps.correction.outputs.sources }}",
-    "coverage-first/true",
-    "coverage-packages/Fetch the history after a failed restore",
-    "coverage-ui/Fetch the history after a failed restore",
-    "coverage-scripts/Fetch the history after a failed restore",
+    "secret-scan/Read the exact Node pin from the checked-out toolchain gate",
+    "windows-npm-admission/Restore the stock container access of the hosted Windows image",
     "coverage-sonar/Discard the shard blobs now that the merged coverage exists",
     "coverage-sonar/Resolve project version for SonarCloud",
     "coverage-sonar/Download Sonar Scanner CLI",
@@ -108,8 +86,6 @@ export const OTHER_STEPS = Object.freeze({
     "cross-platform-smoke/Put the Windows install smoke on the fast drive",
     "cross-platform-smoke/Install the pinned Windows runtime toolchain",
     "cross-platform-smoke/Restore the stock container access of the hosted Windows image",
-    "firefox-smoke/Report whether a browser engine can see this change",
-    "webkit-smoke/Report whether a browser engine can see this change",
     "repository-relay/Verify checked-out commit",
     "published-registry/Verify checked-out commit",
     "published-mac-runtime/Verify checked-out commit",
@@ -135,6 +111,10 @@ export const OTHER_STEPS = Object.freeze({
     "workflow-hygiene/Download and verify actionlint",
   ],
   "GitHub only: it judges results of other jobs or GitHub's own event": [
+    "secret-scan/Confirm dev branch gate",
+    "coverage-sonar/Require all coverage jobs to succeed",
+    "coverage-sonar/Require each Vitest report by index and suite size",
+    "ci/Require every result, including provenance on push",
     "release-files/Refuse an unreviewed replacement for the release pull request root",
     "attest-release-files/Refuse a partial release PR attempt",
     "stage/Refuse a partial release PR attempt",
@@ -143,28 +123,17 @@ export const OTHER_STEPS = Object.freeze({
     "release-packages/Refuse a partial release PR attempt",
     "release-packages/Read the jobs of this attempt",
     "stage/Validate stable tag and governed release authority",
-    "protected-branch-gate/Confirm dev branch gate",
-    "coverage-sonar/Require every coverage suite to have executed",
-    "coverage-sonar/Verify every package coverage shard delivered its evidence",
-    "coverage-sonar/Add proven scoped package blobs to the complement",
-    "coverage-sonar/Verify every script coverage shard delivered its evidence",
-    "portable-secure-read/Proven for this exact tree",
-    "ci/Aggregate required CI results fail closed",
-    "ui/Require verified-tree resolution",
-    "ui-journeys/Require verified-tree resolution",
     "only-dev-may-merge-to-main/Confirm promotion source",
   ],
   "GitHub only: it reports a deferred measurement in the run summary": [
     "stage/Report the scope of this dev push",
     "pr-status/Explain the published runtime dependency",
-    "portable-secure-read/Mac measurement deferred",
-    "cross-platform-smoke/Mac measurement deferred",
   ],
   "not run here: it only fails on what an earlier step of its own job found": [
     "build-scan-sbom-smoke/Fail on drifted updater UI evidence",
   ],
   "run here: the analyzer over every changed file, where Docker runs": [
-    "sonar-early/Report Sonar findings on new lines",
+    "quality/Report Sonar findings on new lines",
   ],
   "GitHub only: it sends the analysis to SonarCloud": [
     "coverage-sonar/SonarCloud CI-based analysis (ADR-0131 / ADR-0134)",
@@ -205,7 +174,6 @@ export const LEFT_OUT = Object.freeze([
   { command: /check-(?:sonar-analysis|sonar-pr)/u, reason: "it needs the SonarCloud analysis" },
   { command: /check-ci-merge-candidate/u, reason: "it needs GitHub's merge commit" },
   { command: /check-(?:review-bot|hotfix-lane)/u, reason: "it needs the pull request" },
-  { command: /check-documentation-only-change/u, reason: "it selects jobs and checks nothing" },
   { command: /--scope=engine/u, reason: "it repeats the rules on the whole repository" },
 ]);
 

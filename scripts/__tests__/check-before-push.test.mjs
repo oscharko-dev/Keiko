@@ -384,10 +384,13 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
   it("lists each other step once, with its reason or as unlisted, and says so under NOT RUN", async () => {
     checkout();
     const step = { name: "Scan", run: "scanner ." };
-    const listed = { "runs-on": "ubuntu-latest", steps: [{ run: "true" }] };
+    const listed = {
+      "runs-on": "ubuntu-latest",
+      steps: [{ name: "Download Sonar Scanner CLI", run: "true" }],
+    };
     const jobs = {
       b: { "runs-on": "ubuntu-latest", steps: [step, step] },
-      "coverage-first": listed,
+      "coverage-sonar": listed,
     };
     const added = JSON.stringify({ on: { pull_request: {} }, jobs });
     writeFileSync(join(root, ".github", "workflows", "more.yml"), added);
@@ -396,7 +399,7 @@ describe.skipIf(process.platform === "win32")("npm run check:before-push", () =>
     await main(["--list"], root);
     expect(printed.match(/^step {6}b\/Scan: not listed in scripts/gmu)).toHaveLength(1);
     expect(printed).toMatch(
-      /^step {6}coverage-first\/true: prepares the runner or fetches its tools; it judges nothing$/mu,
+      /^step {6}coverage-sonar\/Download Sonar Scanner CLI: prepares the runner or fetches its tools; it judges nothing$/mu,
     );
     printed = "";
     await main([], root);

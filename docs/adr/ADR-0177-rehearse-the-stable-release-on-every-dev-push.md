@@ -283,12 +283,8 @@ publishes; it only has to be verifiable by it.
 
 ### Owner change, 2026-12-28 — qualification of a mechanical version cut
 
-The [version cut](../qa/test-concept.md) proves the previous content before
-rebuilding a different package. It runs the Windows installer and upgrade at
-the new identity. A runtime change needs the customer-shape qualification for
-the exact candidate before publication. Scheduled native Mac measurements and
-the project Mac own their respective receipts. Release authorization still
-binds the tagged tree, its published runtime choice and the actual bytes.
+Withdrawn on 2027-01-01 with the single pipeline: every pull request runs the whole of
+`.github/workflows/ci.yml`, and no plan selects checks from the changed paths.
 
 ## Consequences
 
