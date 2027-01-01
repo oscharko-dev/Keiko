@@ -1538,7 +1538,8 @@ jobs:
           exit $LASTEXITCODE
   ci:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ci' || 'inactive PR - ci' }}
-    if: ${{ !cancelled() }}
+    # Runs even when the run is cancelled: a skipped required check would count as passed.
+    if: ${{ always() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') }}
     needs:
       - secret-scan
       - quality
