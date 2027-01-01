@@ -961,6 +961,38 @@ describe("GitClientWindow — repository list", () => {
     },
   );
 
+  // The failed list commits before React runs its passive effects. A background read that starts in
+  // that gap must not be ended by the decision the older render made.
+  it("keeps the Retry when a background read starts right as the failure appears", async () => {
+    const listRepositories = vi
+      .fn<GitClientSeam["listRepositories"]>()
+      .mockRejectedValueOnce(new Error("repository list unavailable"))
+      .mockReturnValue(new Promise(() => undefined));
+    const environment = globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean };
+    const previous = environment.IS_REACT_ACT_ENVIRONMENT;
+    render(<GitClientWindow client={makeClient({ listRepositories })} />);
+    environment.IS_REACT_ACT_ENVIRONMENT = false;
+    try {
+      const retry = await new Promise<HTMLElement>((resolve) => {
+        const observer = new MutationObserver(() => {
+          const button = screen.queryByRole("button", { name: "Retry" });
+          if (button === null) return;
+          observer.disconnect();
+          button.focus();
+          notifyProjectRemoved("/repos/elsewhere");
+          resolve(button);
+        });
+        observer.observe(document.body, { childList: true, subtree: true });
+      });
+      await new Promise((resolve) => setTimeout(resolve, 0));
+      expect(listRepositories).toHaveBeenCalledTimes(2);
+      expect(retry).toBeInTheDocument();
+      expect(retry).toHaveFocus();
+    } finally {
+      environment.IS_REACT_ACT_ENVIRONMENT = previous === true;
+    }
+  });
+
   // #4667: a repository removed in the Coding Workbench leaves an open Git window's list at once,
   // instead of staying offered until a later reload.
   it("drops a repository another surface removed from its list", async () => {
