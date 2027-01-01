@@ -82,6 +82,7 @@ interface Run {
   readonly vectorCount: number;
   readonly vectorsOf: (relativePath: string) => number;
   readonly statuses: readonly string[];
+  readonly progressWrites: number;
   readonly failedInJobRow: number;
 }
 
@@ -145,6 +146,12 @@ async function indexFiles(
     });
   try {
     if (shape.previous !== undefined) await collect(jobFor(shape.previous));
+    store._internal.db.exec(`
+      CREATE TEMP TABLE progress_writes (n INTEGER);
+      CREATE TEMP TRIGGER count_progress AFTER UPDATE OF processed_documents ON indexing_jobs
+      WHEN NEW.processed_documents > 0 AND NEW.status = 'running'
+      BEGIN INSERT INTO progress_writes VALUES (NEW.processed_documents); END;
+    `);
     if (shape.rejectProgress === true) {
       store._internal.db.exec(`
         CREATE TEMP TRIGGER reject_progress AFTER UPDATE OF processed_documents ON indexing_jobs
@@ -171,6 +178,7 @@ async function indexFiles(
         .prepare("SELECT status FROM documents ORDER BY id")
         .all()
         .map((row) => String(row.status)),
+      progressWrites: Number(db.prepare("SELECT COUNT(*) AS n FROM progress_writes").get()?.n),
       failedInJobRow: jobRow?.failed_documents ?? -1,
       events,
       logs,
@@ -213,6 +221,19 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
       { kind: "document-skipped", documentId: idOf("b.txt") },
       { kind: "document-embedded", documentId: idOf("a.txt") },
     ]);
+  });
+
+  it("writes the settled group once before reporting its first member", async () => {
+    const run = await indexFiles(
+      shortFiles(5),
+      recordingAdapter().adapter,
+      { batchSize: 4 },
+      {
+        closeAfter: (event) => event.kind === "document-embedded",
+      },
+    );
+    expect(run.progressWrites).toBe(1);
+    expect(run.vectorCount).toBe(4);
   });
 
   it("keeps a published group when its subsequent progress write fails", async () => {

@@ -4218,6 +4218,14 @@ function shouldStopAfterEvent(
   return event.kind === "document-failed" && event.error.code === "INCOMPATIBLE_EMBEDDING_IDENTITY";
 }
 
+function flushBeforeExtraction(state: RunState, evt: ExtractionEvent): boolean {
+  return (
+    evt.kind === "file-discovered" &&
+    state.pendingEmbedding.length > 0 &&
+    hasRecognisableExtension(extensionOf(evt.relativePath))
+  );
+}
+
 async function* streamDiscoveryEvent(
   state: RunState,
   source: KnowledgeSource,
@@ -4225,18 +4233,14 @@ async function* streamDiscoveryEvent(
 ): AsyncGenerator<IndexingEvent, boolean> {
   // Discovery waits here before reading the file. Settle the preceding batch before PDF
   // parsing or image recognition can keep its restore snapshots open for a long time.
-  if (
-    evt.kind === "file-discovered" &&
-    state.pendingEmbedding.length > 0 &&
-    hasRecognisableExtension(extensionOf(evt.relativePath))
-  ) {
+  if (flushBeforeExtraction(state, evt)) {
     yield* flushPendingEmbedding(state);
     if (embeddingStopped(state) !== undefined) return true;
     if (cancellationRequested(state)) return false;
   }
   let stop = false;
   for await (const event of handleDiscoveryEvent(state, source, evt)) {
-    persistJobProgress(state);
+    if (!state.yieldingSettledFlush) persistJobProgress(state);
     yield event;
     stop ||= shouldStopAfterEvent(event);
     if (stop && !state.yieldingSettledFlush) return true;
