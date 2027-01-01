@@ -4094,6 +4094,7 @@
     "keiko-ui/app/components/desktop/widgets/index",
     "keiko-ui/app/components/desktop/widgets/panels/AskHumanMcpSettings",
     "keiko-ui/app/components/desktop/widgets/panels/AutonomySettings",
+    "keiko-ui/app/components/desktop/widgets/panels/CapabilityDisagreementActions",
     "keiko-ui/app/components/desktop/widgets/panels/ChatHistoryDeleteConfirm",
     "keiko-ui/app/components/desktop/widgets/panels/ChatHistoryPanel",
     "keiko-ui/app/components/desktop/widgets/panels/ChatHistorySelectionToolbar",
