@@ -164,6 +164,21 @@ describe("useWorkspace cross-tab storage sync (STEP 07 cluster B)", () => {
     );
   });
 
+  it("keeps a closed Coding Workbench out of the panel history", async () => {
+    const onPanelClosed = vi.fn();
+    render(<Harness onPanelClosed={onPanelClosed} />);
+    act(() => {
+      latest?.api.add("coding", {});
+    });
+    const workbench = latest?.wins?.find((win) => win.type === "coding");
+    if (workbench === undefined) throw new Error("Missing open Workbench");
+    await act(async () => {
+      latest?.api.close(workbench.id);
+    });
+    expect(latest?.wins?.some((win) => win.id === workbench.id)).toBe(false);
+    expect(onPanelClosed).not.toHaveBeenCalled();
+  });
+
   it("persists a close inside the incoming snapshot's debounce interval", () => {
     window.localStorage.setItem(WS_LS, JSON.stringify([win({ id: "agents-1" })]));
     const view = render(<Harness />);

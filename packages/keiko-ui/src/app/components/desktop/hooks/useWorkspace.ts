@@ -3410,7 +3410,10 @@ export function useWorkspace(
       void closeWindowsWithTeardown([id]).then((closed) => {
         if (panel === undefined || !closed.includes(id)) return;
         const kind = WIN_TYPES[panel.type];
-        if (kind.tool === true && kind.singleton === true && !panel.minimized)
+        // A limited type (Chat, Workbench) keeps its own session lifecycle: Undo could only open a blank one.
+        const isPanel =
+          kind.tool === true && kind.singleton === true && kind.parallelLimited !== true;
+        if (isPanel && !panel.minimized)
           panelClosedRef.current?.(panel);
       });
     },

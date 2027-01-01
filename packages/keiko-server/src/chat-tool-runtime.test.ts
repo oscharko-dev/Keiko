@@ -1007,6 +1007,11 @@ it("tells the owner of a live request that the entry needs correcting, an unknow
   await handleCancelJiraHumanInput(context({}, { requestId: input.requestId }), f.deps);
   // An explicit cancel settles the call as refused and lets the reply finish (JIRA-09).
   await expect(pending).resolves.toMatchObject({ status: 200 });
+  expect(privateProfileExchange(f)).toMatchObject({
+    humanInput: { state: "cancelled" },
+    result: { status: "denied" },
+  });
+  expect(privateProfileExchange(f)?.approval).toBeUndefined();
   expect(f.requests.every((request) => request.method === "GET")).toBe(true);
 });
 
