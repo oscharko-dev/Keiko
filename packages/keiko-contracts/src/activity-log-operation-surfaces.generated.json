@@ -335,6 +335,7 @@
   "editor.local-history.rekey.failed": "editor-delivery",
   "editor.producer-turn.completed": "editor-delivery",
   "editor.runtime-changeset.denied": "editor-delivery",
+  "editor.settings.put-aside": "editor-delivery",
   "editor.verification.container-engine": "editor-delivery",
   "editor.verification.dependencies": "editor-delivery",
   "editor.verification.execute": "editor-delivery",

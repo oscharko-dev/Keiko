@@ -66165,12 +66165,16 @@
       "lifecycleTransitions": ["failure", "state"],
       "lifecycleOperations": {
         "start": [],
-        "state": ["store.damaged-notice-closed"],
+        "state": ["editor.settings.put-aside", "store.damaged-notice-closed"],
         "end": [],
         "failure": ["store.quarantined"],
         "loss": []
       },
       "causalEdges": [
+        {
+          "op": "editor.settings.put-aside",
+          "mode": "correlation"
+        },
         {
           "op": "store.damaged-notice-closed",
           "mode": "correlation"
@@ -66181,9 +66185,33 @@
         }
       ],
       "lossSignals": [],
-      "resourceSignals": ["store.damaged-notice-closed"],
+      "resourceSignals": ["editor.settings.put-aside", "store.damaged-notice-closed"],
       "replayReferences": [],
       "operations": [
+        {
+          "op": "editor.settings.put-aside",
+          "owner": "keiko-server",
+          "category": "diagnostic",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "byteCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["editor.settings.put-aside.line"],
+          "replayReferences": [],
+          "missingObligations": []
+        },
         {
           "op": "store.damaged-notice-closed",
           "owner": "keiko-server",

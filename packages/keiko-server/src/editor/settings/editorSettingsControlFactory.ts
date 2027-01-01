@@ -3,6 +3,7 @@ import type { EditorM7PolicyCeiling } from "@oscharko-dev/keiko-contracts";
 import { createWorkspaceMutexRegistry } from "../../task-workspace/mutex.js";
 import type { ManagedLspControlService } from "../lsp/managedLspControl.js";
 import type { DebugActivationControlService } from "../dap/debugActivationControl.js";
+import type { ServerLogSink } from "../../observability/index.js";
 import {
   createEditorSettingsControlService,
   type EditorSettingsControlService,
@@ -29,6 +30,7 @@ export interface NodeEditorSettingsControlOptions {
    * wire it gets an honest unverified badge rather than an unbacked green one.
    */
   readonly gatewayStatus?: (() => EditorAiGatewayStatus) | undefined;
+  readonly activityLog?: ServerLogSink | undefined;
 }
 
 function policyCeilingFor(
@@ -65,7 +67,7 @@ export function createNodeEditorSettingsControl(
     read: (root): ReturnType<typeof control.read> => {
       if (firstRead) {
         firstRead = false;
-        recoverTruncatedEditorSettings(options.stateDir);
+        recoverTruncatedEditorSettings(options.stateDir, options.activityLog);
       }
       return control.read(root);
     },

@@ -25859,6 +25859,37 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
   {
     contractKind: "activity-log-operation",
     schemaVersion: 1,
+    op: "editor.settings.put-aside",
+    category: "diagnostic",
+    owner: "keiko-server",
+    emitter: "editor.editorSettingsStore.recoverTruncatedEditorSettings",
+    fields: {
+      completeness: {
+        type: "string",
+        dataClass: "completeness-state",
+        required: true,
+      },
+      loss: {
+        type: "string",
+        dataClass: "loss-state",
+        required: true,
+      },
+      byteCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
+    },
+    causal: "correlation",
+    lifecycle: "state",
+    analyzerProjection: "timeline",
+    failureClasses: ["ui-store-corruption"],
+    proofIds: ["editor.settings.put-aside.line"],
+    releaseImpact: "patch",
+  },
+  {
+    contractKind: "activity-log-operation",
+    schemaVersion: 1,
     op: "editor.verification.container-engine",
     category: "security",
     owner: "keiko-server",

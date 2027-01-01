@@ -5005,6 +5005,7 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
         managedLspControl,
         debugActivation: debugActivationControl,
         processEnv: args.options.env,
+        activityLog: args.options.activityLog,
         // F-01: the AI-assist badge and the inline-completion / test-generation admission checks
         // read this snapshot. Read the config holder on every settings read so a probe that runs
         // after the control was built is reflected without a cache or a poller.

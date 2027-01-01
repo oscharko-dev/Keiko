@@ -110,8 +110,17 @@ describe("the message about data Keiko could not read", () => {
       const stateDir = dirname(uiDbPath);
       const path = editorSettingsUserRecordPath(stateDir);
       writeFileSync(path, broken);
-      const settings = createNodeEditorSettingsControl({ stateDir });
+      const recovery = createBufferedServerLogSink();
+      const settings = createNodeEditorSettingsControl({ stateDir, activityLog: recovery });
       expect((await settings.read()).storeState).toBe("absent");
+      const putAside = recovery.events.find(({ op }) => op === "editor.settings.put-aside");
+      expect(
+        expectActivityLogProof(
+          "editor.settings.put-aside.line",
+          formatActivityLogProofLine(putAside ?? {}),
+        ),
+      ).toMatchObject({ byteCount: Buffer.byteLength(broken) });
+      expect(JSON.stringify(recovery.events)).not.toContain(stateDir);
       const [notice] = unreadDamagedData(deps());
       expect(notice?.store).toBe("editor");
       expect(readFileSync(notice?.path ?? "", "utf8")).toBe(broken);

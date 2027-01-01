@@ -3775,3 +3775,9 @@ field. No question, answer, identifier, or file location enters that evidence.
 The damaged-data notice also covers a truncated editor user record. Its existing
 `store.damaged-notice-closed` event uses the store value `editor` and the file
 count. The notice lists the local backup location for the person.
+`editor.settings.put-aside` records that the first settings read saved that backup and removed the
+damaged file; `byteCount` is its size. Neither line carries a path or a setting.
+
+A refused write of a published chunk does not fail the answer. The turn reports it once as a server
+diagnostic for `chat.answer.checkpoint` and writes no further chunks, so a recovered answer never
+has a hole.

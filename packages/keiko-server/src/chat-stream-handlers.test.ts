@@ -5962,6 +5962,40 @@ describe("desktop chat SSE streaming handler", () => {
     },
   );
 
+  it("finishes the answer and reports once when a checkpoint cannot be written", async () => {
+    let attempts = 0;
+    store = {
+      ...store,
+      checkpointChatAnswer: (): void => {
+        attempts += 1;
+        throw new Error("database or disk is full");
+      },
+    };
+    const chatId = seedChat();
+    const req = makeReq({
+      chatId,
+      projectPath: projectDir,
+      content: "Question",
+      clientTurnId: "checkpoint-refused",
+    });
+    const captured = captureResWithEvents();
+    const diagnostics: import("./diagnostics-log.js").ServerDiagnosticRecord[] = [];
+    const held = heldStreamingModel("Already visible");
+    const running = handleSendDesktopChatStream(
+      routeContext(req, captured.res),
+      deps(held.model, { diagnostics: { record: (record) => diagnostics.push(record) } }),
+    );
+    await held.firstDeltaPublished;
+    held.release();
+    await running;
+    expect(captured.writes.join("")).toContain("event: done");
+    expect(store.listMessages(chatId)[0]).toMatchObject({ turnState: "completed" });
+    expect(attempts).toBe(1);
+    expect(
+      diagnostics.filter(({ operation }) => operation === "chat.answer.checkpoint"),
+    ).toHaveLength(1);
+  });
+
   it("recovers the published prefix after restart before the provider settles", async () => {
     store.close();
     const path = join(tmp, "running.db");

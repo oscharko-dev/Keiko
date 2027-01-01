@@ -6,7 +6,8 @@ import {
   parseParallelSessionLimit,
 } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
 import { browserChatMessages } from "./chat-message-projection.js";
-import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { newCorrelationId, UNKNOWN_CORRELATION_ID } from "./correlation.js";
+import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { hasMixedToolGroundingScope } from "./chat-grounding.js";
 import { prepareScopedChatToolTurn, type ChatToolTurnPort } from "./chat-tool-runtime.js";
 import {
@@ -235,6 +236,35 @@ function tokenChunkEnd(text: string, from: number, capacity: number): number {
 // Only an answer already in flight can finish into private history after a clock
 // expiry. The SSE socket still closes, and every new physical attempt revalidates.
 const answering = new WeakSet<RouteContext["res"]>();
+
+// The checkpoint only serves recovery after a crash. A refused write (full disk, busy store) must
+// not fail an answer that is streaming fine, so the turn reports it once and stops checkpointing:
+// a later chunk would leave a hole in the recovered text.
+function answerCheckpoint(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  userMessageId: string,
+): StreamTermination["checkpoint"] {
+  let stopped = false;
+  return (offset, token): void => {
+    if (stopped) return;
+    try {
+      deps.store.checkpointChatAnswer(userMessageId, offset, token);
+    } catch (error) {
+      stopped = true;
+      emitServerDiagnostic(
+        deps.diagnostics,
+        serverDiagnosticFromError({
+          correlationId: ctx.correlationId ?? newCorrelationId(),
+          operation: "chat.answer.checkpoint",
+          source: "chat-stream",
+          error,
+          redact: (): string => "chat-answer-checkpoint-failed",
+        }),
+      );
+    }
+  };
+}
 
 function tokenPublisher(
   ctx: RouteContext,
@@ -1158,9 +1188,7 @@ async function executeAdmittedDesktopChatStream(
   const termination: StreamTermination = {
     backpressure: false,
     published: [],
-    checkpoint: (offset, token): void => {
-      deps.store.checkpointChatAnswer(turn.userMessage.id, offset, token);
-    },
+    checkpoint: answerCheckpoint(ctx, deps, turn.userMessage.id),
   };
   try {
     // A queued turn may have opened its stream already while it waited (Codex review #5).

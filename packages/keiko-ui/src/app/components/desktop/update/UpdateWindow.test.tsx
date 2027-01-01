@@ -895,7 +895,7 @@ describe("UpdateWindow", () => {
           {
             code: "portable-release-unavailable",
             severity: "normal",
-            message: "GitHub release asset metadata is unavailable for portable updates.",
+            message: "Release asset metadata is unavailable for portable updates.",
             userActionRequired: true,
           },
         ],

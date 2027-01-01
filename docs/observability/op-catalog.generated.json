@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c76894e8e7dbe7123f05cab4fd93ecfa389bd2476e58d37883dddff2dfebc94f",
+    "catalogDigest": "2e17137a6394c8f5cebdc0a54a5661df37378b33f35059ecf9b4a4f102a4f56c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -26909,6 +26909,39 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:30",
         "emitterSites": ["packages/keiko-server/src/editor/runtimeChangesetDenialEvidence.ts:63"]
+      },
+      {
+        "contractKind": "activity-log-operation",
+        "schemaVersion": 1,
+        "op": "editor.settings.put-aside",
+        "category": "diagnostic",
+        "owner": "keiko-server",
+        "emitter": "editor.editorSettingsStore.recoverTruncatedEditorSettings",
+        "fields": {
+          "completeness": {
+            "type": "string",
+            "dataClass": "completeness-state",
+            "required": true
+          },
+          "loss": {
+            "type": "string",
+            "dataClass": "loss-state",
+            "required": true
+          },
+          "byteCount": {
+            "type": "integer",
+            "dataClass": "count",
+            "required": true
+          }
+        },
+        "causal": "correlation",
+        "lifecycle": "state",
+        "analyzerProjection": "timeline",
+        "failureClasses": ["ui-store-corruption"],
+        "proofIds": ["editor.settings.put-aside.line"],
+        "releaseImpact": "patch",
+        "registrationSite": "packages/keiko-server/src/editor/settings/editorSettingsStore.ts:511",
+        "emitterSites": ["packages/keiko-server/src/editor/settings/editorSettingsStore.ts:587"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -84350,16 +84383,20 @@
         "requiredProductSurfaces": ["keiko-server"],
         "requiredLifecycleOperations": {
           "start": [],
-          "state": ["store.damaged-notice-closed"],
+          "state": ["editor.settings.put-aside", "store.damaged-notice-closed"],
           "end": [],
           "failure": ["store.quarantined"],
           "loss": []
         },
-        "requiredCausalOperations": ["store.damaged-notice-closed"],
+        "requiredCausalOperations": ["editor.settings.put-aside", "store.damaged-notice-closed"],
         "requiredLossOperations": [],
-        "requiredProofOperations": ["store.damaged-notice-closed", "store.quarantined"],
+        "requiredProofOperations": [
+          "editor.settings.put-aside",
+          "store.damaged-notice-closed",
+          "store.quarantined"
+        ],
         "requiredReplayProofIds": [],
-        "requiredResourceOperations": ["store.damaged-notice-closed"],
+        "requiredResourceOperations": ["editor.settings.put-aside", "store.damaged-notice-closed"],
         "requiredEvidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
         "requiredFrameOperations": [],
         "requiredCauseOperations": []
@@ -152115,12 +152152,16 @@
           "lifecycleTransitions": ["failure", "state"],
           "lifecycleOperations": {
             "start": [],
-            "state": ["store.damaged-notice-closed"],
+            "state": ["editor.settings.put-aside", "store.damaged-notice-closed"],
             "end": [],
             "failure": ["store.quarantined"],
             "loss": []
           },
           "causalEdges": [
+            {
+              "op": "editor.settings.put-aside",
+              "mode": "correlation"
+            },
             {
               "op": "store.damaged-notice-closed",
               "mode": "correlation"
@@ -152131,9 +152172,33 @@
             }
           ],
           "lossSignals": [],
-          "resourceSignals": ["store.damaged-notice-closed"],
+          "resourceSignals": ["editor.settings.put-aside", "store.damaged-notice-closed"],
           "replayReferences": [],
           "operations": [
+            {
+              "op": "editor.settings.put-aside",
+              "owner": "keiko-server",
+              "category": "diagnostic",
+              "lifecycle": "state",
+              "causal": "correlation",
+              "analyzerProjection": "timeline",
+              "safeContextFields": [
+                {
+                  "name": "byteCount",
+                  "type": "integer",
+                  "dataClass": "count",
+                  "required": true
+                }
+              ],
+              "evidenceClasses": ["completeness-state", "count", "loss-state"],
+              "frameCauseEvidence": {
+                "frames": false,
+                "causeChain": false
+              },
+              "proofIds": ["editor.settings.put-aside.line"],
+              "replayReferences": [],
+              "missingObligations": []
+            },
             {
               "op": "store.damaged-notice-closed",
               "owner": "keiko-server",
@@ -160018,6 +160083,13 @@
       "package": "keiko-server"
     },
     {
+      "op": "chat.answer.checkpoint",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/chat-stream-handlers.ts:259",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
       "op": "chat.approval-continuation.state",
       "category": "diagnostic",
       "site": "packages/keiko-server/src/chat-approval-continuation-state.ts:134",
@@ -160939,7 +161011,7 @@
     {
       "op": "coding-runtime.composition.retired-setting",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:8626",
+      "site": "packages/keiko-server/src/deps.ts:8627",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161242,7 +161314,7 @@
     {
       "op": "coding-runtime.memory-recall",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:7293",
+      "site": "packages/keiko-server/src/deps.ts:7294",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -162471,9 +162543,15 @@
       "package": "keiko-server"
     },
     {
+      "op": "editor.settings.put-aside",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/editor/settings/editorSettingsStore.ts:514",
+      "package": "keiko-server"
+    },
+    {
       "op": "editor.settings.recover",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/editor/settings/editorSettingsStore.ts:559",
+      "site": "packages/keiko-server/src/editor/settings/editorSettingsStore.ts:598",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -162842,7 +162920,7 @@
     {
       "op": "gateway.activation.restore",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:9294",
+      "site": "packages/keiko-server/src/deps.ts:9295",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -165060,7 +165138,7 @@
     {
       "op": "server.composition",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/deps.ts:5727",
+      "site": "packages/keiko-server/src/deps.ts:5728",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -165965,6 +166043,7 @@
     "bff.route-authority.internal-dispatch",
     "bff.route-authority.operator-capability",
     "bff.route-authority.refused",
+    "chat.answer.checkpoint",
     "chat.approval-continuation.state",
     "chat.attachments.expire",
     "chat.attachments.removed",
@@ -166328,6 +166407,7 @@
     "editor.local-history.rekey.failed",
     "editor.producer-turn.completed",
     "editor.runtime-changeset.denied",
+    "editor.settings.put-aside",
     "editor.settings.recover",
     "editor.testGeneration",
     "editor.verification.container-engine",

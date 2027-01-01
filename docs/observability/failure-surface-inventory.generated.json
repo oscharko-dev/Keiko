@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c76894e8e7dbe7123f05cab4fd93ecfa389bd2476e58d37883dddff2dfebc94f"
+    "catalogDigest": "2e17137a6394c8f5cebdc0a54a5661df37378b33f35059ecf9b4a4f102a4f56c"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,9 +75,9 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 935,
-    "proofCount": 969,
-    "resolvedProofCount": 969,
+    "operationCount": 936,
+    "proofCount": 970,
+    "resolvedProofCount": 970,
     "failureClassCount": 471,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
@@ -869,6 +869,7 @@
         "editor.local-history.rekey.failed",
         "editor.producer-turn.completed",
         "editor.runtime-changeset.denied",
+        "editor.settings.put-aside",
         "editor.verification.container-engine",
         "editor.verification.dependencies",
         "editor.verification.execute",
@@ -1574,7 +1575,7 @@
     "ui-process-stop-request": ["ui.crash"],
     "ui-store-migration": ["bff.dependency-failure"],
     "sqlite-state-path": ["runtime-packages.rejection"],
-    "ui-store-corruption": ["bff.dependency-failure"],
+    "ui-store-corruption": ["bff.dependency-failure", "editor-delivery.dependency-failure"],
     "ui-store-open": ["bff.dependency-failure"],
     "update-candidate-authority": ["runtime-packages.rejection"],
     "update-package": ["runtime-packages.dependency-failure"],
@@ -2677,6 +2678,7 @@
     "editor.runtime-changeset.denied.reason": [
       "packages/keiko-server/src/editor/agentRoutes.test.ts"
     ],
+    "editor.settings.put-aside.line": ["packages/keiko-server/src/damaged-data.test.ts"],
     "editor.verification.container-engine.answer-recorded": [
       "packages/keiko-server/src/editor/containerEngineEvidence.test.ts"
     ],
