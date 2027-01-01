@@ -183,6 +183,7 @@ export function useDockEnd(pendingDecisionKey: string | undefined): RefCallback<
       // At the end nothing is written: it would take back the first, tiny step of a slow scroll.
       if (following.current && !atEnd(region)) region.scrollTop = region.scrollHeight;
       top.current = region.scrollTop;
+      size.note();
     };
     const observer = new ResizeObserver(() => {
       size.note();

@@ -1060,7 +1060,7 @@ function windowBodyViewport(
 
 /** WebKit alone: Chromium's own user agent also names AppleWebKit, but beside Chrome. */
 function leavesSkippedContentBlank(userAgent: string = globalThis.navigator.userAgent): boolean {
-  return userAgent.includes("AppleWebKit/") && !/\bChrom(?:e|ium)\//u.test(userAgent);
+  return userAgent.includes("AppleWebKit/") && !/Chrom(?:e|ium)\//u.test(userAgent);
 }
 
 function windowBodyStyle(

@@ -385,6 +385,11 @@ describe("WindowFrame content zoom controls", () => {
       "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/143.0.0.0 Safari/537.36",
       "auto",
     ],
+    [
+      "headless Chromium",
+      "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) HeadlessChrome/143.0.0.0 Safari/537.36",
+      "auto",
+    ],
     ["Firefox", "Mozilla/5.0 (X11; Linux x86_64; rv:146.0) Gecko/20100101 Firefox/146.0", "auto"],
   ])("skips a window out of view only where it comes back: %s", (_browser, userAgent, expected) => {
     vi.spyOn(window.navigator, "userAgent", "get").mockReturnValue(userAgent);

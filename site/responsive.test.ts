@@ -255,6 +255,12 @@ async function checkTouchTargets(page: Page): Promise<void> {
   assert.equal(await playback.getAttribute("data-state"), "playing");
 }
 
+async function kept(name: string, evidence: Promise<unknown>): Promise<void> {
+  await evidence.catch((error: unknown) => {
+    process.stderr.write(`evidence not kept: ${name}: ${String(error)}\n`);
+  });
+}
+
 /**
  * Runs the check and, when it fails, leaves a trace and a picture of the page in `test-results/`,
  * which the workflow keeps. A failure that only a busy runner shows can then be read afterwards.
@@ -266,8 +272,9 @@ async function withEvidence(page: Page, name: string, check: () => Promise<void>
     await check();
   } catch (error) {
     const path = join("test-results", "site", name);
-    await page.screenshot({ path: `${path}.png` });
-    await tracing.stop({ path: `${path}.zip` });
+    // A page too broken for its own picture still fails with the check's error, not with that one.
+    await kept(name, page.screenshot({ path: `${path}.png` }));
+    await kept(name, tracing.stop({ path: `${path}.zip` }));
     throw error;
   }
   await tracing.stop();
