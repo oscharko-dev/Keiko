@@ -77,6 +77,7 @@ export type VerificationStepScopeDeps = Pick<
   | "onDescendantsSwept"
   | "windowsStepSupervisor"
   | "sandboxAvailability"
+  | "stepFs"
   | "stepWorkspace"
   | "prepareStepWorkspace"
   | "stepsShareHostTree"

@@ -47,6 +47,7 @@ import type {
   CommandTerminationEvidence,
   WindowsStepSupervisor,
 } from "@oscharko-dev/keiko-contracts";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
 import {
@@ -885,6 +886,7 @@ function hostStepBackends(timed: TimedNetworkIsolationProbe): HostStepBackends {
 
 /** What a workflow verify stage's run receives from {@link workflowVerificationStepScope}. */
 export interface WorkflowVerificationStepScopeDeps {
+  readonly stepFs?: WorkspaceFs | undefined;
   readonly onDescendantsSwept: NonNullable<VerificationDeps["onDescendantsSwept"]>;
   readonly windowsStepSupervisor?: WindowsStepSupervisor | undefined;
   readonly sandboxAvailability?: BackendAvailability | undefined;
@@ -920,6 +922,7 @@ export function workflowVerificationStepScope(
             ? host
             : {
                 ...step.runDeps,
+                stepFs: nodeWorkspaceFs,
                 enforcedNetworkAvailable: true,
                 stepWorkspace: step.workspace,
                 prepareStepWorkspace: step.prepare,
@@ -1454,7 +1457,11 @@ function verificationDeps(
     ...executionPolicy(run, probe),
     ...(stepCopy === undefined
       ? {}
-      : { stepWorkspace: stepCopy.workspace, prepareStepWorkspace: stepCopy.prepare }),
+      : {
+          stepWorkspace: stepCopy.workspace,
+          prepareStepWorkspace: stepCopy.prepare,
+          stepFs: nodeWorkspaceFs,
+        }),
     ...(args.fs === undefined ? {} : { fs: args.fs }),
     signal: args.signal,
     // Deps-level termination-evidence port (PR #3354 review, 3887021650): a verification step's

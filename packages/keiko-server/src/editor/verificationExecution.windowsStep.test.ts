@@ -6,6 +6,7 @@ import * as sandbox from "@oscharko-dev/keiko-sandbox";
 import type { VerificationPlan } from "@oscharko-dev/keiko-contracts";
 import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import { planDirectTargetedTests } from "@oscharko-dev/keiko-verification";
+import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 
 const notExercised = vi.hoisted(() => (): never => {
@@ -586,6 +587,7 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     const seen = await scope(workspace(), (deps) =>
       Promise.resolve({
         supervised: deps?.windowsStepSupervisor !== undefined,
+        copyFs: deps?.stepFs === nodeWorkspaceFs,
         stepWorkspace: typeof deps?.stepWorkspace === "function",
         prepared: typeof deps?.prepareStepWorkspace === "function",
         appContainer: deps?.sandboxAvailability?.windowsAppContainer,
@@ -593,6 +595,7 @@ describe("the Windows step scope of a governed command (#4878)", () => {
     );
     expect(seen).toEqual({
       supervised: true,
+      copyFs: true,
       stepWorkspace: true,
       prepared: true,
       appContainer: true,

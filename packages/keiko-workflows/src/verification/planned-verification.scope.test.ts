@@ -49,10 +49,15 @@ describe("the verify stage's step scope (#4878)", () => {
   it("runs the plan inside the scope with the supervisor and the private step copy", async () => {
     recorded.deps = [];
     recorded.events = [];
+    const copyFs = memFs(copy.root, {});
     const scope: VerificationStepScope = async (scoped, run) => {
       recorded.events.push(`scope:${scoped.root}`);
       try {
-        return await run({ windowsStepSupervisor: supervisor, stepWorkspace: () => copy });
+        return await run({
+          windowsStepSupervisor: supervisor,
+          stepWorkspace: () => copy,
+          stepFs: copyFs,
+        });
       } finally {
         recorded.events.push("scope-closed");
       }
@@ -64,6 +69,7 @@ describe("the verify stage's step scope (#4878)", () => {
     expect(recorded.events).toEqual([`scope:${ROOT}`, "run", "scope-closed"]);
     expect(recorded.deps[0]?.windowsStepSupervisor).toBe(supervisor);
     expect(recorded.deps[0]?.stepWorkspace?.()).toBe(copy);
+    expect(recorded.deps[0]?.stepFs).toBe(copyFs);
     expect(recorded.deps[0]?.workspace).toBe(workspace);
   });
 
