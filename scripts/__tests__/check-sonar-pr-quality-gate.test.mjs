@@ -649,7 +649,7 @@ describe.skipIf(process.platform === "win32")("the measured lines, in real git",
     const before = [
       "export const z = 0;",
       "// about",
-      "export const a = 1;",
+      "export const a = 'x y';",
       "export const b = 2;",
     ];
     commit(before);
@@ -679,12 +679,14 @@ describe.skipIf(process.platform === "win32")("the measured lines, in real git",
     expect(counted((lines) => lines.toSpliced(2, 1, "export const a = 3;"))).toBe(1);
   });
 
-  it.each(["  export const a = 1;", "export const a=1;", "export const a = 1;  "])(
-    "counts executable whitespace edits in %s",
-    (statement) => {
-      expect(counted((lines) => lines.toSpliced(2, 1, statement))).toBe(1);
-    },
-  );
+  it.each([
+    "export const a = 'xy';",
+    "  export const a = 'x y';",
+    "export const a='x y';",
+    "export const a = 'x y';  ",
+  ])("counts executable whitespace edits in %s", (statement) => {
+    expect(counted((lines) => lines.toSpliced(2, 1, statement))).toBe(1);
+  });
 
   it("still excludes whitespace changes to a comment without coverage data", () => {
     expect(counted((lines) => lines.toSpliced(1, 1, "//  about"))).toBe(0);
