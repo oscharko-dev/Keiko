@@ -16,7 +16,7 @@ import type {
 } from "@oscharko-dev/keiko-server";
 // GEN-PERF-CLI-001 — server/evidence graphs load at dispatch; module scope stays type-only.
 import { loadEvidence, loadServer } from "./lazy-modules.js";
-import { updateResult, updateSummary } from "./update-result.js";
+import { type UpdateResult, updateResult, updateSummary } from "./update-result.js";
 import type { CliIo } from "./runner.js";
 import {
   isPortableManagedInstallMode,
@@ -322,6 +322,15 @@ function remediationApplyGuard(remediation: UpdateRemediationStatusReport): stri
   return undefined;
 }
 
+// Startup deliberately leaves package review to the manual check.
+function pendingStartupReview(command: UpdateSubcommand, report: UpdatePreflightReport): boolean {
+  return (
+    command === "status" &&
+    report.blockers.length === 1 &&
+    report.blockers[0]?.code === "release-impact-not-loaded"
+  );
+}
+
 function applyGuard(
   report: UpdatePreflightReport,
   status: UpdateSessionStatus,
@@ -331,14 +340,7 @@ function applyGuard(
 ): string | undefined {
   const localGuard = policyApplyGuard(status) ?? installModeApplyGuard(status);
   if (localGuard !== undefined) return localGuard;
-  // Startup deliberately leaves package review to the manual check.
-  if (
-    command === "status" &&
-    report.blockers.length === 1 &&
-    report.blockers[0]?.code === "release-impact-not-loaded"
-  ) {
-    return undefined;
-  }
+  if (pendingStartupReview(command, report)) return undefined;
   const guard =
     releaseEligibilityApplyGuard(report, status) ??
     portableCliApplyGuard(status) ??
@@ -386,6 +388,14 @@ function successfulApply(session: UpdateSession | undefined): boolean {
   return session?.phase === "restart-required" || session?.phase === "succeeded";
 }
 
+function applyRefused(
+  command: UpdateSubcommand,
+  report: UpdatePreflightReport,
+  outcome: UpdateResult,
+): boolean {
+  return command === "apply" && outcome.result === "blocked" && report.updateAvailable;
+}
+
 async function runCommand(
   runtime: UpdateRuntime,
   io: CliIo,
@@ -403,7 +413,7 @@ async function runCommand(
   const guard = applyGuard(report, status, remediation, command, candidate);
   const outcome = updateResult(report, guard);
   const title = `Keiko update ${command}`;
-  const refused = command === "apply" && outcome.result === "blocked" && report.updateAvailable;
+  const refused = applyRefused(command, report, outcome);
   if (!json) {
     writeLines(io, renderUpdateStatus({ title, report, status, remediation, outcome, refused }));
   }
