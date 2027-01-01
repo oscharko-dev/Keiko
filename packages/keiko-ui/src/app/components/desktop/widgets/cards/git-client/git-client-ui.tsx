@@ -228,14 +228,15 @@ function localRepositoryAction(
   return LOCAL_REPOSITORY_ACTIONS.find((action) => action === kind);
 }
 
-function branchRecovery(outcome: GitMutationOutcome): "branchName" | null {
+function branchRecovery(outcome: GitMutationOutcome): "branchName" | "branchExists" | null {
   if (outcome.actionKind !== "branch-create") return null;
+  if (outcome.preflightFindingCodes?.includes("branch-already-exists")) return "branchExists";
   return outcome.executionErrorCode === "precondition-failed" ? "branchName" : null;
 }
 
 function failureRecovery(
   outcome: GitMutationOutcome,
-): "branchName" | "signing" | "busy" | "locked" | null {
+): "branchName" | "branchExists" | "signing" | "busy" | "locked" | null {
   if (outcome.status === "blocked" && outcome.blockReason === "checkout-busy") return "busy";
   if (outcome.status !== "recovery-required" && outcome.status !== "failed")
     return branchRecovery(outcome);
@@ -247,6 +248,7 @@ function failureRecovery(
 
 const RECOVERY_TEXTS = {
   branchName: ["gitClientWindow.ui.checkBranchName"],
+  branchExists: ["gitClientWindow.ui.branchExists"],
   signing: ["gitClientWindow.ui.commitSigningRecovery"],
   busy: ["gitClientWindow.ui.repositoryBusy"],
   locked: ["gitClientWindow.ui.repositoryBusy", "gitClientWindow.ui.leftoverLock"],

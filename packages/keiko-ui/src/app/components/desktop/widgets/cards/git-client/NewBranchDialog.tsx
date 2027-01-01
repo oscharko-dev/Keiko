@@ -1,7 +1,7 @@
 "use client";
 
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { useOptionalWidgetTranslate } from "@/lib/optional-widget-i18n";
@@ -106,6 +106,12 @@ export function NewBranchDialog({
   const inputRef = useRef<HTMLInputElement | null>(null);
   useDialogTabTrap(dialogRef);
   useModalInteractionLock({ initialFocusRef: inputRef });
+
+  // Disabling a focused submit button moves focus to the document body in
+  // Chromium. Restore the dialog's keyboard target when a retry becomes possible.
+  useEffect(() => {
+    if (!busy && (error !== null || outcome !== null)) inputRef.current?.focus();
+  }, [busy, error, outcome]);
 
   const trimmed = branchName.trim();
   const invalidName = needsBranchNameHint(trimmed);

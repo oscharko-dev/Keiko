@@ -3993,6 +3993,10 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.getByRole("dialog", { name: "New branch" })).toBeInTheDocument();
     const outcome = await findResultText("git-branch-outcome", "branch-already-exists", dialog);
     expect(outcome).toHaveTextContent("Blocked");
+    expect(outcome).toHaveTextContent("already exists");
+    expect(within(dialog).getByLabelText("Branch name")).toHaveFocus();
+    await user.keyboard("{Escape}");
+    expect(dialog).not.toBeInTheDocument();
   });
 
   // #3645: branch creation can succeed while the automatic switch fails (e.g. a dirty worktree

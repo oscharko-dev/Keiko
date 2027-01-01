@@ -7470,6 +7470,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.current": "current",
   "gitClientWindow.ui.checkBranchName":
     "Check the starting point and enter a valid branch name without spaces or two consecutive dots.",
+  "gitClientWindow.ui.branchExists": "A branch with this name already exists. Choose another name.",
   "gitClientWindow.ui.branchHint":
     "The branch starts from the selected base branch. Commit hashes stay internal.",
   "gitClientWindow.ui.currentCommit": "Current commit {commit}",
