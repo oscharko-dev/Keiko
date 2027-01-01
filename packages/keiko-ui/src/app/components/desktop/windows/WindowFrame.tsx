@@ -1058,6 +1058,11 @@ function windowBodyViewport(
   return { width, height, zoom, overflow: ownsScroll ? "hidden" : undefined };
 }
 
+/** WebKit alone: Chromium's own user agent also names AppleWebKit, but beside Chrome. */
+function leavesSkippedContentBlank(userAgent: string = globalThis.navigator.userAgent): boolean {
+  return userAgent.includes("AppleWebKit/") && !/\bChrom(?:e|ium)\//u.test(userAgent);
+}
+
 function windowBodyStyle(
   enableContentVisibility: boolean,
   width: number,
@@ -1600,7 +1605,10 @@ function WindowFrameImpl({
   // window box prevents any placeholder jump when a window scrolls back into view.
   // content-visibility is limited to full-mode windows (mini/tiny are already
   // cheap) and skipped for the editor so an off-screen Monaco never mis-measures.
-  const enableContentVisibility = bodyMode === "full" && win.type !== "editor";
+  // WebKit never gets it: there a freshly opened window can stay skipped although it is in view, an
+  // empty frame whose content is neither painted nor told its size.
+  const enableContentVisibility =
+    bodyMode === "full" && win.type !== "editor" && !leavesSkippedContentBlank();
   const {
     overflow: bodyOverflow,
     width: viewWidth,
