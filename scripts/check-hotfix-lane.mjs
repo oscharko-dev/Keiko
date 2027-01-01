@@ -1,21 +1,14 @@
 #!/usr/bin/env node
-// The hotfix lane admission (docs/qa/hotfix-lane.md). Change scope runs this from the BASE revision,
-// so a pull request cannot edit the rule that admits it. It writes `hotfix-lane=true|false` to
-// $GITHUB_OUTPUT. A `hotfix/` branch whose change set is more than the fix and the version cut
-// fails this step with every refused path: it never silently falls back to a lean run.
-//
-// `--inputs <dir>` instead writes the lane's lint, format and related-test inputs (one path per
-// line) for the candidate checkout of the Hotfix lane job.
+// The hotfix restriction (docs/qa/hotfix-lane.md). CI runs this from the BASE revision, so a pull
+// request cannot edit the rule that judges it. A `hotfix/` branch whose change set is more than the
+// fix and the version cut fails with every refused path.
 
 import { execFileSync } from "node:child_process";
-import { appendFileSync, existsSync, mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
 
 import { resolveHostExecutable } from "./lib/host-executable.mjs";
 import { isMainModule } from "./lib/is-main-module.mjs";
 import {
   classifyHotfixChange,
-  hotfixLaneInputs,
   isDerivedOnlyEvidenceChange,
   isVersionOnlyManifestChange,
   requestsHotfixLane,
@@ -72,7 +65,6 @@ export function admitHotfixLane(env, cwd, listChanged = changedEntries) {
 function publishAdmission(env, cwd) {
   const result = admitHotfixLane(env, cwd);
   const admitted = result.requested && result.verdict.admitted;
-  if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `hotfix-lane=${String(admitted)}\n`);
   if (!result.requested) {
     console.log("hotfix-lane: not requested; the full matrix decides.");
     return 0;
@@ -87,27 +79,8 @@ function publishAdmission(env, cwd) {
   return 1;
 }
 
-function publishInputs(env, cwd, directory) {
-  const { base, candidate } = range(env);
-  const paths = changedEntries(cwd, base, candidate).map(({ path }) => path);
-  const inputs = hotfixLaneInputs(paths, (path) => existsSync(join(cwd, path)));
-  mkdirSync(directory, { recursive: true });
-  for (const [name, paths] of Object.entries(inputs)) {
-    writeFileSync(join(directory, `${name}.txt`), paths.map((path) => `${path}\n`).join(""));
-    console.log(`hotfix-lane: ${String(paths.length)} ${name} input(s).`);
-  }
-  return 0;
-}
-
-export function runHotfixLane(
-  argv = process.argv.slice(2),
-  env = process.env,
-  cwd = process.cwd(),
-) {
+export function runHotfixLane(env = process.env, cwd = process.cwd()) {
   try {
-    if (argv[0] === "--inputs" && typeof argv[1] === "string") {
-      return publishInputs(env, cwd, argv[1]);
-    }
     return publishAdmission(env, cwd);
   } catch (error) {
     console.error(

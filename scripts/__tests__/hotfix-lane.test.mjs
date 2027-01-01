@@ -10,29 +10,16 @@ import { parse } from "yaml";
 
 import { admitHotfixLane, runHotfixLane } from "../check-hotfix-lane.mjs";
 import {
-  FULL_CROSS_PLATFORM_EXCLUDE,
-  HOTFIX_CROSS_PLATFORM_EXCLUDE,
-  HOTFIX_LANE_JOB_NAME,
-  HOTFIX_SKIPPED_JOB_NAMES,
   classifyHotfixChange,
-  hotfixLaneInputs,
   hotfixRefusal,
   isDerivedOnlyEvidenceChange,
   isVersionOnlyManifestChange,
   requestsHotfixLane,
 } from "../lib/hotfix-lane.mjs";
-import {
-  REUSABLE_GATES,
-  REUSED_JOB_NAMES,
-  candidateProvedEveryReusedJob,
-  runProvedHotfixLane,
-} from "../resolve-verified-tree-evidence.mjs";
 
 // docs/qa/hotfix-lane.md. The lane skips gates, so every refusal is driven directly: the half
 // that keeps a broad change on the full matrix is the half that matters.
 
-// The steps of a job as a hosted runner reports them: none of them asked for a Mac proof.
-const HOSTED_STEPS = [{ name: "compile", conclusion: "success" }];
 const ROOT = join(dirname(fileURLToPath(import.meta.url)), "..", "..");
 const CI = parse(readFileSync(join(ROOT, ".github/workflows/ci.yml"), "utf8"));
 const SAME_REPO = {
@@ -265,16 +252,6 @@ function measured(minimum, maximum, ceiling) {
   });
 }
 
-describe("hotfixLaneInputs", () => {
-  it("lints and tests changed code that still exists", () => {
-    const paths = ["a.ts", "gone.ts", "b.tsx", "c.json", "d.md", "e.png", "f.mjs"];
-    expect(hotfixLaneInputs(paths, (path) => path !== "gone.ts")).toEqual({
-      lint: ["a.ts", "b.tsx", "f.mjs"],
-      related: ["a.ts", "b.tsx", "f.mjs"],
-    });
-  });
-});
-
 describe("admitHotfixLane against a real Git history", () => {
   let repo;
   afterEach(() => {
@@ -347,251 +324,34 @@ describe("admitHotfixLane against a real Git history", () => {
   it("leaves an ordinary branch to the full matrix and fails a refused hotfix", () => {
     const { base, candidate } = history({ "scripts/x.mjs": "export {};\n" });
     expect(admitHotfixLane(env(base, candidate, "fix/x"), repo)).toEqual({ requested: false });
-    const output = join(repo, "output.txt");
     const error = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
     try {
-      expect(runHotfixLane([], { ...env(base, candidate), GITHUB_OUTPUT: output }, repo)).toBe(1);
-      expect(readFileSync(output, "utf8")).toBe("hotfix-lane=false\n");
-      expect(runHotfixLane([], { ...env(base, "x"), GITHUB_OUTPUT: output }, repo)).toBe(1);
+      expect(runHotfixLane(env(base, candidate), repo)).toBe(1);
+      expect(runHotfixLane(env(base, "x"), repo)).toBe(1);
     } finally {
       error.mockRestore();
       log.mockRestore();
     }
   });
-
-  it("writes the lane inputs for the candidate checkout", () => {
-    const { base, candidate } = history({ "packages/keiko-git/src/a.ts": "export const a = 3;\n" });
-    const directory = join(repo, "inputs");
-    const log = vi.spyOn(console, "log").mockImplementation(() => undefined);
-    try {
-      expect(runHotfixLane(["--inputs", directory], env(base, candidate), repo)).toBe(0);
-    } finally {
-      log.mockRestore();
-    }
-    expect(readFileSync(join(directory, "related.txt"), "utf8")).toBe(
-      "packages/keiko-git/src/a.ts\n",
-    );
-  });
 });
 
 describe("ci.yml hotfix wiring", () => {
-  const jobs = CI.jobs;
+  const job = CI.jobs["secret-scan"];
+  const step = job.steps.find(
+    ({ name }) => name === "Enforce hotfix restrictions with the base revision",
+  );
 
-  it("skips exactly the jobs the lane replaces and nothing that guards the artifact", () => {
-    const skipping = Object.entries(jobs)
-      .filter(([, job]) =>
-        String(job.if ?? "").includes("needs.verified-tree.outputs.hotfix-lane != 'true'"),
-      )
-      .map(([id]) => id)
-      .sort();
-    expect(skipping).toEqual([
-      "coverage-packages",
-      "coverage-scripts",
-      "coverage-sonar",
-      "coverage-ui",
-      "firefox-smoke",
-      "repository-lint",
-      "webkit-smoke",
-    ]);
-    // Every leg by name: a lane list that lost one would measure that leg again after the merge.
-    const reusable = skipping.flatMap((id) => {
-      const gate = REUSABLE_GATES[id];
-      return (gate.legs ?? [gate]).map(({ name }) => name);
-    });
-    expect([...HOTFIX_SKIPPED_JOB_NAMES].sort()).toEqual(reusable.sort());
-    expect(HOTFIX_SKIPPED_JOB_NAMES.every((name) => REUSED_JOB_NAMES.includes(name))).toBe(true);
+  it("judges the pull request from the base checkout, before any candidate checkout of it", () => {
+    expect(step.run).toContain("node scripts/check-hotfix-lane.mjs");
+    expect(step.if).toBe("github.event_name == 'pull_request'");
+    const names = job.steps.map(({ id }) => id);
+    expect(job.steps.indexOf(step)).toBeLessThan(names.indexOf("initial-checkout"));
   });
 
-  it("admits from the base revision and runs the lane job only when admitted", () => {
-    const scope = jobs["change-scope"];
-    expect(scope.steps[0].with.ref).toContain("github.event.pull_request.base.sha");
-    expect(scope.steps.find((step) => step.id === "hotfix").run).toContain(
-      "node scripts/check-hotfix-lane.mjs",
-    );
-    expect(jobs["hotfix-lane"].name).toBe(HOTFIX_LANE_JOB_NAME);
-    expect(jobs["hotfix-lane"].if).toContain("needs.change-scope.outputs.hotfix-lane == 'true'");
-    expect(jobs.ci.needs).toContain("hotfix-lane");
-  });
-
-  it("keeps the macOS proof and the Windows install smoke for a hotfix", () => {
-    const output = scope().outputs["cross-platform-exclude"];
-    expect(output).toContain(JSON.stringify(HOTFIX_CROSS_PLATFORM_EXCLUDE));
-    expect(output).toContain(JSON.stringify(FULL_CROSS_PLATFORM_EXCLUDE));
-    function scope() {
-      return jobs["change-scope"];
-    }
-  });
-
-  it("runs Core quality unchanged and replaces only the whole-repository lint job", () => {
-    expect(JSON.stringify(jobs["core-quality"])).not.toContain("hotfix-lane");
-    expect(jobs["repository-lint"].if).toContain(
-      "needs.verified-tree.outputs.hotfix-lane != 'true'",
-    );
-    const lintJobs = Object.entries(jobs).filter(([, job]) =>
-      (job.steps ?? []).some((step) => step.run === "npm run lint"),
-    );
-    expect(lintJobs.map(([id]) => id)).toEqual(["repository-lint"]);
-  });
-
-  it("aggregates the lane fail closed", () => {
-    const script = jobs.ci.steps[0].run;
-    expect(script).toContain('if [ "${HOTFIX_LANE:-}" = "true" ]; then');
-    expect(script).toContain("A job the hotfix lane replaces did not skip");
-    expect(script).toContain("Hotfix lane ran without an admitted hotfix");
-  });
-});
-
-describe("the ci aggregate under the hotfix lane", () => {
-  const green = {
-    CHANGE_SCOPE_RESULT: "success",
-    PROTECTED_BRANCH_RESULT: "success",
-    VERIFIED_TREE_RESULT: "success",
-    SECRET_SCAN_RESULT: "success",
-    CORE_QUALITY_RESULT: "success",
-    SEMANTIC_DUPLICATION_RESULT: "success",
-    SONAR_RULES_ENGINE_RESULT: "success",
-    UI_RESULT: "success",
-    UI_JOURNEYS_RESULT: "success",
-    BUILD_SCAN_SBOM_SMOKE_RESULT: "success",
-    CROSS_PLATFORM_RESULT: "success",
-    PORTABLE_SECURE_READ_RESULT: "success",
-    REPOSITORY_LINT_RESULT: "skipped",
-    COVERAGE_SONAR_RESULT: "skipped",
-    FIREFOX_RESULT: "skipped",
-    WEBKIT_RESULT: "skipped",
-    SBOM_PROVENANCE_RESULT: "skipped",
-    SCRIPTS_RESULT: "skipped",
-    PLAN_CHECKS_RESULT: "skipped",
-    CI_EVENT_NAME: "pull_request",
-    TREE_VERIFIED: "false",
-    HOTFIX_LANE: "true",
-    HOTFIX_LANE_RESULT: "success",
-  };
-
-  function aggregate(overrides) {
-    const script = CI.jobs.ci.steps[0].run;
-    const directory = mkdtempSync(join(tmpdir(), "lane-verdict-"));
-    const summary = join(directory, "summary.md");
-    try {
-      execFileSync("bash", ["-e", "-c", script], {
-        env: { PATH: process.env.PATH, GITHUB_STEP_SUMMARY: summary, ...green, ...overrides },
-        stdio: "pipe",
-      });
-      return 0;
-    } catch (error) {
-      return typeof error.status === "number" ? error.status : 1;
-    } finally {
-      rmSync(directory, { force: true, recursive: true });
-    }
-  }
-
-  it("passes an admitted hotfix whose gates all succeeded", () => {
-    expect(aggregate({})).toBe(0);
-  });
-
-  it.each([
-    ["the lane job failed", { HOTFIX_LANE_RESULT: "failure" }],
-    ["the lane job skipped", { HOTFIX_LANE_RESULT: "skipped" }],
-    ["Core quality skipped", { CORE_QUALITY_RESULT: "skipped" }],
-    ["the build and SBOM gate skipped", { BUILD_SCAN_SBOM_SMOKE_RESULT: "skipped" }],
-    ["the install smokes failed", { CROSS_PLATFORM_RESULT: "failure" }],
-    ["Firefox ran and failed", { FIREFOX_RESULT: "failure" }],
-    ["the ui journeys failed", { UI_JOURNEYS_RESULT: "failure" }],
-    ["the ui journeys skipped", { UI_JOURNEYS_RESULT: "skipped" }],
-    ["ui failed", { UI_RESULT: "failure" }],
-    ["the whole-repository lint ran", { REPOSITORY_LINT_RESULT: "success" }],
-    ["coverage ran", { COVERAGE_SONAR_RESULT: "success" }],
-    ["the event is no pull request", { CI_EVENT_NAME: "push" }],
-    ["the install smokes skipped without a docs-only change", { CROSS_PLATFORM_RESULT: "skipped" }],
-  ])("fails when %s", (_label, overrides) => {
-    expect(aggregate(overrides)).not.toBe(0);
-  });
-
-  it("lets a documentation-only hotfix skip the platform smokes", () => {
-    expect(
-      aggregate({
-        DOCUMENTATION_ONLY: "true",
-        CROSS_PLATFORM_RESULT: "skipped",
-        PORTABLE_SECURE_READ_RESULT: "skipped",
-      }),
-    ).toBe(0);
-  });
-
-  it("fails an ordinary run on which the lane job ran", () => {
-    expect(
-      aggregate({
-        HOTFIX_LANE: "false",
-        REPOSITORY_LINT_RESULT: "success",
-        COVERAGE_SONAR_RESULT: "success",
-        SCRIPTS_RESULT: "success",
-        PLAN_CHECKS_RESULT: "skipped",
-        FIREFOX_RESULT: "success",
-        WEBKIT_RESULT: "success",
-        HOTFIX_LANE_RESULT: "success",
-      }),
-    ).not.toBe(0);
-    expect(
-      aggregate({
-        HOTFIX_LANE: "false",
-        REPOSITORY_LINT_RESULT: "success",
-        COVERAGE_SONAR_RESULT: "success",
-        SCRIPTS_RESULT: "success",
-        PLAN_CHECKS_RESULT: "skipped",
-        FIREFOX_RESULT: "success",
-        WEBKIT_RESULT: "success",
-        HOTFIX_LANE_RESULT: "skipped",
-      }),
-    ).toBe(0);
-  });
-});
-
-describe("dev reuse of hotfix evidence", () => {
-  const originalFetch = globalThis.fetch;
-  afterEach(() => {
-    globalThis.fetch = originalFetch;
-  });
-
-  function stubJobs(names) {
-    globalThis.fetch = vi.fn(async () => ({
-      ok: true,
-      status: 200,
-      json: async () => ({
-        jobs: names.map((name) => ({ name, conclusion: "success", steps: HOSTED_STEPS })),
-      }),
-    }));
-  }
-
-  const hotfixRun = [
-    ...REUSED_JOB_NAMES.filter((name) => !HOTFIX_SKIPPED_JOB_NAMES.includes(name)),
-    "Cross-platform smoke (macos-latest)",
-    "Cross-platform smoke (windows-latest, install)",
-    HOTFIX_LANE_JOB_NAME,
-  ];
-
-  it("accepts a hotfix run only on a dev push", async () => {
-    stubJobs(hotfixRun);
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(true);
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", false)).resolves.toBe(false);
-  });
-
-  it("names the lane of the proving run", async () => {
-    stubJobs(hotfixRun);
-    await expect(runProvedHotfixLane("o/r", 1, "t")).resolves.toBe(true);
-    stubJobs(REUSED_JOB_NAMES);
-    await expect(runProvedHotfixLane("o/r", 1, "t")).resolves.toBe(false);
-  });
-
-  it("skips the coverage and browser suites on the dev push of a hotfix merge", () => {
-    const output = CI.jobs["verified-tree"].outputs["hotfix-lane"];
-    expect(output).toContain("steps.resolve.outputs.evidence-lane == 'hotfix'");
-    expect(output).toContain("needs.change-scope.outputs.hotfix-lane == 'true'");
-  });
-
-  it("refuses a run without the lane job or with a further skipped gate", async () => {
-    stubJobs(hotfixRun.filter((name) => name !== HOTFIX_LANE_JOB_NAME));
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(false);
-    stubJobs(hotfixRun.filter((name) => name !== "Build, scan, SBOM, smoke"));
-    await expect(candidateProvedEveryReusedJob("o/r", 1, "t", true)).resolves.toBe(false);
+  it("makes the required result depend on the refusal", () => {
+    expect(CI.jobs.ci.needs).toContain("secret-scan");
+    expect(step["continue-on-error"]).toBeUndefined();
+    expect(job["continue-on-error"]).toBeUndefined();
   });
 });
