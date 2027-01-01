@@ -41,6 +41,19 @@ async function registerCheckout(page: Page, label: string): Promise<string> {
   return name;
 }
 
+function gate(): { readonly passed: Promise<void>; readonly release: () => void } {
+  let release = (): void => undefined;
+  const passed = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return {
+    passed,
+    release: (): void => {
+      release();
+    },
+  };
+}
+
 function waitForLocalBinding(page: Page): ReturnType<Page["waitForResponse"]> {
   return page.waitForResponse(
     (response) =>
@@ -156,6 +169,63 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   expect(await composerSpacing(page.getByRole("textbox", { name: "Chat message" }))).toEqual(
     workbenchSpacing,
   );
+});
+
+test("a project chosen while the workspace is still being bound counts @smoke", async ({
+  page,
+}) => {
+  const other = await registerCheckout(page, "Chosen early");
+  const own = await registerCheckout(page, "Bound first");
+  await page.addInitScript(() => {
+    localStorage.setItem("keiko.locale", "en");
+  });
+  await page.goto("/");
+  await page.getByRole("button", { name: "Coding Workbench", exact: true }).click();
+  const window = page.locator('[data-window-id="coding"]');
+  const repo = window.getByRole("combobox", { name: "Choose coding repository" });
+  const option = (name: string): Locator =>
+    page.getByRole("listbox", { name: "Choose coding repository" }).getByRole("option", { name });
+  await expect(repo).toBeEnabled();
+  await repo.click();
+  await option(own).click();
+  await expect(repo).toContainText(own);
+  await expect(repo).toHaveAttribute("aria-expanded", "false");
+  await expect(repo).not.toHaveAttribute("aria-busy", "true");
+
+  // A new task reads the branches and then the workspace again. Each read waits for its moment: the
+  // first until the list is open, the second until the person has chosen.
+  const open = gate();
+  const chosen = gate();
+  await page.route("**/api/git/branches*", async (route) => {
+    await open.passed;
+    await route.continue();
+  });
+  await page.route("**/api/task-workspaces/active*", async (route) => {
+    await chosen.passed;
+    await route.continue();
+  });
+  await window.getByRole("button", { name: "New task", exact: true }).click();
+  await repo.click();
+  await expect(option(other)).toBeVisible();
+  open.release();
+  await expect(repo).toHaveAttribute("aria-busy", "true");
+  await option(other).click();
+  await expect(repo).toHaveAttribute("aria-expanded", "false");
+  await expect(repo).toContainText(other);
+  const projects = await page.request.get("/api/projects");
+  const listed = (await projects.json()) as { projects: { name: string; path: string }[] };
+  const root = listed.projects.find((project) => project.name === other)?.path;
+  expect(root).toBeDefined();
+  const bound = page.waitForResponse(
+    (response) =>
+      new URL(response.url()).pathname === "/api/task-workspaces/local" &&
+      (response.request().postData() ?? "").includes(JSON.stringify(root)),
+  );
+  chosen.release();
+  expect((await bound).ok()).toBe(true);
+  // The read that ends now belongs to the project chosen before, and must not bring it back.
+  await expect(repo).not.toHaveAttribute("aria-busy", "true");
+  await expect(repo).toContainText(other);
 });
 
 test("keeps the empty Workbench input to one visible line on a narrow window @smoke", async ({

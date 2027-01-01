@@ -1004,7 +1004,6 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.repository.noBranchMatches": "Keine passenden Branches.",
   "codingWorkbench.repository.noBranch": "Kein Branch",
   "codingWorkbench.repository.loading": "Repositories werden geladen…",
-  "codingWorkbench.repository.wait": "Einen Moment…",
   "codingWorkbench.repository.none": "Repository auswählen",
   "codingWorkbench.repository.noProject": "Noch kein Projekt gewählt: Wähle einen Ordner.",
   "codingWorkbench.repository.chooseFolder": "Ordner wählen",

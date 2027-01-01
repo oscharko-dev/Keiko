@@ -384,6 +384,135 @@ describe("a window whose worktree is gone", () => {
       expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
     });
 
+    // The lists take a choice at any time, also while the read after a bind still runs. What that
+    // read brings is the answer to the older request, never the person's newer choice.
+    it.each([
+      ["a branch", "feature"],
+      ["Local", undefined],
+    ] as const)("keeps %s chosen while another workspace was being read", async (_what, branch) => {
+      const props: FollowingWindow = { instance: worktreeOfTheWindow, selected: "worktree" };
+      const { result, rerender } = renderHook(useFollowingWindow, {
+        initialProps: { ...props, loading: true } as FollowingWindow,
+      });
+      await settle();
+      const picked: FollowingWindow = {
+        ...props,
+        selected: "local",
+        ...(branch === undefined ? {} : { branch }),
+      };
+      act(() => {
+        result.current.requestSelection(
+          branch === undefined
+            ? { kind: "location", root: "/repo", location: "local" }
+            : { kind: "branch", root: "/repo", branch },
+        );
+        rerender({ ...picked, loading: true });
+      });
+      const other = { ...worktreeOfTheWindow, workspaceId: "workspace-read" };
+      rerender({ ...picked, instance: other });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+      const sent: unknown = mocks.selectLocalCheckout.mock.calls[0]?.[0];
+      expect(sent).not.toHaveProperty("preserveCheckout");
+      if (branch === undefined) expect(sent).toMatchObject({ placeChosen: true });
+      else expect(sent).toMatchObject({ branch });
+      // Its own workspace opened: the choice is used up and moves on no further.
+      const own = { ...heldCheckout.activeInstance, taskBranch: branch ?? "main" };
+      rerender({ ...picked, instance: own });
+      await settle();
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "later" });
+        rerender({ ...picked, branch: "later", instance: own });
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
+    });
+
+    // The read ended and brought nothing, and the choice still waits. A workspace opened after that
+    // is a newer act, so the waiting branch is sent as the window's own and never switches a folder.
+    it.each([
+      ["the branch read failed", { branchError: true }],
+      ["a run was active", { runIsActive: true }],
+      ["the place question was open", { question: "lost" as const }],
+    ])("ends a choice that could not be sent because %s", async (_why, blocked) => {
+      const initial = { ...heldCheckout, workspaceLoading: true, ...blocked };
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial as Parameters<typeof useWorkbenchExecutionLocation>[0],
+      });
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "feature" });
+        rerender({ ...initial, branch: "feature" });
+      });
+      rerender({ ...initial, branch: "feature", workspaceLoading: false });
+      await settle();
+      rerender({ ...heldCheckout, branch: "feature", activeInstance: worktreeOfTheWindow });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledOnce());
+      expect(mocks.selectLocalCheckout.mock.calls[0]?.[0]).toMatchObject({
+        branch: "feature",
+        preserveCheckout: true,
+      });
+    });
+
+    it("uses a choice of Local up once its folder opened, also with a branch picked since", async () => {
+      let endRead: (read: boolean) => void = () => undefined;
+      refresh.mockImplementationOnce(() => new Promise((resolve) => (endRead = resolve)));
+      const initial = {
+        ...heldCheckout,
+        location: "worktree" as "local" | "worktree",
+        activeInstance: worktreeOfTheWindow,
+      };
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+      });
+      await settle();
+      const local = { ...initial, location: "local" as const };
+      act(() => {
+        result.current.requestSelection({ kind: "location", root: "/repo", location: "local" });
+        rerender(local);
+      });
+      await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).toMatchObject({ placeChosen: true });
+      const opened = { ...local, branch: "feature", activeInstance: heldCheckout.activeInstance };
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "feature" });
+        rerender({ ...local, branch: "feature" });
+      });
+      await act(async () => {
+        rerender(opened);
+        endRead(true);
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).toMatchObject({ branch: "feature" });
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("placeChosen");
+    });
+
+    // The reported order: the move to Local is bound, its read still runs, the person picks a branch.
+    it("sends a branch picked during the read after a bind as the person's choice", async () => {
+      let endRead: (read: boolean) => void = () => undefined;
+      refresh.mockImplementationOnce(() => new Promise((resolve) => (endRead = resolve)));
+      const initial = { ...heldCheckout, activeInstance: worktreeOfTheWindow, branch: "main" };
+      const { result, rerender } = renderHook(useWorkbenchExecutionLocation, {
+        initialProps: initial,
+      });
+      await waitFor(() => expect(refresh).toHaveBeenCalledOnce());
+      act(() => {
+        result.current.requestSelection({ kind: "branch", root: "/repo", branch: "feature" });
+        rerender({ ...initial, branch: "feature" });
+      });
+      await act(async () => {
+        rerender({
+          ...initial,
+          branch: "feature",
+          activeInstance: heldCheckout.activeInstance,
+        });
+        endRead(true);
+        await Promise.resolve();
+      });
+      await waitFor(() => expect(mocks.selectLocalCheckout).toHaveBeenCalledTimes(2));
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).toMatchObject({ branch: "feature" });
+      expect(mocks.selectLocalCheckout.mock.lastCall?.[0]).not.toHaveProperty("preserveCheckout");
+    });
+
     it("does not call a repository or a branch the person picked a choice of Local", async () => {
       const props: FollowingWindow = { instance: heldCheckout.activeInstance };
       const { result, rerender } = renderHook(useFollowingWindow, { initialProps: props });

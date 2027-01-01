@@ -2282,6 +2282,47 @@ describe("CodingWorkbenchWindow", () => {
     },
   );
 
+  // The list stays open when Keiko starts to read the workspace again. A Start pressed right after
+  // the choice waits for that read and must run where the person just said.
+  it("starts at the place chosen while the workspace was being read", async () => {
+    const user = userEvent.setup();
+    const places: (string | undefined)[] = [];
+    const start = vi.fn(() => {
+      places.push(locationInputs.at(-1)?.location);
+      return Promise.resolve();
+    });
+    const liveActions = { ...actions(), start };
+    runtimeHookMock.mockReturnValue({ state: liveState(), actions: liveActions });
+    let rerenderWindow = (): void => undefined;
+    function Host(): ReactElement {
+      const [location, setLocation] = useState<"local" | "worktree">("local");
+      const [, render] = useState(0);
+      rerenderWindow = (): void => render((count) => count + 1);
+      return (
+        <CodingWorkbenchWindow
+          selectedRoot="/repo"
+          selectedLocation={location}
+          onSelectLocation={setLocation}
+        />
+      );
+    }
+    render(<Host />);
+    await user.type(screen.getByRole("textbox", { name: "Task instructions" }), "Fix it");
+    await user.click(screen.getByRole("combobox", { name: "Work in" }));
+    readingLocation.current = true;
+    act(() => rerenderWindow());
+    await user.click(screen.getByRole("option", { name: "New local worktree" }));
+    expect(screen.getByRole("combobox", { name: "Work in" })).toHaveTextContent(
+      "New local worktree",
+    );
+    await user.click(screen.getByRole("button", { name: "Start coding run" }));
+    expect(liveActions.start).not.toHaveBeenCalled();
+
+    await settleLocationRead(() => rerenderWindow());
+    expect(liveActions.start).toHaveBeenCalledOnce();
+    expect(places).toEqual(["worktree"]);
+  });
+
   it("keeps a deferred Start when the effort only arrives after the press", async () => {
     const user = userEvent.setup();
     const liveActions = actions();

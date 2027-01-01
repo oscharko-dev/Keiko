@@ -39,6 +39,7 @@ import { SupportReportButton } from "../../SupportReportButton";
 import {
   CodingWorkbenchRepositorySelector,
   type WorkbenchExecutionLocation,
+  type WorkspaceWait,
 } from "./CodingWorkbenchRepositorySelector";
 import {
   useRecordedWorkPlace,
@@ -1069,7 +1070,7 @@ interface WorkbenchContextControlsProps {
   readonly runIsActive: boolean;
   readonly runWorkspace: CodingWorkbenchRunWorkspaceBinding;
   readonly activeWorkspace: WorkbenchWorkspaceApi;
-  readonly mutationPending: boolean;
+  readonly wait: WorkspaceWait;
   readonly onSelectRepository: (root: string) => void;
   readonly onSelectBranch: (branch: string, repositoryRoot: string | null) => void;
   readonly onOpenGit: (target: CodingWorkbenchGitTarget) => void;
@@ -1106,7 +1107,7 @@ function WorkbenchContextControls(props: WorkbenchContextControlsProps): ReactNo
       root={repositoryRoot}
       branch={branch}
       locked={runIsActive}
-      busy={props.mutationPending || activeWorkspace.switching}
+      busy={props.wait || activeWorkspace.switching}
       onSelect={(root) => {
         props.requestSelection({ kind: "repository", root });
         props.onSelectRepository(root);
@@ -4063,14 +4064,6 @@ function catalogRefreshOf(locationState: WorkbenchExecutionLocationState): Catal
   };
 }
 
-function locationMutationPending(
-  state: CodingWorkbenchRuntimeState,
-  locationState: WorkbenchExecutionLocationState,
-  bindPending = false,
-): boolean {
-  return state.mutation.status === "pending" || locationState.pending || bindPending;
-}
-
 function canStartAtLocation(
   state: CodingWorkbenchRuntimeState,
   locationState: WorkbenchExecutionLocationState,
@@ -4333,8 +4326,10 @@ function renderWorkbenchRepositoryControls(
       runIsActive={runIsActive}
       runWorkspace={props.runWorkspace}
       activeWorkspace={props.activeWorkspace}
-      mutationPending={
-        history.draftHeld === true || locationMutationPending(state, locationState, bindPending)
+      wait={
+        history.draftHeld === true || state.mutation.status === "pending"
+          ? "changing"
+          : locationState.pending || bindPending
       }
       onSelectRepository={props.onSelectRepository}
       onSelectBranch={props.onSelectBranch}

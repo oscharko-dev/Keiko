@@ -201,16 +201,19 @@ function repositoryOptions(
   return [{ ...own, ...unavailable }, ...registered];
 }
 
-/** Workspace lists hold their choices through binding and refresh. */
-function WorkspaceContextSelect({ menuStatus, ...props }: KeikoSelectProps): ReactNode {
-  const t = useCodingWorkbenchTranslate();
-  return (
-    <KeikoSelect
-      {...props}
-      stayOpenWhileBusy
-      menuStatus={menuStatus ?? (props.busy ? t("codingWorkbench.repository.wait") : undefined)}
-    />
-  );
+/**
+ * What the workspace controls wait for. While Keiko reads, opens or switches the workspace (`true`),
+ * an open list stays usable: the window takes a new choice at any time and sends it after the request
+ * it replaces. While the history changes, such as at a run's start, no choice may come in between.
+ */
+export type WorkspaceWait = boolean | "changing";
+
+/** Workspace lists stay open and usable while the workspace is being read. */
+function WorkspaceContextSelect({
+  busy,
+  ...props
+}: Omit<KeikoSelectProps, "busy"> & { readonly busy: WorkspaceWait }): ReactNode {
+  return <KeikoSelect {...props} busy={busy !== false} stayOpenWhileBusy={busy !== "changing"} />;
 }
 
 // The trigger of a chip: the setup form's field, or the composer's compact chip that hugs its
@@ -241,7 +244,7 @@ function chipTrigger(
 interface RepositoryChipProps {
   readonly root: string | null;
   readonly locked: boolean;
-  readonly busy: boolean;
+  readonly busy: WorkspaceWait;
   readonly catalog: CatalogState;
   readonly onSelect: (root: string) => void;
   readonly removal: RepositoryRemoval;
@@ -453,7 +456,7 @@ function BranchChip({
   readonly branch: string | null;
   readonly fresh: boolean;
   readonly locked: boolean;
-  readonly busy: boolean;
+  readonly busy: WorkspaceWait;
   readonly branchState: RepositoryBranchState;
   readonly onSelect: (branch: string) => void;
   readonly t: CodingWorkbenchTranslate;
@@ -509,7 +512,7 @@ function LocationChip({
   readonly location: WorkbenchExecutionLocation | null;
   readonly offered?: readonly WorkbenchExecutionLocation[] | undefined;
   readonly locked: boolean;
-  readonly busy: boolean;
+  readonly busy: WorkspaceWait;
   readonly onSelect: (location: WorkbenchExecutionLocation) => void;
   readonly t: CodingWorkbenchTranslate;
   readonly placement: SelectorPlacement;
@@ -981,7 +984,7 @@ interface CodingWorkbenchRepositorySelectorProps {
   readonly branch: string | null;
   readonly locked: boolean;
   /** Temporary binding work leaves the repository control focusable. */
-  readonly busy?: boolean;
+  readonly busy?: WorkspaceWait;
   readonly onSelect: (root: string) => void;
   readonly onSelectBranch: (branch: string) => void;
   /** Null while the person has not said where to work. */
@@ -1014,7 +1017,7 @@ function LocationSelectorField({
   readonly location: WorkbenchExecutionLocation | null;
   readonly offered: readonly WorkbenchExecutionLocation[] | undefined;
   readonly locked: boolean;
-  readonly busy: boolean;
+  readonly busy: WorkspaceWait;
   readonly onSelect: (location: WorkbenchExecutionLocation) => void;
   readonly placement: SelectorPlacement;
   readonly t: CodingWorkbenchTranslate;
@@ -1053,7 +1056,7 @@ function BranchSelectorField({
   readonly branch: string | null;
   readonly fresh: boolean;
   readonly locked: boolean;
-  readonly busy: boolean;
+  readonly busy: WorkspaceWait;
   readonly state: RepositoryBranchState;
   readonly onSelect: (branch: string) => void;
   readonly placement: SelectorPlacement;
@@ -1200,7 +1203,7 @@ function RepositorySelectorField({
 }: {
   readonly root: string | null;
   readonly locked: boolean;
-  readonly busy: boolean;
+  readonly busy: WorkspaceWait;
   readonly state: RepositorySelectorState;
   readonly onSelect: (root: string) => void;
   readonly placement: SelectorPlacement;

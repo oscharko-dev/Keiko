@@ -75,9 +75,9 @@ export interface KeikoSelectProps {
    */
   readonly busy?: boolean;
   /**
-   * An open menu stays open while `busy`: its rows are held until the wait is over. For a wait that
-   * passes by itself, which must not take the list away from under the person. `disabled` still
-   * closes the menu.
+   * An open menu stays open while `busy`, and a choice in it counts at once. For a read that passes
+   * by itself, which must neither take the list away from under the person nor lose the choice: the
+   * owner of the value has to take a new one at any time. `disabled` still closes the menu.
    */
   readonly stayOpenWhileBusy?: boolean;
   /** A polite line in the open menu that says what is being awaited. */
@@ -327,12 +327,10 @@ function OptionRemoveControl({
 // The trigger takes the focus first, so a confirmation the caller opens gives it back there.
 function optionRemoval(
   onRemoveOption: ((value: string) => void) | undefined,
-  held: boolean,
   returnToTrigger: () => void,
 ): ((value: string) => void) | undefined {
   if (onRemoveOption === undefined) return undefined;
   return (removed): void => {
-    if (held) return;
     returnToTrigger();
     onRemoveOption(removed);
   };
@@ -361,7 +359,6 @@ function withOptionRemoval(
 
 // Keep a removable unavailable option focusable for Delete. It cannot be selected.
 function optionAvailability(
-  held: boolean,
   removable: boolean,
   disabled: boolean | undefined,
 ): {
@@ -371,8 +368,8 @@ function optionAvailability(
 } {
   const unavailable = disabled === true;
   return {
-    "aria-disabled": held || (removable && unavailable) ? true : undefined,
-    "data-disabled": held || unavailable ? "true" : undefined,
+    "aria-disabled": removable && unavailable ? true : undefined,
+    "data-disabled": unavailable ? "true" : undefined,
     disabled: !removable && disabled,
   };
 }
@@ -384,7 +381,6 @@ function optionClass(active: boolean, marked: boolean): string {
 
 function OverflowOptionButton({
   active,
-  held,
   index,
   marked,
   onCommit,
@@ -395,7 +391,6 @@ function OverflowOptionButton({
   setOptionRef,
 }: {
   readonly active: boolean;
-  readonly held: boolean;
   /** The menu holds two choices, so each chosen option carries a check of its own. */
   readonly marked: boolean;
   readonly removable: boolean;
@@ -459,7 +454,7 @@ function OverflowOptionButton({
       aria-selected={selected}
       aria-keyshortcuts={removable ? "Delete" : undefined}
       className={optionClass(active, marked)}
-      {...optionAvailability(held, removable, option.disabled)}
+      {...optionAvailability(removable, option.disabled)}
       onBlur={clearTooltip}
       onClick={() => onCommit(option)}
       onFocus={scheduleTooltip}
@@ -504,7 +499,6 @@ function OverflowOptionButton({
 function KeikoSelectMenuSection({
   activeIndex,
   flatOptions,
-  held,
   marked,
   menuId,
   onCommit,
@@ -517,7 +511,6 @@ function KeikoSelectMenuSection({
 }: {
   readonly activeIndex: number;
   readonly flatOptions: readonly FlatOption[];
-  readonly held: boolean;
   readonly marked: boolean;
   readonly menuId: string;
   readonly onCommit: (option: FlatOption) => void;
@@ -560,7 +553,6 @@ function KeikoSelectMenuSection({
         const row = (
           <OverflowOptionButton
             active={active}
-            held={held}
             index={index}
             key={key}
             marked={marked}
@@ -655,7 +647,6 @@ interface KeikoSelectMenuProps {
   readonly activeIndex: number;
   readonly ariaLabel: string | undefined;
   readonly flatOptions: readonly FlatOption[];
-  readonly held: boolean;
   readonly status: string | undefined;
   readonly announces: boolean;
   readonly menuClassName: string | undefined;
@@ -749,7 +740,6 @@ function KeikoSelectMenu(props: KeikoSelectMenuProps): ReactNode {
           <KeikoSelectMenuSection
             activeIndex={props.activeIndex}
             flatOptions={flatOptions}
-            held={props.held}
             marked={twoChoices}
             key={`${section.label ?? "section"}-${sectionIndex.toString()}`}
             menuId={props.menuId}
@@ -903,14 +893,12 @@ function selectInteraction({
   readonly disabled: boolean;
   readonly busy: boolean;
   readonly stayOpenWhileBusy: boolean;
-  readonly held: boolean;
   readonly locks: boolean;
 } {
   return {
     disabled,
     busy,
     stayOpenWhileBusy,
-    held: busy && stayOpenWhileBusy,
     locks: stayOpenWhileBusy ? disabled : busy,
   };
 }
@@ -1007,10 +995,10 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
     setSearchQuery("");
   }, []);
 
-  // A wait closes an open menu, which would still commit a choice. A menu that outlasts waits holds
-  // its rows instead and closes only for a lock. Other menus keep theirs through `disabled`: some
+  // A wait closes an open menu, which would still commit a choice. A menu that outlasts waits
+  // stays usable and closes only for a lock. Other menus keep theirs through `disabled`: some
   // turn disabled from their own opening (the chat's grounding picker, while it refreshes).
-  const { disabled, busy, stayOpenWhileBusy, held, locks } = selectInteraction(props);
+  const { disabled, busy, stayOpenWhileBusy, locks } = selectInteraction(props);
   useEffect(() => {
     if (!locks) return;
     const focusInMenu = menuRef.current?.contains(document.activeElement) === true;
@@ -1154,13 +1142,13 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
   }, [menuReady, activeIndex, searchPlaceholder]);
 
   function commit(next: FlatOption): void {
-    if (next.disabled || held) return;
+    if (next.disabled) return;
     (next.choice?.onValueChange ?? onValueChange)(next.value);
     closeMenu();
     triggerRef.current?.focus();
   }
 
-  const removeOption = optionRemoval(onRemoveOption, held, () => {
+  const removeOption = optionRemoval(onRemoveOption, () => {
     closeMenu();
     triggerRef.current?.focus();
   });
@@ -1292,7 +1280,6 @@ export default function KeikoSelect(props: KeikoSelectProps): ReactNode {
       activeIndex={activeIndex}
       ariaLabel={ariaLabel}
       flatOptions={flatOptions}
-      held={held}
       status={menuStatus}
       announces={stayOpenWhileBusy}
       menuClassName={menuClassName}
