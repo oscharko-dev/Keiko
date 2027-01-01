@@ -633,6 +633,18 @@ interface ModelRowProps {
   readonly onCapabilityApplied: (model: ModelCapability, observedGeneration: number) => void;
 }
 
+const COST_TEXT = {
+  low: "settings.models.costLow",
+  medium: "settings.models.costMedium",
+  high: "settings.models.costHigh",
+} as const;
+
+const SPEED_TEXT = {
+  fast: "settings.models.speedFast",
+  standard: "settings.models.speedStandard",
+  slow: "settings.models.speedSlow",
+} as const;
+
 function RowFrame({
   busy,
   glyph: Glyph,
@@ -642,7 +654,7 @@ function RowFrame({
   actions,
   testId,
   innerTestId,
-  modelId,
+  model,
   children,
 }: {
   readonly glyph: (typeof Icons)[keyof typeof Icons];
@@ -654,24 +666,51 @@ function RowFrame({
   readonly testId?: string;
   readonly innerTestId?: string;
   /** Names the model a row stands for, so tools can find the row without reading its text. */
-  readonly modelId?: string;
+  readonly model?: ModelCapability;
   readonly children?: ReactNode;
 }): ReactNode {
+  const t = useTranslate();
+  const detailsId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const title = t("settings.models.detailsFor", { model: name });
+  const details =
+    model === undefined ? null : (
+      <Button
+        size="sm"
+        aligned
+        aria-expanded={expanded}
+        aria-controls={expanded ? detailsId : undefined}
+        aria-label={title}
+        onClick={() => setExpanded((open) => !open)}
+      >
+        {name}
+      </Button>
+    );
   return (
-    <li className={styles.cmpModelItem} data-model-row={modelId} aria-busy={busy}>
+    <li className={styles.cmpModelItem} data-model-row={model?.id} aria-busy={busy}>
       <div className={styles.cmpModelRow}>
         <span className={styles.cmpModelGlyph} aria-hidden="true">
           <Glyph size={16} />
         </span>
         <div className={styles.cmpModelText}>
           <div className={styles.cmpModelName} data-row-name="">
-            {name}
+            {model?.kind === "chat" ? details : name}
           </div>
           <div className={styles.cmpModelMeta}>{meta}</div>
         </div>
         <RowStatusLabel status={status} testId={testId} innerTestId={innerTestId} />
         {actions == null ? null : <div className={styles.cmpModelActions}>{actions}</div>}
       </div>
+      {model === undefined || !expanded ? null : (
+        <section id={detailsId} aria-label={title} className={styles.cmpModelDetails}>
+          <div className={styles.cmpModelNoteLine}>
+            {t("settings.models.profile", {
+              cost: t(COST_TEXT[model.costClass]),
+              speed: t(SPEED_TEXT[model.latencyClass]),
+            })}
+          </div>
+        </section>
+      )}
       {children}
     </li>
   );
@@ -691,7 +730,7 @@ function ChatModelRow(
       meta={chatMeta(model, t, locale)}
       status={chatModelStatus(model, readiness, t)}
       testId={`model-status-${model.id}`}
-      modelId={model.id}
+      model={model}
       innerTestId="conv-elig-ok"
       actions={
         <ChatRowActions
@@ -741,7 +780,7 @@ function OtherModelRow({
       meta={otherMeta(model, embeddingModelId, t)}
       status={otherModelStatus(model, embeddingModelId, t)}
       testId={`model-status-${model.id}`}
-      modelId={model.id}
+      model={model}
       innerTestId={otherStatusTestId(model)}
       actions={
         voiceIssue ? (

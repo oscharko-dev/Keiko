@@ -2295,6 +2295,42 @@
     "en": "tool check needed again",
     "de": "Tool-Prüfung erneut nötig"
   },
+  "settings.models.details": {
+    "en": "Details",
+    "de": "Details"
+  },
+  "settings.models.detailsFor": {
+    "en": "Model details for {model}",
+    "de": "Modelldetails für {model}"
+  },
+  "settings.models.profile": {
+    "en": "Cost: {cost} · Speed: {speed}",
+    "de": "Kosten: {cost} · Tempo: {speed}"
+  },
+  "settings.models.costLow": {
+    "en": "Low",
+    "de": "Niedrig"
+  },
+  "settings.models.costMedium": {
+    "en": "Medium",
+    "de": "Mittel"
+  },
+  "settings.models.costHigh": {
+    "en": "High",
+    "de": "Hoch"
+  },
+  "settings.models.speedFast": {
+    "en": "Fast",
+    "de": "Schnell"
+  },
+  "settings.models.speedStandard": {
+    "en": "Standard",
+    "de": "Standard"
+  },
+  "settings.models.speedSlow": {
+    "en": "Slow",
+    "de": "Langsam"
+  },
   "settings.models.metaEmbeddingRole": {
     "en": "The embedding model of every Knowledge Pod",
     "de": "Das Embedding-Modell jedes Knowledge Pods"
