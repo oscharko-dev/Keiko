@@ -6512,6 +6512,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Ask the administrator of your package source for read access.",
   "sourceNotice.offline.title": "The update service is temporarily unavailable",
   "sourceNotice.offline.text": "Try again later.",
+  "sourceNotice.npm": "npm registry",
   "sourceNotice.github": "GitHub Releases",
   "sourceNotice.mirror": "Release mirror",
   "sourceNotice.rate-limited.title": "The package source is limiting requests",

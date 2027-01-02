@@ -6838,6 +6838,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "sourceNotice.access-denied.text": "Bitte die Verwaltung deiner Paketquelle um Leserecht.",
   "sourceNotice.offline.title": "Der Updatedienst ist vorübergehend nicht verfügbar",
   "sourceNotice.offline.text": "Versuche es später erneut.",
+  "sourceNotice.npm": "npm-Paketquelle",
   "sourceNotice.github": "GitHub Releases",
   "sourceNotice.mirror": "Release-Spiegel",
   "sourceNotice.rate-limited.title": "Die Paketquelle begrenzt die Anfragen",

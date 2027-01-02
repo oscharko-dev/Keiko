@@ -34,6 +34,13 @@ export function sessionForDisplay(
   const last = status.lastSession;
   if (status.activeSession !== undefined) return status.activeSession;
   if (last === undefined || report === undefined) return last;
+  // A finished attempt cannot explain a later lookup. Keep active and recovery actions reachable.
+  if (
+    report.packageSourceCause !== undefined &&
+    last.phase !== "restart-required" &&
+    !awaitsFollowUp(last)
+  )
+    return undefined;
   return isOutdatedSession(last, report) ? undefined : last;
 }
 
@@ -92,6 +99,7 @@ export function isManualUpdatePath(
   session: UpdateSessionStatus,
 ): boolean {
   return (
+    report.packageSourceCause === undefined &&
     report.updateAvailable &&
     (report.manualUpdateRequired ||
       (!report.oneClickEligible && !isReleaseImpactPending(report)) ||

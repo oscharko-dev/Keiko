@@ -642,7 +642,10 @@ function SummaryCard({
 }): ReactNode {
   const t = useTranslate();
   const visibleSession = sessionForDisplay(session, report);
-  const showBackupAdvice = report.updateAvailable && visibleSession === undefined;
+  const showBackupAdvice =
+    report.updateAvailable &&
+    visibleSession === undefined &&
+    report.packageSourceCause === undefined;
   const tone = updateTone(report, visibleSession, remediation);
   return (
     <div className="upd-summary" data-tone={tone}>
@@ -1942,12 +1945,20 @@ function portableInstallModeFeedback(
   return undefined;
 }
 
+function updateSourceLabel(report: UpdatePreflightReport, t: I18nTranslate): string | undefined {
+  if (report.releaseSource === "mirror") return t("sourceNotice.mirror");
+  if (report.releaseSource === "github") return t("sourceNotice.github");
+  if (report.registryHost !== undefined) return t("sourceNotice.npm");
+  return undefined;
+}
+
 function checkFeedbackMessage(
   report: UpdatePreflightReport,
   session: UpdateSessionStatus,
   manualInstallState: ManualInstallDisplayState,
   t: I18nTranslate,
 ): string {
+  if (report.packageSourceCause !== undefined) return t("updates.check.unavailable");
   if (manualInstallState === "verified") {
     return t("updates.check.manualInstalled", { version: report.currentVersion });
   }
@@ -2328,11 +2339,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
       {report.packageSourceCause !== undefined && visibleSession === undefined ? (
         // The source refused or could not be reached: the notice replaces the generic next step.
         <PackageSourceNotice
-          source={
-            report.releaseSource === undefined
-              ? undefined
-              : t(`sourceNotice.${report.releaseSource}`)
-          }
+          source={updateSourceLabel(report, t)}
           cause={report.packageSourceCause}
           status={report.packageSourceHttpStatus}
           loginFile=".npmrc (npm)"

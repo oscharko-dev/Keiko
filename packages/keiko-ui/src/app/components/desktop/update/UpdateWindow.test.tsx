@@ -265,6 +265,44 @@ function restoreClipboard(descriptor: PropertyDescriptor | undefined): void {
 }
 
 describe("UpdateWindow", () => {
+  it("shows npm throttling after an earlier session ended", async () => {
+    const report = preflight({
+      updateAvailable: false,
+      status: "degraded",
+      registryStatus: "unavailable",
+      registryHost: "registry.npmjs.org",
+      packageSourceCause: "rate-limited",
+      packageSourceHttpStatus: 429,
+      oneClickEligible: false,
+    });
+    const api = apiFor({
+      report,
+      status: sessionStatus({ lastSession: session({ phase: "failed" }) }),
+    });
+    render(<UpdateWindow api={api} />);
+    expect(await screen.findByText(/npm.*limiting requests/iu)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  });
+
+  it("reports a failed npm target check without manual install advice", async () => {
+    const { candidate, ...report } = preflight({
+      registryStatus: "ok",
+      releaseMetadataStatus: "unavailable",
+      packageSourceCause: "unreachable",
+      releaseSource: "github",
+      oneClickEligible: false,
+      manualUpdateRequired: true,
+    });
+    expect(candidate).toBeDefined();
+    const api = apiFor({ report });
+    render(<UpdateWindow api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByText("Checked just now. Update status could not be verified."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Manual install is still pending/iu)).toBeNull();
+  });
+
   it("names the release mirror and the retry step for a rate limit", async () => {
     const report = preflight({
       packageSourceCause: "rate-limited",
