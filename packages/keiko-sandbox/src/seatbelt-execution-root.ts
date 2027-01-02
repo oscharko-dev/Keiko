@@ -455,6 +455,9 @@ export function nativeWorkspaceSeatbeltRules(filesystem: RuntimeGatewayFilesyste
   const reads = nativeReadRoots(closed);
   const own = [closed.workspaceRoot, closed.privateStateRoot];
   const denied = closed.deniedReadRoots ?? [];
+  // The own roots are allowed again after the denials, so a denial of one of them could not hold.
+  if (own.some((root) => denied.includes(root)))
+    throw new TypeError("native-seatbelt-filesystem-invalid");
   return (
     "(deny file-read* file-write*)" +
     `(allow file-read* ${pathFilters("subpath", [...reads, ...own])} ` +
