@@ -7988,12 +7988,12 @@
         "Fixed: Models: On Windows, private files Keiko writes belong to your account even when it was started as administrator. #5012"
       ],
       "review": {
-        "approvalReference": "pending",
-        "humanApproved": false,
+        "approvalReference": "github-issue-comment:oscharko-dev/Keiko#5012#8307458322",
+        "humanApproved": true,
         "reviewer": "release-owner",
-        "status": "pending",
+        "status": "reviewed",
         "reviewedAt": "2027-01-02",
-        "rationale": "Prepared for the release owner's decision on the 1.18.0 notes. Not approved yet."
+        "rationale": "On 2027-01-02 the repository owner approved the 1.18.0 notes for the npm channel next on a decision card. They cover the changes since 1.15.0, because 1.16.0 and 1.17.0 were not published. The release policy derives a minor: the changes since 1.15.0 hold feat commits."
       },
       "publicationChannel": "next",
       "breakingException": {
