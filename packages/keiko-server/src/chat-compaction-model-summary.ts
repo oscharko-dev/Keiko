@@ -160,7 +160,9 @@ type ModelSummaryCallResult =
   | { readonly kind: "cancelled" }
   | { readonly kind: "unavailable"; readonly error: unknown };
 
-type ModelSummaryResponseMode = "structured" | "legacy";
+// "attempted" asks for the format although nothing proves the deployment honours it, so the prompt
+// carries the schema too and a prose answer still counts.
+type ModelSummaryResponseMode = "structured" | "attempted" | "legacy";
 
 export const SUMMARY_SYSTEM_PROMPT = [
   "You write compact running continuity summaries for a knowledge-work conversation.",
@@ -510,7 +512,7 @@ function modelSummaryFromResponse(
   const parsed = parseStructuredSummary(structured, redactor);
   if (parsed.kind === "invalid") {
     const prose = !unfenced(response.content).startsWith("{");
-    if (responseMode === "legacy" && structured === null && prose) {
+    if (responseMode !== "structured" && structured === null && prose) {
       return (
         legacyModelSummary(record, modelId, response.content, redactor) ??
         failureModelSummary(record, modelId, "invalid", "unsafe-output")
@@ -541,10 +543,13 @@ function asSummaryObject(
   value: NormalizedResponse["structuredOutput"],
 ): NormalizedResponse["structuredOutput"] {
   if (value === null || typeof value.content === "string") return value;
+  const fields = Object.entries(value).filter(([name]) => !NO_SUMMARY_FIELD.test(name));
+  // The list markers written below would hide a role claim from the check on the joined text, so
+  // names and entries are checked as the model wrote them.
+  if (fields.flat(2).some((text) => typeof text === "string" && claimsRole(text))) return value;
+  const content = fields.flatMap(([name, field]) => foreignLines(name, field));
   // Only an answer with text of its own is translated; anything else stays the malformed output.
-  if (Object.entries(value).every(([name, field]) => foreignLines(name, field).length === 0))
-    return value;
-  const content = Object.entries(value).flatMap(([name, field]) => foreignLines(name, field));
+  if (content.length === 0) return value;
   return {
     content: content.join("\n"),
     decisions: [],
@@ -553,6 +558,13 @@ function asSummaryObject(
     debuggingContext: [],
     openThreads: [],
   };
+}
+
+// A version stamp, an error or a refusal is no summary.
+const NO_SUMMARY_FIELD = /version$|^error|^refusal$/iu;
+
+function claimsRole(text: string): boolean {
+  return containsPseudoRoleMarker(stripUnsafeFormatChars(text).normalize("NFKC"));
 }
 
 function foreignLines(name: string, field: unknown): readonly string[] {
@@ -620,7 +632,7 @@ async function callSummaryModel(
   const ask = (mode: ModelSummaryResponseMode): Promise<ModelSummaryCallResult> =>
     callModelWithTimeout(call, input.modelId, mode, correlationId);
   const result = await ask(responseMode);
-  if (responseMode !== "structured" || !refusesRequestShape(result)) {
+  if (responseMode === "legacy" || !refusesRequestShape(result)) {
     return { result, answeredMode: responseMode };
   }
   logSummaryFailure(deps, correlationId, result.error);
@@ -656,7 +668,7 @@ async function callModelWithTimeout(
         stream: false,
         temperature: 0,
         topP: 1,
-        ...(responseMode === "structured" ? { responseFormat: MODEL_SUMMARY_RESPONSE_FORMAT } : {}),
+        ...(responseMode === "legacy" ? {} : { responseFormat: MODEL_SUMMARY_RESPONSE_FORMAT }),
         logContext: { correlationId },
       },
       signal,
@@ -678,9 +690,8 @@ function modelSummaryResponseMode(deps: UiHandlerDeps, modelId: string): ModelSu
   const capability = findConfiguredCapability(config, modelId);
   // Setup can know a model's structured output without ever having stored the request flag. Asking
   // is safe: a refused format is asked again without it.
-  return capability?.supportsResponseFormat === true || capability?.structuredOutput === true
-    ? "structured"
-    : "legacy";
+  if (capability?.supportsResponseFormat === true) return "structured";
+  return capability?.structuredOutput === true ? "attempted" : "legacy";
 }
 
 function buildSummaryPrompt(

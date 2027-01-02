@@ -93,6 +93,18 @@ describe("scheduled chat summaries", () => {
     cancelAll();
   });
 
+  it("replaces a running summary once the history was edited", () => {
+    const outdated = claimChatSummarySlot("a", 1);
+    if (typeof outdated === "string") throw new Error(outdated);
+    expect(claimChatSummarySlot("a", 1)).toBe("running");
+    const current = claimChatSummarySlot("a", 2);
+    expect(outdated.signal.aborted).toBe(true);
+    outdated.release();
+    expect(current).not.toBeTypeOf("string");
+    expect(claimChatSummarySlot("a", 2)).toBe("running");
+    cancelAll();
+  });
+
   it("holds one slot per chat and reports when all are taken", () => {
     for (const chat of chats) slot(chat);
     expect(claimChatSummarySlot("e")).toBe("full");

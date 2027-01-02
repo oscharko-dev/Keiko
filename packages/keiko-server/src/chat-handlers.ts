@@ -2460,10 +2460,10 @@ function scheduleCompactionModelSummary(
   correlationId: string | undefined,
 ): void {
   if (input.compaction === undefined) return;
-  const slot = claimChatSummarySlot(input.chatId);
-  if (slot === "running") return;
-  if (slot === "full") {
-    logSkippedCompactionSummary(deps, correlationId);
+  const revision = input.compaction.conversationCoverage?.historyRevision;
+  const slot = claimChatSummarySlot(input.chatId, revision);
+  if (typeof slot === "string") {
+    logSkippedCompactionSummary(deps, correlationId, `summary-${slot}`);
     return;
   }
   const handle = setImmediate(() => {
@@ -2481,7 +2481,11 @@ function scheduleCompactionModelSummary(
   handle.unref();
 }
 
-function logSkippedCompactionSummary(deps: UiHandlerDeps, correlationId: string | undefined): void {
+function logSkippedCompactionSummary(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  code: "summary-running" | "summary-full",
+): void {
   emitServerDiagnostic(deps.diagnostics, {
     timestamp: new Date().toISOString(),
     correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
@@ -2489,7 +2493,7 @@ function logSkippedCompactionSummary(deps: UiHandlerDeps, correlationId: string 
     source: "chat.compaction.model-summary",
     errorClass: "SummarySkipped",
     message: "server-operation-failed",
-    code: "summary-slots-busy",
+    code,
   });
 }
 

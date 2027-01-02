@@ -93,7 +93,10 @@ export async function callChatCompactionModel(
 // result still holds after later turns, and a call waiting out a rate limit holds only its own chat's
 // slot.
 const MAX_SCHEDULED_SUMMARIES = 4;
-const scheduledSummaries = new Map<string, AbortController>();
+const scheduledSummaries = new Map<
+  string,
+  { readonly controller: AbortController; readonly historyRevision: number | undefined }
+>();
 
 export interface ChatSummarySlot {
   readonly signal: AbortSignal;
@@ -102,19 +105,29 @@ export interface ChatSummarySlot {
 
 /** Stops the chat's scheduled summary when the chat is gone. */
 export function cancelScheduledChatSummary(chatId: string): void {
-  scheduledSummaries.get(chatId)?.abort();
+  scheduledSummaries.get(chatId)?.controller.abort();
   scheduledSummaries.delete(chatId);
 }
 
-export function claimChatSummarySlot(chatId: string): ChatSummarySlot | "running" | "full" {
-  if (scheduledSummaries.has(chatId)) return "running";
+export function claimChatSummarySlot(
+  chatId: string,
+  historyRevision?: number,
+): ChatSummarySlot | "running" | "full" {
+  const running = scheduledSummaries.get(chatId);
+  if (running !== undefined) {
+    if (running.historyRevision === historyRevision) return "running";
+    // An edited history makes the running summary unusable; it must not hold up the new one.
+    cancelScheduledChatSummary(chatId);
+  }
   if (scheduledSummaries.size >= MAX_SCHEDULED_SUMMARIES) return "full";
   const controller = new AbortController();
-  scheduledSummaries.set(chatId, controller);
+  scheduledSummaries.set(chatId, { controller, historyRevision });
   return {
     signal: controller.signal,
     release: (): void => {
-      if (scheduledSummaries.get(chatId) === controller) scheduledSummaries.delete(chatId);
+      if (scheduledSummaries.get(chatId)?.controller === controller) {
+        scheduledSummaries.delete(chatId);
+      }
     },
   };
 }
