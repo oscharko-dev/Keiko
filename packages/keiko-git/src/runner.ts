@@ -1509,7 +1509,7 @@ async function networkTarget(
     return await addressDestination(read, name);
   }
   const found = await remoteDestination(read, options.cwd, name, command === "push");
-  return found && { ...found, alias: name, dispatchAlias: name };
+  return found && { ...found, alias: name, dispatchAlias: name, repository: options.cwd };
 }
 
 async function networkRemote(
@@ -1624,10 +1624,14 @@ function machineTransferPlan(
   args: readonly string[],
   { target, checkout, env, transport }: MachineDispatch,
 ): { readonly split: boolean; readonly child: NodeJS.ProcessEnv } {
-  const isolated =
-    !checkout && /^https?:\/\//iu.test(target?.url ?? "") ? gitEnv().GIT_CONFIG_GLOBAL : undefined;
-  const child = { ...env, GIT_CONFIG_GLOBAL: isolated, ...transport.env };
-  const split = isolated !== undefined && args[0] === "clone" && !args.includes("--no-checkout");
+  // The account's file applies to the transfer as it does for Git; the settings handed over decide
+  // proxy and certificate. A clone's files are checked out in a second step without them.
+  const child = { ...env, ...transport.env };
+  const split =
+    !checkout &&
+    /^https?:\/\//iu.test(target?.url ?? "") &&
+    args[0] === "clone" &&
+    !args.includes("--no-checkout");
   return { child, split };
 }
 

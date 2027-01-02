@@ -371,9 +371,7 @@ describe("git repository routes", () => {
       expect(capture.env.GIT_ASKPASS).not.toBe("/tmp/unsafe-askpass");
       expect(capture.env.SSH_ASKPASS).not.toBe("/tmp/unsafe-ssh-askpass");
       expect(capture.env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
-      expect(capture.env.GIT_CONFIG_GLOBAL).toBe(
-        process.platform === "win32" ? "NUL" : "/dev/null",
-      );
+      expect(capture.env.GIT_CONFIG_GLOBAL).toBeUndefined();
       const conversion = JSON.parse(
         readFileSync(capturePath + ".checkout", "utf8"),
       ) as typeof capture;

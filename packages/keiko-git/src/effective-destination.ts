@@ -1,9 +1,9 @@
 import type { GitProcessResult } from "./types.js";
 
 /**
- * Where Git itself connects for a remote. A transfer over HTTP(S) runs with the global
- * configuration switched off, so the person's `url.<base>.insteadOf` and `pushInsteadOf` rewrites
- * are resolved here, in the configuration Git reads, and handed to the transfer as one exact rule.
+ * Where Git itself connects for a remote. The person's `url.<base>.insteadOf` and `pushInsteadOf`
+ * rewrites are resolved here, in the configuration Git reads, so that routing, certificate and
+ * credentials are decided for that address, and handed to the transfer as one exact rule.
  */
 export interface EffectiveDestination {
   readonly url: string;

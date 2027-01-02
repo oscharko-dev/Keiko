@@ -25,6 +25,7 @@ let proxy: string;
 let url: string;
 const servers: Server[] = [];
 const requests: string[] = [];
+const companyHeaders: string[] = [];
 const options = {
   timeoutMs: 10000,
   maxBytes: 32768,
@@ -106,9 +107,11 @@ beforeEach(async () => {
   );
   fixtureGit("clone", "--bare", "--", repo, join(root, "app.git"));
   requests.length = 0;
+  companyHeaders.length = 0;
   proxy = await listen(
     createServer((req, res) => {
       requests.push(req.url ?? "");
+      companyHeaders.push(String(req.headers["x-company"] ?? ""));
       void handleTransfer(req, res).catch(() => res.destroy());
     }),
   );
@@ -248,6 +251,40 @@ it.each([
   expect(requests.length).toBeGreaterThan(0);
 });
 
+describe("the account's own transport settings", () => {
+  it.each([
+    ["in the global file", "[http]\n extraHeader = X-Company: gate\n"],
+    ["URL-scoped", `[http "URL"]\n extraHeader = X-Company: gate\n`],
+    ["in an included file", "[include]\n path = company\n"],
+  ])("sends an extra header set %s", async (_name, text) => {
+    writeFileSync(join(root, "company"), "[http]\n extraHeader = X-Company: gate\n");
+    writeFileSync(
+      join(root, ".gitconfig"),
+      `[http]\n proxy = ${proxy}\n${text.replace("URL", url)}`,
+    );
+    const result = await defaultGitNetworkProcessRunner(["fetch", "origin"], {
+      ...options,
+      cwd: repo,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(companyHeaders).toContain("gate");
+  });
+
+  it.each([
+    ["an included file", "[include]\n path = company\n"],
+    ["a file included for this repository", `[includeIf "gitdir/i:**/repo/**"]\n path = company\n`],
+  ])("uses the proxy of %s", async (_name, text) => {
+    writeFileSync(join(root, "company"), `[http]\n proxy = ${proxy}\n`);
+    writeFileSync(join(root, ".gitconfig"), text);
+    const result = await defaultGitNetworkProcessRunner(["fetch", "origin"], {
+      ...options,
+      cwd: repo,
+    });
+    expect(result.transportSource).toBe("git-config");
+    expect(requests.some((request) => request.startsWith("http"))).toBe(true);
+  });
+});
+
 it.each(["", "direct"])("keeps a deliberate bypass (%s)", async (mode) => {
   const section = mode === "" ? 'remote "origin"' : "http";
   writeFileSync(
@@ -267,8 +304,8 @@ it.each(["", "direct"])("keeps a deliberate bypass (%s)", async (mode) => {
 });
 
 it("ignores includes and proxy settings from the checkout", async () => {
-  writeFileSync(join(root, "included"), `[http]\n proxy = ${proxy}\n`);
-  writeFileSync(join(root, ".gitconfig"), "[include]\n path = included\n");
+  writeFileSync(join(repo, ".git", "included"), `[http]\n proxy = ${proxy}\n`);
+  fixtureGit("config", "include.path", "included");
   fixtureGit("config", "http.proxy", proxy);
   expect((await fetchSettings()).transportSource).toBe("none");
   expect(requests).toEqual([]);
@@ -754,13 +791,14 @@ describe("the person's address rewrites", () => {
     },
   );
 
-  it("refuses a checkout rule that would lead elsewhere than the decided address", async () => {
+  it("reaches the decided address although the checkout names another one", async () => {
     rules(`[url "${url}"]\n insteadOf = ${old}`);
     fixtureGit("remote", "set-url", "origin", old);
     fixtureGit("config", `url.${url}-elsewhere.insteadOf`, old);
     const result = await run(["fetch", "origin"]);
-    expect(result.transportSource).toBe("unavailable");
-    expect(requests).toEqual([]);
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(requests[0]).toContain(url + "/info/refs");
+    expect(requests.some((request) => request.includes("-elsewhere"))).toBe(false);
   });
 
   it("clones through a conditional rule of the destination's place, as Git does", async () => {

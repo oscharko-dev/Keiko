@@ -28,6 +28,8 @@ export interface GitTransportTarget {
   readonly url: string;
   readonly alias?: string | undefined;
   readonly dispatchAlias?: string | undefined;
+  /** The checkout of a named remote: the account's conditional includes are judged from there. */
+  readonly repository?: string | undefined;
   /** The stored address `url` was rewritten from; the transfer gets exactly this one rule. */
   readonly rewrittenFrom?: string | undefined;
 }
@@ -83,7 +85,7 @@ function hostProbe(
   return async (query) => {
     const timeoutMs = options.timeoutMs - (performance.now() - started);
     if (timeoutMs <= 0) refused();
-    const result = await run(env)(["config", "--no-includes", "--null", ...query], {
+    const result = await run(env)(["config", "--includes", "--null", ...query], {
       cwd: options.cwd,
       timeoutMs,
       maxBytes: 64 * 1024,
@@ -218,9 +220,41 @@ function withoutPassword(url: string): { readonly key: string; readonly secrets:
   return { key: parsed.href, secrets };
 }
 
+// The account's own file as Git reads it inside this checkout, conditional includes and all. The
+// checkout's file is not part of the answer.
+async function accountInCheckout(
+  own: Probe,
+  url: string,
+  alias: string | undefined,
+): Promise<{ readonly values: Settings; readonly remote: string | undefined }> {
+  const global: Probe = (query) => own(["--global", ...query]);
+  return {
+    values: readHttp(await global(["--get-urlmatch", "http", url])),
+    remote: await remoteProxy(global, alias),
+  };
+}
+
+async function namedSettings(
+  url: string,
+  alias: string | undefined,
+  read: Probe,
+  own: Probe | undefined,
+): Promise<Settings> {
+  const values = readHttp(await read(["--get-urlmatch", "http", url]));
+  let remote = await remoteProxy(read, alias);
+  if (own !== undefined) {
+    const account = await accountInCheckout(own, url, alias);
+    for (const [name, value] of account.values) values.set(name, value);
+    remote = account.remote ?? remote;
+  }
+  if (remote !== undefined) values.set("proxy", remote);
+  return values;
+}
+
 async function forDestination(
   target: GitTransportTarget,
   read: Probe,
+  own: Probe | undefined,
   env: NodeJS.ProcessEnv,
   policy: MachineGitTransport,
 ): Promise<MachineSettings> {
@@ -229,9 +263,7 @@ async function forDestination(
   validateTarget(url, target.rewrittenFrom !== undefined);
   const { key } = withoutPassword(url);
   const governed = policy.governed?.(key);
-  const values = readHttp(await read(["--get-urlmatch", "http", key]));
-  const remote = await remoteProxy(read, alias);
-  if (remote !== undefined) values.set("proxy", remote);
+  const values = await namedSettings(key, alias, read, own);
   const count = values.size;
   const source = policySource(applyGoverned(values, governed), count);
   // An empty override also blocks a checkout's remote proxy from outranking the route.
@@ -301,7 +333,11 @@ async function resolveRoutes(
     );
     const routes = await targets.reduce<Promise<MachineSettings[]>>(async (pending, target) => {
       const previous = await pending;
-      const next = await forDestination(target, read, env, policy);
+      const own =
+        target.repository === undefined
+          ? undefined
+          : hostProbe(run, { ...options, cwd: target.repository }, env);
+      const next = await forDestination(target, read, own, env, policy);
       return [...previous, next];
     }, Promise.resolve([]));
     return childSettings(routes);

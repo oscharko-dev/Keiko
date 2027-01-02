@@ -234,7 +234,7 @@ sends a proxy credential; proxy authentication stays unsupported (#4879).
 A machine transfer carries no connector grant. Git's `url.<base>.insteadOf` and `pushInsteadOf`
 rewrites still apply: Keiko resolves the effective address as Git does, decides routing, CA, proxy
 and credentials for that address, and hands the transfer exactly one rule that maps the stored
-address to it, because an HTTP(S) transfer runs without the global configuration. A stored address
+address to it. A stored address
 that carries a password is never rewritten to another one. The connected clone keeps ignoring
 rewrites, so a connection token never follows one.
 
@@ -242,8 +242,10 @@ For the proxy, what the person set in Git wins: a proxy in the system or global 
 named remote, is used as Git uses it, ahead of Keiko's and of the proxy variables, and an empty one
 keeps a direct connection. Keiko's egress proxy applies where Git names none. Keiko's bypass list and
 company certificate apply either way; a bypass is explicit even when the account would otherwise use
-a proxy. Git resolves its direct system and global entries with includes off in a fresh directory
-outside the checkout. A proxy login from the variables is added only to the same proxy. The checkout's
+a proxy. The account's own Git file applies to the transfer as it does for Git itself, so client
+certificates, extra headers and verification settings keep working. Keiko reads proxy and certificate
+entries from the system and account files, following their includes, and the conditional ones as the
+checkout matches them. A proxy login from the variables is added only to the same proxy. The checkout's
 own settings do not choose the proxy of the transfer's address and remote: a repository is not trusted
 with a connection. A proxy set only there is not used; set it in the user or system Git
 configuration. The adapter accepts

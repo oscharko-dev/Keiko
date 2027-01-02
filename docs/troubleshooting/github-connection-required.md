@@ -26,7 +26,7 @@ A transfer that uses a GitHub connection gets its proxy and certificate authorit
 When Git uses the computer's own sign-in or reads anonymously, a proxy named in the system or user
 Git files is used first, and Keiko's egress proxy applies where Git names none. An empty proxy value
 requests a direct connection. Keiko's bypass list and company certificate apply in both cases. Keiko
-reads the Git entries without following includes.
+follows includes in those files, and your own Git file applies to the transfer as it does for Git.
 
 A proxy set only in the repository's own configuration is not used. Set it in the user or system Git
 configuration.

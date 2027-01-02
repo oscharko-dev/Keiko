@@ -1322,12 +1322,14 @@ interface SpawnRecord {
 }
 
 function expectSpawnFloor(record: SpawnRecord): void {
-  const settings = record.args.includes("--no-includes");
+  const settings = ["--includes", "--no-includes"].some((flag) => record.args.includes(flag));
   const helperDiscovery = settings && record.args.includes("--show-scope");
   const transfer = record.args.includes("fetch") || record.args.includes("pull");
   // Only the bounded settings reads can read system configuration. Both remote
   // operations restore isolation; every phase retains the same credential/secret floor.
-  expect(record.env.GIT_CONFIG_NOSYSTEM).toBe(settings ? "0" : "1");
+  // The account's file read inside the checkout needs no system configuration.
+  const system = settings && !record.args.includes("--global");
+  expect(record.env.GIT_CONFIG_NOSYSTEM).toBe(system ? "0" : "1");
   if (helperDiscovery) {
     expect(record.args.slice(-6)).toEqual([
       "config",
@@ -1350,8 +1352,8 @@ function expectSpawnFloor(record: SpawnRecord): void {
   expect(record.env.GIT_SSH_COMMAND).toContain("StrictHostKeyChecking=yes");
   expect(record.env.GIT_SSH_COMMAND).toContain("NumberOfPasswordPrompts=0");
   expect(record.env.GIT_ASKPASS).not.toBe("/tmp/unsafe-askpass");
-  // An HTTP(S) transfer runs without the account's file; its settings are passed in.
-  expect(record.env.GIT_CONFIG_GLOBAL).toBe(transfer ? "/dev/null" : undefined);
+  // The account's own file applies; no GIT_CONFIG_* of the caller is inherited.
+  expect(record.env.GIT_CONFIG_GLOBAL).toBeUndefined();
 }
 
 describe("git process env factories", () => {
@@ -1460,11 +1462,13 @@ describe("git process env factories", () => {
           "settings",
           "settings",
           "settings",
+          "settings",
+          "settings",
           transfer,
         ];
         expect(
           records.map((record) =>
-            record.args.includes("--no-includes")
+            record.args.includes("--no-includes") || record.args.includes("--includes")
               ? "settings"
               : record.args.find((arg) =>
                   ["symbolic-ref", "config", "remote", "fetch", "pull"].includes(arg),

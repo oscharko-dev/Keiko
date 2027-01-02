@@ -183,8 +183,10 @@ describe("credential admission cannot masquerade as remote success (#4411 review
       timeoutMs: 100,
       maxBytes: 1024,
     });
-    expect(spawned).toHaveLength(6);
-    expect(timers.mock.calls.map((call) => call[1])).toEqual([100, 100, 100, 100, 100, 20]);
+    expect(spawned).toHaveLength(8);
+    expect(timers.mock.calls.map((call) => call[1])).toEqual([
+      100, 100, 100, 100, 100, 100, 100, 20,
+    ]);
     expect(classifyGitRemoteFailure(result)).toBe("none");
   });
 
@@ -199,7 +201,7 @@ describe("credential admission cannot masquerade as remote success (#4411 review
       timeoutMs: 100,
       maxBytes: 1024,
     });
-    expect(spawned).toHaveLength(5);
+    expect(spawned).toHaveLength(7);
     expect(result).toMatchObject({ timedOut: true, aborted: false, truncated: true });
     expect(result.refusal).toBeUndefined();
     expect(classifyGitRemoteFailure(result)).toBe("timeout");
@@ -218,7 +220,7 @@ describe("credential admission cannot masquerade as remote success (#4411 review
       maxBytes: 1024,
       abortSignal: controller.signal,
     });
-    expect(spawned).toHaveLength(5);
+    expect(spawned).toHaveLength(7);
     expect(result.refusal).toBeUndefined();
     expect(classifyGitRemoteFailure(result)).toBe("cancelled");
     expect(result.stdout + result.stderr).toBe("");
@@ -233,8 +235,8 @@ describe("credential admission cannot masquerade as remote success (#4411 review
         timeoutMs: 5_000,
         maxBytes: 1024,
       });
-      expect(spawned).toHaveLength(6);
-      expect(spawned[5]).toContain("fetch");
+      expect(spawned).toHaveLength(8);
+      expect(spawned[7]).toContain("fetch");
       expect(result).toMatchObject({ exitCode: 0, credentialHelperSource: "none" });
       expect(classifyGitRemoteFailure(result)).toBe("none");
     },
@@ -253,8 +255,8 @@ describe("credential admission cannot masquerade as remote success (#4411 review
         timeoutMs: 5_000,
         maxBytes: 1024,
       });
-      expect(spawned).toHaveLength(5);
-      expect(spawned[4]).toContain("--show-scope");
+      expect(spawned).toHaveLength(7);
+      expect(spawned[6]).toContain("--show-scope");
       expect(network.exitCode).not.toBe(0);
       expect(network).toMatchObject({
         refusal: "credential-discovery-unavailable",
