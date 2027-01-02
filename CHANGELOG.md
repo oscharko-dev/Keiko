@@ -75,6 +75,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Command line: Models list shows the models of the configuration file you name with --config or KEIKO_CONFIG_FILE. #5067
 - Command line: Models, run and evidence accept both help flags. #5067
 - Command line: The run command now prints the explanation of an explain-plan task, also with evidence disabled. #5067
+- Chat and Coding Workbench: The message box is now the same in both and calmer: three lines high at rest, quiet icon buttons, Skills and Connectors directly in the row when there is room, and a shield that shows the access mode. #5012
+- Coding Workbench: Location, project and branch stand in a strip above the message box, also while a task runs. In a narrow window the branch moves into the “…” menu of the strip. #5012
 
 ### Fixed
 
@@ -184,6 +186,9 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: A click on a model menu that moves while Keiko reloads now opens it. #5071
 - Chat: The Activity Log now records why an answer used your message without extra conversation history when that history could not fit. #5071
 - Chat: Keiko again summarises long conversations with GPT-5 models served through LiteLLM; the model no longer refuses the request and leaves Keiko with its rule-based replacement. #5012
+- Chat: When a model’s rate limit is reached, Keiko now waits and asks for the conversation summary again instead of giving up at once. #5012
+- Chat: Keiko keeps the summary a model writes even when it is wrapped in a code block, contains code, has more than ten lines or has a single entry Keiko cannot use. #5012
+- Chat: Keiko now summarises long conversations also with models that refuse a fixed answer format. #5012
 - Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887
 - Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
 - Knowledge Pods: When an answer needs several facts and the link between them is missing in the documents, Keiko asks the model to say so instead of guessing. #4931
@@ -337,6 +342,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Windows: Model activation can be saved when a long data folder pushes the temporary file past the usual path length. #5012
 - Windows: Model settings saved while running as administrator belong to you, so they work after a normal restart. #5012
 - Knowledge Pods: An answer that writes the source’s name into its citation, such as [1, Lastenheft], shows its sources again. #5012
+- Chat and Coding Workbench: After you choose a skill from the button in the message box, the keyboard focus moves to the chosen skill instead of being lost. #5012
+- Chat and Coding Workbench: In a very low window the message box shrinks to one line, so the conversation stays visible. #5012
 
 ### Known limits
 
