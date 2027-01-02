@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "cb772aaab4d4b2cc296d3f9f648208f1ddc3c891b979716cd06b3b900614cec7",
+    "catalogDigest": "2f656c26ebc266ce5087dc96050e2be1ee82d6e32924174a1b0d05e414a77043",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4135,7 +4135,7 @@
         "proofIds": ["chat.git.write.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:68",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:403"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:406"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -160580,7 +160580,7 @@
     {
       "op": "chat.git.write",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:607",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:610",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

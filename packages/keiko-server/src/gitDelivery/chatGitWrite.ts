@@ -333,8 +333,11 @@ const SYNC_OUTCOME_ERROR_KIND: Partial<Readonly<Record<SyncOutcome, ActivityLogE
 };
 
 // The Git Delivery kernel's reasons that name their own error class, read the same way.
-const KERNEL_REASON_ERROR_KIND: Partial<Readonly<Record<KernelReason, ActivityLogErrorKind>>> = {
+export const KERNEL_REASON_ERROR_KIND: Partial<
+  Readonly<Record<KernelReason, ActivityLogErrorKind>>
+> = {
   "transport-unavailable": "unavailable",
+  "sign-in-waiting": "timeout",
   "remote-unreachable": "unavailable",
   "no-answer": "unavailable",
   "network-failure": "unavailable",

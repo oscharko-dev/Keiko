@@ -14,15 +14,17 @@ const TRACE_LINE = /^\d{2}:\d{2}:\d{2}\.\d{6} \S+:\d+ /u;
 const ASKED = /<= Recv header: HTTP\/[\d.]+ 401\b/u;
 const SENT = /=> Send header: authorization:/iu;
 
-/** One run's stderr, fed in chunks. */
-export function createSignInWatch(): {
+export interface SignInWatch {
   readonly read: (chunk: string) => void;
   readonly waiting: () => boolean;
-} {
+}
+
+/** One run's stderr, fed in chunks. */
+export function createSignInWatch(): SignInWatch {
   let waiting = false;
   let rest = "";
   return {
-    read: (chunk) => {
+    read: (chunk): void => {
       const lines = (rest + chunk).split("\n");
       rest = lines.pop() ?? "";
       for (const line of lines) {
@@ -30,7 +32,7 @@ export function createSignInWatch(): {
         else if (SENT.test(line)) waiting = false;
       }
     },
-    waiting: () => waiting,
+    waiting: (): boolean => waiting,
   };
 }
 

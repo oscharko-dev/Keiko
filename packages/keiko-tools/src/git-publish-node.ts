@@ -69,6 +69,7 @@ import {
 } from "./exec.js";
 import {
   createSignInWatch,
+  type SignInWatch,
   SIGN_IN_TRACE_ENV,
   withoutSignInTrace,
 } from "./git-push-sign-in-watch.js";
@@ -223,10 +224,7 @@ async function runPushExec(
 }
 
 // A push that ran out of time while Git waited for the sign-in is not a network fault.
-function namingSignIn(
-  exec: GitPublishExecResult,
-  signIn: ReturnType<typeof createSignInWatch>,
-): GitPublishExecResult {
+function namingSignIn(exec: GitPublishExecResult, signIn: SignInWatch): GitPublishExecResult {
   return exec.errorCode === "timeout" && signIn.waiting()
     ? { ...exec, rejectionReason: "sign-in-waiting" }
     : exec;
@@ -257,7 +255,7 @@ function runPublishGit(
 function observeTransfer(
   ctx: RunContext,
   transfer: { started: boolean },
-  signIn: ReturnType<typeof createSignInWatch>,
+  signIn: SignInWatch,
 ): RunContext {
   const { spawn } = ctx.runDeps;
   const watch: SpawnFn = (command, args, options) => {

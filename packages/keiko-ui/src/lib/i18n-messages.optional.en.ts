@@ -1128,7 +1128,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.transportUnusable":
     "Git could not use the proxy or certificate settings. Nothing was sent.",
   "chat.git.reason.signInWaiting":
-    "Git was still waiting for your sign-in, so Keiko stopped the push. Confirm the system window if one is open, or connect your GitHub server in Keiko, then try again.",
+    "Git was still waiting for your sign-in, so Keiko stopped the push. Confirm the system window if one is open, or, for a GitHub server, connect it in Keiko, then try again.",
   "chat.git.reason.noAnswer":
     "The server's answer didn't arrive. The commits may already be there. Fetch before you push again.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
@@ -4377,7 +4377,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Nothing was sent. Check the proxy and certificate settings of Git and of Keiko, then try again.",
   "gitClientWindow.send.sign-in-waiting.title": "Git was still waiting for your sign-in",
   "gitClientWindow.send.sign-in-waiting.body":
-    "Keiko stopped the push. Your commits are safe on this computer. Confirm the system window if one is open, or connect your GitHub server in Keiko, then try again.",
+    "Keiko stopped the push. Your commits are safe on this computer. Confirm the system window if one is open, or, for a GitHub server, connect it in Keiko, then try again.",
   "gitClientWindow.send.server-unreachable.title": "The server could not be reached",
   "gitClientWindow.send.server-unreachable.body":
     "Your commits are safe on this computer. Check the network, then try again.",
@@ -7408,7 +7408,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.transportUnusable":
     "the proxy or certificate settings could not be used",
   "gitClientWindow.sync.rejection.signInWaiting":
-    "Git was still waiting for your sign-in. Confirm the system window or connect your GitHub server in Keiko",
+    "Git was still waiting for your sign-in. Confirm the system window or, for a GitHub server, connect it in Keiko",
   "gitClientWindow.sync.rejection.noAnswer":
     "the server's answer didn't arrive. Fetch before you push again",
   "gitClientWindow.sync.rejection.unknown": "the remote rejected the push",

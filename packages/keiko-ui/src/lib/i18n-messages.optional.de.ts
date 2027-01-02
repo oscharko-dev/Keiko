@@ -1186,7 +1186,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.transportUnusable":
     "Git konnte die Proxy- oder Zertifikatseinstellungen nicht verwenden. Es wurde nichts gesendet.",
   "chat.git.reason.signInWaiting":
-    "Git hat noch auf deine Anmeldung gewartet, deshalb hat Keiko den Push beendet. Bestätige ein offenes Systemfenster oder verbinde deinen GitHub-Server in Keiko und versuche es erneut.",
+    "Git hat noch auf deine Anmeldung gewartet, deshalb hat Keiko den Push beendet. Bestätige ein offenes Systemfenster oder verbinde bei einem GitHub-Server diesen in Keiko und versuche es erneut.",
   "chat.git.reason.noAnswer":
     "Die Antwort des Servers fehlt. Die Commits sind vielleicht schon dort. Rufe den Stand ab, bevor du erneut pushst.",
   "chat.git.reason.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
@@ -4605,7 +4605,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Es wurde nichts gesendet. Prüfe die Proxy- und Zertifikatseinstellungen von Git und von Keiko und versuche es erneut.",
   "gitClientWindow.send.sign-in-waiting.title": "Git hat noch auf deine Anmeldung gewartet",
   "gitClientWindow.send.sign-in-waiting.body":
-    "Keiko hat den Push beendet. Deine Commits sind auf diesem Computer sicher. Bestätige ein offenes Systemfenster oder verbinde deinen GitHub-Server in Keiko und versuche es erneut.",
+    "Keiko hat den Push beendet. Deine Commits sind auf diesem Computer sicher. Bestätige ein offenes Systemfenster oder verbinde bei einem GitHub-Server diesen in Keiko und versuche es erneut.",
   "gitClientWindow.send.server-unreachable.title": "Der Server ist nicht erreichbar",
   "gitClientWindow.send.server-unreachable.body":
     "Deine Commits sind auf diesem Computer sicher. Prüfe das Netzwerk und versuche es dann erneut.",
@@ -7760,7 +7760,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.transportUnusable":
     "die Proxy- oder Zertifikatseinstellungen waren nicht nutzbar",
   "gitClientWindow.sync.rejection.signInWaiting":
-    "Git hat noch auf deine Anmeldung gewartet. Bestätige das Systemfenster oder verbinde deinen GitHub-Server in Keiko",
+    "Git hat noch auf deine Anmeldung gewartet. Bestätige das Systemfenster oder verbinde bei einem GitHub-Server diesen in Keiko",
   "gitClientWindow.sync.rejection.noAnswer":
     "die Antwort des Servers fehlt. Rufe den Stand ab, bevor du erneut pushst",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
