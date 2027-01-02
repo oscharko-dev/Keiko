@@ -2326,7 +2326,11 @@
                 may take three quarters of the space below the header instead of half; in a narrow
                 or low window it may take all but a strip of the conversation, and the composer
                 below the card gives way first. Only a very low window with a title of several
-                lines, or with a message above the card, needs a scroll to the answers.
+                lines, or with a message above the card, needs a scroll to the answers. In a window
+                lower than 288 px, as a small screen leaves at 200 % zoom, the dock takes exactly
+                the space below the header: the conversation and the composer give way. Only where
+                such a window is also narrower than 380 px and lower than 240 px do answers that
+                carry the part shown scroll with the card.
               </li>
               <li>
                 A yes is offered only for what the person could see. While the end of the card has

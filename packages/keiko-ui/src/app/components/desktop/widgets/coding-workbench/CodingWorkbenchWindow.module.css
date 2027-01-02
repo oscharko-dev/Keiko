@@ -854,6 +854,36 @@ output.helpText {
   }
 }
 
+/* In a very short window, as at 200 % zoom on a small screen, that room is more than the whole
+   dock. The decision then takes exactly the dock and the transcript's place, so its answers stay
+   inside the window; the composer follows below it. */
+@container (max-height: 18rem) {
+  .session:has(.cmpDockNotices:is([data-decision="true"], [data-decision="notice"])) {
+    --workbench-dock-share: 100%;
+    --workbench-stream-floor: 0px;
+  }
+
+  /* A definite height, so the dock below can take exactly all of it. */
+  .composerDock:has(.cmpDockNotices:is([data-decision="true"], [data-decision="notice"])) {
+    block-size: 100%;
+  }
+
+  /* Outranks the room the dock otherwise keeps for its answers and their messages. */
+  .session .cmpDockNotices[data-decision]:is([data-decision="true"], [data-decision="notice"]) {
+    flex: 0 0 100%;
+    min-block-size: 0;
+  }
+}
+
+/* In a narrow window that is low as well, answers that carry the part shown are taller than the
+   dock. Pinned, they would stay cut and focus would not bring them up, so there they scroll with the
+   card. Anywhere else they stay pinned. */
+@container (max-width: 380px) and (max-height: 15rem) {
+  .cmpDockNotices[data-decision="true"] .cmpDecisionAnswers:has([data-part-shown]) {
+    position: static;
+  }
+}
+
 /* In a decision card nothing scrolls on its own: the card is read in one piece, so "Read on" leads
    past every line before a yes is offered. The shared message and diff classes follow the same rule
    in globals.css. */

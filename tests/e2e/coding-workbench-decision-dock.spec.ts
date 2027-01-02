@@ -690,3 +690,80 @@ for (const { width, height } of SMALL_WINDOWS) {
     await expect(note).toHaveText("Angezeigt: Teil 30 von 30. Betroffene Dateien: 30.");
   });
 }
+
+// A small screen at 200 % zoom leaves a window too short for a card, its answers and the composer.
+for (const decision of DECISIONS) {
+  test(`${decision.name}: every answer can be brought into view 450x380 @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width: 450, height: 380 });
+    const fixture = await installLiveCodingWorkbenchRuntime(page, {
+      initialState: decision.state,
+      nativeEdit: decision.nativeEdit,
+    });
+    await decision.offer?.(page);
+    await fixture.open();
+    const dock = fixture.workbench.locator('[data-decision="true"]');
+    await expect(dock.getByRole("heading", { name: decision.title, exact: true })).toBeVisible();
+    // The whole dock lies inside the window, so scrolling within it reaches all of the card.
+    const window = await fixture.workbench.boundingBox();
+    const box = await dock.boundingBox();
+    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(
+      (window?.y ?? 0) + (window?.height ?? 0) + 1,
+    );
+    for (const name of decision.answers) {
+      const answer = dock.getByRole("button", { name, exact: true });
+      await answer.focus();
+      await expect(answer).toBeInViewport({ ratio: 1 });
+      expect(await reachable(answer), name).toBe(true);
+    }
+  });
+}
+
+test("paged edit: every answer can be brought into view in German 450x380 @smoke", async ({
+  page,
+}) => {
+  await page.setViewportSize({ width: 450, height: 380 });
+  await page.addInitScript(() => {
+    localStorage.setItem("keiko.locale", "de");
+  });
+  const fixture = await installLiveCodingWorkbenchRuntime(page, {
+    initialState: "awaiting-approval",
+    nativeEdit: PAGED_EDIT,
+  });
+  await fixture.open();
+  const dock = fixture.workbench.locator('[data-decision="true"]');
+  // "Read on" leaves the row once the card was read to its end, so it is looked at first.
+  for (const name of ["Weiterlesen", "Einmal erlauben", "Ablehnen", "Weitere Seiten"]) {
+    const button = dock.getByRole("button", { name, exact: true });
+    await button.focus();
+    // This title and the part shown do not fit above the row here: a short scroll shows all of it.
+    await dock.hover({ position: { x: 20, y: 20 } });
+    await page.mouse.wheel(0, 40);
+    await expect(button).toBeInViewport({ ratio: 1 });
+    expect(await reachable(button), name).toBe(true);
+  }
+});
+
+// Wide but low: the pinned row fits, so the answers of a very large change are there at once.
+for (const { width, height } of [
+  { width: 800, height: 420 },
+  { width: 1280, height: 380 },
+]) {
+  test(`paged edit: the answers are in view at once ${String(width)}x${String(height)} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    const fixture = await installLiveCodingWorkbenchRuntime(page, {
+      initialState: "awaiting-approval",
+      nativeEdit: PAGED_EDIT,
+    });
+    await fixture.open();
+    const dock = fixture.workbench.locator('[data-decision="true"]');
+    for (const name of ["Allow once", "Deny", "Other pages"]) {
+      const button = dock.getByRole("button", { name, exact: true });
+      await expect(button).toBeInViewport({ ratio: 1 });
+      expect(await reachable(button), name).toBe(true);
+    }
+  });
+}
