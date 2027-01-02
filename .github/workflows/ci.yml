@@ -952,6 +952,19 @@ jobs:
           to=$(node -p 'require("./package.json").version')
           test -n "$from"
           if [[ "$from" == "$to" ]]; then exit 0; fi
+          # The base can name a version that was cut and never published: start from npm's newest.
+          published=$(npm view @oscharko-dev/keiko versions --json)
+          from=$(printf '%s' "$published" | TO="$to" node --input-type=module -e '
+            import { readFileSync } from "node:fs";
+            import { compareStableVersions, parseStableVersion } from "./scripts/lib/stable-version.mjs";
+            const to = parseStableVersion(process.env.TO);
+            const older = [JSON.parse(readFileSync(0, "utf8"))].flat().filter((version) => {
+              const parsed = parseStableVersion(version);
+              return parsed !== undefined && compareStableVersions(parsed, to) < 0;
+            });
+            older.sort((a, b) => compareStableVersions(parseStableVersion(a), parseStableVersion(b)));
+            process.stdout.write(older.at(-1) ?? "");')
+          test -n "$from"
           node node_modules/@playwright/test/cli.js install chromium
           npm run lab:upgrade -- --from "$from" --to checkout --out "$RUNNER_TEMP/keiko-cut-update"
       - name: Installable-package smoke with native optional dependencies
