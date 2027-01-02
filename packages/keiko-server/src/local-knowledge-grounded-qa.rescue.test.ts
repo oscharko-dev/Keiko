@@ -1219,6 +1219,29 @@ describe("weakly supported citations", () => {
     },
   );
 
+  it("counts a follow-up passage cited with its source's name", async () => {
+    const followUp = ref(2);
+    const answer = await askWith(
+      "The release checklist covers signing, notarization and upload [1] [2, manual-2.md].",
+      "named-follow-up",
+      undefined,
+      undefined,
+      {
+        chatToolTurn: answeringToolTurn({
+          knowledgeCitations: {
+            open: (): void => undefined,
+            base: (): number => 1,
+            passages: () => [
+              { reference: followUp, excerpt: "Upload the build.", shortened: false },
+            ],
+          },
+        }),
+      },
+    );
+    expect(answer.content).toContain("[1] [2].");
+    expect(answer.content).not.toContain("manual-2.md");
+  });
+
   it("reports a recorded tool action even when the answer prompt had a shortened passage", async () => {
     const correlationId = "shortened-action-report";
     const sink = createBufferedServerLogSink();

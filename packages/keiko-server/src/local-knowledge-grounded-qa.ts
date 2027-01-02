@@ -1070,7 +1070,7 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     this.measuredPromptTokens = response.usage.promptTokens;
     // Only a natural stop is complete: a length cut, a content filter, an error or a cancellation is not.
     this.lastComplete = response.finishReason === "stop";
-    const plain = plainSourceMarkers(response.content.trim(), this.renderedNumericEvidence);
+    const plain = plainSourceMarkers(response.content.trim(), this.numericEntailmentEvidence());
     this.namedMarkers += plain.rewritten;
     const content = plain.text;
     assertUsableAssistantContent(content, this.modelId);
