@@ -653,32 +653,54 @@ describe("UpdateSessionManager", () => {
       packageSourceCause: "rate-limited",
       packageSourceHttpStatus: 429,
     } as const;
-    const manager = createTestUpdateSessionManager({
-      detector: () => portableMode(),
-      facts: () => facts({ packageRoot: "/Users/alice/Applications/Keiko/app" }),
-      idFactory: () => "session-1",
-      portableStager: {
-        stage: vi
-          .fn()
-          .mockRejectedValue(
-            new PortableUpdateStagingError(
-              "portable-download-failed",
-              "private tunnel response",
-              failure,
+    const stateDir = await mkdtemp(join(tmpdir(), "keiko-release-refusal-"));
+    const localState = createUpdateLocalStateManager({ stateDir });
+    try {
+      const manager = createTestUpdateSessionManager({
+        localState,
+        detector: () => portableMode(),
+        facts: () => facts({ packageRoot: "/Users/alice/Applications/Keiko/app" }),
+        idFactory: () => "session-1",
+        portableStager: {
+          stage: vi
+            .fn()
+            .mockRejectedValue(
+              new PortableUpdateStagingError(
+                "portable-download-failed",
+                "private tunnel response",
+                failure,
+              ),
             ),
-          ),
-      },
-      portableActivator: { activate: vi.fn() },
-    });
-    manager.start(claim("0.2.12"));
-    await waitForPhase(manager, "failed");
-    const last = manager.getStatus().lastSession;
-    expect(last).toMatchObject({
-      failureReason: "portable-download-failed",
-      releaseFailure: failure,
-      retryable: true,
-    });
-    expect(JSON.stringify(last)).not.toContain("private tunnel response");
+        },
+        portableActivator: { activate: vi.fn() },
+      });
+      manager.start(claim("0.2.12"));
+      await waitForPhase(manager, "failed");
+      const last = manager.getStatus().lastSession;
+      expect(last).toMatchObject({
+        failureReason: "portable-download-failed",
+        releaseFailure: failure,
+        retryable: true,
+      });
+      expect(JSON.stringify(last)).not.toContain("private tunnel response");
+      const saved = localState.readRuntimeState();
+      expect(saved.activeSession).toBeUndefined();
+      expect(saved.lastSession?.releaseFailure).toEqual(failure);
+      if (saved.lastSession === undefined) throw new Error("Missing failed session");
+      for (const extra of [
+        { url: "invalid" },
+        { packageSourceCause: "unknown" },
+        { releaseSource: "host" },
+        { packageSourceHttpStatus: 429.5 },
+      ]) {
+        const bad = { ...saved.lastSession, releaseFailure: { ...failure, ...extra } };
+        expect(() =>
+          localState.writeRuntimeState({ ...saved, lastSession: bad } as typeof saved),
+        ).toThrow();
+      }
+    } finally {
+      await rm(stateDir, { recursive: true, force: true });
+    }
   });
 
   it("stages portable-managed updates without invoking package-manager commands", async () => {

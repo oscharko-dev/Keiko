@@ -1218,10 +1218,9 @@ describe("update check names why the package source gave no answer", () => {
       session: fakeSessionManager(baseStatus()).manager,
       remediation: fakeRemediation(),
     });
-    expect(JSON.parse(structured.out())).toMatchObject({
-      source: "GitHub Releases",
-      nextStep: expect.stringContaining("HTTP 429"),
-    });
+    const response: unknown = JSON.parse(structured.out());
+    expect(response).toHaveProperty("source", "GitHub Releases");
+    expect(response).toHaveProperty("nextStep", expect.stringContaining("HTTP 429"));
   });
 
   it.each([

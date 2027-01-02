@@ -1,11 +1,14 @@
-import type { UpdatePreflightReport } from "@oscharko-dev/keiko-contracts";
+import type { UpdateSession } from "@oscharko-dev/keiko-contracts";
 import { GatewayResponseBodyValidationError } from "@oscharko-dev/keiko-model-gateway/internal/http";
 import { packageSourceCauseForError } from "./package-source-failure.js";
 
-export type ReleaseFailure = Pick<
-  UpdatePreflightReport,
-  "releaseSource" | "packageSourceCause" | "packageSourceHttpStatus"
->;
+export type ReleaseFailure =
+  | NonNullable<UpdateSession["releaseFailure"]>
+  | {
+      readonly packageSourceCause?: never;
+      readonly releaseSource?: never;
+      readonly packageSourceHttpStatus?: never;
+    };
 
 // A refusal can arrive on the final retry. Read only the bounded status and quota signals.
 export function releaseResponseFailure(
