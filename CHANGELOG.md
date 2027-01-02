@@ -21,7 +21,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Improved
 
-- Packages: Keiko tells you when to switch your registry URL to HTTPS.
+- Packages: Keiko now refuses a package registry sign-in over plain HTTP outside your internal network and tells you to switch the registry URL to HTTPS. Inside the network it says so once. #4924
 
 - Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931
 - Coding Workbench: A line under the input says that your unsent task text is kept as a draft, and lets you clear it and undo that. #5012
