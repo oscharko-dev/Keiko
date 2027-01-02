@@ -136,7 +136,7 @@ import {
   type PersonSendReason,
   type PersonSendSteps,
 } from "./person-send-notice";
-import { deriveSyncView } from "./SyncControl";
+import { deriveSyncView, type GitSyncView } from "./SyncControl";
 import {
   pushOutcomePresentation,
   syncOutcomePresentation,
