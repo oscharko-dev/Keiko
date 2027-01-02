@@ -57,6 +57,24 @@ it("keeps a close open for a save that another drain has already started", async
   expect(writeChatDraft).toHaveBeenCalledOnce();
 });
 
+// A close drains saves one after another without a pause; an answer that never covers the words
+// must end the drain instead of writing them again and again until the window is out of memory.
+it("refuses a close when the answer to a save does not take the words over", async () => {
+  let writes = 0;
+  vi.mocked(writeChatDraft).mockImplementation(async (): Promise<ChatDraft> => {
+    writes += 1;
+    if (writes > 20) throw new Error("the drain does not end");
+    return { text: "something else", revision: 1 };
+  });
+  const draft = new ChatDraftController(vi.fn());
+  await draft.refresh("chat-a");
+  draft.setText("chat-a", "typed");
+  await expect(draft.prepareClose()).resolves.toBe(false);
+  expect(writeChatDraft).toHaveBeenCalledOnce();
+  expect(draft.entry("chat-a").text).toBe("typed");
+  draft.forget("chat-a"); // drops the save still scheduled for the words that stay unsaved
+});
+
 function controller(): ChatDraftController {
   return new ChatDraftController(vi.fn());
 }

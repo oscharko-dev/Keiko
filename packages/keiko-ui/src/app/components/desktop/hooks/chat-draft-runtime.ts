@@ -113,6 +113,11 @@ function keepHeldReceipt(entry: DraftEntry, remote: ChatDraft): boolean {
   return true;
 }
 
+// What a save works from: it goes on only while the words, the typing or the first read changed.
+function writtenFrom(entry: DraftEntry): string {
+  return JSON.stringify([entry.base !== undefined, entry.editVersion, durableText(entry)]);
+}
+
 function retainedComposerChars(entry: DraftEntry, text: string): number {
   if (entry.text === "" || text === entry.text) return 0;
   return entry.behind?.length ?? 0;
@@ -529,8 +534,10 @@ export class ChatDraftActions {
     // between the wait and this line. Its outcome decides, not the fact that it is still running.
     if (entry.pending) return this.settleForClose(chatId, entry);
     if (dirty(entry) && entry.phase === "unsaved") {
+      const before = writtenFrom(entry);
       await this.save(chatId);
-      if (chatId === "") return false;
+      // The answer did not take these words over; sending them again would never end.
+      if (chatId === "" || (dirty(entry) && before === writtenFrom(entry))) return false;
       return this.settleForClose(chatId, entry);
     }
     return !dirty(entry);
