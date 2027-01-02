@@ -80,7 +80,8 @@ const TOP_P_MAX = 1;
 
 const ITEM_NAME = /^[a-z][a-z0-9]*(?:-[a-z0-9]+)*$/u;
 const RESERVED_NAME_PREFIX = "keiko";
-// The producer's built-in agents, commands and skills (a file of the same id replaces the built-in),
+// The producer's built-in agents and commands (a file of the same id replaces the built-in; its
+// built-in skills are withheld with `opencode.skill`, so a skill may take their names),
 // the sentinel words its configuration uses, and Keiko's own namespace. One set for every kind so a
 // command can never shadow an agent's name either.
 const RESERVED_NAMES: ReadonlySet<string> = new Set([
@@ -95,8 +96,6 @@ const RESERVED_NAMES: ReadonlySet<string> = new Set([
   "review",
   // The pinned runtime's automation command (2.4.1).
   "automation",
-  "opencode",
-  "report",
   "default",
   "all",
 ]);

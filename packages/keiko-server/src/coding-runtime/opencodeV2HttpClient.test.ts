@@ -1380,13 +1380,14 @@ describe("OpenCode V2 agent and skill mentions (#3906)", () => {
         data: [
           { id: "report", name: "Report", path: "skill://report/SKILL.md" },
           { id: "later", name: "Later built-in", path: "skill://later/SKILL.md" },
-          { id: "project-report", name: "report", path: "/run/skills/report/SKILL.md" },
+          { id: "report", name: "report", path: "/run/skills/report/SKILL.md" },
+          { id: "nowhere", name: "nowhere" },
         ],
       }),
     );
 
     await expect(client.skills("/workspace/repo")).resolves.toEqual([
-      { id: "project-report", name: "report" },
+      { id: "report", name: "report" },
     ]);
   });
 

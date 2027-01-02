@@ -1557,7 +1557,7 @@ directories, including under the run's private home, where a shell can write, so
 The original executable loads none of the workspace's `.claude/skills`, `.agents/skills` or
 `.opencode/skills`, and Keiko admits those skills itself as sanitized copies (T17). The producer's
 own skills (`opencode` and `report`, which publishes an issue through the GitHub CLI) come from
-`opencode.skill`, which is withheld: a run offers the project's and Keiko's skills only.
+`opencode.skill`, which is withheld: a run offers only the project's, Keiko's and the operator's admitted index skills.
 
 <!-- plugin-inventory:begin -->
 

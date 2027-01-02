@@ -717,7 +717,7 @@ function skillEntries(
     if (!isCodingWorkbenchMentionName(id) || !isCodingWorkbenchMentionName(name)) return [];
     // A skill the producer ships lives under its own scheme, whichever plugin brought it. Only
     // skills that are files of this run are offered.
-    if (typeof path === "string" && path.startsWith("skill:")) return [];
+    if (typeof path !== "string" || path.startsWith("skill:")) return [];
     return [{ id, name, ...mentionDescription(entry.description) }];
   });
 }

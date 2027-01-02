@@ -275,6 +275,24 @@ describe("repository item admission", () => {
     }
   });
 
+  it("admits a project's own report and opencode skills, which replace no built-in", async () => {
+    const root = discoveryRoot();
+    const skill = (name: string): string => `---\nname: ${name}\ndescription: Ours\n---\nBody\n`;
+    const { port } = portFor(
+      fakeWorkspace({
+        ".opencode/skills/report/SKILL.md": skill("report"),
+        ".claude/skills/opencode/SKILL.md": skill("opencode"),
+      }),
+    );
+
+    await port.admitForRun({ runId: RUN_ID, discoveryRoot: root });
+
+    expect(Object.keys(written(root)).sort()).toEqual([
+      "skills/opencode/SKILL.md",
+      "skills/report/SKILL.md",
+    ]);
+  });
+
   it("reads each file once through the secure read helper, never any other path", async () => {
     const workspace = fakeWorkspace(FULL_WORKSPACE);
     const { port } = portFor(workspace);

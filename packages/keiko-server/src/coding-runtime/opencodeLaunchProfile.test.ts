@@ -1183,6 +1183,7 @@ describe("the launch profile on OpenCode 2.4.x (#4546)", () => {
     expect(OPENCODE_WITHHELD_BUILT_IN_PLUGINS).toContain("opencode.tool.automation");
     // The producer's own skills, among them one that publishes an issue through the GitHub CLI.
     expect(OPENCODE_WITHHELD_BUILT_IN_PLUGINS).toContain("opencode.skill");
+    expect(OPENCODE_NATIVE_WITHHELD_BUILT_IN_PLUGINS).toContain("opencode.skill");
     expect(OPENCODE_NATIVE_ADMITTED_BUILT_IN_PLUGINS).toEqual(["opencode.tool.automation"]);
     expect(OPENCODE_NATIVE_WITHHELD_BUILT_IN_PLUGINS).not.toContain("opencode.tool.automation");
     expect(OPENCODE_WITHHELD_BUILT_IN_PLUGINS).not.toContain("opencode.tool.schedule");

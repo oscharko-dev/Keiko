@@ -100,8 +100,6 @@ describe("repository item names", () => {
     "init",
     "review",
     "automation",
-    "opencode",
-    "report",
     "default",
     "all",
     "keiko",
