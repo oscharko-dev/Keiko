@@ -265,6 +265,22 @@ function restoreClipboard(descriptor: PropertyDescriptor | undefined): void {
 }
 
 describe("UpdateWindow", () => {
+  it("blames the package source, not the installation, when it is gone at install time", async () => {
+    const api = apiFor();
+    vi.mocked(api.checkPreflight).mockResolvedValue(
+      preflight({ packageSourceCause: "unreachable", oneClickEligible: false }),
+    );
+    vi.mocked(api.startSession).mockRejectedValue(
+      new ApiError("UPDATE_SOURCE_UNAVAILABLE", "The package source did not answer.", 503),
+    );
+    render(<UpdateWindow api={api} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install update" }));
+
+    expect(await screen.findByText("The package source cannot be reached")).toBeInTheDocument();
+    expect(screen.queryByText("Update status unavailable")).toBeNull();
+  });
+
   it("starts initial remediation preparation before session status resolves", async () => {
     let resolveSession!: (status: UpdateSessionStatus) => void;
     const impactReport = preflight({

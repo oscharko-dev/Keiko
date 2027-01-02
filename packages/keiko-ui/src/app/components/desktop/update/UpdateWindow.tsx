@@ -2263,6 +2263,12 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         setPollFailures(0);
         await refresh("poll");
       } catch (error) {
+        // The source went away since the last check: a fresh check shows its own calm notice.
+        if (error instanceof ApiError && error.code === "UPDATE_SOURCE_UNAVAILABLE") {
+          reportClientDiagnostic("update-window: start-source-unavailable");
+          await refresh("manual");
+          return;
+        }
         setState({ status: "error", message: errorMessage(error, t) });
       } finally {
         setBusy(undefined);

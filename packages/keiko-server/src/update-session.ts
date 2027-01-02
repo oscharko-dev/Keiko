@@ -436,6 +436,13 @@ export interface UpdateSessionManagerOptions {
 function candidateError(reason: UpdateCandidateRejection): UpdateSessionError {
   let code = "UPDATE_CANDIDATE_INVALID";
   let message = "The reviewed update candidate no longer matches this installation.";
+  if (reason === "source-unavailable") {
+    return new UpdateSessionError(
+      "UPDATE_SOURCE_UNAVAILABLE",
+      "The package source did not answer. Nothing was installed.",
+      503,
+    );
+  }
   if (reason === "expired") {
     code = "UPDATE_CANDIDATE_EXPIRED";
     message = "The reviewed update candidate expired. Run preflight again.";

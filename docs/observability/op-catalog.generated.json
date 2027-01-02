@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "c75006952d4c1d8f2819788eac721218f8b558ca92dd81e513fe6c69e4a232fd",
+    "catalogDigest": "7600490cdc4884d5824ae0316c7b66e10abdf1913a0a5994dd1f059b00fab3d1",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -69368,8 +69368,8 @@
         "failureClasses": ["update-candidate-authority"],
         "proofIds": ["update.candidate.consumed.identity"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/update-candidate-authority.ts:95",
-        "emitterSites": ["packages/keiko-server/src/update-candidate-authority.ts:533"]
+        "registrationSite": "packages/keiko-server/src/update-candidate-authority.ts:96",
+        "emitterSites": ["packages/keiko-server/src/update-candidate-authority.ts:540"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69427,7 +69427,7 @@
         "proofIds": ["update.candidate.issued.identity"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/update-candidate-authority.ts:28",
-        "emitterSites": ["packages/keiko-server/src/update-candidate-authority.ts:441"]
+        "emitterSites": ["packages/keiko-server/src/update-candidate-authority.ts:445"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -69463,7 +69463,8 @@
               "replayed",
               "claim-mismatch",
               "current-version-changed",
-              "install-facts-changed"
+              "install-facts-changed",
+              "source-unavailable"
             ]
           }
         },
@@ -69475,8 +69476,8 @@
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/update-candidate-authority.ts:62",
         "emitterSites": [
-          "packages/keiko-server/src/update-candidate-authority.ts:475",
-          "packages/keiko-server/src/update-candidate-authority.ts:498"
+          "packages/keiko-server/src/update-candidate-authority.ts:479",
+          "packages/keiko-server/src/update-candidate-authority.ts:502"
         ]
       },
       {
@@ -70743,7 +70744,7 @@
         "proofIds": ["update.session.lifecycle.transition"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/update-session.ts:108",
-        "emitterSites": ["packages/keiko-server/src/update-session.ts:1186"]
+        "emitterSites": ["packages/keiko-server/src/update-session.ts:1193"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -165959,14 +165960,14 @@
     {
       "op": "update.candidate.activity-log",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-candidate-authority.ts:235",
+      "site": "packages/keiko-server/src/update-candidate-authority.ts:239",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "update.candidate.consumed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-candidate-authority.ts:98",
+      "site": "packages/keiko-server/src/update-candidate-authority.ts:99",
       "package": "keiko-server"
     },
     {
@@ -166103,7 +166104,7 @@
     {
       "op": "update.session.activity-log",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1215",
+      "site": "packages/keiko-server/src/update-session.ts:1222",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -166116,7 +166117,7 @@
     {
       "op": "update.session.portable-handoff-shutdown",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1453",
+      "site": "packages/keiko-server/src/update-session.ts:1460",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -166130,14 +166131,14 @@
     {
       "op": "update.session.settle-restart",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:724",
+      "site": "packages/keiko-server/src/update-session.ts:731",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "update.session.working-directory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1686",
+      "site": "packages/keiko-server/src/update-session.ts:1693",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

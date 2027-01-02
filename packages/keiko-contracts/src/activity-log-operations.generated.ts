@@ -66956,6 +66956,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "claim-mismatch",
           "current-version-changed",
           "install-facts-changed",
+          "source-unavailable",
         ],
       },
     },
