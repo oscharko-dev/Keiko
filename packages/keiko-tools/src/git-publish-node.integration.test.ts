@@ -15,6 +15,7 @@ import { once } from "node:events";
 import {
   appendFileSync,
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
@@ -1325,7 +1326,7 @@ describe("governed remote publish (Node) — production push spawn contract (#46
     expect(recorder.pushes).toHaveLength(1);
     expectGovernedPush(recorder.pushes[0], environment);
     expect(recorder.pushes[0]?.args.slice(-2)).toEqual([
-      "keiko-publish",
+      expect.stringMatching(/^keiko-publish-[0-9a-f-]{36}$/u),
       `${command.verifiedCommitSha}:refs/heads/feat/x`,
     ]);
   });
@@ -1546,4 +1547,98 @@ describe("governed remote publish (Node) — a push that ran out of time", () =>
     },
     GIT_INTEGRATION_TIMEOUT_MS,
   );
+});
+
+describe("the account's own Git file on a push without a connection (#5062)", () => {
+  async function pushWith(
+    settings: string,
+    stored?: string,
+  ): Promise<{ result: unknown; seen: string }> {
+    const server = createServer((request, response) => {
+      void serveProtectedGit(request, response).catch(() => response.destroy());
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("Missing port");
+    const url = `http://127.0.0.1:${String(address.port)}/remote.git`;
+    git(work, ["remote", "set-url", "origin", stored ?? url]);
+    const account = join(work, "..", "account");
+    mkdirSync(account);
+    const seen = join(account, "seen");
+    const { username, password } = FIXTURE_ACCOUNT;
+    // The leading empty helper keeps every helper of the host out of the test.
+    writeFileSync(
+      join(account, ".gitconfig"),
+      `[probe]\n mark = own-file\n[credential]\n useHttpPath = true\n helper =\n helper = "!f() { { echo $1; cat; git config --get probe.mark; } >> '${seen}'; echo username=${username}; echo password=${password}; }; f"\n${settings.replaceAll("URL", url).replaceAll("BASE", url.replace("remote.git", ""))}`,
+    );
+    try {
+      const result = await createNodeGitPublishAdapter({
+        workspace: info,
+        processEnv: { PATH: process.env.PATH ?? "", HOME: account },
+        transport: { systemFile: join(account, "system") },
+      }).publish(pushCommand());
+      return { result, seen: existsSync(seen) ? readFileSync(seen, "utf8") : "" };
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+
+  it("hands the helper the path and lets it read the file", async () => {
+    const { result, seen } = await pushWith("");
+    expect(result).toMatchObject({ outcome: "succeeded" });
+    expect(seen).toContain("path=remote.git");
+    expect(seen).toContain("own-file");
+  });
+
+  const alias = '[url "BASE"]\n insteadOf = forge:\n';
+
+  it("rewrites the stored address once, as Git does", async () => {
+    const other = '[url "http://127.0.0.1:1/"]\n insteadOf = http://127.0.0.1:\n';
+    const { result } = await pushWith(alias + other, "forge:remote.git");
+    expect(result).toMatchObject({ outcome: "succeeded" });
+  });
+
+  it("stops where the file would rewrite the admitted address again", async () => {
+    const other = '[url "http://127.0.0.1:1/elsewhere"]\n insteadOf = URL\n';
+    const { result, seen } = await pushWith(alias + other, "forge:remote.git");
+    expect(result).toMatchObject({ outcome: "failed", rejectionReason: "transport-unavailable" });
+    expect(seen).toBe("");
+  });
+
+  it("never follows a redirect although the file asks for it", async () => {
+    const elsewhere: string[] = [];
+    const other = createServer((request, response) => {
+      elsewhere.push(request.url ?? "");
+      response.writeHead(403).end();
+    });
+    const redirecting = createServer((request, response) => {
+      const address = other.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      response.writeHead(301, { Location: `http://127.0.0.1:${String(port)}${request.url ?? ""}` });
+      response.end();
+    });
+    other.listen(0, "127.0.0.1");
+    redirecting.listen(0, "127.0.0.1");
+    await Promise.all([once(other, "listening"), once(redirecting, "listening")]);
+    const address = redirecting.address();
+    if (address === null || typeof address === "string") throw new Error("Missing port");
+    const url = `http://127.0.0.1:${String(address.port)}/remote.git`;
+    try {
+      const { result } = await pushWith(`[http "${url}"]\n followRedirects = true\n`, url);
+      expect(result).toMatchObject({ outcome: "failed" });
+      expect(elsewhere).toEqual([]);
+    } finally {
+      other.close();
+      redirecting.close();
+    }
+  });
+
+  it("sends and runs nothing the file's push habits ask for", async () => {
+    const { result } = await pushWith(
+      "[push]\n pushOption = merge_request.create\n gpgSign = true\n followTags = true\n",
+    );
+    expect(result).toMatchObject({ outcome: "succeeded" });
+  });
 });

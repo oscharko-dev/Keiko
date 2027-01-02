@@ -552,6 +552,23 @@ export function buildReadPublishHostCredentials(): GitUpstreamRead {
   return { argv: HOST_CREDENTIAL_CONFIG_QUERY, commandRules: GIT_UPSTREAM_READ_COMMAND_RULES };
 }
 
+const REWRITTEN_ADDRESS_READ_RULES: readonly CommandRule[] = Object.freeze([
+  {
+    executable: "git",
+    allowedSubcommands: Object.freeze(["ls-remote"]),
+    valueFlags: Object.freeze(["-c"]),
+    denyFlags: Object.freeze(["-C", "--upload-pack", "--exec", "--config-env"]),
+  },
+]);
+
+/** Where Git would go for an address under the configuration in force; contacts no server. */
+export function buildReadRewrittenAddress(address: string): GitUpstreamRead {
+  return {
+    argv: ["ls-remote", "--get-url", "--", address],
+    commandRules: REWRITTEN_ADDRESS_READ_RULES,
+  };
+}
+
 const TRACKING_REF_UPDATE_RULES: readonly CommandRule[] = Object.freeze([
   {
     executable: "git",

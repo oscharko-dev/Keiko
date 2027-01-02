@@ -251,7 +251,9 @@ stops with `repository-transport-setting` when the repository's own files hold a
 or login setting, whatever address or remote it names, unless a setting handed to the transfer
 outranks it. Harmless transfer tuning and values that only tighten verification stay. The accepted
 verification choice is handed to the transfer with the address. Bundle and packfile URIs are off for every transfer.
-The adapter accepts
+A push over HTTP(S) without a connection reads the
+account's Git file too, although it runs from private metadata: the credential helper gets the
+settings Git would give it, and an exact rule keeps each admitted address. The adapter accepts
 only `http.proxy`, `sslCAInfo`, `sslCAPath`, `sslBackend`, `schannelUseSSLCAInfo`, `proxySSLCAInfo`,
 `proxyAuthMethod` in the HTTP section and `remote.<reviewed alias>.proxy`. A named remote
 overrides an HTTP default, including with an empty value. Keiko passes accepted settings explicitly
