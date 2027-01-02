@@ -112,9 +112,9 @@ const SOURCE_RULES = [
 
 /** Lift glyphs that once stood in for a thing, and the words beside them that name the thing. */
 // The words are only looked at, so that a glyph among them is judged with its own words as well.
+const LIFT_GLYPH = /data-licon="(?<glyph>[a-z]+)"[^>]*>(?=(?<beside>(?:\s*<[^>]*>|[^<]){0,60}))/gu;
 // Words beyond the end of the glyph's form or section belong to another part of the page.
-const LIFT_GLYPH =
-  /data-licon="(?<glyph>[a-z]+)"[^>]*>(?=(?<beside>(?:\s*<(?!\/(?:form|section)>)[^>]*>|[^<]){0,60}))/gu;
+const PART_END = /<\/(?:form|section)>/u;
 const GLYPHS_FOR_A_THING = new Set([
   "layers",
   "link",
@@ -152,13 +152,18 @@ export function glyphForThingFindings(path, text) {
   if (!path.startsWith("design-system/") || !path.endsWith(".html")) return [];
   return [...text.matchAll(LIFT_GLYPH)]
     .filter(({ groups }) => GLYPHS_FOR_A_THING.has(groups.glyph))
-    .filter(({ groups }) => NAMES_A_THING.test(groups.beside.replaceAll(/<[^<>]*>/gu, " ")))
+    .filter(({ groups }) => namesAThing(groups.beside))
     .map(({ index }) => ({
       rule: "glyph-for-a-thing",
       path,
       line: lineAt(text, index),
       fix: 'use data-mark="…" (marks.js) or data-file="…" (file-types.js)',
     }));
+}
+
+function namesAThing(beside) {
+  const [samePart] = beside.split(PART_END);
+  return NAMES_A_THING.test(samePart.replaceAll(/<[^<>]*>/gu, " "));
 }
 
 /** Rules that give a good state the brand colour, each with the selector that names the state. */

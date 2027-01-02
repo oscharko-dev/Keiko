@@ -175,6 +175,7 @@ function LoadedPodEditor(props: GitHubPodFormProps): ReactNode {
 }
 
 interface EditorProps extends GitHubPodFormProps {
+  readonly podsListed: boolean;
   readonly displayName: string;
   readonly setDisplayName: (name: string) => void;
   readonly connectionId: string;
@@ -329,7 +330,7 @@ function usePodEditor(props: PodEditorProps): EditorController {
   const { selection, renameOnly, valid } = podChange(pod, connection, connectionId, name, scope);
   const noteSave = useStoredAfterLostAnswer(
     pods,
-    props.podsListed === true,
+    props.podsListed,
     [connectionId, name, scope],
     onClose,
   );
@@ -697,10 +698,10 @@ function usePodForm(props: EditorProps): {
 }
 
 function PodEditorForm(props: EditorProps): ReactNode {
-  const { pod, pods, onClose, connection, connections } = props;
+  const { pod, pods, podsListed, onClose, connection, connections } = props;
   const t = useOptionalWidgetTranslate();
   const id = useId();
-  const { cleanup, editor, account } = usePodForm(props);
+  const { cleanup, editor, account } = usePodForm({ ...props, podsListed });
   // Label, base URL and token come first, as for a Jira Pod. The repositories follow once GitHub
   // has accepted the token, because only then can they be listed.
   const draft = props.connectionId === NEW_CONNECTION ? account : undefined;
