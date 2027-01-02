@@ -23,9 +23,13 @@ the repository, the remote is refused as `github-connection-required`; an anonym
 public repository still works.
 
 A transfer that uses a GitHub connection gets its proxy and certificate authorities from Keiko.
-When Git uses the computer's own sign-in or reads anonymously, Keiko checks its egress settings
-first, then the matching settings in the system and user Git files. An empty proxy value requests
-a direct connection. Keiko reads these entries without following includes.
+When Git uses the computer's own sign-in or reads anonymously, a proxy named in the system or user
+Git files is used first, and Keiko's egress proxy applies where Git names none. An empty proxy value
+requests a direct connection. Keiko's bypass list and company certificate apply in both cases. Keiko
+reads the Git entries without following includes.
+
+A proxy set only in the repository's own configuration is not used. Set it in the user or system Git
+configuration.
 
 **Diagnostic Steps**
 

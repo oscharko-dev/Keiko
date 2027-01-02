@@ -136,9 +136,11 @@ function settings(source: (typeof sources)[number]): void {
   const config = source === "system" ? join(root, "system") : join(root, ".gitconfig");
   const route = source === "remote" ? 'remote "origin"' : section;
   if (source === "user-proxy") proxy = proxy.replace("://", "://fixture:sample%21@");
+  // Keiko's proxy fills a gap: with a proxy named in Git, Git's own would win.
+  const named = source === "keiko" ? "" : `[${route}]\n proxy = ${proxy}\n`;
   writeFileSync(
     config,
-    `[${route}]\n proxy = ${source === "keiko" ? "" : proxy}\n[http]\n sslVerify = false\n[core]\n gitProxy = forbidden\n[alias]\n fetch = !exit 99\n`,
+    `${named}[http]\n sslVerify = false\n[core]\n gitProxy = forbidden\n[alias]\n fetch = !exit 99\n`,
   );
 }
 
@@ -193,6 +195,38 @@ it("resolves the reviewed original alias for a private remote and keeps the prox
     expect(result.transportSource).toBe("git-config");
   }
   expect(requests.length).toBeGreaterThanOrEqual(2);
+});
+
+it.each([
+  ["http", "account"],
+  ['remote "origin"', "the remote"],
+])("prefers the proxy Git names in [%s] (%s) over Keiko's", async (section) => {
+  writeFileSync(join(root, ".gitconfig"), `[${section}]\n proxy = ${proxy}\n`);
+  const result = await defaultGitNetworkProcessRunner(["fetch", "origin"], {
+    ...options,
+    cwd: repo,
+    transport: {
+      systemFile: options.transport.systemFile,
+      governed: () => ({ httpsProxy: "http://127.0.0.1:9" }),
+    },
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.transportSource).toBe("git-config");
+  expect(requests.length).toBeGreaterThan(0);
+});
+
+it("keeps an empty proxy in Git as a direct connection although Keiko has one", async () => {
+  writeFileSync(join(root, ".gitconfig"), `[http]\n proxy =\n`);
+  const result = await defaultGitNetworkProcessRunner(["fetch", "origin"], {
+    ...options,
+    cwd: repo,
+    transport: {
+      systemFile: options.transport.systemFile,
+      governed: () => ({ httpsProxy: proxy }),
+    },
+  });
+  expect(result.transportSource).toBe("git-config");
+  expect(requests.some((request) => request.startsWith("http"))).toBe(false);
 });
 
 it.each(["", "direct"])("keeps a deliberate bypass (%s)", async (mode) => {

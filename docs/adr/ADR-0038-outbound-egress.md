@@ -236,10 +236,16 @@ rewrites still apply: Keiko resolves the effective address as Git does, decides 
 and credentials for that address, and hands the transfer exactly one rule that maps the stored
 address to it, because an HTTP(S) transfer runs without the global configuration. A stored address
 that carries a password is never rewritten to another one. The connected clone keeps ignoring
-rewrites, so a connection token never follows one. Keiko decides routing for the admitted HTTP(S)
-address with the gateway's own proxy, bypass and CA policy. A bypass is explicit even when the
-account would otherwise use a proxy. Without a decision for a setting, Git resolves direct system
-and global entries with includes off in a fresh directory outside the checkout. The adapter accepts
+rewrites, so a connection token never follows one.
+
+For the proxy, what the person set in Git wins: a proxy in the system or global settings, or on the
+named remote, is used as Git uses it, ahead of Keiko's and of the proxy variables, and an empty one
+keeps a direct connection. Keiko's egress proxy applies where Git names none. Keiko's bypass list and
+company certificate apply either way; a bypass is explicit even when the account would otherwise use
+a proxy. Git resolves its direct system and global entries with includes off in a fresh directory
+outside the checkout. The checkout's own settings never choose the proxy: a repository is not trusted
+with a connection. A proxy set only there is not used; set it in the user or system Git
+configuration. The adapter accepts
 only `http.proxy`, `sslCAInfo`, `sslCAPath`, `sslBackend`, `schannelUseSSLCAInfo`, `proxySSLCAInfo`,
 `proxyAuthMethod` in the HTTP section and `remote.<reviewed alias>.proxy`. A named remote
 overrides an HTTP default, including with an empty value. Keiko passes accepted settings explicitly

@@ -76,6 +76,22 @@ describe("machine transport decisions", () => {
     else expect(route).toThrow("git-transport-unavailable");
   });
 
+  it.each([
+    ["http://fixture:synthetic@other.invalid:83", "http://configured.invalid:3128"],
+    ["http://fixture:synthetic@configured.invalid:83", "http://configured.invalid:3128"],
+    [
+      "http://fixture:synthetic@configured.invalid:3128",
+      "http://fixture:synthetic@configured.invalid:3128",
+    ],
+  ])("takes a login from %s only for the proxy Keiko is set to", (raw, expected) => {
+    const policy = machineTransport(
+      { env: { HTTPS_PROXY: raw }, egress: { httpsProxy: "http://configured.invalid:3128" } },
+      captureActivityLog().sink,
+      "route",
+    );
+    expect(policy.governed?.("https://forge.invalid/app")?.httpsProxy).toBe(expected);
+  });
+
   it("refuses an unsafe Keiko value even with another proxy available", () => {
     const policy = machineTransport(
       {

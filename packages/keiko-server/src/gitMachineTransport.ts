@@ -95,11 +95,34 @@ function environmentRoute(
   const raw = proxyEnvironment(env, target);
   if (!raw?.trim()) return result;
   const operator = raw === env.KEIKO_HTTPS_PROXY || raw === env.KEIKO_HTTP_PROXY;
-  if (result?.httpsProxy !== undefined && !operator && !raw.includes("@")) {
-    validateEnvironmentProxy(raw);
-    return result;
-  }
+  if (!operator && keepsDecided(env, raw, result?.httpsProxy)) return result;
   return fromEnvironment(result, raw, operator);
+}
+
+// The proxy variables add a login to the proxy Keiko is set to, never put another one in its place.
+// A route Keiko only took from the variables themselves is no such setting.
+function keepsDecided(
+  env: NonNullable<TransportDeps["env"]>,
+  raw: string,
+  decided: string | undefined,
+): boolean {
+  if (decided === undefined) return false;
+  if (!raw.includes("@")) {
+    validateEnvironmentProxy(raw);
+    return true;
+  }
+  return !fromVariables(env, decided) && !sameProxy(raw, decided);
+}
+
+function sameProxy(left: string, right: string): boolean {
+  const host = URL.parse(left)?.host;
+  return host !== undefined && host === URL.parse(right)?.host;
+}
+
+function fromVariables(env: NonNullable<TransportDeps["env"]>, proxy: string): boolean {
+  return [env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY, env.http_proxy].some(
+    (value) => value !== undefined && sameProxy(value, proxy),
+  );
 }
 
 function validateEnvironmentProxy(raw: string): void {

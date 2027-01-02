@@ -165,22 +165,32 @@ function proxyStoreReset(proxy: string): string[] {
   ]);
 }
 
-function applyGoverned(
-  settings: Settings,
-  governed: ReturnType<NonNullable<MachineGitTransport["governed"]>>,
-): void {
-  if (governed?.direct === true) settings.set("proxy", "");
-  else if (governed?.httpsProxy !== undefined) settings.set("proxy", governed.httpsProxy);
-  if (governed?.caBundlePath === undefined) return;
-  settings.set("sslcainfo", governed.caBundlePath);
+function applyTrust(settings: Settings, caBundlePath: string): void {
+  settings.set("sslcainfo", caBundlePath);
   settings.delete("sslcapath");
   settings.set("schannelusesslcainfo", "true");
   if (/^https:\/\//iu.test(settings.get("proxy") ?? ""))
-    settings.set("proxysslcainfo", governed.caBundlePath);
+    settings.set("proxysslcainfo", caBundlePath);
 }
 
-function policySource(governed: unknown, count: number): GitTransportSource {
-  if (governed !== undefined) return "keiko";
+// A proxy named in Git wins over Keiko's, as it wins over the proxy variables for Git itself; an
+// empty one keeps its direct connection. Keiko's proxy fills the gap. Keiko's bypass and company
+// certificate apply either way. Reports whether anything of Keiko's took effect.
+function applyGoverned(
+  settings: Settings,
+  governed: ReturnType<NonNullable<MachineGitTransport["governed"]>>,
+): boolean {
+  const direct = governed?.direct === true;
+  const proxy = settings.has("proxy") ? undefined : governed?.httpsProxy;
+  if (direct) settings.set("proxy", "");
+  else if (proxy !== undefined) settings.set("proxy", proxy);
+  if (governed?.caBundlePath === undefined) return direct || proxy !== undefined;
+  applyTrust(settings, governed.caBundlePath);
+  return true;
+}
+
+function policySource(keiko: boolean, count: number): GitTransportSource {
+  if (keiko) return "keiko";
   return count === 0 ? "none" : "git-config";
 }
 
@@ -213,8 +223,8 @@ async function forDestination(
   const values = readHttp(await read(["--get-urlmatch", "http", key]));
   const remote = await remoteProxy(read, alias);
   if (remote !== undefined) values.set("proxy", remote);
-  applyGoverned(values, governed);
-  const source = policySource(governed, values.size);
+  const count = values.size;
+  const source = policySource(applyGoverned(values, governed), count);
   // An empty override also blocks a checkout's remote proxy from outranking the route.
   if (!values.has("proxy")) values.set("proxy", "");
   return explicitEntries(target, values, env, source);

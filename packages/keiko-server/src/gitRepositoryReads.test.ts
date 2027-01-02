@@ -1338,6 +1338,8 @@ function expectSpawnFloor(record: SpawnRecord): void {
       String.raw`^credential(\..*)?\.helper$`,
     ]);
   }
+  // No step, local or not, sees a foreign secret.
+  expect(record.env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
   // A local lookup of the destination opens no connection and runs with the read floor.
   if (!helperDiscovery && !transfer) return;
   expect(record.args).toContain("protocol.ext.allow=never");
@@ -1348,7 +1350,6 @@ function expectSpawnFloor(record: SpawnRecord): void {
   expect(record.env.GIT_SSH_COMMAND).toContain("StrictHostKeyChecking=yes");
   expect(record.env.GIT_SSH_COMMAND).toContain("NumberOfPasswordPrompts=0");
   expect(record.env.GIT_ASKPASS).not.toBe("/tmp/unsafe-askpass");
-  expect(record.env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
   // An HTTP(S) transfer runs without the account's file; its settings are passed in.
   expect(record.env.GIT_CONFIG_GLOBAL).toBe(transfer ? "/dev/null" : undefined);
 }
@@ -1420,6 +1421,7 @@ describe("git process env factories", () => {
           'if (line.includes("symbolic-ref")) process.stdout.write("main\\n");',
           'if (line.includes("branch.main.remote")) process.stdout.write("origin\\n");',
           'if (line.includes("remote get-url")) process.stdout.write("https://git.example.test/repository.git\\n");',
+          'if (line.includes("remote.origin.url")) process.stdout.write("https://git.example.test/repository.git\\n");',
           "process.exit(0);",
         ].join("\n"),
       );
@@ -1454,6 +1456,7 @@ describe("git process env factories", () => {
           "symbolic-ref",
           "config",
           "remote",
+          "config",
           "settings",
           "settings",
           "settings",
