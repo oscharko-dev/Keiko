@@ -174,7 +174,7 @@ export function ToolFailureExplanation({
  */
 function leftoverFile(tool: CodingSafeActivityTool): string | undefined {
   const facts = tool.presentation;
-  if (facts === undefined || !isRefusedEdit(tool)) return undefined;
+  if (facts?.failureOrigin !== "keiko-refused") return undefined;
   const heldUp =
     facts.refusalReason === undefined || facts.refusalReason === "EDIT_WRITE_NOT_APPLIED";
   return heldUp ? facts.affectedRelativePath : undefined;
