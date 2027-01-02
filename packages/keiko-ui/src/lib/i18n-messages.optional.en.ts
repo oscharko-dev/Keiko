@@ -5157,6 +5157,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gatewaySetup.ui.copy.titleSetup": "Connect Keiko to your internal LLMs",
   "gatewaySetup.ui.copy.descriptionUpdate":
     "Leave stored gateway fields blank to keep the current value. Keiko never returns existing secrets to the browser.",
+  "gatewaySetup.ui.copy.connectionCheckFailed":
+    "Keiko could not check the saved connection settings. Restart Keiko to check again before saving.",
   "gatewaySetup.ui.copy.connectionUnreadable":
     "Keiko could not read the saved connection settings. Restore or repair the configuration file and restart Keiko before saving a new connection.",
   "gatewaySetup.ui.copy.descriptionSetup":

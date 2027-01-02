@@ -5430,6 +5430,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.copy.titleSetup": "Keiko mit deinen internen LLMs verbinden",
   "gatewaySetup.ui.copy.descriptionUpdate":
     "Lass gespeicherte Gateway-Felder leer, um den aktuellen Wert zu behalten. Keiko gibt vorhandene Geheimnisse nie an den Browser zurück.",
+  "gatewaySetup.ui.copy.connectionCheckFailed":
+    "Keiko konnte die gespeicherten Verbindungseinstellungen nicht prüfen. Starte Keiko neu, um sie vor dem Speichern erneut zu prüfen.",
   "gatewaySetup.ui.copy.connectionUnreadable":
     "Keiko konnte die gespeicherten Verbindungseinstellungen nicht lesen. Stelle die Konfigurationsdatei wieder her oder repariere sie und starte Keiko neu, bevor du eine neue Verbindung speicherst.",
   "gatewaySetup.ui.copy.descriptionSetup":

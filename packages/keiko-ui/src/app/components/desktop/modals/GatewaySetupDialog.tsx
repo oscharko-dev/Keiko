@@ -2957,33 +2957,26 @@ function GatewaySetupEmbeddingConfirmation({
   );
 }
 
-/** The dialog's description, or why setup starts empty when the stored connection file is unreadable. */
-function GatewaySetupDescription({
-  preserveExisting,
-  description,
-}: {
-  readonly preserveExisting: boolean;
-  readonly description: string;
-}): ReactNode {
-  const t = useGatewaySetupTranslate();
-  const [unreadable, setUnreadable] = useState(false);
+type ConnectionCheck = "pending" | "ready" | "unreadable" | "unavailable";
+
+function useConnectionCheck(preserveExisting: boolean): ConnectionCheck {
+  const [check, setCheck] = useState<ConnectionCheck>("pending");
   useEffect(() => {
     if (preserveExisting) return;
     let active = true;
     void fetchConfig().then(
       (stored) => {
-        if (active) setUnreadable(stored.configUnreadable === true);
+        if (active) setCheck(stored.configUnreadable === true ? "unreadable" : "ready");
       },
       () => {
-        // A transport failure carries no evidence about the local file.
-        if (active) setUnreadable(false);
+        if (active) setCheck("unavailable");
       },
     );
     return (): void => {
       active = false;
     };
   }, [preserveExisting]);
-  return unreadable ? t("gatewaySetup.ui.copy.connectionUnreadable") : description;
+  return preserveExisting ? "ready" : check;
 }
 
 export function GatewaySetupDialog({
@@ -3627,7 +3620,8 @@ export function GatewaySetupDialog({
   }
 
   async function submit(): Promise<void> {
-    if (busy || (embeddingChange === undefined && !canSubmit)) return;
+    if (connectionCheck !== "ready" || busy || (embeddingChange === undefined && !canSubmit))
+      return;
     if (embeddingChange === undefined) {
       const active = document.activeElement;
       draftTriggerRef.current =
@@ -3765,8 +3759,9 @@ export function GatewaySetupDialog({
     voiceCredentialInput,
   });
   const hasFigmaCredentialInput = figmaAccessToken.trim() !== "";
+  const connectionCheck = useConnectionCheck(preserveExisting);
   const canSubmit = computeCanSubmit({
-    busy: busy || uploadReadPending,
+    busy: busy || uploadReadPending || connectionCheck !== "ready",
     success,
     requiresGatewayCredentials,
     baseUrl,
@@ -3910,11 +3905,12 @@ export function GatewaySetupDialog({
             <h1 id={embeddingChange === undefined ? "gw-setup-title" : undefined}>
               {dialogCopy.title}
             </h1>
-            <p id={embeddingChange === undefined ? "gw-setup-desc" : undefined}>
-              <GatewaySetupDescription
-                preserveExisting={preserveExisting}
-                description={dialogCopy.description}
-              />
+            <p aria-live="polite" id={embeddingChange === undefined ? "gw-setup-desc" : undefined}>
+              {connectionCheck === "unreadable"
+                ? t("gatewaySetup.ui.copy.connectionUnreadable")
+                : connectionCheck === "unavailable"
+                  ? t("gatewaySetup.ui.copy.connectionCheckFailed")
+                  : dialogCopy.description}
             </p>
           </div>
 
