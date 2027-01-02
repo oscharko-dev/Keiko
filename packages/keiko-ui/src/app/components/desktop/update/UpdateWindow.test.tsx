@@ -265,6 +265,19 @@ function restoreClipboard(descriptor: PropertyDescriptor | undefined): void {
 }
 
 describe("UpdateWindow", () => {
+  it("names the release mirror and the retry step for a rate limit", async () => {
+    const report = preflight({
+      packageSourceCause: "rate-limited",
+      releaseSource: "mirror",
+      packageSourceHttpStatus: 429,
+      oneClickEligible: false,
+    });
+    render(<UpdateWindow api={apiFor({ report })} />);
+    expect(await screen.findByText(/release mirror.*limiting requests/iu)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Install update" })).toBeNull();
+  });
+
   it("blames the package source, not the installation, when it is gone at install time", async () => {
     const api = apiFor();
     vi.mocked(api.checkPreflight).mockResolvedValue(

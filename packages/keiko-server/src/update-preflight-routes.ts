@@ -183,6 +183,7 @@ async function portablePreflightReport(
       outcome.status,
       outcome.blockers,
       [outcome.warning],
+      outcome.failureDetails,
     );
   }
   if (compareSemver(outcome.targetVersion, currentVersion) <= 0) {
@@ -355,6 +356,7 @@ function readingFailed(report: UpdatePreflightReport): boolean {
   const source =
     report.registryStatus === "not-used" ? report.releaseMetadataStatus : report.registryStatus;
   return (
+    report.packageSourceCause !== undefined ||
     source === "unavailable" ||
     source === "malformed" ||
     report.blockers.some(({ code }) => UNREAD_PACKAGE.has(code))

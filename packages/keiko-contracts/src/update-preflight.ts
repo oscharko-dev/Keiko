@@ -177,7 +177,8 @@ export interface UpdatePreflightImpactSummary {
 export interface UpdatePreflightSourceFailure {
   /** Failed registry read, host and optional port only. Never include the request URL. */
   readonly registryHost?: string;
-  /** Why the configured package source gave no answer, for the calm notice. */
+  /** The release service that failed, without a configurable address. */
+  readonly releaseSource?: "github" | "mirror";
   readonly packageSourceCause?: PackageSourceCause;
   /** The status the source answered with, when it answered. */
   readonly packageSourceHttpStatus?: number;

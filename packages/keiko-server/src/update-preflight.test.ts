@@ -1140,9 +1140,16 @@ describe("update preflight service", () => {
       await vi.runAllTimersAsync();
       const report = await pending;
 
+      expect(report).toMatchObject({
+        releaseSource: "github",
+        packageSourceCause: "unreachable",
+        releaseMetadataStatus: "unavailable",
+        oneClickEligible: false,
+      });
       expect(report.blockers).toContainEqual(
-        expect.objectContaining({ code: "portable-manifest-malformed" }),
+        expect.objectContaining({ code: "portable-release-unavailable" }),
       );
+      expect(JSON.stringify(report)).not.toContain("sensitive timeout detail");
       expect(events).toContainEqual(
         expect.objectContaining({
           category: "diagnostic",
@@ -2956,12 +2963,27 @@ describe("unanswered update sources", () => {
   });
 
   it.each([
+    ["portable", 0, "unreachable"],
+    ["portable", 403, "rate-limited"],
+    ["portable", 429, "rate-limited"],
+    ["portable", 503, "unreachable"],
+    ["manifest", 0, "unreachable"],
+    ["manifest", 502, "unreachable"],
+    ["checksum", 0, "unreachable"],
+    ["checksum", 429, "rate-limited"],
+    ["release", 429, "rate-limited"],
+    ["release", 503, "unreachable"],
+    ["release", 0, "unreachable"],
     ["configured", 503, "unreachable"],
     ["default", 503, "unreachable"],
     ["default", 429, "rate-limited"],
     ["configured", 429, "rate-limited"],
   ] as const)("names %s failure %i", async (stage, status, cause) => {
-    const server = createServer((_request, response) => {
+    const server = createServer((request, response) => {
+      if (status === 0) {
+        request.socket.destroy();
+        return;
+      }
       response.writeHead(status, { "x-ratelimit-remaining": "0", "retry-after": "0" });
       response.end("private-response");
     });
@@ -2969,22 +2991,43 @@ describe("unanswered update sources", () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing test address");
     const origin = `http://127.0.0.1:${String(address.port)}`;
-    const localFetch: typeof fetch = async () => fetch(origin);
+    const target = "macos-arm64";
+    const localFetch: typeof fetch = async (input) => {
+      const url = requestUrl(input);
+      if (stage === "release" && new URL(url).hostname === "registry.npmjs.org")
+        return jsonResponse({ latest: "9.0.0" });
+      if ((stage === "manifest" || stage === "checksum") && url.endsWith("/latest"))
+        return jsonResponse(portableRelease(target));
+      if (stage === "checksum" && url.endsWith("manifest.json"))
+        return jsonResponse(portableManifest(target));
+      return fetch(origin);
+    };
     const deps = depsWith(localFetch, {
-      env: stage === "configured" ? { npm_config_registry: origin + "/" } : {},
+      env:
+        stage === "configured"
+          ? { npm_config_registry: origin + "/" }
+          : stage === "manifest"
+            ? { KEIKO_PORTABLE_RELEASE_MIRROR: "https://mirror.example" }
+            : {},
     });
 
     try {
       const report = await runUpdatePreflight(deps, {
         currentVersion: "0.2.10",
 
-        installMode: () => NPM_MODE,
+        bundledCatalog: baseCatalog(),
+        installMode: () =>
+          ["default", "configured", "release"].includes(stage) ? NPM_MODE : portableMode(target),
       });
-      expect(report.registryHost).toBe(
-        stage === "configured" ? new URL(origin).host : "registry.npmjs.org",
-      );
+      if (stage === "configured" || stage === "default") {
+        expect(report.registryHost).toBe(
+          stage === "configured" ? new URL(origin).host : "registry.npmjs.org",
+        );
+      } else {
+        expect(report.releaseSource).toBe(stage === "manifest" ? "mirror" : "github");
+      }
       expect(report.packageSourceCause).toBe(cause);
-      expect(report.packageSourceHttpStatus).toBe(status);
+      expect(report.packageSourceHttpStatus).toBe(status === 0 ? undefined : status);
       expect(report.oneClickEligible).toBe(false);
       expect(report.status).not.toBe("current");
       expect(JSON.stringify(report)).not.toContain("private-response");

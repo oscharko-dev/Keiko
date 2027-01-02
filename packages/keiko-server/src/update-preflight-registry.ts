@@ -39,6 +39,11 @@ import {
   updateEgress,
   updateNpmPackageSource,
 } from "./package-source-resolution.js";
+import {
+  releaseRequestFailure,
+  releaseResponseFailure,
+  type ReleaseFailure,
+} from "./update-preflight-release-failure.js";
 
 export const PACKAGE_NAME = "@oscharko-dev/keiko";
 // Only `latest` is read. The dist-tags document stays a few bytes however many versions are
@@ -90,6 +95,7 @@ export interface RegistryOutcome {
 }
 
 export interface GitHubReleaseOutcome {
+  readonly failureDetails?: ReleaseFailure;
   readonly status: "live" | "unavailable" | "malformed";
   readonly release?: UpdatePreflightReleaseSummary;
   readonly warning?: string;
@@ -269,8 +275,9 @@ export function validateGitHubRelease(
   };
 }
 
-function githubReleaseUnavailable(): GitHubReleaseOutcome {
+function githubReleaseUnavailable(failureDetails: ReleaseFailure): GitHubReleaseOutcome {
   return {
+    failureDetails,
     status: "unavailable",
     warning: "GitHub release metadata is unavailable; bundled release impact will be used.",
   };
@@ -501,7 +508,8 @@ export async function fetchGitHubRelease(
       egress: updateEgress(currentGatewayEgressConfig(deps)),
     });
     if (!response.ok) {
-      return githubReleaseUnavailable();
+      await response.body?.cancel();
+      return githubReleaseUnavailable(releaseResponseFailure(response, "github"));
     }
     const validated = validateGitHubRelease(
       await readJsonCapped(response, MAX_METADATA_BYTES),
@@ -511,8 +519,8 @@ export async function fetchGitHubRelease(
       return githubReleaseMalformed();
     }
     return { status: "live", release: githubReleaseSummary(validated) };
-  } catch {
-    return githubReleaseUnavailable();
+  } catch (error) {
+    return githubReleaseUnavailable(releaseRequestFailure(error, "github"));
   }
 }
 

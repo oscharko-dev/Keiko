@@ -1174,6 +1174,40 @@ describe("keiko update CLI — safe error discriminator", () => {
 // the renderer still treated as "timed out". Iterating UPDATE_SESSION_PHASES here catches the drift
 // against every declared phase, including any added later.
 describe("update check names why the package source gave no answer", () => {
+  it("names the failed target release even after a successful npm lookup", async () => {
+    const report = baseReport({
+      registryStatus: "ok",
+      releaseMetadataStatus: "unavailable",
+      releaseSource: "github",
+      packageSourceCause: "rate-limited",
+      packageSourceHttpStatus: 429,
+      oneClickEligible: false,
+    });
+    const c = makeIo();
+    const code = await runUpdate(["check"], c, {
+      preflight: fakePreflight(report).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(3);
+    expect(c.out()).toContain("GitHub Releases");
+    expect(c.out()).toContain("limiting requests");
+    expect(c.out()).toContain("HTTP 429");
+    expect(c.out()).not.toContain("up to date");
+
+    const structured = makeIo();
+
+    await runUpdate(["check", "--json"], structured, {
+      preflight: fakePreflight(report).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(JSON.parse(structured.out())).toMatchObject({
+      source: "GitHub Releases",
+      nextStep: expect.stringContaining("HTTP 429"),
+    });
+  });
+
   it.each([
     ["login-rejected", 401, "Sign-in to the package source expired or wrong"],
     ["access-denied", 403, "No access to a package"],

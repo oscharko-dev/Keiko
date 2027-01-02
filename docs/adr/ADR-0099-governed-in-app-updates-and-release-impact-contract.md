@@ -447,3 +447,9 @@ The public npm registry and configured registries share server failure and rate 
 Only configured registries prompt for package credentials. A refused proxy tunnel names the
 proxy and distinguishes sign-in from blocked access. A proxy code never becomes a registry status.
 The update window and CLI use the same causes. Response bodies and connection details stay private.
+
+For a target release, GitHub Releases and a configured portable mirror use closed source names.
+A missing response during metadata, manifest or checksum retrieval permits a fresh check and
+leaves the reviewed claim subject to its existing expiry and revalidation. A usable bundled release
+summary still suffices for npm. Failure to load optional notes about the installed version does
+not invalidate a successful npm version lookup. Malformed or untrusted evidence stays ineligible.

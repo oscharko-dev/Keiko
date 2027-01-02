@@ -2328,6 +2328,11 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
       {report.packageSourceCause !== undefined && visibleSession === undefined ? (
         // The source refused or could not be reached: the notice replaces the generic next step.
         <PackageSourceNotice
+          source={
+            report.releaseSource === undefined
+              ? undefined
+              : t(`sourceNotice.${report.releaseSource}`)
+          }
           cause={report.packageSourceCause}
           status={report.packageSourceHttpStatus}
           loginFile=".npmrc (npm)"

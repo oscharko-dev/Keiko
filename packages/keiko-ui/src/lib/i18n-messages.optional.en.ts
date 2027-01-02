@@ -6510,6 +6510,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "sourceNotice.access-denied.title": "No access to a package",
   "sourceNotice.access-denied.text":
     "Ask the administrator of your package source for read access.",
+  "sourceNotice.offline.title": "The update service is temporarily unavailable",
+  "sourceNotice.offline.text": "Try again later.",
+  "sourceNotice.github": "GitHub Releases",
+  "sourceNotice.mirror": "Release mirror",
   "sourceNotice.rate-limited.title": "The package source is limiting requests",
   "sourceNotice.rate-limited.text": "Wait a few minutes and try again.",
   "sourceNotice.proxy-blocked.title": "The proxy blocked the connection",
