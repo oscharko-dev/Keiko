@@ -700,6 +700,37 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(await edit.findByRole("alert")).toHaveTextContent(text[locale]);
   });
 
+  it("closes the form once the list shows that a save with a lost answer is stored", async () => {
+    const user = userEvent.setup();
+    const stored = { ...POD, revision: POD.revision + 1, displayName: "Alpha 2" };
+    await showPods(locale);
+    vi.mocked(updateGitHubPod).mockImplementationOnce(async () => {
+      vi.mocked(listGitHubPods).mockResolvedValue([stored, OTHER]);
+      throw new TypeError("Failed to fetch");
+    });
+    await choose(user, labels.more, labels.edit);
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    await user.type(edit.getByLabelText(labels.name, { exact: true }), " 2");
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    await waitFor(() => {
+      expect(screen.queryByRole("form", { name: labels.edit })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("keeps the form and its message while the list still shows the old Pod", async () => {
+    const user = userEvent.setup();
+    await showPods(locale);
+    vi.mocked(updateGitHubPod).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await choose(user, labels.more, labels.edit);
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    await user.type(edit.getByLabelText(labels.name, { exact: true }), " 2");
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    expect(await edit.findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(listGitHubPods).toHaveBeenCalledTimes(2));
+    expect(edit.getByRole("button", { name: labels.save })).toBeEnabled();
+  });
+
   it("persists a changed repository set and an independently chosen default", async () => {
     const user = userEvent.setup();
     await showPods(locale);

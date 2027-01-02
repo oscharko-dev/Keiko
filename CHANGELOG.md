@@ -77,6 +77,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Fixed
 
+- GitHub Pod: when the answer to a save is lost but the change is stored, the form now closes as soon as the list shows it, instead of asking you to open it again. #5056
 - Activity Log: Build details now show how many Python configuration files Keiko read and whether the environment supplied index settings. #4885
 - Chat: Keiko now checks the selected folder and the launch folder for overlap with its data before registering a project. #4842
 - Coding Workbench: In Safari, the input and its buttons stay in view when the window gets larger while a long text is being written. #5012

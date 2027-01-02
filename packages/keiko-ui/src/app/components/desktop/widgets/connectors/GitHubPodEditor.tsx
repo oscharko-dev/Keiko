@@ -1,5 +1,13 @@
 "use client";
-import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type SubmitEvent,
+} from "react";
 import {
   GITHUB_REVIEW_TEMPLATE_DIRECTORY,
   isGitHubReviewTemplateDirectory,
@@ -215,13 +223,60 @@ function useScopeDraft(
   };
 }
 
+/** A save Keiko got no answer for: what was sent, and the Pods listed before it. */
+interface UnansweredSave {
+  readonly displayName: string;
+  readonly selection: GitHubPodSelection | undefined;
+  readonly before: readonly GitHubPodView[];
+  readonly pod: GitHubPodView | undefined;
+  /** A rename sends no selection, so the stored one is not compared. */
+  readonly renameOnly: boolean;
+}
+
+// A stored save moves the edited Pod to a later revision, or adds the new Pod to the list.
+function showsStored(listed: GitHubPodView, sent: UnansweredSave): boolean {
+  const changed =
+    sent.pod === undefined
+      ? !sent.before.some(({ id }) => id === listed.id)
+      : listed.id === sent.pod.id && listed.revision > sent.pod.revision;
+  return (
+    changed &&
+    listed.displayName === sent.displayName &&
+    (sent.renameOnly || sameScope(listed, sent.selection))
+  );
+}
+
+/**
+ * A lost answer says nothing about what was stored; the list read after every change does. Once it
+ * shows what was sent, the save counts as done and the form closes (#5056).
+ */
+function useStoredAfterLostAnswer(
+  pods: readonly GitHubPodView[],
+  onStored: () => void,
+): (sent: UnansweredSave | undefined) => void {
+  const [sent, setSent] = useState<UnansweredSave>();
+  const confirm = useEffectEvent((lost: UnansweredSave): void => {
+    if (!pods.some((listed) => showsStored(listed, lost))) return;
+    reportClientDiagnostic("GitHub Pod save confirmed by the list after a lost answer.", {
+      kind: "other",
+    });
+    setSent(undefined);
+    onStored();
+  });
+  useEffect(() => {
+    if (sent !== undefined) confirm(sent);
+  }, [sent, pods]);
+  return setSent;
+}
+
 function usePodEditor(
   props: Pick<
     EditorProps,
-    "pod" | "connection" | "connectionId" | "onClose" | "displayName" | "setDisplayName"
+    "pod" | "pods" | "connection" | "connectionId" | "onClose" | "displayName" | "setDisplayName"
   >,
 ): EditorController {
-  const { pod, connection, connectionId, onClose, displayName, setDisplayName } = props;
+  const { pod, pods, connection, connectionId, onClose, displayName, setDisplayName } = props;
+  const awaitStored = useStoredAfterLostAnswer(pods, onClose);
   const { scope, setScope } = useScopeDraft(pod, connectionId);
   const [busy, setBusy] = useState(false);
   const [problem, setProblem] = useState<EditorController["problem"]>();
@@ -245,11 +300,15 @@ function usePodEditor(
       locked.current = true;
       setBusy(true);
       setProblem(undefined);
+      awaitStored(undefined);
+      const sent = { displayName: name, selection, before: pods, pod, renameOnly };
       void savePod(pod, name, selection, renameOnly)
         .then((result) => finishPodSave(result, setProblem, onClose))
         .catch((error: unknown) => {
           recordFailure("GitHub Pod save failed.", error);
-          setProblem(githubSaveFailure(error));
+          const failure = githubSaveFailure(error);
+          setProblem(failure);
+          if (failure === "unanswered") awaitStored(sent);
         })
         .finally(() => {
           locked.current = false;
