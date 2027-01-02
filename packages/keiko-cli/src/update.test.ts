@@ -1177,6 +1177,9 @@ describe("update check names why the package source gave no answer", () => {
   it.each([
     ["login-rejected", 401, "Sign-in to the package source expired or wrong"],
     ["access-denied", 403, "No access to a package"],
+    ["rate-limited", 429, "limiting requests"],
+    ["proxy-auth-required", undefined, "proxy requires sign-in"],
+    ["proxy-blocked", undefined, "proxy blocked"],
     ["unreachable", 502, "The package source cannot be reached"],
     ["certificate-unknown", undefined, "The package source's certificate is unknown"],
   ] as const)("says so for %s", async (cause, status, title) => {

@@ -6510,6 +6510,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "sourceNotice.access-denied.title": "No access to a package",
   "sourceNotice.access-denied.text":
     "Ask the administrator of your package source for read access.",
+  "sourceNotice.rate-limited.title": "The package source is limiting requests",
+  "sourceNotice.rate-limited.text": "Wait a few minutes and try again.",
+  "sourceNotice.proxy-blocked.title": "The proxy blocked the connection",
+  "sourceNotice.proxy-blocked.text": "Ask IT to allow access to the update source.",
+  "sourceNotice.proxy-auth-required.title": "The proxy requires sign-in",
+  "sourceNotice.proxy-auth-required.text": "Check your proxy sign-in with IT and try again.",
   "sourceNotice.unreachable.title": "The package source cannot be reached",
   "sourceNotice.unreachable.text": "Check your network or VPN and try again.",
   "sourceNotice.certificate-unknown.title": "The package source's certificate is unknown",

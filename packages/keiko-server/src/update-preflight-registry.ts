@@ -305,8 +305,11 @@ function statusCause(
   source: NpmPackageSource,
   status: number,
 ): Pick<RegistryOutcome, "sourceCause"> {
-  if (source.status !== "configured") return {};
-  const cause = packageSourceCauseForStatus(status, source.credential !== undefined);
+  if (source.status !== "configured" && status !== 429 && status < 500) return {};
+  const cause = packageSourceCauseForStatus(
+    status,
+    source.status === "configured" && source.credential !== undefined,
+  );
   return cause === undefined ? {} : { sourceCause: cause };
 }
 

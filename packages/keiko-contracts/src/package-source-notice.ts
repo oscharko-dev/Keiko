@@ -8,6 +8,10 @@ export const PACKAGE_SOURCE_CAUSES = [
   "login-rejected",
   "access-denied",
   "unreachable",
+  "rate-limited",
+  "proxy-blocked",
+  "proxy-auth-required",
+
   "certificate-unknown",
   "certificate-invalid",
   "login-unusable",

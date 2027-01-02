@@ -6836,6 +6836,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "sourceNotice.login-rejected.text": "Erneuere deine Zugangsdaten oder bitte deine IT darum.",
   "sourceNotice.access-denied.title": "Kein Zugriff auf ein Paket",
   "sourceNotice.access-denied.text": "Bitte die Verwaltung deiner Paketquelle um Leserecht.",
+  "sourceNotice.rate-limited.title": "Die Paketquelle begrenzt die Anfragen",
+  "sourceNotice.rate-limited.text": "Warte ein paar Minuten und versuche es erneut.",
+  "sourceNotice.proxy-blocked.title": "Der Proxy blockiert die Verbindung",
+  "sourceNotice.proxy-blocked.text": "Bitte die IT, den Zugriff auf die Updatequelle freizugeben.",
+  "sourceNotice.proxy-auth-required.title": "Der Proxy verlangt eine Anmeldung",
+  "sourceNotice.proxy-auth-required.text":
+    "Prüfe deine Proxy-Anmeldung mit der IT und versuche es erneut.",
   "sourceNotice.unreachable.title": "Die Paketquelle ist nicht erreichbar",
   "sourceNotice.unreachable.text": "Prüfe Netzwerk oder VPN und versuche es erneut.",
   "sourceNotice.certificate-unknown.title": "Zertifikat der Paketquelle ist unbekannt",

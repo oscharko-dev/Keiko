@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -2917,4 +2918,81 @@ it("records actual blocked portable preflight classification with the request co
   } finally {
     deps.store.close();
   }
+});
+
+describe("unanswered update sources", () => {
+  it.each([
+    [403, "proxy-blocked"],
+    [407, "proxy-auth-required"],
+  ] as const)("reports CONNECT %i from the proxy", async (status, cause) => {
+    const proxy = createServer();
+    let connects = 0;
+    proxy.on("connect", (_request, socket) => {
+      connects += 1;
+      socket.end(`HTTP/1.1 ${String(status)} Refused\r\nConnection: close\r\n\r\n`);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const address = proxy.address();
+    if (!address || typeof address === "string") throw new Error("Missing proxy address");
+    const deps = depsWith(fetch, {
+      env: { npm_config_registry: `https://127.0.0.1:${String(address.port)}/` },
+      egress: {
+        httpsProxy: `http://127.0.0.1:${String(address.port)}`,
+        acknowledgeProxiedHostnamePolicy: true,
+      },
+    });
+    try {
+      const report = await runUpdatePreflight(deps, {
+        currentVersion: "0.2.10",
+        installMode: () => NPM_MODE,
+      });
+      expect(connects).toBeGreaterThan(0);
+      expect(report.packageSourceCause).toBe(cause);
+      expect(report.packageSourceHttpStatus).toBeUndefined();
+    } finally {
+      deps.store.close();
+      proxy.close();
+    }
+  });
+
+  it.each([
+    ["configured", 503, "unreachable"],
+    ["default", 503, "unreachable"],
+    ["default", 429, "rate-limited"],
+    ["configured", 429, "rate-limited"],
+  ] as const)("names %s failure %i", async (stage, status, cause) => {
+    const server = createServer((_request, response) => {
+      
+      response.writeHead(status, { "x-ratelimit-remaining": "0", "retry-after": "0" });
+      response.end("private-response");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test address");
+    const origin = `http://127.0.0.1:${String(address.port)}`;
+    const localFetch: typeof fetch = async () => fetch(origin);
+    const deps = depsWith(localFetch, {
+      env: stage === "configured" ? { npm_config_registry: origin + "/" } : {},
+    });
+
+    try {
+      const report = await runUpdatePreflight(deps, {
+        currentVersion: "0.2.10",
+        
+        installMode: () => NPM_MODE,
+      });
+      expect(report.registryHost).toBe(
+        stage === "configured" ? new URL(origin).host : "registry.npmjs.org",
+      );
+      expect(report.packageSourceCause).toBe(cause);
+      expect(report.packageSourceHttpStatus).toBe(status);
+      expect(report.oneClickEligible).toBe(false);
+      expect(report.status).not.toBe("current");
+      expect(JSON.stringify(report)).not.toContain("private-response");
+    } finally {
+      deps.store.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
+  });
 });

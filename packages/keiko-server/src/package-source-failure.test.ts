@@ -29,8 +29,8 @@ describe("the cause of a failed package source request", () => {
     ["ECONNREFUSED", "unreachable"],
     ["TLS_CA_FAILURE", "certificate-unknown"],
     ["PROXY_UNREACHABLE", "unreachable"],
-    ["PROXY_AUTH_REQUIRED", undefined],
-    ["PROXY_BLOCKED_BY_POLICY", undefined],
+    ["PROXY_AUTH_REQUIRED", "proxy-auth-required"],
+    ["PROXY_BLOCKED_BY_POLICY", "proxy-blocked"],
   ])("reads %s from the error's cause", (code, cause) => {
     const error = new TypeError("fetch failed", { cause: Object.assign(new Error("x"), { code }) });
     expect(packageSourceCauseForError(error)).toBe(cause);

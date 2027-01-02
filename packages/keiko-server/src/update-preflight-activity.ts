@@ -450,6 +450,10 @@ const UPDATE_REGISTRY_CHECKED_OPERATION = defineActivityLogOperation({
         "login-rejected",
         "access-denied",
         "unreachable",
+        "rate-limited",
+        "proxy-blocked",
+        "proxy-auth-required",
+
         "certificate-unknown",
         "certificate-invalid",
         "login-unusable",

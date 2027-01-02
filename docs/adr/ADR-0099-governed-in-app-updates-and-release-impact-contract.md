@@ -439,3 +439,11 @@ Implementation work under this ADR must satisfy these gates before it is conside
 - [Local runtime state contract](../local-runtime-state-contract.md)
 - [Security boundaries](../security-and-audit-boundaries.md)
 - [Release publish workflow](../release/release-publish-workflow.md)
+
+### Update source failures (#5012)
+
+A failed update lookup carries a closed cause and, when available, the source HTTP status.
+The public npm registry and configured registries share server failure and rate limit notices.
+Only configured registries prompt for package credentials. A refused proxy tunnel names the
+proxy and distinguishes sign-in from blocked access. A proxy code never becomes a registry status.
+The update window and CLI use the same causes. Response bodies and connection details stay private.

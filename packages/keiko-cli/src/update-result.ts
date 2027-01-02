@@ -15,6 +15,10 @@ const SOURCE_CAUSES: Readonly<Record<PackageSourceCause, string>> = {
     "Sign-in to the package source expired or wrong. Renew your credentials or ask IT to do it.",
   "access-denied":
     "No access to a package. Ask the administrator of your package source for read access.",
+  "rate-limited": "The package source is limiting requests. Wait a few minutes and try again.",
+  "proxy-blocked": "The proxy blocked the connection. Ask IT to allow access to the update source.",
+  "proxy-auth-required":
+    "The proxy requires sign-in. Check your proxy sign-in with IT and try again.",
   unreachable: "The package source cannot be reached. Check your network or VPN and try again.",
   "certificate-unknown":
     "The package source's certificate is unknown. Ask IT to install the company certificate.",
