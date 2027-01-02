@@ -274,6 +274,7 @@
     "keiko-connectors/github-provider/mergePolicy",
     "keiko-connectors/github-provider/mergePull",
     "keiko-connectors/github-provider/mergeReadiness",
+    "keiko-connectors/github-provider/numberKind",
     "keiko-connectors/github-provider/podSearch",
     "keiko-connectors/github-provider/projections",
     "keiko-connectors/github-provider/provider",
