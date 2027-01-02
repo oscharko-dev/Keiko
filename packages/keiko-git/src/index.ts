@@ -64,3 +64,4 @@ export {
   type GitFailureReason,
   type GitRemoteFailureReason,
 } from "./classify.js";
+export { withoutSignIn } from "./effective-destination.js";

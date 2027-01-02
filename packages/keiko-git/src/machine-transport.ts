@@ -283,8 +283,8 @@ function reportTransport(
   source: GitTransportSource,
   targets: readonly GitTransportTarget[],
 ): void {
-  const rewritten = targets.filter((target) => target.rewrittenFrom !== undefined).length;
-  policy?.report?.(source, targets.length, rewritten);
+  const added = targets.filter((target) => target.rewrittenFrom !== undefined).length;
+  policy?.report?.(source, targets.length, added);
 }
 
 export async function resolveMachineTransport(

@@ -33,12 +33,24 @@ function destination(
   return carriesPassword(stored) ? undefined : { url, rewrittenFrom: stored };
 }
 
-/** The effective address of an address given as such, as `git clone` is. */
+/** The effective address of an address given as such. */
 export async function addressDestination(
   read: DestinationRead,
   address: string,
 ): Promise<EffectiveDestination | undefined> {
   return destination(address, await answer(read, ["ls-remote", "--get-url", "--", address]));
+}
+
+// An empty value resets the list of addresses, as Git reads it.
+async function firstAddress(
+  read: DestinationRead,
+  cwd: string,
+  key: string,
+): Promise<string | undefined> {
+  const result = await read(["-C", cwd, "config", "--get-all", key]);
+  if (result.exitCode !== 0 || result.truncated) return undefined;
+  const values = result.stdout.replace(/\r?\n$/u, "").split(/\r?\n/u);
+  return values[values.lastIndexOf("") + 1];
 }
 
 async function storedAddress(
@@ -48,7 +60,7 @@ async function storedAddress(
   push: boolean,
 ): Promise<string | undefined> {
   const value = (key: string): Promise<string | undefined> =>
-    answer(read, ["-C", cwd, "config", "--get-all", `remote.${alias}.${key}`]);
+    firstAddress(read, cwd, `remote.${alias}.${key}`);
   return (push ? await value("pushurl") : undefined) ?? (await value("url"));
 }
 
@@ -64,4 +76,29 @@ export async function remoteDestination(
   const url = await answer(read, ["-C", cwd, "remote", "get-url", ...flags, "--", alias]);
   if (url === undefined) return undefined;
   return destination(await storedAddress(read, cwd, alias, push), url);
+}
+
+/** Where a transfer to `target` would really connect under the configuration it is handed. */
+export async function connectsTo(
+  read: DestinationRead,
+  cwd: string,
+  target: { readonly alias: string | undefined; readonly stored: string },
+  push: boolean,
+): Promise<string | undefined> {
+  if (target.alias === undefined) {
+    return await answer(read, ["ls-remote", "--get-url", "--", target.stored]);
+  }
+  const flags = push ? ["--push"] : [];
+  return await answer(read, ["-C", cwd, "remote", "get-url", ...flags, "--", target.alias]);
+}
+
+/** An address as a person may see it: without any sign-in part or query. */
+export function withoutSignIn(address: string): string {
+  const parsed = address.includes("://") ? URL.parse(address) : null;
+  if (parsed === null) return address.replace(/^[^/\\@]*@/u, "");
+  if (parsed.username === "" && parsed.password === "" && parsed.search === "") return address;
+  parsed.username = "";
+  parsed.password = "";
+  parsed.search = "";
+  return parsed.href;
 }

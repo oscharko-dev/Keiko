@@ -279,6 +279,7 @@ export function SyncControl({
   summaryBusy,
   onRun,
   onRetrySummary,
+  redirectedTo,
 }: {
   readonly view: GitSyncView;
   readonly busy: boolean;
@@ -288,6 +289,8 @@ export function SyncControl({
   readonly summaryBusy: boolean;
   readonly onRun: () => void;
   readonly onRetrySummary: () => void;
+  /** Where a fetch really connects when the person's Git settings redirect the remote. */
+  readonly redirectedTo?: string | undefined;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   const disabled = view.disabled || busy;
@@ -338,6 +341,11 @@ export function SyncControl({
       {view.diverged === true ? (
         <span className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
           {t("gitClientWindow.sync.mergeHint")}
+        </span>
+      ) : null}
+      {redirectedTo !== undefined ? (
+        <span className={`${styles.cmpText} ${styles.cmpTextSmall}`}>
+          {t("gitClientWindow.sync.redirected", { address: redirectedTo })}
         </span>
       ) : null}
     </div>

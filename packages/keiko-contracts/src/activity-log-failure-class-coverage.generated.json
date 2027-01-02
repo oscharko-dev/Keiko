@@ -44538,13 +44538,13 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
-              "name": "destinationCount",
+              "name": "addedRewriteCount",
               "type": "integer",
               "dataClass": "count",
               "required": true
             },
             {
-              "name": "rewrittenCount",
+              "name": "destinationCount",
               "type": "integer",
               "dataClass": "count",
               "required": true

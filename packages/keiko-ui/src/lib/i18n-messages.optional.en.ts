@@ -7357,6 +7357,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.outcome": "{label} in {seconds}s{delta}",
   "gitClientWindow.sync.blocked": "Blocked: {reason}",
   "gitClientWindow.sync.unavailableLower": "sync unavailable",
+  "gitClientWindow.sync.redirected":
+    "Your Git settings redirect this remote. Keiko connects to {address}.",
   "gitClientWindow.sync.fetch": "Fetch",
   "gitClientWindow.sync.pull": "Pull",
   "gitClientWindow.sync.push": "Push",

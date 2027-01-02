@@ -39,11 +39,22 @@ import {
   type NormalizedGitRouteOptions,
   type RepositoryContext,
 } from "./gitRoutes.js";
-import { containsPath, GIT_BASE_ARGS } from "@oscharko-dev/keiko-git";
+import {
+  containsPath,
+  createGitProcessRunner,
+  defaultGitProcessRunner,
+  GIT_BASE_ARGS,
+  networkGitEnv,
+  withoutSignIn,
+} from "@oscharko-dev/keiko-git";
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { readPullUpstream, plannedUpstream } from "./gitDelivery/syncDestinationPin.js";
 import { parsePorcelainV2Branch } from "./gitPorcelainStatus.js";
-import { isCapTerminatedTruncation, stderrHoldsOnlyGitWarnings } from "./gitProcessActivity.js";
+import {
+  isCapTerminatedTruncation,
+  observedGitRunner,
+  stderrHoldsOnlyGitWarnings,
+} from "./gitProcessActivity.js";
 import {
   logBoundedHistory,
   settleCapCutStatus,
@@ -592,6 +603,32 @@ function withGitHubRepository(
     : remote;
 }
 
+// The list above is read without the person's global configuration. A fetch applies it, so an
+// address it redirects is named here, read as the network run reads it.
+async function withRedirects(
+  repo: RepositoryContext,
+  options: NormalizedGitRouteOptions,
+  remotes: readonly GitRemoteSummary[],
+  correlationId: string | undefined,
+): Promise<readonly GitRemoteSummary[]> {
+  // A host that brings its own runner has no configuration of the person to read.
+  if (remotes.length === 0 || options.runnerIdentity !== defaultGitProcessRunner) return remotes;
+  const runner = observedGitRunner(
+    createGitProcessRunner(networkGitEnv),
+    processServerLogSink(),
+    correlationId,
+  );
+  const result = await runGit(repo, { ...options, runner }, ["remote", "-v"]);
+  if (result.exitCode !== 0 || result.truncated) return remotes;
+  const effective = new Map(parseRemotes(result.stdout).map((it) => [it.name, it.fetchUrl]));
+  return remotes.map((remote) => {
+    const url = effective.get(remote.name);
+    return url === undefined || url === remote.fetchUrl
+      ? remote
+      : { ...remote, redirectedTo: withoutSignIn(url) };
+  });
+}
+
 export const handleGitRemotes = gitHttpReadHandler(readGitRemotes);
 /** Not the summary: clients share its cached read, so one that leaves must not end it. */
 export const handleHttpGitRemotes = withGitReadCancellation(handleGitRemotes);
@@ -629,9 +666,9 @@ export async function readGitRemotes(
         repositoryRoot: repo.repositoryRoot,
         state: "available",
         available: true,
-        remotes: parseRemotes(result.stdout).map((remote) =>
-          withGitHubRepository(deps, remote, recorderFor),
-        ),
+        remotes: (
+          await withRedirects(repo, options, parseRemotes(result.stdout), ctx.correlationId)
+        ).map((remote) => withGitHubRepository(deps, remote, recorderFor)),
         truncated: result.truncated,
       } satisfies GitRemotesResponse),
     };

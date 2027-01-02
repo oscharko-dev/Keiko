@@ -1184,6 +1184,11 @@ function remotesOf(response: GitRemotesResponse | null): readonly GitRemoteSumma
   return response?.available === true ? response.remotes : NO_REMOTES;
 }
 
+// The remote a sync uses is origin, or the only one there is.
+function redirectOf(remotes: readonly GitRemoteSummary[]): string | undefined {
+  return (remotes.find((remote) => remote.name === "origin") ?? remotes[0])?.redirectedTo;
+}
+
 interface GitReadState<T> {
   readonly response: T | null;
   readonly projectKey: string | null;
@@ -3356,6 +3361,7 @@ export function GitClientWindow({
         syncOutcome={syncOutcome}
         syncError={syncError}
         summaryError={visibleSummaryError}
+        redirectedTo={redirectOf(remotesOf(remotesRead.response))}
         summaryBusy={summaryRead.loading}
         onSelectRepository={reconnectRepository}
         onSwitchBranch={switchBranch}

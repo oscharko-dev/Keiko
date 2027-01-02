@@ -9,6 +9,8 @@ import {
   plantSymlinkOrSkip,
 } from "../../../tests/support/symlink-fixture.js";
 import { Buffer } from "node:buffer";
+import { execFileSync } from "node:child_process";
+import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import {
   chmod,
   mkdir,
@@ -3793,5 +3795,48 @@ describe("status total change count (#4491 U-7)", () => {
     const status = parseStatus("## main\0 M a.ts\0?? b.ts\0", "/repo", "/repo", "", 10, false);
     expect(status.truncated).toBe(false);
     expect(status.totalChanges).toBe(2);
+  });
+});
+
+describe("GET /api/git/remotes with a redirected address", () => {
+  it("names where the person's Git settings send a fetch, without a sign-in part", async () => {
+    const home = mkdtempSync(join(tmpdir(), "keiko-remote-redirect-"));
+    const repo = join(home, "repo");
+    const git = (...args: string[]): void => {
+      execFileSync("git", args, {
+        env: { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null" },
+        stdio: "ignore",
+      });
+    };
+    git("init", "-q", "--", repo);
+    git("-C", repo, "remote", "add", "origin", "https://old.example.invalid/app.git");
+    writeFileSync(
+      join(home, ".gitconfig"),
+      '[url "https://person@mirror.example.invalid/"]\n insteadOf = https://old.example.invalid/\n',
+    );
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    vi.stubEnv("GIT_CONFIG_GLOBAL", undefined);
+    try {
+      const result = await handleGitRemotes(
+        ctx(`/api/git/remotes?root=${encodeURIComponent(repo)}`),
+        {
+          ...deps(defaultGitProcessRunner),
+          gitRouteOptions: { runner: defaultGitProcessRunner },
+        },
+      );
+      expect(result.body).toMatchObject({
+        remotes: [
+          {
+            name: "origin",
+            fetchUrl: "https://old.example.invalid/app.git",
+            redirectedTo: "https://mirror.example.invalid/app.git",
+          },
+        ],
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
   });
 });

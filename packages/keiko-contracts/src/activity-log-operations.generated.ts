@@ -38908,7 +38908,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
-      rewrittenCount: {
+      addedRewriteCount: {
         type: "integer",
         dataClass: "count",
         required: true,

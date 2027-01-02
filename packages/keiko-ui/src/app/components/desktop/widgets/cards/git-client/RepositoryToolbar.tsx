@@ -46,6 +46,7 @@ export interface RepositoryToolbarProps {
   // a generic disabled "blocked" action indistinguishable from a structural block a retry could
   // never fix).
   readonly summaryError: string | null;
+  readonly redirectedTo?: string | undefined;
   readonly summaryBusy: boolean;
   readonly onSelectRepository: (path: string) => void;
   readonly onSwitchBranch: (branchName: string, trigger: HTMLButtonElement) => void;
@@ -273,6 +274,7 @@ interface ConnectedToolbarCellsProps {
   readonly syncOutcome: SyncOutcomeView | null;
   readonly syncError: string | null;
   readonly summaryError: string | null;
+  readonly redirectedTo?: string | undefined;
   readonly summaryBusy: boolean;
   readonly onSelectRepository: (path: string) => void;
   readonly addRepository: AddRepositoryEntry | undefined;
@@ -446,6 +448,7 @@ function SyncCell({
   syncOutcome,
   syncError,
   summaryError,
+  redirectedTo,
   summaryBusy,
   onRunSync,
   onRetrySummary,
@@ -456,6 +459,7 @@ function SyncCell({
   readonly syncOutcome: SyncOutcomeView | null;
   readonly syncError: string | null;
   readonly summaryError: string | null;
+  readonly redirectedTo?: string | undefined;
   readonly summaryBusy: boolean;
   readonly onRunSync: () => void;
   readonly onRetrySummary: () => void;
@@ -468,6 +472,7 @@ function SyncCell({
         outcome={syncOutcome}
         error={syncError}
         summaryError={summaryError}
+        redirectedTo={redirectedTo}
         summaryBusy={summaryBusy}
         onRun={onRunSync}
         onRetrySummary={onRetrySummary}
@@ -505,6 +510,7 @@ function ConnectedToolbarCells(props: ConnectedToolbarCellsProps): ReactNode {
         syncOutcome={props.syncOutcome}
         syncError={props.syncError}
         summaryError={props.summaryError}
+        redirectedTo={props.redirectedTo}
         summaryBusy={props.summaryBusy}
         onRunSync={props.onRunSync}
         onRetrySummary={props.onRetrySummary}

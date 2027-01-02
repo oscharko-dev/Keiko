@@ -18,7 +18,7 @@ const GIT_MACHINE_TRANSPORT = defineActivityLogOperation({
   emitter: "gitMachineTransport.reportTransport",
   fields: {
     destinationCount: { type: "integer", dataClass: "count", required: true },
-    rewrittenCount: { type: "integer", dataClass: "count", required: true },
+    addedRewriteCount: { type: "integer", dataClass: "count", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
     transportSource: {
@@ -41,7 +41,7 @@ function reportTransport(
   correlationId: string,
   source: GitTransportSource,
   destinationCount: number,
-  rewrittenCount: number,
+  addedRewriteCount: number,
 ): void {
   const context =
     source === "unavailable"
@@ -51,7 +51,7 @@ function reportTransport(
     activityLogEvent(GIT_MACHINE_TRANSPORT, context, {
       transportSource: source,
       destinationCount,
-      rewrittenCount,
+      addedRewriteCount,
       completeness: "complete",
       loss: "none",
     }),
@@ -144,8 +144,8 @@ export function machineTransport(
   const id = correlationIdOrUnknown(correlationId);
   return {
     governed: (url): ReturnType<typeof gitConnectorTransport> => machineRoute(deps, url, id),
-    report: (source, count, rewritten): void => {
-      reportTransport(log, id, source, count, rewritten);
+    report: (source, count, addedRewrites): void => {
+      reportTransport(log, id, source, count, addedRewrites);
     },
   };
 }

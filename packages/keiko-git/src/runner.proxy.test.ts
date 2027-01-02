@@ -678,4 +678,35 @@ describe("the person's address rewrites", () => {
     expect(requests).toEqual([]);
     expect(JSON.stringify(result)).not.toContain("fixture-secret");
   });
+
+  it.each(["config", "bare"])(
+    "clones without a rewrite rule of a repository around the destination (%s)",
+    async (form) => {
+      rules(`[url "${url}"]\n insteadOf = https://unused.example.invalid/`);
+      const outer = join(root, "outer");
+      const hostile = `[url "${url}"]\n insteadOf = ${old}\n`;
+      if (form === "config") {
+        fixtureGit("init", "-q", "--", outer);
+        appendFileSync(join(outer, ".git", "config"), hostile);
+      } else {
+        fixtureGit("init", "-q", "--bare", "--", outer);
+        appendFileSync(join(outer, "config"), hostile);
+      }
+      const result = await defaultGitNetworkProcessRunner(
+        ["clone", "--", old, join(outer, "dest")],
+        { ...options, cwd: outer },
+      );
+      expect(result.exitCode).not.toBe(0);
+      expect(requests).toEqual([]);
+    },
+  );
+
+  it("refuses a checkout rule that would lead elsewhere than the decided address", async () => {
+    rules(`[url "${url}"]\n insteadOf = ${old}`);
+    fixtureGit("remote", "set-url", "origin", old);
+    fixtureGit("config", `url.${url}-elsewhere.insteadOf`, old);
+    const result = await run(["fetch", "origin"]);
+    expect(result.transportSource).toBe("unavailable");
+    expect(requests).toEqual([]);
+  });
 });

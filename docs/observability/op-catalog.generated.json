@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "5e7ab36fdeeb62cce7a35cddd0cdf928a1e0995aba4644e82d4d286887a30b83",
+    "catalogDigest": "eec5c6475425311af67c503dd45cbd60ac0a24821e5e14c9a190b02390a2cf94",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -40415,8 +40415,8 @@
         "failureClasses": ["git-last-sync-omitted"],
         "proofIds": ["git.last-sync.omitted.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitRepositoryReads.ts:305",
-        "emitterSites": ["packages/keiko-server/src/gitRepositoryReads.ts:342"]
+        "registrationSite": "packages/keiko-server/src/gitRepositoryReads.ts:316",
+        "emitterSites": ["packages/keiko-server/src/gitRepositoryReads.ts:353"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -40486,7 +40486,7 @@
             "dataClass": "count",
             "required": true
           },
-          "rewrittenCount": {
+          "addedRewriteCount": {
             "type": "integer",
             "dataClass": "count",
             "required": true
@@ -130631,13 +130631,13 @@
               "analyzerProjection": "timeline",
               "safeContextFields": [
                 {
-                  "name": "destinationCount",
+                  "name": "addedRewriteCount",
                   "type": "integer",
                   "dataClass": "count",
                   "required": true
                 },
                 {
-                  "name": "rewrittenCount",
+                  "name": "destinationCount",
                   "type": "integer",
                   "dataClass": "count",
                   "required": true
@@ -164006,7 +164006,7 @@
     {
       "op": "git.last-sync.omitted",
       "category": "process",
-      "site": "packages/keiko-server/src/gitRepositoryReads.ts:308",
+      "site": "packages/keiko-server/src/gitRepositoryReads.ts:319",
       "package": "keiko-server"
     },
     {
