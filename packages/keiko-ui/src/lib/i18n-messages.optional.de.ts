@@ -6204,7 +6204,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.setupHint.activate-model.body": "Deine Modelle sind eingerichtet.",
   "chat.setupHint.memory-refused.title": "Gespeicherte Modelleinstellungen nicht verwendet",
   "chat.setupHint.memory-refused.body":
-    "Keiko kann die gespeicherte Datei nicht verwenden: Sie gehört nicht deinem Konto, andere können sie ändern oder Keiko kann sie nicht öffnen. Das kann passieren, wenn Keiko als Administrator gestartet wurde. Keiko hat sie nicht verändert. Aktiviere ein Modell neu. Keiko behält die alte Datei neben der neuen.",
+    "Keiko kann die gespeicherte Datei nicht verwenden, denn sie gehört nicht deinem Konto, andere können sie ändern oder Keiko kann sie nicht öffnen. Das kann passieren, wenn Keiko als Administrator gestartet wurde. Keiko hat sie nicht verändert. Aktiviere ein Modell neu. Keiko behält die alte Datei neben der neuen.",
   "chat.setupHint.action.choose-model": "Modell einrichten",
   "chat.setupHint.action.activate-model": "Modell aktivieren",
   "chat.loadingGateway": "Verbindung zum Gateway wird hergestellt…",
