@@ -739,4 +739,18 @@ describe("the person's address rewrites", () => {
     expect(requests[0]).toContain("/info/refs");
     expect(JSON.stringify([result, redirects])).not.toContain("fixture-token");
   });
+
+  // Git applies a repository's own rule to its transfers, as it did before this change. It is never
+  // silent: the address really reached is named.
+  it("names the address a repository's own rule leads to", async () => {
+    fixtureGit("config", `url.${url}.insteadOf`, old);
+    fixtureGit("remote", "set-url", "origin", old);
+    const redirects: string[] = [];
+    await defaultGitNetworkProcessRunner(["ls-remote", "origin"], {
+      ...options,
+      cwd: repo,
+      onRedirect: (address) => redirects.push(address),
+    });
+    expect(redirects).toEqual([url]);
+  });
 });
