@@ -11,6 +11,7 @@ import {
   useVoiceCapability,
 } from "./useVoiceCapability";
 import * as api from "@/lib/api";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import type { VoiceCapabilityResolution } from "@/lib/types";
 
 function jsonResponse(value: unknown): Response {
@@ -18,6 +19,13 @@ function jsonResponse(value: unknown): Response {
     status: 200,
     headers: { "Content-Type": "application/json" },
   });
+}
+
+function sessionRequiredResponse(): Response {
+  return new Response(
+    JSON.stringify({ error: { code: "BROWSER_SESSION_REQUIRED", message: "Connect a browser." } }),
+    { status: 401, headers: { "Content-Type": "application/json" } },
+  );
 }
 
 const STT: VoiceCapabilityResolution = {
@@ -78,6 +86,38 @@ describe("useVoiceCapability", () => {
     await Promise.resolve();
     expect(result.current).toBeUndefined();
     expect(supportsDictation(result.current)).toBe(false);
+  });
+
+  // After a Keiko restart the page is not connected, so the first probe is refused. Connecting the
+  // browser does not reload the page, and the microphone has to come back on its own.
+  it.each([
+    [
+      "the browser is not connected",
+      (): Promise<Response> => Promise.resolve(sessionRequiredResponse()),
+    ],
+    [
+      "Keiko is not running yet",
+      (): Promise<Response> => Promise.reject(new TypeError("Failed to fetch")),
+    ],
+  ])("asks again once the window has a session when %s", async (_case, unanswered) => {
+    let connected = false;
+    // Every request, the session repair included, is refused until the browser is connected.
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(() => (connected ? Promise.resolve(jsonResponse({ voice: STT })) : unanswered())),
+    );
+    const probe = vi.spyOn(api, "fetchVoiceCapability");
+    const { result } = renderHook(() => useVoiceCapability());
+    await act(async () => {
+      await (probe.mock.results[0]?.value as Promise<unknown>).catch(() => undefined);
+    });
+    expect(result.current).toBeUndefined();
+
+    connected = true;
+    act(() => notifyCodingAppSessionActive());
+
+    await waitFor(() => expect(supportsDictation(result.current)).toBe(true));
+    probe.mockRestore();
   });
 
   it("refreshes a mounted capability probe after gateway setup changes voice roles", async () => {

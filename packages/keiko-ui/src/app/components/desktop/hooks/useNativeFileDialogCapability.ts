@@ -3,6 +3,7 @@
 // platform is confirmed; unsupported platforms keep manual path entry as the only input.
 
 import { useEffect, useState } from "react";
+import { useCodingAppSessionRedemptions } from "../../../../lib/coding-app-session-client";
 import type { NativeFileDialogCapability, NativeFileDialogMode } from "../../../../lib/types";
 import {
   nativeFileDialogCapability,
@@ -29,12 +30,15 @@ export interface NativeFileDialogModes extends NativeFileDialogCapability {
   readonly loaded: boolean;
 }
 
+// A read refused for a missing browser connection is not kept, so a new session asks it again.
 /** What the server can open: no dialog at all, the separate dialogs, or also the combined one. */
 export function useNativeFileDialogModes(): NativeFileDialogModes {
   const [capability, setCapability] = useState<NativeFileDialogModes>({
     ...UNKNOWN,
     loaded: false,
   });
+
+  const redemptions = useCodingAppSessionRedemptions();
 
   useEffect(() => {
     let alive = true;
@@ -44,13 +48,15 @@ export function useNativeFileDialogModes(): NativeFileDialogModes {
     return (): void => {
       alive = false;
     };
-  }, []);
+  }, [redemptions]);
 
   return capability;
 }
 
 export function useNativeFileDialogCapability(): boolean {
   const [supported, setSupported] = useState(false);
+
+  const redemptions = useCodingAppSessionRedemptions();
 
   useEffect(() => {
     let alive = true;
@@ -60,7 +66,7 @@ export function useNativeFileDialogCapability(): boolean {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [redemptions]);
 
   return supported;
 }

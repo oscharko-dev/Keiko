@@ -13,6 +13,7 @@ import {
   currentConversationMemoryModeRevision,
   useConversationMemorySettings,
 } from "./memorySettings";
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 
 type AutonomyModePolicyError = "hydrate" | "persist" | null;
 type PersistAutonomyMode = (
@@ -160,6 +161,8 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
   const [error, setError] = useState<AutonomyModePolicyError>(null);
   const [deploymentCeiling, setDeploymentCeiling] = useState<CodingWorkbenchMode | null>(null);
   const sequence = useRef(0);
+  const [askedAgain, setAskedAgain] = useState(0);
+  const noteRefusal = useAskAgainOnSessionReturn(() => setAskedAgain((count) => count + 1));
   const mounted = useRef(true);
 
   useEffect((): (() => void) => {
@@ -183,7 +186,8 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
         setDeploymentCeiling(policy.deploymentCeiling);
         setError(null);
       })
-      .catch((): void => {
+      .catch((failure: unknown): void => {
+        if (active) noteRefusal(failure);
         if (
           active &&
           request === sequence.current &&
@@ -198,7 +202,7 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
     return (): void => {
       active = false;
     };
-  }, [load, setMemoryMode]);
+  }, [askedAgain, load, noteRefusal, setMemoryMode]);
 
   const change = useCallback(
     (mode: CodingWorkbenchMode): void => {
