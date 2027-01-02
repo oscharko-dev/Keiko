@@ -962,8 +962,8 @@ interface ConnectorsPlace {
   readonly press: () => void;
 }
 
-// In a composer row the chip stands there only while something is on; the plus menu always opens
-// the same panel (design-system/components.html#composer).
+// In a composer row the button stands there while there is room, with a count while something is on;
+// the plus menu always opens the same panel (design-system/components.html#composer).
 function useConnectorsPlace(
   count: number,
   label: string,

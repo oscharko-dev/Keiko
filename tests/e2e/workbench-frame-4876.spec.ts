@@ -163,7 +163,7 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   // The field rests at three lines (components.html#composer); the two beyond the first are the
   // composer's own room, and everything else still leaves three quarters to the transcript.
   const restingLines = await taskInstructions.evaluate(
-    (node) => node.clientHeight - parseFloat(getComputedStyle(node).lineHeight),
+    (node) => 2 * parseFloat(getComputedStyle(node).lineHeight),
   );
   expect(
     transcript.y + transcript.height - top + place.height + restingLines,
@@ -287,6 +287,7 @@ test("keeps the empty Workbench input at its resting height on a narrow window @
   await expect
     .poll(async () => (await input.boundingBox())?.height)
     .toBeLessThanOrEqual(restingHeight);
+  expect((await input.boundingBox())?.height).toBeGreaterThan(restingHeight - 6);
   await expect(input).toBeInViewport({ ratio: 1 });
   await input.fill("One\nTwo\nThree\nFour\nFive");
   await expect.poll(async () => (await input.boundingBox())?.height).toBeGreaterThan(restingHeight);

@@ -460,7 +460,7 @@
 
 /* The line with project, location and branch adds its height to the dock's half. The input grows by
    that half, so a long draft of a new task would otherwise push the line out of view. */
-.session:has([data-place-open]) {
+.session:has([data-task-place]) {
   --workbench-dock-share: calc(50% + var(--control-height) + var(--space-3));
 }
 
@@ -1034,7 +1034,7 @@ output.helpText {
 
 /* In a narrow strip the branch stands behind "…", after its name was shortened as far as it reads. */
 @container place (max-width: 22rem) {
-  [data-place-open] .cmpRepositorySelectorChip[data-chip="branch"] {
+  [data-task-place] .cmpRepositorySelectorChip[data-chip="branch"] {
     display: none;
   }
 
@@ -1043,9 +1043,9 @@ output.helpText {
   }
 }
 
-/* Above the composer's card the place of a new task takes one line: a long name is shortened inside
+/* Above the composer's card the place of the task takes one line: a long name is shortened inside
    its chip, the branch before the project. A message about the place takes the line below. */
-[data-place-open] > .cmpRepositorySelector {
+[data-task-place] > .cmpRepositorySelector {
   --border-subtle: transparent;
   container: place / inline-size;
   width: auto;
@@ -1058,26 +1058,26 @@ output.helpText {
   background: var(--surface-secondary);
 }
 
-[data-place-open] .cmpRepositorySelectorPlace {
+[data-task-place] .cmpRepositorySelectorPlace {
   display: flex;
   min-width: 0;
   flex: 1 0 100%;
   gap: var(--space-3);
 }
 
-[data-place-open] .cmpRepositorySelectorChip {
+[data-task-place] .cmpRepositorySelectorChip {
   flex: 0 1 auto;
   max-width: 22rem;
 }
 
-[data-place-open] .cmpRepositorySelectorChip > [role="combobox"] {
+[data-task-place] .cmpRepositorySelectorChip > [role="combobox"] {
   width: 100%;
   min-width: 0;
   gap: var(--space-4);
   color: var(--text-secondary);
 }
 
-[data-place-open] .cmpRepositorySelectorNotice:not(:empty) {
+[data-task-place] .cmpRepositorySelectorNotice:not(:empty) {
   flex: 1 0 100%;
 }
 
@@ -3181,27 +3181,27 @@ fieldset.questionOptions {
 
 /* Narrow: the location says itself with its icon, and the names get the room of the carets. Both
    keep their whole text in the tooltip and the accessible name. */
-@container (max-width: 520px) {
-  [data-place-open] .cmpRepositorySelectorChip .cmpPlaceChipCaret,
-  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] .cmpPlaceChipCopy {
+@container place (max-width: 29rem) {
+  [data-task-place] .cmpRepositorySelectorChip .cmpPlaceChipCaret,
+  [data-task-place] .cmpRepositorySelectorChip[data-chip="location"] .cmpPlaceChipCopy {
     display: none;
   }
 
-  [data-place-open] .cmpRepositorySelectorChip > [role="combobox"] {
+  [data-task-place] .cmpRepositorySelectorChip > [role="combobox"] {
     padding-inline: var(--space-3);
   }
 
-  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] {
+  [data-task-place] .cmpRepositorySelectorChip[data-chip="location"] {
     flex: none;
   }
 
   /* The project keeps its whole name up to nearly half the line; the branch takes the rest. */
-  [data-place-open] .cmpRepositorySelectorChip:not([data-chip]) {
+  [data-task-place] .cmpRepositorySelectorChip:not([data-chip]) {
     max-width: 45%;
     flex: none;
   }
 
-  [data-place-open] .cmpRepositorySelectorChip[data-chip="branch"] {
+  [data-task-place] .cmpRepositorySelectorChip[data-chip="branch"] {
     flex-shrink: 1;
   }
 }

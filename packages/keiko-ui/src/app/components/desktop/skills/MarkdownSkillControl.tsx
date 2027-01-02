@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../Icons";
 import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
@@ -142,6 +142,7 @@ export function MarkdownSkillControl({
 }): ReactNode {
   const t = useTranslate();
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const offered = skill?.chatId !== undefined;
   const chosen = selectedSkillName(skill, t);
   const { reduced, plus } = useSkillPlace(offered, chosen, () => setOpen(true));
@@ -149,7 +150,7 @@ export function MarkdownSkillControl({
   if (!offered) return null;
   const inMenu = plus !== undefined;
   return (
-    <div className={styles.cmpControls} hidden={inMenu && reduced}>
+    <div ref={root} className={styles.cmpControls} hidden={inMenu && reduced}>
       <SkillsButton
         placement={skillsButtonPlacement(inMenu, reduced, chosen)}
         onOpen={() => setOpen(true)}
@@ -168,6 +169,7 @@ export function MarkdownSkillControl({
           skill={skill}
           disabled={disabled}
           onClose={() => setOpen(false)}
+          returnFocusFallback={() => root.current?.querySelector("button") ?? plus?.current ?? null}
         />
       ) : null}
     </div>

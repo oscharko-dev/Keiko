@@ -100,12 +100,15 @@ div:has(> .cmpComposerInputStack) {
 }
 
 .cmpComposerTextarea {
+  /* A block as the design page draws it: an inline field leaves a stray line gap below itself. */
+  display: block;
   min-block-size: var(--composer-input-min-height, calc(3lh + var(--space-2)));
   max-block-size: var(--composer-limit, 220px);
 }
 
-/* A very low window gives the transcript the room: the input rests at one line there. */
-@media (max-height: 34rem) {
+/* A very low window gives the transcript the room: the input rests at one line there. Chat and the
+   Workbench frame are size containers, so this measures the workspace window, not the browser. */
+@container (max-height: 34rem) {
   .cmpComposerInputStack {
     --composer-input-min-height: calc(1lh + var(--space-2));
   }

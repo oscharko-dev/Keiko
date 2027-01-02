@@ -112,7 +112,9 @@ const SOURCE_RULES = [
 
 /** Lift glyphs that once stood in for a thing, and the words beside them that name the thing. */
 // The words are only looked at, so that a glyph among them is judged with its own words as well.
-const LIFT_GLYPH = /data-licon="(?<glyph>[a-z]+)"[^>]*>(?=(?<beside>(?:\s*<[^>]*>|[^<]){1,60}))/gu;
+// Words beyond the end of the glyph's form or section belong to another part of the page.
+const LIFT_GLYPH =
+  /data-licon="(?<glyph>[a-z]+)"[^>]*>(?=(?<beside>(?:\s*<(?!\/(?:form|section)>)[^>]*>|[^<]){0,60}))/gu;
 const GLYPHS_FOR_A_THING = new Set([
   "layers",
   "link",

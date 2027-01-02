@@ -1095,7 +1095,7 @@ function composerPlaceholder(input: TaskStartSectionProps, t: CodingWorkbenchTra
 /** Project, location and branch: their names arrive late and move the chips under a press. */
 function PlaceLine({ children }: { readonly children: ReactNode }): ReactNode {
   return (
-    <div data-place-open {...useComposerMenuPress()}>
+    <div data-task-place {...useComposerMenuPress()}>
       {children}
     </div>
   );

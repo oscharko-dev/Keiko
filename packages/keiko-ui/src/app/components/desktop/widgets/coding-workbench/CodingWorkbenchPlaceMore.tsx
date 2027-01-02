@@ -1,6 +1,6 @@
 "use client";
 
-import { useId, type ReactNode } from "react";
+import { useEffect, useId, type ReactNode, type RefObject } from "react";
 import { createPortal } from "react-dom";
 import { Icons } from "../../Icons";
 import { useContextDisclosure } from "../../useContextDisclosure";
@@ -12,10 +12,36 @@ const MoreIcon = Icons.dots;
 
 /** The panel stays within the strip, which is never wider than the composer under it. */
 function stripBounds(element: Element): OverlayBounds | undefined {
-  const strip = element.closest("[data-place-open]")?.getBoundingClientRect();
+  const strip = element.closest("[data-task-place] > div")?.getBoundingClientRect();
   return strip === undefined || strip.width === 0
     ? windowBounds(element)
     : { left: strip.left, right: strip.right };
+}
+
+/**
+ * A strip that widens hides "…" and one that narrows hides the branch chip: the panel then closes,
+ * and a focus that stood on what is now hidden moves to its stand-in.
+ */
+function useWidthHandover(
+  trigger: RefObject<HTMLButtonElement | null>,
+  open: boolean,
+  close: () => void,
+): void {
+  useEffect(() => {
+    const more = trigger.current;
+    const strip = more?.closest("[data-task-place] > div");
+    if (more === null || !strip || typeof ResizeObserver === "undefined") return;
+    const observer = new ResizeObserver(() => {
+      const chip = strip.querySelector<HTMLElement>('[data-chip="branch"] [role="combobox"]');
+      const active = document.activeElement;
+      if (getComputedStyle(more).display === "none") {
+        if (open) close();
+        if (open || active === more) chip?.focus();
+      } else if (chip !== null && active === chip) more.focus();
+    });
+    observer.observe(strip);
+    return (): void => observer.disconnect();
+  }, [trigger, open, close]);
 }
 
 /**
@@ -36,10 +62,12 @@ export function PlaceMore({
   const t = useCodingWorkbenchTranslate();
   const id = useId();
   const disclosure = useContextDisclosure(undefined, false, stripBounds);
-  const title = t("codingWorkbench.composer.place.more");
+  useWidthHandover(disclosure.trigger, disclosure.open, disclosure.toggle);
+  const title = t("codingWorkbench.repository.branchLabel");
+  const more = t("codingWorkbench.composer.place.more");
   const label =
     chosen === undefined
-      ? title
+      ? more
       : t("codingWorkbench.composer.place.moreBranch", { branch: chosen });
   return (
     <>

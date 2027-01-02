@@ -22,6 +22,8 @@ interface DialogProps {
   readonly skill: ChatMarkdownSkill;
   readonly disabled: boolean;
   readonly onClose: () => void;
+  /** Where the focus goes when the button that opened the dialog left the row meanwhile. */
+  readonly returnFocusFallback?: (() => HTMLElement | null) | undefined;
 }
 
 function useCloseOnEscape(dialog: { current: HTMLElement | null }, onClose: () => void): void {
@@ -70,7 +72,13 @@ function DialogHeader({
  * The skills manager: the library of chat skills and Jira templates on the left third, the open
  * Markdown file in the shared editor on the right two thirds.
  */
-export function MarkdownSkillDialog({ skill, disabled, onClose, modelId }: DialogProps): ReactNode {
+export function MarkdownSkillDialog({
+  skill,
+  disabled,
+  onClose,
+  modelId,
+  returnFocusFallback,
+}: DialogProps): ReactNode {
   const titleId = useId();
   const dialog = useRef<HTMLDialogElement>(null);
   const library = useMarkdownSkillLibrary(skill.refresh);
@@ -80,7 +88,7 @@ export function MarkdownSkillDialog({ skill, disabled, onClose, modelId }: Dialo
   const close = (): void => workspace.guard(onClose);
   useCloseOnEscape(dialog, close);
   useDialogTabTrap(dialog);
-  useModalInteractionLock({ initialFocusRef: dialog });
+  useModalInteractionLock({ initialFocusRef: dialog, returnFocusFallback });
   return createPortal(
     <div className={shell.cmpShellBackdrop}>
       <dialog

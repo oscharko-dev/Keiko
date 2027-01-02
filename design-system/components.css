@@ -649,7 +649,7 @@
 }
 .c-composer textarea {
   display: block;
-  min-block-size: calc(3em + var(--space-3));
+  min-block-size: calc(3lh + var(--space-2));
   max-block-size: var(--composer-limit);
   field-sizing: content;
   width: 100%;
@@ -719,6 +719,12 @@
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+}
+/* A narrow row: Skills and Connectors wait behind the plus before the model's name shortens. */
+@media (max-width: 480px) {
+  .c-composer-bar .cmp-gives-way {
+    display: none;
+  }
 }
 .cmp-attachment {
   max-inline-size: 100%;

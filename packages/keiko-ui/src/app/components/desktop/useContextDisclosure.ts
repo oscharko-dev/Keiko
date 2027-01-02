@@ -1,6 +1,7 @@
 "use client";
 
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useRef,
@@ -154,11 +155,12 @@ export function useContextDisclosure(
       document.removeEventListener("focusin", dismissOutside);
     };
   }, [beside, borrowed, open]);
+  const toggle = useCallback((): void => setOpen((current) => !current), []);
   return {
     trigger: own,
     panel,
     open,
     position,
-    toggle: (): void => setOpen((current) => !current),
+    toggle,
   };
 }
