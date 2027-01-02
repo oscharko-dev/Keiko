@@ -494,6 +494,37 @@ it("asks a model with known structured output for the response format", async ()
   expect(requireFirstRequest(calls).responseFormat?.type).toBe("json_schema");
 });
 
+// A customer's gateway names its deployments itself, so nothing may depend on a known model name.
+it.each([
+  ["gpt-5-mini", true, "json_schema"],
+  ["kunden-eigenes-modell", true, "json_schema"],
+  ["gpt-5-mini", false, undefined],
+  ["kunden-eigenes-modell", false, undefined],
+] as const)(
+  "summarises with %s whether its structured output is known: %s",
+  async (modelId, structuredOutput, format) => {
+    const calls: GatewayRequest[] = [];
+    const config = gatewayConfig(false);
+    await enrichChatCompactionWithModelSummary(
+      {
+        ...deps(createInMemoryEvidenceStore(), structuredSummaryModel(calls), false),
+        config: {
+          ...config,
+          providers: config.providers.map((provider) => ({ ...provider, modelId })),
+          capabilities: [{ ...createDefaultChatCapability(modelId), structuredOutput }],
+        },
+      },
+      { ...defaultEnrichmentInput(), modelId },
+    );
+    const request = requireFirstRequest(calls);
+    expect(request.modelId).toBe(modelId);
+    expect(request.responseFormat?.type).toBe(format);
+    expect(String(request.messages[0]?.content).includes('"openThreads"')).toBe(
+      format === undefined,
+    );
+  },
+);
+
 it("keeps an answer in other fields as readable text, shortened between entries", async () => {
   const { summary } = await enrichWithAnswers([INVENTED_FIELDS_ANSWER]);
 
