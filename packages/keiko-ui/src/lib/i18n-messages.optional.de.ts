@@ -7747,6 +7747,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.result.unsafeRepository":
     "Git hat die Eigentümerschaft dieses Repositorys abgelehnt",
   "gitClientWindow.sync.result.gitError": "Git hat einen Fehler gemeldet",
+  "gitClientWindow.sync.result.transferError":
+    "Git hat einen Fehler gemeldet. Keiko übernimmt keinen Proxy, der nur im Repository steht. Falls du einen brauchst, lege ihn in den Benutzer- oder Systemeinstellungen von Git fest und versuche es erneut.",
   "gitClientWindow.sync.result.blockedByPolicy": "durch Richtlinie blockiert",
   "gitClientWindow.sync.result.approvalRequired": "Freigabe erforderlich",
   "gitClientWindow.sync.result.failed": "fehlgeschlagen",

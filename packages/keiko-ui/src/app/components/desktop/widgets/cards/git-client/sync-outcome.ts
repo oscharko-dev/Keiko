@@ -69,7 +69,7 @@ const SYNC_OUTCOME: Readonly<Record<GitSyncOutcome, OutcomePresentation>> = {
   "output-truncated": { labelKey: "gitClientWindow.sync.result.outputTruncated", failed: true },
   "git-missing": { labelKey: "gitClientWindow.sync.result.gitMissing", failed: true },
   "unsafe-repository": { labelKey: "gitClientWindow.sync.result.unsafeRepository", failed: true },
-  "git-error": { labelKey: "gitClientWindow.sync.result.gitError", failed: true },
+  "git-error": { labelKey: "gitClientWindow.sync.result.transferError", failed: true },
 };
 
 const PUSH_STATUS: Readonly<Record<GitDeliveryMutationStatus, OutcomePresentation>> = {

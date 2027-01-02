@@ -45,6 +45,16 @@ describe("syncOutcomePresentation", () => {
     }
   });
 
+  it.each([
+    ["en", /repository.*user or system Git settings/u],
+    ["de", /Repository.*Benutzer- oder Systemeinstellungen/u],
+  ] as const)("explains where to put a proxy after a Git refusal in %s", async (locale, hint) => {
+    await loadLocaleMessages(locale);
+    const outcome = syncOutcomePresentation("Fetch", "git-error", translator(locale));
+    expect(outcome.message).toMatch(hint);
+    expect(outcome.failed).toBe(true);
+  });
+
   it("marks exactly the two settled-OK outcomes as not failed", () => {
     for (const outcome of GIT_SYNC_OUTCOMES) {
       expect(syncOutcomePresentation("Fetch", outcome, t).failed).toBe(

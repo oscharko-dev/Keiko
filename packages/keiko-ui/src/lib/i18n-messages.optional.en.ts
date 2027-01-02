@@ -7395,6 +7395,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.result.gitMissing": "Git is not available",
   "gitClientWindow.sync.result.unsafeRepository": "Git refused this repository's ownership",
   "gitClientWindow.sync.result.gitError": "Git reported an error",
+  "gitClientWindow.sync.result.transferError":
+    "Git reported an error. Keiko ignores proxy settings saved only in this repository. If you need a proxy, set it in your user or system Git settings, then retry.",
   "gitClientWindow.sync.result.blockedByPolicy": "blocked by policy",
   "gitClientWindow.sync.result.approvalRequired": "approval is required",
   "gitClientWindow.sync.result.failed": "failed",
