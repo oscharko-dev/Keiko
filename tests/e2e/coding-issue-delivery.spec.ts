@@ -44,6 +44,7 @@ import {
   deliveryStateDir,
   type DeliveryFixtureOperation,
 } from "./support/coding-issue-delivery.js";
+import { readToEnd } from "./support/decision-card.js";
 import {
   readState,
   type DeliveryProviderState,
@@ -362,9 +363,11 @@ async function approveDelivery(page: Page): Promise<void> {
   await expect(page.getByRole("region", { name: "Reviewed delivery target" })).toContainText(
     DELIVERY_REPOSITORY,
   );
-  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toBeEnabled();
-  await page.getByRole("button", { name: "Allow once", exact: true }).click();
-  await expect(page.getByRole("button", { name: "Allow once", exact: true })).toHaveCount(0);
+  const allow = page.getByRole("button", { name: "Allow once", exact: true });
+  await readToEnd(page, allow);
+  await expect(allow).toBeEnabled();
+  await allow.click();
+  await expect(allow).toHaveCount(0);
 }
 async function review(
   page: Page,

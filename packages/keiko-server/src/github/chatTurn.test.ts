@@ -2215,7 +2215,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     expect(meter.tokens).toBeGreaterThan(0);
   });
 
-  it("withholds a Jira write in a later turn while the history still holds GitHub content", async () => {
+  it("withholds a Jira write in a later turn while the Chat still holds a stored GitHub read", async () => {
     const options: { -readonly [Key in keyof FixtureOptions]: FixtureOptions[Key] } = {
       jira: true,
       autonomous: true,
@@ -2239,7 +2239,11 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     const next = await send(f, "Thank you. What else can you do here?", "github-chat-later-turn");
     expect(next.status, JSON.stringify(next.body)).toBe(200);
     const [later] = f.calls;
-    expect(JSON.stringify(later?.messages)).toContain(
+    // The stored read is not replayed to the model; the Chat still keeps it, and that decides.
+    expect(JSON.stringify(later?.messages)).not.toContain(
+      "Synthetic harmless pull request description.",
+    );
+    expect(JSON.stringify(f.deps.store.listMessages(f.chatId))).toContain(
       "Synthetic harmless pull request description.",
     );
     expect(offered(later)).not.toContain("jira_comment");
@@ -2271,7 +2275,11 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     const next = await send(f, "Thank you. What else can you do here?", "github-chat-unbound");
     expect(next.status, JSON.stringify(next.body)).toBe(200);
     const [later] = f.calls;
-    expect(JSON.stringify(later?.messages)).toContain(
+    // The stored read is not replayed to the model; the Chat still keeps it, and that decides.
+    expect(JSON.stringify(later?.messages)).not.toContain(
+      "Synthetic harmless pull request description.",
+    );
+    expect(JSON.stringify(f.deps.store.listMessages(f.chatId))).toContain(
       "Synthetic harmless pull request description.",
     );
     expect(offered(later)).not.toContain("jira_comment");

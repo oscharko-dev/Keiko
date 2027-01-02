@@ -3,6 +3,7 @@ import type { CodingWorkbenchNativeActionChange } from "@oscharko-dev/keiko-cont
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import { readToEnd } from "./support/decision-card.js";
 
 // The dock is bound to a share of the window and a card opens at its title. In a laptop-sized window
 // the answers of a waiting decision were below what the dock showed, with nothing pointing at them.
@@ -176,20 +177,6 @@ async function reachable(button: Locator): Promise<boolean> {
     const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
     return node.contains(hit);
   });
-}
-
-/** Moves through a card with "Read on" until it offers the yes. */
-async function readToEnd(dock: Locator, allow: Locator): Promise<void> {
-  const readOn = dock.getByRole("button", { name: "Read on" });
-  // Every step moves on; the card ends within a bounded number of them.
-  for (let step = 0; step < 40; step += 1) {
-    if ((await allow.getAttribute("aria-disabled")) !== "true") return;
-    await readOn.click();
-    // The card measures after the scroll it just caused.
-    await dock.evaluate(
-      () => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))),
-    );
-  }
 }
 
 for (const decision of DECISIONS) {
