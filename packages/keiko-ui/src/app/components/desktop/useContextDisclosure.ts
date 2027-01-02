@@ -8,7 +8,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { viewportOverlayPosition, windowBounds } from "./viewport-overlay";
+import { viewportOverlayPosition, windowBounds, type OverlayBounds } from "./viewport-overlay";
 
 interface ContextDisclosure {
   readonly trigger: RefObject<HTMLButtonElement | null>;
@@ -22,6 +22,7 @@ function useOverlayPosition(
   open: boolean,
   trigger: ContextDisclosure["trigger"],
   panel: ContextDisclosure["panel"],
+  boundsOf: (element: Element) => OverlayBounds | undefined,
 ): CSSProperties {
   const [position, setPosition] = useState<CSSProperties>({ visibility: "hidden" });
   useLayoutEffect(() => {
@@ -38,7 +39,7 @@ function useOverlayPosition(
           viewportHeight: window.innerHeight,
           gap: 8,
           preferUp: true,
-          bounds: windowBounds(trigger.current),
+          bounds: boundsOf(trigger.current),
         });
         const key = JSON.stringify(measured);
         if (key !== previous) {
@@ -55,7 +56,7 @@ function useOverlayPosition(
     };
     update();
     return (): void => cancelAnimationFrame(frame);
-  }, [open, trigger, panel]);
+  }, [open, trigger, panel, boundsOf]);
   return position;
 }
 
@@ -64,6 +65,11 @@ function insideDisclosure(
   ...parts: readonly (RefObject<HTMLElement | null> | undefined)[]
 ): boolean {
   return target instanceof Node && parts.some((part) => part?.current?.contains(target) === true);
+}
+
+// A select's list that a panel holds is drawn on the page's body, not inside the panel.
+function insideSelectList(target: EventTarget | null): boolean {
+  return target instanceof Element && target.closest(".ksel-menu") !== null;
 }
 
 function routePanelTab(
@@ -109,19 +115,22 @@ function hasActionAhead(target: Node, end: Node, backwards: boolean): boolean {
  * opened the panel. The plus opens its own menu, so a press on it closes this panel (`borrowed`).
  * `trigger` is always the caller's own button: handing it the anchor's ref would let a hidden button
  * take the plus's place there, and clear it when the control moves back into the row.
+ * `boundsOf` names the sides the panel stays between; by default those of its workspace window.
  */
 export function useContextDisclosure(
   anchor?: RefObject<HTMLButtonElement | null>,
   borrowed = false,
+  boundsOf: (element: Element) => OverlayBounds | undefined = windowBounds,
 ): ContextDisclosure {
   const own = useRef<HTMLButtonElement>(null);
   const beside = anchor ?? own;
   const panel = useRef<HTMLElement>(null);
   const [open, setOpen] = useState(false);
-  const position = useOverlayPosition(open, beside, panel);
+  const position = useOverlayPosition(open, beside, panel, boundsOf);
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent): void => {
+      if (insideSelectList(event.target)) return;
       if (event.key === "Tab") {
         if (routePanelTab(event, beside, panel)) setOpen(false);
       } else if (event.key === "Escape") {
@@ -133,6 +142,7 @@ export function useContextDisclosure(
     };
     const dismissOutside = (event: Event): void => {
       const onTrigger = borrowed && event.type === "pointerdown" ? undefined : beside;
+      if (insideSelectList(event.target)) return;
       if (!insideDisclosure(event.target, onTrigger, panel)) setOpen(false);
     };
     document.addEventListener("keydown", onKeyDown, true);

@@ -9,6 +9,8 @@ import type { ChatMarkdownSkill } from "../hooks/useChatMarkdownSkill";
 import styles from "./MarkdownSkillControl.module.css";
 import { ComposerNotice } from "../composer/ComposerShell";
 import { chipWidth, useComposerControl } from "../composer/ComposerBar";
+import { COMPOSER_ICON_WIDTH } from "../composer/composerBarPlan";
+import { COMPOSER_ICON_CLASS } from "../composer/composerClasses";
 
 const SkillIcon = Icons.spark;
 /** The place kept for a chosen skill before it gives way to the plus menu. */
@@ -40,7 +42,10 @@ function useSkillPlace(
     offered
       ? {
           id: "skill",
-          width: chosen === undefined ? 0 : Math.min(SKILL_CHIP_ROOM, chipWidth(chosen)),
+          width:
+            chosen === undefined
+              ? COMPOSER_ICON_WIDTH
+              : Math.min(SKILL_CHIP_ROOM, chipWidth(chosen)),
           always: true,
           menu: {
             label: t("chat.skills.title"),
@@ -83,6 +88,49 @@ function useSkillRemoval(
   );
 }
 
+type SkillsButtonPlacement = "standalone" | "row" | "none";
+
+/** In the composer's row the button is an icon while no skill is chosen; alone it carries words. */
+function skillsButtonPlacement(
+  inMenu: boolean,
+  reduced: boolean,
+  chosen: string | undefined,
+): SkillsButtonPlacement {
+  if (!inMenu) return "standalone";
+  return reduced || chosen !== undefined ? "none" : "row";
+}
+
+function SkillsButton({
+  placement,
+  onOpen,
+}: {
+  readonly placement: SkillsButtonPlacement;
+  readonly onOpen: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  const title = t("chat.skills.title");
+  if (placement === "none") return null;
+  if (placement === "standalone") {
+    return (
+      <button type="button" onClick={onOpen} aria-haspopup="dialog">
+        {title}
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${COMPOSER_ICON_CLASS} ui-tip`}
+      aria-label={title}
+      data-tip={title}
+      aria-haspopup="dialog"
+      onClick={onOpen}
+    >
+      <SkillIcon size={16} />
+    </button>
+  );
+}
+
 export function MarkdownSkillControl({
   skill,
   disabled,
@@ -101,12 +149,11 @@ export function MarkdownSkillControl({
   if (!offered) return null;
   const inMenu = plus !== undefined;
   return (
-    <div className={styles.cmpControls} hidden={inMenu && (reduced || chosen === undefined)}>
-      {inMenu ? null : (
-        <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog">
-          {t("chat.skills.title")}
-        </button>
-      )}
+    <div className={styles.cmpControls} hidden={inMenu && reduced}>
+      <SkillsButton
+        placement={skillsButtonPlacement(inMenu, reduced, chosen)}
+        onOpen={() => setOpen(true)}
+      />
       {reduced ? null : (
         <SelectedSkillChip
           skill={skill}

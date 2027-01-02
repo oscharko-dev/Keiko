@@ -764,8 +764,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.authority.error.persist":
     "Run authority could not be saved. The previous authority remains active.",
   "codingWorkbench.composer.place.fromBranch": "from {branch}",
-  "codingWorkbench.composer.place.show": "Show project, location and branch",
-  "codingWorkbench.composer.place.hide": "Hide project, location and branch",
+  "codingWorkbench.composer.place.more": "More",
+  "codingWorkbench.composer.place.moreBranch": "More. Branch: {branch}",
   "codingWorkbench.composer.agent.label": "What Keiko does",
   "codingWorkbench.composer.agent.build": "Build",
   "codingWorkbench.composer.agent.plan": "Plan",

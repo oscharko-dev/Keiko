@@ -3,14 +3,14 @@
    filled share of the dial carry the level as well, so colour is never alone. */
 
 .cmpSpeed {
-  --speed: var(--text-faint);
+  --speed: var(--text-secondary);
   --speed-fill: 0;
   --speed-turn: -120deg;
 
   position: relative;
   flex: none;
   display: inline-grid;
-  color: var(--speed, var(--text-faint));
+  color: var(--speed, var(--text-secondary));
 }
 
 .cmpSpeedFace {
@@ -70,7 +70,7 @@
 }
 
 .cmpSpeedFill {
-  stroke: var(--speed, var(--text-faint));
+  stroke: var(--speed, var(--text-secondary));
   stroke-dasharray: var(--speed-fill, 0) 100;
   transition: stroke-dasharray var(--dur-slow);
 }
@@ -87,7 +87,7 @@
 }
 
 .cmpSpeedNeedle {
-  stroke: var(--speed, var(--text-faint));
+  stroke: var(--speed, var(--text-secondary));
   transform: rotate(var(--speed-turn, -120deg));
   transform-origin: 12px 14px;
   transition: transform var(--dur-slow);
@@ -146,7 +146,7 @@
   width: 8px;
   height: 8px;
   border-radius: 50%;
-  background: var(--speed, var(--text-faint));
+  background: var(--speed, var(--text-secondary));
 }
 
 .cmpSpeedTipRate {

@@ -779,7 +779,7 @@
    up on its own, and opens its details on hover or focus. The needle and the
    filled share of the dial carry the level, so colour is never alone. */
 .c-speed {
-  --speed: var(--text-faint);
+  --speed: var(--text-secondary);
   --speed-fill: 0;
   --speed-turn: -120deg;
   position: relative;

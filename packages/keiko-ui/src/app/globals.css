@@ -2653,9 +2653,9 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   outline-offset: 2px;
 }
 .cmp-send {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   color: var(--background-primary);

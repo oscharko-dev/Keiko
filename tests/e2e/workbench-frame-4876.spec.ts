@@ -141,9 +141,8 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   await expect(changes).toBeFocused();
   // The fixture model may add its tool-calling notice above the transcript.
   // The header and the dock leave three quarters of the frame to both together, with the gap
-  // above the notice, so the measure starts where the header ends. The line with
-  // project, location and branch belongs to a new task only and leaves with the first message
-  // (composer-one-row.spec.ts proves that it is gone while a task runs).
+  // above the notice, so the measure starts where the header ends. The strip with location,
+  // project and branch counts with the transcript, as it says where the task works.
   const notice = window.getByRole("alert");
   await expect(notice.filter({ hasNotText: MODEL_CHECK_NOTICE })).toHaveCount(0);
   const header = window
@@ -161,9 +160,14 @@ test("the first Workbench keeps its checkout controls and history reachable @smo
   expect(noticeBox?.height ?? 0).toBeLessThanOrEqual(48);
   const top = headerBox.y + headerBox.height;
   expect((noticeBox?.y ?? transcript.y) - top).toBeLessThanOrEqual(8);
-  expect(transcript.y + transcript.height - top + place.height).toBeGreaterThanOrEqual(
-    frame.height * 0.75 - 2,
+  // The field rests at three lines (components.html#composer); the two beyond the first are the
+  // composer's own room, and everything else still leaves three quarters to the transcript.
+  const restingLines = await taskInstructions.evaluate(
+    (node) => node.clientHeight - parseFloat(getComputedStyle(node).lineHeight),
   );
+  expect(
+    transcript.y + transcript.height - top + place.height + restingLines,
+  ).toBeGreaterThanOrEqual(frame.height * 0.75 - 2);
   await expect(window.getByRole("button", { name: "New task", exact: true })).toBeEnabled();
   await window.getByRole("button", { name: "Coding History", exact: true }).click();
   await expect(page.getByRole("searchbox", { name: "Search coding tasks" })).toBeVisible();
@@ -234,7 +238,7 @@ test("a project chosen while the workspace is still being bound counts @smoke", 
   await expect(repo).toContainText(other);
 });
 
-test("keeps the empty Workbench input to one visible line on a narrow window @smoke", async ({
+test("keeps the empty Workbench input at its resting height on a narrow window @smoke", async ({
   page,
 }) => {
   const checkout = await registerCheckout(page, "Keyboard checkout");
@@ -270,24 +274,28 @@ test("keeps the empty Workbench input to one visible line on a narrow window @sm
   await input.fill("");
   await expect(input).toHaveValue("");
   await input.focus();
-  const singleLineHeight = await input.evaluate((node) => {
+  // Three lines at rest in a window of this height (components.html#composer).
+  const restingHeight = await input.evaluate((node) => {
     const style = getComputedStyle(node);
     return Math.ceil(
-      parseFloat(style.lineHeight) + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom),
+      3 * parseFloat(style.lineHeight) +
+        parseFloat(style.paddingTop) +
+        parseFloat(style.paddingBottom) +
+        2,
     );
   });
   await expect
     .poll(async () => (await input.boundingBox())?.height)
-    .toBeLessThanOrEqual(singleLineHeight);
+    .toBeLessThanOrEqual(restingHeight);
   await expect(input).toBeInViewport({ ratio: 1 });
-  await input.fill("First line\nSecond line\nThird line");
+  await input.fill("One\nTwo\nThree\nFour\nFive");
   await expect
     .poll(async () => (await input.boundingBox())?.height)
-    .toBeGreaterThan(singleLineHeight);
+    .toBeGreaterThan(restingHeight);
   await input.clear();
   await expect
     .poll(async () => (await input.boundingBox())?.height)
-    .toBeLessThanOrEqual(singleLineHeight);
+    .toBeLessThanOrEqual(restingHeight);
   await expect(input).toBeFocused();
   await expect(input).toBeInViewport({ ratio: 1 });
 });

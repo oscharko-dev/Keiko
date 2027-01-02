@@ -56,6 +56,7 @@ import {
   useRepositoryAddition,
 } from "./CodingWorkbenchRepositoryAdd";
 import styles from "./CodingWorkbenchWindow.module.css";
+import { PlaceMore } from "./CodingWorkbenchPlaceMore";
 
 interface CatalogState {
   readonly repositories: readonly ProjectWithAvailability[];
@@ -1303,6 +1304,45 @@ function shownLocation(
   return inFolder && (location !== null || unsupported) ? "local" : location;
 }
 
+/** The branch: in the strip above the composer, and behind its "…" once the strip is narrow. */
+function BranchPlace({
+  props,
+  state,
+  busy,
+  t,
+}: {
+  readonly props: CodingWorkbenchRepositorySelectorProps;
+  readonly state: RepositorySelectorState;
+  readonly busy: WorkspaceWait;
+  readonly t: CodingWorkbenchTranslate;
+}): ReactNode {
+  const { root, branch, locked, placement = "composer" } = props;
+  const field = (as: SelectorPlacement): ReactNode => (
+    <BranchSelectorField
+      root={root}
+      branch={branch}
+      fresh={placement === "composer" && props.location === "worktree"}
+      locked={state.branchLocked || state.reconnecting}
+      busy={busy}
+      state={state.branchState}
+      onSelect={props.onSelectBranch}
+      t={t}
+      placement={as}
+    />
+  );
+  if (placement === "setup") return field("setup");
+  const checkout = state.branchState.currentBranch;
+  const chosen = branch !== null && checkout !== null && branch !== checkout ? branch : undefined;
+  return (
+    <>
+      {field("composer")}
+      <PlaceMore chosen={chosen} onOpenGit={locked ? props.onOpenGit : undefined}>
+        {field("setup")}
+      </PlaceMore>
+    </>
+  );
+}
+
 export function CodingWorkbenchRepositorySelector(
   props: CodingWorkbenchRepositorySelectorProps,
 ): ReactNode {
@@ -1313,15 +1353,6 @@ export function CodingWorkbenchRepositorySelector(
   return (
     <div className={placement === "setup" ? styles.cmpSetupSelector : styles.cmpRepositorySelector}>
       <div className={styles.cmpRepositorySelectorPlace}>
-        <RepositorySelectorField
-          root={root}
-          locked={locked}
-          busy={busy}
-          state={state}
-          onSelect={state.choose}
-          t={t}
-          placement={placement}
-        />
         <LocationSelectorField
           location={shownLocation(props.location, inFolder, state.folderUnsupported)}
           offered={props.offeredLocations}
@@ -1331,17 +1362,16 @@ export function CodingWorkbenchRepositorySelector(
           t={t}
           placement={placement}
         />
-        <BranchSelectorField
+        <RepositorySelectorField
           root={root}
-          branch={props.branch}
-          fresh={placement === "composer" && props.location === "worktree"}
-          locked={state.branchLocked || state.reconnecting}
+          locked={locked}
           busy={busy}
-          state={state.branchState}
-          onSelect={props.onSelectBranch}
+          state={state}
+          onSelect={state.choose}
           t={t}
           placement={placement}
         />
+        <BranchPlace props={props} state={state} busy={busy} t={t} />
       </div>
       <SelectorRecoveryForState
         placement={placement}

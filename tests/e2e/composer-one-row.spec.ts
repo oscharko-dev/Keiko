@@ -74,7 +74,10 @@ async function rowFacts(bar: Locator): Promise<RowFacts> {
 async function placeRow(frame: Locator): Promise<{ rows: number; cut: readonly string[] }> {
   return frame.locator("[data-place-open]").evaluate((node) => {
     const edge = node.getBoundingClientRect().right + 1;
-    const chips = [...node.querySelectorAll<HTMLElement>("[role=combobox]")];
+    // A branch that a narrow strip takes behind "…" has no box of its own.
+    const chips = [...node.querySelectorAll<HTMLElement>("[role=combobox]")].filter(
+      (chip) => chip.getClientRects().length > 0,
+    );
     const tops = new Set(chips.map((chip) => Math.round(chip.getBoundingClientRect().top)));
     const cut = chips.filter((chip) => chip.getBoundingClientRect().right > edge);
     return { rows: tops.size, cut: cut.map((chip) => chip.getAttribute("aria-label") ?? "") };
@@ -172,11 +175,9 @@ for (const state of [null, "running", "paused"] as const) {
       const mode = bar.getByRole("combobox", { name: "Run authority" });
       await expect(mode).toContainText("Build");
       await expect(mode).toHaveAttribute("title", /Build · /u);
-      if (state === null) {
-        expect(await placeRow(frame), `place at ${String(width)} px`).toEqual({ rows: 1, cut: [] });
-      } else {
-        // The transcript has the whole room of the place line again (workbench-frame-4876.spec.ts).
-        await expect(frame.locator("[data-place-open]")).toBeHidden();
+      // Where the task works stays in view, before and during the run (#composer-place).
+      expect(await placeRow(frame), `place at ${String(width)} px`).toEqual({ rows: 1, cut: [] });
+      if (state !== null) {
         await expect(bar.getByRole("button", { name: "Stop run", exact: true })).toBeVisible();
       }
     }
@@ -198,6 +199,22 @@ test("a long draft of a new task keeps project, location and branch in view @smo
     await expect(chip).toBeInViewport({ ratio: 1 });
   }
   await expect(draft).toBeInViewport({ ratio: 1 });
+});
+
+test("a narrow window takes the branch behind the strip's menu @smoke", async ({ page }) => {
+  const frame = await openWorkbench(page, null);
+  const strip = frame.locator("[data-place-open]");
+  const branch = strip.getByRole("combobox", { name: "Choose coding branch" });
+  const more = strip.getByRole("button", { name: /^More/u });
+  await expect(branch).toBeVisible();
+  await expect(more).toBeHidden();
+  await setWindowWidth(frame, 330);
+  await expect(branch).toBeHidden();
+  await more.click();
+  const menu = page.getByRole("region", { name: "More" });
+  await expect(menu.getByRole("combobox", { name: "Choose coding branch" })).toBeEnabled();
+  // Also with a long branch name the menu stays within the composer.
+  await expectInside(menu, frame.locator(".cmp-box").first());
 });
 
 test("what leaves the Workbench row stands behind the plus and works there @smoke", async ({

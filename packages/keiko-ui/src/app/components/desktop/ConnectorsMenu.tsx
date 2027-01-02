@@ -971,7 +971,7 @@ function useConnectorsPlace(
 ): ConnectorsPlace {
   const { reduced, plus } = useComposerControl({
     id: "connectors",
-    width: count === 0 ? 0 : COMPOSER_ICON_WIDTH + 14,
+    width: count === 0 ? COMPOSER_ICON_WIDTH : COMPOSER_ICON_WIDTH + 14,
     always: true,
     menu: {
       label,
@@ -983,7 +983,7 @@ function useConnectorsPlace(
       },
     },
   });
-  const inMenu = plus !== undefined && (count === 0 || reduced);
+  const inMenu = plus !== undefined && reduced;
   const disclosure = useContextDisclosure(inMenu ? plus : undefined, inMenu);
   const press = (): void => {
     if (!disclosure.open) onOpen?.();

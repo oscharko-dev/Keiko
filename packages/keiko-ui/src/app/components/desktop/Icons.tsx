@@ -57,6 +57,8 @@ const BRAIN_HALVES = (
   </>
 );
 
+const SHIELD = "M11 3.7 L5 6 V11 c0 5 3.5 8.2 7 9.6 c3.5 -1.4 7 -4.6 7 -9.6 V6 L13 3.7";
+
 export const Icons = {
   lock: LockIcon,
   unlock: UnlockIcon,
@@ -451,6 +453,12 @@ export const Icons = {
     <Ico {...p} d="M7 5h6a3.5 3.5 0 0 1 0 7H7zM7 12h7a3.5 3.5 0 0 1 0 7H7z" />
   ),
   italic: (p: IcoProps): ReactNode => <Ico {...p} d="M10 5h8M6 19h8M14.5 5 9.5 19" />,
+  /* Lift: the shield family, for what Keiko may do without asking. */
+  shield: (p: IcoProps): ReactNode => <Ico {...p} d={SHIELD} />,
+  shieldCheck: (p: IcoProps): ReactNode => (
+    <Ico {...p} d={`${SHIELD} M8.7 11.6 l2.3 2.3 L15.3 9.4`} />
+  ),
+  shieldAlert: (p: IcoProps): ReactNode => <Ico {...p} d={`${SHIELD} M12 8 V12.3 M12 14.9 h.01`} />,
   /* Lift: the plug, for a connection that needs setting up. */
   plug: (p: IcoProps): ReactNode => (
     <Ico {...p} d="M8.5 4 V8 M15.5 4 V8 M6.8 8 H17.2 V10.8 a5.2 5.2 0 0 1 -10.4 0 Z M12 16 V20.5" />

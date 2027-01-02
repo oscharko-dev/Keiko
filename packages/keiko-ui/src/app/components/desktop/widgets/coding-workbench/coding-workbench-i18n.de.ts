@@ -817,8 +817,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.authority.error.persist":
     "Die Rechte konnten nicht gespeichert werden. Die vorherige Auswahl bleibt aktiv.",
   "codingWorkbench.composer.place.fromBranch": "von {branch}",
-  "codingWorkbench.composer.place.show": "Projekt, Ort und Branch zeigen",
-  "codingWorkbench.composer.place.hide": "Projekt, Ort und Branch ausblenden",
+  "codingWorkbench.composer.place.more": "Mehr",
+  "codingWorkbench.composer.place.moreBranch": "Mehr. Branch: {branch}",
   "codingWorkbench.composer.agent.label": "Was Keiko tut",
   "codingWorkbench.composer.agent.build": "Bauen",
   "codingWorkbench.composer.agent.plan": "Planen",

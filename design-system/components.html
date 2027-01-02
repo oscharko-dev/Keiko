@@ -742,9 +742,10 @@
             blocked, busy and failed sends.
           </p>
           <p>
-            Chat and the Coding Workbench share one focusable composer card, with one line of input
-            at rest and a row for controls. The input grows as the draft grows. Both use the same
-            spacing, type, controls and notices. Send is the only filled control.
+            Chat and the Coding Workbench share one focusable composer card, with three lines of
+            input at rest (one line in a window 34rem high or lower) and a row for controls. The
+            input grows as the draft grows. Both use the same spacing, type, controls and notices.
+            Send is the only filled control.
           </p>
         </div>
         <div class="card demo-card">
@@ -839,9 +840,9 @@
               <td>Bar</td>
               <td>
                 One row, always (<span class="cls">ComposerBar</span>). From the left: ＋, the model
-                chip and its <a href="#speed">speed gauge</a>, then in Chat the context ring and a
-                chosen skill, in the Workbench the chip for how Keiko works, then connectors while
-                any is on. At the end: dictation, in Chat the voice conversation and reading aloud,
+                chip and its <a href="#speed">speed gauge</a>, then in Chat the context ring and
+                Skills (or the chosen skill), in the Workbench the chip for how Keiko works, then
+                connectors. At the end: dictation, in Chat the voice conversation and reading aloud,
                 in the Workbench Pause and Queue, then Stop and, always last, Send. Nothing moves to
                 a second row; the <a href="#composer-narrow">order below</a> says what gives way.
               </td>
@@ -860,19 +861,20 @@
               <td>＋ (Add and more)</td>
               <td>
                 Always the first control, and always a small list: Attach file, in Chat Skills,
-                Connectors, in the Workbench the place of the task, then whatever gave way in the
-                row, with its reading or name at the end of the line. If something that is on has no
-                room in the row, ＋ carries a mark in <code>--accent-text</code>, and its tooltip
-                and accessible name say what it is ("Add and more. Active: Connectors: 2").
+                Connectors, then whatever gave way in the row, with its reading or name at the end
+                of the line. If something that is on has no room in the row, ＋ carries a mark in
+                <code>--accent-text</code>, and its tooltip and accessible name say what it is ("Add
+                and more. Active: Connectors: 2").
               </td>
             </tr>
             <tr>
               <td>How Keiko works</td>
               <td>
                 Workbench only: one chip for Build, Plan or an own agent and for what Keiko may do
-                without asking. The icon belongs to the rights (terminal: asks first, eye:
-                supervised, open lock: full access) and always stays, so full access is told apart
-                without a word or a colour (<a href="coding-workbench-frame.html#wf-composer"
+                without asking. The icon belongs to the rights, a shield in three forms (with a
+                check: asks first, plain: supervised, with a mark: full access) and always stays, so
+                full access is told apart without a word or a colour (<a
+                  href="coding-workbench-frame.html#wf-composer"
                   >specimens</a
                 >).
               </td>
@@ -889,9 +891,12 @@
             <tr>
               <td>Chips</td>
               <td>
-                Every chip and icon button in the bar has the same height (34 px), subtle border, 10
-                px radius and 12.5 px label, 6 px apart; the gauge, the context ring and the plug
-                are such buttons too. A chip shows its state only through its label and icon.
+                Every chip and icon button in the bar has the same height
+                (<code>--control-height</code>), radius (<code>--radius-control</code>) and 12.5 px
+                label, 6 px apart; the gauge, the context ring and the plug are such buttons too.
+                They have no border at rest: symbol and text stand in
+                <code>--text-secondary</code> and take a surface on hover. Send is the same size and
+                radius, filled. A chip shows its state only through its label and icon.
               </td>
             </tr>
             <tr>
@@ -965,8 +970,8 @@
           <tbody>
             <tr>
               <td>1</td>
-              <td>Connectors that are on</td>
-              <td>Behind ＋, with the mark</td>
+              <td>Connectors</td>
+              <td>Behind ＋; with the mark while one is on</td>
             </tr>
             <tr>
               <td>2</td>
@@ -1034,6 +1039,18 @@
             </tr>
           </tbody>
         </table>
+        <h3 id="composer-place" style="margin-top: 28px">Where the task works</h3>
+        <p>
+          A narrow strip looks out from behind the composer card, inset at both sides and rounded at
+          the top. It holds three borderless choices, icon and text: location, project and branch
+          (<a href="coding-workbench-frame.html#wf-composer">specimen</a>). It stays in view before
+          and during a task; while a task runs the choices only show, as the task fixes them. A long
+          name is shortened inside its chip, the branch before the project. Below 22rem the branch
+          moves behind a <b>…</b> button at the end of the strip. Its panel opens upward, stays
+          within the strip, holds the branch and, while a task runs, the way to the Git window. The
+          button's name and tooltip say a branch that differs from the checkout. A window that has
+          nothing to say about a place shows no strip and no empty room.
+        </p>
         <p class="muted-cap">
           While a dictation is recorded, its level fills the room that is left; without room for it,
           Stop on the microphone shows the recording. Above the input of a new task, project,

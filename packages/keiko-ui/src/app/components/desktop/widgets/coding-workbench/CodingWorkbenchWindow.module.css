@@ -460,7 +460,7 @@
 
 /* The line with project, location and branch adds its height to the dock's half. The input grows by
    that half, so a long draft of a new task would otherwise push the line out of view. */
-.session:has([data-place-open="true"]) {
+.session:has([data-place-open]) {
   --workbench-dock-share: calc(50% + var(--control-height) + var(--space-3));
 }
 
@@ -993,20 +993,76 @@ output.helpText {
   display: contents;
 }
 
+/* The "…" of the strip and what it opens (components.html#composer-place). */
+.cmpPlaceMore {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
+}
+
+.cmpPlaceMore:hover,
+.cmpPlaceMore[aria-expanded="true"] {
+  background: var(--button-secondary-surface-hover);
+  color: var(--text-primary);
+}
+
+.cmpPlaceMore:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmpPlacePanel {
+  position: fixed;
+  z-index: 100100;
+  display: grid;
+  gap: var(--space-3);
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-floating);
+  background: var(--surface-overlay);
+  box-shadow: var(--card-shadow);
+}
+
+/* In a narrow strip the branch stands behind "…", after its name was shortened as far as it reads. */
+@container place (max-width: 22rem) {
+  [data-place-open] .cmpRepositorySelectorChip[data-chip="branch"] {
+    display: none;
+  }
+
+  .cmpPlaceMore {
+    display: inline-grid;
+  }
+}
+
 /* Above the composer's card the place of a new task takes one line: a long name is shortened inside
    its chip, the branch before the project. A message about the place takes the line below. */
 [data-place-open] > .cmpRepositorySelector {
-  --border-subtle: var(--border-strong);
+  --border-subtle: transparent;
+  container: place / inline-size;
   width: auto;
   gap: 6px;
+  /* A strip that looks out from behind the composer card (components.html#composer-place). */
+  margin-inline: var(--space-6);
+  margin-block-end: calc(-1 * (var(--radius-floating) + var(--space-3)));
+  padding: var(--space-2) var(--space-3) calc(var(--radius-floating) + var(--space-2));
+  border-radius: var(--radius-floating) var(--radius-floating) 0 0;
+  background: var(--surface-secondary);
 }
 
 [data-place-open] .cmpRepositorySelectorPlace {
   display: flex;
   min-width: 0;
   flex: 1 0 100%;
-  gap: 6px;
-  margin-block: var(--space-1) var(--space-2);
+  gap: var(--space-3);
 }
 
 [data-place-open] .cmpRepositorySelectorChip {
@@ -1018,16 +1074,11 @@ output.helpText {
   width: 100%;
   min-width: 0;
   gap: var(--space-4);
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
 [data-place-open] .cmpRepositorySelectorNotice:not(:empty) {
   flex: 1 0 100%;
-}
-
-/* A begun conversation has its place: the plus brings the line back. A message stays in view. */
-[data-place-open="false"] .cmpRepositorySelectorPlace {
-  display: none;
 }
 
 .cmpSetupSelector {

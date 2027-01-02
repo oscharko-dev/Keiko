@@ -1350,9 +1350,15 @@
 .wf-composers .wf-wide > * {
   min-width: max-content;
 }
+/* Where the task works: a strip that looks out from behind the card (components.html#composer-place). */
 .wf-composers .wf-where {
   flex-wrap: nowrap;
   min-width: 0;
+  margin-inline: 12px;
+  margin-block-end: -24px;
+  padding: 4px 8px 20px;
+  border-radius: 16px 16px 0 0;
+  background: var(--card-2);
 }
 .wf-composers .wf-chip {
   position: relative;
@@ -1361,9 +1367,10 @@
   min-height: 34px;
   gap: 8px;
   padding: 0 11px;
-  border-color: var(--line-strong);
+  border-color: transparent;
   border-radius: 10px;
-  color: var(--fg);
+  background: transparent;
+  color: var(--fg-muted);
   font-size: 12.5px;
 }
 .wf-composers .wf-chip.mono {
@@ -1437,11 +1444,15 @@
 .wf-composers .wf-box {
   grid-template-columns: minmax(0, 1fr);
   container-type: inline-size;
-  padding: 8px;
-  border-color: var(--fg-muted);
+  position: relative;
+  z-index: 1;
+  padding: 12px;
+  border-color: var(--line-strong);
   border-radius: 16px;
+  background: var(--card);
 }
 .wf-composers .ph {
+  min-height: 4.5em;
   margin: 0;
   padding: 3px 4px;
   font-size: 15px;

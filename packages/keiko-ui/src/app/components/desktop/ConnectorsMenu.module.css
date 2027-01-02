@@ -11,14 +11,14 @@
   padding: 0 8px;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-control);
-  color: var(--fg);
+  color: var(--text-secondary);
   background: transparent;
   cursor: pointer;
 }
 .cmpTrigger:hover,
 .cmpTrigger[aria-expanded="true"] {
-  color: var(--fg);
-  background: var(--surface-accent-subtle);
+  color: var(--text-primary);
+  background: var(--button-secondary-surface-hover);
 }
 .cmpTrigger:focus-visible {
   outline: 2px solid var(--focus-ring);
