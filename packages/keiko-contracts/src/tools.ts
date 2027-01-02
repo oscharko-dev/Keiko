@@ -264,7 +264,7 @@ export const GOVERNED_GIT_TOOL_MAX_DURATION_MS = 8 * 60 * 60 * 1_000;
 // work-ending-limits decision as the Git reads). The walk is finite and keeps no file contents, Stop
 // and authority revocation cancel it, and the Authority Envelope's expiry still ends it earlier, so
 // this is only a runaway backstop.
-export const GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS = GOVERNED_GIT_TOOL_MAX_DURATION_MS;
+export const GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS = 8 * 60 * 60 * 1_000;
 
 // ─── Governed git lanes: the two credential-capable env profiles ─────────────────
 //
