@@ -8,7 +8,10 @@ import {
 } from "./chat-compaction-model-call.js";
 import { TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
-import { bufferedCallBudgetMs } from "@oscharko-dev/keiko-model-gateway/internal/resilience";
+import {
+  bufferedCallBudgetMs,
+  callOutageWindowMs,
+} from "@oscharko-dev/keiko-model-gateway/internal/resilience";
 import type {
   ContextCompactionModelSummary,
   ContextCompactionRecord,
@@ -61,6 +64,7 @@ import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import { GATEWAY_ROUTE_DEADLINE_GRACE_MS } from "./gateway-route-deadline.js";
 import { depsRoot, derivedSource } from "./request-deps-root.js";
 import { withChatContentPolicy } from "./content-redactor.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
 
 const UNCONFIGURED_MODEL_SUMMARY_TIMEOUT_MS = 15_000;
 const pendingSummaryInputs = new WeakMap<
@@ -222,7 +226,10 @@ export async function enrichChatCompactionWithModelSummary(
     }
     logInferredFactClassification(input.correlationId, facts);
     const port = deps.modelPortFactory(input.modelId);
-    const model = port === undefined ? undefined : withChatContentPolicy(deps, port);
+    // A Chat call like any other: a rate limit is waited out within the outage window (the summary
+    // follows the turns that just spent the per-minute limit). Detached, so no turn waits on it.
+    const model =
+      port === undefined ? undefined : withChatOutageWindow(withChatContentPolicy(deps, port));
     const responseMode = modelSummaryResponseMode(deps, input.modelId);
     const modelSummary =
       model === undefined
@@ -389,13 +396,14 @@ function modelSummaryFromCallResult(
 }
 
 function summaryCallTimeoutMs(deps: UiHandlerDeps, modelId: string): number {
-  const provider = currentGatewayConfig(deps)?.providers.find((item) => item.modelId === modelId);
-  return provider === undefined
-    ? UNCONFIGURED_MODEL_SUMMARY_TIMEOUT_MS
-    : Math.min(
-        bufferedCallBudgetMs(provider, 0) + GATEWAY_ROUTE_DEADLINE_GRACE_MS,
-        MAX_TIMER_DELAY_MS,
-      );
+  const config = currentGatewayConfig(deps);
+  const provider = config?.providers.find((item) => item.modelId === modelId);
+  if (config === undefined || provider === undefined) return UNCONFIGURED_MODEL_SUMMARY_TIMEOUT_MS;
+  const windowMs = callOutageWindowMs(config, "outage-window");
+  return Math.min(
+    bufferedCallBudgetMs(provider, windowMs) + GATEWAY_ROUTE_DEADLINE_GRACE_MS,
+    MAX_TIMER_DELAY_MS,
+  );
 }
 
 function claimSummaryInput(

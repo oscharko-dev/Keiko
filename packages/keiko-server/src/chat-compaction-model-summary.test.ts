@@ -29,6 +29,7 @@ import {
 } from "../../../tests/support/activity-log-proof.js";
 import {
   createDefaultChatCapability,
+  Gateway,
   type GatewayCallRequest,
   type GatewayConfig,
   type GatewayRequest,
@@ -36,7 +37,11 @@ import {
 } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import type { UiHandlerDeps } from "./deps.js";
-import { GATEWAY_BUFFERED_BUDGET_FLOOR_MS } from "@oscharko-dev/keiko-model-gateway/internal/resilience";
+import {
+  bufferedCallBudgetMs,
+  GATEWAY_BUFFERED_BUDGET_FLOOR_MS,
+  GATEWAY_CODING_OUTAGE_WINDOW_MS,
+} from "@oscharko-dev/keiko-model-gateway/internal/resilience";
 import { GATEWAY_ROUTE_DEADLINE_GRACE_MS } from "./gateway-route-deadline.js";
 import type { ServerDiagnosticRecord, ServerDiagnosticSink } from "./diagnostics-log.js";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
@@ -507,19 +512,80 @@ describe("enrichChatCompactionWithModelSummary", () => {
     expect(requireModelSummary(evidence, 2).status).toBe("valid");
   });
 
-  // A provider timeout under the gateway's whole-body floor gets the floor, one above it keeps its
-  // own value, and both carry the route grace; the timer ceiling caps an absurd value.
-  it.each([
-    {
-      providerTimeout: 30_000,
-      expected: GATEWAY_BUFFERED_BUDGET_FLOOR_MS + GATEWAY_ROUTE_DEADLINE_GRACE_MS,
-    },
-    {
-      providerTimeout: GATEWAY_BUFFERED_BUDGET_FLOOR_MS + 300_000,
-      expected: GATEWAY_BUFFERED_BUDGET_FLOOR_MS + 300_000 + GATEWAY_ROUTE_DEADLINE_GRACE_MS,
-    },
-    { providerTimeout: 2_147_483_647, expected: 2_147_483_647 },
-  ])(
+  function rateLimited(): Response {
+    return Response.json(
+      { error: { message: "have exceeded token rate limit", type: "throttling_error" } },
+      { status: 429 },
+    );
+  }
+
+  function summaryAnswer(): Response {
+    const content = JSON.stringify(structuredSummaryOutput());
+    return Response.json({
+      choices: [{ message: { role: "assistant", content }, finish_reason: "stop" }],
+    });
+  }
+
+  function gatewayPort(fetchImpl: () => Promise<Response>, sleep: () => Promise<void>): ModelPort {
+    const gateway = new Gateway(gatewayConfig(true), {
+      fetchImpl,
+      clock: { now: Date.now, sleep },
+    });
+    return { call: (request, signal) => gateway.chat({ ...request, cancellationSignal: signal }) };
+  }
+
+  // A long conversation spends the per-minute token limit itself right before the summary.
+  it("waits out a rate limit like a Chat turn and keeps the model's summary", async () => {
+    const evidence = createInMemoryEvidenceStore();
+    const fetchImpl = vi
+      .fn<() => Promise<Response>>()
+      .mockImplementation(() => Promise.resolve(summaryAnswer()));
+    for (let refused = 0; refused < 3; refused += 1) {
+      fetchImpl.mockImplementationOnce(() => Promise.resolve(rateLimited()));
+    }
+    const model = gatewayPort(fetchImpl, () => Promise.resolve());
+
+    await enrichChatCompactionWithModelSummary(deps(evidence, model), defaultEnrichmentInput());
+
+    expect(fetchImpl).toHaveBeenCalledTimes(4);
+    expect(requireModelSummary(evidence, 2).status).toBe("valid");
+  });
+
+  it("stops waiting for a rate limit when the work is stopped", async () => {
+    const evidence = createInMemoryEvidenceStore();
+    const fetchImpl = vi.fn<() => Promise<Response>>(() => Promise.resolve(rateLimited()));
+    let waiting = (): void => undefined;
+    const entered = new Promise<void>((resolve) => {
+      waiting = resolve;
+    });
+    const model = gatewayPort(fetchImpl, () => {
+      waiting();
+      return new Promise<void>(() => undefined);
+    });
+    const dependencies = deps(evidence, model);
+
+    const enrichment = enrichChatCompactionWithModelSummary(dependencies, defaultEnrichmentInput());
+    await entered;
+    await stopChatCompactionWork(dependencies);
+    await enrichment;
+
+    expect(fetchImpl).toHaveBeenCalledOnce();
+  });
+
+  // The backstop is the one of a Chat call that rides out the outage window, from the gateway's own
+  // derivation; the timer ceiling caps an absurd value.
+  it.each(
+    [30_000, GATEWAY_BUFFERED_BUDGET_FLOOR_MS + 300_000, 2_147_483_647].map((providerTimeout) => ({
+      providerTimeout,
+      expected: Math.min(
+        bufferedCallBudgetMs(
+          { timeoutMs: providerTimeout, maxRetries: 0, retryBaseDelayMs: 500 },
+          GATEWAY_CODING_OUTAGE_WINDOW_MS,
+        ) + GATEWAY_ROUTE_DEADLINE_GRACE_MS,
+        2_147_483_647,
+      ),
+    })),
+  )(
     "aborts a stalled port at its bounded buffered backstop: $providerTimeout",
     async ({ providerTimeout, expected }) => {
       vi.useFakeTimers();
