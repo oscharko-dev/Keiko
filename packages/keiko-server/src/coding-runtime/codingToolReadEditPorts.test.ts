@@ -525,6 +525,25 @@ describe("production Coding Workbench scoped streaming discovery", () => {
     });
   });
 
+  it("finishes a walk that takes longer than the command default", async () => {
+    const { ports } = streamingDiscoveryFixture({
+      ...discoverySourceFiles("a", 40),
+      "z/target.ts": "source",
+    });
+    // Every look at the clock costs a second, as a slow disk with a virus scanner would.
+    let clock = 0;
+    const nowMs = (): number => (clock += 1_000);
+    const result = await ports.repositoryDiscover.execute(request, undefined, {
+      check: () => true,
+      executionBudget: { nowMs, deadlineAtMs: 8 * 60 * 60 * 1_000 },
+    });
+    expect(clock).toBeGreaterThan(30_000);
+    expect(result).toMatchObject({
+      status: "completed",
+      read: { discovery: { matchedCount: 1, coverageIncomplete: false } },
+    });
+  });
+
   it("stops a blocked directory iterator at the server-owned execution deadline", async () => {
     const { ports, fs, events } = streamingDiscoveryFixture({ "target.ts": "source" });
     const iterate = fs.iterateDirectory;

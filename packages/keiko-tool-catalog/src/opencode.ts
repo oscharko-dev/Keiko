@@ -19,6 +19,7 @@ import {
   DEFAULT_SANDBOX_POLICY,
   GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS,
   GOVERNED_GIT_TOOL_MAX_DURATION_MS,
+  GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { VERIFICATION_TOOL_MAX_DURATION_MS } from "@oscharko-dev/keiko-contracts/runtime/verification";
 import { CODING_RUNTIME_GIT_MAX_PATHS } from "@oscharko-dev/keiko-contracts/runtime/coding-runtime-git";
@@ -250,6 +251,7 @@ function discoverSpec(): OpenCodeToolSpec {
     effects: ["workspace-read"],
     idempotency: "read-only",
     handlerId: "opencode-workspace-discover-port",
+    maxDurationMs: GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS,
   };
 }
 
@@ -340,7 +342,7 @@ function repositorySearchSpec(): OpenCodeToolSpec {
     effects: ["workspace-read"],
     idempotency: "read-only",
     handlerId: "opencode-repository-search-port",
-    maxDurationMs: DEFAULT_SANDBOX_POLICY.defaultTimeoutMs,
+    maxDurationMs: GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS,
   };
 }
 

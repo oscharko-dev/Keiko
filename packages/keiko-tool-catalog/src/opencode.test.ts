@@ -5,6 +5,7 @@ import {
   DEFAULT_SANDBOX_POLICY,
   GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS,
   GOVERNED_GIT_TOOL_MAX_DURATION_MS,
+  GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS,
 } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import {
   DEFAULT_VERIFICATION_LIMITS,
@@ -145,12 +146,20 @@ describe("opencode registration set", () => {
     expect(GOVERNED_GIT_TOOL_MAX_DURATION_MS).toBeGreaterThan(
       DEFAULT_SANDBOX_POLICY.defaultTimeoutMs,
     );
+    const WORKSPACE_SCANS = ["keiko.repo.search", "keiko.workspace.discover"];
     const widened = new Set<string>([
       "keiko.verification.run",
       gitExecute,
       ...APPROVAL_WAITING_TOOL_IDS,
       ...gitReads,
+      ...WORKSPACE_SCANS,
     ]);
+    // A walk over a large project outlasts the command default, so it is never cut by it.
+    for (const id of WORKSPACE_SCANS) {
+      expect(byId.get(id as CanonicalToolId)?.bounds.maxDurationMs).toBe(
+        GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS,
+      );
+    }
     for (const [id, tool] of byId) {
       if (widened.has(id)) continue;
       expect(tool.bounds.maxDurationMs).toBe(DEFAULT_SANDBOX_POLICY.defaultTimeoutMs);

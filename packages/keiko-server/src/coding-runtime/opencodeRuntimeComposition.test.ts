@@ -10440,6 +10440,67 @@ describe("private OpenCode tool bridge", () => {
     }
   });
 
+  // A workspace scan has a long deadline but waits for nobody: pending approvals never turn it away.
+  it("admits a repository search while the lane of operator-awaiting requests is full", async () => {
+    const releases: (() => void)[] = [];
+    const facade: CodingToolFacade = {
+      execute: vi.fn(
+        () =>
+          new Promise<typeof completed>((resolve) => {
+            releases.push((): void => {
+              resolve(completed);
+            });
+          }),
+      ),
+    };
+    const fixture = await startBridgeFixture(facade, { requestDeadlineMs: 1_000, maxInFlight: 1 });
+    const handle = (body: string): Promise<{ readonly status: number }> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body,
+      });
+    try {
+      const parked = handle(
+        JSON.stringify({
+          action: "verification",
+          verifierId: "test",
+          targetPath: "",
+          actionId: "tool:call_verify",
+          idempotencyKey: "idempotency-verify",
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(facade.execute).toHaveBeenCalledOnce();
+      });
+      const search = handle(
+        JSON.stringify({
+          action: "search",
+          repositoryRequest: {
+            kind: "search",
+            mode: "literal",
+            query: "needle",
+            caseSensitive: false,
+            includeGlobs: [],
+            excludeGlobs: [],
+            maxResults: 20,
+          },
+          actionId: "tool:call_search",
+          idempotencyKey: "idempotency-search",
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(facade.execute).toHaveBeenCalledTimes(2);
+      });
+      for (const release of releases) release();
+      await expect(search).resolves.toMatchObject({ status: 200 });
+      await expect(parked).resolves.toMatchObject({ status: 200 });
+    } finally {
+      for (const release of releases) release();
+      await fixture.stop();
+    }
+  });
+
   // Audit 2026-11-06 finding 12: every transport recognizer parsed the same body again (twice each).
   it("parses a governed tool request body once for all transport recognizers", async () => {
     const facade: CodingToolFacade = {

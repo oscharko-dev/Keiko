@@ -451,6 +451,7 @@ import { processServerLogSink, processServerLogSinkFor } from "../process-log-si
 import {
   openCodeCatalogAliasFor,
   openCodeCatalogSettlementBudgetMs,
+  openCodeToolMayAwaitOperator,
 } from "../tool-catalog/catalogToolFacadeBridge.js";
 import type { ServerLogSink } from "@oscharko-dev/keiko-activity-log";
 import { causeChain, keikoStackFrames } from "@oscharko-dev/keiko-activity-log";
@@ -5422,7 +5423,10 @@ interface AdmittedToolRequest {
 
 interface ToolBridgeAdmissionGate {
   readonly limits: ToolBridgeLimits;
-  readonly admit: (requestDeadlineMs: number) => AdmittedToolRequest | undefined;
+  readonly admit: (
+    requestDeadlineMs: number,
+    mayAwaitOperator?: boolean,
+  ) => AdmittedToolRequest | undefined;
   readonly abortNativeRead: (identity: CodingToolNativeReadIdentity) => void;
   readonly abortAll: () => void;
   readonly drained: () => boolean;
@@ -5435,7 +5439,8 @@ const MAX_TOOL_BRIDGE_DEADLINE_MS = OPEN_CODE_TOOL_BRIDGE_DEADLINE_MS;
  * The deadline the tool bridge admits a request under. A tool settled beyond the sandbox default
  * (the verification tool at its derived work budget, the four proposal tools at the wait for the
  * operator's approval on top of their own work, the governed command at its 30-minute ceiling plus
- * its own settlement grace) is admitted one further settlement grace past that budget. The budget
+ * its own settlement grace, the Git reads and the workspace scans at their runaway backstop) is
+ * admitted one further settlement grace past that budget. The budget
  * is read from the catalog descriptor of the tool the request dispatches to, or the command ceiling
  * for a governed command, so the facade's answer (the result, or the catalog's own timeout) always
  * reaches the sidecar instead of a bridge-side abort racing it. Every other request, and a body the
@@ -5447,14 +5452,27 @@ export function toolBridgeRequestDeadlineMs(
   configuredDeadlineMs: number,
   body: string | undefined,
 ): number {
+  return toolBridgeAdmissionTerms(configuredDeadlineMs, body).deadlineMs;
+}
+
+// The deadline and the lane a request is admitted under, from one parse of its body.
+function toolBridgeAdmissionTerms(
+  configuredDeadlineMs: number,
+  body: string | undefined,
+): { readonly deadlineMs: number; readonly mayAwaitOperator: boolean } {
   const request =
     body === undefined
       ? undefined
       : parseCodingToolRequest(body, CODING_TOOL_MAX_REQUEST_BODY_BYTES);
-  const budgetMs = request === undefined ? undefined : openCodeCatalogSettlementBudgetMs(request);
-  return budgetMs !== undefined && budgetMs > DEFAULT_SANDBOX_POLICY.defaultTimeoutMs
-    ? budgetMs + GOVERNED_TOOL_SETTLEMENT_GRACE_MS
-    : configuredDeadlineMs;
+  if (request === undefined) return { deadlineMs: configuredDeadlineMs, mayAwaitOperator: false };
+  const budgetMs = openCodeCatalogSettlementBudgetMs(request);
+  return {
+    deadlineMs:
+      budgetMs !== undefined && budgetMs > DEFAULT_SANDBOX_POLICY.defaultTimeoutMs
+        ? budgetMs + GOVERNED_TOOL_SETTLEMENT_GRACE_MS
+        : configuredDeadlineMs,
+    mayAwaitOperator: openCodeToolMayAwaitOperator(request),
+  };
 }
 
 const MAX_TOOL_BRIDGE_IN_FLIGHT = 64;
@@ -5887,9 +5905,8 @@ function handleDirectToolRequest(
   const body = parsedToolBody(input.body, deps.diagnostics);
   const native = nativeTransportAnswer(body, input, deps, context);
   if (native !== undefined) return native;
-  const admission = gate.admit(
-    toolBridgeRequestDeadlineMs(gate.limits.requestDeadlineMs, input.body),
-  );
+  const terms = toolBridgeAdmissionTerms(gate.limits.requestDeadlineMs, input.body);
+  const admission = gate.admit(terms.deadlineMs, terms.mayAwaitOperator);
   if (admission === undefined) return Promise.resolve({ status: 429, body: "" });
   const detachExternalAbort = bindExternalAbort(input.signal, admission);
   return executeToolRequest(deps, input.headers, input.body, body !== undefined, admission).finally(
@@ -7541,8 +7558,9 @@ function toolBridgeDrainWait(signal: AbortSignal, clear: () => void): ToolBridge
 function createToolBridgeAdmissionGate(limits: ToolBridgeLimits): ToolBridgeAdmissionGate {
   let pendingDrain: ToolBridgeDrainWait | undefined;
   const requests = new Set<AdmittedToolRequest>();
-  // Requests admitted under a deadline past the default may park on a human decision (verification
-  // and the proposal tools); they hold a lane of their own with the same bound.
+  // Requests that may park on a human decision or hold their slot for minutes
+  // (`openCodeToolMayAwaitOperator`, as in the facade) have a lane of their own with the same bound.
+  // A long deadline alone does not put a request there: a workspace scan waits for nobody.
   const operatorRequests = new Set<AdmittedToolRequest>();
   const release = (controller: AbortController): void => {
     for (const request of operatorRequests) {
@@ -7555,8 +7573,8 @@ function createToolBridgeAdmissionGate(limits: ToolBridgeLimits): ToolBridgeAdmi
   };
   return {
     limits,
-    admit: (requestDeadlineMs): AdmittedToolRequest | undefined => {
-      const lane = requestDeadlineMs > limits.requestDeadlineMs ? operatorRequests : requests;
+    admit: (requestDeadlineMs, mayAwaitOperator = false): AdmittedToolRequest | undefined => {
+      const lane = mayAwaitOperator ? operatorRequests : requests;
       if (lane.size >= limits.maxInFlight) return undefined;
       const request = admittedToolRequest(new AbortController(), requestDeadlineMs, release);
       lane.add(request);

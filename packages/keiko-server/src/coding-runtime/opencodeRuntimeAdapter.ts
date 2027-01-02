@@ -295,7 +295,7 @@ const CODING_RUNTIME_TURN_INTERRUPTED_OPERATION = defineActivityLogOperation({
 /**
  * The generated plugin client's timeout for a tool the catalog settles at `settlementBudgetMs`. A
  * tool settled beyond the sandbox default (the verification tool, the four proposal tools that wait
- * for the operator's approval) is admitted by the tool bridge one grace past its budget, and its
+ * for the operator's approval, the governed command, Git reads and the workspace scans) is admitted by the tool bridge one grace past its budget, and its
  * client outlives that deadline by another grace and a margin, so the sidecar always receives the
  * server's answer (the result, or the catalog's timeout) rather than producing one of its own. Every
  * other tool keeps the default above. The proposal tools' clients were sized to the approval wait
