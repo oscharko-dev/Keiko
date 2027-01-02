@@ -1612,7 +1612,7 @@ describe("a new branch while a finished run still offers Undo (real Git)", () =>
     // The Git window of the paired browser, whose switch the workspace binding follows.
     if (paired) context.req.headers.cookie = pairedBrowser.cookie;
     const response = await route.handler(
-      context,
+      { ...context, correlationId: "local-branch-read" },
       deps({
         reserveCodingCheckoutMutation: reserve,
         codingAppSessionChannel: pairedBrowser.channel,
@@ -1712,7 +1712,7 @@ describe("a new branch while a finished run still offers Undo (real Git)", () =>
     }
     expect(
       sink.events.filter((event) => event.op === "git.delivery.mutation.failed"),
-    ).toMatchObject([{ correlationId: expect.any(String) as string }]);
+    ).toMatchObject([{ correlationId: "local-branch-read", errorKind: "internal" }]);
   });
 
   it("creates no branch it could not switch to, because its name is not read", async () => {

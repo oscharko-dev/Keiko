@@ -141,13 +141,14 @@ function expectLastCommitSigned(): void {
 function expectWorktreeReadFailureEvent(
   activity: ReturnType<typeof captureActivityLog>,
   bare: string,
+  correlationId: string,
 ): void {
   expect(activity.events).toHaveLength(1);
   expect(activity.events[0]).toMatchObject({
     level: "error",
     category: "diagnostic",
     op: "git.delivery.mutation.failed",
-    correlationId: "request-correlation-2",
+    correlationId,
     errorKind: "internal",
     extra: { actionKind: "branch-switch", phaseReached: "snapshot" },
   });
@@ -178,9 +179,16 @@ function expectRestampFailure(
   return failure;
 }
 
-async function expectWorktreeReadFailure(): Promise<void> {
+async function expectWorktreeReadFailure(followBranch = false): Promise<void> {
+  const correlationId = followBranch ? "correlation-pre-read" : "request-correlation-2";
+  const reserve = vi.fn(() => (): void => undefined);
   const bare = realpathSync(mkdtempSync(join(tmpdir(), "keiko-gd-nonrepo-")));
-  const deps = { env: {}, evidenceStore: captureStore().store, redactor: buildRedactor({}) };
+  const deps = {
+    ...(followBranch ? { reserveCodingCheckoutMutation: reserve } : {}),
+    env: {},
+    evidenceStore: captureStore().store,
+    redactor: buildRedactor({}),
+  };
   const activity = captureActivityLog();
   try {
     await expect(
@@ -189,38 +197,23 @@ async function expectWorktreeReadFailure(): Promise<void> {
         { required: false },
         workspaceInfo(bare),
         deps,
-        { ...REAL_SEAMS, activityLog: activity.sink },
-        "request-correlation-2",
+        {
+          ...REAL_SEAMS,
+          activityLog: activity.sink,
+          ...(followBranch ? { followHumanCheckoutBranch: () => true } : {}),
+        },
+        correlationId,
       ),
-    ).rejects.toBeTruthy();
-    expectWorktreeReadFailureEvent(activity, bare);
+    ).rejects.toThrow();
+    if (followBranch) expect(reserve).not.toHaveBeenCalled();
+    expectWorktreeReadFailureEvent(activity, bare, correlationId);
   } finally {
     rmSync(bare, { recursive: true, force: true });
   }
 }
 
-it("records a switch whose repository cannot be read before the checkout is claimed", async () => {
-  const bare = realpathSync(mkdtempSync(join(tmpdir(), "keiko-gd-nonrepo-")));
-  const deps = { env: {}, evidenceStore: captureStore().store, redactor: buildRedactor({}) };
-  const activity = captureActivityLog();
-  try {
-    await expect(
-      executeGovernedMutation(
-        { kind: "branch-switch", branchName: "main" },
-        { required: false },
-        workspaceInfo(bare),
-        deps,
-        { ...REAL_SEAMS, activityLog: activity.sink, followHumanCheckoutBranch: () => true },
-        "correlation-pre-read",
-      ),
-    ).rejects.toThrow();
-    expect(activity.events).toMatchObject([
-      { op: "git.delivery.mutation.failed", correlationId: "correlation-pre-read" },
-    ]);
-  } finally {
-    rmSync(bare, { recursive: true, force: true });
-  }
-});
+it("records a switch whose repository cannot be read before the checkout is claimed", () =>
+  expectWorktreeReadFailure(true));
 
 function workspaceInfo(rootPath: string): WorkspaceInfo {
   return {
