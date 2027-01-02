@@ -383,49 +383,25 @@ const INVENTED_FIELDS_ANSWER = JSON.stringify(
   2,
 );
 
-const FITTING_ANSWER = JSON.stringify({
-  content: "Leitstand Koralle. Ausweichzentrale im Keller von Gebäude Sieben.",
-  decisions: [],
-  constraints: [],
-  filesAndSymbols: [],
-  debuggingContext: [],
-  openThreads: [],
-});
-
 async function enrichWithAnswers(
   answers: readonly string[],
-): Promise<{ summary: ContextCompactionModelSummary; prompts: string[] }> {
+): Promise<{ summary: ContextCompactionModelSummary }> {
   const evidence = createInMemoryEvidenceStore();
-  const prompts: string[] = [];
   const model: ModelPort = {
-    call: (request): Promise<NormalizedResponse> => {
-      prompts.push(String(request.messages[0]?.content));
-      const content = answers[Math.min(prompts.length, answers.length) - 1] ?? "";
-      return Promise.resolve(response(content, null));
-    },
+    call: (): Promise<NormalizedResponse> => Promise.resolve(response(answers[0] ?? "", null)),
   };
   await enrichChatCompactionWithModelSummary(
     deps(evidence, model, false),
     defaultEnrichmentInput(),
   );
-  return { summary: requireModelSummary(evidence, 2), prompts };
+  return { summary: requireModelSummary(evidence, 2) };
 }
 
-it("asks once more for an answer in other fields and past the limit", async () => {
+it("keeps no raw answer in fields it did not ask for", async () => {
   expect(INVENTED_FIELDS_ANSWER.length).toBeGreaterThan(1_200);
 
-  const { summary, prompts } = await enrichWithAnswers([INVENTED_FIELDS_ANSWER, FITTING_ANSWER]);
+  const { summary } = await enrichWithAnswers([INVENTED_FIELDS_ANSWER]);
 
-  expect(prompts).toHaveLength(2);
-  expect(prompts[1]).toContain("did not fit");
-  expect(summary).toMatchObject({ status: "valid" });
-  expect(summary.content).toContain("Gebäude Sieben");
-});
-
-it("keeps no raw answer in other fields when the second one is no better", async () => {
-  const { summary, prompts } = await enrichWithAnswers([INVENTED_FIELDS_ANSWER]);
-
-  expect(prompts).toHaveLength(2);
   expect(summary.status).toBe("invalid");
   expect(summary.content).not.toContain("source_turns");
 });
@@ -437,12 +413,22 @@ it.each([
   const sentence = "Der Leitstand heißt Koralle und Frau Petersen betreut die Zollanmeldungen.";
   const long = Array.from({ length: 30 }, () => sentence).join(" ");
 
-  const { summary, prompts } = await enrichWithAnswers([wrap(long)]);
+  const { summary } = await enrichWithAnswers([wrap(long)]);
 
-  expect(prompts).toHaveLength(2);
   expect(summary).toMatchObject({ status: "valid", validationState: "redacted" });
   expect(summary.content.length).toBeLessThanOrEqual(1_200);
   expect(summary.content.endsWith("Zollanmeldungen.")).toBe(true);
+});
+
+it.each([
+  ["a script without spaces", "決定しました。".repeat(300), "。"],
+  ["a text without any sentence end", "Koralle ".repeat(300), "..."],
+])("keeps %s that is past the limit", async (_name, long, ending) => {
+  const { summary } = await enrichWithAnswers([long]);
+
+  expect(summary).toMatchObject({ status: "valid", validationState: "redacted" });
+  expect(summary.content.length).toBeLessThanOrEqual(1_200);
+  expect(summary.content.endsWith(ending)).toBe(true);
 });
 
 it("joins a discarded background summary to the shared absent-correlation marker", async () => {
