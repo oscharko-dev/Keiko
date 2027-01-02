@@ -53,6 +53,9 @@ vi.mock("monaco-editor/languages/features/json/tokenization.js", () => ({
 vi.mock("monaco-editor/features/codeAction/register.js", () =>
   trackEditorFeatureImport("codeAction"),
 );
+vi.mock("monaco-editor/features/contextmenu/register.js", () =>
+  trackEditorFeatureImport("contextmenu"),
+);
 vi.mock("monaco-editor/features/find/register.js", () => trackEditorFeatureImport("find"));
 vi.mock("monaco-editor/features/format/register.js", () => trackEditorFeatureImport("format"));
 vi.mock("monaco-editor/features/gotoLine/register.js", () => trackEditorFeatureImport("gotoLine"));
@@ -215,6 +218,7 @@ describe("ensureMonacoRuntime", () => {
     expect(editorFeatureImports).toEqual(
       new Set([
         "codeAction",
+        "contextmenu",
         "find",
         "format",
         "gotoLine",

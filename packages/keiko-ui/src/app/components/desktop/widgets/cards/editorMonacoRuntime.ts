@@ -24,6 +24,7 @@ import * as monaco from "monaco-editor/editor/editor.api.js";
 // peek references (Shift+F12) and the host-owned rename review (F2). The 0.3.8 trim of the
 // editor bundle dropped them together and F12/F2/Shift+F12/Ctrl+. silently stopped answering.
 import "monaco-editor/features/codeAction/register.js";
+import "monaco-editor/features/contextmenu/register.js";
 import "monaco-editor/features/find/register.js";
 import "monaco-editor/features/format/register.js";
 import "monaco-editor/features/gotoLine/register.js";
