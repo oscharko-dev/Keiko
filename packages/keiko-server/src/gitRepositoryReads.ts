@@ -67,6 +67,7 @@ import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { unreadableConnectionRecorder } from "./coding-context/githubIssueReaderAuthorization.js";
 import { inspectGitHubRepositoryOrigin } from "./github/repositoryOrigin.js";
+import { gitHubStorageFailure } from "./github/storageFailure.js";
 import { inspectGitHubWorkspaceRemote } from "./github/workspaceBinding.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 
@@ -605,11 +606,22 @@ function withGitHubRepository(
 }
 
 // A remote held by a GitHub Pod is reached with its connection, which follows no rewrite. Where the
-// connections cannot be read, that is already recorded and said, and no redirect is claimed.
-function connectionRemote(deps: UiHandlerDeps, remote: GitRemoteSummary): boolean {
+// connections cannot be read, that is recorded and no redirect is claimed.
+function connectionRemote(
+  deps: UiHandlerDeps,
+  remote: GitRemoteSummary,
+  recorderFor: ReturnType<typeof unreadableConnectionRecorder>,
+): boolean {
   if (remote.githubUnavailable === true) return true;
   const url = remote.fetchUrl;
-  return url !== undefined && inspectGitHubWorkspaceRemote(deps, url).kind !== "unbound";
+  if (url === undefined) return false;
+  try {
+    return inspectGitHubWorkspaceRemote(deps, url).kind !== "unbound";
+  } catch (error) {
+    if (gitHubStorageFailure(error) === undefined) throw error;
+    recorderFor(url)({ unrecognised: "connection-store-unreadable", cause: error });
+    return true;
+  }
 }
 
 function redirect(stored: string | undefined, effective: string | undefined): string | undefined {
@@ -624,6 +636,7 @@ async function withRedirects(
   options: NormalizedGitRouteOptions,
   remotes: readonly GitRemoteSummary[],
   correlationId: string | undefined,
+  recorderFor: ReturnType<typeof unreadableConnectionRecorder>,
 ): Promise<readonly GitRemoteSummary[]> {
   // A host that brings its own runner has no configuration of the person to read.
   if (remotes.length === 0 || options.runnerIdentity !== defaultGitProcessRunner) return remotes;
@@ -636,7 +649,7 @@ async function withRedirects(
   if (result.exitCode !== 0 || result.truncated) return remotes;
   const effective = new Map(parseRemotes(result.stdout).map((it) => [it.name, it]));
   return remotes.map((remote) => {
-    if (connectionRemote(deps, remote)) return remote;
+    if (connectionRemote(deps, remote, recorderFor)) return remote;
     const now = effective.get(remote.name);
     const redirectedTo = redirect(remote.fetchUrl, now?.fetchUrl);
     const pushRedirectedTo = redirect(remote.pushUrl, now?.pushUrl);
@@ -697,7 +710,7 @@ async function remotesRead(
         state: "available",
         available: true,
         remotes: redirects
-          ? await withRedirects(deps, repo, options, remotes, ctx.correlationId)
+          ? await withRedirects(deps, repo, options, remotes, ctx.correlationId, recorderFor)
           : remotes,
         truncated: result.truncated,
       } satisfies GitRemotesResponse),

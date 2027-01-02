@@ -1,4 +1,5 @@
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
+import { unreadableGitHubServer } from "./github/connectedServer.test-support.js";
 import { parseUnifiedDiff } from "@oscharko-dev/keiko-contracts/runtime/unified-diff";
 import {
   expectActivityLogProof,
@@ -3833,6 +3834,38 @@ describe("GET /api/git/remotes with a redirected address", () => {
             redirectedTo: "https://mirror.example.invalid/app.git",
           },
         ],
+      });
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
+
+  it("lists a github.com remote while the connections cannot be read", async () => {
+    const home = mkdtempSync(join(tmpdir(), "keiko-remote-store-"));
+    const repo = join(home, "repo");
+    const git = (...args: string[]): void => {
+      execFileSync("git", args, {
+        env: { ...process.env, HOME: home, GIT_CONFIG_GLOBAL: "/dev/null" },
+        stdio: "ignore",
+      });
+    };
+    git("init", "-q", "--", repo);
+    git("-C", repo, "remote", "add", "origin", "https://github.com/acme/app.git");
+    vi.stubEnv("HOME", home);
+    vi.stubEnv("USERPROFILE", home);
+    try {
+      const result = await handleGitRemotes(
+        ctx(`/api/git/remotes?root=${encodeURIComponent(repo)}`),
+        {
+          ...deps(defaultGitProcessRunner),
+          ...(unreadableGitHubServer("https://git.example.test", ["acme/app"]) as object),
+          gitRouteOptions: { runner: defaultGitProcessRunner },
+        },
+      );
+      expect(result).toMatchObject({
+        status: 200,
+        body: { remotes: [{ name: "origin", fetchUrl: "https://github.com/acme/app.git" }] },
       });
     } finally {
       vi.unstubAllEnvs();
