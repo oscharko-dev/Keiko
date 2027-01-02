@@ -1312,6 +1312,17 @@ function reportGroundingMutationFailure(
   });
 }
 
+// "gone" is only what the server positively says; "unknown" proves nothing. A closed chat is
+// deleted softly and can be restored, so it still exists and its sources are released by a write.
+type ChatForWindow = Chat | "gone" | "unknown";
+
+function reportReleaseWithoutChat(correlationId: string): void {
+  reportClientDiagnostic("[keiko] Chat source released: the chat no longer exists", {
+    correlationId,
+    kind: "other",
+  });
+}
+
 class ChatLookupFailure extends Error {
   readonly correlationId: string | undefined;
 
@@ -2018,40 +2029,40 @@ function AppShellInner(): ReactNode {
       currentSession.replaceChat(chat);
     }
   }, []);
-  const resolveChatForWindow = useCallback(
+  const lookupChatForWindow = useCallback(
     async (
       chatWindowId: string,
       target?: ChatLookupTarget,
       refresh = false,
       correlationId?: string,
-    ): Promise<Chat | undefined> => {
+    ): Promise<ChatForWindow> => {
       const windowSnapshot = wsWinsForBindingRef.current?.find((win) => win.id === chatWindowId);
       const runtimeTarget = chatWindowRuntimeTarget(chatWindowId);
       const chatId =
         target?.conversationId ?? chatIdFromWindow(windowSnapshot) ?? runtimeTarget?.conversationId;
-      if (chatId === undefined) return undefined;
-      if (!chatLookupTargetIsCurrent(target)) return undefined;
+      if (chatId === undefined) return "unknown";
+      if (!chatLookupTargetIsCurrent(target)) return "unknown";
       const sessionChat =
         session.chats.find((chat) => chat.id === chatId) ??
         (session.activeChat?.id === chatId ? session.activeChat : undefined);
       const confirmed = confirmedGroundingChatsRef.current.get(chatId)?.chat;
       const chat = latestGroundingChat(sessionChat, confirmed);
-      if (chat !== undefined && !refresh) return chat.status === "closed" ? undefined : chat;
+      if (chat !== undefined && !refresh) return chat;
       const projectPath =
         chat?.projectPath ??
         target?.projectPath ??
         persistedChatProjectPath(windowSnapshot) ??
         runtimeProjectPathForChat(chatWindowId, chatId);
-      if (projectPath === undefined) return undefined;
+      if (projectPath === undefined) return "unknown";
       try {
         const response = await fetchChats(projectPath, correlationId, chatId);
-        if (!chatLookupTargetIsCurrent(target)) return undefined;
+        if (!chatLookupTargetIsCurrent(target)) return "unknown";
         if (chatLookupRequiresMountedWindow(target)) {
           if (mountedChatConversationId(wsWinsForBindingRef.current, chatWindowId) !== chatId)
-            return undefined;
+            return "unknown";
         }
         const resolved = response.chats.find((candidate) => candidate.id === chatId);
-        if (resolved === undefined || resolved.status === "closed") return undefined;
+        if (resolved === undefined) return "gone";
         rememberGroundingChat(resolved);
         return resolved;
       } catch (error: unknown) {
@@ -2059,6 +2070,35 @@ function AppShellInner(): ReactNode {
       }
     },
     [rememberGroundingChat, session.activeChat, session.chats],
+  );
+  const resolveChatForWindow = useCallback(
+    async (...args: Parameters<typeof lookupChatForWindow>): Promise<Chat | undefined> => {
+      const found = await lookupChatForWindow(...args);
+      return typeof found === "string" || found.status === "closed" ? undefined : found;
+    },
+    [lookupChatForWindow],
+  );
+  // Disconnecting from a chat that no longer exists has nothing left to release: the edge goes, so
+  // its windows can close. Anything less than proof keeps the edge and says so.
+  const releaseWithoutChat = useCallback(
+    (found: "gone" | "unknown", correlationId: string): boolean => {
+      if (found === "unknown") return rejectForConnectionFailure(t("scope.disconnect.error"));
+      reportReleaseWithoutChat(correlationId);
+      return true;
+    },
+    [rejectForConnectionFailure, t],
+  );
+  // A window can still hold a chat that was deleted since it read it: the write is refused as not
+  // found. Only a fresh read that no longer has the chat releases the edge.
+  const releaseAfterRefusal = useCallback(
+    async (error: unknown, chatWindowId: string, target?: ChatLookupTarget): Promise<boolean> => {
+      const cause = error instanceof ChatMutationFailure ? error.cause : error;
+      if (!(cause instanceof ApiError) || cause.status !== 404) return false;
+      const found = await lookupChatForWindow(chatWindowId, target, true).catch(() => "unknown");
+      if (found !== "gone") return false;
+      return releaseWithoutChat(found, correlationIdOf(cause) ?? newClientCorrelationId());
+    },
+    [lookupChatForWindow, releaseWithoutChat],
   );
   const groundingMutationQueueRef = useRef<ChatMutationQueue>({
     blocked: new Map(),
@@ -2439,10 +2479,8 @@ function AppShellInner(): ReactNode {
   const unbindFilesScopeNow = useCallback(
     async (input: FilesScopeUnbindInput, attempt: ChatMutationAttempt): Promise<boolean> => {
       const { chatWindowId, scope, target, connectionId } = input;
-      const chat = await resolveChatForWindow(chatWindowId, target, true, attempt.correlationId);
-      if (chat === undefined) {
-        return rejectForConnectionFailure(t("scope.disconnect.error"));
-      }
+      const chat = await lookupChatForWindow(chatWindowId, target, true, attempt.correlationId);
+      if (typeof chat === "string") return releaseWithoutChat(chat, attempt.correlationId);
       const current = effectiveScopes(chat);
       const connection = wsConnectionsForBindingRef.current.find(
         (edge) => edge.id === connectionId,
@@ -2489,7 +2527,8 @@ function AppShellInner(): ReactNode {
     },
     // eslint-disable-next-line react-hooks/exhaustive-deps -- GEN-PERF-RENDER-001 stable-member narrowing
     [
-      resolveChatForWindow,
+      lookupChatForWindow,
+      releaseWithoutChat,
       rejectForConnectionFailure,
       t,
       filesScopeOwnedElsewhere,
@@ -2724,10 +2763,8 @@ function AppShellInner(): ReactNode {
           groundingMutationKey(chatWindowId, target),
           async (attempt): Promise<boolean> =>
             retryGroundingScopeIntent(async (): Promise<boolean> => {
-              const chat = await resolveChatForWindow(chatWindowId, target);
-              if (chat === undefined) {
-                return rejectForConnectionFailure(t("scope.disconnect.error"));
-              }
+              const chat = await lookupChatForWindow(chatWindowId, target);
+              if (typeof chat === "string") return releaseWithoutChat(chat, attempt.correlationId);
               if ("podId" in scope)
                 return unbindLivePodChat(chat, scope.kind, scope.podId, attempt, target);
               const key =
@@ -2748,6 +2785,7 @@ function AppShellInner(): ReactNode {
           "local-knowledge",
         );
       } catch (error: unknown) {
+        if (await releaseAfterRefusal(error, chatWindowId, target)) return true;
         return rejectForMutation(groundingMutationFailureKey(error, "scope.disconnect.error"));
       }
     },
@@ -2756,9 +2794,9 @@ function AppShellInner(): ReactNode {
       groundingMutationKey,
       unbindLivePodChat,
       removeChatScopes,
-      rejectForConnectionFailure,
-      resolveChatForWindow,
-      t,
+      lookupChatForWindow,
+      releaseWithoutChat,
+      releaseAfterRefusal,
     ],
   );
   const latestGitChat = useCallback(
@@ -2844,8 +2882,8 @@ function AppShellInner(): ReactNode {
           groundingMutationKey(chatWindowId, target),
           async (attempt): Promise<boolean> =>
             retryGroundingScopeIntent(async (): Promise<boolean> => {
-              const chat = await resolveChatForWindow(chatWindowId, target);
-              if (chat === undefined) return true;
+              const chat = await lookupChatForWindow(chatWindowId, target);
+              if (typeof chat === "string") return true;
               const current = chat.gitChangeScopes ?? [];
               const next = removeGitChangeScope(current, relationshipId);
               return removeChatScopes(
@@ -2860,10 +2898,17 @@ function AppShellInner(): ReactNode {
           "git-change",
         );
       } catch (error: unknown) {
+        if (await releaseAfterRefusal(error, chatWindowId, target)) return true;
         return rejectForMutation(groundingMutationFailureKey(error, "scope.disconnect.error"));
       }
     },
-    [rejectForMutation, groundingMutationKey, removeChatScopes, resolveChatForWindow],
+    [
+      rejectForMutation,
+      groundingMutationKey,
+      removeChatScopes,
+      lookupChatForWindow,
+      releaseAfterRefusal,
+    ],
   );
   const [cameraSmoothness, setCameraSmoothness] = useState<number>(readWorkspaceCameraSmoothness);
 

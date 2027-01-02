@@ -2951,6 +2951,137 @@ describe("AppShell grounding connections", () => {
     expect(await screen.findByText("Unable to disconnect scope.")).toBeInTheDocument();
   });
 
+  // A window can outlive its chat (a restored data folder, a chat deleted elsewhere). There is nothing
+  // left to release, so the edge goes and the window closes.
+  it("releases a Files edge whose chat the server no longer holds", async () => {
+    mocks.state.session = {
+      ...(mocks.state.session as TestSession),
+      chats: [],
+      activeChat: undefined,
+    };
+    mocks.fetchChats.mockResolvedValue({ chats: [] });
+    await renderMounted();
+
+    let accepted = false;
+    await act(async () => {
+      accepted =
+        (await mocks.state.workspaceOptions?.onScopeUnbind?.(
+          "closed-window",
+          fileScope("/private/source"),
+          { conversationId: "chat-gone", projectPath: "/private" },
+        )) !== false;
+    });
+
+    expect(accepted).toBe(true);
+    expect(mocks.updateChatConnectedScopes).not.toHaveBeenCalled();
+    expect(screen.queryByText("Unable to disconnect scope.")).not.toBeInTheDocument();
+    expect(reportedDiagnostics).toContainEqual({
+      message: "[keiko] Chat source released: the chat no longer exists",
+      meta: { correlationId: expect.any(String), kind: "other" },
+    });
+  });
+
+  it("releases a Pod edge whose chat the server no longer holds", async () => {
+    mocks.state.session = {
+      ...(mocks.state.session as TestSession),
+      chats: [],
+      activeChat: undefined,
+    };
+    mocks.fetchChats.mockResolvedValue({ chats: [] });
+    await renderMounted();
+
+    let accepted = false;
+    await act(async () => {
+      accepted =
+        (await mocks.state.workspaceOptions?.onConnectorUnbind?.(
+          "closed-window",
+          capsuleScope("cap-a"),
+          { conversationId: "chat-gone", projectPath: "/private" },
+        )) !== false;
+    });
+
+    expect(accepted).toBe(true);
+    expect(mocks.updateChatLocalKnowledgeScopes).not.toHaveBeenCalled();
+    expect(screen.queryByText("Unable to disconnect scope.")).not.toBeInTheDocument();
+  });
+
+  it("releases a Pod edge when the chat was deleted since this window read it", async () => {
+    const currentChat = chat({ localKnowledgeScopes: [capsuleScope("cap-a")] });
+    mocks.state.session = {
+      ...(mocks.state.session as TestSession),
+      chats: [currentChat],
+      activeChat: currentChat,
+    };
+    mocks.updateChatLocalKnowledgeScopes.mockRejectedValueOnce(
+      new ApiError("NOT_FOUND", "Chat not found.", 404),
+    );
+    mocks.fetchChats.mockResolvedValue({ chats: [] });
+    await renderMounted();
+
+    let accepted = false;
+    await act(async () => {
+      accepted =
+        (await mocks.state.workspaceOptions?.onConnectorUnbind?.(
+          "chat-window",
+          capsuleScope("cap-a"),
+        )) !== false;
+    });
+
+    expect(accepted).toBe(true);
+    expect(screen.queryByText("Unable to disconnect scope.")).not.toBeInTheDocument();
+  });
+
+  // A closed chat is only deleted softly: releasing the edge without a write would give the chat
+  // its source back on restore.
+  it("removes the source of a closed chat with a write", async () => {
+    const closed = chat({ status: "closed", localKnowledgeScopes: [capsuleScope("cap-a")] });
+    mocks.state.session = {
+      ...(mocks.state.session as TestSession),
+      chats: [closed],
+      activeChat: closed,
+    };
+    mocks.updateChatLocalKnowledgeScopes.mockResolvedValueOnce({
+      chat: chat({ status: "closed", localKnowledgeScopes: [] }),
+    });
+    await renderMounted();
+
+    let accepted = false;
+    await act(async () => {
+      accepted =
+        (await mocks.state.workspaceOptions?.onConnectorUnbind?.(
+          "chat-window",
+          capsuleScope("cap-a"),
+        )) !== false;
+    });
+
+    expect(accepted).toBe(true);
+    expect(mocks.updateChatLocalKnowledgeScopes).toHaveBeenCalled();
+  });
+
+  it("releases a Git change edge when the chat was deleted since this window read it", async () => {
+    const currentChat = chat({ gitChangeScopes: [gitScope()] });
+    mocks.state.session = {
+      ...(mocks.state.session as TestSession),
+      chats: [currentChat],
+      activeChat: currentChat,
+    };
+    mocks.updateChatGitChangeScopes.mockRejectedValueOnce(
+      new ApiError("NOT_FOUND", "Chat not found.", 404),
+    );
+    mocks.fetchChats.mockResolvedValue({ chats: [] });
+    await renderMounted();
+
+    let accepted = false;
+    await act(async () => {
+      accepted =
+        (await mocks.state.workspaceOptions?.onGitChangeUnbind?.("chat-window", "git-rel")) !==
+        false;
+    });
+
+    expect(accepted).toBe(true);
+    expect(screen.queryByText("Unable to disconnect scope.")).not.toBeInTheDocument();
+  });
+
   it("rejects connector unbind when the server mutation fails", async () => {
     vi.stubGlobal("reportError", vi.fn());
     const currentChat = chat({ localKnowledgeScopes: [capsuleScope("cap-a")] });
