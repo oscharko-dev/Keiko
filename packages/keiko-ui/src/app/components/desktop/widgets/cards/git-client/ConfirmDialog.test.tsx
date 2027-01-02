@@ -136,7 +136,11 @@ it("opens at the question, not at its buttons, when the panel has to scroll", ()
         onConfirm={(): void => undefined}
       />,
     );
-    expect(screen.getByRole("alertdialog")).toHaveFocus();
+    const panel = screen.getByRole("alertdialog");
+    expect(panel).toHaveAttribute("tabindex", "-1");
+    expect(panel).toHaveFocus();
+    expect(panel).toHaveStyle({ overflowY: "auto" });
+    expect(panel.scrollTop).toBe(0);
     expect(screen.getByText("Cancel")).not.toHaveFocus();
   } finally {
     height.mockRestore();

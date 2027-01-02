@@ -67,7 +67,7 @@ export interface ConfirmDialogProps {
    * (aria-disabled), so focus never drops to the page body.
    */
   readonly confirmBlocked?: boolean;
-  /** Focus starts on Cancel, and on the dialog where it scrolls; a changed key asks anew. */
+  /** Focus starts on Cancel, or on the panel when it scrolls; a changed key asks anew. */
   readonly cancelFocusKey?: string;
   /** Spoken to a screen reader when it changes, e.g. the second question replacing the first. */
   readonly announcement?: string;
@@ -91,19 +91,18 @@ function useEscapeToCancel(onCancel: () => void): void {
  * Focuses the safe answer. A panel that scrolls would jump past its facts to reach that button, so
  * there the dialog takes the focus and opens at its title: the question is read before it is answered.
  */
-function focusSafeAnswer(dialog: HTMLDivElement | null, cancel: HTMLButtonElement | null): void {
-  const panel = cancel?.closest("section");
+function focusSafeAnswer(panel: HTMLElement | null, cancel: HTMLButtonElement | null): void {
   if (!panel || panel.scrollHeight <= panel.clientHeight + 1) {
     cancel?.focus();
     return;
   }
   panel.scrollTop = 0;
-  dialog?.focus({ preventScroll: true });
+  panel.focus({ preventScroll: true });
 }
 
 /** Save the trigger before moving focus. The lock's passive effect would otherwise capture Cancel. */
 function useDialogFocus(
-  dialog: RefObject<HTMLDivElement | null>,
+  dialog: RefObject<HTMLElement | null>,
   cancel: RefObject<HTMLButtonElement | null>,
   key: string | undefined,
 ): void {
@@ -181,9 +180,9 @@ export function ConfirmDialog({
   announcement,
   ...actions
 }: ConfirmDialogProps): ReactNode {
-  // KEIKO-0228: the div + role="alertdialog" + useDialogTabTrap pattern, not a native <dialog open>
+  // KEIKO-0228: the section + role="alertdialog" + useDialogTabTrap pattern, not a native <dialog open>
   // shell that advertised aria-modal without any of the modality machinery (jsdom has no showModal).
-  const dialogRef = useRef<HTMLDivElement>(null);
+  const dialogRef = useRef<HTMLElement>(null);
   const cancelRef = useRef<HTMLButtonElement>(null);
   useDialogTabTrap(dialogRef);
   useDialogFocus(dialogRef, cancelRef, cancelFocusKey);
@@ -194,16 +193,16 @@ export function ConfirmDialog({
   // opens, not only the question's general text (#4667).
   const describedBy = children === undefined ? descriptionId : `${descriptionId} ${detailsId}`;
   const dialog = (
-    <div
-      ref={dialogRef}
-      role="alertdialog"
-      aria-modal="true"
-      aria-label={title}
-      aria-describedby={describedBy}
-      tabIndex={-1}
-      style={OVERLAY_STYLE}
-    >
-      <section style={PANEL_STYLE}>
+    <div style={OVERLAY_STYLE}>
+      <section
+        ref={dialogRef}
+        role="alertdialog"
+        aria-modal="true"
+        aria-label={title}
+        aria-describedby={describedBy}
+        tabIndex={-1}
+        style={PANEL_STYLE}
+      >
         <h2 style={{ ...TEXT_STYLE, fontWeight: "var(--weight-semibold)" }}>{title}</h2>
         <p id={descriptionId} style={{ ...TEXT_STYLE, color: "var(--fg-muted)" }}>
           {body}
