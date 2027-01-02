@@ -3029,7 +3029,9 @@ describe("the helper launch probe", () => {
         throw Object.assign(new Error("refused"), { code });
       });
       const { helper } = fixture();
-      const recorded = vi.spyOn(defaultServerDiagnosticSink, "record").mockImplementation(() => {});
+      const recorded = vi
+        .spyOn(defaultServerDiagnosticSink, "record")
+        .mockImplementation(() => undefined);
       try {
         await expect(
           probeWindowsHelperLaunch("copy", admission.signal, {
@@ -3037,7 +3039,12 @@ describe("the helper launch probe", () => {
             identity: `refused-${code}`,
           }),
         ).resolves.toBe("spawn-refused");
-        expect(recorded.mock.calls.map(([record]) => record.code)).toContain(`NOT_CREATED_${code}`);
+        expect(recorded.mock.calls.map(([record]) => record)).toContainEqual(
+          expect.objectContaining({
+            operation: "coding-runtime.windows-program-probe",
+            code: `NOT_CREATED_${code}`,
+          }),
+        );
       } finally {
         recorded.mockRestore();
       }

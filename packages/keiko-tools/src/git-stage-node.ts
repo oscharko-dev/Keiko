@@ -1247,8 +1247,7 @@ async function updatePrivateIndex(
 }
 // The working file in the form the index would store it. Git's patch compares the index with that
 // form, so a hunk is taken from it: with `core.autocrlf`, as Git for Windows sets it, the line
-// breaks differ. The rule is the one for a whole file, so what cannot be staged whole (a checkout
-// that would not give the file back) is not staged in parts either.
+// breaks differ. The rule is the one a run's verified staging uses for the whole file.
 async function storedForm(
   ctx: GitStageEffectContext,
   file: GitStageFile,

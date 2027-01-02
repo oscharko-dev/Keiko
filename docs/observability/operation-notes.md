@@ -2342,7 +2342,10 @@ its own warning on the same correlation. Retrying with narrower grants requires 
 removal of every drive mapping, including stranded letters.
 
 `runtime.windows-start-check.completed` records, for one Windows start check, the closed
-`program`, its `outcome` and `durationMs`. Before a run Keiko asks whether the supervisor starts. An
+`program`, its `outcome` and `durationMs`. A start that Windows refuses to create has no such
+line; the `coding-runtime.windows-program-probe` diagnostic records `NOT_CREATED_<code>` with the
+system's error code, such as `EPERM` or `UNKNOWN`, which tells a block from a missing or locked
+file. Before a run Keiko asks whether the supervisor starts. An
 answer it need not check for is recorded in a `coding-runtime.windows-program-probe` line under the
 start's correlation id: the code `START_KNOWN` means that the answer of the last check was used,
 normally the one from the opening of the Workbench, and `OPENING_AWAITED` that the start began to wait

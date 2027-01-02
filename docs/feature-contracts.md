@@ -912,7 +912,7 @@ Stage hunk acts on the on-disk change shown in the unstaged gutter preview. The 
 route accepts one literal tracked file and one selector. The existing stage policy, approval,
 index transaction and body-free execution evidence apply. A failed stage leaves the worktree
 and prior staged changes intact. The action supports regular UTF-8 files within the inline
-Git staging budget with a complete diff. Line-ending conversion, as Git for Windows sets it, is
-admitted under the rule of the file-level action: the index takes the form Git itself would
-store, and only when checking it out gives the working file back. Larger files, mixed line
-breaks and filter conversions keep the file-level action in Git.
+Git staging budget with a complete diff. With line-ending conversion, as Git for Windows sets it,
+the index takes the form `git add` would store, under the rule a run's verified staging uses.
+Refused, and left to the file-level action: larger files, filter conversions, `core.safecrlf`
+other than `false`, mixed line breaks, and a CRLF file under `autocrlf=input` or `eol=lf`.

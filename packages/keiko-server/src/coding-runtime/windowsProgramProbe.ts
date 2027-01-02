@@ -354,7 +354,8 @@ function recordProbe(probe: Pick<WindowsProbe, "correlationId">, code: string): 
   recordProgramFact(probe.correlationId, code, "routine");
 }
 
-// The shipped program is not the file in its place: a failure to look into, not an observation.
+// A program that is not the shipped one, or that Windows would not start: a failure to look into,
+// not an observation.
 function recordProgramRefusal(correlationId: string | undefined, code: string): void {
   recordProgramFact(correlationId, code, undefined);
 }
