@@ -3772,6 +3772,7 @@
     "keiko-ui/app/components/desktop/useKnowledgePodsProcessing",
     "keiko-ui/app/components/desktop/useKnowledgeUseInChat",
     "keiko-ui/app/components/desktop/useMcpServerChoices",
+    "keiko-ui/app/components/desktop/useModelMemoryRefused",
     "keiko-ui/app/components/desktop/useReadAfterFailure",
     "keiko-ui/app/components/desktop/useStagedJiraDraft",
     "keiko-ui/app/components/desktop/viewport-overlay",
