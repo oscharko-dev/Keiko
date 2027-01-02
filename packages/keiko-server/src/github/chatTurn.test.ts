@@ -1406,8 +1406,11 @@ describe("GitHub Pods on the ordinary Chat route", () => {
     async (reason, reply) => {
       const f = await fixture({
         actions: [READ_GITHUB],
+        // A number GitHub does not know is unknown as an issue as well.
         githubReply: ({ pathname }) =>
-          pathname === `${PRIMARY_ROUTE}/pulls/7` ? reply() : undefined,
+          [`${PRIMARY_ROUTE}/pulls/7`, `${PRIMARY_ROUTE}/issues/7`].includes(pathname)
+            ? reply()
+            : undefined,
       });
       const response = await send(f, "Read pull request 7");
       expect(response.status).toBe(200);
