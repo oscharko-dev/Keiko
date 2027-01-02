@@ -3982,6 +3982,11 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
   a real-binary test. As with 2.4.1, `protocolSurfaceSha256` is the projection of the document the
   binary serves, not of upstream's committed `openapi.json`.
 
+- **Built-in skills (2027-01-02).** The plugin `opencode.skill` is withheld in every profile. It
+  ships the producer's own skills, one of which publishes an issue with diagnostics through the
+  GitHub CLI. Keiko's mention list also drops any skill under the `skill:` scheme, so a built-in
+  skill of a later release is not offered there before its plugin has a disposition.
+
 What this amendment does not change: the three modes and the Authority Envelope (ADR-0124,
 ADR-0129, ADR-0138), the hard denials (ADR-0129 D3), Git delivery as a Keiko product operation
 with signed commits and bounded refs (ADR-0135, ADR-0087), evidence redaction (D7) and the one

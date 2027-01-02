@@ -713,8 +713,11 @@ function skillEntries(
 ): readonly OpenCodeV2Skill[] {
   if (entries.length > MAX_MENTIONABLES) throw new Error("opencode-v2-envelope-invalid");
   return entries.flatMap((entry): readonly OpenCodeV2Skill[] => {
-    const { id, name } = entry;
+    const { id, name, path } = entry;
     if (!isCodingWorkbenchMentionName(id) || !isCodingWorkbenchMentionName(name)) return [];
+    // A skill the producer ships lives under its own scheme, whichever plugin brought it. Only
+    // skills that are files of this run are offered.
+    if (typeof path === "string" && path.startsWith("skill:")) return [];
     return [{ id, name, ...mentionDescription(entry.description) }];
   });
 }

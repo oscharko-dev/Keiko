@@ -1445,7 +1445,7 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
   nativePlugin(["T14"], ["opencode.tool.webfetch"]),
   nativePlugin(["T15"], ["opencode.tool.websearch"]),
   nativePlugin(["T16"], ["opencode.tool.subagent"]),
-  nativePlugin(["T17"], ["opencode.tool.skill", "opencode.skill"]),
+  nativePlugin(["T17"], ["opencode.tool.skill"]),
   nativePlugin(["T18"], ["opencode.tool.question"]),
   nativePlugin(["T19"], ["opencode.tool.todo"]),
   nativePlugin(["T21", "T22"], ["opencode.tools"]),
@@ -1522,6 +1522,9 @@ export const OPENCODE_PLUGIN_DISPOSITIONS = flatten<OpenCodePluginDisposition>([
   ),
   refused("experimental-unadmitted", 4546, ["S14"], ["opencode.tool.video-generate"]),
   refused("experimental-unadmitted", 4546, ["C04", "C09"], ["opencode.tools.mcp-events"]),
+  // The producer's own skills: `report` publishes an issue through the GitHub CLI. A later release
+  // can add more, so the whole source is refused; the skill tool stays for project and Keiko skills.
+  refused("leaves-machine", 4546, ["T17"], ["opencode.skill"]),
   refused("leaves-machine", 4546, ["S18"], ["opencode.tool.machine"]),
   // #4546: `cd` moves a session's working directory, also onto another computer. Keiko binds a run
   // to its workspace, so the tool stays withheld (and its `machines` switch stated off); the

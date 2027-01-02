@@ -1374,6 +1374,22 @@ describe("OpenCode V2 agent and skill mentions (#3906)", () => {
     await expect(client.skills("relative/path")).rejects.toThrow("opencode-v2-directory-invalid");
   });
 
+  it("offers no skill the producer ships, whatever plugin brought it", async () => {
+    const { client } = clientWith(() =>
+      json({
+        data: [
+          { id: "report", name: "Report", path: "skill://report/SKILL.md" },
+          { id: "later", name: "Later built-in", path: "skill://later/SKILL.md" },
+          { id: "project-report", name: "report", path: "/run/skills/report/SKILL.md" },
+        ],
+      }),
+    );
+
+    await expect(client.skills("/workspace/repo")).resolves.toEqual([
+      { id: "project-report", name: "report" },
+    ]);
+  });
+
   it("sends mentions as the runtime's own attachments on a prompt and on a command", async () => {
     const { client, fetch } = clientWith(() => json({ data: { id: "msg_1" } }));
     const mentions = {

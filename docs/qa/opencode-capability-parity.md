@@ -1555,16 +1555,17 @@ package, serves a provider the gateway-only policy refuses (S11), so the runtime
 through the Model Gateway. `opencode.config.compatibility` would load skills from Claude-compatible
 directories, including under the run's private home, where a shell can write, so it is withheld.
 The original executable loads none of the workspace's `.claude/skills`, `.agents/skills` or
-`.opencode/skills` (only its two built-in skills, `opencode` and `report`), and Keiko admits those
-skills itself as sanitized copies (T17).
+`.opencode/skills`, and Keiko admits those skills itself as sanitized copies (T17). The producer's
+own skills (`opencode` and `report`, which publishes an issue through the GitHub CLI) come from
+`opencode.skill`, which is withheld: a run offers the project's and Keiko's skills only.
 
 <!-- plugin-inventory:begin -->
 
 | Disposition     | Plugins |
 | --------------- | ------- |
-| `native`        | 31      |
+| `native`        | 30      |
 | `configuration` | 22      |
-| `refused`       | 63      |
+| `refused`       | 64      |
 | Total           | 116     |
 
 #### Built-in plugins (116)
@@ -1647,7 +1648,7 @@ skills itself as sanitized copies (T17).
 | `opencode.provider.vllm`                        | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
 | `opencode.provider.xai`                         | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
 | `opencode.provider.zenmux`                      | `refused`       | `keiko-owns-configuration`                                 | #3905 | S11                |
-| `opencode.skill`                                | `native`        | runs as in standalone OpenCode                             | -     | T17                |
+| `opencode.skill`                                | `refused`       | `leaves-machine`                                           | #4546 | T17                |
 | `opencode.tool.artifact`                        | `refused`       | `experimental-unadmitted`                                  | #4271 | C05                |
 | `opencode.tool.automation`                      | `native`        | runs as in standalone OpenCode                             | -     | C09                |
 | `opencode.tool.cancel`                          | `refused`       | `not-yet-implemented`                                      | #4679 | T13, T16           |
