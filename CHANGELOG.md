@@ -347,6 +347,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat and Coding Workbench: After you choose a skill from the button in the message box, the keyboard focus moves to the chosen skill instead of being lost. #5012
 - Chat and Coding Workbench: In a very low window the message box shrinks to one line, so the conversation stays visible. #5012
 - Coding Workbench: In a low window, a long decision card can be read to its end and allowed again; the last lines no longer stay hidden behind the answer buttons. #5012
+- Chat and Coding Workbench: Closing a window no longer reports an unsaved draft while Keiko is still saving it. #5012
 
 ### Known limits
 
