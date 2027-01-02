@@ -691,6 +691,12 @@ for (const { width, height } of SMALL_WINDOWS) {
   });
 }
 
+async function bottom(target: Locator): Promise<number> {
+  const box = await target.boundingBox();
+  if (box === null) throw new Error("not rendered");
+  return box.y + box.height;
+}
+
 // A small screen at 200 % zoom leaves a window too short for a card, its answers and the composer.
 for (const decision of DECISIONS) {
   test(`${decision.name}: every answer can be brought into view 450x380 @smoke`, async ({
@@ -706,11 +712,7 @@ for (const decision of DECISIONS) {
     const dock = fixture.workbench.locator('[data-decision="true"]');
     await expect(dock.getByRole("heading", { name: decision.title, exact: true })).toBeVisible();
     // The whole dock lies inside the window, so scrolling within it reaches all of the card.
-    const window = await fixture.workbench.boundingBox();
-    const box = await dock.boundingBox();
-    expect((box?.y ?? 0) + (box?.height ?? 0)).toBeLessThanOrEqual(
-      (window?.y ?? 0) + (window?.height ?? 0) + 1,
-    );
+    expect(await bottom(dock)).toBeLessThanOrEqual((await bottom(fixture.workbench)) + 1);
     for (const name of decision.answers) {
       const answer = dock.getByRole("button", { name, exact: true });
       await answer.focus();

@@ -118,31 +118,26 @@ describe("opencode registration set", () => {
     const catalog = createKeikoToolCatalog([opencodeRegistrationSet()]);
     const projection = compileToolProjection(catalog, OPENCODE_PROFILE);
     const byId = new Map(projection.tools.map((tool) => [tool.toolRef.canonicalId, tool]));
-    const verification = byId.get("keiko.verification.run" as CanonicalToolId);
-    expect(verification?.bounds.maxDurationMs).toBe(VERIFICATION_TOOL_MAX_DURATION_MS);
+    const budget = (id: string): number | undefined =>
+      byId.get(id as CanonicalToolId)?.bounds.maxDurationMs;
+    expect(budget("keiko.verification.run")).toBe(VERIFICATION_TOOL_MAX_DURATION_MS);
     expect(VERIFICATION_TOOL_MAX_DURATION_MS).toBeGreaterThan(
       DEFAULT_VERIFICATION_LIMITS.wallTimeMs,
     );
     for (const id of APPROVAL_WAITING_TOOL_IDS) {
-      expect(byId.get(id as CanonicalToolId)?.bounds.maxDurationMs).toBe(
-        GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS,
-      );
+      expect(budget(id)).toBe(GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS);
     }
     // W-4 (Windows 1.5.10 lab): a six-file status took 14 s on a host with slow process creation, so
     // the two Git read tools, and only they, declare a budget that outlasts it. Each Git process keeps
     // its own sandbox timeout against a hang.
     const gitReads = new Set(["keiko.git.status", "keiko.git.diff"]);
     for (const id of gitReads) {
-      expect(byId.get(id as CanonicalToolId)?.bounds.maxDurationMs).toBe(
-        GOVERNED_GIT_TOOL_MAX_DURATION_MS,
-      );
+      expect(budget(id)).toBe(GOVERNED_GIT_TOOL_MAX_DURATION_MS);
     }
     // A redeemed delivery proposal runs many bounded Git subprocesses, so `keiko.git.execute` alone
     // carries a runaway backstop that outlasts the default; no other proposal tool gets one.
     const gitExecute = "keiko.git.execute";
-    expect(byId.get(gitExecute as CanonicalToolId)?.bounds.maxDurationMs).toBe(
-      GOVERNED_GIT_TOOL_MAX_DURATION_MS,
-    );
+    expect(budget(gitExecute)).toBe(GOVERNED_GIT_TOOL_MAX_DURATION_MS);
     expect(GOVERNED_GIT_TOOL_MAX_DURATION_MS).toBeGreaterThan(
       DEFAULT_SANDBOX_POLICY.defaultTimeoutMs,
     );
@@ -156,9 +151,7 @@ describe("opencode registration set", () => {
     ]);
     // A walk over a large project outlasts the command default, so it is never cut by it.
     for (const id of WORKSPACE_SCANS) {
-      expect(byId.get(id as CanonicalToolId)?.bounds.maxDurationMs).toBe(
-        GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS,
-      );
+      expect(budget(id)).toBe(GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS);
     }
     for (const [id, tool] of byId) {
       if (widened.has(id)) continue;
