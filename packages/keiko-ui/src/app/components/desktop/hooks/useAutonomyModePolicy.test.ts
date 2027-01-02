@@ -122,6 +122,28 @@ describe("useAutonomyModePolicy", (): void => {
     expect(view.result.current.error).toBeNull();
   });
 
+  it("reads the refused policy only after a save under way has settled", async (): Promise<void> => {
+    const save = deferred<MemoryAutonomyPolicyWire>();
+    const load = vi
+      .fn<() => Promise<MemoryAutonomyPolicyWire>>()
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401))
+      .mockResolvedValue(policy("supervised-coding", 9));
+    const persist = vi.fn((): Promise<MemoryAutonomyPolicyWire> => save.promise);
+    const view = renderHook((): AutonomyModePolicy => useAutonomyModePolicy({ load, persist }));
+    await waitFor((): void => expect(view.result.current.error).toBe("hydrate"));
+    act((): void => view.result.current.change("supervised-coding"));
+
+    act((): void => notifyCodingAppSessionActive());
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await act(async (): Promise<void> => {
+      save.reject(new ApiError("BAD_REQUEST", "Invalid.", 400));
+      await Promise.resolve();
+    });
+    await waitFor((): void => expect(load).toHaveBeenCalledTimes(2));
+    await waitFor((): void => expect(view.result.current.requestedMode).toBe("supervised-coding"));
+  });
+
   it("ignores stale hydration after a newer persisted selection settles", async (): Promise<void> => {
     const hydration = deferred<MemoryAutonomyPolicyWire>();
     const load = vi.fn((): Promise<MemoryAutonomyPolicyWire> => hydration.promise);

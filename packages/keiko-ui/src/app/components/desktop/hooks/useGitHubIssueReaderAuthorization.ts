@@ -217,7 +217,8 @@ export function useGitHubIssueReaderAuthorization(
   const load = options.load ?? fetchGitHubIssueReaderAuthorization;
   const persist = options.persist ?? updateGitHubIssueReaderAuthorization;
   const noteFailure = useAskAgainOnSessionReturn(() => {
-    if (repositoryPath !== null) grant.read(repositoryPath);
+    // A save under way answers with the newer state; a read would drop that answer.
+    if (repositoryPath !== null && !grant.pending) grant.read(repositoryPath);
   });
   const grant = useGrantController(load, repositoryPath, noteFailure);
   const { read, nextSequence, setPending, setError, setState } = grant;
