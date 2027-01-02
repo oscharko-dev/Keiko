@@ -186,7 +186,9 @@ digest, install identity, eligibility, expiry, and the confirmed impact. Portabl
 bind the exact release, archive, manifest, checksum, and sidecar identities and digests. Revalidation
 must reject changed install facts or release evidence before execution. A rejected, expired, replayed,
 or lost claim requires a new preflight and confirmation; restart must not reconstruct a usable
-execution token from durable state. Execution stays pinned to the consumed candidate if `latest`
+execution token from durable state. One rejection is different: when the package source gives the
+revalidation no answer (`source-unavailable`), nothing about the candidate was judged, so its claim is
+not consumed and stays usable until it expires. Execution stays pinned to the consumed candidate if `latest`
 changes afterward. Tokens and raw impact content never enter activity evidence.
 
 ### npm updates: read, install beside, switch at the restart

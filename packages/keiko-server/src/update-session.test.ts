@@ -271,6 +271,20 @@ async function waitForPhase(
   });
 }
 
+describe("update start while the package source gives no answer", () => {
+  it("refuses with a source code instead of blaming the installation", () => {
+    const manager = createUpdateSessionManager({
+      candidateAuthority: {
+        issue: () => undefined,
+        consume: () => ({ ok: false, reason: "source-unavailable" }),
+      },
+    });
+    expect(() => manager.start(claim("0.2.12"))).toThrow(
+      expect.objectContaining({ code: "UPDATE_SOURCE_UNAVAILABLE", status: 503 }),
+    );
+  });
+});
+
 describe("UpdateSessionManager", () => {
   it("evaluates the candidate gate before acquiring mutation authority", () => {
     const runCommandImpl = vi.fn<NonNullable<UpdateSessionManagerOptions["runCommandImpl"]>>();
