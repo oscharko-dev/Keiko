@@ -1185,7 +1185,7 @@ describe("update check names why the package source gave no answer", () => {
       availabilityState: "degraded",
       updateAvailable: false,
       oneClickEligible: false,
-      registryStatus: "unreachable",
+      registryStatus: "unavailable",
       packageSourceCause: cause,
       ...(status === undefined ? {} : { packageSourceHttpStatus: status }),
     });
