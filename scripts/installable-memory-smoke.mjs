@@ -561,6 +561,21 @@ async function assertFreshMemoryState(baseUrl) {
   );
 }
 
+// Keiko keeps no Chat in its own data folder or around it (#4847), so the projects lie beside the
+// folder that holds the database and the memory, as a customer's projects do.
+export function smokeLayout(smokeRoot) {
+  const dataRoot = join(smokeRoot, "data");
+  return {
+    dataRoot,
+    configPath: join(dataRoot, "keiko.config.json"),
+    uiDbPath: join(dataRoot, "keiko-ui.db"),
+    evidenceDir: join(dataRoot, "evidence"),
+    memoryDir: join(dataRoot, "memory"),
+    projectA: join(smokeRoot, "project-a"),
+    projectB: join(smokeRoot, "project-b"),
+  };
+}
+
 // eslint-disable-next-line complexity, max-lines-per-function
 async function main() {
   const tarballPath = packRoot();
@@ -570,12 +585,9 @@ async function main() {
   let ui = null;
   try {
     installInto(installRoot, tarballPath);
-    const configPath = join(smokeRoot, "keiko.config.json");
-    const uiDbPath = join(smokeRoot, "keiko-ui.db");
-    const evidenceDir = join(smokeRoot, "evidence");
-    const memoryDir = join(smokeRoot, "memory");
-    const projectA = join(smokeRoot, "project-a");
-    const projectB = join(smokeRoot, "project-b");
+    const { dataRoot, configPath, uiDbPath, evidenceDir, memoryDir, projectA, projectB } =
+      smokeLayout(smokeRoot);
+    mkdirSync(dataRoot, { recursive: true });
     writeFileSync(configPath, gatewayConfig(provider.baseUrl), "utf8");
     mkdirSync(evidenceDir, { recursive: true });
     mkdirSync(memoryDir, { recursive: true });
