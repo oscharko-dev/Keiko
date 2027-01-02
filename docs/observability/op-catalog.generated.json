@@ -166339,7 +166339,7 @@
     {
       "op": "update.session.portable-handoff-shutdown",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1460",
+      "site": "packages/keiko-server/src/update-session.ts:1464",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -166360,7 +166360,7 @@
     {
       "op": "update.session.working-directory",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/update-session.ts:1693",
+      "site": "packages/keiko-server/src/update-session.ts:1704",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
