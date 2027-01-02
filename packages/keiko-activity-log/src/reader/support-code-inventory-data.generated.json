@@ -4743,6 +4743,7 @@
     "CodingSidecarGatewayUnavailable",
     "CodingWorkbenchPreemptedError",
     "CommandCancelledError",
+    "CommandCapacityError",
     "CommandDeniedError",
     "CommandDescendantsUnprovenError",
     "CommandRunnerError",
