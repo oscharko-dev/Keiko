@@ -1410,6 +1410,11 @@ this kind was not confirmed. Every way of creating a ticket, a single create, a 
 draft, is one kind. A later confirmed write ends the question; an identical write is answered only by
 a confirmed identical one. The Coding Workbench has no such check across messages.
 
+A number need not say its kind. The GitHub provider answers a pull request read or summary of an
+issue number with the issue read, and an issue read of a pull request number with the pull request
+read, under the same Pod scope. The result names the kind it found (`numberIs`), and each read has
+its own Activity Log line.
+
 GitHub Pod review operations use the current Pod grant and accepted repository scope (#4607–#4609).
 The operator can read templates, read facts, and stage a local draft in any mode. GitHub never
 receives a staged draft until its exact publication is confirmed.

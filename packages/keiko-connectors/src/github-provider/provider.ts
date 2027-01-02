@@ -26,6 +26,7 @@ import {
   type GitHubListSnapshot,
 } from "./fileListSnapshot.js";
 import { githubChangedFileRevisions, projectGitHubOperation } from "./projections.js";
+import { withEitherNumberKind } from "./numberKind.js";
 import { rememberGeneratedReleaseNotes } from "./releaseNotesLedger.js";
 import { createGitHubSearchWindow } from "./searchWindow.js";
 import { readGitHubCheckFailures } from "./checkFailures.js";
@@ -316,6 +317,13 @@ function succeeded(
     : { data: fitted };
 }
 
+/** GitHub's issue endpoint answers a pull request's number with the pull request. */
+function answersWithPullRequest(response: GitHubHttpReadResult, args: CatalogJsonObject): boolean {
+  if (response.kind !== "response") return false;
+  const row = gitHubJsonObject(response.body);
+  return row?.pull_request !== undefined && row.number === args.number;
+}
+
 function operationResult(
   operation: GitHubReadOperation,
   response: GitHubHttpReadResult,
@@ -325,6 +333,8 @@ function operationResult(
   if (response.kind === "stale-connection") return refusal("connection-changed");
   const failure = observedRemoteFailure(operation.tool, response);
   if (failure !== undefined) return failure;
+  if (operation.tool === "github.issue" && answersWithPullRequest(response, options.arguments))
+    return refusal("github-response-unavailable", { numberIs: "pull-request" });
   return response.kind === "response"
     ? succeeded(operation, response, options, snapshot)
     : refusal("github-response-unavailable");
@@ -845,6 +855,8 @@ export function createGitHubReadProvider<Context extends ManagedMcpInvocationCon
         ? createConfirmedGitHubOperations(options)
         : [createGitHubWriteDispatcher(options)];
   }
-  const tools = Object.freeze([...reads, ...review, ...audit, ...summary, ...workflows, ...writes]);
+  const tools = Object.freeze(
+    withEitherNumberKind([...reads, ...review, ...audit, ...summary, ...workflows, ...writes]),
+  );
   return Object.freeze({ id: "github", tools: () => tools });
 }

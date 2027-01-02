@@ -909,3 +909,39 @@ describe("a write while the message links a pull request of another GitHub", () 
     expect(everydayWriteGuardRefusal(input, named, SENDING_OFF)).toBeUndefined();
   });
 });
+
+it.each(["github_review_summary", "github_pull_request"])(
+  "answers %s on an issue number with the issue, within the declared result",
+  async (action) => {
+    const events: ServerLogEvent[] = [];
+    const runtime = reviewRuntime((_identity, operation) => {
+      const path = operation.kind === "rest" ? operation.path : "";
+      const answered = (status: number, body: unknown): ReturnType<typeof templateResponse> => ({
+        kind: "response",
+        status,
+        headers: new Headers(),
+        insideRepository: true,
+        body,
+      });
+      return Promise.resolve(
+        path.endsWith("/issues/151")
+          ? answered(200, { id: 9, number: 151, state: "open", title: "Synthetic issue" })
+          : answered(404, { message: "Not Found" }),
+      );
+    }, events);
+    try {
+      const tool = (await runtime.get()).handlerBindings.find(
+        ({ catalogAction }) => catalogAction === "github.read",
+      );
+      if (tool === undefined) throw new Error("Missing GitHub read");
+      const result = await tool.execute({ operation: action, number: 151 }, invocation());
+      expect(result.data).toMatchObject({
+        outcome: "succeeded",
+        numberIs: "issue",
+        items: [{ number: 151 }],
+      });
+    } finally {
+      await runtime.close();
+    }
+  },
+);

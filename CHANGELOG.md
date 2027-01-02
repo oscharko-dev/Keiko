@@ -84,6 +84,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Activity Log: Build details now show how many Python configuration files Keiko read and whether the environment supplied index settings. #4885
 - Chat: Keiko now checks the selected folder and the launch folder for overlap with its data before registering a project. #4842
 - Coding Workbench: Only skills from your project, from Keiko and from approved skill folders are offered, in the skill menu and to the model. A skill of your project named like one Keiko no longer offers keeps working. #3897
+- Chat: A GitHub number works for issues and pull requests. Asking for an issue by its number reads the issue instead of reporting that the number was not found, and asking by a pull request’s number answers with that pull request. #5012
 - Coding Workbench: In Safari, the input and its buttons stay in view when the window gets larger while a long text is being written. #5012
 - Coding Workbench: An unfinished Undo or Restore now holds new requests in every window using that folder. If its record is damaged, Keiko asks you to check your files. #3012
 - Coding Workbench: After a restart of Keiko, it now says why the Undo of an earlier run is no longer offered. #3012

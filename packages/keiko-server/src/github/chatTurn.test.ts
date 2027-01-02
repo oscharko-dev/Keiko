@@ -1397,6 +1397,9 @@ const READ_CREDENTIAL_FAILURES = {
   () => Response
 >;
 
+// A pull request GitHub does not find is also tried as an issue; every other failure is one read.
+const readsFor = (reason: string): number => (reason === "github-target-not-found" ? 2 : 1);
+
 describe("GitHub Pods on the ordinary Chat route", () => {
   it.each(Object.entries(READ_CREDENTIAL_FAILURES))(
     "keeps the token out of Chat, the model request and evidence on %s",
@@ -1408,7 +1411,7 @@ describe("GitHub Pods on the ordinary Chat route", () => {
       });
       const response = await send(f, "Read pull request 7");
       expect(response.status).toBe(200);
-      expect(f.github).toHaveBeenCalledTimes(1);
+      expect(f.github).toHaveBeenCalledTimes(readsFor(reason));
       const request = f.github.mock.calls[0]?.[1];
       expect(new Headers(request?.headers).get("authorization")).toBe(`Bearer ${GITHUB_TOKEN}`);
 
