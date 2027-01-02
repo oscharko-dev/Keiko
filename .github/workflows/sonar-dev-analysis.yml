@@ -150,6 +150,10 @@ jobs:
           set -euo pipefail
           git show "$GITHUB_SHA:scripts/local-sonar-typescript-programs.mjs" > "$RUNNER_TEMP/sonar-programs.mjs"
           node "$RUNNER_TEMP/sonar-programs.mjs" --full > "$RUNNER_TEMP/sonar-programs.txt"
+      # SonarJS keeps every parsed file until the whole analysis ends and ran the bridge out of its
+      # heap on `dev`. The preload releases them per program; the reason is in the script's header.
+      - name: Take the analyzer's memory preload from this workflow revision
+        run: git show "$GITHUB_SHA:scripts/sonar-bridge-release-source-cache.mjs" > "$RUNNER_TEMP/sonar-bridge-release.mjs"
       - name: SonarCloud whole-project analysis (ADR-0131 / ADR-0134)
         id: sonar-scan
         env:
@@ -168,6 +172,8 @@ jobs:
           free -m
           programs="$(cat "$RUNNER_TEMP/sonar-programs.txt")"
           test -n "$programs"
+          # The preload acts in the SonarJS bridge only.
+          export NODE_OPTIONS="--import=$RUNNER_TEMP/sonar-bridge-release.mjs"
           scanner_home="$RUNNER_TEMP/sonar-scanner-8.1.0.6389-linux-x64"
           # ADR-0139 D6: transient SonarCloud-side provisioning or network failures retry with
           # backoff; genuine quality-gate failures are never retried.
@@ -199,6 +205,11 @@ jobs:
               sleep $((attempt * 30))
             fi
           done
+          if grep -qF "keiko-sonar-bridge: not analyzer" "$RUNNER_TEMP/sonar-scanner.log"; then
+            echo "::warning title=Analyzer memory preload not applied::SonarCloud serves another analyzer build. See scripts/sonar-bridge-release-source-cache.mjs: remove it if the analysis passes, renew its pin if it runs out of memory."
+          elif [ "$scanner_status" -eq 0 ] && ! grep -qF "keiko-sonar-bridge: parsed source files are released" "$RUNNER_TEMP/sonar-scanner.log"; then
+            echo "::warning title=Analyzer memory preload not loaded::The analysis passed without it. See scripts/sonar-bridge-release-source-cache.mjs."
+          fi
           exit "$scanner_status"
       - name: Verify Sonar full-analysis evidence
         if: ${{ always() && steps.sonar-scan.outcome != 'skipped' }}

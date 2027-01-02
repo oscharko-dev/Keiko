@@ -220,7 +220,11 @@ CI runs the same two caps on a 16 GB runner: the engine at 6 GiB in `ci.yml` and
 evidence` step reads both configured ceilings from the scanner log (an engine without `-Xmx` is
 charged its default quarter of the runner) and fails when they leave less than 2 GiB of the runner's RAM plus its measured swap
 (`--require-runner-memory-budget`), so a raised ceiling turns the job red with a named reason
-instead of losing the runner mid-scan. A local checkout with built `dist` folders analyzes
+instead of losing the runner mid-scan. SonarJS holds every parsed file until the whole analysis ends
+([report](https://community.sonarsource.com/t/192709)), which ran the nightly `dev`
+scan out of its bridge heap; `scripts/sonar-bridge-release-source-cache.mjs` releases them per
+program for the one analyzer build it names, and the run carries a warning when SonarCloud serves
+another. A local checkout with built `dist` folders analyzes
 larger TypeScript programs than CI (#4481: 9074 + 4399 against 7059 + 2629 program files), so a
 local whole-project scan needs more bridge heap than CI and says nothing about CI's ceiling.
 
