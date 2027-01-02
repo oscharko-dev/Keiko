@@ -277,8 +277,14 @@ it.each([400, 422, 501])(
           structuredOutput: null,
           requestId: "summary-without-format",
           latencyMs: 1,
-          costClass: "low",
-          usage: { promptTokens: 1, completionTokens: 1, costClass: "low" },
+          costClass: "low" as const,
+          usage: {
+            requestId: "summary-usage",
+            promptTokens: 1,
+            completionTokens: 1,
+            latencyMs: 1,
+            costClass: "low",
+          },
         });
       },
     };
@@ -314,8 +320,14 @@ it("keeps no broken JSON as the summary of a model without a response format", a
         structuredOutput: null,
         requestId: "summary-broken-json",
         latencyMs: 1,
-        costClass: "low",
-        usage: { promptTokens: 1, completionTokens: 1, costClass: "low" },
+        costClass: "low" as const,
+        usage: {
+          requestId: "summary-usage",
+          promptTokens: 1,
+          completionTokens: 1,
+          latencyMs: 1,
+          costClass: "low",
+        },
       }),
   };
 
