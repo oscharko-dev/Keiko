@@ -7978,7 +7978,7 @@
         "New: Editor: You can stage a single saved change from the gutter and leave other changes for later. #5067",
         "New: Chat: You can open Word and Excel citations from a Knowledge Pod and download the originals. #5067",
         "Fixed: Git: Without a GitHub connection, HTTPS transfers use your own Git address rules and proxy settings, and a push that waits for your sign-in or cannot reach the server says so. #5062",
-        "Fixed: Git: A push from the Git window without a GitHub connection now reads your own Git settings, so your credential helper also sees settings such as `credential.useHttpPath`. #5062",
+        "Fixed: Git: A push over HTTPS from the Git window without a GitHub connection now reads your own Git settings, so your credential helper also sees settings such as `credential.useHttpPath`. #5062",
         "Fixed: Updates: When the package source cannot be reached at the moment you install, Keiko now says so instead of reporting that the update no longer matches your installation. #5012",
         "Fixed: Command line: `keiko update check` now says why your package source gave no answer, such as an expired sign-in, missing read access or an unreachable source. #5012",
         "Fixed: Chat and Coding Workbench: The Dictate button and the voice controls come back after you connect the browser again, without reloading the page. #5012",

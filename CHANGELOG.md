@@ -166,7 +166,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench and Settings: The saved autonomy mode is read again once the browser is connected again. #5012
 - Folder and file selection: Browse buttons become usable again once the browser is connected again. #5012
 - Chat: The context reading recovers once the browser is connected again. #5012
-- Coding Workbench: GitHub issue access and the workspace trust state are read again once the browser is connected again. #5012
+- Coding Workbench, Settings and Editor: GitHub issue access and the workspace trust state are read again once the browser is connected again. #5012
 - Chat and Coding Workbench: The note about saved model settings is read again once the browser is connected again. #5012
 - Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887
 - Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
@@ -229,7 +229,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: Pushing without a GitHub connection signs in also when your credential helper line in the Git configuration contains the password itself. #5062
 - Git: When a push stops because Git is still waiting for your sign-in, Keiko now says so and what to do, instead of asking you to check the network. #5062
 - Git: When one of your Git address rules leads somewhere else, the Git window names the address Keiko really connects to. #5062
-- Git: A push from the Git window without a GitHub connection now reads your own Git settings, so your credential helper also sees settings such as `credential.useHttpPath`. #5062
+- Git: A push over HTTPS from the Git window without a GitHub connection now reads your own Git settings, so your credential helper also sees settings such as `credential.useHttpPath`. #5062
 - Editor: Text you typed right before you closed the window, switched files or reloaded is offered again. Very long text may still be lost on a reload, and text that looks like a key is never kept. #3012
 - Editor: The first workspace search takes your typing, not the open file. #3012
 - Editor: A file keeps its byte order mark when you save it. #3012
