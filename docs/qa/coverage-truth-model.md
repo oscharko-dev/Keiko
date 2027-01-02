@@ -124,60 +124,10 @@ Per-file floors go in `fileFloors`. All four metrics are expressible there.
 measurement, and the gate scripts sit far above the ratchet threshold that decides which files
 get recorded, so a measurement-only regeneration would drop every one of them.
 
-## Pull-request selection
+## What a pull request runs
 
-The `Change scope` job reads the exact Node pin, verifies Node and npm, and runs
-`scripts/select-ci-tests.mjs` from the same base revision of the pull request.
-For an eligible workspace source change it measures the changed
-workspace and every reverse dependency, including imports discovered in workspace tests and
-their helpers. The scoped root integration test registers the Activity Log, operation catalogue drift and
-tool catalogue conformance tests listed in `SCOPED_GUARDS`. Their script coverage still comes
-from the full scripts lane. Root integration tests still run because npm
-workspace dependencies do not describe them. The remaining script tests
-must have no direct input among the reviewed source paths. The
-`ci-scoped-test-inputs.test.mjs` check looks for named reads and imports in the skipped
-tests. A guard that starts enumerating sources dynamically needs a full plan or an
-explicit change to the selection policy. Browser journeys and platform qualification
-keep their existing owning lanes. Full Vitest coverage for a verified documentation
-or back-end change preserves the existing platform and browser classification.
-The gate applies every existing package, file and release floor for the measured
-workspaces. Only full runs can rewrite the baseline or refresh its source inventory.
-
-Running a root integration test does not qualify every file it touches. On a scoped pull
-request, `scopedFileFloors` in `scripts/check-package-coverage.mjs` applies floors only to
-`packages/<selected>/`. The inventory check in `scripts/check-lcov-source-mapping.mjs` uses
-the same boundary. For example, an editor test can cover a branch in `src/` even when
-the other tests that cover it did not run. That partial count cannot establish whether the
-file met its floor. Root `src/` and `scripts/` floors therefore wait for the full plan.
-The separate check for **changed** executable files still requires an LCOV entry for every
-changed source. A change to a root source or script selects the full plan.
-
-In a full run, script tests run once in their
-own lane, which supplies the absolute script floors and SonarCloud's script coverage. A byte-identical
-merge to `dev` can combine still-available scoped blobs with the omitted tests'
-coverage, avoiding a second execution of previously measured tests. Scoped reuse
-requires a single unexpired plan artifact matching the receipt's exact package list.
-Missing or mismatched evidence restores full measurement.
-
-Set the repository Actions variable `KEIKO_CI_FULL_TESTS=true` to restore full runs. The switch
-fails towards more tests: every value except the empty string and the exact word `false`, `0` and
-`off` included, forces a full run.
-The nightly CI run and release cuts always use full coverage. Repository-wide inputs,
-workspace manifests, lockfiles, release and updater paths, security and data handling,
-and changes outside the source allowlist also use full coverage.
-
-A scoped run keeps its skipped Vitest file inventory for 30 days. A green test
-control that freshly measures the full suite settles eligible scoped evidence for later
-runs in that interval only when the green commit is an ancestor of the current control.
-An unavailable commit leaves the evidence open. A dev coverage supplement can report escapes in the tests it
-measures. When the next eligible
-full control fails, its job summary names matching skipped files and source runs.
-A failure on the same candidate or identical integrated tree confirms an escape.
-A failure on a later tree is flagged as a candidate until its cause is reproduced.
-The skipped-file and green-control artifacts are written by the pull request's own workflow run,
-so an attribution is only as trustworthy as that workflow. It guides diagnosis; the red full run
-is the actual catch.
-The scheduled control has distinct check names from the required release checks.
+Every pull request runs the full suites and the full coverage evaluation. Nothing is selected by
+changed workspace and no result of an earlier run is reused.
 
 ## Reading a public site result
 
