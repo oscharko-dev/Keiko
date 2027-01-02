@@ -359,6 +359,20 @@ describe("GitHub Pods hub", () => {
     expect(removeGitHubConnection).not.toHaveBeenCalled();
   });
 
+  it("closes after a lost create once the Pod is listed, and keeps its connection", async () => {
+    vi.mocked(createGitHubPod).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const user = userEvent.setup();
+    const edit = await connectInForm(user);
+    await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
+    expect(await edit.findByRole("alert")).toBeInTheDocument();
+    vi.mocked(listGitHubPods).mockResolvedValue([
+      { ...POD, displayName: "Release review", repositories: POD.repositories.slice(0, 1) },
+    ]);
+    act(() => notifyGitHubConnectorsChanged());
+    await vi.waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
+  });
+
   it("removes a connection the form saved when the form closes without a Pod", async () => {
     const user = userEvent.setup();
     const edit = await connectInForm(user);
