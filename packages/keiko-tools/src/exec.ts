@@ -633,7 +633,7 @@ interface WindowsSlotWaiter {
 function admitWaiter(
   reserve: () => WindowsTerminationReservation | undefined,
   resolve: (reservation: WindowsTerminationReservation) => void,
-  reject: (error: Error) => void,
+  reject: Parameters<ConstructorParameters<PromiseConstructor>[0]>[1],
 ): boolean {
   // A throwing admission rejects this wait, never the release that is draining the queue.
   try {
@@ -641,9 +641,8 @@ function admitWaiter(
     if (reservation === undefined) return false;
     resolve(reservation);
   } catch (error) {
-    reject(
-      error instanceof Error ? error : new Error("Windows termination capacity admission failed"),
-    );
+    if (error instanceof Error) reject(error);
+    else reject(new Error("Windows termination capacity admission failed"));
   }
   return true;
 }
@@ -681,7 +680,7 @@ function waitForWindowsSlot(
               leave();
               resolve(reservation);
             },
-            (error) => {
+            (error: Error) => {
               leave();
               reject(error);
             },
