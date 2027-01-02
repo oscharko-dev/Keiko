@@ -47,6 +47,16 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A page that hides flushes while the window closes: both drain the same write.
+it("keeps a close open for a save that another drain has already started", async () => {
+  const draft = new ChatDraftController(vi.fn());
+  await draft.refresh("chat-a");
+  draft.setText("chat-a", "typed");
+  draft.flush();
+  await expect(draft.prepareClose()).resolves.toBe(true);
+  expect(writeChatDraft).toHaveBeenCalledOnce();
+});
+
 function controller(): ChatDraftController {
   return new ChatDraftController(vi.fn());
 }

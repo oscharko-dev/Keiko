@@ -525,6 +525,9 @@ export class ChatDraftActions {
     if (entry.timer !== undefined) clearTimeout(entry.timer);
     entry.timer = undefined;
     await this.waitUntilIdle(entry);
+    // Another drain (a page that hides flushes while a window closes) may have started its write
+    // between the wait and this line. Its outcome decides, not the fact that it is still running.
+    if (entry.pending) return this.settleForClose(chatId, entry);
     if (dirty(entry) && entry.phase === "unsaved") {
       await this.save(chatId);
       if (chatId === "") return false;
