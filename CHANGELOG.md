@@ -190,6 +190,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: When a model’s rate limit is reached, Keiko now waits and asks for the conversation summary again instead of giving up at once. #5012
 - Chat: Keiko keeps the summary a model writes even when it is wrapped in a code block, contains code, has more than ten lines or has a single entry Keiko cannot use. #5012
 - Chat: Keiko now summarises long conversations also with models that refuse a fixed answer format. #5012
+- Chat: Keiko now tells a model without a fixed answer format which fields to use, and no longer cuts a long summary in the middle of a sentence. #5012
 - Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887
 - Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
 - Knowledge Pods: When an answer needs several facts and the link between them is missing in the documents, Keiko asks the model to say so instead of guessing. #4931
