@@ -224,9 +224,11 @@ const CHAT_CONTINUITY_DEGRADED = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["budget-exceeded", "summary-trimmed"],
+      values: ["budget-exceeded", "summary-trimmed", "empty"],
     },
     inputBudget: { type: "integer", dataClass: "count", required: true },
+    attempts: { type: "integer", dataClass: "count", required: false },
+    over: { type: "integer", dataClass: "count", required: false },
     omittedSummaryCategories: { type: "integer", dataClass: "count", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -332,16 +334,27 @@ export function logChatRehydration(
 export function logGroundedContinuityDegradation(
   inputBudget: number,
   correlationId?: string,
-  omittedSummaryCategories = 0,
+  evidence: number | { reason: "empty" | "budget-exceeded"; attempts: number; over: number } = 0,
 ): void {
+  const detail =
+    typeof evidence === "number"
+      ? ({
+          reason: evidence > 0 ? "summary-trimmed" : "budget-exceeded",
+          omittedSummaryCategories: evidence,
+        } as const)
+      : {
+          reason: evidence.reason,
+          attempts: evidence.attempts,
+          over: evidence.over,
+          omittedSummaryCategories: 0,
+        };
   getServerLogger().warn(
     activityLogEvent(
       CHAT_CONTINUITY_DEGRADED,
       { correlationId: correlationIdOrUnknown(correlationId) },
       {
-        reason: omittedSummaryCategories > 0 ? "summary-trimmed" : "budget-exceeded",
+        ...detail,
         inputBudget,
-        omittedSummaryCategories,
         completeness: "complete",
         loss: "none",
       },

@@ -3693,6 +3693,7 @@ async function prepareGroundedMemoryWithContinuity(
   return {
     ...prepared,
     historyPlan: {
+      correlationId: prepared.correlationId,
       overhead: (accounting) => groundedTurnOverhead(deps.chatToolTurn, accounting),
       initial: prepared.continuity,
       selected: prepared.continuity,

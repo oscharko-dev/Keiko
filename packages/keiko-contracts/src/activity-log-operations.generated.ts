@@ -3373,12 +3373,22 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         type: "string",
         dataClass: "closed-enum",
         required: true,
-        values: ["budget-exceeded", "summary-trimmed"],
+        values: ["budget-exceeded", "summary-trimmed", "empty"],
       },
       inputBudget: {
         type: "integer",
         dataClass: "count",
         required: true,
+      },
+      attempts: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
+      over: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
       },
       omittedSummaryCategories: {
         type: "integer",

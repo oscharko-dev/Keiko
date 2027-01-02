@@ -223,6 +223,12 @@ missing evidence under Rule 1, then fix the behaviour.
 
 ## Connected-context retrieval and grounded answers
 
+When expanded history does not fit, `chat.continuity.degraded` records the turn correlation,
+the available input budget after overhead, the number of assembly attempts and the last measured
+`over` (the larger of excess tokens and excess bytes, zero before any candidate). An empty
+assembly reports `empty`. Budget exhaustion reports `budget-exceeded`. The answer uses the
+original prompt and the event excludes all conversation and source text.
+
 Connected-context explicit path admission emits anchor/admitted/rejected/line-hint and bounded
 basename discovery counts, a closed rejection-reason list, and selected atom counts on the existing
 `search.connected-context.source-details` operation; the shared correlation joins its completed
