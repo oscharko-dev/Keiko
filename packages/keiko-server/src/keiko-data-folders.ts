@@ -50,9 +50,14 @@ export function windowsUndoParent(profile: string): string {
   return win32.join(profile, "AppData", "Local", WINDOWS_UNDO_DIRECTORY);
 }
 
+/** The folders among Keiko's data folders that only reserve a scratch namespace. */
+export function windowsScratchFolders(): string[] {
+  return process.platform === "win32" ? [resolve(windowsUndoParent(userInfo().homedir))] : [];
+}
+
 /** Every data folder of the running Keiko, announced and derived, without duplicates. */
 export function keikoDataFolders(env: Env = process.env, cwd: string = process.cwd()): string[] {
   const folders = [...announcedFolders, ...environmentFolders(env, cwd)];
-  if (process.platform === "win32") folders.push(windowsUndoParent(userInfo().homedir));
+  folders.push(...windowsScratchFolders());
   return [...new Set(folders.map((f) => resolve(f)))];
 }
