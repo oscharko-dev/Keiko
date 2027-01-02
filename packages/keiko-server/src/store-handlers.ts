@@ -2309,7 +2309,13 @@ function readChatHandoffMessage(
     status: 200,
     headers: { "Cache-Control": "no-store" },
     body: {
-      messages: browserChatMessages(projection.messages, ctx.correlationId, projection.refresh),
+      messages: browserChatMessages(
+        projection.messages,
+        ctx.correlationId,
+        projection.refresh,
+        undefined,
+        deps.store,
+      ),
       ...(handoffTurn === undefined ? {} : { handoffTurn }),
     } satisfies MessagesResponse,
   };
@@ -2363,6 +2369,7 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
           ctx.correlationId,
           projection.refresh,
           pageEvidence(before, page, shown),
+          deps.store,
         ),
         ...(shown.earlierCursor === undefined ? {} : { earlierCursor: shown.earlierCursor }),
       } satisfies MessagesResponse,

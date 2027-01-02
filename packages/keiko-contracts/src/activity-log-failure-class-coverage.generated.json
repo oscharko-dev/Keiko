@@ -7145,6 +7145,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "boundedReviewCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "capsuleCount",
               "type": "integer",
               "dataClass": "count",

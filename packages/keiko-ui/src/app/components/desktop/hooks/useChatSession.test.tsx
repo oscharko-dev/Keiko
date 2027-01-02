@@ -8687,6 +8687,262 @@ describe("Chat transcript recovery across browser tabs", () => {
     },
   );
 
+  function heldApproval(
+    user: ChatMessage,
+    approvalId: string,
+    state: "pending" | "approved" = "pending",
+  ): ChatMessage {
+    return {
+      ...user,
+      turnState: "pending",
+      toolTranscript: {
+        schemaVersion: 1,
+        exchanges: [
+          {
+            call: { id: approvalId, name: "jira_create", arguments: {} },
+            approval: {
+              kind: "jira-chat-write",
+              chatId: user.chatId,
+              approvalId,
+              state,
+              podId: "11111111-1111-4111-8111-111111111111",
+              bindingGeneration: 1,
+              authenticationGeneration: 1,
+              invocationId: approvalId,
+              operation: "jira.create",
+              actionDigest: "a".repeat(64),
+              requestedAt: 1,
+              expiresAt: 4102444800000,
+            },
+          },
+        ],
+      },
+    };
+  }
+
+  it("shows an approval the server asks for while a lost stream is still being followed", async () => {
+    const { result } = await mountChat(true);
+    const final = await pair("detached", "Create the issue", "One issue created.");
+    const waiting = heldApproval(final[0], "approval-1");
+    vi.mocked(sendDesktopChatStream).mockImplementationOnce(() =>
+      Promise.reject(new TypeError("disconnected")),
+    );
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [waiting] });
+    const lines = vi.fn();
+    setClientDiagnosticWriter(lines);
+    act(() => result.current.setDraft("Create the issue"));
+    vi.useFakeTimers();
+    try {
+      let sending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        sending = result.current.sendMessage({ clientTurnId: "detached" });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(result.current.messages).toEqual([waiting]);
+      expect(result.current.sendStatus).toBe("awaiting-decision");
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(
+        lines.mock.calls.filter(
+          ([line]) => line === "Chat approval shown while following a lost stream.",
+        ),
+      ).toHaveLength(1);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: final });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+        await sending;
+      });
+      expect(result.current.messages).toEqual(final);
+      expect(result.current.sending).toBe(false);
+    } finally {
+      resetClientDiagnosticWriter();
+      vi.useRealTimers();
+    }
+  });
+
+  it("publishes only changes and reports each later approval once", async () => {
+    const { result } = await mountChat(true);
+    const final = await pair("second-card", "Review both", "Done");
+    const first = heldApproval(final[0], "first");
+    vi.mocked(sendDesktopChatStream).mockRejectedValueOnce(new TypeError("disconnected"));
+    vi.mocked(fetchChatMessages).mockImplementation(() =>
+      Promise.resolve({ messages: [structuredClone(first)] }),
+    );
+    const lines = vi.fn();
+    setClientDiagnosticWriter(lines);
+    vi.useFakeTimers();
+    try {
+      let sending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        sending = result.current.sendMessage({ text: "Review both", clientTurnId: "second-card" });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      const prior = result.current.messages;
+      expect(prior).toEqual([first]);
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(result.current.messages).toBe(prior);
+      const approved = heldApproval(final[0], "first", "approved");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [approved] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(result.current.sendStatus).toBe("contacting");
+      const next = heldApproval(final[0], "second");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [next] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(result.current.messages).toEqual([next]);
+      expect(
+        lines.mock.calls.filter(
+          ([line]) => line === "Chat approval shown while following a lost stream.",
+        ),
+      ).toHaveLength(2);
+      expect(JSON.stringify(lines.mock.calls)).not.toContain("Review both");
+      const calls = vi.mocked(fetchChatMessages).mock.calls.length;
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(60_000);
+      });
+      expect(vi.mocked(fetchChatMessages).mock.calls.length - calls).toBeLessThan(35);
+      expect(result.current.messages).toEqual([next]);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: final });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(10_000);
+        await sending;
+      });
+      expect(sendDesktopChatStream).toHaveBeenCalledOnce();
+    } finally {
+      resetClientDiagnosticWriter();
+      vi.useRealTimers();
+    }
+  });
+
+  it.each(["Stop", "switch"] as const)(
+    "respects %s while following a disconnected approval",
+    async (action) => {
+      const { result } = await mountChat(true);
+      const [user] = await pair("leave", "Review", "Done");
+      const waiting = heldApproval(user, "review");
+      vi.mocked(sendDesktopChatStream).mockRejectedValueOnce(new TypeError("disconnected"));
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [waiting] });
+      vi.useFakeTimers();
+      try {
+        let sending: Promise<unknown> = Promise.resolve();
+        act(() => {
+          sending = result.current.sendMessage({ text: "Review", clientTurnId: "leave" });
+        });
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(2000);
+        });
+        expect(result.current.sendStatus).toBe("awaiting-decision");
+        vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [] });
+        if (action === "Stop") {
+          await act(async () => result.current.cancelSend());
+          expect(cancelDesktopChatTurn).toHaveBeenCalledExactlyOnceWith({
+            chatId: user.chatId,
+            canonicalTurnRef: user.canonicalTurnRef,
+          });
+        } else {
+          await act(() => result.current.openChat(chat({ id: "another" })));
+        }
+        await act(async () => {
+          await vi.advanceTimersByTimeAsync(3000);
+          await sending;
+        });
+        if (action === "Stop") expect(result.current.sendStatus).toBe("cancelled");
+        else expect(result.current.messages).toEqual([]);
+        expect(sendDesktopChatStream).toHaveBeenCalledOnce();
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("skips a card already shown before disconnect when the next review arrives", async () => {
+    const { result } = await mountChat(true);
+    const final = await pair("seen", "Ask", "Done");
+    const waiting = heldApproval(final[0], "visible");
+    const card = waiting.toolTranscript?.exchanges[0];
+    if (card?.approval === undefined) throw new Error("Missing first card");
+    const { approval, call } = card;
+    vi.mocked(sendDesktopChatStream).mockImplementationOnce((_input, _signal, handlers) => {
+      handlers.onWriteApproval?.({ messageId: waiting.id, approval, call });
+      return Promise.reject(new TypeError("disconnected"));
+    });
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [waiting] });
+    const lines = vi.fn();
+    setClientDiagnosticWriter(lines);
+    vi.useFakeTimers();
+    try {
+      let sending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        sending = result.current.sendMessage({ text: "Ask", clientTurnId: "seen" });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      const recovered = (): number =>
+        lines.mock.calls.filter(
+          ([line]) => line === "Chat approval shown while following a lost stream.",
+        ).length;
+      expect(recovered()).toBe(0);
+      const next = heldApproval(final[0], "later");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [next] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(recovered()).toBe(1);
+      expect(result.current.messages).toEqual([next]);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: final });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+        await sending;
+      });
+    } finally {
+      resetClientDiagnosticWriter();
+      vi.useRealTimers();
+    }
+  });
+
+  it("offers a pending approval on reconnect when the first transcript read was offline", async () => {
+    const { result } = await mountChat(false);
+    const final = await pair("retry-card", "Check", "Done");
+    const waiting = heldApproval(final[0], "later");
+    vi.mocked(sendDesktopChat).mockRejectedValueOnce(new TypeError("disconnected"));
+    vi.mocked(fetchChatMessages)
+      .mockRejectedValueOnce(new TypeError("offline"))
+      .mockResolvedValue({ messages: [waiting] });
+    act(() => result.current.setDraft("Check"));
+    await act(async () => {
+      await result.current.sendMessage({ clientTurnId: "retry-card" });
+    });
+    vi.useFakeTimers();
+    try {
+      await act(async () => {
+        window.dispatchEvent(new Event("online"));
+        await vi.advanceTimersByTimeAsync(1800);
+      });
+      expect(result.current.messages).toEqual([waiting]);
+      expect(result.current.sendStatus).toBe("awaiting-decision");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: final });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(3000);
+      });
+      expect(result.current.messages).toEqual(final);
+      expect(result.current.sending).toBe(false);
+      expect(sendDesktopChat).toHaveBeenCalledOnce();
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("keeps observing when the first successful reconnect read sees pending", async () => {
     const { result } = await mountChat(false);
     const messages = await pair("pending", "Choose", "Blue");

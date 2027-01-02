@@ -146,7 +146,7 @@ import { voiceAttachmentNotice } from "../voice-attachment-i18n";
 import { exceedsAttachmentLimit } from "./attachment-limits";
 import { keepSentPreview, sentPreview } from "../files/sentPreviews";
 import type { PendingDocument } from "./documentContext";
-import { sleepUnlessAborted } from "./abortable-sleep";
+import { restoredTurnPollDelayMs, sleepUnlessAborted } from "./abortable-sleep";
 export { RUN_SUMMARY_SYNC_INTERVAL_MS } from "./abortable-sleep";
 import type { PendingAttachmentPreparation } from "./chat-attachment-upload";
 import type { SettledStopTurn, UnsentDraftInput, UnsentDraftSession } from "./chat-turn-recovery";
@@ -3668,8 +3668,11 @@ interface CanonicalReconciliationRead {
    * when the person has left that chat or sent another question since.
    */
   readonly onHeld?: ((messages: readonly ChatMessage[]) => void) | undefined;
-  readonly onPending?: (() => void) | undefined;
+  /** Told before every further wait, with what the last read held. */
+  readonly onPending?: ((payload: CanonicalTranscript) => void) | undefined;
 }
+
+type CanonicalTranscript = Awaited<ReturnType<typeof fetchChatMessages>>;
 
 function noteHeldQuestion(
   input: CanonicalReconciliationRead,
@@ -3698,12 +3701,19 @@ async function readCanonicalTranscript(
   }
 }
 
+function reconciliationDelay(input: CanonicalReconciliationRead, polls: number): number {
+  return input.onPending === undefined
+    ? CANONICAL_VOICE_RECONCILE_INTERVAL_MS
+    : Math.max(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, restoredTurnPollDelayMs(polls));
+}
+
 /** A local cancellation or a lost stream can precede settlement of the accepted turn. */
 async function canonicalReconciliationPayload(
   input: CanonicalReconciliationRead,
 ): Promise<Awaited<ReturnType<typeof fetchChatMessages>>> {
   let payload = await readCanonicalTranscript(input);
   noteHeldQuestion(input, payload.messages);
+  let polls = 0;
   while (
     input.waitForTerminal &&
     input.current() &&
@@ -3713,9 +3723,10 @@ async function canonicalReconciliationPayload(
         message.turnState === "pending",
     )
   ) {
-    input.onPending?.();
+    input.onPending?.(payload);
     try {
-      const waited = await sleepUnlessAborted(CANONICAL_VOICE_RECONCILE_INTERVAL_MS, input.signal);
+      polls += 1;
+      const waited = await sleepUnlessAborted(reconciliationDelay(input, polls), input.signal);
       if (!waited || !input.current()) return payload;
       payload = await readCanonicalTranscript(input);
     } catch (error) {
@@ -3744,10 +3755,72 @@ function canonicalTurnPresentation(
   );
 }
 
+interface ReconciledTurn {
+  readonly chatId: string;
+  readonly canonicalTurnRef: string;
+  readonly optimistic: ChatMessage;
+  readonly presentation: FailedSendPresentation;
+}
+
+/** The chat as one canonical read of a turn shows it, with what is still only local kept. */
+function reconciledTranscript(
+  previous: SessionState,
+  payload: CanonicalTranscript,
+  turn: ReconciledTurn,
+): SessionState {
+  const { canonicalTurnRef, optimistic, presentation } = turn;
+  const missing = !hasExactCanonicalUserMessage(payload.messages, canonicalTurnRef);
+  return {
+    ...previous,
+    ...refreshedTranscript(previous, payload, turn.chatId, (messages) => [
+      ...canonicalTurnPresentation(messages, canonicalTurnRef, presentation.canonicalUser),
+      ...(missing && presentation.missingOptimistic === "preserve" ? [optimistic] : []),
+      ...previous.messages.filter((message) =>
+        stillLocal(message, optimistic.id, payload.messages),
+      ),
+    ]),
+  };
+}
+
+/**
+ * If the stream disconnects while the server is working, transcript reads are the only way
+ * a person can see the next review. Keep the same card open until the exchanges change.
+ */
+function heldTurnFollower(
+  canonicalTurnRef: string,
+  correlationId: string | undefined,
+  reported: Set<string>,
+  show: (payload: CanonicalTranscript, status: SendStatus) => void,
+): (payload: CanonicalTranscript) => void {
+  let previousTranscript: string | undefined;
+  return (payload): void => {
+    const held = payload.messages.find((message) =>
+      isExactCanonicalUserMessage(message, canonicalTurnRef),
+    );
+    if (held?.toolTranscript === undefined) return;
+    // Each read returns fresh objects. A repeated transcript must leave an open card alone.
+    const transcript = JSON.stringify(held.toolTranscript);
+    if (transcript === previousTranscript) return;
+    previousTranscript = transcript;
+    show(payload, restoredToolTurnStatus(held));
+    for (const exchange of held.toolTranscript.exchanges) {
+      const id = pendingDecisionId(exchange);
+      if (id === undefined || reported.has(id)) continue;
+      reported.add(id);
+      reportClientDiagnostic("Chat approval shown while following a lost stream.", {
+        kind: "other",
+        correlationId,
+      });
+    }
+  };
+}
+
 interface FailedSendPresentation {
   readonly disconnected: boolean;
   readonly canonicalUser: "hide" | "preserve";
   readonly missingOptimistic: "hide" | "preserve";
+  /** The send whose stream is gone, for what its recovery reports. */
+  readonly correlationId?: string | undefined;
 }
 
 interface CanonicalTurnReconciliation {
@@ -3785,6 +3858,7 @@ interface SendAttemptSettlementRequest {
   readonly clientTurnId: string;
   readonly signal: AbortSignal;
   readonly preserveUserOnMissing: boolean;
+  readonly correlationId: string;
   readonly draftRevision: number | undefined;
   readonly stopOwner: PendingToolStopOwner;
   /** The chat holds the stopped question, possibly before the server has settled its turn. */
@@ -3794,6 +3868,15 @@ interface SendAttemptSettlementRequest {
 /** A Stop still waiting for its acknowledgement has not aborted the request yet. */
 function stopRequested(owner: PendingToolStopOwner, signal: AbortSignal): boolean {
   return owner.attempt?.controller?.signal === signal;
+}
+
+function acceptedTurnInProgress(terminal: SendAttemptOutcome): boolean {
+  return terminal.status === "failed" && terminal.canonicalTurnInProgress === true;
+}
+
+// Only an acknowledged Stop counts here. Leaving a conversation aborts the same signal.
+function stoppedDuringRecovery(request: SendAttemptSettlementRequest): boolean {
+  return request.signal.aborted && stopRequested(request.stopOwner, request.signal);
 }
 
 // Only a fresh send proves that no earlier attempt could own the same turn. That holds for a typed
@@ -3864,6 +3947,14 @@ interface TranscriptRead {
       };
 }
 
+function ownsTurnPoll(
+  controller: AbortController | null,
+  read: TranscriptRead | undefined,
+): boolean {
+  if (controller !== null) return true;
+  return read?.reading === true && read.turn.kind === "uncertain" && !read.turn.stopped;
+}
+
 function excludedTranscriptRows(turn: TranscriptRead["turn"], revision: number): string[] {
   if (turn.kind === "uncertain" && turn.draftRevision !== revision) return [];
   return turn.optimisticId === undefined ? [] : [turn.optimisticId];
@@ -3886,6 +3977,14 @@ function transcriptDecision(
   )
     return "confirmed";
   return turn.stopped && user !== undefined ? "stopped" : "unanswered";
+}
+
+function reconnectHasEnded(
+  read: TranscriptRead,
+  decision: ReturnType<typeof transcriptDecision>,
+  status: SendStatus,
+): boolean {
+  return read.turn.kind === "uncertain" && decision !== "confirmed" && isInFlight(status);
 }
 
 interface TypedDraftRecovery extends SentAttachmentContext {
@@ -4050,10 +4149,14 @@ function clearsComposerDraft(options: SendMessageOptions | undefined): boolean {
 function failedSendPresentation(
   exactTurnInProgress: boolean,
   settled: SendAttemptOutcome,
-  preserveUserOnMissing: boolean,
+  {
+    preserveUserOnMissing,
+    correlationId,
+  }: Pick<SendAttemptSettlementRequest, "preserveUserOnMissing" | "correlationId">,
 ): FailedSendPresentation {
   const keepRetryableUser = settled.status === "cancelled" || preserveUserOnMissing;
   return {
+    correlationId,
     disconnected: settled.status === "failed" && settled.connectionLostSince !== undefined,
     canonicalUser: exactTurnInProgress || keepRetryableUser ? "preserve" : "hide",
     missingOptimistic: !exactTurnInProgress && keepRetryableUser ? "preserve" : "hide",
@@ -4128,10 +4231,16 @@ async function readStoppedTurn(
 }
 function awaitsToolDecision(message: ChatMessage): boolean {
   return (
-    message.toolTranscript?.exchanges.some(
-      ({ approval, result }) => approval?.state === "pending" && result === undefined,
-    ) === true
+    message.toolTranscript?.exchanges.some((entry) => pendingDecisionId(entry) !== undefined) ===
+    true
   );
+}
+
+function pendingDecisionId({
+  approval,
+  result,
+}: NonNullable<ChatMessage["toolTranscript"]>["exchanges"][number]): string | undefined {
+  return approval?.state === "pending" && result === undefined ? approval.approvalId : undefined;
 }
 function leasedTurnIdentity(
   chatId: string,
@@ -4438,6 +4547,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   // Unlike sendControllerRef this remains bound to a cancelled attempt until that attempt settles.
   // A replacement writes a new signal synchronously, preventing late callbacks from the old attempt
   // from changing the replacement's status or clearing its controller.
+  // The stream and every recovery read of this send share one record of the cards already shown.
+  const shownReviewsRef = useRef(new Set<string>());
   const latestSendSignalRef = useRef<AbortSignal | null>(null);
   const reconciliationControllersRef = useRef(
     new Map<AbortController, ReturnType<typeof setTimeout>>(),
@@ -4849,7 +4960,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   useRestoredToolTurn(
     state.activeChat,
     state.messages,
-    sendControllerRef.current !== null,
+    ownsTurnPoll(sendControllerRef.current, transcriptRead.current),
     publishRestoredToolTurn,
     onObservationAbandoned,
   );
@@ -4917,6 +5028,16 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       reconciliationControllersRef.current.set(controller, timer);
       try {
         const canonicalTurnRef = await canonicalTurnReferenceForClient(chatId, clientTurnId);
+        const turn = { chatId, canonicalTurnRef, optimistic, presentation };
+        const followHeldTurn = heldTurnFollower(
+          canonicalTurnRef,
+          presentation.correlationId,
+          shownReviewsRef.current,
+          (pending, status) => {
+            setState((previous) => reconciledTranscript(previous, pending, turn));
+            updateOwnedSendStatus(signal, status);
+          },
+        );
         const payload = await canonicalReconciliationPayload({
           chatId,
           projectPath,
@@ -4927,12 +5048,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               : controller.signal,
           waitForTerminal: signal.aborted || presentation.disconnected,
           onHeld,
-          onPending: () => {
+          onPending: (pending) => {
             if (!presentation.disconnected || signal.aborted) return;
             // Each transcript GET has its own deadline. Once this exact turn
             // is pending, the first-read deadline must not cut off the answer.
             clearTimeout(timer);
             setReportedError(undefined);
+            if (ownsAttempt(chatId, signal)) followHeldTurn(pending);
           },
           current: () => ownsAttempt(chatId, signal),
         });
@@ -4947,18 +5069,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           assistant === undefined &&
           (exactUser?.turnState === "failed" || exactUser?.turnState === "cancelled");
         if (ownsAttempt(chatId, signal)) {
-          setState((previous) => ({
-            ...previous,
-            ...refreshedTranscript(previous, payload, chatId, (messages) => [
-              ...canonicalTurnPresentation(messages, canonicalTurnRef, presentation.canonicalUser),
-              ...(persistence === "missing" && presentation.missingOptimistic === "preserve"
-                ? [optimistic]
-                : []),
-              ...previous.messages.filter((message) =>
-                stillLocal(message, optimistic.id, payload.messages),
-              ),
-            ]),
-          }));
+          setState((previous) => reconciledTranscript(previous, payload, turn));
         }
         return {
           persistence,
@@ -4987,7 +5098,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         reconciliationControllersRef.current.delete(controller);
       }
     },
-    [ownsAttempt],
+    [ownsAttempt, updateOwnedSendStatus],
   );
 
   const syncRunSummaryMessage = useCallback(
@@ -5667,6 +5778,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         },
         onWriteApproval: (event): void => {
           if (isSupersededOrAborted(chatId, signal) || event.approval.chatId !== chatId) return;
+          shownReviewsRef.current.add(event.approval.approvalId);
           setState((previous) =>
             applyStreamToolEvent(previous, event.messageId, optimisticId, (message) =>
               tools.applyChatWriteApproval(message, event),
@@ -6180,6 +6292,8 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           draftController.releaseJoin(read.chatId);
         }
       }
+      if (reconnectHasEnded(read, decision, sendStatusRef.current))
+        updateSendStatus(decision === "stopped" ? "cancelled" : "failed");
       if (turn.kind === "uncertain" && decision === "confirmed") {
         setReportedError(undefined);
         presentCompletedSend(turn.attachments, true);
@@ -6214,6 +6328,35 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
     ],
   );
 
+  const followReconnectedTurn = useCallback(
+    (read: TranscriptRead): CanonicalReconciliationRead["onPending"] => {
+      const { turn } = read;
+      if (turn.kind !== "uncertain" || turn.stopped) return undefined;
+      return heldTurnFollower(
+        turn.reference,
+        turn.correlationId,
+        shownReviewsRef.current,
+        (page, status) => {
+          if (stoppedToolTurnRef.current === turn.reference) return;
+          setState((previous) => ({
+            ...previous,
+            ...refreshedTranscript(previous, page, read.chatId, (rows) =>
+              mergeCanonicalVoiceProjections(
+                rows,
+                read.chatId,
+                canonicalVoiceProjectionRef.current,
+                excludedTranscriptRows(turn, draftRevisionRef.current),
+                previous.messages,
+              ),
+            ),
+          }));
+          updateSendStatus(status);
+        },
+      );
+    },
+    [canonicalVoiceProjectionRef, updateSendStatus],
+  );
+
   // The response contains just this turn. Only a fresh read taken after its commit can show
   // intervening turns and regenerated answers used by the server while this request was queued.
   const refreshTranscript = useCallback(
@@ -6234,6 +6377,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
               projectPath: read.projectPath,
               current,
               canonicalTurnRef: read.turn.reference,
+              onPending: followReconnectedTurn(read),
               correlationId: read.turn.correlationId,
               waitForTerminal: true,
               signal: read.controller.signal,
@@ -6243,9 +6387,13 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         if (current()) throw error;
       } finally {
         read.reading = false;
+        // A pending page followed by another read failure hands observation back to the
+        // restored review. A render releases its ownership guard even for an unchanged card.
+        if (current() && !read.controller.signal.aborted && isInFlight(sendStatusRef.current))
+          setState((previous) => ({ ...previous }));
       }
     },
-    [settleTranscript],
+    [followReconnectedTurn, settleTranscript],
   );
 
   const observeTranscript = useCallback(
@@ -6270,7 +6418,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
   useEffect(() => {
     const resume = (): void => {
       const read = transcriptRead.current;
-      if (read !== undefined && !isInFlight(sendStatusRef.current))
+      if (read !== undefined && sendControllerRef.current === null)
         launchChatWork(refreshTranscript(read), read.turn.correlationId);
     };
     // Renewal can finish while this page stays focused and online. Resume the
@@ -6317,20 +6465,20 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
       // Leaving the chat aborts the request as well, so a turn that had failed by itself before
       // the lookup must not count as stopped once the lookup answers.
       const cancelled = settled.status === "cancelled";
-      const exactTurnInProgress =
-        request.terminal.status === "failed" && request.terminal.canonicalTurnInProgress === true;
+      const exactTurnInProgress = acceptedTurnInProgress(request.terminal);
       const reconciliation = await reconcileCanonicalUserPersistence(
         request.chat.id,
         request.projectPath,
         request.optimistic,
         request.clientTurnId,
-        failedSendPresentation(exactTurnInProgress, settled, request.preserveUserOnMissing),
+        failedSendPresentation(exactTurnInProgress, settled, request),
         request.signal,
         (messages) => {
           if (cancelled || stopRequested(request.stopOwner, request.signal))
             request.onStoppedTurnHeld(messages);
         },
       );
+      if (stoppedDuringRecovery(request)) settled = { status: "cancelled" };
       reportSessionEnd(request, settled, reconciliation);
       const persistence = exactTurnInProgress ? "persisted" : reconciliation.persistence;
       const assistantMessageId = committedAssistantId(reconciliation);
@@ -6918,6 +7066,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         conversationId: chat.id,
         projectPath: chat.projectPath,
       };
+      shownReviewsRef.current = new Set();
       latestSendSignalRef.current = controller.signal;
       observeTurnConnection(controller.signal, (waiting) => {
         updateOwnedSendStatus(controller.signal, waiting ? "waiting-for-connection" : "contacting");
@@ -6952,6 +7101,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
           projectPath: project.path,
           optimistic,
           clientTurnId,
+          correlationId,
           signal: controller.signal,
           preserveUserOnMissing: options?.clientTurnId !== undefined,
           draftRevision,
@@ -7491,6 +7641,7 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
         conversationId: chat.id,
         projectPath: chat.projectPath,
       };
+      shownReviewsRef.current = new Set();
       latestSendSignalRef.current = controller.signal;
       observeTurnConnection(controller.signal, (waiting) => {
         updateOwnedSendStatus(controller.signal, waiting ? "waiting-for-connection" : "contacting");

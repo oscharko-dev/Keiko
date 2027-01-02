@@ -4123,6 +4123,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      boundedReviewCount: {
+        type: "integer",
+        dataClass: "count",
+        required: false,
+      },
       stampMemo: {
         type: "string",
         dataClass: "closed-enum",

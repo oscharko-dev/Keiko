@@ -2802,7 +2802,8 @@ answer's receipt says so. A regeneration refused because an image of its questio
 means that the chosen model cannot take what the question carries. When a person loads earlier
 messages, `chat.messages.projected` carries `earlierRemaining`. A page that was led further back to reach the
 question of an answer cut at the length limit carries `reachedBackRows`, also on the newest page,
-which then has no `earlierRemaining`.
+which then has no `earlierRemaining`. A read that shortens the decision time shown on later cards to
+the detached turn's earlier end carries `boundedReviewCount`, the number of affected message rows.
 
 Gateway admission additionally records `imageCount`, optional `documentCount`, the selected
 `imageAccounting` rule, `imageReserveTokens`, `localPromptTokens`, `fallbackPromptTokens`, and,

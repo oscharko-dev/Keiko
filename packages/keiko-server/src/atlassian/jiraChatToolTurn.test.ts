@@ -68,6 +68,7 @@ import { handleRegenerateDesktopChat, handleSendDesktopChat } from "../chat-hand
 import { CatalogDispatchFault } from "../tool-catalog/catalogToolErrors.js";
 import { mockRequest, mockResponse } from "../_support.js";
 import * as appSessionAuthority from "../coding-app-session/appSessionReadAuthority.js";
+import { browserChatMessages } from "../chat-message-projection.js";
 import { handleCancelDesktopChat } from "../chat-approval-continuation.js";
 import { continuations } from "../chat-approval-continuation-state.js";
 import type { RouteContext, RouteResult } from "../routes.js";
@@ -3678,6 +3679,56 @@ describe("bounded Jira approval continuation across a page reload", () => {
     } finally {
       for (const entry of continuations.get(f.deps.store)?.values() ?? []) entry.controller.abort();
       await stream.outcome;
+    }
+  });
+
+  it("shows a later review only for the time the detached turn still has", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const f = fixture(true, undefined, true, 2, false, {
+      bodies: ["First reviewed change", "Second unreviewed change"],
+      refusal: {
+        status: 201,
+        bodyText: JSON.stringify({ id: "10001", body: "First reviewed change" }),
+      },
+    });
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const stream = leasedStream(f, "leased-later");
+    try {
+      const first = await pendingWriteApproval(f);
+      expect(
+        handleGetChatWriteApproval(context({}, { approvalId: first.approvalId }), f.deps).status,
+      ).toBe(200);
+      stream.response.res.destroy();
+      await vi.waitFor(() => {
+        expect([...(continuations.get(f.deps.store)?.values() ?? [])][0]?.expiresAt).toBe(
+          first.expiresAt,
+        );
+      });
+      vi.setSystemTime(Date.now() + 1000);
+      expect(await postWriteDecision(f, first, "approve")).toBe(200);
+      const approval = (): ChatToolWriteApprovalView | undefined =>
+        f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges[1]?.approval;
+      await vi.waitFor(() => {
+        expect(approval()?.state).toBe("pending");
+      });
+      const next = approval();
+      expect(next?.expiresAt).toBeGreaterThan(first.expiresAt);
+      const rows = f.deps.store.listMessages(f.chatId);
+      const visible = browserChatMessages(rows, "card-view", undefined, undefined, f.deps.store);
+      expect(visible[0]?.toolTranscript?.exchanges[1]?.approval?.expiresAt).toBe(first.expiresAt);
+      expect(approval()).toEqual(next);
+      const projected = sink.events.find((event) => event.op === "chat.messages.projected");
+      expect(projected).toMatchObject({
+        correlationId: "card-view",
+        extra: { boundedReviewCount: 1 },
+      });
+      expect(JSON.stringify(projected)).not.toContain("Second unreviewed change");
+      expect(f.writes()).toBe(1);
+    } finally {
+      for (const entry of continuations.get(f.deps.store)?.values() ?? []) entry.controller.abort();
+      await stream.outcome;
+      vi.useRealTimers();
     }
   });
 
