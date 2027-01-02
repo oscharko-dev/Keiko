@@ -9,6 +9,7 @@ import {
   RESERVED_GIT_SUBCOMMANDS,
   type OpenCodeNativePolicyRequest,
 } from "./opencodeNativePolicy.js";
+import { shellSegments } from "./opencodeNativeShellPolicy.js";
 
 /**
  * #4271: the native shell classifier reads options, not only the program and its first operand.
@@ -926,5 +927,26 @@ describe("ordinary work is not refused as a reserved operation", () => {
     ['f() { git "$@"; }; f push'],
   ])("still refuses %s", (command) => {
     expect(effects([command]), command).toEqual(RESERVED_EFFECTS);
+  });
+});
+
+describe("only a redirection that cannot write is read past", () => {
+  it.each([
+    ["ls 2>&1", ["ls"]],
+    ["ls 2>&1|head", ["ls", "head"]],
+    ["ls >/dev/null", ["ls"]],
+    ["ls &>>/dev/null ; pwd", ["ls", "pwd"]],
+  ])("reads past it in %j", (command, segments) => {
+    expect(shellSegments(command)).toEqual(segments);
+  });
+
+  it.each([
+    "ls >&1touch",
+    "ls >/dev/null2",
+    "ls >/dev/null;pwd",
+    "ls >/dev/nullx",
+    "ls 2>&12>/dev/nullx",
+  ])("keeps the redirection in %j", (command) => {
+    expect(shellSegments(command).join(" ")).toContain(">");
   });
 });

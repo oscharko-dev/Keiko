@@ -191,8 +191,8 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
         // A save that failed stays said: reading the policy again does not save it.
         setError((previous) => (previous === "persist" ? previous : null));
       })
-      .catch((failure: unknown): void => {
-        if (active) noteRefusal(failure);
+      .catch((error_: unknown): void => {
+        if (active) noteRefusal(error_);
         if (
           active &&
           request === sequence.current &&

@@ -35,7 +35,7 @@ const TIGHTENING: ReadonlyMap<string, RegExp> = new Map([
   ["sslverify", /^(?:true|yes|on|1)$/iu],
   ["followredirects", /^(?:false|no|off|0|initial)$/iu],
 ]);
-const TRANSPORT_KEYS = "^(http\\..*|remote\\..*\\.(proxy|proxyauthmethod|vcs)|core\\.gitproxy)$";
+const TRANSPORT_KEYS = String.raw`^(http\..*|remote\..*\.(proxy|proxyauthmethod|vcs)|core\.gitproxy)$`;
 
 interface Entry {
   readonly scope: string;

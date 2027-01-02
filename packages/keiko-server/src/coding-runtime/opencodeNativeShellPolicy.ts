@@ -21,7 +21,7 @@ import { pathInsideWorkspace } from "./opencodeNativePaths.js";
 // ---------------------------------------------------------------------------------------------
 
 /** Redirections that cannot write anywhere: descriptor duplication and the null device. */
-const BENIGN_REDIRECTION = /\d?>&\d(?=$|[\s;&|<>()])|(?:\d|&)?>{1,2}\s*\/dev\/null(?=\s|$)/gu;
+const BENIGN_REDIRECTION = /\d?>&\d(?![^\s;&|<>()])|(?:\d|&)?>{1,2}\s*\/dev\/null(?!\S)/gu;
 const SEGMENT_OPERATORS = /&&|\|\||[;|&\n\r]/u;
 
 /** The simple commands of one resource, split at every list operator (no regex backtracking). */

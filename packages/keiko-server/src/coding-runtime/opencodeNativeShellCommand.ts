@@ -106,11 +106,10 @@ interface JudgedScan {
 const METACHARACTERS = new Set([" ", "\t", "\n", ";", "&", "|", "(", ")", "<", ">"]);
 
 // A backslash and what it escapes: a continuation disappears, any other pair is part of a word.
-function escaped(scan: JudgedScan, next: string): number {
-  if (next === "\n") return 2;
+function escaped(scan: JudgedScan, next: string): void {
+  if (next === "\n") return;
   scan.text += `\\${next}`;
   scan.atWordStart = false;
-  return 2;
 }
 
 function plain(scan: JudgedScan, char: string): number {
@@ -125,7 +124,10 @@ function plain(scan: JudgedScan, char: string): number {
 // The characters one step consumes; the comment it skips ends before its line break.
 function step(scan: JudgedScan, line: string, index: number): number {
   const char = line.charAt(index);
-  if (char === "\\" && scan.quote !== "'") return escaped(scan, line.charAt(index + 1));
+  if (char === "\\" && scan.quote !== "'") {
+    escaped(scan, line.charAt(index + 1));
+    return 2;
+  }
   if (char !== "#" || scan.quote !== "" || !scan.atWordStart) return plain(scan, char);
   const end = line.indexOf("\n", index);
   return (end < 0 ? line.length : end) - index;
