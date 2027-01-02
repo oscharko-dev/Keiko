@@ -5970,6 +5970,10 @@ export function useChatSession(options: UseChatSessionOptions = {}): UseChatSess
             request.signal,
             (message) => {
               if (isSupersededOrAborted(request.chat.id, request.signal)) return;
+              for (const exchange of message.toolTranscript?.exchanges ?? []) {
+                const id = pendingDecisionId(exchange);
+                if (id !== undefined) shownReviewsRef.current.add(id);
+              }
               setState((previous) => ({
                 ...previous,
                 messages: replaceCanonicalTurnMessages(

@@ -8911,6 +8911,55 @@ describe("Chat transcript recovery across browser tabs", () => {
     }
   });
 
+  it("counts only a later card after the buffered consent observer showed the first one", async () => {
+    const { result } = await mountChat(false);
+    const final = await pair("buffered-review", "Check both", "Done");
+    const first = heldApproval(final[0], "visible");
+    const gate = deferred<never>();
+    vi.mocked(sendDesktopChat).mockReturnValueOnce(gate.promise);
+    vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [first] });
+    const lines = vi.fn();
+    setClientDiagnosticWriter(lines);
+    vi.useFakeTimers();
+    try {
+      let sending: Promise<unknown> = Promise.resolve();
+      act(() => {
+        sending = result.current.sendMessage({
+          text: "Check both",
+          clientTurnId: "buffered-review",
+        });
+      });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(result.current.sendStatus).toBe("awaiting-decision");
+      await act(async () => {
+        gate.reject(new TypeError("disconnected"));
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      const second = heldApproval(final[0], "later");
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: [second] });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+      });
+      expect(result.current.messages).toEqual([second]);
+      expect(
+        lines.mock.calls.filter(
+          ([line]) => line === "Chat approval shown while following a lost stream.",
+        ),
+      ).toHaveLength(1);
+      vi.mocked(fetchChatMessages).mockResolvedValue({ messages: final });
+      await act(async () => {
+        await vi.advanceTimersByTimeAsync(2000);
+        await sending;
+      });
+      expect(sendDesktopChat).toHaveBeenCalledOnce();
+    } finally {
+      resetClientDiagnosticWriter();
+      vi.useRealTimers();
+    }
+  });
+
   it("offers a pending approval on reconnect when the first transcript read was offline", async () => {
     const { result } = await mountChat(false);
     const final = await pair("retry-card", "Check", "Done");
