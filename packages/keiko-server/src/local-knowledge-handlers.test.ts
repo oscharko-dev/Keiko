@@ -23,6 +23,7 @@ import type { IncomingMessage } from "node:http";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   holdPodForIndexing,
+  noteRunningDocument,
   readActiveCentralEmbeddingEpoch,
   updateCapsuleState,
   addSourceToCapsule,
@@ -3753,6 +3754,30 @@ describe("local-knowledge handlers", () => {
       release();
     }
     expect(await read()).not.toHaveProperty("replacementProgress");
+  });
+
+  it("names the file a run is on in the pod page's answer, and only during the run", async () => {
+    const tmp = mkdtempSync(join(tmpdir(), "keiko-lk-"));
+    tempDirs.push(tmp);
+    const { store, capId } = seedStore(tmp);
+    store.close();
+    const read = async (): Promise<unknown> =>
+      (
+        await handleGetLocalKnowledgeCapsule(
+          { ...baseCtx(tmp, "GET"), params: { capsuleId: String(capId) } },
+          depsFor(tmp),
+        )
+      ).body;
+
+    expect(await read()).not.toHaveProperty("currentDocumentName");
+    const release = holdPodForIndexing(capId);
+    try {
+      noteRunningDocument(capId, "doc-1" as DocumentId, "letters/Offer letter.docx");
+      expect(await read()).toMatchObject({ currentDocumentName: "Offer letter.docx" });
+    } finally {
+      release();
+    }
+    expect(await read()).not.toHaveProperty("currentDocumentName");
   });
 
   it("tells the pod page whether a pod that is being processed still answers", async () => {

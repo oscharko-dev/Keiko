@@ -9,7 +9,7 @@
 // The job table cannot answer this: a run that can be continued after a restart keeps its row
 // `running` while nothing writes the pod.
 
-import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
+import type { DocumentId, KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 
 import type { CentralEmbeddingModel } from "../retrieval/central-embedding-model.js";
 
@@ -25,8 +25,9 @@ interface PodHold {
 export type SearchModelReader = () => CentralEmbeddingModel | undefined;
 
 const HOLDS = new Map<string, Set<PodHold>>();
-// The file a run in this process is on. A display name for the person; never logged or stored.
-const DOCUMENTS = new Map<string, string>();
+// The files a run in this process has read and not yet finished, oldest first. Display names for
+// the person; never logged or stored.
+const DOCUMENTS = new Map<string, Map<string, string>>();
 const RELEASE_WAITERS = new Map<string, Set<() => void>>();
 
 /**
@@ -71,14 +72,27 @@ export function runningSearchModel(
   return holds.find((hold) => hold.searchModel !== undefined)?.searchModel?.();
 }
 
-export function noteRunningDocument(capsuleId: KnowledgeCapsuleId, relativePath: string): void {
-  const name = relativePath.split(/[\\/]/u).at(-1) ?? relativePath;
-  DOCUMENTS.set(String(capsuleId), name);
+export function noteRunningDocument(
+  capsuleId: KnowledgeCapsuleId,
+  documentId: DocumentId,
+  relativePath: string,
+): void {
+  const key = String(capsuleId);
+  const open = DOCUMENTS.get(key) ?? new Map<string, string>();
+  DOCUMENTS.set(key, open);
+  open.set(String(documentId), relativePath.split(/[\\/]/u).at(-1) ?? relativePath);
 }
 
-/** The name of the file being read, while a run in this process writes the pod. */
+export function noteFinishedDocument(capsuleId: KnowledgeCapsuleId, documentId: DocumentId): void {
+  DOCUMENTS.get(String(capsuleId))?.delete(String(documentId));
+}
+
+/**
+ * The oldest file a run in this process has not finished: the one the run's "x of y" counts. Files
+ * that share one embedding call finish together, so the first of them is named until then.
+ */
 export function runningDocumentName(capsuleId: KnowledgeCapsuleId): string | undefined {
-  return DOCUMENTS.get(String(capsuleId));
+  return DOCUMENTS.get(String(capsuleId))?.values().next().value;
 }
 
 export function isPodBeingIndexed(capsuleId: KnowledgeCapsuleId, phase?: "replacement"): boolean {

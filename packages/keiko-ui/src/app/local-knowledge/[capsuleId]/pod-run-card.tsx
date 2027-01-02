@@ -267,8 +267,10 @@ function RunDocumentLine({
 }): ReactNode {
   return (
     <div className={styles.cmpRunDoc}>
-      {name === undefined ? <FilesIcon size={15} /> : <FileTypeIcon name={name} size={16} inline />}
-      <span className={styles.cmpName}>{name ?? position}</span>
+      {name === undefined ? <FilesIcon size={15} /> : <FileTypeIcon name={name} size={16} />}
+      <span className={styles.cmpName} title={name}>
+        {name ?? position}
+      </span>
       {name === undefined ? null : <span>{position}</span>}
     </div>
   );

@@ -38,6 +38,15 @@ function connectorSources(
   }
 }
 
+/** A connector's files are named by internal ids, which mean nothing to a person. */
+export function hasConnectorSource(store: KnowledgeStore, capsule: KnowledgeCapsule): boolean {
+  return (
+    store._internal.db
+      .prepare("SELECT 1 FROM connector_sources WHERE capsule_id = ? LIMIT 1")
+      .get(capsule.id) !== undefined
+  );
+}
+
 /** The saved association still owns the mount when its approved scope cannot be decoded. */
 export function hasOnlyConnectorSources(store: KnowledgeStore, capsule: KnowledgeCapsule): boolean {
   const sources = store._internal.db
