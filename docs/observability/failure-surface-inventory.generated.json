@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0031a53044106b0d80d4fda928c39a01f9abdcd7b7b416353e99234a72f08299"
+    "catalogDigest": "98d109a406709e3aba1323a7172c0ee73838bf1a68d5ab3cfeedbf42088e10f5"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -1781,7 +1781,10 @@
     "chat.continuity.checkpoint.line": [
       "packages/keiko-server/src/chat-continuity-persistence.test.ts"
     ],
-    "chat.continuity.degraded.line": ["packages/keiko-server/src/chat-context-status.test.ts"],
+    "chat.continuity.degraded.line": [
+      "packages/keiko-server/src/chat-context-status.test.ts",
+      "packages/keiko-server/src/grounded-history-fit.test.ts"
+    ],
     "chat.continuity.rehydration.line": ["packages/keiko-server/src/chat-history-snapshot.test.ts"],
     "chat.creation.intent.decision": [
       "packages/keiko-server/src/store/chatCreationIntents.test.ts"
