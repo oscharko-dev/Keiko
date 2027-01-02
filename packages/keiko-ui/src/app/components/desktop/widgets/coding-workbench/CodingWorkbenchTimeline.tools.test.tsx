@@ -660,6 +660,51 @@ it.each(["en", "de"] as const)(
   },
 );
 
+describe.each(["en", "de"] as const)("native edit guidance in %s", (locale) => {
+  it.each([
+    ["Unable to edit example.txt: EBUSY: resource busy or locked, open", "busy"],
+    [
+      "Unable to edit example.txt: The process cannot access the file because it is being used by another process.",
+      "busy",
+    ],
+    ["Unable to edit example.txt", "unknown"],
+    ["Unable to edit EBUSY.txt: oldString not found", "other"],
+  ])("explains %s without guessing a lock", async (message, kind) => {
+    await loadLocaleMessages(locale);
+    window.localStorage.setItem(I18N_STORAGE_KEY, locale);
+    const entry = row(
+      renderTools([
+        {
+          callId: "native-edit",
+          tool: "edit",
+          state: "failed",
+          occurredAt: AT,
+          presentation: {
+            failureOrigin: "tool-error",
+            errorText: { text: message, truncated: false },
+          },
+        },
+      ]),
+      0,
+    );
+    expect(entry).toHaveTextContent(message);
+    const advice =
+      locale === "en"
+        ? "Close any other program using the file"
+        : "Schließe andere Programme, die die Datei verwenden";
+    const busy = locale === "en" ? "The file is busy" : "Die Datei ist belegt";
+    if (kind === "other") {
+      expect(entry).not.toHaveTextContent(advice);
+      return;
+    }
+    expect(entry).toHaveTextContent(advice);
+    if (kind === "busy") expect(entry).toHaveTextContent(busy);
+    else expect(entry).not.toHaveTextContent(busy);
+    toggleToolRow(entry, false);
+    expect(entry.querySelector("summary")).toHaveTextContent(advice);
+  });
+});
+
 describe("a failed command's row", () => {
   // #4586: the row is the command line itself, verbatim and wrapped, never cut to one line.
   it("shows every command whole in its row, a multi-line one with its line breaks", () => {

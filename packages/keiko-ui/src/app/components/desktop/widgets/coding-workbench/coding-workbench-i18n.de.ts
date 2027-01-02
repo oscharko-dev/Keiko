@@ -2265,6 +2265,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.returnedPaths": "Zurückgegebene Pfade: {count}",
   "codingWorkbench.activity.memoryRecallCount": "Zurückgegebene Erinnerungen: {count}.",
   "codingWorkbench.activity.memoryRecallNone": "Es wurde keine Erinnerung zurückgegeben.",
+  "codingWorkbench.activity.editBusy":
+    "Die Datei ist belegt. Schließe andere Programme, die die Datei verwenden, und versuche es erneut.",
+  "codingWorkbench.activity.editUnknown":
+    "Die Änderung ist fehlgeschlagen. Schließe andere Programme, die die Datei verwenden, prüfe die Schreibrechte und versuche es erneut.",
   "codingWorkbench.activity.editRefusalNotUtf8":
     "Die Datei blieb unverändert. Prüfe, ob sie als UTF-8-Text gespeichert ist.",
   "codingWorkbench.activity.editRefusal.DIRTY":

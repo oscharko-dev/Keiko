@@ -2180,6 +2180,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.returnedPaths": "Returned paths: {count}",
   "codingWorkbench.activity.memoryRecallCount": "Memories returned: {count}.",
   "codingWorkbench.activity.memoryRecallNone": "No memory was returned.",
+  "codingWorkbench.activity.editBusy":
+    "The file is busy. Close any other program using the file, then try again.",
+  "codingWorkbench.activity.editUnknown":
+    "The edit failed. Close any other program using the file, check write access and try again.",
   "codingWorkbench.activity.editRefusalNotUtf8":
     "The file was left unchanged because it is not saved as UTF-8 text. Check its encoding.",
   "codingWorkbench.activity.editRefusal.DIRTY":

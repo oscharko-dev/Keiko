@@ -112,7 +112,7 @@ import {
   CommandError,
   CommandOutput,
   foldedEditGuidance,
-  isRefusedEdit,
+  hasEditGuidance,
   moveRowFocus,
   opensWithFailure,
   ToolDuration,
@@ -2346,7 +2346,7 @@ function useStepRow(props: ToolRowProps): ToolRowLayout &
   } {
   const layout = useToolRowLayout(props);
   const { item } = props;
-  const deferred = isFileChangeTool(item.tool) || isRefusedEdit(item.tool);
+  const deferred = isFileChangeTool(item.tool) || hasEditGuidance(item.tool);
   const automatic = opensWithFailure(layout.origin) || opensToReason(item.tool, layout.shownState);
   const fileAutoOpen = deferred && automatic;
   const [disclosure, setDisclosure] = useState({ automatic: fileAutoOpen, open: fileAutoOpen });

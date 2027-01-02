@@ -4730,6 +4730,7 @@ describe("a native edit the runtime refused because the file is not UTF-8", () =
   // arguments (the model is asked to call the tool again) as a closed class of its own.
   it.each([
     ["the not-UTF-8 refusal", errored(refusal), 0],
+    ["a Windows sharing violation", errored("Unable to edit PRIVATE_FILE: EBUSY: file in use"), 0],
     ["a call the runtime refused for its arguments", errored(argumentRefusal), 1],
     ["a message that is not text", errored(42), 0],
   ])("counts %s as a failed native call", (_name, state, argumentErrors) => {

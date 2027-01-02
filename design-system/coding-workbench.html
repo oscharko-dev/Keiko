@@ -539,7 +539,31 @@
           blocked step alone says nothing about write access. Use only the reported reason and keep
           the more specific preparation or read result when present.
         </p>
+        <p style="color: var(--fg-muted); max-width: 66ch">
+          A native edit can report a busy file or only that the edit failed. Only a reported busy
+          file gets a definite reason. Otherwise suggest checking the file and write access. Keep
+          the runtime message in the details and the guidance visible when folded.
+        </p>
         <div class="wb-run" id="edit-examples">
+          <div class="wb-guidance">
+            <p lang="en">
+              The file is busy. Close any other program using the file, then try again.
+            </p>
+            <p lang="de">
+              Die Datei ist belegt. Schließe andere Programme, die die Datei verwenden, und versuche
+              es erneut.
+            </p>
+          </div>
+          <div class="wb-guidance">
+            <p lang="en">
+              The edit failed. Close any other program using the file, check write access and try
+              again.
+            </p>
+            <p lang="de">
+              Die Änderung ist fehlgeschlagen. Schließe andere Programme, die die Datei verwenden,
+              prüfe die Schreibrechte und versuche es erneut.
+            </p>
+          </div>
           <div class="wb-guidance">
             <p lang="en">The file changed since the last read. Ask the agent to read it again.</p>
             <p lang="de">
