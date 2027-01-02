@@ -2196,6 +2196,99 @@ describe("ChatWindow repository file focus picker", () => {
     });
   });
 
+  it.each([
+    ["@readme later", "@README.md later"],
+    ["before @readme", "before @README.md "],
+    ["switch chat", "@readme"],
+    ["rewritten", "rewritten"],
+    ["@server", "@server"],
+    ["@readme @readme", "@readme @readme"],
+  ])("keeps edits during file connection: %s", async (live, expected) => {
+    const user = userEvent.setup();
+    const replaceChat = vi.fn();
+    const rootScope = {
+      kind: "workspace-root" as const,
+      root: "/repo",
+      relativePaths: [],
+      connectedAtMs: 1,
+    };
+    fetchFilesSearchMock.mockResolvedValue({
+      root: "/repo",
+      query: "readme",
+      results: [
+        {
+          root: "/repo",
+          path: "README.md",
+          name: "README.md",
+          directory: "",
+          extension: "md",
+          sizeBytes: 12,
+          modifiedAt: 456,
+        },
+      ],
+      truncated: false,
+      scannedFileCount: 5,
+    });
+    let finish!: () => void;
+    updateChatMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = (): void => resolve({ chat: makeChat() });
+      }),
+    );
+    const setDraft = vi.fn();
+
+    const session = makeSession({
+      activeChat: makeChat({
+        projectPath: "/repo",
+        connectedScopes: [rootScope],
+        connectedScope: rootScope,
+      }),
+      draft: "@readme",
+      replaceChat,
+      setDraft,
+    });
+    function Host({ id }: { readonly id: string }): React.JSX.Element {
+      const [draft, setText] = useState("");
+      const change = (text: string): void => {
+        setDraft(text);
+        setText(text);
+      };
+      return (
+        <ChatSessionProvider
+          value={{
+            ...session,
+            draft,
+            setDraft: change,
+            activeChat: makeChat({ ...session.activeChat, id }),
+          }}
+        >
+          <ChatWindow />
+        </ChatSessionProvider>
+      );
+    }
+    const mounted = render(<Host id="chat-1" />);
+    const input = screen.getByRole("textbox", { name: "Chat message" });
+    await user.type(input, "@readme");
+    await user.click(await findRepositoryResultOption("Reference README.md"));
+
+    expect(updateChatMock).toHaveBeenCalledOnce();
+    setDraft.mockClear();
+    if (live === "switch chat") mounted.rerender(<Host id="chat-2" />);
+    else {
+      await user.clear(input);
+      await user.type(input, live);
+    }
+    await act(async () => finish());
+    if (live === "switch chat") {
+      expect(replaceChat).toHaveBeenCalledWith(expect.objectContaining({ id: "chat-1" }));
+      expect(setDraft).not.toHaveBeenCalled();
+      return;
+    }
+    expect(replaceChat).toHaveBeenCalledOnce();
+    expect(input).toHaveTextContent(expected.trim());
+    expect(setDraft).not.toHaveBeenCalledWith("@README.md ");
+  });
+
   it("does not open repository search for connector-only grounding", () => {
     renderWindow(
       makeSession({

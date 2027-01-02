@@ -3578,6 +3578,40 @@ function resolveRepositoryMentionInsertion(
   return replaceRepositoryMention(draft, mention, path);
 }
 
+function movedMention(
+  original: string,
+  live: string,
+  mention: RepositoryMentionRange,
+): RepositoryMentionRange | undefined {
+  const prefix = live.startsWith(original.slice(0, mention.end));
+  const suffix = live.endsWith(original.slice(mention.start));
+  if (prefix === suffix) return undefined;
+  const start = mention.start + (prefix ? 0 : live.length - original.length);
+  const match = repositoryMentionAtCursor(live, start + mention.end - mention.start);
+  return match?.start === start && match.query === mention.query ? match : undefined;
+}
+
+// The picker belongs to the mention that opened it. An edit on either side can move
+// that range. Never substitute a different mention just because the caret moved there.
+function connectedFileInsertion(
+  original: string,
+  mention: RepositoryMentionRange | null,
+  editor: ComposerInputHandle,
+  path: string,
+): { readonly value: string; readonly cursor: number } | undefined {
+  const live = editor.currentMarkdown;
+  if (live === original) return resolveRepositoryMentionInsertion(live, mention, path);
+  if (mention === null) return resolveRepositoryMentionInsertion(live, null, path);
+  const range = movedMention(original, live, mention);
+  if (!range) return undefined;
+  const { start, end } = range;
+  const next = replaceRepositoryMention(live, range, path);
+  const caret = editor.selectionStart;
+  if (caret < start) return { ...next, cursor: caret };
+  if (caret > end) return { ...next, cursor: caret + next.value.length - live.length };
+  return next;
+}
+
 // Extracted from ComposerCoreImpl (SonarCloud S3776) — the composer box's outer className: the
 // base class plus the compact and voice-dialog-active modifiers, filtered and joined.
 function composerBoxClassNameFor(compact: boolean, voiceDialogActive: boolean): string {
@@ -4433,6 +4467,15 @@ function ComposerCoreImpl({
     repositoryRoots[0]?.root ?? "",
   );
   const [repositoryMention, setRepositoryMention] = useState<RepositoryMentionRange | null>(null);
+  const pickEpoch = useRef(0);
+  useLayoutEffect(() => {
+    setRepositoryMention(null);
+    setRepositoryPickingPath(null);
+    setRepositoryPickError(null);
+    return (): void => {
+      pickEpoch.current += 1;
+    };
+  }, [activeChatId]);
   const [repositoryPickingPath, setRepositoryPickingPath] = useState<string | null>(null);
   const [repositoryPickError, setRepositoryPickError] = useState<string | null>(null);
   const [repositoryHighlightedIndex, setRepositoryHighlightedIndex] = useState(0);
@@ -4489,6 +4532,13 @@ function ComposerCoreImpl({
   const insertRepositoryFileReference = useCallback(
     async (result: FilesSearchResult): Promise<void> => {
       if (activeChat === undefined) return;
+      const editor = taRef.current;
+      if (editor === null) return;
+      const epoch = ++pickEpoch.current;
+      const current = (): boolean => epoch === pickEpoch.current && taRef.current === editor;
+      const original = editor.currentMarkdown;
+      const mention =
+        repositoryMention ?? repositoryMentionAtCursor(original, editor.selectionStart);
       setRepositoryPickingPath(result.path);
       setRepositoryPickError(null);
       try {
@@ -4500,26 +4550,27 @@ function ComposerCoreImpl({
             replaceChat,
           );
           replaceChat(updated);
+          if (!current()) return;
         }
-        const fallbackCursor = taRef.current?.selectionStart ?? draft.length;
-        const mention = repositoryMention ?? repositoryMentionAtCursor(draft, fallbackCursor);
-        const next = resolveRepositoryMentionInsertion(draft, mention, result.path);
+        const next = connectedFileInsertion(original, mention, editor, result.path);
+        if (!next) return;
         setRepositoryReferences((current) =>
           mergeComposerRepositoryReference(current, repositoryReferenceFromResult(result)),
         );
         setDraft(next.value);
         setRepositoryMention(null);
         requestAnimationFrame(() => {
-          taRef.current?.focus();
-          taRef.current?.setSelectionRange(next.cursor, next.cursor);
+          if (!current() || editor.currentMarkdown !== next.value) return;
+          editor.focus();
+          editor.setSelectionRange(next.cursor, next.cursor);
         });
       } catch (error) {
-        setRepositoryPickError(formatRepositoryFocusError(error, t));
+        if (current()) setRepositoryPickError(formatRepositoryFocusError(error, t));
       } finally {
-        setRepositoryPickingPath(null);
+        if (current()) setRepositoryPickingPath(null);
       }
     },
-    [activeChat, draft, replaceChat, repositoryMention, setDraft, t, taRef],
+    [activeChat, replaceChat, repositoryMention, setDraft, t, taRef],
   );
   const pickRepositoryResult = useCallback(
     (result: FilesSearchResult): void => {
