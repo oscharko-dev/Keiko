@@ -5111,7 +5111,6 @@
     "StreamingUnavailableError",
     "StrictDebugCapsulePlanError",
     "StructuralExecutionStoppedError",
-    "SummaryDidNotFit",
     "SummaryRejected",
     "SummarySkipped",
     "SupportIncidentWindowError",
