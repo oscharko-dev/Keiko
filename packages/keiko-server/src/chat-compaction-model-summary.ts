@@ -218,9 +218,10 @@ function summarySystemPrompt(responseMode: ModelSummaryResponseMode): string {
 function wholeSentences(value: string, maxChars: number): string {
   if (value.length <= maxChars) return value;
   const head = value.slice(0, maxChars + 1);
-  const end = [...head.matchAll(/(?<![\s.]\p{L})[.!?;](?=\s)|[\u3002\uFF01\uFF1F]|\n/gu)]
-    .filter((match) => match.index < maxChars)
-    .at(-1);
+  let end: RegExpExecArray | undefined;
+  for (const match of head.matchAll(/(?<![\s.]\p{L})[.!?;](?=\s)|[\u3002\uFF01\uFF1F]|\n/gu)) {
+    if (match.index < maxChars) end = match;
+  }
   return end === undefined ? clampText(value, maxChars) : head.slice(0, end.index + 1).trimEnd();
 }
 
