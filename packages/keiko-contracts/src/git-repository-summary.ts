@@ -32,6 +32,8 @@ export interface GitRemoteSummary {
   readonly pushUrl?: string | undefined;
   /** Where a fetch really connects when the person's Git settings redirect it; no sign-in part. */
   readonly redirectedTo?: string | undefined;
+  /** The same for a push. */
+  readonly pushRedirectedTo?: string | undefined;
   /** Absent when the remote is not on github.com and no GitHub Pod holds its repository. */
   readonly github?: GitRemoteGitHubRepository | undefined;
   /** Connection data could not be read, so this remote's GitHub identity is unknown. */

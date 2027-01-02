@@ -67,6 +67,7 @@ import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { unreadableConnectionRecorder } from "./coding-context/githubIssueReaderAuthorization.js";
 import { inspectGitHubRepositoryOrigin } from "./github/repositoryOrigin.js";
+import { inspectGitHubWorkspaceRemote } from "./github/workspaceBinding.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 
 type UnavailableReason = NonNullable<GitRepositoryStatusResponse["reason"]>;
@@ -603,9 +604,24 @@ function withGitHubRepository(
     : remote;
 }
 
-// The list above is read without the person's global configuration. A fetch applies it, so an
+// A remote held by a GitHub Pod is reached with its connection, which follows no rewrite.
+function connectionRemote(deps: UiHandlerDeps, url: string | undefined): boolean {
+  if (url === undefined) return false;
+  try {
+    return inspectGitHubWorkspaceRemote(deps, url).kind !== "unbound";
+  } catch {
+    return true;
+  }
+}
+
+function redirect(stored: string | undefined, effective: string | undefined): string | undefined {
+  return effective === undefined || effective === stored ? undefined : withoutSignIn(effective);
+}
+
+// The list above is read without the person's global configuration. A transfer applies it, so an
 // address it redirects is named here, read as the network run reads it.
 async function withRedirects(
+  deps: UiHandlerDeps,
   repo: RepositoryContext,
   options: NormalizedGitRouteOptions,
   remotes: readonly GitRemoteSummary[],
@@ -620,23 +636,36 @@ async function withRedirects(
   );
   const result = await runGit(repo, { ...options, runner }, ["remote", "-v"]);
   if (result.exitCode !== 0 || result.truncated) return remotes;
-  const effective = new Map(parseRemotes(result.stdout).map((it) => [it.name, it.fetchUrl]));
+  const effective = new Map(parseRemotes(result.stdout).map((it) => [it.name, it]));
   return remotes.map((remote) => {
-    const url = effective.get(remote.name);
-    return url === undefined || url === remote.fetchUrl
-      ? remote
-      : { ...remote, redirectedTo: withoutSignIn(url) };
+    if (connectionRemote(deps, remote.fetchUrl)) return remote;
+    const now = effective.get(remote.name);
+    const redirectedTo = redirect(remote.fetchUrl, now?.fetchUrl);
+    const pushRedirectedTo = redirect(remote.pushUrl, now?.pushUrl);
+    return { ...remote, redirectedTo, pushRedirectedTo };
   });
 }
 
-export const handleGitRemotes = gitHttpReadHandler(readGitRemotes);
+export const handleGitRemotes = gitHttpReadHandler((ctx, deps, options) =>
+  remotesRead(ctx, deps, options, true),
+);
 /** Not the summary: clients share its cached read, so one that leaves must not end it. */
 export const handleHttpGitRemotes = withGitReadCancellation(handleGitRemotes);
 
-export async function readGitRemotes(
+/** The list alone, without the redirects the person's global configuration adds for the window. */
+export function readGitRemotes(
   ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions?: GitRouteOptions,
+): Promise<RouteResult> {
+  return remotesRead(ctx, deps, rawOptions, false);
+}
+
+async function remotesRead(
+  ctx: GitReadRequest,
+  deps: UiHandlerDeps,
+  rawOptions: GitRouteOptions | undefined,
+  redirects: boolean,
 ): Promise<RouteResult> {
   return runFilesHandler(async () => {
     const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
@@ -666,8 +695,9 @@ export async function readGitRemotes(
         repositoryRoot: repo.repositoryRoot,
         state: "available",
         available: true,
-        remotes: (
-          await withRedirects(repo, options, parseRemotes(result.stdout), ctx.correlationId)
+        remotes: (redirects
+          ? await withRedirects(deps, repo, options, parseRemotes(result.stdout), ctx.correlationId)
+          : parseRemotes(result.stdout)
         ).map((remote) => withGitHubRepository(deps, remote, recorderFor)),
         truncated: result.truncated,
       } satisfies GitRemotesResponse),

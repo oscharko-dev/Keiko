@@ -630,8 +630,7 @@ const CLONE_FAILURE: Readonly<Record<Exclude<GitRemoteFailureReason, "none">, Cl
     "transport-unavailable": {
       status: 409,
       code: "GIT_CLONE_FAILED",
-      message:
-        "Git could not use the proxy, certificate or address rewrite settings for this address. No transfer started. A rewrite rule that carries a password is not supported.",
+      message: "Git could not use the proxy or certificate settings. No transfer started.",
     },
     "credential-discovery-unavailable": {
       status: 409,

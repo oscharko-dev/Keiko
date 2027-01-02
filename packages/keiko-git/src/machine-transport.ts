@@ -184,8 +184,19 @@ function policySource(governed: unknown, count: number): GitTransportSource {
   return count === 0 ? "none" : "git-config";
 }
 
-function validateTarget(url: string): void {
-  if (!URL.canParse(url) || /[\s\\\0]/u.test(url) || new URL(url).password !== "") refused();
+// A password is accepted only in the address a rewrite of the person's own configuration names.
+function validateTarget(url: string, rewritten: boolean): void {
+  if (!URL.canParse(url) || /[\s\\\0]/u.test(url)) refused();
+  if (!rewritten && new URL(url).password !== "") refused();
+}
+
+// Settings are keyed without the password, which only the one rewrite rule needs.
+function withoutPassword(url: string): { readonly key: string; readonly secrets: string[] } {
+  const parsed = new URL(url);
+  if (parsed.password === "") return { key: url, secrets: [] };
+  const secrets = [parsed.password, decodeURIComponent(parsed.password)];
+  parsed.password = "";
+  return { key: parsed.href, secrets };
 }
 
 async function forDestination(
@@ -196,9 +207,10 @@ async function forDestination(
 ): Promise<MachineSettings> {
   const { url, alias } = target;
   if (!/^https?:\/\//iu.test(url)) return { env: {}, configArgs: [], secrets: [], source: "none" };
-  validateTarget(url);
-  const governed = policy.governed?.(url);
-  const values = readHttp(await read(["--get-urlmatch", "http", url]));
+  validateTarget(url, target.rewrittenFrom !== undefined);
+  const { key } = withoutPassword(url);
+  const governed = policy.governed?.(key);
+  const values = readHttp(await read(["--get-urlmatch", "http", key]));
   const remote = await remoteProxy(read, alias);
   if (remote !== undefined) values.set("proxy", remote);
   applyGoverned(values, governed);
@@ -215,9 +227,10 @@ function explicitEntries(
   source: GitTransportSource,
 ): MachineSettings {
   const proxy = values.get("proxy") ?? "";
-  const secrets = proxySecrets(proxy);
+  const { key, secrets: passwords } = withoutPassword(url);
+  const secrets = [...proxySecrets(proxy), ...passwords];
   const entries: Record<string, string> = {};
-  for (const [name, value] of values) entries[`http.${url}.${name}`] = validate(name, value, env);
+  for (const [name, value] of values) entries[`http.${key}.${name}`] = validate(name, value, env);
   if (dispatchAlias !== undefined) entries[`remote.${dispatchAlias}.proxy`] = proxy;
   if (rewrittenFrom !== undefined) entries[`url.${url}.insteadOf`] = safeValue(rewrittenFrom);
 
@@ -283,7 +296,10 @@ function reportTransport(
   source: GitTransportSource,
   targets: readonly GitTransportTarget[],
 ): void {
-  const added = targets.filter((target) => target.rewrittenFrom !== undefined).length;
+  // Only an HTTP(S) transfer is handed a rule; any other one applies the person's rules itself.
+  const added = targets.filter(
+    (target) => target.rewrittenFrom !== undefined && /^https?:\/\//iu.test(target.url),
+  ).length;
   policy?.report?.(source, targets.length, added);
 }
 

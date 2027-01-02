@@ -709,4 +709,34 @@ describe("the person's address rewrites", () => {
     expect(result.transportSource).toBe("unavailable");
     expect(requests).toEqual([]);
   });
+
+  it("clones through a conditional rule of the destination's place, as Git does", async () => {
+    const work = join(root, "work").replaceAll("\\", "/");
+    mkdirSync(work);
+    writeFileSync(join(root, "work-rules"), `[url "${url}"]\n insteadOf = ${old}\n`);
+    rules(
+      `[includeIf "gitdir:${work}/"]\n path = ${join(root, "work-rules").replaceAll("\\", "/")}`,
+    );
+    const result = await defaultGitNetworkProcessRunner(["clone", "--", old, join(work, "dest")], {
+      ...options,
+      cwd: work,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(requests[0]).toContain(url + "/info/refs");
+  });
+
+  it("follows a rewrite whose address carries a token, without showing it", async () => {
+    const signed = url.replace("://", "://person:fixture-token@");
+    rules(`[url "${signed}"]\n insteadOf = ${old}`);
+    fixtureGit("remote", "set-url", "origin", old);
+    const redirects: string[] = [];
+    const result = await defaultGitNetworkProcessRunner(["ls-remote", "origin"], {
+      ...options,
+      cwd: repo,
+      onRedirect: (address) => redirects.push(address),
+    });
+    expect(result.exitCode).toBe(0);
+    expect(requests[0]).toContain("/info/refs");
+    expect(JSON.stringify([result, redirects])).not.toContain("fixture-token");
+  });
 });

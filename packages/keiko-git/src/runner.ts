@@ -14,9 +14,8 @@ import {
 } from "./effective-destination.js";
 import { resolveMachineTransport, type GitTransportTarget } from "./machine-transport.js";
 import { classifyGitRemoteFailure } from "./classify.js";
-import { dirname, isAbsolute, join } from "node:path";
-import { lstat, mkdtemp, realpath, rm } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { isAbsolute, join } from "node:path";
+import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { StringDecoder } from "node:string_decoder";
 import {
@@ -1471,18 +1470,21 @@ function destinationRead(env: NodeJS.ProcessEnv, options: GitProcessOptions): De
     run(query, { ...options, onOutput: undefined, maxBytes: 16384, stallTimeoutMs: undefined });
 }
 
-// `git clone` reads no repository around the folder it runs in, so neither does this lookup.
+// `git clone` reads no repository around the folder it runs in, only the new one. The lookup runs in
+// an empty repository beside the destination, so conditional rules of that place apply as in Git.
 async function cloneDestination(
   address: string,
   env: NodeJS.ProcessEnv,
   options: GitProcessOptions,
 ): ReturnType<typeof addressDestination> {
-  const folder = await mkdtemp(join(await realpath(tmpdir()), "keiko-git-address-"));
+  const folder = await mkdtemp(join(options.cwd, ".keiko-address-")).catch(() => undefined);
+  if (folder === undefined) return undefined;
   try {
-    const neutral = { ...env, GIT_CEILING_DIRECTORIES: dirname(folder) };
-    return await addressDestination(destinationRead(neutral, { ...options, cwd: folder }), address);
+    const inside = destinationRead(env, { ...options, cwd: folder });
+    const made = await inside(["init", "-q", "--template="]);
+    return made.exitCode === 0 ? await addressDestination(inside, address) : undefined;
   } finally {
-    await rm(folder, { recursive: true, force: true });
+    await rm(folder, { recursive: true, force: true }).catch(() => undefined);
   }
 }
 
