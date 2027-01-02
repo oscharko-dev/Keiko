@@ -31,6 +31,7 @@ import { buildGitDeliveryEvidenceRecord } from "./git-mutation-evidence.js";
 import { GIT_MUTATION_ALLOWED_SUBCOMMANDS } from "./git-mutation-adapter.js";
 import { readGitWorktreeSnapshot } from "./git-worktree-snapshot-node.js";
 import { createNodeGitPublishAdapter } from "./git-publish-node.js";
+import { createNodeGitWorktreeAdapter } from "./git-worktree-adapter.js";
 import { defaultResolveExecutable, nodeSpawnFn, type SpawnFn } from "./exec.js";
 import { GOVERNED_GIT_REMOTE_SANDBOX_POLICY } from "./types.js";
 import { prepareGitHubPushAuthentication } from "./git-push-cli-regression/_support.js";
@@ -1664,5 +1665,28 @@ describe("a snapshot read and hooks from Git configuration", () => {
       processEnv: { PATH: process.env.PATH ?? "" },
     });
     expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("a new task worktree and hooks of the repository", () => {
+  it("runs neither a folder hook nor one from Git configuration", async () => {
+    const folder = join(work, "..", "folder-hook-ran");
+    const configured = join(work, "..", "config-hook-ran");
+    writeFileSync(join(work, ".git", "hooks", "post-checkout"), `#!/bin/sh\ntouch '${folder}'\n`, {
+      mode: 0o755,
+    });
+    git(work, ["config", "hook.probe.event", "reference-transaction"]);
+    git(work, ["config", "hook.probe.command", `touch '${configured}' #`]);
+    const added = await createNodeGitWorktreeAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+    }).addWorktree({
+      worktreePath: join(work, "..", "task"),
+      taskBranch: "task/one",
+      baseRef: "feat/x",
+    });
+    expect(added.ok).toBe(true);
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(configured)).toBe(false);
   });
 });

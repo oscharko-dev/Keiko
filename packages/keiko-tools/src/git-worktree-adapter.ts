@@ -18,6 +18,7 @@
 // `listWorktrees` parses `--porcelain` output into structured entries whose paths stay in-process for
 // idempotency and drift inference and are never persisted into evidence (mirrors `readStagedPaths`).
 
+import { HOOKS_OFF_SETTINGS } from "@oscharko-dev/keiko-git";
 import { isAbsolute, resolve } from "node:path";
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import type { CommandResult, CommandRule, SandboxPolicy } from "./types.js";
@@ -375,6 +376,8 @@ function structuredCommandEnvironment(
 export function withCheckoutConfig(policy: SandboxPolicy): SandboxPolicy {
   const entries: [string, string][] = [["core.autocrlf", "false"]];
   if (process.platform === "win32") entries.push(["core.longpaths", "true"]);
+  // A checkout runs no hook of the repository or of any configuration file.
+  entries.push(...HOOKS_OFF_SETTINGS.map(([key, value]): [string, string] => [key, value]));
   // A policy that already pins GIT_CONFIG_* keeps its entries; ours are appended after them, so the
   // checkout settings are never dropped. An unreadable count is left alone rather than guessed.
   const existing = policy.pinnedEnv?.GIT_CONFIG_COUNT;
