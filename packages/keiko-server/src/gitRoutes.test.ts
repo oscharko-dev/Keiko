@@ -3859,7 +3859,7 @@ describe("GET /api/git/remotes with a redirected address", () => {
         ctx(`/api/git/remotes?root=${encodeURIComponent(repo)}`),
         {
           ...deps(defaultGitProcessRunner),
-          ...(unreadableGitHubServer("https://git.example.test", ["acme/app"]) as object),
+          ...(unreadableGitHubServer("https://git.example.test") as object),
           gitRouteOptions: { runner: defaultGitProcessRunner },
         },
       );
