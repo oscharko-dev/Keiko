@@ -31,6 +31,30 @@ it("keeps only selected, unambiguous Jira labels and handles repeated ids across
   expect(preview.snapshot()).toEqual([["customfield_5", "502", "502"]]);
 });
 
+it("shows only the selected sprint name for a numeric Jira value", () => {
+  const preview = approvalChoices();
+  preview.collect(
+    [
+      {
+        id: "customfield_42",
+        name: "Sprint",
+        required: false,
+        hasDefaultValue: false,
+        richText: false,
+        operations: ["set"],
+        kind: "opaque",
+        sprintReference: true,
+        reviewChoices: [
+          { id: "502", label: "Logistics" },
+          { id: "503", label: "502" },
+        ],
+      },
+    ],
+    { customfield_42: 502 },
+  );
+  expect(preview.snapshot()).toEqual([["customfield_42", "502", "Logistics"]]);
+});
+
 it("uses the supplied account display name and keeps unidentified users visible", () => {
   const preview = approvalChoices();
   preview.collect(

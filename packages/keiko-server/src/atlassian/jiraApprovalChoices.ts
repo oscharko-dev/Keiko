@@ -31,9 +31,11 @@ function selected(value: unknown): string[] {
   );
 }
 
-function displayName(choices: readonly JiraFieldReference[], id: string): string {
+function displayName(choices: readonly JiraFieldReference[], id: string, sprint: boolean): string {
   const matches = choices.filter((choice) =>
-    [choice.id, choice.accountId, choice.name, choice.label].includes(id),
+    sprint
+      ? choice.id === id
+      : [choice.id, choice.accountId, choice.name, choice.label].includes(id),
   );
   const label = matches[0]?.label ?? matches[0]?.name;
   if (matches.length !== 1 || !isJiraApprovalProjectName(label)) return id;
@@ -46,7 +48,7 @@ function choicesOf(
   field: JiraFieldMetadata,
   ids: readonly string[],
 ): readonly JiraFieldReference[] {
-  const values = field.allowedValues ?? [];
+  const values = field.reviewChoices ?? field.allowedValues ?? [];
   const parent = values.find((choice) => choice.id === ids[0]);
   return parent?.children === undefined ? values : [...values, ...parent.children];
 }
@@ -81,7 +83,7 @@ export function approvalChoices(redact: (text: string) => unknown = (text) => te
         const ids = Array.isArray(raw) ? raw.flatMap(selected) : selected(raw);
         const choices = choicesOf(field, ids);
         for (const id of ids) {
-          keep(field.id, id, displayName(choices, id));
+          keep(field.id, id, displayName(choices, id, field.sprintReference === true));
         }
       }
     },

@@ -184,6 +184,40 @@ function field(
     ...extra,
   };
 }
+it("retains offered sprint names for review without constraining opaque writes", () => {
+  const id = "customfield_42";
+  const parsed = parseJiraFieldMetadata([
+    field(id, "array", {
+      schema: { type: "array", items: "json", custom: "com.pyxis.greenhopper.jira:gh-sprint" },
+      allowedValues: [{ id: 502, name: "Logistics" }],
+    }),
+  ]);
+  if (!parsed.ok) throw new TypeError("Missing sprint field");
+  expect(parsed.fields[0]).toMatchObject({
+    kind: "opaque",
+    sprintReference: true,
+    reviewChoices: [{ id: "502", label: "Logistics" }],
+  });
+  expect(validateJiraFieldChanges(parsed.fields, { [id]: 503 }, "edit", "cloud").ok).toBe(true);
+});
+
+it.each(
+  [
+    [{ id: 1.5, name: "Invalid" }],
+    [{ id: "7", name: "" }],
+    Array(501).fill({ id: 1, name: "Large" }),
+  ].map((allowedValues) => ({ allowedValues })),
+)("omits malformed or oversized sprint directories", ({ allowedValues }) => {
+  const parsed = parseJiraFieldMetadata([
+    field("customfield_42", "array", {
+      schema: { type: "array", items: "json", custom: "com.pyxis.greenhopper.jira:gh-sprint" },
+      allowedValues,
+    }),
+  ]);
+  if (!parsed.ok) throw new TypeError("Missing sprint field");
+  expect(parsed.fields[0]).not.toHaveProperty("reviewChoices");
+});
+
 const metadata = [
   field("summary", "string", { required: true }),
   field("description", "string"),
