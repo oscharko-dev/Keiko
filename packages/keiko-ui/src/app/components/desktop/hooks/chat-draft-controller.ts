@@ -178,11 +178,7 @@ export class ChatDraftController {
 
   private requiresAcknowledgement(entry: DraftEntry): boolean {
     // Reverting to the observed base while a different write is pending still owes a second CAS.
-    return (
-      dirty(entry) ||
-      entry.phase === "saving" ||
-      (this.surface === "git-commit" && entry.pending && entry.edited)
-    );
+    return dirty(entry) || entry.phase === "saving" || (entry.pending && entry.edited);
   }
 
   firstUnsavedKey(matches: (key: string) => boolean = () => true): string | undefined {
@@ -192,10 +188,8 @@ export class ChatDraftController {
   }
 
   flush(): void {
-    for (const [chatId, entry] of this.entries) {
-      if (entry.timer !== undefined) clearTimeout(entry.timer);
-      entry.timer = undefined;
-      void this.save(chatId);
-    }
+    // A flush must follow an in-flight write or first read with the latest revision immediately.
+    // The close path already drains these operations without racing another compare-and-swap.
+    void this.prepareClose();
   }
 }
