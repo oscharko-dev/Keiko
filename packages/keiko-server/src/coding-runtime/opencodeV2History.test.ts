@@ -4730,13 +4730,24 @@ describe("a native edit the runtime refused because the file is not UTF-8", () =
   // arguments (the model is asked to call the tool again) as a closed class of its own.
   it.each([
     ["the not-UTF-8 refusal", errored(refusal), 0],
-    ["a Windows sharing violation", errored("Unable to edit PRIVATE_FILE: EBUSY: file in use"), 0],
     ["a call the runtime refused for its arguments", errored(argumentRefusal), 1],
     ["a message that is not text", errored(42), 0],
   ])("counts %s as a failed native call", (_name, state, argumentErrors) => {
     const { line } = project(state);
     expect(line).toMatchObject({ toolErrorCount: 1 });
     expect(line?.toolArgumentErrorCount).toBe(argumentErrors === 0 ? undefined : argumentErrors);
+    expect(JSON.stringify(line)).not.toContain("PRIVATE_FILE");
+  });
+
+  it("projects a native sharing error to the edit step and only its count to the log", () => {
+    const message = "Unable to edit PRIVATE_FILE: EBUSY: file in use";
+    const { signals, line } = project(errored(message));
+    expect(signals[0]).toMatchObject({
+      tool: "edit",
+      state: "failed",
+      presentation: { failureOrigin: "tool-error", errorText: { text: message, truncated: false } },
+    });
+    expect(line).toMatchObject({ toolErrorCount: 1 });
     expect(JSON.stringify(line)).not.toContain("PRIVATE_FILE");
   });
 

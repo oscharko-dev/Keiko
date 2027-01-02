@@ -1505,6 +1505,31 @@ describe("tool rows name what they worked on", () => {
     expect(detailRequest).toHaveBeenCalledTimes(2);
   });
 
+  it("keeps busy-file advice when a failed edit with omitted details is folded", async () => {
+    const text = "Unable to edit example.txt: EBUSY: resource busy or locked, open";
+    detailRequest.mockResolvedValueOnce({
+      schemaVersion: "1",
+      detail: {
+        schemaVersion: "1",
+        runId: "run-1",
+        callId: "busy-edit",
+        errorText: { text, truncated: false },
+      },
+    });
+    const edit = native("busy-edit", "edit", {
+      relativePath: "example.txt",
+      failureOrigin: "tool-error",
+      detailOmitted: true,
+    });
+    const entry = row(renderTools([{ ...edit, state: "failed" }]), 0);
+    expect(await within(entry).findByText(text)).toBeInTheDocument();
+    expect(entry).toHaveTextContent("The file is busy");
+    toggleToolRow(entry, false);
+    expect(entry.querySelector("summary")).toHaveTextContent("The file is busy");
+    expect(entry).not.toHaveTextContent(text);
+    expect(detailRequest).toHaveBeenCalledOnce();
+  });
+
   it("does not refresh an in-flight older preview after the file row closes", async () => {
     let finishOldRead: (() => void) | undefined;
     detailRequest.mockImplementationOnce(

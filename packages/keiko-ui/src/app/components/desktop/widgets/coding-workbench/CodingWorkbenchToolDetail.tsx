@@ -174,7 +174,7 @@ export function ToolFailureExplanation({
  */
 function leftoverFile(tool: CodingSafeActivityTool): string | undefined {
   const facts = tool.presentation;
-  if (facts?.failureOrigin !== "keiko-refused") return undefined;
+  if (facts === undefined || !isRefusedEdit(tool)) return undefined;
   const heldUp =
     facts.refusalReason === undefined || facts.refusalReason === "EDIT_WRITE_NOT_APPLIED";
   return heldUp ? facts.affectedRelativePath : undefined;
@@ -270,11 +270,10 @@ function nativeEditError(message: string | undefined): "editBusy" | "editUnknown
   return message.includes(": ") ? undefined : "editUnknown";
 }
 
-export function hasEditGuidance(tool: CodingSafeActivityTool): boolean {
+export function isRefusedEdit(tool: CodingSafeActivityTool): boolean {
   return (
-    (tool.presentation?.failureOrigin === "keiko-refused" &&
-      tool.presentation.refusalReason !== undefined) ||
-    nativeEditHint(tool) !== undefined
+    tool.presentation?.failureOrigin === "keiko-refused" &&
+    tool.presentation.refusalReason !== undefined
   );
 }
 
@@ -286,7 +285,7 @@ export function foldedEditGuidance(
   const facts = tool.presentation;
   const hint = nativeEditHint(tool);
   if (hint !== undefined) return t(`codingWorkbench.activity.${hint}`);
-  if (facts?.failureOrigin !== "keiko-refused") return undefined;
+  if (facts === undefined || !isRefusedEdit(tool)) return undefined;
   return namedFileLead(tool, t) ?? editFailureLead(facts, t);
 }
 

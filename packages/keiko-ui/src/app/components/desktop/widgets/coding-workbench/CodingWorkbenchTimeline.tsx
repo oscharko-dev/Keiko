@@ -112,7 +112,7 @@ import {
   CommandError,
   CommandOutput,
   foldedEditGuidance,
-  hasEditGuidance,
+  isRefusedEdit,
   moveRowFocus,
   opensWithFailure,
   ToolDuration,
@@ -387,12 +387,16 @@ function useShownTool(
   // The reader publishes "reading" synchronously, including queued demand. A
   // missing entry after that means its metadata also aged out of the bounded cache.
   const state = requested ? (shown ?? RELEASED) : undefined;
+  // Folding an edit releases demand. Its current cached diagnostic still explains the
+  // failure in the summary, without another read or a preview from an earlier revision.
+  const source =
+    demand === "closed" && feedTool.tool === "edit" && feedTool.state === "failed" ? shown : state;
   return useMemo(
     () => ({
-      tool: state?.status === "read" ? withToolDetail(feedTool, state.detail) : feedTool,
+      tool: source?.status === "read" ? withToolDetail(feedTool, source.detail) : feedTool,
       detail: state,
     }),
-    [feedTool, state],
+    [feedTool, source, state],
   );
 }
 
@@ -2346,7 +2350,7 @@ function useStepRow(props: ToolRowProps): ToolRowLayout &
   } {
   const layout = useToolRowLayout(props);
   const { item } = props;
-  const deferred = isFileChangeTool(item.tool) || hasEditGuidance(item.tool);
+  const deferred = isFileChangeTool(item.tool) || isRefusedEdit(item.tool);
   const automatic = opensWithFailure(layout.origin) || opensToReason(item.tool, layout.shownState);
   const fileAutoOpen = deferred && automatic;
   const [disclosure, setDisclosure] = useState({ automatic: fileAutoOpen, open: fileAutoOpen });
