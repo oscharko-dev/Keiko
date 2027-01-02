@@ -3953,6 +3953,7 @@
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchNativeActionReview",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchNativeEditReview",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchPanelTitle",
+    "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchPlaceMore",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchProgress",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchProtectionNotice",
     "keiko-ui/app/components/desktop/widgets/coding-workbench/CodingWorkbenchQuestions",

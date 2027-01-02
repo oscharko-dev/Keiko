@@ -289,9 +289,7 @@ test("keeps the empty Workbench input at its resting height on a narrow window @
     .toBeLessThanOrEqual(restingHeight);
   await expect(input).toBeInViewport({ ratio: 1 });
   await input.fill("One\nTwo\nThree\nFour\nFive");
-  await expect
-    .poll(async () => (await input.boundingBox())?.height)
-    .toBeGreaterThan(restingHeight);
+  await expect.poll(async () => (await input.boundingBox())?.height).toBeGreaterThan(restingHeight);
   await input.clear();
   await expect
     .poll(async () => (await input.boundingBox())?.height)
