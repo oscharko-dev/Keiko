@@ -9,6 +9,7 @@
 //   * AC5 — push execution cannot bypass the gateway: blocked attempts execute nothing yet still record
 //           content-free evidence for allowed AND blocked outcomes.
 
+import { CommandCapacityError } from "@oscharko-dev/keiko-security/errors/tools";
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import type { ServerLogEvent, ServerLogSink } from "../observability/index.js";
 import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
@@ -321,6 +322,31 @@ describe("push routes — central enforcement", () => {
         error: { code: "GIT_DELIVERY_PUSH_WORKTREE_UNAVAILABLE" },
       });
     }
+  });
+
+  it("says Keiko is busy, not that the repository failed, when the command bound is full", async () => {
+    mkdirSync(join(projectId, ".git"));
+    await closeServer();
+    const activity = captureActivityLog();
+    const handler = createHandlePushPreview({
+      execution: seams({
+        snapshotReader: () =>
+          Promise.reject(new CommandCapacityError("Windows termination capacity exhausted", "git")),
+        activityLog: activity.sink,
+      }),
+    });
+    const res = await handler(ctxFor(PREVIEW, pushBody({ setUpstreamTracking: true })), deps());
+    expect(res.status).toBe(409);
+    expect(res.body).toMatchObject({ error: { code: "GIT_DELIVERY_BUSY" } });
+    expect(activity.events).toContainEqual(
+      expect.objectContaining({
+        op: "git.delivery.mutation.failed",
+        errorKind: "unavailable",
+        extra: expect.objectContaining({
+          failureKind: "command-capacity-unavailable",
+        }) as unknown,
+      }),
+    );
   });
 
   it("says the read failed, not that a repository is missing, when `.git` is there", async () => {

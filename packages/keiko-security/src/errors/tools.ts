@@ -56,6 +56,10 @@ export class CommandDeniedError extends ToolError {
   }
 }
 
+// Refused because Keiko's own bound on running commands was full for the whole wait: nothing is
+// wrong with the command or the repository, and trying again later can succeed.
+export class CommandCapacityError extends CommandDeniedError {}
+
 // The command exceeded its wall-time budget and was terminated.
 export class CommandTimeoutError extends ToolError {
   readonly code = TOOL_CODES.COMMAND_TIMEOUT;

@@ -41,7 +41,12 @@ import {
 } from "./exec.js";
 import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
 import { eachInSequence } from "./sequential.js";
-import { CommandCancelledError, CommandDeniedError, CommandTimeoutError } from "./errors.js";
+import {
+  CommandCancelledError,
+  CommandCapacityError,
+  CommandDeniedError,
+  CommandTimeoutError,
+} from "./errors.js";
 import { isSafeGitRefName } from "./git-worktree-adapter.js";
 import type { GitStageFile } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import type { GitHeadState } from "./git-head-state.js";
@@ -675,6 +680,16 @@ async function runRead(
   return result.stdout;
 }
 
+// A refusal by Keiko's own command bound says nothing about the repository and goes up as itself.
+// Otherwise the cause tells a cancelled caller from a refused or failed start; the log carries its
+// class.
+function readSpawnError(argv: readonly string[], error: unknown): Error {
+  if (error instanceof CommandCapacityError) return error;
+  return new GitWorktreeReadError(`git ${argv[0] ?? "?"} failed to run`, "spawn-failed", {
+    cause: error,
+  });
+}
+
 async function runReadResult(
   ctx: ReadContext,
   argv: readonly string[],
@@ -712,10 +727,7 @@ async function runReadResult(
       runDeps,
     );
   } catch (error) {
-    // The cause tells a cancelled caller from a refused or failed start; the log carries its class.
-    throw new GitWorktreeReadError(`git ${argv[0] ?? "?"} failed to run`, "spawn-failed", {
-      cause: error,
-    });
+    throw readSpawnError(argv, error);
   }
   if (result.truncated)
     throw new GitWorktreeReadError("git inspection output was truncated", "truncated");
@@ -1884,7 +1896,8 @@ export async function readStagedConflictMarkerFileCount(
       },
       ctx.runDeps,
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof CommandCapacityError) throw error;
     throw new GitWorktreeReadError("git diff --check failed to run");
   }
   // TRUNCATION FIRST, before the exit code is read — this reader FAILED OPEN without it, and it

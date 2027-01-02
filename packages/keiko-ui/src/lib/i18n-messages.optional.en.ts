@@ -4232,6 +4232,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.send.pr-refused.title": "The server refused this pull request",
   "gitClientWindow.send.pr-refused.body":
     "No pull request was created. Check your access, the title and the branches, then try again.",
+  "gitClientWindow.send.keiko-busy.title": "Keiko is still busy with other Git work",
+  "gitClientWindow.send.keiko-busy.body": "Nothing was sent. Try again in a moment.",
   "gitClientWindow.send.server-busy.title": "The server takes no more requests right now",
   "gitClientWindow.send.server-busy.body":
     "No pull request was created. Wait a few minutes, then try again.",

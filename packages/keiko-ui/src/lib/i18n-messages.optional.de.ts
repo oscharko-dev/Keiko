@@ -4453,6 +4453,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.send.pr-refused.title": "Der Server hat diesen Pull Request abgelehnt",
   "gitClientWindow.send.pr-refused.body":
     "Es wurde kein Pull Request erstellt. Prüfe deinen Zugriff, den Titel und die Branches und versuche es dann erneut.",
+  "gitClientWindow.send.keiko-busy.title": "Keiko ist noch mit anderen Git-Aufgaben beschäftigt",
+  "gitClientWindow.send.keiko-busy.body": "Es wurde nichts gesendet. Versuche es gleich erneut.",
   "gitClientWindow.send.server-busy.title": "Der Server nimmt gerade keine Anfragen mehr an",
   "gitClientWindow.send.server-busy.body":
     "Es wurde kein Pull Request erstellt. Warte ein paar Minuten und versuche es dann erneut.",

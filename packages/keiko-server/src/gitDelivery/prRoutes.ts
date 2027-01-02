@@ -82,6 +82,7 @@ import {
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryWorktreeErrorCode,
   type PreparedGitDeliveryRequest,
+  busyRefusal,
 } from "./requestPreparation.js";
 import { withGitSendingSwitch } from "./sendingSwitch.js";
 
@@ -314,7 +315,7 @@ function unreadableWorktree(
       error,
       correlationId,
     );
-  return PR_REQUEST_ERRORS.worktreeUnavailable;
+  return busyRefusal(error) ?? PR_REQUEST_ERRORS.worktreeUnavailable;
 }
 
 type PrRoute = Omit<
@@ -550,8 +551,8 @@ async function dispatchGovernedPr(input: GovernedPrDispatch): Promise<RouteResul
     // gate would have returned, not a 200 that projects the stand-in as a retryable internal failure.
     if (denialCapture.result !== undefined) return denialCapture.result;
     return { status: 200, body: deps.redactor(gitDeliveryPrExecuteResponse(result)) };
-  } catch {
-    return PR_REQUEST_ERRORS.worktreeUnavailable;
+  } catch (error) {
+    return busyRefusal(error) ?? PR_REQUEST_ERRORS.worktreeUnavailable;
   }
 }
 

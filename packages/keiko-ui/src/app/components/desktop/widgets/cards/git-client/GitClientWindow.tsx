@@ -697,6 +697,8 @@ function failPush(context: SyncExecutionContext, input: PushInput, error: unknow
     settlePushNotice(context, input, "no-answer", true);
   else if (error instanceof ApiError && error.code === REPOSITORY_READ_FAILED)
     settlePushNotice(context, input, "repository-unread", false);
+  else if (error instanceof ApiError && error.code === "GIT_DELIVERY_BUSY")
+    settlePushNotice(context, input, "keiko-busy", false);
   else failSync(context, error);
 }
 

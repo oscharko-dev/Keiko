@@ -7,6 +7,7 @@
 // generic shell, no terminal-allowlist widening. The git Node effect (adapter + reader) is injected
 // via seams so route tests run deterministically against a fake repository.
 
+import { CommandCapacityError } from "@oscharko-dev/keiko-security/errors/tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type {
   CommandTerminationEvidence,
@@ -2123,7 +2124,9 @@ function writeGitDeliveryMutationFailure(
   includeErrorStructure: boolean,
   signingReadFailure?: GitCommitSigningReadFailure,
 ): void {
-  const failureKind = errorKindOf(error);
+  // A full command bound is not a denied command: it passes, and the log names it apart.
+  const failureKind =
+    error instanceof CommandCapacityError ? "command-capacity-unavailable" : errorKindOf(error);
   const frames = keikoStackFrames(error);
   const chain = causeChain(error);
   log.write(

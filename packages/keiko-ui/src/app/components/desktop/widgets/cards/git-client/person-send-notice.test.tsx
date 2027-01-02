@@ -47,6 +47,7 @@ const REASONS: readonly PersonSendReason[] = [
   "pr-exists",
   "pr-refused",
   "server-busy",
+  "keiko-busy",
   "not-created",
   "not-updated",
   "unconfirmed",

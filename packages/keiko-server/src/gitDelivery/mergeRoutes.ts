@@ -68,6 +68,7 @@ import {
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryWorktreeErrorCode,
   type GitDeliveryValidation,
+  busyRefusal,
 } from "./requestPreparation.js";
 import { githubOriginDigest, type GitHubRepositoryOrigin } from "../github/repositoryOrigin.js";
 import type { GitDeliveryDeliveredPullRequestAdmission } from "./runBoundAuthority.js";
@@ -445,8 +446,8 @@ async function dispatchGovernedMerge(input: GovernedMergeDispatch): Promise<Rout
     if (guards.authorityDenialCapture.result !== undefined)
       return guards.authorityDenialCapture.result;
     return { status: 200, body: deps.redactor(gitDeliveryMergeExecuteResponse(result)) };
-  } catch {
-    return MERGE_REQUEST_ERRORS.worktreeUnavailable;
+  } catch (error) {
+    return busyRefusal(error) ?? MERGE_REQUEST_ERRORS.worktreeUnavailable;
   }
 }
 

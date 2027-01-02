@@ -68,6 +68,7 @@ import {
   type GitDeliveryAuthorityContinuityDenialCapture,
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryWorktreeErrorCode,
+  busyRefusal,
 } from "./requestPreparation.js";
 import {
   createTrustedGitDeliveryBranchProtectionReader,
@@ -248,6 +249,8 @@ function isInsideRepository(folder: string): boolean {
 
 /** What the person or run is told; only a failed read may say that nothing was sent. */
 function failedPushResult(workspace: WorkspaceInfo, error: unknown): RouteResult {
+  const busy = busyRefusal(error);
+  if (busy !== undefined) return busy;
   return isSnapshotReadFailure(error) && isInsideRepository(workspace.root)
     ? REPOSITORY_READ_FAILED
     : PUSH_REQUEST_ERRORS.worktreeUnavailable;

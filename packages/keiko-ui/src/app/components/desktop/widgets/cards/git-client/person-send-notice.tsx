@@ -31,6 +31,7 @@ export type PersonSendReason =
   | "pr-exists"
   | "pr-refused"
   | "server-busy"
+  | "keiko-busy"
   | "not-created"
   | "not-updated"
   | "unconfirmed"
@@ -85,6 +86,7 @@ const REASONS: Readonly<Record<WordedReason, ReasonView>> = {
   "pr-exists": { tone: "info" },
   "pr-refused": { tone: "warn", step: "tryAgain" },
   "server-busy": { tone: "warn", step: "tryAgain" },
+  "keiko-busy": { tone: "warn", step: "tryAgain" },
   "not-created": { tone: "danger", step: "tryAgain" },
   "not-updated": { tone: "danger", step: "tryAgain" },
   unconfirmed: { tone: "warn" },
