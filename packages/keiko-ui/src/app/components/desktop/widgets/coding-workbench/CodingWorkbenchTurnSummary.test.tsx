@@ -437,10 +437,14 @@ describe("the result card", () => {
           cause === "github-origin-required" ? /origin.*GitHub/u : /GitHub connection/u,
         );
         expect(line).toHaveAttribute("data-tone", "warning");
-        fireEvent.click(within(line).getByRole("button", { name: "What to do" }));
-        expect(line).toHaveTextContent(
-          cause === "github-origin-required" ? /origin in Git/u : /Knowledge Pods/u,
-        );
+        const help = cause === "github-origin-required" ? /origin in Git/u : /Knowledge Pods/u;
+        const button = within(line).getByRole("button", { name: "What to do" });
+        expect(button).toHaveAttribute("aria-expanded", "false");
+        const guidance = within(line).getByText(help);
+        expect(guidance).not.toBeVisible();
+        fireEvent.click(button);
+        expect(button).toHaveAttribute("aria-expanded", "true");
+        expect(guidance).toBeVisible();
         expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       },
     );

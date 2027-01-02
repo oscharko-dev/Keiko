@@ -629,20 +629,19 @@ describe("CodingWorkbenchTimeline", () => {
     expect(passed).toHaveTextContent("The check passed.");
   });
 
-  it.each([
-    ["verified-commit-required", "verified commit for this run"],
-    ["github-origin-required", "origin remote must point"],
-    ["github-connection-required", "GitHub connection for this repository"],
-  ] as const)("names the failed delivery prerequisite %s", (gitOutcome, sentence) => {
+  function failedDelivery(
+    name: string,
+    presentation: NonNullable<CodingSafeActivityTool["presentation"]>,
+  ): HTMLElement {
     const feed = feedWithGitOutcomes();
     const tool = {
       callId: "delivery-1",
-      tool: gitOutcome === "verified-commit-required" ? "keiko_git_push" : "keiko_pull_request",
+      tool: name,
       state: "failed",
       occurredAt: AT,
-      presentation: { gitOutcome, bridgeDurationMs: 9 },
+      presentation: { ...presentation, bridgeDurationMs: 9 },
     } as const;
-    const { container } = render(
+    return render(
       <Timeline
         active
         events={[]}
@@ -652,9 +651,33 @@ describe("CodingWorkbenchTimeline", () => {
         })}
         questions={IDLE_QUESTIONS}
       />,
+    ).container;
+  }
+
+  it.each([
+    ["verified-commit-required", "verified commit for this run"],
+    ["github-origin-required", "origin remote must point"],
+    ["github-connection-required", "GitHub connection for this repository"],
+  ] as const)("names the failed delivery prerequisite %s", (gitOutcome, sentence) => {
+    const name =
+      gitOutcome === "verified-commit-required" ? "keiko_git_push" : "keiko_pull_request";
+    const container = failedDelivery(name, { gitOutcome });
+    expect(container.querySelector("[data-tool-state]")).toHaveAttribute(
+      "data-tool-state",
+      "not-done",
     );
     expect(container).toHaveTextContent(sentence);
     expect(container).not.toHaveTextContent("The tool could not complete this step.");
+  });
+
+  it.each([
+    [{ gitOutcome: "waiting-for-approval" }, "failed"],
+    [{ gitOutcome: "prepared" }, "failed"],
+    [{}, "failed"],
+    [{ gitOutcome: "verified-commit-required", exitCode: 1 }, "exited"],
+  ] as const)("shows a failed push with %j as %s", (presentation, state) => {
+    const container = failedDelivery("keiko_git_push", presentation);
+    expect(container.querySelector("[data-tool-state]")).toHaveAttribute("data-tool-state", state);
   });
 
   // Lab U-24: a task branch refused as not-on-base read the generic policy sentence. Each closed
