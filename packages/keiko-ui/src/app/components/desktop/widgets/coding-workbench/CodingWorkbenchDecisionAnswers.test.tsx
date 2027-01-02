@@ -17,7 +17,10 @@ vi.mock("@/lib/coding-workbench-interaction", () => ({
 const DOCK_HEIGHT = 100;
 const ROW_TOP = 60;
 
-function layOut(cardHeight: number): { readonly dock: () => HTMLElement } {
+function layOut(
+  cardHeight: number,
+  releasedRowTop = ROW_TOP,
+): { readonly dock: () => HTMLElement } {
   let scrolled = 0;
   const dock = (): HTMLElement => screen.getByTestId("dock");
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockImplementation(function (
@@ -25,7 +28,10 @@ function layOut(cardHeight: number): { readonly dock: () => HTMLElement } {
   ) {
     if (this.dataset.decisionEnd !== undefined)
       return DOMRect.fromRect({ y: cardHeight - scrolled, height: 0 });
-    if (this.tagName === "FIELDSET") return DOMRect.fromRect({ y: ROW_TOP, height: 40 });
+    if (this.tagName === "FIELDSET") {
+      const held = document.querySelector("[data-read-on]") !== null;
+      return DOMRect.fromRect({ y: held ? ROW_TOP : releasedRowTop, height: 40 });
+    }
     if (this.tagName === "SECTION") return DOMRect.fromRect({ y: -scrolled, height: cardHeight });
     return DOMRect.fromRect({ y: 0, height: DOCK_HEIGHT });
   });
@@ -33,7 +39,11 @@ function layOut(cardHeight: number): { readonly dock: () => HTMLElement } {
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(DOCK_HEIGHT);
   vi.spyOn(HTMLElement.prototype, "scrollTop", "get").mockImplementation(() => scrolled);
   vi.spyOn(HTMLElement.prototype, "scrollTop", "set").mockImplementation((value: number) => {
-    scrolled = Math.max(0, Math.min(value, cardHeight + 40 - DOCK_HEIGHT));
+    // A row that gets shorter leaves the dock that much more to scroll.
+    scrolled = Math.max(
+      0,
+      Math.min(value, cardHeight + 40 - DOCK_HEIGHT + ROW_TOP - releasedRowTop),
+    );
     act(() => {
       fireEvent.scroll(dock());
     });
@@ -88,6 +98,21 @@ it("holds the yes until the end of a long card was in view, page by page", () =>
   expect(approve).toHaveBeenCalledOnce();
   expect(reported().filter((name) => name === "decision-awaits-read")).toHaveLength(1);
   expect(reported().filter((name) => name === "decision-read-on").length).toBeGreaterThan(1);
+});
+
+// In a low window the row shrinks without "Read on", and the dock with it: the pinned answers moved
+// up over the lines that were read last, and the card's end stayed hidden behind them.
+it("keeps the end of the card in view when the row gets shorter without Read on", () => {
+  layOut(200, ROW_TOP - 8);
+  render(card(vi.fn()));
+  const readOn = screen.getByRole("button", { name: "Read on" });
+  for (let step = 0; step < 10 && screen.queryByRole("button", { name: "Read on" }); step += 1)
+    fireEvent.click(readOn);
+  expect(screen.getByRole("button", { name: "Allow once" })).not.toHaveAttribute("aria-disabled");
+  const end = document.querySelector<HTMLElement>("[data-decision-end]");
+  expect(end?.getBoundingClientRect().bottom).toBeLessThanOrEqual(
+    screen.getByRole("group", { name: "Answers" }).getBoundingClientRect().top,
+  );
 });
 
 it("offers the yes at once and reports nothing when the whole card is in view", () => {
