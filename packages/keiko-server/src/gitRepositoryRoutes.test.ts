@@ -327,6 +327,7 @@ describe("git repository routes", () => {
         'const fs = require("node:fs");',
         `const file = ${JSON.stringify(capturePath)};`,
         "const args = process.argv.slice(2);",
+        'if (args.includes("--get-url")) console.log(args.at(-1));',
         'if(args.includes("clone"))fs.writeFileSync(file, JSON.stringify({args,env:process.env}));',
         'if(args.includes("checkout"))fs.writeFileSync(file+".checkout",JSON.stringify({args,env:process.env}));',
         'if(args.includes("clone"))fs.mkdirSync(require("node:path").join(process.argv.at(-1), ".git"), { recursive: true });',
@@ -1045,6 +1046,7 @@ describe("clone route cancellation, cleanup and progress", () => {
     const cloneRunner: CloneRepositoryRunner = (_url, destinationPath, _runner, run) => {
       mkdirSync(join(destinationPath, ".git"), { recursive: true });
       run?.onProgress?.({ phase: "receiving", percent: 7 });
+      run?.onRedirect?.("https://mirror.example/app.git");
       return Promise.resolve(null);
     };
     const outcome = await createCloneHandler(cloneRunner, undefined, () =>
@@ -1053,6 +1055,7 @@ describe("clone route cancellation, cleanup and progress", () => {
     expect(outcome).toBe(STREAMING);
     const text = written.join("");
     expect(text).toContain('event: progress\ndata: {"phase":"receiving","percent":7}');
+    expect(text).toContain('event: redirect\ndata: {"address":"https://mirror.example/app.git"}');
     expect(text).toContain("event: result");
     expect(text).toContain(destination);
     expect(res.writableEnded).toBe(true);

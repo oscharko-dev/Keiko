@@ -38908,6 +38908,11 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         dataClass: "count",
         required: true,
       },
+      rewrittenCount: {
+        type: "integer",
+        dataClass: "count",
+        required: true,
+      },
       transportSource: {
         type: "string",
         dataClass: "closed-enum",

@@ -61,6 +61,35 @@ describe.each([
     });
   });
 
+  it("names where a redirected address really connects", async () => {
+    const cloneRepository: GitClientSeam["cloneRepository"] = vi.fn((_input, _id, options) => {
+      options?.onRedirect?.("https://mirror.test/o/r.git");
+      return new Promise<never>(() => undefined);
+    });
+    const user = userEvent.setup();
+    render(
+      <I18nProvider>
+        <AddRepositoryDialog
+          client={{ ...DEFAULT_GIT_CLIENT, cloneRepository }}
+          onAdded={vi.fn()}
+          onClose={vi.fn()}
+          initialMode="clone"
+        />
+      </I18nProvider>,
+    );
+    await user.type(screen.getByLabelText(labels.url), "https://host.test/o/r.git");
+    await user.type(screen.getByLabelText(labels.folder), "/work/target{Enter}");
+
+    expect(
+      await screen.findByText(
+        catalog["gitClientWindow.addRepository.redirected"].replace(
+          "{address}",
+          "https://mirror.test/o/r.git",
+        ),
+      ),
+    ).toBeVisible();
+  });
+
   it("says it is connecting before git reports anything", async () => {
     const cloneRepository: GitClientSeam["cloneRepository"] = vi.fn(
       () => new Promise<never>(() => undefined),

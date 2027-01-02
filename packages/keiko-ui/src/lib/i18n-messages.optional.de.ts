@@ -4670,6 +4670,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Computer vertraut dem Sicherheitszertifikat des Servers nicht. Prüft die Firma den Netzwerkverkehr, muss ihrem Zertifikat vertraut werden: bei einem Repository über einen GitHub-Pod in den vertrauten Zertifikaten von Keiko (CA-Bundle), bei jedem anderen auf diesem Computer (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git). Bei der Administration nachfragen und noch einmal versuchen.",
   "gitClientWindow.addRepository.code.podAmbiguous":
     "Zwei GitHub-Pods enthalten dieses Repository, deshalb kann Keiko nicht wählen, welche Verbindung gilt. Das Repository in den Knowledge Pods nur einem Pod zuordnen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.redirected":
+    "Deine Git-Einstellungen leiten diese Adresse um. Keiko verbindet sich mit {address}.",
   "gitClientWindow.addRepository.notice.filtersSkipped":
     "Das Repository wurde geklont. Deine Git-Filter (zum Beispiel Git LFS) wurden bei diesem Klonen nicht ausgeführt, große Dateien können daher noch Platzhalterdateien sein. Hole sie im Ordner mit git lfs pull.",
   "gitClientWindow.addRepository.done": "Fertig",

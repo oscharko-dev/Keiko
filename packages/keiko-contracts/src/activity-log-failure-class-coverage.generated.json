@@ -44544,6 +44544,12 @@
               "required": true
             },
             {
+              "name": "rewrittenCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "transportSource",
               "type": "string",
               "dataClass": "closed-enum",

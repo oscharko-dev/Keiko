@@ -200,6 +200,7 @@ describe("finding 22: a finished clone is a clone, whatever its output says", ()
       [
         'const fs = require("node:fs");',
         "const args = process.argv.slice(2);",
+        'if (args.includes("--get-url")) console.log(args.at(-1));',
         'if (args.includes("clone")) {',
         "  process.stderr.write(\"Cloning into 'webauthn-publickey'...\\n\");",
         '  fs.mkdirSync(require("node:path").join(args.at(-1), ".git"), { recursive: true });',

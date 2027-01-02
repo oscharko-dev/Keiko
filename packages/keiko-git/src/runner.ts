@@ -5,6 +5,7 @@
 // the same bounded-output behaviour.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import { addressDestination, remoteDestination } from "./effective-destination.js";
 import { resolveMachineTransport, type GitTransportTarget } from "./machine-transport.js";
 import { classifyGitRemoteFailure } from "./classify.js";
 import { isAbsolute, join } from "node:path";
@@ -1460,6 +1461,7 @@ async function defaultFetchRemote(options: GitProcessOptions): Promise<string | 
 async function networkTarget(
   args: readonly string[],
   options: GitProcessOptions,
+  env: NodeJS.ProcessEnv,
 ): Promise<GitTransportTarget | undefined> {
   if (options.transportTarget !== undefined) return options.transportTarget;
   const index = findSubcommandIndex(args);
@@ -1468,9 +1470,18 @@ async function networkTarget(
   if (command === undefined) return undefined;
   const name = await networkRemote(args, index, command, options);
   if (!name) return undefined;
-  if (command === "clone") return { url: name, alias: "origin", dispatchAlias: "origin" };
-  if (name.includes(":") || /^(?:[/\\]|\.{1,2}[/\\])/u.test(name)) return { url: name };
-  return aliasDestination(name, options);
+  const run = createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS);
+  const read = (query: readonly string[]): Promise<GitProcessResult> =>
+    run(query, { ...options, onOutput: undefined, maxBytes: 16384, stallTimeoutMs: undefined });
+  if (command === "clone") {
+    const found = await addressDestination(read, name);
+    return found && { ...found, alias: "origin", dispatchAlias: "origin" };
+  }
+  if (name.includes(":") || /^(?:[/\\]|\.{1,2}[/\\])/u.test(name)) {
+    return await addressDestination(read, name);
+  }
+  const found = await remoteDestination(read, options.cwd, name, command === "push");
+  return found && { ...found, alias: name, dispatchAlias: name };
 }
 
 async function networkRemote(
@@ -1483,26 +1494,6 @@ async function networkRemote(
     ? undefined
     : args.slice(index + 1).find((arg) => !arg.startsWith("-"));
   return explicit ?? options.checkoutRemote ?? defaultFetchRemote(options);
-}
-
-async function aliasDestination(
-  name: string,
-  options: GitProcessOptions,
-): Promise<GitTransportTarget | undefined> {
-  if (/\p{Cc}/u.test(name)) return undefined;
-  const result = await defaultGitProcessRunner(
-    ["-C", options.cwd, "remote", "get-url", "--", name],
-    {
-      ...options,
-      onOutput: undefined,
-      maxBytes: 16384,
-      stallTimeoutMs: undefined,
-    },
-  );
-  if (result.exitCode !== 0 || result.truncated) return undefined;
-  const url = result.stdout.trimEnd();
-  if (url === "" || /\p{Cc}/u.test(url)) return undefined;
-  return { url, alias: name, dispatchAlias: name };
 }
 
 function transportRefusal(): GitProcessResult {
@@ -1552,12 +1543,24 @@ async function hasLocalConversionCommand(
 }
 
 function unavailableRoute(options: GitProcessOptions, count: number): GitProcessResult {
-  options.transport?.report?.("unavailable", count);
+  options.transport?.report?.("unavailable", count, 0);
   return transportRefusal();
 }
 
 function mustResolveRemote(checkout: boolean, options: GitProcessOptions): boolean {
   return !checkout || options.checkoutRemote !== undefined;
+}
+
+function withoutSignIn(address: string): string {
+  const parsed = URL.parse(address);
+  if (parsed === null || (parsed.username === "" && parsed.password === "")) return address;
+  parsed.username = "";
+  parsed.password = "";
+  return parsed.href;
+}
+
+function reportRedirect(target: GitTransportTarget | undefined, options: GitProcessOptions): void {
+  if (target?.rewrittenFrom !== undefined) options.onRedirect?.(withoutSignIn(target.url));
 }
 
 async function runMachineGit(
@@ -1567,7 +1570,7 @@ async function runMachineGit(
   checkout = false,
 ): Promise<GitProcessResult> {
   const started = performance.now();
-  const target = await networkTarget(args, options);
+  const target = await networkTarget(args, options, env);
   if (target === undefined && mustResolveRemote(checkout, options)) {
     return unavailableRoute(options, 0);
   }
@@ -1577,6 +1580,7 @@ async function runMachineGit(
     process.env,
   );
   if (transport === undefined) return transportRefusal();
+  reportRedirect(target, options);
   const converts = checkout || gitSubcommand(args) === "pull";
   if (
     transport.secrets.length > 0 &&

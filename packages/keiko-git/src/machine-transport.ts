@@ -18,7 +18,8 @@ export interface MachineGitTransport {
           }
         | undefined)
     | undefined;
-  readonly report?: ((source: GitTransportSource, count: number) => void) | undefined;
+  readonly report?:
+    ((source: GitTransportSource, count: number, rewritten: number) => void) | undefined;
   /** Explicit host injection only. Ambient GIT_CONFIG_* never enters this lane. */
   readonly systemFile?: string | undefined;
 }
@@ -27,6 +28,8 @@ export interface GitTransportTarget {
   readonly url: string;
   readonly alias?: string | undefined;
   readonly dispatchAlias?: string | undefined;
+  /** The stored address `url` was rewritten from; the transfer gets exactly this one rule. */
+  readonly rewrittenFrom?: string | undefined;
 }
 
 interface MachineSettings {
@@ -206,7 +209,7 @@ async function forDestination(
 }
 
 function explicitEntries(
-  { url, dispatchAlias }: GitTransportTarget,
+  { url, dispatchAlias, rewrittenFrom }: GitTransportTarget,
   values: Settings,
   env: NodeJS.ProcessEnv,
   source: GitTransportSource,
@@ -216,6 +219,7 @@ function explicitEntries(
   const entries: Record<string, string> = {};
   for (const [name, value] of values) entries[`http.${url}.${name}`] = validate(name, value, env);
   if (dispatchAlias !== undefined) entries[`remote.${dispatchAlias}.proxy`] = proxy;
+  if (rewrittenFrom !== undefined) entries[`url.${url}.insteadOf`] = safeValue(rewrittenFrom);
 
   return { env: entries, configArgs: proxyStoreReset(proxy), secrets, source };
 }
@@ -277,9 +281,10 @@ async function resolveRoutes(
 function reportTransport(
   policy: MachineGitTransport | undefined,
   source: GitTransportSource,
-  count: number,
+  targets: readonly GitTransportTarget[],
 ): void {
-  policy?.report?.(source, count);
+  const rewritten = targets.filter((target) => target.rewrittenFrom !== undefined).length;
+  policy?.report?.(source, targets.length, rewritten);
 }
 
 export async function resolveMachineTransport(
@@ -292,11 +297,11 @@ export async function resolveMachineTransport(
     const result = targets.some((target) => /^https?:\/\//iu.test(target.url))
       ? await resolveRoutes(targets, options, host, run)
       : childSettings([]);
-    reportTransport(options.transport, result.source, targets.length);
+    reportTransport(options.transport, result.source, targets);
     return result;
   } catch {
     // The failed probe or URL parser can include a credential. Only the closed cause may leave.
-    reportTransport(options.transport, "unavailable", targets.length);
+    reportTransport(options.transport, "unavailable", targets);
     return undefined;
   }
 }

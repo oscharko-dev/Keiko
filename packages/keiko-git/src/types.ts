@@ -105,6 +105,11 @@ export interface GitProcessOptions {
    * is git's own output, so a consumer must project it to body-free facts before logging it.
    */
   readonly onOutput?: ((text: string) => void) | undefined;
+  /**
+   * Told, without any sign-in part, where a transfer really connects when a rewrite of the person's
+   * Git configuration leads away from the stored address.
+   */
+  readonly onRedirect?: ((address: string) => void) | undefined;
   /** Cancels an admitted process when the originating bounded request disconnects. */
   readonly abortSignal?: AbortSignal | undefined;
   /**

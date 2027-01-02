@@ -4439,6 +4439,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This computer does not trust the server's security certificate. If your company inspects network traffic, its certificate must be trusted: for a repository cloned through a GitHub Pod, in Keiko's trusted certificates (CA bundle); for any other repository, by this computer (the system's certificate store or Git's own settings). Ask your administrator, then try again.",
   "gitClientWindow.addRepository.code.podAmbiguous":
     "Two GitHub Pods hold this repository, so Keiko cannot tell which connection to use. Keep the repository in one Pod in Knowledge Pods and try again.",
+  "gitClientWindow.addRepository.redirected":
+    "Your Git settings redirect this address. Keiko connects to {address}.",
   "gitClientWindow.addRepository.notice.filtersSkipped":
     "The repository was cloned. Your Git filters (for example Git LFS) were not run during this clone, so large files may still be pointer files. Fetch them in the folder with git lfs pull.",
   "gitClientWindow.addRepository.done": "Done",

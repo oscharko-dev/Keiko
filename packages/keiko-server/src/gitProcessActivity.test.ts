@@ -109,7 +109,7 @@ describe("machine transport decisions", () => {
         "corr-machine",
       );
       expect(policy.governed?.("https://forge.invalid/a")?.httpsProxy).toContain("proxy.invalid");
-      policy.report?.(source, 1);
+      policy.report?.(source, 1, 0);
       const event = log.events[0];
       if (event === undefined) throw new Error("Missing route event");
       expect(event).toMatchObject({

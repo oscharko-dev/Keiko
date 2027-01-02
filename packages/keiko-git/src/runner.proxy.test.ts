@@ -138,7 +138,7 @@ function settings(source: (typeof sources)[number]): void {
   if (source === "user-proxy") proxy = proxy.replace("://", "://fixture:sample%21@");
   writeFileSync(
     config,
-    `[${route}]\n proxy = ${source === "keiko" ? "" : proxy}\n[http]\n sslVerify = false\n[core]\n gitProxy = forbidden\n[alias]\n fetch = !exit 99\n[url "${url}/redirected/"]\n insteadOf = ${url}\n`,
+    `[${route}]\n proxy = ${source === "keiko" ? "" : proxy}\n[http]\n sslVerify = false\n[core]\n gitProxy = forbidden\n[alias]\n fetch = !exit 99\n`,
   );
 }
 
@@ -431,7 +431,7 @@ it("forwards the proxy as a child setting on the pull and PR worktree path", asy
     cwd: repo,
     transport: { ...options.transport, report: decision },
   });
-  expect(decision).toHaveBeenCalledWith("git-config", 1);
+  expect(decision).toHaveBeenCalledWith("git-config", 1, 0);
   expect(result.transportSource).toBe("git-config");
 });
 
@@ -448,7 +448,7 @@ it("treats a refused host probe as unavailable instead of using a partial result
     process.env,
   );
   expect(result).toBeUndefined();
-  expect(declined).toHaveBeenCalledWith("unavailable", 1);
+  expect(declined).toHaveBeenCalledWith("unavailable", 1, 0);
 });
 
 it("passes only the selected company's HTTPS roots including the proxy's certificate", async () => {
@@ -608,4 +608,74 @@ it.each([
     input: `url=${spelled.includes("://") ? spelled : "http://" + spelled}\nusername=u\npassword=p\n\n`,
   });
   expect(calls()).toEqual([]);
+});
+
+describe("the person's address rewrites", () => {
+  const old = "https://mirror.example.invalid/app.git";
+  const rules = (body: string): void => {
+    writeFileSync(join(root, ".gitconfig"), `${body}\n[http "${url}"]\n proxy = ${proxy}\n`);
+  };
+  const run = (args: readonly string[]): ReturnType<typeof defaultGitNetworkProcessRunner> =>
+    defaultGitNetworkProcessRunner(args, { ...options, cwd: repo });
+
+  it.each(["clone", "fetch", "ls-remote"])(
+    "routes %s to the rewritten address with that address's settings",
+    async (command) => {
+      rules(`[url "${url}"]\n insteadOf = ${old}`);
+      fixtureGit("remote", "set-url", "origin", old);
+      const folder = join(root, "clone");
+      const redirects: string[] = [];
+      const report = vi.fn();
+      const result = await defaultGitNetworkProcessRunner(
+        command === "clone" ? ["clone", "--", old, folder] : [command, "origin"],
+        {
+          ...options,
+          cwd: repo,
+          transport: { ...options.transport, report },
+          onRedirect: (address) => redirects.push(address),
+        },
+      );
+      expect(redirects).toEqual([url]);
+      expect(report).toHaveBeenLastCalledWith("git-config", 1, 1);
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(requests[0]).toContain(url + "/info/refs");
+      if (command === "clone") {
+        expect(readFileSync(join(folder, ".git", "config"), "utf8")).toContain(`url = ${old}`);
+      }
+    },
+  );
+
+  it("takes the longest matching prefix, as Git does", async () => {
+    const short = "https://mirror.example.invalid/";
+    rules(
+      `[url "https://nowhere.example.invalid/"]\n insteadOf = ${short}\n[url "${url}"]\n insteadOf = ${old}`,
+    );
+    fixtureGit("remote", "set-url", "origin", old);
+    expect((await run(["ls-remote", "origin"])).exitCode).toBe(0);
+  });
+
+  it("pushes where pushInsteadOf leads and fetches from the stored address", async () => {
+    rules(`[url "${url}"]\n pushInsteadOf = ${old}`);
+    fixtureGit("remote", "set-url", "origin", old);
+    await run(["push", "origin", "HEAD:refs/heads/next"]);
+    expect(requests[0]).toBe(url + "/info/refs?service=git-receive-pack");
+  });
+
+  it("reaches a folder a rewrite names, as Git does", async () => {
+    const target = join(root, "app.git").replaceAll("\\", "/");
+    rules(`[url "${target}"]\n insteadOf = ${old}`);
+    fixtureGit("remote", "set-url", "origin", old);
+    const result = await run(["ls-remote", "origin"]);
+    expect(result.exitCode, result.stderr).toBe(0);
+  });
+
+  it("never carries a stored password to another address", async () => {
+    const stored = old.replace("://", "://person:fixture-secret@");
+    rules(`[url "${url}"]\n insteadOf = ${stored}`);
+    fixtureGit("remote", "set-url", "origin", stored);
+    const result = await run(["ls-remote", "origin"]);
+    expect(result.transportSource).toBe("unavailable");
+    expect(requests).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain("fixture-secret");
+  });
 });

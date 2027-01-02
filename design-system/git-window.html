@@ -1999,6 +1999,19 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
         </details>
       </section>
 
+      <section>
+        <h2>A redirected address</h2>
+        <p>
+          When the person's Git settings redirect the address of a clone, the Add repository dialog
+          names where Keiko really connects, while the clone runs and if it fails: "Your Git
+          settings redirect this address. Keiko connects to https://git.example.com/team/app.git."
+          ("Deine Git-Einstellungen leiten diese Adresse um. Keiko verbindet sich mit
+          https://git.example.com/team/app.git.") It is plain secondary text in the dialog, not a
+          notice with a level, and it never shows a sign-in part of an address. The push
+          confirmation already names the address the commits go to.
+        </p>
+      </section>
+
       <section class="sec" id="initialize">
         <h2>A folder that is not a repository</h2>
         <p>

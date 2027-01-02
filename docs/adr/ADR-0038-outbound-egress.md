@@ -231,7 +231,12 @@ sends a proxy credential; proxy authentication stays unsupported (#4879).
 
 ### Git transfers using machine credentials
 
-A machine transfer carries no connector grant. Keiko decides routing for the admitted HTTP(S)
+A machine transfer carries no connector grant. Git's `url.<base>.insteadOf` and `pushInsteadOf`
+rewrites still apply: Keiko resolves the effective address as Git does, decides routing, CA, proxy
+and credentials for that address, and hands the transfer exactly one rule that maps the stored
+address to it, because an HTTP(S) transfer runs without the global configuration. A stored address
+that carries a password is never rewritten to another one. The connected clone keeps ignoring
+rewrites, so a connection token never follows one. Keiko decides routing for the admitted HTTP(S)
 address with the gateway's own proxy, bypass and CA policy. A bypass is explicit even when the
 account would otherwise use a proxy. Without a decision for a setting, Git resolves direct system
 and global entries with includes off in a fresh directory outside the checkout. The adapter accepts

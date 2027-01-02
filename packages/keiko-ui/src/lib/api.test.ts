@@ -2930,16 +2930,23 @@ describe("cloneRepository", () => {
           ": open\n\n",
           'event: progress\ndata: {"phase":"receiving","percent":40}\n\nevent: pro',
           'gress\ndata: {"phase":"mystery","percent":1}\n\n',
+          'event: redirect\ndata: {"address":"https://mirror.test/o/r.git"}\n\n',
           `event: result\ndata: ${JSON.stringify({ status: 201, body: { project } })}\n\n`,
         ),
       );
     vi.stubGlobal("fetch", fetchMock);
     const seen: unknown[] = [];
+    const redirects: string[] = [];
     const result = await cloneRepository(
       { repositoryUrl: "https://h.test/o/r.git", destinationPath: "/work/app" },
       "corr-clone-stream-1",
-      { signal: new AbortController().signal, onProgress: (progress) => seen.push(progress) },
+      {
+        signal: new AbortController().signal,
+        onProgress: (progress) => seen.push(progress),
+        onRedirect: (address) => redirects.push(address),
+      },
     );
+    expect(redirects).toEqual(["https://mirror.test/o/r.git"]);
     expect(result).toEqual({ project });
     expect(seen).toEqual([{ phase: "receiving", percent: 40 }]);
     const init = fetchMock.mock.calls[0]?.[1] as RequestInit;
