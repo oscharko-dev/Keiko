@@ -3341,6 +3341,15 @@ function NoModelAlert({
     if (step !== null) reportClientDiagnostic(`[keiko] chat setup hint: ${step}`);
   }, [step]);
   if (step === null) return <ModelAvailabilityFailure onOpenModelSettings={onOpenModelSettings} />;
+  // Beside its action the sentence names only what is missing; without one it names the path.
+  const withoutAction = onOpenModelSettings === undefined;
+  let body: string;
+  if (refused) {
+    const path = withoutAction ? ` ${t("chat.noModelActivated")}` : "";
+    body = `${t("chat.setupHint.memory-refused.body")}${path}`;
+  } else {
+    body = t(withoutAction ? SETUP_BODY_WITHOUT_ACTION[step] : `chat.setupHint.${step}.body`);
+  }
   return (
     <SetupHint
       id={NO_MODEL_ALERT_ID}
@@ -3348,18 +3357,7 @@ function NoModelAlert({
       testId="chat-setup-hint"
       flush
       title={t(`chat.setupHint.${refused ? "memory-refused" : step}.title`)}
-      // Beside its action the sentence names only what is missing; without one it names the path.
-      body={
-        refused
-          ? `${t("chat.setupHint.memory-refused.body")}${
-              onOpenModelSettings === undefined ? ` ${t("chat.noModelActivated")}` : ""
-            }`
-          : t(
-              onOpenModelSettings === undefined
-                ? SETUP_BODY_WITHOUT_ACTION[step]
-                : `chat.setupHint.${step}.body`,
-            )
-      }
+      body={body}
       actions={
         onOpenModelSettings === undefined
           ? []
