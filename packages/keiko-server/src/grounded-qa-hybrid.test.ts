@@ -2769,6 +2769,34 @@ describe("hybrid bounded citation repair", () => {
     },
   );
 
+  // Customer path with a local Gemma: told to cite "its [n] marker and source label", the model
+  // wrote `[1, Lastenheft]`, and a correct answer showed no source at all.
+  it("counts a marker that repeats its own source's name, without a repair call", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const { calls, answer } = await repairAsk("unused", false, {
+      original: "The implementation works [1, Repair A Docs].",
+    });
+    expect(calls).toHaveLength(1);
+    expect(answer.content).toBe("The implementation works [1].");
+    expect(answer.knowledgeCitations).toHaveLength(1);
+    const prompt = calls[0]?.messages.map((message) => message.content).join("\n") ?? "";
+    expect(prompt).toContain("Never put a source name inside the brackets.");
+    expect(prompt).not.toContain("marker and source label");
+    const numeric = sink.events.find(
+      (event) =>
+        event.op === "search.citations.reconciled" && event.extra?.citationKind === "numeric",
+    );
+    expect(numeric?.extra).toMatchObject({ namedMarkerCount: 1, outcome: "cited" });
+  });
+
+  it("does not count a marker that names another source", async () => {
+    const { answer } = await repairAsk("The implementation works [1, Repair B Docs].", false, {
+      original: "The implementation works [1, Repair B Docs].",
+    });
+    expect(answer.knowledgeCitations).toEqual([]);
+  });
+
   it("rejects an invented numeric source after exactly one repair", async () => {
     const { calls, answer } = await repairAsk("The implementation works [99].", true);
     expect(calls).toHaveLength(2);

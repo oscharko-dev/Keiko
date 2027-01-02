@@ -33,6 +33,7 @@ import {
   reconcileAndLogInlineCitations,
   type CitationReconciliationMetadata,
 } from "./grounded-citation-log.js";
+import { plainCitationMarkers } from "@oscharko-dev/keiko-contracts/runtime/citation-markers";
 import { splitOwnAssessment } from "@oscharko-dev/keiko-contracts/runtime/grounded-assessment";
 import { isNoEvidenceAnswerText } from "@oscharko-dev/keiko-contracts/runtime/no-evidence-answer";
 import {
@@ -1125,7 +1126,7 @@ function hybridSystemPrompt(deps: UiHandlerDeps, { sent }: FittedPassages = NO_P
   const rule = connectorPassagesShortened(sent) ? ` ${SHORTENED_PASSAGES_PROMPT_RULE}` : "";
   const prompt =
     `${groundedSystemPrompt(currentOwnAssessmentPolicy(deps), "numeric", deploymentContentPolicy(deps))} Connector excerpts are indexed-document citations: attribute every ` +
-    "connector claim to its source label and the matching [n] marker in addition to any file reference." +
+    "connector claim with the matching [n] marker, alone in its brackets, in addition to any file reference." +
     rule;
   return withGitHubPodReadRule(prompt, deps.chatGitHubUnavailableNotice);
 }
@@ -1164,7 +1165,7 @@ function buildRerankedHybridUserMessage(
   const connectorCount = selected.filter((s) => s.kind === "connector").length;
   const lines: string[] = [
     `Connected sources: ${String(folderCount)} folder(s), ${String(connectorCount)} connector(s).`,
-    "Cite every claim by its [n] marker and source label.",
+    "Cite every claim with its marker alone, such as [1]. Never put a source name inside the brackets.",
     ...omissionMetadata,
     "",
   ];
@@ -1805,6 +1806,7 @@ function hybridCitationMetadata(assistant: RepairedHybridAnswer): CitationReconc
     answerKind: assistant.answerKind,
     citationBehaviour: assistant.citationBehaviour,
     citationRepairDisposition: assistant.citationRepairDisposition,
+    namedMarkerCount: assistant.namedMarkerCount,
     passagesShortened: assistant.passagesShortened,
     shortenedRefusal: assistant.shortenedRefusal,
     ...(counts === undefined
@@ -3057,7 +3059,10 @@ function settleHybridRetry(
     ctx.signal,
   );
   if (response === undefined) return undefined;
-  const assistant = hybridGatewayAnswerResult(response, ctx.modelId);
+  const assistant = withPlainSourceMarkers(
+    hybridGatewayAnswerResult(response, ctx.modelId),
+    plan.sent,
+  );
   return {
     ...plan,
     assistant: {
@@ -3115,7 +3120,7 @@ async function hybridAnswerAttempt(
           sent.filter(isConnectorCandidate).map((selected) => selected.payload.reference),
           ctx.modelId,
         );
-  const assistant = normalizeGroundedAnswerPayload(
+  const answered = normalizeGroundedAnswerPayload(
     await answerer.answer(system, user, {
       retryFollows,
       observeContextDispatch,
@@ -3127,8 +3132,27 @@ async function hybridAnswerAttempt(
         : { deadlineAtMs: (ctx.startedAtMs ?? Date.now()) + budget.elapsedMsMax }),
     }),
   );
+  const assistant = withPlainSourceMarkers(answered, sent);
   if (assistant.modelInvoked !== false) observeContextDispatch?.();
   return { assistant, sent, passageChars, promptCtx };
+}
+
+// A model that writes a source's name into its marker (`[1, Lastenheft]`) cited that source: the
+// marker is made plain before the repair, the reconciliation and the stored answer read it.
+function withPlainSourceMarkers(
+  answer: GroundedAnswerResult,
+  sent: readonly SelectedCandidate<HybridPayload>[],
+): GroundedAnswerResult {
+  const names = new Map(
+    sent.map((candidate) => [
+      candidate.marker,
+      [candidate.sourceLabel, passagePromptLabel(candidate.sourceLabel, true)],
+    ]),
+  );
+  const plain = plainCitationMarkers(answer.content, (index) => names.get(index) ?? []);
+  return plain.rewritten === 0
+    ? answer
+    : { ...answer, content: plain.text, namedMarkerCount: plain.rewritten };
 }
 
 function logFittedHybridSelection(
@@ -3250,7 +3274,10 @@ async function repairHybridAnswer(
             options: GroundedAnswerOptions,
           ): Promise<GroundedAnswerPayload> => {
             ctx.assertEvidenceCurrent?.();
-            const result = normalizeGroundedAnswerPayload(await repair(original, options));
+            const result = withPlainSourceMarkers(
+              normalizeGroundedAnswerPayload(await repair(original, options)),
+              sent,
+            );
             budgetRefused = result.modelInvoked === false;
             return result;
           },

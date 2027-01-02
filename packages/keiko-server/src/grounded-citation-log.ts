@@ -134,6 +134,7 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
     attachedCount: { type: "integer", dataClass: "count", required: true },
     weakOverlapCount: { type: "integer", dataClass: "count", required: false },
     groupedMarkerCount: { type: "integer", dataClass: "count", required: false },
+    namedMarkerCount: { type: "integer", dataClass: "count", required: false },
     danglingMarkerCount: { type: "integer", dataClass: "count", required: true },
     repairLineCountBefore: { type: "integer", dataClass: "count", required: false },
     repairLineCountAfter: { type: "integer", dataClass: "count", required: false },
@@ -154,6 +155,8 @@ const SEARCH_CITATIONS_RECONCILED_OPERATION = defineActivityLogOperation({
 });
 
 export interface CitationReconciliationMetadata {
+  /** Markers the model wrote with their source's name and that were made plain. */
+  readonly namedMarkerCount?: number | undefined;
   readonly passagesShortened?: true | undefined;
   readonly shortenedRefusal?: true | undefined;
   /** Nonempty source-answer lines in the repair input and proposed output, including refusals. */
@@ -212,6 +215,7 @@ const CITATION_COUNT_KEYS = [
   "lexicalCandidateCount",
   "lexicalPartialCoverageCount",
   "denseLeaderLiftCount",
+  "namedMarkerCount",
   "insufficiencyDeclaredCount",
   "declaredInScopeCount",
   "declaredUnreadInScopeCount",
