@@ -4,6 +4,10 @@
 // passages became whole; only after that does a prompt drop its lowest-ranked passages.
 
 import {
+  plainCitationMarkers,
+  type PlainCitationMarkers,
+} from "@oscharko-dev/keiko-contracts/runtime/citation-markers";
+import {
   composeOwnAssessment,
   splitOwnAssessment,
 } from "@oscharko-dev/keiko-contracts/runtime/grounded-assessment";
@@ -42,6 +46,20 @@ export function longestPassageChars(
     else high = mid - 1;
   }
   return low;
+}
+
+/**
+ * A model that writes a source's name into its marker (`[1, Lastenheft]`) cited that source: the
+ * marker is made plain before the repair, the reconciliation and the stored answer read it.
+ */
+export function plainSourceMarkers(
+  content: string,
+  sent: readonly { readonly marker: number; readonly label: string }[],
+): PlainCitationMarkers {
+  const names = new Map(
+    sent.map(({ marker, label }) => [marker, [label, passagePromptLabel(label, true)]]),
+  );
+  return plainCitationMarkers(content, (index) => names.get(index) ?? []);
 }
 
 /** An evidence label outside the untrusted excerpt. */

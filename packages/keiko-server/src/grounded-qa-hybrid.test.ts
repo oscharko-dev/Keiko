@@ -4057,10 +4057,13 @@ describe("AC5 routing — single connector must route to handleLocalKnowledgeGro
       const modelPrompts: string[] = [];
       const fakeModelPort: ModelPort = {
         call: (request) => {
-          modelPrompts.push(request.messages.map((message) => message.content).join("\n"));
+          const prompt = request.messages.map((message) => message.content).join("\n");
+          modelPrompts.push(prompt);
+          // As Gemma does: the source's name inside the marker.
+          const label = /^\[1\] (.+)$/mu.exec(prompt)?.[1] ?? "";
           return Promise.resolve({
             modelId: CHAT_MODEL,
-            content: "Local knowledge answer [1].",
+            content: `Local knowledge answer [1, ${label}].`,
             finishReason: "stop" as const,
             toolCalls: [],
             structuredOutput: null,
@@ -4154,6 +4157,9 @@ describe("AC5 routing — single connector must route to handleLocalKnowledgeGro
 
       // Type narrowing confirms we got the right answer shape (throws if wrong groundingKind)
       const lkAnswer = asLocalKnowledge(answer);
+      // The named marker is plain and counts as a citation of this source.
+      expect(lkAnswer.content).toContain("Local knowledge answer [1].");
+      expect(lkAnswer.citations).toHaveLength(1);
       assertKnowledgeSkill(
         answer,
         modelPrompts,

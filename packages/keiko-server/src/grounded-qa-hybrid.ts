@@ -33,7 +33,6 @@ import {
   reconcileAndLogInlineCitations,
   type CitationReconciliationMetadata,
 } from "./grounded-citation-log.js";
-import { plainCitationMarkers } from "@oscharko-dev/keiko-contracts/runtime/citation-markers";
 import { splitOwnAssessment } from "@oscharko-dev/keiko-contracts/runtime/grounded-assessment";
 import { isNoEvidenceAnswerText } from "@oscharko-dev/keiko-contracts/runtime/no-evidence-answer";
 import {
@@ -134,6 +133,7 @@ import {
   ANSWER_PASSAGE_CHARS_MIN,
   capPromptPassage,
   passagePromptLabel,
+  plainSourceMarkers,
   shortenedAnswerIsGerman,
   SHORTENED_PASSAGES_PROMPT_RULE,
   qualifiedShortenedRefusal,
@@ -3137,19 +3137,14 @@ async function hybridAnswerAttempt(
   return { assistant, sent, passageChars, promptCtx };
 }
 
-// A model that writes a source's name into its marker (`[1, Lastenheft]`) cited that source: the
-// marker is made plain before the repair, the reconciliation and the stored answer read it.
 function withPlainSourceMarkers(
   answer: GroundedAnswerResult,
   sent: readonly SelectedCandidate<HybridPayload>[],
 ): GroundedAnswerResult {
-  const names = new Map(
-    sent.map((candidate) => [
-      candidate.marker,
-      [candidate.sourceLabel, passagePromptLabel(candidate.sourceLabel, true)],
-    ]),
+  const plain = plainSourceMarkers(
+    answer.content,
+    sent.map(({ marker, sourceLabel }) => ({ marker, label: sourceLabel })),
   );
-  const plain = plainCitationMarkers(answer.content, (index) => names.get(index) ?? []);
   return plain.rewritten === 0
     ? answer
     : { ...answer, content: plain.text, namedMarkerCount: plain.rewritten };

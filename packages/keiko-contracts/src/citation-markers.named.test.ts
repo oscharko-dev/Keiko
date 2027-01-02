@@ -6,6 +6,7 @@ const NAMES = new Map<number, readonly string[]>([
   [2, ["Protokoll Lenkung"]],
   [3, ["Tarife, Stand [2026]"]],
   [4, ["7"]],
+  [5, ["2, 3"]],
 ]);
 
 const plain = (text: string): PlainCitationMarkers =>
@@ -33,6 +34,8 @@ describe("markers that repeat their source's name", () => {
     "[1, Lasten]",
     "[1, 2]",
     "[4, 7]",
+    "[5, 2, 3]",
+    "[1, Lastenheft](https://git.invalid/lastenheft)",
     "[1, x]",
     "[Lastenheft, 1]",
     "[1, Lastenheft; 2, Protokoll Lenkung]",

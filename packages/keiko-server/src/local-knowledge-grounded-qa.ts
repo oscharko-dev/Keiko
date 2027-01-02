@@ -152,6 +152,7 @@ import { fitKnowledgePrompt, type FittedKnowledgePrompt } from "./knowledge-prom
 import {
   ANSWER_PASSAGE_CHARS_MIN,
   passagePromptLabel,
+  plainSourceMarkers,
   shortenedAnswerIsGerman,
   SHORTENED_PASSAGES_PROMPT_RULE,
   shortenedPassagesAnswer,
@@ -1040,6 +1041,8 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
   private sentReferences: readonly RetrievalReference[] = [];
   private sent: SentKnowledgePrompt | undefined;
   private measuredPromptTokens = 0;
+  /** Markers the model wrote with their source's name, made plain. A count for the log. */
+  private namedMarkers = 0;
   private readonly synthesis = createGroundedSynthesisCallBudget();
   private lastComplete = true;
   // Whether the last answer, and the last citation repair, returned a text cut at the length limit
@@ -1067,7 +1070,9 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     this.measuredPromptTokens = response.usage.promptTokens;
     // Only a natural stop is complete: a length cut, a content filter, an error or a cancellation is not.
     this.lastComplete = response.finishReason === "stop";
-    const content = response.content.trim();
+    const plain = plainSourceMarkers(response.content.trim(), this.renderedNumericEvidence);
+    this.namedMarkers += plain.rewritten;
+    const content = plain.text;
     assertUsableAssistantContent(content, this.modelId);
     if (input.citationRepair !== true) this.lastAnswer = content;
     const original = this.mixedRepairOriginal(input);
@@ -1199,6 +1204,7 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
       this.restorePromptState(this.answerBeforeRepair);
     return {
       ...answered,
+      ...(this.namedMarkers === 0 ? {} : { namedMarkerCount: this.namedMarkers }),
       ...(answered.promptReferenceCount === undefined
         ? {}
         : { promptReferenceCount: this.promptReferences().length }),
@@ -2244,6 +2250,7 @@ type ScopedGroundedResult = Awaited<ReturnType<typeof runGroundedAnswer>> & {
   /** The model saw a budget-shortened passage, so a plain refusal would claim too much. */
   readonly passagesShortened?: boolean;
   readonly shortenedCapsuleIds?: ReadonlySet<KnowledgeCapsuleId>;
+  readonly namedMarkerCount?: number;
 };
 
 export interface KnowledgePodRetrievalActivityResultInput {
@@ -3385,6 +3392,7 @@ function logScopedCitationReconciliation(
     correlationId,
     {
       retainedToolAction,
+      namedMarkerCount: result.namedMarkerCount,
       ...scopedShorteningMetadata(result, refusal),
       ...(result.citationRepair === undefined
         ? {}

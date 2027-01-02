@@ -160103,7 +160103,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/local-knowledge-grounded-qa.ts:412",
+      "site": "packages/keiko-server/src/local-knowledge-grounded-qa.ts:413",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },

@@ -537,6 +537,9 @@ export interface PlainCitationMarkers {
   readonly rewritten: number;
 }
 
+// Empty, or nothing but what a marker group is made of.
+const NUMBERS_ONLY_NAME = /^[\d\s,;，；、]*$/u;
+
 // The position just past the closing bracket when `name` stands at `from` and closes the group.
 function endAfterName(text: string, from: number, name: string): number | undefined {
   const written = text.slice(from, from + name.length);
@@ -561,10 +564,11 @@ function namedMarkerAt(
   if (!ITEM_SEPARATORS.has(text.charAt(separator))) return undefined;
   const from = skipSpaces(text, separator + 1);
   for (const name of namesOf(Number.parseInt(item.digits, 10))) {
-    // A name that is a number would turn the group `[1, 2]` into `[1]`.
-    if (name.trim() === "" || /^\d+$/u.test(name.trim())) continue;
+    // A name that reads as numbers would turn the group `[1, 2]` into `[1]`.
+    if (NUMBERS_ONLY_NAME.test(name)) continue;
     const end = endAfterName(text, from, name);
-    if (end === undefined) continue;
+    // `[1, name](url)` is a link of the answer, not a citation.
+    if (end === undefined || text.charAt(end) === "(") continue;
     return { marker: `${text.charAt(start)}${item.digits}${text.charAt(end - 1)}`, end };
   }
   return undefined;
