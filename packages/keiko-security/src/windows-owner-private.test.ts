@@ -291,6 +291,26 @@ describe("protecting a file Keiko writes", () => {
     expect(calls[3]?.args).toEqual([FILE, "/setowner", `*${USER}`]);
   });
 
+  it.each([259, 260, 275])(
+    "protects a %i-character staging path at the icacls boundary",
+    (length) => {
+      const { run, calls } = runner('"host\\dev","' + USER + '"\r\n');
+      const path = "C:\\" + "x".repeat(199) + "\\" + "y".repeat(length - 203);
+      const target = length < 260 ? path : win32.toNamespacedPath(path);
+      protectWindowsOwnerPrivateFile(path, {
+        securityLogSink: nullSecurityLogSink(),
+        resolveSystemBinary: binaries,
+        runner: run,
+      });
+      inheritWindowsParentDacl(path, {
+        securityLogSink: nullSecurityLogSink(),
+        resolveSystemBinary: binaries,
+        runner: run,
+      });
+      expect(calls.slice(1).map(({ args }) => args[0])).toEqual([target, target, target, target]);
+    },
+  );
+
   // #4068: a confined run's state directory passes its owner-private entries on to every file the
   // runtime later writes there, and to the inheritable grant its tree is given.
   it("makes a directory's owner-private entries inheritable when asked", () => {

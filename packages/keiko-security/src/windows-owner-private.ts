@@ -569,6 +569,12 @@ async function currentUserSidAsync(whoami: string, signal: AbortSignal): Promise
   return sidOfAccount(output);
 }
 
+// Only after assertInspectablePaths: callers cannot supply a namespace or a wildcard.
+// A short destination can still have a staging name that reaches MAX_PATH (including NUL).
+function icaclsPath(path: string): string {
+  return path.length >= 260 ? win32Path.toNamespacedPath(path) : path;
+}
+
 function ownerPrivateGrantArguments(
   path: string,
   sid: string,
@@ -576,7 +582,7 @@ function ownerPrivateGrantArguments(
 ): readonly string[] {
   const access = inheritToChildren === true ? "(OI)(CI)(F)" : "(F)";
   return [
-    path,
+    icaclsPath(path),
     "/inheritance:r",
     "/grant:r",
     `*${sid}:${access}`,
@@ -588,7 +594,7 @@ function ownerPrivateGrantArguments(
 // An elevated process creates files owned by Administrators. The user who runs Keiko must own them,
 // or the same person is refused at the next start without elevation.
 function ownerArguments(path: string, sid: string): readonly string[] {
-  return [path, "/setowner", `*${sid}`];
+  return [icaclsPath(path), "/setowner", `*${sid}`];
 }
 
 /**
@@ -609,7 +615,7 @@ export function protectWindowsOwnerPrivateFile(
     // /reset first drops explicit entries, which /grant:r alone would keep for other principals.
     // Between the two calls the path inherits its parent's DACL; callers protect a path they just
     // created in their own directory, so that window grants nothing beyond the parent's own entries.
-    runSystemBinary(runner, icacls, [path, "/reset"]);
+    runSystemBinary(runner, icacls, [icaclsPath(path), "/reset"]);
     runSystemBinary(
       runner,
       icacls,
@@ -634,7 +640,7 @@ export async function protectWindowsOwnerPrivateFileAsync(
     const icacls = resolve("icacls.exe");
     phase = "protect";
     const sid = await currentUserSidAsync(whoami, signal);
-    await runSystemBinaryAsync(icacls, [path, "/reset"], signal);
+    await runSystemBinaryAsync(icacls, [icaclsPath(path), "/reset"], signal);
     await runSystemBinaryAsync(
       icacls,
       ownerPrivateGrantArguments(path, sid, options.inheritToChildren),
@@ -658,7 +664,7 @@ export function inheritWindowsParentDacl(
   options: WindowsOwnerPrivateProtectOptions,
 ): void {
   changeWindowsDacl(path, options, ["icacls.exe"], (binary, runner) => {
-    runSystemBinary(runner, binary("icacls.exe"), [path, "/reset"]);
+    runSystemBinary(runner, binary("icacls.exe"), [icaclsPath(path), "/reset"]);
   });
 }
 
