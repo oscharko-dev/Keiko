@@ -173,7 +173,15 @@ described in the [release policy](docs/release/release-policy.md).
 - Folder and file selection: Browse buttons become usable again once the browser is connected again. #5012
 - Chat: The context reading recovers once the browser is connected again. #5012
 - Coding Workbench, Settings and Editor: GitHub issue access and the workspace trust state are read again once the browser is connected again. #5012
+- Coding Workbench: A large list of changes is checked in smaller parts, and you are sent to Git when Keiko cannot verify what is committed. #5012
+- Coding Workbench: A busy file is named as such, with how to try the failed edit again. #5012
 - Chat and Coding Workbench: The note about saved model settings is read again once the browser is connected again. #5012
+- Chat: The latest typing is saved when you leave the page, even while an earlier draft is still being saved. #5012
+- Chat: You can keep typing while Chat connects a file you referenced with @. #5012
+- Chat: Earlier images are restored when making room for the next one fails. #5012
+- Chat: Each pending approval shows again after a dropped reply or a reconnect, a review stays open across repeated reads with the time you still have, and you can stop the answer meanwhile. #5012
+- Chat: A click on a model menu that moves while Keiko reloads now opens it. #5071
+- Chat: The Activity Log now records why an answer used your message without extra conversation history when that history could not fit. #5071
 - Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887
 - Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
 - Knowledge Pods: When an answer needs several facts and the link between them is missing in the documents, Keiko asks the model to say so instead of guessing. #4931
@@ -236,6 +244,10 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: When a push stops because Git is still waiting for your sign-in, Keiko now says so and what to do, instead of asking you to check the network. #5062
 - Git: When one of your Git address rules leads somewhere else, the Git window names the address Keiko really connects to. #5062
 - Git: A push over HTTPS from the Git window without a GitHub connection now reads your own Git settings, so your credential helper also sees settings such as `credential.useHttpPath`. #5062
+- Git: A tall confirmation opens with the keyboard focus on its question, so you can read from the title before you answer. #5071
+- Git: Synchronising pauses when the checked-out branch and its tracking details disagree; Retry checks both again. #5012
+- Git: When fetching fails, Keiko says where to set a proxy. #5012
+- Git: When switching branches would overwrite local changes or untracked files, Keiko says so and how to keep them. #5071
 - Editor: Text you typed right before you closed the window, switched files or reloaded is offered again. Very long text may still be lost on a reload, and text that looks like a key is never kept. #3012
 - Editor: The first workspace search takes your typing, not the open file. #3012
 - Editor: A file keeps its byte order mark when you save it. #3012
@@ -312,6 +324,12 @@ described in the [release policy](docs/release/release-policy.md).
 - Command line: `keiko update check` now says why your package source gave no answer, such as an expired sign-in, missing read access or an unreachable source. #5012
 - Startup and saving: Keiko explains how to restore write access when a read-only data folder blocks the start or a database write. The draft stays available for retry. #5067
 - Connectors: Completed configured MCP calls with text answers show the sent arguments and the returned text. #5067
+- Editor: When a check is blocked, the status bar says why if the report gives a known reason. #5012
+- Editor: The editor menu opens on the first right-click or Shift+F10. #5071
+- Jira: An approval names the selected sprint when Jira provides its name. #5071
+- Setup: An unreadable connection setting is explained with how to repair it, and saving stays off until then. #5071
+- Windows: Model activation can be saved when a long data folder pushes the temporary file past the usual path length. #5012
+- Windows: Model settings saved while running as administrator belong to you, so they work after a normal restart. #5012
 
 ### Known limits
 
