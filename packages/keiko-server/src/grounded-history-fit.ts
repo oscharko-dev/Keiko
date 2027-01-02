@@ -71,18 +71,15 @@ export function fitGroundedHistory<T extends GatewayPromptTokenInput>(
   const recent = count({ messages: [{ role: "user", content: plan.initial.answerContext }] });
   let budget = limit - baseTokens + recent;
   // A turn serialized as reference JSON can cost more than its chat representation.
+  let reason: "empty" | "budget-exceeded" = "budget-exceeded";
   let attempts = 0;
   let over = 0;
   while (attempts < MAX_HISTORY_ATTEMPTS && budget > recent) {
     attempts += 1;
     const history = plan.assemble(budget);
     if (history.answerContext.length === 0) {
-      logGroundedContinuityDegradation(limit, plan.correlationId, {
-        reason: "empty",
-        attempts,
-        over,
-      });
-      return baseline;
+      reason = "empty";
+      break;
     }
     const candidate = render(plan.question(history.answerContext));
     const tokens = count(candidate);
@@ -100,7 +97,7 @@ export function fitGroundedHistory<T extends GatewayPromptTokenInput>(
     budget -= Math.max(1, excessShare, tokens - limit);
   }
   logGroundedContinuityDegradation(limit, plan.correlationId, {
-    reason: "budget-exceeded",
+    reason,
     attempts,
     over,
   });

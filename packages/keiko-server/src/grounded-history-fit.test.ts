@@ -9,7 +9,9 @@ import { analyzeLogText } from "@oscharko-dev/keiko-activity-log/reader";
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 import { fitGroundedHistory, type GroundedHistoryPlan } from "./grounded-history-fit.js";
 
-afterEach(() => resetServerLogger());
+afterEach(() => {
+  resetServerLogger();
+});
 
 function planFor(answerContext: string): GroundedHistoryPlan {
   const initial = {
@@ -43,7 +45,7 @@ it.each([
   ({ history, limit, overhead, inputBudget, attempts, over }) => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
-    const plan = { ...planFor(history), overhead: () => overhead };
+    const plan = { ...planFor(history), overhead: (): number => overhead };
     const baseline = prompt("private question");
     expect(
       fitGroundedHistory(

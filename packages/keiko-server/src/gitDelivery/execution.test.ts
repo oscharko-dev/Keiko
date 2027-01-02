@@ -200,7 +200,7 @@ async function expectWorktreeReadFailure(followBranch = false): Promise<void> {
         {
           ...REAL_SEAMS,
           activityLog: activity.sink,
-          ...(followBranch ? { followHumanCheckoutBranch: () => true } : {}),
+          ...(followBranch ? { followHumanCheckoutBranch: (): boolean => true } : {}),
         },
         correlationId,
       ),
