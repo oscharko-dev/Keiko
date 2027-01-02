@@ -18,7 +18,10 @@ import {
   UpdateSessionError,
   type UpdateSessionManagerOptions,
 } from "./update-session.js";
-import type { PortableUpdateStager } from "./update-portable-staging.js";
+import {
+  PortableUpdateStagingError,
+  type PortableUpdateStager,
+} from "./update-portable-staging.js";
 import {
   PortableUpdateActivationError,
   type PortableUpdateActivator,
@@ -642,6 +645,40 @@ describe("UpdateSessionManager", () => {
       "--ignore-scripts",
       "@oscharko-dev/keiko@0.2.12",
     ]);
+  });
+
+  it("keeps a closed release refusal through portable failure settlement", async () => {
+    const failure = {
+      releaseSource: "github",
+      packageSourceCause: "rate-limited",
+      packageSourceHttpStatus: 429,
+    } as const;
+    const manager = createTestUpdateSessionManager({
+      detector: () => portableMode(),
+      facts: () => facts({ packageRoot: "/Users/alice/Applications/Keiko/app" }),
+      idFactory: () => "session-1",
+      portableStager: {
+        stage: vi
+          .fn()
+          .mockRejectedValue(
+            new PortableUpdateStagingError(
+              "portable-download-failed",
+              "private tunnel response",
+              failure,
+            ),
+          ),
+      },
+      portableActivator: { activate: vi.fn() },
+    });
+    manager.start(claim("0.2.12"));
+    await waitForPhase(manager, "failed");
+    const last = manager.getStatus().lastSession;
+    expect(last).toMatchObject({
+      failureReason: "portable-download-failed",
+      releaseFailure: failure,
+      retryable: true,
+    });
+    expect(JSON.stringify(last)).not.toContain("private tunnel response");
   });
 
   it("stages portable-managed updates without invoking package-manager commands", async () => {

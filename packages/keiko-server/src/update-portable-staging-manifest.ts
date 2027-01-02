@@ -14,6 +14,8 @@ import {
 import type { UpdatePortableTarget } from "@oscharko-dev/keiko-contracts";
 import { UPDATE_PORTABLE_TARGET_ASSET_NAMES } from "@oscharko-dev/keiko-contracts/runtime/update-session";
 import {
+  portableReleaseOrigin,
+  PortableAssetRedirectError,
   portableReleaseUrl,
   fetchGitHubReleaseAsset,
   fetchWithPortableRetry,
@@ -55,6 +57,10 @@ import {
 } from "./update-portable-windows-generation.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import { updateEgress } from "./package-source-resolution.js";
+import {
+  releaseResponseFailure,
+  releaseRequestFailure,
+} from "./update-preflight-release-failure.js";
 
 export interface PortableStageAssets {
   readonly release: PortableRelease;
@@ -205,6 +211,37 @@ function fetchOptions(
   };
 }
 
+// Keep failures during the second read of a reviewed release distinct from verification failures.
+async function releaseRead(
+  options: PortableUpdateStagerOptions,
+  stage: StageRequest,
+  read: () => Promise<Response>,
+): Promise<Response> {
+  const origin = portableReleaseOrigin(options.env) ?? "github";
+  let response: Response;
+  try {
+    response = await read();
+  } catch (error) {
+    if (stage.signal?.aborted === true || error instanceof PortableAssetRedirectError) throw error;
+    const failure = releaseRequestFailure(error, origin);
+    if (failure.packageSourceCause === undefined) throw error;
+    throw new PortableUpdateStagingError(
+      "portable-download-failed",
+      "Release source unavailable",
+      failure,
+    );
+  }
+  if (response.ok) return response;
+  const failure = releaseResponseFailure(response, origin);
+  if (failure.packageSourceCause === undefined) return response;
+  await response.body?.cancel();
+  throw new PortableUpdateStagingError(
+    "portable-download-failed",
+    "Release source unavailable",
+    failure,
+  );
+}
+
 async function fetchRelease(
   options: PortableUpdateStagerOptions,
   input: PortableUpdateStageInput,
@@ -216,16 +253,18 @@ async function fetchRelease(
       "portable candidate identity is missing",
     );
   }
-  const response = await fetchWithPortableRetry(
-    () =>
-      gatewayFetch(
-        portableReleaseUrl(options.env, portable.releaseId),
-        fetchOptions(options, input, {
-          accept: "application/vnd.github+json",
-          maxBytes: MAX_RELEASE_METADATA_BYTES,
-        }),
-      ),
-    { signal: input.signal },
+  const response = await releaseRead(options, input, () =>
+    fetchWithPortableRetry(
+      () =>
+        gatewayFetch(
+          portableReleaseUrl(options.env, portable.releaseId),
+          fetchOptions(options, input, {
+            accept: "application/vnd.github+json",
+            maxBytes: MAX_RELEASE_METADATA_BYTES,
+          }),
+        ),
+      { signal: input.signal },
+    ),
   );
   if (!response.ok) {
     await response.body?.cancel();
@@ -260,20 +299,23 @@ async function fetchPortableAssetResponse(
   stage: StageRequest,
 ): Promise<Response> {
   try {
-    return await fetchGitHubReleaseAsset(
-      asset.downloadUrl,
-      (url) =>
-        fetchWithPortableRetry(
-          () =>
-            gatewayFetch(
-              url,
-              fetchOptions(options, stage, { accept: "application/octet-stream", maxBytes }),
-            ),
-          { signal: stage.signal },
-        ),
-      options.env,
+    return await releaseRead(options, stage, () =>
+      fetchGitHubReleaseAsset(
+        asset.downloadUrl,
+        (url) =>
+          fetchWithPortableRetry(
+            () =>
+              gatewayFetch(
+                url,
+                fetchOptions(options, stage, { accept: "application/octet-stream", maxBytes }),
+              ),
+            { signal: stage.signal },
+          ),
+        options.env,
+      ),
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof PortableUpdateStagingError) throw error;
     throw new PortableUpdateStagingError("portable-download-failed", "asset redirect failed");
   }
 }

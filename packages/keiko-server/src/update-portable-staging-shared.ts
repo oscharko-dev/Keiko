@@ -7,6 +7,7 @@ import {
   type UpdatePortableStagingSummary,
   type UpdatePortableTarget,
   type UpdateSessionFailureReason,
+  type UpdateSession,
 } from "@oscharko-dev/keiko-contracts";
 import type { SecurityLogSink } from "@oscharko-dev/keiko-security";
 import type { PortableReleaseTrustedKey } from "@oscharko-dev/keiko-security/portable-release-trust";
@@ -101,6 +102,7 @@ export class PortableUpdateStagingError extends Error {
   public constructor(
     public readonly reason: UpdateSessionFailureReason,
     message: string,
+    public readonly releaseFailure?: UpdateSession["releaseFailure"],
   ) {
     super(message);
     this.name = "PortableUpdateStagingError";

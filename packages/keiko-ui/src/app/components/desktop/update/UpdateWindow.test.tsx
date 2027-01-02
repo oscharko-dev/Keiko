@@ -303,6 +303,24 @@ describe("UpdateWindow", () => {
     expect(screen.queryByText(/Manual install is still pending/iu)).toBeNull();
   });
 
+  it("explains a late portable release outage in the session outcome", async () => {
+    const failed = session({
+      phase: "failed",
+      failureReason: "portable-download-failed",
+      releaseFailure: {
+        releaseSource: "mirror",
+        packageSourceCause: "rate-limited",
+        packageSourceHttpStatus: 429,
+      },
+      message: "generic staging failure",
+    });
+    render(<UpdateWindow api={apiFor({ status: sessionStatus({ lastSession: failed }) })} />);
+    expect(
+      (await screen.findAllByText(/release mirror.*limiting requests/iu)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("generic staging failure")).toBeNull();
+  });
+
   it("names the release mirror and the retry step for a rate limit", async () => {
     const report = preflight({
       packageSourceCause: "rate-limited",

@@ -6,6 +6,7 @@ import type {
   UpdateSession,
   UpdateSessionStatus,
 } from "@oscharko-dev/keiko-contracts";
+import { sourceReason } from "./update-result.js";
 
 function yesNo(value: boolean): string {
   return value ? "yes" : "no";
@@ -155,6 +156,13 @@ export function renderApplyTerminal(
         ? "Next step: none. Keiko relaunched and verified the new version."
         : "Next step: run `keiko restart`, then `keiko update status`.";
     return [`Update apply result: ${session.phase}`, session.message, nextStep];
+  }
+  if (session.releaseFailure !== undefined) {
+    const origin =
+      session.releaseFailure.releaseSource === "mirror" ? "Release mirror" : "GitHub Releases";
+    const reason = sourceReason(session.releaseFailure);
+    if (reason !== undefined)
+      return [`Update apply result: ${session.phase}`, `${origin} · ${reason}`];
   }
   return [`Update apply result: ${session.phase}`, session.message];
 }

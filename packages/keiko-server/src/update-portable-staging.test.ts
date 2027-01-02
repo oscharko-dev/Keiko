@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { managedRootFromPackageRoot } from "./update-portable-staging-archive.js";
 import { createHash } from "node:crypto";
 import {
@@ -692,6 +693,80 @@ describe("portable update staging", () => {
       }),
     ).rejects.toMatchObject({ reason: "portable-download-failed" });
     expect(cancel).toHaveBeenCalledOnce();
+  });
+
+  it.each([
+    [403, "proxy-blocked"],
+    [407, "proxy-auth-required"],
+  ] as const)("preserves CONNECT refusals during staging %i", async (status, cause) => {
+    const archive = await portableArchive();
+    const install = makeManagedInstall();
+    const refusal = Object.assign(new Error("private tunnel detail"), {
+      proxyConnectStatus: status,
+      code: status === 403 ? "PROXY_BLOCKED_BY_POLICY" : "PROXY_AUTH_REQUIRED",
+    });
+    const stager = createPortableUpdateStager({
+      env: {},
+      fetchImpl: () => Promise.reject(refusal),
+      platformVerifier: verifyPlatform,
+    });
+
+    await expect(
+      stager.stage({
+        candidate: candidate(archive),
+        sessionId: "session-metadata-refused",
+        correlationId: "correlation-session-metadata-refused",
+        targetVersion: TARGET_VERSION,
+        installMode: portableMode(),
+        runtimeFacts: { packageRoot: install.packageRoot },
+      }),
+    ).rejects.toMatchObject({
+      reason: "portable-download-failed",
+      releaseFailure: { packageSourceCause: cause, releaseSource: "github" },
+    });
+  });
+
+  it.each([
+    [429, "rate-limited"],
+    [503, "unreachable"],
+  ] as const)("names release metadata HTTP during staging %i", async (status, cause) => {
+    const archive = await portableArchive();
+    const install = makeManagedInstall();
+    const server = createServer((_request, response) => {
+      response.writeHead(status, { "retry-after": "0" });
+      response.end("private-response");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test address");
+    try {
+      const stager = createPortableUpdateStager({
+        env: {},
+        fetchImpl: () => fetch(`http://127.0.0.1:${String(address.port)}/`),
+        platformVerifier: verifyPlatform,
+      });
+
+      await expect(
+        stager.stage({
+          candidate: candidate(archive),
+          sessionId: "session-metadata-refused",
+          correlationId: "correlation-session-metadata-refused",
+          targetVersion: TARGET_VERSION,
+          installMode: portableMode(),
+          runtimeFacts: { packageRoot: install.packageRoot },
+        }),
+      ).rejects.toMatchObject({
+        reason: "portable-download-failed",
+        releaseFailure: {
+          packageSourceHttpStatus: status,
+          packageSourceCause: cause,
+          releaseSource: "github",
+        },
+      });
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => server.close(() => resolve()));
+    }
   });
 
   it("cancels an oversized streaming archive source exactly once", async () => {

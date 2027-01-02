@@ -1332,7 +1332,11 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
       );
     } catch (error) {
       const reason = this.portableFailureReason(error);
-      this.settlePortableFailure(session.sessionId, reason);
+      this.settlePortableFailure(
+        session.sessionId,
+        reason,
+        error instanceof PortableUpdateStagingError ? error.releaseFailure : undefined,
+      );
     } finally {
       if (this.activeAbort.sessionId === session.sessionId) {
         this.activeAbort = undefined;
@@ -1480,7 +1484,11 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
     });
   }
 
-  private settlePortableFailure(sessionId: string, reason: UpdateSessionFailureReason): void {
+  private settlePortableFailure(
+    sessionId: string,
+    reason: UpdateSessionFailureReason,
+    releaseFailure: UpdateSession["releaseFailure"],
+  ): void {
     const current = this.active?.sessionId === sessionId ? this.active : undefined;
     if (current === undefined || isTerminal(current.phase)) return;
     const durableHandoffCommitted = ((): boolean => {
@@ -1502,7 +1510,10 @@ class UpdateSessionManagerImpl implements UpdateSessionManager {
       });
       return;
     }
-    this.settleFailure(current, reason);
+    this.settleFailure(
+      releaseFailure === undefined ? current : { ...current, releaseFailure },
+      reason,
+    );
   }
 
   private portableFailureReason(error: unknown): UpdateSessionFailureReason {

@@ -1174,6 +1174,22 @@ describe("keiko update CLI — safe error discriminator", () => {
 // the renderer still treated as "timed out". Iterating UPDATE_SESSION_PHASES here catches the drift
 // against every declared phase, including any added later.
 describe("update check names why the package source gave no answer", () => {
+  it("names the mirror in the portable staging outcome", () => {
+    const failed = updateSession({
+      phase: "failed",
+      failureReason: "portable-download-failed",
+      releaseFailure: {
+        releaseSource: "mirror",
+        packageSourceCause: "rate-limited",
+        packageSourceHttpStatus: 429,
+      },
+    });
+    const text = renderApplyTerminal(failed).join(" ");
+    expect(text).toContain("Release mirror");
+    expect(text).toContain("HTTP 429");
+    expect(text).toContain("limiting requests");
+  });
+
   it("names the failed target release even after a successful npm lookup", async () => {
     const report = baseReport({
       registryStatus: "ok",

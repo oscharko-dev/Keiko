@@ -403,6 +403,17 @@ function openNpmSessionMessage(session: UpdateSession, t: I18nTranslate): string
 
 /** An npm update runs beside the running version; the other kinds keep the server's own words. */
 export function sessionMessage(session: UpdateSession, t: I18nTranslate): string {
+  const failure = session.releaseFailure;
+  if (session.phase === "failed" && failure?.packageSourceCause !== undefined) {
+    const origin = t(
+      failure.releaseSource === "mirror" ? "sourceNotice.mirror" : "sourceNotice.github",
+    );
+    const cause =
+      failure.packageSourceCause === "unreachable" && (failure.packageSourceHttpStatus ?? 0) >= 500
+        ? "offline"
+        : failure.packageSourceCause;
+    return [origin, t(`sourceNotice.${cause}.title`), t(`sourceNotice.${cause}.text`)].join(" · ");
+  }
   if (session.packageManager !== "npm" || replacesInPlace(session)) return session.message;
   if (session.phase === "failed") return npmFailureText(session, t);
   if (session.phase === "cancelled") return t("updates.package.cancelled");

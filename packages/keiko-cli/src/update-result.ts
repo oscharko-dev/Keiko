@@ -28,7 +28,9 @@ const SOURCE_CAUSES: Readonly<Record<PackageSourceCause, string>> = {
     "Add an access token for the package source. Your password is too short, incomplete or unreadable. IT can give you a token.",
 };
 
-function sourceReason(report: UpdatePreflightReport): string | undefined {
+export function sourceReason(
+  report: Pick<UpdatePreflightReport, "packageSourceCause" | "packageSourceHttpStatus">,
+): string | undefined {
   const cause = report.packageSourceCause;
   if (cause === undefined) return undefined;
   const status = report.packageSourceHttpStatus;

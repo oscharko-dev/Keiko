@@ -1,3 +1,4 @@
+import type { UpdatePreflightSourceFailure } from "./update-preflight.js";
 // Governed update execution contract (Issue #1693). This module is pure wire vocabulary and
 // boundary validation only: no filesystem, no process execution, no clock, and no sibling imports.
 
@@ -389,6 +390,12 @@ export interface UpdateSession {
   readonly phase: UpdateSessionPhase;
   readonly lifecycle: UpdateLifecycleState;
   readonly failureReason: UpdateSessionFailureReason;
+  readonly releaseFailure?:
+    | Pick<
+        UpdatePreflightSourceFailure,
+        "releaseSource" | "packageSourceCause" | "packageSourceHttpStatus"
+      >
+    | undefined;
   readonly packageManager?: UpdateInstallPackageManager | undefined;
   readonly installRoot?: string | undefined;
   readonly commandPreview?: UpdateCommandPreview | undefined;

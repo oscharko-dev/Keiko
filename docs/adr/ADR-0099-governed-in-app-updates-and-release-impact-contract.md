@@ -453,3 +453,9 @@ A missing response during metadata, manifest or checksum retrieval permits a fre
 leaves the reviewed claim subject to its existing expiry and revalidation. A usable bundled release
 summary still suffices for npm. Failure to load optional notes about the installed version does
 not invalidate a successful npm version lookup. Malformed or untrusted evidence stays ineligible.
+
+The portable installer checks the immutable release again after authorization. A read failure
+before handoff can include the same closed release source, cause and optional HTTP status on the
+failed session. The updater keeps the ordinary failure and retry rules. A redirect refusal, an
+identity change or a failed integrity check keeps its own refusal. The UI offers a new source
+check before manual installation instructions when a required read failed.
