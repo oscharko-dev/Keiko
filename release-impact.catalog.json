@@ -7886,6 +7886,117 @@
         "warningText": "Stop Keiko and back up your entire data folder before updating. Keep access to the same account. Restoring this backup discards work done after the backup.",
         "verifiedCarryForward": false
       }
+    },
+    {
+      "packageName": "@oscharko-dev/keiko",
+      "distTag": "latest",
+      "registry": "https://registry.npmjs.org/",
+      "publishGates": [
+        "version-consistency",
+        "publish-manifests",
+        "release-impact",
+        "workspace-supply-chain",
+        "package-surface",
+        "qi-supply-chain",
+        "install-smoke"
+      ],
+      "portableRuntimeArtifactContract": {
+        "programEpic": 1944,
+        "parentEpic": 1942,
+        "issue": 1948,
+        "stagingOnly": true,
+        "signingScope": "evaluation",
+        "targets": ["linux-x64", "windows-x64", "macos-arm64", "macos-x64"]
+      },
+      "id": "2027-01-02-keiko-1.18.0-everything-since-1.15.0",
+      "packageVersion": "1.18.0",
+      "releaseTag": "v1.18.0",
+      "supportedFrom": [
+        "0.2.0",
+        "1.5.0",
+        "1.5.1",
+        "1.5.2",
+        "1.5.3",
+        "1.5.4",
+        "1.5.5",
+        "1.5.6",
+        "1.5.7",
+        "1.5.8",
+        "1.5.9",
+        "1.5.10",
+        "1.5.11",
+        "1.5.12",
+        "1.5.13",
+        "1.5.14",
+        "1.5.15",
+        "1.5.16",
+        "1.5.17",
+        "1.5.18",
+        "1.5.19",
+        "1.6.0",
+        "1.7.0",
+        "1.7.1",
+        "1.7.2",
+        "1.8.0",
+        "1.8.1",
+        "1.8.2",
+        "1.9.0",
+        "1.9.1",
+        "1.10.0",
+        "1.10.1",
+        "1.11.0",
+        "1.12.0",
+        "1.13.0",
+        "1.14.0",
+        "1.15.0",
+        "1.16.0",
+        "1.17.0"
+      ],
+      "releaseNoteCategory": "new-additions",
+      "releaseNotePriority": "normal",
+      "userVisibleChange": "behavioral",
+      "userVisibleSummary": "Fixes and improvements since 1.15.0 for the Coding Workbench, Chat, Git, Knowledge Pods, Jira, the Editor, and for updating and starting Keiko. Back up your data before the first start upgrades the database.",
+      "internalOnly": false,
+      "observableImpact": true,
+      "defaultPatchNotes": true,
+      "affectedStateStores": ["ui-store-schema"],
+      "stateImpact": [
+        {
+          "store": "ui-store-schema",
+          "description": "The first start upgrades the UI store from schema 118 to 121, adds a table for the answer that is being written and refreshes the saved conversation summaries of chats that used tools. Existing data carries forward. Keiko 1.14.x and 1.15.x cannot read the upgraded database. To go back, restore a copy of the data folder made while Keiko was stopped before the update.",
+          "remediation": "manual-review-required",
+          "userActionRequired": true
+        }
+      ],
+      "userActionRequired": true,
+      "remediation": "manual-review-required",
+      "oneClickEligible": false,
+      "releaseNoteBullets": [
+        "Before you update: Keiko 1.16.0 and 1.17.0 were not published. These notes cover everything since 1.15.0. #5012",
+        "Improved: Everything prepared for 1.17.0 is part of this version, across the Coding Workbench, Chat, Git, Knowledge Pods, Jira, the Editor and updating Keiko. #5012",
+        "Before you update: Git: Without a GitHub connection, a repository’s own Git configuration no longer sets connection settings such as certificates, a proxy or extra headers; fetch, pull and push stop before contacting the server. Move the setting to your user Git settings. #5062",
+        "New: Editor: You can stage a single saved change from the gutter and leave other changes for later. #5067",
+        "New: Chat: You can open Word and Excel citations from a Knowledge Pod and download the originals. #5067",
+        "Fixed: Git: Without a GitHub connection, HTTPS transfers use your own Git address rules and proxy settings, and a push that waits for your sign-in or cannot reach the server says so. #5062",
+        "Fixed: Coding Workbench: At 200 % zoom, the answers of a decision card stay within reach. #5012",
+        "Fixed: Coding Workbench: A click on a button of the task box is no longer lost when Keiko is just reloading it and it moves under the pointer. #5071",
+        "Fixed: Chat: When Keiko cannot use your saved model settings, the setup hint says why and what to do. #5012",
+        "Fixed: Models: On Windows, private files Keiko writes belong to your account even when it was started as administrator. #5012"
+      ],
+      "review": {
+        "approvalReference": "pending",
+        "humanApproved": false,
+        "reviewer": "release-owner",
+        "status": "pending",
+        "reviewedAt": "2027-01-02",
+        "rationale": "Prepared for the release owner's decision on the 1.18.0 notes. Not approved yet."
+      },
+      "publicationChannel": "next",
+      "breakingException": {
+        "rationale": "The first 1.17.0 start migrates a 1.15.x database to schema 120. Returning to 1.15.x requires the previous database. A stopped backup is required before starting the new code.",
+        "warningText": "Stop Keiko and back up your entire data folder before updating. Keep access to the same account. Restoring this backup discards work done after the backup.",
+        "verifiedCarryForward": false
+      }
     }
   ]
 }
