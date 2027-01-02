@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "eec5c6475425311af67c503dd45cbd60ac0a24821e5e14c9a190b02390a2cf94",
+    "catalogDigest": "d89273d8f35c33357b5db855079076d85c379dca68255808341732913fb08f93",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -40415,8 +40415,8 @@
         "failureClasses": ["git-last-sync-omitted"],
         "proofIds": ["git.last-sync.omitted.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitRepositoryReads.ts:316",
-        "emitterSites": ["packages/keiko-server/src/gitRepositoryReads.ts:353"]
+        "registrationSite": "packages/keiko-server/src/gitRepositoryReads.ts:317",
+        "emitterSites": ["packages/keiko-server/src/gitRepositoryReads.ts:354"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -164006,7 +164006,7 @@
     {
       "op": "git.last-sync.omitted",
       "category": "process",
-      "site": "packages/keiko-server/src/gitRepositoryReads.ts:319",
+      "site": "packages/keiko-server/src/gitRepositoryReads.ts:320",
       "package": "keiko-server"
     },
     {

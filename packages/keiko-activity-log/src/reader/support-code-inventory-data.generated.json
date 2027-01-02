@@ -1149,6 +1149,7 @@
     "keiko-evidence/version",
     "keiko-evidence/workflow-evidence",
     "keiko-git/classify",
+    "keiko-git/effective-destination",
     "keiko-git/env",
     "keiko-git/git-executable",
     "keiko-git/index",
