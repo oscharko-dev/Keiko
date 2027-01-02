@@ -46,9 +46,10 @@ words through the same grounded API, then waits for successful completion and pe
 No assistant message is injected. These completed units can be compacted while the current user
 message stays protected; user-only padding cannot establish that behavior.
 
-After the manual compaction and the next answer, the canonical checkpoint, persisted boundary, model,
-context budget and unchanged scope must be observed before the driver sends General, Mixed and
-Source-return. Each follow-up records whether the verified checkpoint stayed identical or changed;
+After manual compaction reports compacted messages, the driver sends General. The answer to
+General supplies the first checkpoint observation. The driver verifies the canonical checkpoint,
+persisted boundary, model, context budget and unchanged scope before the driver sends Mixed and Source-return.
+Each follow-up records whether the verified checkpoint stayed identical or changed;
 a new source manifest alone does not change the checkpoint. A missing or mismatched checkpoint
 stops the sequence as unobserved. No third seed round, config change or budget increase is allowed.
 The 27 scheduled turns are not a measured provider-call total: physical and completed synthesis,
