@@ -40,6 +40,8 @@ type Inspect = (paths: readonly string[]) => WindowsOwnerPrivateInspection;
 const host = vi.hoisted(() => ({
   inspect: undefined as ((paths: readonly string[]) => unknown) | undefined,
   inspections: 0,
+  previousOwner: undefined as string | undefined,
+  owned: new Set<string>(),
   opens: [] as ((open: () => number) => number)[],
   renameFails: false,
 }));
@@ -50,7 +52,9 @@ vi.mock("@oscharko-dev/keiko-security/windows-owner-private", async (importOrigi
     host.inspections += 1;
     return host.inspect?.(paths);
   },
-  protectWindowsOwnerPrivateFile: (): void => undefined,
+  protectWindowsOwnerPrivateFile: (path: string): void => {
+    host.owned.add(path);
+  },
 }));
 vi.mock("./windowsHostPath.js", async (importOriginal) => ({
   ...(await importOriginal<typeof import("./windowsHostPath.js")>()),
@@ -65,6 +69,7 @@ vi.mock("node:fs", async (importOriginal) => {
       if (host.renameFails && String(args[1]).includes(".refused-"))
         throw Object.assign(new Error("rename refused"), { code: "EPERM" });
       actual.renameSync(...args);
+      if (host.owned.delete(String(args[0]))) host.owned.add(String(args[1]));
     },
     openSync: (...args: Parameters<typeof actual.openSync>): number => {
       const open = (): number => actual.openSync(...args);
@@ -105,8 +110,8 @@ function sid(value: string): Buffer {
   return bytes;
 }
 
-/** A self-relative descriptor: owned by the user, with a DACL that lets `writers` change the file. */
-function descriptorFor(writers: readonly string[]): Uint8Array {
+/** A self-relative descriptor: owned by the simulated Windows account, with a DACL that lets `writers` change the file. */
+function descriptorFor(writers: readonly string[], ownerSid = PRINCIPAL.userSid): Uint8Array {
   const entries = writers.map((writer) => {
     const account = sid(writer);
     const entry = Buffer.alloc(8 + account.length);
@@ -119,7 +124,7 @@ function descriptorFor(writers: readonly string[]): Uint8Array {
   list.writeUInt8(2, 0);
   list.writeUInt16LE(list.length, 2);
   list.writeUInt16LE(entries.length, 4);
-  const owner = sid(PRINCIPAL.userSid);
+  const owner = sid(ownerSid);
   const header = Buffer.alloc(20);
   header.writeUInt8(1, 0);
   header.writeUInt16LE(0x8004, 2);
@@ -140,7 +145,10 @@ const fileWritableBy =
         volumeSerial: dev,
         fileIndex: ino,
         links: 1,
-        descriptor: descriptorFor(writers),
+        descriptor: descriptorFor(
+          writers,
+          host.owned.has(path) ? PRINCIPAL.userSid : host.previousOwner,
+        ),
       };
     }),
   });
@@ -177,6 +185,8 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
     events = [];
     host.inspect = undefined;
     host.inspections = 0;
+    host.previousOwner = undefined;
+    host.owned.clear();
     host.opens = [];
     host.renameFails = false;
   });
@@ -323,6 +333,38 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       const own = fileWritableBy(PRINCIPAL.userSid);
       expect(onWindows(own, read)).toMatchObject({ modelId: "chat-b", unread: false });
     });
+
+    it.each(["S-1-5-32-544", "S-1-5-21-1-2-3-1002"])(
+      "refuses owner %s and recovers only from an explicit activation and Chat pick",
+      (owner) => {
+        const surface = "chat";
+        const path = join(dir, MODEL_CHOICE_FILES[surface]);
+        const choice = createModelChoice({
+          path,
+          surface,
+          installationId: "installation-1",
+          log: { write: (event): void => void events.push(event) },
+        });
+        const models = ["chat-a", "chat-b"];
+        activate(memory(), provider());
+        choice.write("chat-b", models, "corr-old");
+        const old = readFileSync(path);
+        const running = memory();
+        const read = (): ReturnType<typeof choice.read> =>
+          choice.read(models, () => true, "corr-read");
+        onWindows(fileWritableBy(PRINCIPAL.userSid), () => {
+          host.previousOwner = owner;
+          expect(restored(running, provider())).toEqual([]);
+          expect(read()).toMatchObject({ unread: true, modelId: null });
+          activate(running, provider());
+          expect(restored(memory(), provider())).toEqual(["chat-a"]);
+          expect(read()).toMatchObject({ unread: true });
+          expect(choice.write("chat-a", models, "corr-new")).toBe("saved");
+          expect(read()).toMatchObject({ unread: false, modelId: "chat-a" });
+          expect(asideFiles(MODEL_CHOICE_FILES[surface])).toEqual([old]);
+        });
+      },
+    );
 
     const asideFiles = (name: string): Buffer[] =>
       readdirSync(dir)

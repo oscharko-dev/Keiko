@@ -254,6 +254,24 @@ describe("the verdict for an opened file", () => {
 describe("protecting a file Keiko writes", () => {
   const binaries = (name: string): string => `${String.raw`C:\Windows\System32`}\\${name}`;
 
+  it("binds a new staging file to the user even when the default owner is Administrators", () => {
+    const { run, calls } = runner('"host\\dev","' + USER + '"\r\n');
+    const { sink, lines } = recordingSink();
+    const options = { securityLogSink: sink, resolveSystemBinary: binaries };
+    protectWindowsOwnerPrivateFile(FILE, { ...options, runner: run });
+    expect(calls.at(-1)?.args).toEqual([FILE, "/setowner", `*${USER}`]);
+    const denyOwner: WindowsLocalVolumeRunner = (command, args, settings) =>
+      args.includes("/setowner")
+        ? { status: 5, stdout: "", stderr: "denied" }
+        : run(command, args, settings);
+    expect(() => {
+      protectWindowsOwnerPrivateFile(FILE, { ...options, runner: denyOwner });
+    }).toThrow("windows-owner-private-protect-failed");
+    expect(lines).toHaveLength(1);
+    expect(lines.join("")).not.toContain(FILE);
+    expect(lines.join("")).not.toContain(USER);
+  });
+
   it("grants only the user, SYSTEM and Administrators through SIDs", () => {
     const calls: Call[] = [];
     const run: WindowsLocalVolumeRunner = (command, args, options) => {
