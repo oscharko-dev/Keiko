@@ -1419,7 +1419,7 @@ export interface UiHandlerDeps
   readonly chatAskHumanBrowserCurrent?: (() => boolean) | undefined;
   /**
    * The Chat's stored history holds a GitHub result. Set for every Chat turn, whether or not a
-   * GitHub Pod is still bound: the conversation re-supplies that content either way, and no write
+   * GitHub Pod is still bound: earlier answers may carry that content either way, and no write
    * is offered on its strength.
    */
   readonly chatRetainsGitHubObservations?: (() => boolean) | undefined;

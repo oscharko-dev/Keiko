@@ -113,8 +113,8 @@ function mayWrite(action: ToolConsumerActionIdentity): boolean {
 }
 
 /**
- * What the model may already hold from GitHub: a read in this turn, or untrusted observations that
- * the retained conversation history re-supplies. Either one withholds every write.
+ * What the model may already hold from GitHub: a read in this turn, or an earlier read in the stored
+ * history, whose content earlier answers may carry. Either one withholds every write.
  */
 export type GitHubObservationSource = Pick<GitHubChatSource, "hasRead" | "retainsObservations">;
 

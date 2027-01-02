@@ -459,8 +459,8 @@ it, through a check the transport supplies, so the token never leaves the transp
 
 **GitHub content never authorizes a write.** A Chat that also binds a Jira Pod offers and admits no
 Jira write while GitHub content is before the model: after a GitHub read in the current turn, and
-in every later turn while the Chat's stored history holds a GitHub result, because the
-conversation projection re-supplies those results as untrusted observations. Reads stay
+in every later turn while the Chat's stored history holds a GitHub result, because earlier
+answers and receipts may carry that content to the model, although the read itself is not replayed. Reads stay
 available. A person who wants to write to Jira after reading a pull request does so in a Chat
 without that history. A pull request the person linked stays authoritative for its number: when
 the message names that number nowhere outside the link, a read of it addresses the linked

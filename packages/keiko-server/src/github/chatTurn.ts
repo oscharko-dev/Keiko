@@ -77,9 +77,9 @@ export interface GitHubChatSource {
   readonly setReviewConsent: (wait: GitHubWaitForConsent) => void;
   readonly hasRead: () => boolean;
   /**
-   * The chat's stored history holds a GitHub read from an earlier turn. The conversation projection
-   * re-supplies those results to the model as untrusted observations, so they count like a read in
-   * this turn: no write is offered or admitted on their strength.
+   * The chat's stored history holds a GitHub read from an earlier turn. Earlier answers and receipts
+   * may carry that content to the model although the read itself is not replayed, so it counts like
+   * a read in this turn: no write is offered or admitted on its strength.
    */
   readonly retainsObservations: () => boolean;
 }
