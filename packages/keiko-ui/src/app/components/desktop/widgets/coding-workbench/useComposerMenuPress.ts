@@ -57,8 +57,9 @@ function captureMenuPress(event: PointerEvent<HTMLDivElement>): MenuPress | null
     event.target instanceof Element
       ? event.target.closest<HTMLButtonElement>("button[aria-expanded]")
       : null;
-  if (trigger === null || !event.currentTarget.contains(trigger) || !available(trigger))
-    return null;
+  // A button that is only unavailable for a moment (aria-disabled during a background read) is
+  // captured as well: whether the press counts is decided at release.
+  if (trigger === null || !event.currentTarget.contains(trigger) || trigger.disabled) return null;
   if (typeof trigger.setPointerCapture !== "function") return null;
   trigger.setPointerCapture(event.pointerId);
   return {
