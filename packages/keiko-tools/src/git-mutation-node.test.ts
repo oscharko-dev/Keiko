@@ -3,6 +3,7 @@
 // cancellation) are exercised without a real process, and asserts that the EXACT governed argv
 // reaches the spawn boundary — there is no path to an arbitrary command.
 
+import { HOOKS_OFF_ARGS } from "@oscharko-dev/keiko-git";
 import { describe, expect, it } from "vitest";
 import { makeWorkspace, recordingSpawn, type SpawnRecorder } from "./_support.js";
 import {
@@ -76,8 +77,7 @@ describe("node git mutation adapter — governed argv reaches the spawn boundary
       ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
       "-c",
       "core.fsmonitor=false",
-      "-c",
-      `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+      ...HOOKS_OFF_ARGS,
       "-c",
       "core.pager=cat",
       "-c",

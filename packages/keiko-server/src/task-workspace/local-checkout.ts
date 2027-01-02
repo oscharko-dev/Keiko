@@ -4,7 +4,12 @@ import { execFile, execFileSync } from "node:child_process";
 import { realpathSync, statSync } from "node:fs";
 import { promisify } from "node:util";
 
-import { gitEnv, GIT_BASE_ARGS, resolveGitExecutable } from "@oscharko-dev/keiko-git";
+import {
+  gitEnv,
+  GIT_BASE_ARGS,
+  resolveGitExecutable,
+  HOOKS_OFF_ARGS,
+} from "@oscharko-dev/keiko-git";
 import { isGitZeroObjectId } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import {
   LOCAL_CHECKOUT_WORKSPACE_ID_PREFIX,
@@ -95,8 +100,7 @@ function trustedGitArgs(root: string, args: readonly string[]): string[] {
     ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
     "-c",
     "core.fsmonitor=false",
-    "-c",
-    `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+    ...HOOKS_OFF_ARGS,
     "-c",
     "submodule.recurse=false",
     ...args,

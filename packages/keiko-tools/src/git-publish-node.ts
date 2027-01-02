@@ -29,6 +29,7 @@ import {
   hostCredentialConfigArgs,
   isAdmittedPushDestination,
   isHostedGitHubHostname,
+  HOOKS_OFF_ARGS,
 } from "@oscharko-dev/keiko-git";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { CommandCancelledError } from "./errors.js";
@@ -154,8 +155,7 @@ type RunContext = GitDeliveryCommandContext & {
 const GOVERNED_GIT_PUBLISH_CONFIG_ARGS: readonly string[] = [
   "-c",
   "core.fsmonitor=false",
-  "-c",
-  `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+  ...HOOKS_OFF_ARGS,
   "-c",
   "core.pager=cat",
   "-c",

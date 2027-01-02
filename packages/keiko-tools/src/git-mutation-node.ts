@@ -11,6 +11,7 @@
 // because it carries the Node execution effect; the pure port, builders, and rules it implements are
 // re-exported from the package's main barrel.
 
+import { HOOKS_OFF_ARGS } from "@oscharko-dev/keiko-git";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
@@ -358,8 +359,7 @@ const GOVERNED_GIT_MUTATION_CONFIG_ARGS: readonly string[] = [
   ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
   "-c",
   "core.fsmonitor=false",
-  "-c",
-  `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+  ...HOOKS_OFF_ARGS,
   "-c",
   "core.pager=cat",
   "-c",

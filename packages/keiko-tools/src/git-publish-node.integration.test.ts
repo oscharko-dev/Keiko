@@ -21,6 +21,7 @@ import {
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -1640,5 +1641,28 @@ describe("the account's own Git file on a push without a connection (#5062)", ()
       "[push]\n pushOption = merge_request.create\n gpgSign = true\n followTags = true\n",
     );
     expect(result).toMatchObject({ outcome: "succeeded" });
+  });
+
+  it("runs no hook the file defines", async () => {
+    const marker = join(work, "..", "hook-ran");
+    const { result } = await pushWith(
+      `[hook "probe"]\n event = pre-push\n command = touch '${marker}'\n`,
+    );
+    expect(result).toMatchObject({ outcome: "succeeded" });
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("a snapshot read and hooks from Git configuration", () => {
+  it("runs none", async () => {
+    const marker = join(work, "..", "snapshot-hook-ran");
+    git(work, ["config", "hook.probe.event", "post-index-change"]);
+    git(work, ["config", "hook.probe.command", `touch '${marker}' #`]);
+    utimesSync(join(work, "a.txt"), new Date(2020, 0, 1), new Date(2020, 0, 1));
+    await readGitWorktreeSnapshot({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+    });
+    expect(existsSync(marker)).toBe(false);
   });
 });

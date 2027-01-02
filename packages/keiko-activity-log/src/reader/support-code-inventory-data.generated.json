@@ -1152,6 +1152,7 @@
     "keiko-git/effective-destination",
     "keiko-git/env",
     "keiko-git/git-executable",
+    "keiko-git/hooks-off",
     "keiko-git/index",
     "keiko-git/line-ending-config",
     "keiko-git/machine-transport",

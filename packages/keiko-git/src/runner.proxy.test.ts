@@ -1,11 +1,13 @@
 import { execFileSync } from "node:child_process";
 import {
   appendFileSync,
+  existsSync,
   readFileSync,
   mkdirSync,
   mkdtempSync,
   rmSync,
   writeFileSync,
+  utimesSync,
 } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
@@ -17,6 +19,7 @@ import {
   defaultGitNetworkProcessRunner,
   machineGitTransport,
   gitWorktreeWriteRunner,
+  defaultGitProcessRunner,
 } from "./runner.js";
 import { transportOutsideRepository } from "./repository-transport.js";
 
@@ -400,6 +403,47 @@ describe("a repository's own transport settings", () => {
       expect(requests.filter((request) => request.includes("bundle"))).toEqual([]);
     },
   );
+});
+
+describe("hooks defined in Git configuration", () => {
+  // core.hooksPath does not reach them; Git 2.54 and later runs them from any configuration file.
+  function hook(event: string): string {
+    const marker = join(root, `ran-${event}`);
+    fixtureGit("config", "hook.probe.event", event);
+    fixtureGit("config", "hook.probe.command", `touch '${marker}'`);
+    return marker;
+  }
+
+  it("runs none on a transfer", async () => {
+    writeFileSync(join(root, ".gitconfig"), `[http]\n proxy = ${proxy}\n`);
+    const marker = hook("reference-transaction");
+    const result = await defaultGitNetworkProcessRunner(["fetch", "origin"], {
+      ...options,
+      cwd: repo,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("runs none during a local read", async () => {
+    writeFileSync(join(repo, "file"), "a");
+    fixtureGit("add", "file");
+    utimesSync(join(repo, "file"), new Date(2020, 0, 1), new Date(2020, 0, 1));
+    const marker = hook("post-index-change");
+    const result = await defaultGitProcessRunner(["diff"], { ...options, cwd: repo });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("runs none while the checkout is rewritten", async () => {
+    const marker = hook("post-checkout");
+    const result = await gitWorktreeWriteRunner(["switch", "-c", "other"], {
+      ...options,
+      cwd: repo,
+    });
+    expect(result.exitCode, result.stderr).toBe(0);
+    expect(existsSync(marker)).toBe(false);
+  });
 });
 
 it.each(["", "direct"])("keeps a deliberate bypass (%s)", async (mode) => {

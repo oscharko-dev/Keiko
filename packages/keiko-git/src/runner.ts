@@ -33,6 +33,7 @@ import type {
   GitRefusalClass,
 } from "./types.js";
 import { transportOutsideRepository, NO_REDIRECTED_DOWNLOAD_ARGS } from "./repository-transport.js";
+import { HOOKS_OFF_ARGS } from "./hooks-off.js";
 
 // Grace period between SIGTERM and SIGKILL: a git process that ignores SIGTERM (stuck on a dead
 // filesystem, wedged hook) must never wedge the caller for longer than the timeout plus this.
@@ -63,6 +64,7 @@ const LOCAL_READ_CONFIG_ARGS: readonly string[] = [
   "core.fsmonitor=false",
   "-c",
   "core.editor=true",
+  ...HOOKS_OFF_ARGS,
   // Neither may hand a nested repository a child process (see NESTED_REPOSITORY_ISOLATION_ARGS).
   "-c",
   "diff.submodule=short",
@@ -73,8 +75,7 @@ const NETWORK_CONFIG_ARGS: readonly string[] = [
   ...PLATFORM_GIT_CONFIG_ARGS,
   "-c",
   "core.fsmonitor=false",
-  "-c",
-  `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+  ...HOOKS_OFF_ARGS,
   "-c",
   "core.sshCommand=",
   "-c",
