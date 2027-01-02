@@ -421,8 +421,14 @@ async function probeProgramOnce(
     child = probe.spawn();
   } catch (error) {
     const cause = error instanceof HelperNotCreated ? await error.creationError : error;
-    if (windowsCreationUnavailable(cause, "no-pid") && (probe.isRefusalCode?.(cause.code) ?? true))
+    if (
+      windowsCreationUnavailable(cause, "no-pid") &&
+      (probe.isRefusalCode?.(cause.code) ?? true)
+    ) {
+      // The verdict is closed; the system's code tells a block from a missing or locked file.
+      recordProgramRefusal(probe.correlationId, `NOT_CREATED${errorCodeSuffix(cause)}`);
       return "spawn-refused";
+    }
     throw cause;
   }
   trackCopy(probe.copyPath, child);
