@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "7600490cdc4884d5824ae0316c7b66e10abdf1913a0a5994dd1f059b00fab3d1"
+    "catalogDigest": "0031a53044106b0d80d4fda928c39a01f9abdcd7b7b416353e99234a72f08299"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 938,
-    "proofCount": 972,
-    "resolvedProofCount": 972,
-    "failureClassCount": 472,
+    "operationCount": 939,
+    "proofCount": 973,
+    "resolvedProofCount": 973,
+    "failureClassCount": 473,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -272,7 +272,8 @@
         "support.report.ui.delivery-released",
         "support.report.ui.download-refused",
         "support.report.ui.failed",
-        "support.report.ui.started"
+        "support.report.ui.started",
+        "workspace.registry-login"
       ],
       "scenarios": ["bff.crash", "bff.dependency-failure", "bff.rejection"]
     },
@@ -1610,6 +1611,7 @@
     "chat-deletion": ["bff.dependency-failure"],
     "workspace-reconnect": ["bff.dependency-failure"],
     "workspace-root-denial": ["tools-workflows.rejection"],
+    "workspace-registry-login": ["bff.dependency-failure"],
     "workspace-script-trust": ["tools-workflows.rejection"],
     "workspace-script-trust-admission": ["tools-workflows.rejection"],
     "support-query": ["runtime-packages.dependency-failure"],
@@ -4439,6 +4441,7 @@
     "workspace-script-trust.run-manifest-revoked.line": [
       "packages/keiko-server/src/workspace-script-trust.test.ts"
     ],
+    "workspace.registry-login.line": ["packages/keiko-server/src/registry-login-notice.test.ts"],
     "workspace.root.denied.line": [
       "packages/keiko-server/src/grounded-qa-hybrid.test.ts",
       "packages/keiko-server/src/grounded-qa-multi-source.test.ts",
