@@ -456,9 +456,12 @@ function modelSummaryFromResponse(
   redactor: Redactor,
   responseMode: ModelSummaryResponseMode,
 ): ContextCompactionModelSummary | undefined {
-  const parsed = parseStructuredSummary(response.structuredOutput, redactor);
+  // A model without a response format, or one that ignores it, still answers with the JSON the
+  // prompt asks for, often inside a code fence.
+  const structured = response.structuredOutput ?? jsonSummaryFromText(response.content);
+  const parsed = parseStructuredSummary(structured, redactor);
   if (parsed.kind === "invalid") {
-    if (responseMode === "legacy" && response.structuredOutput === null) {
+    if (responseMode === "legacy" && structured === null) {
       return (
         legacyModelSummary(record, modelId, response.content, redactor) ??
         failureModelSummary(record, modelId, "invalid", "unsafe-output")
@@ -467,6 +470,27 @@ function modelSummaryFromResponse(
     return failureModelSummary(record, modelId, "invalid", parsed.reason);
   }
   return modelSummaryFromPayload(record, modelId, parsed.payload);
+}
+
+// The object a text answer holds, bare or in one code fence; null when it is prose.
+function jsonSummaryFromText(text: string): NormalizedResponse["structuredOutput"] {
+  const trimmed = text.trim();
+  const body =
+    trimmed.startsWith("```") && trimmed.endsWith("```")
+      ? trimmed.slice(trimmed.indexOf("\n") + 1, -3)
+      : trimmed;
+  if (!body.trimStart().startsWith("{")) return null;
+  try {
+    const value: unknown = JSON.parse(body);
+    return isSummaryObject(value) ? value : null;
+  } catch {
+    // Not JSON: the answer is judged as the text it is.
+    return null;
+  }
+}
+
+function isSummaryObject(value: unknown): value is Record<string, unknown> {
+  return isStructuredSummaryRecord(value) && typeof value.content === "string";
 }
 
 function modelSummaryFromPayload(
@@ -818,7 +842,7 @@ function sanitizeSummaryContent(
   if (typeof raw !== "string") {
     return undefined;
   }
-  if (raw.includes("```") || containsPseudoRoleMarker(stripUnsafeFormatChars(raw))) {
+  if (containsPseudoRoleMarker(stripUnsafeFormatChars(raw))) {
     return undefined;
   }
   const safe = normalizeSummaryText(
@@ -832,39 +856,43 @@ function sanitizeSummaryContent(
     : { value: safe.value, changed: safe.changed };
 }
 
+// A list or an entry the model got wrong is left out. An entry posing as another role rejects the
+// whole answer.
 function sanitizeSummaryItems(raw: unknown, redactor: Redactor): SanitizedSummaryItems | undefined {
-  if (!Array.isArray(raw)) {
-    return undefined;
-  }
-  const values: string[] = [];
-  const seen = new Set<string>();
-  let changed = raw.length > CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEMS;
-  for (const entry of raw) {
-    if (typeof entry !== "string") {
-      return undefined;
-    }
-    const safe = normalizeSummaryText(
-      entry,
-      redactor,
-      CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEM_CHARS,
-      false,
-    );
-    if (safe === undefined) {
-      return undefined;
-    }
+  if (!Array.isArray(raw)) return { values: [], changed: true };
+  const entries: readonly unknown[] = raw;
+  const values = new Set<string>();
+  let kept = 0;
+  let changed = false;
+  for (const entry of entries) {
+    if (values.size >= CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEMS) break;
+    const safe = sanitizeSummaryItem(entry, redactor);
+    if (safe === "pseudo-role") return undefined;
+    if (safe === undefined) continue;
     changed ||= safe.changed;
-    if (seen.has(safe.value)) {
-      changed = true;
-      continue;
-    }
-    seen.add(safe.value);
-    values.push(safe.value);
-    if (values.length >= CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEMS) {
-      changed ||= raw.length > values.length;
-      break;
-    }
+    values.add(safe.value);
+    kept += 1;
   }
-  return { values, changed };
+  // Fewer values than entries: something was left out, repeated or past the bound.
+  changed ||= values.size < entries.length || values.size < kept;
+  return { values: [...values], changed };
+}
+
+function sanitizeSummaryItem(
+  entry: unknown,
+  redactor: Redactor,
+): { readonly value: string; readonly changed: boolean } | "pseudo-role" | undefined {
+  if (typeof entry !== "string") return undefined;
+  const safe = normalizeSummaryText(
+    entry,
+    redactor,
+    CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEM_CHARS,
+    false,
+  );
+  if (safe !== undefined) return safe;
+  return containsPseudoRoleMarker(stripUnsafeFormatChars(entry).normalize("NFKC"))
+    ? "pseudo-role"
+    : undefined;
 }
 
 function normalizeSummaryText(
@@ -877,16 +905,15 @@ function normalizeSummaryText(
   if (redacted === undefined) {
     return undefined;
   }
-  if (redacted.includes("```")) {
-    return undefined;
-  }
-  const normalized = stripUnsafeFormatChars(redacted).normalize("NFKC").replace(/\r\n?/gu, "\n");
+  // A summary of a conversation about code keeps the code; only the fence that would open a block in
+  // a later prompt is taken apart.
+  const plain = stripUnsafeFormatChars(redacted).normalize("NFKC");
+  const normalized = plain.replace(/`{3,}/gu, "`").replace(/\r\n?/gu, "\n");
   const compacted = allowMultiline
     ? normalized
         .split("\n")
         .map((line) => line.replace(/\s+/gu, " ").trim())
         .filter((line) => line.length > 0)
-        .slice(0, 10)
         .join("\n")
     : normalized.replace(/\s+/gu, " ").trim();
   if (compacted.length === 0 || containsPseudoRoleMarker(compacted)) {
@@ -894,7 +921,10 @@ function normalizeSummaryText(
   }
   const clamped = clampText(compacted, maxChars);
   const changed =
-    redacted !== raw || stripUnsafeFormatChars(redacted) !== redacted || clamped !== compacted;
+    redacted !== raw ||
+    stripUnsafeFormatChars(redacted) !== redacted ||
+    plain.includes("```") ||
+    clamped !== compacted;
   return { value: clamped, changed };
 }
 
