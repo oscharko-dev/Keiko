@@ -3048,6 +3048,13 @@ fieldset.questionOptions {
   font-style: italic;
 }
 
+/* A waiting decision comes first: the input rests at one line, and the transcript and the notices
+   above it keep no more than one line, so a short card is whole and can be answered at once
+   (design-system/coding-workbench-frame.html). */
+.session:has(.cmpDockNotices[data-decision="true"]) {
+  --composer-resting-input: calc(1lh + var(--space-2));
+}
+
 /* A narrow frame wraps the configuration chips; a short one has no height for them beside the draft. */
 @container (max-width: 720px) or (max-height: 30rem) {
   .session {
@@ -3067,6 +3074,12 @@ fieldset.questionOptions {
           calc(100% - var(--workbench-stream-min, var(--space-16)))
         )
       );
+  }
+}
+
+@container (max-width: 720px) {
+  .session:has(.cmpDockNotices[data-decision="true"]) {
+    --workbench-stream-min: var(--space-10);
   }
 }
 

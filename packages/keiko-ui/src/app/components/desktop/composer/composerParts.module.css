@@ -102,7 +102,11 @@ div:has(> .cmpComposerInputStack) {
 .cmpComposerTextarea {
   /* A block as the design page draws it: an inline field leaves a stray line gap below itself. */
   display: block;
-  min-block-size: var(--composer-input-min-height, calc(3lh + var(--space-2)));
+  /* A frame that needs the room for something else lets the input rest lower. */
+  min-block-size: var(
+    --composer-resting-input,
+    var(--composer-input-min-height, calc(3lh + var(--space-2)))
+  );
   max-block-size: var(--composer-limit, 220px);
 }
 
