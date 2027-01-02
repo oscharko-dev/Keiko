@@ -372,6 +372,50 @@ interface AttachmentStoreRuntime {
   readonly onRemoved: (reason: AttachmentRemovalReason, count: number) => void;
 }
 
+// Keep the first deletion failure separate from a second storage fault during recovery.
+// The existing removal event counts only records left retired after the operation.
+function restoreRetired(
+  runtime: AttachmentStoreRuntime,
+  retired: ReadonlyMap<string, string>,
+): void {
+  if (retired.size === 0) return;
+  try {
+    runtime.getVault().setMany(retired);
+  } catch (error) {
+    runtime.onRemoved("made-room", retired.size);
+    throw error;
+  }
+}
+
+// Unlike expiry, stop at the first refusal. Restore the exact delivered records,
+// including binding and original expiry.
+function publishAttachment(
+  runtime: AttachmentStoreRuntime,
+  ref: string,
+  stored: StoredAttachment,
+  evicted: readonly string[],
+): void {
+  const vault = runtime.getVault();
+  const retired = new Map<string, string>();
+  vault.set(ref, JSON.stringify(stored));
+  try {
+    for (const previous of evicted) {
+      const raw = vault.get(previous);
+      if (raw === undefined) throw new ConversationAttachmentStoreError();
+      vault.delete(previous);
+      retired.set(previous, raw);
+    }
+  } catch (error) {
+    try {
+      vault.delete(ref);
+    } finally {
+      restoreRetired(runtime, retired);
+    }
+    throw error;
+  }
+  if (retired.size > 0) runtime.onRemoved("made-room", retired.size);
+}
+
 function putAttachment(
   runtime: AttachmentStoreRuntime,
   input: ConversationAttachmentPut,
@@ -400,14 +444,7 @@ function putAttachment(
     expiresAt,
     contentBase64: input.bytes.toString("base64"),
   };
-  // Publish before retiring an older image. A failed write must leave the previous turn usable.
-  vault.set(ref, JSON.stringify(stored));
-  try {
-    giveUp(runtime, "made-room", evicted);
-  } catch (error) {
-    vault.delete(ref);
-    throw error;
-  }
+  publishAttachment(runtime, ref, stored, evicted);
   return { ref, expiresAt: stored.expiresAt };
 }
 
