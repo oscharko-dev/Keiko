@@ -4463,6 +4463,7 @@ describe("private OpenCode run control", () => {
                 permission: "shell",
                 configured: "allow",
                 resources: [command],
+                shellLines: [command],
                 source: { type: "tool", messageID: "msg_assistant", id },
               }),
             });
@@ -5961,6 +5962,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
             permission: "shell",
             configured: "ask",
             resources: ["npm test"],
+            shellLines: ["npm test"],
             source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
           }),
         });
@@ -8413,6 +8415,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         sessionID: "ses_tool",
         permission: "shell",
         resources,
+        shellLines: [resources.join(" && ")],
         configured: "allow",
         source: { type: "tool", messageID: "msg_1", id },
       });
@@ -8423,7 +8426,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       await handleAsk(fixture, shellAsk("call_masked", ["npm test", "true"]));
       // The admitted line travels with its check, so a pass can credit what else it ran.
       expect(verificationAdmitted.mock.calls).toEqual([
-        [{ messageId: "msg_1", callId: "call_test" }, "test", ["cd packages/app", "npm test"]],
+        [{ messageId: "msg_1", callId: "call_test" }, "test", ["cd packages/app && npm test"]],
         [{ messageId: "msg_1", callId: "call_typecheck" }, "typecheck", ["npm run typecheck"]],
       ]);
       verificationAdmitted.mockReturnValueOnce("busy");
@@ -9196,6 +9199,7 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
           sessionID: "ses_tool",
           permission,
           resources: [resource],
+          shellLines: [resource],
           source: { type: "tool", messageID, id: callId },
           configured: "ask",
         }),
@@ -14014,6 +14018,7 @@ describe("turn revert on the run port (B3, S04)", () => {
           sessionID: "ses_tool",
           permission,
           resources: [resource],
+          shellLines: [resource],
           configured: "allow",
           source: { type: "tool", messageID: "msg_peer", id: callId },
         }),

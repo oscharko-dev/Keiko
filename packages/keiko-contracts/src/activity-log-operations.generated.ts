@@ -16656,6 +16656,12 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
         required: false,
         values: ["charged", "already-charged", "per-check"],
       },
+      shellLine: {
+        type: "string",
+        dataClass: "closed-enum",
+        required: false,
+        values: ["not-seen", "ambiguous", "unshowable", "too-long", "part-missing"],
+      },
       patchBytes: {
         type: "integer",
         dataClass: "count",

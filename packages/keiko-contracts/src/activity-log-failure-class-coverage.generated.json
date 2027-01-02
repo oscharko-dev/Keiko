@@ -17992,6 +17992,12 @@
               "required": false
             },
             {
+              "name": "shellLine",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "toolKind",
               "type": "string",
               "dataClass": "closed-enum",

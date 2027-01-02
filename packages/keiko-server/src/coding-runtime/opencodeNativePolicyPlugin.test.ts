@@ -216,7 +216,7 @@ it.each(["win32", "darwin"] as const)(
       nowMs: 1_721_323_200_000,
     });
     expect(decision.effect).toBe("allow");
-    expect(request.shellLines).toEqual(platform === "win32" ? [input.command] : undefined);
+    expect(request.shellLines).toEqual([input.command]);
     const blocked: PermissionEvent = { ...ask, effect: "deny" };
     await harness.evaluate(blocked);
     expect(blocked.effect).toBe("deny");

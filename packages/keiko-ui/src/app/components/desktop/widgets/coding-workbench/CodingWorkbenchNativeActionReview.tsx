@@ -172,14 +172,20 @@ export function CodingWorkbenchNativeActionReview({
 // What the runtime asks an MCP tool with when the call names no resource of its own.
 const ANY_RESOURCE = "*";
 
-/** What the ask is about: an MCP ask names its tool first, any other only what the agent named. */
+/**
+ * What the ask is about: an MCP ask names its tool first, any other only what the agent named. A
+ * shell ask is one command; a long one arrives cut at line breaks and is joined again.
+ */
 function reviewedResources(
   { permission, resources }: CodingWorkbenchNativeActionReview,
   mcp: boolean,
 ): readonly string[] {
-  return mcp
-    ? [permission, ...resources.filter((entry) => entry !== ANY_RESOURCE && entry !== permission)]
-    : resources;
+  if (mcp)
+    return [
+      permission,
+      ...resources.filter((entry) => entry !== ANY_RESOURCE && entry !== permission),
+    ];
+  return permission === "shell" && resources.length > 1 ? [resources.join("\n")] : resources;
 }
 
 function NativeResourceReview({
