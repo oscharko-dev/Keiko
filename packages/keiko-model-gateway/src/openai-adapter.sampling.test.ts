@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { OpenAiAdapter, resetChatCompatibilityMemoForTests } from "./openai-adapter.js";
-import { rejectsSamplingField } from "./output-token-limit.js";
+import { rejectsReasoningEffortParameter, rejectsSamplingField } from "./output-token-limit.js";
 import type { GatewayCallRequest } from "./gateway.js";
 import type { ModelGatewayLogEvent } from "./observability.js";
 import type { ModelProviderConfig } from "./types.js";
@@ -90,6 +90,29 @@ function retriedFields(events: readonly ModelGatewayLogEvent[]): unknown[] {
   return events
     .filter((event) => event.op === "chat.request.compatibility-retry")
     .map((event) => event.extra?.omittedField);
+}
+
+// LiteLLM 1.104.0 in front of gpt-5-mini, drop_params unset, answered word for word.
+const LITELLM_TOP_P =
+  "litellm.UnsupportedParamsError: openai does not support parameters: ['top_p'], for model=gpt-5-mini. To drop these, set `litellm.drop_params=True` or for proxy: `litellm_settings: drop_params: true`. If you want to use these params dynamically send allowed_openai_params=['top_p'] in your request. LiteLLM: model group 'gpt-5-mini' failed with the error above. No fallback was attempted.";
+const LITELLM_TEMPERATURE =
+  "litellm.UnsupportedParamsError: gpt-5-mini doesn't support temperature=0 while reasoning is active. Only temperature=1 is supported unless reasoning_effort resolves to 'none', either set explicitly on the request or declared as the model's default_reasoning_effort. To drop unsupported params set `litellm.drop_params = True`";
+
+// LiteLLM 1.104.0 from its source (gpt_5_transformation.py): gpt-5.5 and later, top_p sent while
+// the reasoning effort does not resolve to "none".
+const LITELLM_TOP_P_WHILE_REASONING =
+  "litellm.UnsupportedParamsError: gpt-5.5 only supports logprobs, top_p, top_logprobs when reasoning_effort resolves to 'none', either set explicitly on the request or declared as the model's default_reasoning_effort. To drop unsupported params set `litellm.drop_params = True`";
+
+function litellm(message: string): Response {
+  return Response.json(
+    { error: { message, type: "invalid_request_error", param: null, code: "400" } },
+    { status: 400 },
+  );
+}
+
+function liteLlmGpt5Mini(body: Body): Response | undefined {
+  if ("top_p" in body) return litellm(LITELLM_TOP_P);
+  return "temperature" in body ? litellm(LITELLM_TEMPERATURE) : undefined;
 }
 
 describe("sampling fields a deployment refuses", () => {
@@ -251,6 +274,48 @@ describe("sampling fields a deployment refuses", () => {
       .map((event) => event.extra?.timeoutMs);
 
     expect(budgets).toEqual([5_000, 2_000]);
+  });
+
+  it("answers a call LiteLLM refuses for top_p and then for temperature", async () => {
+    const h = harness(liteLlmGpt5Mini);
+    const summary = request({ temperature: 0, topP: 1, reasoningPreference: "off" });
+
+    expect((await h.adapter.call(summary, PROVIDER)).content).toBe("Synthetic.");
+    expect(retriedFields(h.events)).toEqual(["top_p", "temperature"]);
+    // The temperature refusal names reasoning_effort as the way out; the request keeps it.
+    expect(h.bodies.map((body) => body.reasoning_effort)).toEqual(["none", "none", "none"]);
+  });
+
+  it("answers a call LiteLLM refuses for top_p while the model reasons", async () => {
+    const h = harness((body) =>
+      "top_p" in body ? litellm(LITELLM_TOP_P_WHILE_REASONING) : liteLlmGpt5Mini(body),
+    );
+    const summary = request({ temperature: 0, topP: 1, reasoningPreference: "off" });
+
+    expect((await h.adapter.call(summary, PROVIDER)).content).toBe("Synthetic.");
+    expect(retriedFields(h.events)).toEqual(["top_p", "temperature"]);
+    expect(h.bodies.map((body) => body.reasoning_effort)).toEqual(["none", "none", "none"]);
+  });
+
+  it.each([
+    "Setting `temperature` is not supported by gpt-5.5.",
+    "O-series models don't support temperature=0. Only temperature=1 is supported.",
+    "gpt-5 models don't support temperature=0. Only temperature=1 is supported.",
+    "gpt-5 models don\u2019t support temperature=0.",
+    "This deployment doesn't support temperature=0.",
+    "This deployment doesn\u2019t support temperature=0.",
+    "These deployments do not support temperature=0.",
+    LITELLM_TEMPERATURE,
+  ])("recognises the contracted refusal: %s", (message) => {
+    expect(rejectsSamplingField({ error: { message, param: null } }, "temperature")).toBe(true);
+    expect(rejectsSamplingField({ error: { message, param: null } }, "top_p")).toBe(false);
+  });
+
+  it("reads a refusal that only advises on reasoning_effort as the temperature's", () => {
+    for (const message of [LITELLM_TEMPERATURE, LITELLM_TOP_P_WHILE_REASONING]) {
+      const payload = { error: { message, param: null } };
+      expect(rejectsReasoningEffortParameter(payload)).toBe(false);
+    }
   });
 
   it("keeps the field for another reasoning level of the same model", async () => {
