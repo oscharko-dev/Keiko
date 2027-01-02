@@ -378,18 +378,40 @@ describe("a never-proven chat model behind a plain gateway", () => {
     try {
       const gateway = stubGateway("calls");
       const { deps, events } = await observedDeps(plainConfig([neverProvenChat()]));
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
       gateway.busy = true;
-      await handleCodingSidecarGatewayProfile(profileContext(PROFILE_CORRELATION, true), deps);
+      const retry = profileContext("profile-read-early", true);
+      retry.url.searchParams.set("modelId", CHAT);
+      const first = await handleCodingSidecarGatewayProfile(retry, deps);
+      expect(first.body).toHaveProperty("retryAfterMs", WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS);
       await codingWorkbenchProbesSettledForTests();
       expect(workbenchRuns(events)).toHaveLength(1);
-
+      const earlyRead = profileContext("profile-read-withheld", true);
+      earlyRead.url.searchParams.set("modelId", CHAT);
+      vi.advanceTimersByTime(12_345);
+      const early = await handleCodingSidecarGatewayProfile(earlyRead, deps);
+      expect(early.body).toMatchObject({
+        reason: "tool-calling-unverified",
+        retryAfterMs: WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS - 12_345,
+      });
+      expect(workbenchRuns(events)).toHaveLength(1);
+      const line = sink.events.find(
+        (event) =>
+          event.op === "coding-sidecar.gateway.readiness-insufficient" &&
+          event.correlationId === "profile-read-withheld",
+      );
+      expect(line?.extra).toMatchObject({ probeMode: "cooldown" });
       gateway.busy = false;
-      vi.advanceTimersByTime(WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS);
-      await handleCodingSidecarGatewayProfile(profileContext("profile-read-passive"), deps);
+      vi.advanceTimersByTime(WORKBENCH_INCONCLUSIVE_REPROBE_COOLDOWN_MS - 12_345);
+      retry.url.searchParams.delete("check");
+      const passive = await handleCodingSidecarGatewayProfile(retry, deps);
+      expect(passive.body).not.toHaveProperty("retryAfterMs");
       await codingWorkbenchProbesSettledForTests();
       expect(workbenchRuns(events)).toHaveLength(1);
 
-      await handleCodingSidecarGatewayProfile(profileContext("profile-read-check", true), deps);
+      retry.url.searchParams.set("check", "1");
+      await handleCodingSidecarGatewayProfile(retry, deps);
       await codingWorkbenchProbesSettledForTests();
       expect(workbenchRuns(events)).toHaveLength(2);
       expect(storedChat(deps).toolCallingVerification?.status).toBe("verified");

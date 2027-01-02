@@ -199,6 +199,29 @@ async function expectWorktreeReadFailure(): Promise<void> {
   }
 }
 
+it("records a switch whose repository cannot be read before the checkout is claimed", async () => {
+  const bare = realpathSync(mkdtempSync(join(tmpdir(), "keiko-gd-nonrepo-")));
+  const deps = { env: {}, evidenceStore: captureStore().store, redactor: buildRedactor({}) };
+  const activity = captureActivityLog();
+  try {
+    await expect(
+      executeGovernedMutation(
+        { kind: "branch-switch", branchName: "main" },
+        { required: false },
+        workspaceInfo(bare),
+        deps,
+        { ...REAL_SEAMS, activityLog: activity.sink, followHumanCheckoutBranch: () => true },
+        "correlation-pre-read",
+      ),
+    ).rejects.toThrow();
+    expect(activity.events).toMatchObject([
+      { op: "git.delivery.mutation.failed", correlationId: "correlation-pre-read" },
+    ]);
+  } finally {
+    rmSync(bare, { recursive: true, force: true });
+  }
+});
+
 function workspaceInfo(rootPath: string): WorkspaceInfo {
   return {
     root: rootPath,

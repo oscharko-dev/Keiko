@@ -2153,9 +2153,10 @@
           <!-- /push card -->
           <p
             class="wf-spec-meta"
-            data-de="Kleines Fenster: Der Text scrollt, die Antworten bleiben sichtbar."
+            data-de="Kleines Fenster: Der Text scrollt, die Antworten bleiben sichtbar. Solange noch Text verdeckt ist, steht „Weiterlesen“ daneben und Erlauben wartet."
           >
-            Small window: the text scrolls, the answers stay in view.
+            Small window: the text scrolls, the answers stay in view. While text is still hidden,
+            "Read on" stands beside them and allowing waits.
           </p>
           <div class="wf-spec-dock" id="wf-approval-decision-small">
             <article class="wf-spec-card wf-spec-decision wf-spec-stack">
@@ -2199,13 +2200,51 @@
                 writes nothing.
               </p>
               <div class="wf-spec-actions">
-                <button type="button" class="wf-spec-btn wf-spec-primary">
+                <button type="button" class="wf-spec-btn wf-spec-primary" aria-disabled="true">
                   <kbd class="wf-spec-key">1</kbd>
                   <span data-de="Einmal erlauben">Allow once</span>
                 </button>
                 <button type="button" class="wf-spec-btn">
                   <kbd class="wf-spec-key">2</kbd>
                   <span data-de="Ablehnen">Deny</span>
+                </button>
+                <button type="button" class="wf-spec-btn">
+                  <span data-de="Weiterlesen">Read on</span>
+                  <span class="ico" data-licon="chevron" data-size="12" aria-hidden="true"></span>
+                </button>
+              </div>
+            </article>
+          </div>
+          <p
+            class="wf-spec-meta"
+            data-de="Sehr große Änderung: Sie wird in Teilen gezeigt. Neben dem Ja steht, welcher Teil zu sehen ist, und der Weg zu den anderen."
+          >
+            Very large change: it is shown in parts. Beside the yes stands which part is on screen,
+            and the way to the others.
+          </p>
+          <div class="wf-spec-dock" id="wf-approval-decision-parts">
+            <article class="wf-spec-card wf-spec-decision wf-spec-stack">
+              <h3 data-de="Darf Keiko diese 12 Dateien ändern?">
+                May Keiko change these 12 files?
+              </h3>
+              <p class="wf-spec-meta wf-spec-part">
+                <span data-de="Angezeigt: Teil 1 von 14. Betroffene Dateien: 12."
+                  >Part 1 of 14 shown. Files affected: 12.</span
+                >
+                <button type="button" data-de="Weitere Seiten">Other pages</button>
+              </p>
+              <div class="wf-spec-actions">
+                <button type="button" class="wf-spec-btn wf-spec-primary" aria-disabled="true">
+                  <kbd class="wf-spec-key">1</kbd>
+                  <span data-de="Einmal erlauben">Allow once</span>
+                </button>
+                <button type="button" class="wf-spec-btn">
+                  <kbd class="wf-spec-key">2</kbd>
+                  <span data-de="Ablehnen">Deny</span>
+                </button>
+                <button type="button" class="wf-spec-btn">
+                  <span data-de="Weiterlesen">Read on</span>
+                  <span class="ico" data-licon="chevron" data-size="12" aria-hidden="true"></span>
                 </button>
               </div>
             </article>
@@ -2288,6 +2327,27 @@
                 or low window it may take all but a strip of the conversation, and the composer
                 below the card gives way first. Only a very low window with a title of several
                 lines, or with a message above the card, needs a scroll to the answers.
+              </li>
+              <li>
+                A yes is offered only for what the person could see. While the end of the card has
+                not been in view, "Allow once" (or "Apply change") stays focusable but does nothing,
+                its number key included, and "Read on" (<span lang="de">Weiterlesen</span>) stands
+                in the row of answers and moves one page further. Once the end was in view, "Read
+                on" leaves and the yes is offered. Text that grows afterwards, or wraps longer in a
+                narrower window, has to be seen again. A no never waits, and a question that grants
+                nothing is not held. Inside a decision card nothing scrolls on its own and long
+                lines wrap, so one way through the card passes every line. A change too large to
+                show at once (more than 2,000 lines) is shown one page of one file at a time with
+                its totals; there the yes covers the whole change, also pages not opened. Beside the
+                answers it then says what is shown, "Part 1 of 4 shown. Files affected: 12." (<span
+                  lang="de"
+                  >Angezeigt: Teil 1 von 4. Betroffene Dateien: 12.</span
+                >), with "Other pages" (<span lang="de">Weitere Seiten</span>) leading to the rest.
+                The parts are counted across all files. A longer part holds the yes again until its
+                end was seen. A screen reader hears why: "Allowing waits until you have seen the end
+                of this card." (<span lang="de"
+                  >Erlauben geht, sobald du das Ende der Karte gesehen hast.</span
+                >)
               </li>
               <li>
                 A message that asks where to go on ("This worktree is no longer available") holds
@@ -5232,6 +5292,51 @@ received &quot;1.0 s&quot;</pre>
               <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
             </tr>
             <tr>
+              <td><code>verified-commit-required</code></td>
+              <td>
+                Keiko has no verified commit for this run. To publish your own commit, open Git.<br /><span
+                  lang="de"
+                  >Keiko hat für diesen Lauf keinen geprüften Commit. Öffne Git, um deinen eigenen
+                  Commit zu veröffentlichen.</span
+                >
+              </td>
+              <td>Open Git<br /><span lang="de">Git öffnen</span></td>
+            </tr>
+            <tr>
+              <td><code>remote-required</code></td>
+              <td>
+                This repository has no origin remote. Check the remotes in Git.<br /><span lang="de"
+                  >Diesem Repository fehlt das Remote „origin“. Prüfe die Remotes in Git.</span
+                >
+              </td>
+              <td>Open Git<br /><span lang="de">Git öffnen</span></td>
+            </tr>
+            <tr>
+              <td><code>github-origin-required</code></td>
+              <td>
+                The origin remote must point to a repository on GitHub or a connected GitHub server.
+                What to do: Check origin in Git. A local push can succeed even when the remote has
+                no pull request service.<br /><span lang="de"
+                  >Das Remote „origin“ muss auf ein Repository bei GitHub oder auf einem verbundenen
+                  GitHub-Server zeigen. Was tun?: In Git kannst du „origin“ prüfen. Auch ein Ziel
+                  ohne Pull Requests kann einen Push annehmen.</span
+                >
+              </td>
+              <td>What to do<br /><span lang="de">Was tun?</span></td>
+            </tr>
+            <tr>
+              <td><code>github-connection-required</code></td>
+              <td>
+                Keiko needs a GitHub connection for this repository. What to do: Check the GitHub
+                connection in Knowledge Pods. It must include this repository.<br /><span lang="de"
+                  >Keiko braucht eine GitHub-Verbindung für dieses Repository. Was tun?: Prüfe die
+                  GitHub-Verbindung in den Knowledge Pods. Sie muss dieses Repository
+                  enthalten.</span
+                >
+              </td>
+              <td>What to do<br /><span lang="de">Was tun?</span></td>
+            </tr>
+            <tr>
               <td><code>authority-denied, policy-block</code></td>
               <td>
                 This run was not allowed to do it. What to do: Do it yourself in the Git window.<br /><span
@@ -5371,7 +5476,7 @@ received &quot;1.0 s&quot;</pre>
               <td>Try again<br /><span lang="de">Erneut versuchen</span></td>
             </tr>
             <tr>
-              <td><code>github-connection-required, github-access-required</code></td>
+              <td><code>github-access-required</code></td>
               <td>
                 Keiko has no access to GitHub for this project. What to do: Check the GitHub
                 connection in Knowledge Pods and in Settings. Then try again.<br /><span lang="de"

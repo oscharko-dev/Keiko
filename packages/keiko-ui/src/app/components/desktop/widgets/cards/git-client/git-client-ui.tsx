@@ -234,10 +234,16 @@ function branchRecovery(outcome: GitMutationOutcome): "branchName" | "branchExis
   return outcome.executionErrorCode === "precondition-failed" ? "branchName" : null;
 }
 
+// #4444: the existing closed failure code identifies the recovery; never infer it from stderr. A
+// local `conflict` is another Git operation on this repository (a held lock, a moved head or index),
+// said in words because with parallel Workbenches it is an ordinary moment (owner decision
+// 2026-12-12). A crash can leave such a lock behind for good, and Keiko releases only its own, so
+// `locked` also says how the person ends it.
 function failureRecovery(
   outcome: GitMutationOutcome,
-): "branchName" | "branchExists" | "signing" | "busy" | "locked" | null {
-  if (outcome.status === "blocked" && outcome.blockReason === "checkout-busy") return "busy";
+): "branchName" | "branchExists" | "signing" | "busy" | "undo" | "locked" | null {
+  if (outcome.status === "blocked" && outcome.blockReason === "checkout-busy")
+    return outcome.heldBy === "offered-undo" ? "undo" : "busy";
   if (outcome.status !== "recovery-required" && outcome.status !== "failed")
     return branchRecovery(outcome);
   if (outcome.actionKind === "commit" && outcome.executionErrorCode === "signature-failed")
@@ -251,6 +257,7 @@ const RECOVERY_TEXTS = {
   branchExists: ["gitClientWindow.ui.branchExists"],
   signing: ["gitClientWindow.ui.commitSigningRecovery"],
   busy: ["gitClientWindow.ui.repositoryBusy"],
+  undo: ["gitClientWindow.ui.offeredUndo"],
   locked: ["gitClientWindow.ui.repositoryBusy", "gitClientWindow.ui.leftoverLock"],
 } as const;
 
@@ -262,7 +269,7 @@ function outcomeCodes(
 ): readonly string[] {
   const { blockReason, executionErrorCode } = outcome;
   return [
-    ...(blockReason !== undefined && recovery !== "busy"
+    ...(blockReason !== undefined && recovery !== "busy" && recovery !== "undo"
       ? [t("gitClientWindow.outcome.code.reason", { code: blockReason })]
       : []),
     ...(outcome.preflightFindingCodes ?? []).map((code) =>

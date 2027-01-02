@@ -57,6 +57,7 @@ export type GitRemoteFailureReason =
   // Keiko's own byte cap cut the output and killed the child. NOT a timeout, NOT a cancellation.
   | "output-truncated"
   | "credential-discovery-unavailable"
+  | "transport-unavailable"
   | "unsafe-repository"
   | "untrusted-host-key"
   // TLS verification of the remote failed: the CA that signed its certificate is not trusted.
@@ -78,6 +79,7 @@ export const GIT_REMOTE_FAILURE_REASONS: readonly GitRemoteFailureReason[] = [
   "cancelled",
   "output-truncated",
   "credential-discovery-unavailable",
+  "transport-unavailable",
   "unsafe-repository",
   "untrusted-host-key",
   "certificate-not-trusted",
@@ -205,8 +207,12 @@ export function classifyGitRemoteFailure(result: GitProcessResult): GitRemoteFai
   // See GitRemoteFailureReason above.
   if (result.aborted === true) return "cancelled";
   if (result.timedOut === true) return "timeout";
-  if (result.refusal === "credential-discovery-unavailable")
-    return "credential-discovery-unavailable";
+  if (
+    result.refusal === "credential-discovery-unavailable" ||
+    result.refusal === "transport-unavailable"
+  )
+    return result.refusal;
+  if (result.privateFailure !== undefined) return result.privateFailure;
   const matched = remoteFailurePhraseMatch(`${result.stdout}\n${result.stderr}`.toLowerCase());
   if (matched !== undefined) return matched;
   if (result.truncated) return "output-truncated";

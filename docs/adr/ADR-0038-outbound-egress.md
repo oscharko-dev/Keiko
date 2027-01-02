@@ -229,6 +229,28 @@ proxy with a CONNECT unless `NO_PROXY` names the registry's host; for a configur
 serves only `http` it forwards npm's plain reads of that origin instead (ADR-0043 D17). Neither
 sends a proxy credential; proxy authentication stays unsupported (#4879).
 
+### Git transfers using machine credentials
+
+A machine transfer carries no connector grant. Keiko decides routing for the admitted HTTP(S)
+address with the gateway's own proxy, bypass and CA policy. A bypass is explicit even when the
+account would otherwise use a proxy. Without a decision for a setting, Git resolves direct system
+and global entries with includes off in a fresh directory outside the checkout. The adapter accepts
+only `http.proxy`, `sslCAInfo`, `sslCAPath`, `sslBackend`, `schannelUseSSLCAInfo`, `proxySSLCAInfo`,
+`proxyAuthMethod` in the HTTP section and `remote.<reviewed alias>.proxy`. A named remote
+overrides an HTTP default, including with an empty value. Keiko passes accepted settings explicitly
+in the Git child's counted environment. Invalid settings stop dispatch. Account helpers still pass
+their separate authorization check. Git never receives a trust bypass through this projection.
+
+An authenticated account proxy belongs only to machine Git. Git receives the setting through its
+environment so the process arguments carry no proxy credential. Keiko never lets Git store a proxy
+login that carries a password: Git would hand it to every credential helper after the first
+successful request, so an empty helper for the proxy's address alone is the last setting Git reads.
+The person's sign-in at the server keeps its helpers. The account and password belong
+to the output scrub set. The correlation's `git.machine.transport` records only the route source,
+destination count and decision status. The connected push, fetch and clone keep their governed
+configuration and the existing refusal of embedded credentials. Local checkout filters receive
+no connector token. Recursive submodule transfers stay disabled.
+
 ### Final request preparation (epic #4081)
 
 A trusted in-process `prepareHeaders` callback may revalidate consumer-owned authority and

@@ -1569,3 +1569,156 @@ describe("taking back a staged rename (real Git)", () => {
     expect(readFileSync(join(projectId, "new.txt"), "utf8")).toBe("one\ntwo\nthree\n");
   });
 });
+
+// A finished Workbench run keeps offering Undo for a while (#3904). That offer lets through only
+// what writes no file, and a switch to a branch at the checked-out commit writes none.
+describe("a new branch while a finished run still offers Undo (real Git)", () => {
+  let root: string;
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: root, encoding: "utf8" }).trim();
+  const offeredUndo: UiHandlerDeps["reserveCodingCheckoutMutation"] = (_path, use) =>
+    use?.leavesFiles === true ? (): void => undefined : undefined;
+  const runningRun: UiHandlerDeps["reserveCodingCheckoutMutation"] = () => undefined;
+
+  beforeEach(() => {
+    root = realpathSync(projectId);
+    git("init", "-q", "-b", "main");
+    git("config", "user.email", "test@example.invalid");
+    git("config", "user.name", "Keiko Test");
+    git("config", "commit.gpgsign", "false");
+    git("config", "core.autocrlf", "false");
+    writeFileSync(join(root, "work.txt"), "first\n");
+    git("add", "work.txt");
+    git("commit", "-q", "-m", "first");
+    git("branch", "older");
+    writeFileSync(join(root, "work.txt"), "second\n");
+    git("commit", "-q", "-am", "second");
+    git("branch", "same");
+    writeFileSync(join(root, "work.txt"), "changed by the run\n");
+  });
+
+  async function post(
+    action: "create" | "switch",
+    body: Record<string, unknown>,
+    reserve: UiHandlerDeps["reserveCodingCheckoutMutation"] = offeredUndo,
+    paired = true,
+  ): Promise<unknown> {
+    const path = `/api/git-delivery/local-branch/${action}`;
+    const route = createGitDeliveryLocalMutationRouteGroup({
+      execution: { policyPacks: { repoPack: ALLOW_LOCAL_PACK } },
+    }).find((entry) => entry.pattern === path);
+    if (route === undefined) throw new Error("route missing");
+    const context = ctxFor(path, { schemaVersion: "1", projectId, userInitiated: true, ...body });
+    // The Git window of the paired browser, whose switch the workspace binding follows.
+    if (paired) context.req.headers.cookie = pairedBrowser.cookie;
+    const response = await route.handler(
+      context,
+      deps({
+        reserveCodingCheckoutMutation: reserve,
+        codingAppSessionChannel: pairedBrowser.channel,
+      }),
+    );
+    return (response as RouteResult).body;
+  }
+
+  const create = (start: string): Record<string, unknown> => ({
+    branchName: "feature/x",
+    baseBranchName: "main",
+    startPointRefHash: git("rev-parse", start),
+    thenSwitch: true,
+  });
+
+  it("switches to a branch at the checked-out commit and keeps the run's change", async () => {
+    await expect(post("switch", { branchName: "same" })).resolves.toMatchObject({
+      status: "succeeded",
+    });
+    expect(git("branch", "--show-current")).toBe("same");
+    expect(git("diff", "--name-only")).toBe("work.txt");
+  });
+
+  it("refuses a switch that would change files and names the offered Undo", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      await expect(post("switch", { branchName: "older" })).resolves.toMatchObject({
+        status: "blocked",
+        blockReason: "checkout-busy",
+        heldBy: "offered-undo",
+      });
+    } finally {
+      resetServerLogger();
+    }
+    expect(git("branch", "--show-current")).toBe("main");
+    const lines = sink.events.filter((event) => event.op === "git.delivery.dispatch.no-spawn");
+    expect(
+      lines.map((event) =>
+        expectActivityLogProof(
+          "git.delivery.dispatch.no-spawn.emitted-line",
+          formatActivityLogProofLine(event),
+        ),
+      ),
+    ).toMatchObject([{ reason: "offered-undo" }]);
+  });
+
+  it("creates and then switches to a branch from the checked-out commit", async () => {
+    await expect(post("create", create("HEAD"))).resolves.toMatchObject({ status: "succeeded" });
+    await expect(post("switch", { branchName: "feature/x" })).resolves.toMatchObject({
+      status: "succeeded",
+    });
+    expect(git("branch", "--show-current")).toBe("feature/x");
+  });
+
+  it("keeps the strict claim for a caller whose switch nothing follows", async () => {
+    await expect(post("switch", { branchName: "same" }, offeredUndo, false)).resolves.toMatchObject(
+      { status: "blocked", heldBy: "offered-undo" },
+    );
+    expect(git("branch", "--show-current")).toBe("main");
+  });
+
+  it.each([
+    ["the Undo would be in the way", "older", offeredUndo, { heldBy: "offered-undo" }],
+    ["a run works there", "HEAD", runningRun, {}],
+  ] as const)("creates no branch when %s", async (_why, start, reserve, cause) => {
+    await expect(post("create", create(start), reserve)).resolves.toMatchObject({
+      status: "blocked",
+      blockReason: "checkout-busy",
+      ...cause,
+    });
+    expect(git("branch", "--list", "feature/x")).toBe("");
+  });
+
+  // Git accepts such a name; Keiko's ref readers do not, so no binding can follow it.
+  it("switches to a branch whose name Keiko does not read, as before", async () => {
+    git("checkout", "-q", "--", "work.txt");
+    git("branch", "fix/#123");
+    await expect(
+      post("switch", { branchName: "fix/#123" }, () => (): void => undefined),
+    ).resolves.toMatchObject({ status: "succeeded" });
+    expect(git("branch", "--show-current")).toBe("fix/#123");
+  });
+
+  it.each([
+    ["switch", { branchName: "same" }],
+    ["create", undefined],
+  ] as const)("records why a %s could not read the repository", async (action, body) => {
+    const request = body ?? create("HEAD");
+    rmSync(join(root, ".git"), { recursive: true, force: true });
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "debug" }));
+    try {
+      await post(action, request);
+    } finally {
+      resetServerLogger();
+    }
+    expect(
+      sink.events.filter((event) => event.op === "git.delivery.mutation.failed"),
+    ).toMatchObject([{ correlationId: expect.any(String) as string }]);
+  });
+
+  it("creates no branch it could not switch to, because its name is not read", async () => {
+    await expect(
+      post("create", { ...create("HEAD"), branchName: "fix/#124" }),
+    ).resolves.toMatchObject({ status: "blocked", heldBy: "offered-undo" });
+    expect(git("branch", "--list", "fix/#124")).toBe("");
+  });
+});

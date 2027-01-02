@@ -1125,6 +1125,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.certificate":
     "This computer does not trust the remote server's certificate. If the company inspects network traffic, this computer must trust its certificate (the system's certificate store or Git's own settings).",
   "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
+  "chat.git.reason.transportUnusable":
+    "Git could not use the proxy or certificate settings. Nothing was sent.",
   "chat.git.reason.noAnswer":
     "The server's answer didn't arrive. The commits may already be there. Fetch before you push again.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
@@ -4272,6 +4274,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.send.no-preview.title": "The preview could not be loaded",
   "gitClientWindow.send.no-preview.body":
     "Your entries are still here. Look at the technical details, then try again.",
+  "gitClientWindow.send.repository-unread.title": "Keiko couldn't read the repository",
+  "gitClientWindow.send.repository-unread.body":
+    "Nothing was sent. Try again. If it stays, check the repository with Git.",
   "gitClientWindow.send.updated.title": "Pull request #{number} updated",
   "gitClientWindow.send.updated.body": "Your changes are on the server.",
   "gitClientWindow.confirm.push.upToDate": "The review found no new commits to send.",
@@ -4362,6 +4367,10 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.send.switched-off.title": "Pushing from Keiko is switched off here",
   "gitClientWindow.send.switched-off.body":
     "Your administrator can change this. Your commits stay on this computer.",
+  "gitClientWindow.send.transport-unusable.title":
+    "Keiko couldn't use the proxy or certificate settings",
+  "gitClientWindow.send.transport-unusable.body":
+    "Nothing was sent. Check the proxy and certificate settings of Git and of Keiko, then try again.",
   "gitClientWindow.send.server-unreachable.title": "The server could not be reached",
   "gitClientWindow.send.server-unreachable.body":
     "Your commits are safe on this computer. Check the network, then try again.",
@@ -5425,7 +5434,7 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.context.estimate":
     "Estimate for the next request, including the latest source share. Draft and attachments are added on send.",
   "chat.context.automaticGrounded":
-    "Automatic compaction at 90% of the {tokens}-token conversation budget. Sources use separate capacity.",
+    "Older messages are summarized only when they no longer fit beside a question's sources, and only for that question.",
   "chat.context.segment.sourceCapacity": "Additional source capacity",
   "chat.context.segment.inputUnavailable": "Unavailable for input",
   "chat.context.declaredInputLimit": "Model input limit: {tokens} tokens.",
@@ -7382,6 +7391,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.protectedRef": "the target branch is protected",
   "gitClientWindow.sync.rejection.certificateNotTrusted": "the server's certificate is not trusted",
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
+  "gitClientWindow.sync.rejection.transportUnusable":
+    "the proxy or certificate settings could not be used",
   "gitClientWindow.sync.rejection.noAnswer":
     "the server's answer didn't arrive. Fetch before you push again",
   "gitClientWindow.sync.rejection.unknown": "the remote rejected the push",
@@ -7721,6 +7732,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.error": "Error",
   "gitClientWindow.ui.commitLateError":
     "The commit was recorded, although Git reported a late error. Check the repository state before you commit again.",
+  "gitClientWindow.ui.offeredUndo":
+    "A finished Workbench run still offers Undo in this repository, and this step would change its files. Nothing was changed. Undo is offered until the next run starts, at most 30 minutes. A new branch from the current branch works now.",
   "gitClientWindow.ui.repositoryBusy":
     "Another Git operation has this repository locked or just changed it, for example in another Workbench. Nothing was changed. Wait until it has finished, then try again.",
   "gitClientWindow.ui.leftoverLock":

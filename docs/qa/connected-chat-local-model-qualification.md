@@ -25,7 +25,7 @@ binding uses the canonical real path. No scope change occurs within a campaign.
 | ------------ | ----- | ------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | `customer`   | 5     | Canonical incident fixture from `check-retrieval-quality.mjs` | Trace → German follow-up → explicit nested file → basename → English orientation; actual fresh reads, supplied citations, honest declarations/repair and support sufficiency.                                                  |
 | `knowledge`  | 8     | Real large Keiko checkout                                     | Production retrieval pipeline and original budgets → general decision advice in EN/DE → mixed source facts and recommendations → return to an explicit implementation file → freshness limits and an operational evidence gap. |
-| `compaction` | 6     | Real large Keiko checkout                                     | Actual cited source answer → two authored preference notes with real model acknowledgements → verified persisted checkpoint → general answer → mixed answer → source return, with unchanged scope.                             |
+| `compaction` | 6     | Real large Keiko checkout                                     | Actual cited source answer → two authored preference notes with real model acknowledgements → manual compaction → general answer with a verified persisted checkpoint → mixed answer → source return, with unchanged scope.    |
 | `manual`     | 8     | Existing 100,000-file non-Git HTML folder                     | Original content-only late-target query → repeat → original entity query → depth-72 exact path → same-chat follow-up → general learned knowledge → mixed authority → source return.                                            |
 
 The case catalog contains domain-neutral learned-knowledge questions. It does not select a product
@@ -39,13 +39,14 @@ The campaigns schedule 25 qualification questions and two compaction setup turns
 The setup notes contain authored working preferences, no repository facts, filenames, code, or
 model responses. The driver sizes each note using the actual configured model's canonical
 `countContextTokens` and `groundedHistoryLaneTokens`, after checking the authenticated context
-status agrees with that profile. Each note targets 55% of the unchanged conversation lane: about
-4,400 charged tokens when that lane is 8,000. It requests a real acknowledgement of at most twenty
+status agrees with that profile. Each note targets 30% of the usable input, so the two notes
+together are enough for a manual compaction; a window whose notes would exceed the request's
+byte limit is refused. It requests a real acknowledgement of at most twenty
 words through the same grounded API, then waits for successful completion and persisted messages.
 No assistant message is injected. These completed units can be compacted while the current user
 message stays protected; user-only padding cannot establish that behavior.
 
-After the second actual setup response, the canonical checkpoint, persisted boundary, model,
+After the manual compaction and the next answer, the canonical checkpoint, persisted boundary, model,
 context budget and unchanged scope must be observed before the driver sends General, Mixed and
 Source-return. Each follow-up records whether the verified checkpoint stayed identical or changed;
 a new source manifest alone does not change the checkpoint. A missing or mismatched checkpoint
@@ -130,7 +131,8 @@ membership remains unobserved. Declaration states are separate observations. Tar
 physical reads remain unobserved; aggregate dedicated excerpt reads and index/search body reads
 must remain distinct counts.
 
-Compaction is a separate history observation. A grounded answer persists its chat checkpoint in
+Compaction is a separate history observation. A grounded request never stores a summary of the
+chat, so the campaign runs a manual compaction after the setup notes. That checkpoint is kept in
 a separate evidence manifest; its source manifest need not contain a `compaction` array. The
 reader retains every context-selection observation so a later synthesis event with zero history
 counters cannot overwrite earlier compaction evidence. It loads the checkpoint through the

@@ -127,6 +127,8 @@ export type GitPublishRejectionReason =
   // The address names no repository (or one the account cannot see): a wrong address, not an outage.
   | "repository-not-found"
   | "remote-unavailable"
+  // The proxy or certificate settings for this address could not be used: nothing was started.
+  | "transport-unavailable"
   // The connection was there and ended before the server's answer: the push may have arrived, so it
   // is neither a refusal nor an outage, and nobody may be told that nothing was sent.
   | "no-answer"
@@ -145,6 +147,7 @@ export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[]
   "certificate-not-trusted",
   "repository-not-found",
   "remote-unavailable",
+  "transport-unavailable",
   "no-answer",
   "unknown",
 ] as const;
@@ -193,6 +196,7 @@ const REMOTE_TO_PUBLISH_REASON: Readonly<
   cancelled: undefined,
   "output-truncated": undefined,
   "credential-discovery-unavailable": undefined,
+  "transport-unavailable": "transport-unavailable",
   "unsafe-repository": undefined,
   "certificate-not-trusted": "certificate-not-trusted",
   "untrusted-host-key": "untrusted-host-key",
@@ -220,8 +224,31 @@ const REMOTE_HUNG_UP = "the remote end hung up unexpectedly";
 const SERVER_ANSWERED =
   /\[(?:remote )?rejected\]|rpc failed; (?:http|result=\d+, http code =) 4\d\d/u;
 
+const UNREACHED_SERVER = [
+  "failed to connect to",
+  "couldn't connect to server",
+  "connection refused",
+  "could not resolve proxy",
+  "could not resolve host",
+  "connect tunnel failed",
+  "network is unreachable",
+  "no route to host",
+  "proxy connect aborted",
+  "resolving timed out",
+  "connection timed out before",
+  "connection timeout after",
+  "ssl connection timeout",
+  "failed to connect via proxy",
+];
+
+function connectionFailed(output: string): boolean {
+  return UNREACHED_SERVER.some((phrase) => output.includes(phrase));
+}
+
 function lostTheAnswer(haystack: string, reason: GitPublishRejectionReason | undefined): boolean {
   if (SERVER_ANSWERED.test(haystack)) return false;
+  // A failed CONNECT can share the generic RPC and hang-up trailer with a lost reply.
+  if (connectionFailed(haystack)) return false;
   if (SENDING_BROKE_OFF.some((phrase) => haystack.includes(phrase)))
     return reason === undefined || reason === "remote-unavailable";
   return reason === undefined && haystack.includes(REMOTE_HUNG_UP);
@@ -236,10 +263,14 @@ function lostTheAnswer(haystack: string, reason: GitPublishRejectionReason | und
 // A lost answer is read last, after every reason that is a definite answer of its own.
 export function classifyGitPublishRejection(output: string): GitPublishRejectionReason {
   const haystack = output.toLowerCase();
+
   for (const [reason, phrases] of PUBLISH_LOCAL_PHRASES) {
     if (phrases.some((phrase) => haystack.includes(phrase))) {
       return reason;
     }
+  }
+  if (connectionFailed(haystack)) {
+    return haystack.includes("writing objects:") ? "no-answer" : "remote-unavailable";
   }
   // Delegate remote-shape phrases (unreachable host / auth / permission / repo-not-found / SSH
   // host-key trust) to the single shared phrase table in keiko-git. Synthesize a minimal
@@ -276,6 +307,7 @@ const REJECTION_ERROR_CODE: Readonly<
   "certificate-not-trusted": "provider-rejected",
   "repository-not-found": "provider-rejected",
   "remote-unavailable": "network-failure",
+  "transport-unavailable": "precondition-failed",
   "no-answer": "network-failure",
   unknown: "provider-rejected",
 } as const;
@@ -301,6 +333,7 @@ const REJECTION_DISPOSITION: Readonly<
   "certificate-not-trusted": "user-fixable",
   "repository-not-found": "user-fixable",
   "remote-unavailable": "retryable",
+  "transport-unavailable": "user-fixable",
   // Sending again before looking is the one wrong step: the person fetches first.
   "no-answer": "user-fixable",
   unknown: "user-fixable",
@@ -323,6 +356,7 @@ const REJECTION_ACTION_HINT: Readonly<
   "certificate-not-trusted": undefined,
   "repository-not-found": undefined,
   "remote-unavailable": "retry",
+  "transport-unavailable": undefined,
   "no-answer": undefined,
   unknown: undefined,
 } as const;

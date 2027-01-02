@@ -215,6 +215,7 @@ const LOG = defineActivityLogOperation({
         "non-fast-forward",
         "remote-alias-missing",
         "remote-unreachable",
+        "transport-unavailable",
         "no-answer",
         "operation-in-progress",
         "no-operation-to-abort",
@@ -332,6 +333,7 @@ const SYNC_OUTCOME_ERROR_KIND: Partial<Readonly<Record<SyncOutcome, ActivityLogE
 
 // The Git Delivery kernel's reasons that name their own error class, read the same way.
 const KERNEL_REASON_ERROR_KIND: Partial<Readonly<Record<KernelReason, ActivityLogErrorKind>>> = {
+  "transport-unavailable": "unavailable",
   "remote-unreachable": "unavailable",
   "no-answer": "unavailable",
   "network-failure": "unavailable",

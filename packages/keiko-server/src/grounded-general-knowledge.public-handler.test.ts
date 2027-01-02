@@ -25,6 +25,7 @@ import {
   currentConversationReady,
   type UiHandlerDeps,
 } from "./deps.js";
+import { readChatContextStatus } from "./chat-context-status.js";
 import { handleGroundedAsk } from "./grounded-qa.js";
 import { installKnowledgeChatCatalogRuntime } from "./knowledge-chat-catalog.js";
 import { createRunRegistry } from "./runs.js";
@@ -99,6 +100,10 @@ function seedFolders(directory: string, empty: boolean): readonly string[] {
   return roots;
 }
 
+function synthesisWindow(size = 32768): number {
+  return size;
+}
+
 async function fixture(
   topology: Topology,
   responses: readonly ScriptedAnswer[],
@@ -106,6 +111,8 @@ async function fixture(
     readonly disabled?: boolean;
     readonly empty?: boolean;
     readonly compact?: boolean;
+    readonly window?: number;
+    readonly pods?: number;
   } = {},
 ): Promise<Fixture> {
   const directory = realpathSync(mkdtempSync(join(tmpdir(), "keiko-general-authority-")));
@@ -117,7 +124,7 @@ async function fixture(
     capabilities: [
       {
         ...createDefaultChatCapability(MODEL),
-        contextWindow: options.compact ? 8192 : 32768,
+        contextWindow: options.compact ? 8192 : synthesisWindow(options.window),
         maxOutputTokens: 1024,
       },
     ],
@@ -155,7 +162,7 @@ async function fixture(
     evidenceStore: createInMemoryEvidenceStore(),
     modelPortFactory: () => model,
   };
-  if (topology === "pod" || topology === "hybrid") await connectPod(deps, chat.id);
+  if (topology === "pod" || topology === "hybrid") await connectPod(deps, chat.id, options.pods);
   if (options.compact) seedLongHistory(deps, chat.id);
   return { deps, chatId: chat.id, calls, directory };
 }
@@ -166,6 +173,7 @@ function seedLongHistory(deps: UiHandlerDeps, chatId: string): void {
       chatId,
       role: index % 2 === 0 ? "user" : "assistant",
       content:
+        (index === 0 ? "Meet at the lilac bench. " : "") +
         "Discuss general engineering tradeoffs and preserve the selected source authority. ".repeat(
           40,
         ),
@@ -178,18 +186,33 @@ function seedLongHistory(deps: UiHandlerDeps, chatId: string): void {
     });
 }
 
-async function connectPod(deps: UiHandlerDeps, chatId: string): Promise<void> {
+async function connectPod(deps: UiHandlerDeps, chatId: string, count = 1): Promise<void> {
   const runtimeStateDir = dirname(deps.uiDbPath ?? "");
   const store = openKnowledgeStore({ dbPath: resolveKnowledgeStorePath({ runtimeStateDir }) });
   try {
-    const pod = await seedCapsuleWithVectors(store, {
-      displayName: "General knowledge authority",
-      text: "Feature is true. This source explains Feature.",
-    });
-    updateCapsuleState(store, pod.capsuleId, "ready");
-    deps.store.updateChat(chatId, {
-      localKnowledgeScopes: [{ kind: "capsule", capsuleId: pod.capsuleId, connectedAtMs: 1 }],
-    });
+    const localKnowledgeScopes = [];
+    for (let index = 0; index < count; index += 1) {
+      const id = String(index).padStart(2, "0");
+      const pod = await seedCapsuleWithVectors(store, {
+        displayName: `General knowledge authority ${id}`,
+        ...(count === 1
+          ? {}
+          : {
+              capsuleId: `cap-detail-${id}`,
+              sourceId: `src-detail-${id}`,
+              documentId: `doc-detail-${id}`,
+              contentHash: id.repeat(32),
+            }),
+        text: "Feature is true. This source explains Feature.",
+      });
+      updateCapsuleState(store, pod.capsuleId, "ready");
+      localKnowledgeScopes.push({
+        kind: "capsule" as const,
+        capsuleId: pod.capsuleId,
+        connectedAtMs: 1,
+      });
+    }
+    deps.store.updateChat(chatId, { localKnowledgeScopes });
   } finally {
     store.close();
   }
@@ -209,6 +232,40 @@ async function ask(setup: Fixture, content: string): Promise<GroundedAnswer> {
   expect(result.status, JSON.stringify(result.body)).toBe(200);
   return result.body as GroundedAnswer;
 }
+
+it.each([8192, 32768, 128000])("fits fifteen Pods alongside long history at %i", async (window) => {
+  const setup = await fixture("pod", ["Feature is true [1]."], { window, pods: 15 });
+  seedLongHistory(setup.deps, setup.chatId);
+  const answer = await ask(setup, "What does the source say about Feature?");
+  const prompt =
+    synthesisCalls(setup)
+      .at(-1)
+      ?.messages.map((message) => message.content)
+      .join("\n") ?? "";
+  expect(answer.groundingKind).toBe("hybrid");
+  const usage = answer.promptContext;
+  if (usage?.inputBudgetTokens === undefined) throw new Error("Missing dispatched prompt budget");
+  expect(usage.sentReferenceCount).toBe(16);
+  expect(prompt.includes("Discuss general engineering")).toBe(true);
+  expect(usage.estimatedPromptTokens).toBeLessThanOrEqual(usage.inputBudgetTokens);
+  if (window === 128000) expect(prompt.includes("Meet at the lilac bench.")).toBe(true);
+  const status = readChatContextStatus(setup.deps, setup.chatId, MODEL);
+  expect(status.lastRequest?.promptTokens).toBe(usage.promptTokens);
+  expect(status.knowledgeSources?.tokens).toBe(usage.sourceTokens);
+  expect(status.compaction).toBeUndefined();
+  expect(setup.deps.store.readChatContinuityCheckpoint(setup.chatId)).toBeUndefined();
+  const records = setup.deps.evidenceStore
+    .list()
+    .filter((id) => id.startsWith("chat-"))
+    .flatMap((id) => loadEvidence(setup.deps.evidenceStore, id)?.compaction ?? []);
+  expect(records.every((record) => record.conversationCoverage === undefined)).toBe(true);
+  expect(records.length > 0).toBe(window !== 128000);
+  setup.deps.store.updateChat(setup.chatId, { localKnowledgeScopes: [], connectedScopes: [] });
+  const plain = readChatContextStatus(setup.deps, setup.chatId, MODEL);
+  expect(plain.knowledgeSources).toBeUndefined();
+  expect(plain.compaction).toBeUndefined();
+  if (window === 128000) expect(plain.pendingCompaction).toBeUndefined();
+});
 
 function synthesisCalls(setup: Fixture): readonly GatewayCallRequest[] {
   return setup.calls.filter(

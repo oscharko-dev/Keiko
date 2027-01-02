@@ -15,7 +15,7 @@ import {
   type GitDeliveryApprovalStore,
   type ParsedGitDeliveryApprovalRequest,
 } from "./approvalStore.js";
-import { readWorktreeSnapshotFor } from "./execution.js";
+import { markingReadFailure, readWorktreeSnapshotFor } from "./execution.js";
 import type { PersonReviewContext } from "./personPushReview.js";
 import {
   checkoutRefusal,
@@ -136,7 +136,7 @@ export async function reviewPersonSend<
   request: PersonSendRequest<Seams, Command>,
   snapshot: GitWorktreeSnapshot,
 ): Promise<Facts> {
-  const facts = await kind.read(reviewContext(request), request, snapshot);
+  const facts = await markingReadFailure(kind.read(reviewContext(request), request, snapshot));
   const refusal =
     request.standing.refusal() ??
     checkoutRefusal(request.deps, request.workspace) ??
@@ -160,7 +160,7 @@ async function confirmedFacts<Seams extends PersonSendSeams, Command, Facts exte
   if (reviewDigest === undefined) return { refusal: "confirmation-required" };
   const now = seams.now ?? Date.now;
   const snapshot = await readWorktreeSnapshotFor(workspace, seams, now, correlationId);
-  const facts = await kind.read(reviewContext(request), request, snapshot);
+  const facts = await markingReadFailure(kind.read(reviewContext(request), request, snapshot));
   if (facts.review.digest !== reviewDigest) return { refusal: "changed" };
   return facts.review.refusal === undefined ? { facts } : { refusal: facts.review.refusal };
 }

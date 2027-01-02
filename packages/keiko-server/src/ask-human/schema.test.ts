@@ -5,7 +5,7 @@ import { rewindSchemaFixture } from "../store/legacySchemaTestFixture.js";
 import { openNodeUiDatabase } from "../store/db.js";
 import { DatabaseSync } from "node:sqlite";
 import { expect, it } from "vitest";
-import { MIGRATIONS, runMigrations } from "../store/schema.js";
+import { MIGRATIONS, runMigrations, SCHEMA_VERSION } from "../store/schema.js";
 
 it("adds the Ask Human tables in one UI-store migration immediately after version 117", () => {
   const index = MIGRATIONS.findIndex(({ version }) => version === 118);
@@ -47,7 +47,7 @@ function createUpgradeFixture(file: string, version: 116 | 117): void {
 
 function inspectUpgrade(file: string, version: 116 | 117): void {
   using db = openNodeUiDatabase(file);
-  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 120 });
+  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
   expect(db.prepare("SELECT text,revision FROM chat_drafts").all()).toEqual([
     { text: "Saved draft", revision: 3 },
   ]);

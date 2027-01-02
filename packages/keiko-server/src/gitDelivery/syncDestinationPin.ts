@@ -5,7 +5,7 @@ import { makeTempDirectory, lendTempDirectories, redact } from "@oscharko-dev/ke
 // waits for the workspace write gate, Git waits for its credential helpers. The run therefore reads
 // the remote's effective address once, compares it with the reviewed one, and hands Git a private
 // remote pinned to exactly that address. Every other setting of the remote carries over to the
-// private one (its refspecs, tag option and pruning, and its transport: proxy, upload-pack command,
+// private one (its refspecs, tag option and pruning, and its upload-pack command,
 // helper, partial-clone filter, server options), and a pull merges exactly the upstream branch its
 // card showed, named to Git.
 import type { PullJoinWitness } from "./syncPullRecovery.js";
@@ -257,6 +257,8 @@ const PLANNED_REMOTE_KEYS: ReadonlySet<string> = new Set([
   "prune",
   "prunetags",
   "followremotehead",
+  "proxy",
+  "proxyauthmethod",
 ]);
 const REMOTE_KEY = /^[a-z][a-z0-9-]*$/u;
 const REGEXP_SPECIAL = /[.*+?^${}()|[\]\\]/gu;
@@ -612,6 +614,17 @@ interface PinnedTarget {
   readonly refspec?: string | undefined;
 }
 
+function pinTransport(
+  options: GitProcessOptions,
+  target: PinnedTarget,
+  dispatchAlias: string,
+): GitProcessOptions {
+  return {
+    ...options,
+    transportTarget: { alias: target.alias, url: target.address, dispatchAlias },
+  };
+}
+
 async function runPinned(
   runner: GitProcessRunner,
   scope: SyncDestinationPinScope,
@@ -632,11 +645,12 @@ async function runPinned(
     // branches move and pruning applies; a pull then joins the card's upstream from the local
     // remote-tracking branch the fetch updated, never from the remote again.
     lendTempDirectories([directory]);
-    const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, target), options);
+    const transfer = pinTransport(options, target, remote.name);
+    const fetched = await runner(pinnedArgs(options.cwd, path, remote.name, target), transfer);
     if (fetched.exitCode !== 0) return fetched;
-    await followRemoteHead(runner, scope, { path, remote, target }, options);
+    await followRemoteHead(runner, scope, { path, remote, target }, transfer);
     if (target.merge === undefined) return fetched;
-    return await joinFetched(runner, scope, target, options);
+    return await joinFetched(runner, scope, target, transfer);
   } finally {
     await removePinScratch(directory, scope);
   }
@@ -753,7 +767,7 @@ async function remoteHeadTracking(
       remote.name,
       "HEAD",
     ],
-    options,
+    pinTransport(options, target, remote.name),
   );
   const branch = listed.exitCode === 0 ? REMOTE_HEAD_LINE.exec(listed.stdout)?.[1] : undefined;
   return branch === undefined ? undefined : `refs/remotes/${target.alias}/${branch}`;

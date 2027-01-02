@@ -3515,14 +3515,16 @@ standalone. Keiko is the foundation around it, not a replacement for its parts. 
     records the complete, loss-free history projection across sustained native tool rounds.
   - *A refused primary question.* The producer ends that turn with `session.execution.interrupted`,
     removes the session from the active list and writes an assistant message with
-    `error.type = aborted`, but no idle message. The live hint is observed only for an execution the
+    `error.type = aborted`. History may also carry an idle outcome of `interrupted`.
+    That outcome and the live interruption settle alike in either order. A failed idle in the
+    armed turn remains a failure, even when it precedes the hint. Unknown outcomes fail closed. The live hint is observed only for an execution the
     turn was seen running (a late interruption of a replaced turn settles nothing); the turn settles
     `interrupted` once the tree is quiet and no later verdict was recorded, and the production turn
     port reports it as `cancelled`, not `failed`. The orchestrator settles that run `cancelled`
     through `stopping`, the way an operator stop does, with no failure code; a cause of Keiko's own
     (an escalation of refused edits) still settles it `failed` with that cause. The next turn is
     armed at once. Evidence:
-    `coding-runtime.native-turn.interrupted` (how long the settlement took after the interruption).
+    `coding-runtime.native-turn.interrupted` (milliseconds since the live hint, zero for history alone).
 - **Version-specific history fields are decoded strictly.** OpenCode 2.1.4's failed idle message
   carries `Session.StructuredError`; the history decoder validates its exact producer shape and
   projects only the body-free terminal failure. Readiness evidence hashes the context guidance of

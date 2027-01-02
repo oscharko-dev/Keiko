@@ -290,6 +290,50 @@ function seedGroundedAnswer(
 // sources were the largest share of every request. The status now carries that share from the
 // latest grounded answer's body-free prompt context.
 describe("grounded context status", () => {
+  it("uses free input for the original conversation with fifteen Pods attached", () => {
+    const { deps, chatId } = fixture(40);
+    const modelDeps = {
+      ...deps,
+      contextProfile: deriveContextProfile({
+        maxInputTokens: 128_000,
+        reservedOutputTokens: 8_000,
+        safetyMarginTokens: 4_000,
+      }),
+    };
+    deps.store.updateChat(chatId, {
+      localKnowledgeScopes: Array.from({ length: 15 }, (_, index) => ({
+        kind: "capsule" as const,
+        capsuleId: `pod-${String(index)}` as KnowledgeCapsuleId,
+        connectedAtMs: 1,
+      })),
+    });
+    const status = readChatContextStatus(modelDeps, chatId, "fixture");
+    const sent = groundedConversationContinuity(
+      modelDeps,
+      currentMessage(deps, chatId, "Continue."),
+      "fixture",
+    );
+    expect.soft(sent.answerContext.includes("Note 0. We review")).toBe(true);
+    expect.soft(sent.compaction === undefined).toBe(true);
+    expect.soft(status.pendingCompaction === undefined).toBe(true);
+    expect(status.autoCompactionAtTokens).toBe(status.inputBudgetTokens);
+    expect.soft(segmentOf(status, "messages").count).toBe(80);
+    expect(deps.store.readChatContinuityCheckpoint(chatId)).toBeUndefined();
+  });
+
+  it("keeps a tight source fit out of the chat checkpoint", () => {
+    const { deps, chatId } = fixture();
+    const sent = groundedConversationContinuity(
+      deps,
+      currentMessage(deps, chatId, "Continue."),
+      "fixture",
+      undefined,
+      undefined,
+      8000,
+    );
+    expect(sent.compaction).toBeDefined();
+    expect(deps.store.readChatContinuityCheckpoint(chatId)).toBeUndefined();
+  });
   it("keeps the grounded history lane inside a tiny independent model input ceiling", () => {
     const { deps, chatId } = fixture(0);
     deps.store.updateChat(chatId, { localKnowledgeScopes: GROUNDED_SCOPES });
@@ -494,7 +538,7 @@ describe("grounded context status", () => {
   // PR #3678 review: manual compaction sized its target from the whole reading, sources included,
   // so a grounded chat with a small history never compacted.
   it("compacts a grounded chat's own history, not against the sources beside it", () => {
-    const { deps, chatId } = fixture(10);
+    const { deps, chatId } = fixture(40);
     seedGroundedAnswer(deps, chatId, {
       promptTokens: 21_000,
       promptTokensMeasured: true,
@@ -504,15 +548,13 @@ describe("grounded context status", () => {
       availableReferenceCount: 16,
     });
     deps.store.updateChat(chatId, { localKnowledgeScopes: GROUNDED_SCOPES });
+    expect(readChatContextStatus(deps, chatId, "fixture").canCompact).toBe(true);
     const after = compactChatContext(deps, chatId, "fixture", "corr-grounded-manual");
     expect(after.compaction?.tokensSaved).toBeGreaterThan(0);
   });
 
-  // PR #3678 review: the grounded send path compacts the conversation inside its lane (at most a
-  // third of the input budget). The meter must show that projection — a summary and fewer verbatim
-  // messages — instead of clipping the raw history's token total.
   it("projects a grounded chat's history against its conversation lane", () => {
-    const seeded = fixture(10, "Wir besprechen die Kontoführung im Detail. ".repeat(40));
+    const seeded = fixture(20, "Wir besprechen die Kontoführung im Detail. ".repeat(40));
     const deps = {
       ...seeded.deps,
       contextProfile: deriveContextProfile({
@@ -527,16 +569,14 @@ describe("grounded context status", () => {
       ],
     });
     const status = readChatContextStatus(deps, seeded.chatId, "fixture");
-    expect(status.pendingCompaction?.tokensBefore).toBeGreaterThan(status.inputBudgetTokens / 3);
+    expect(status.pendingCompaction?.tokensBefore).toBeGreaterThan(status.inputBudgetTokens);
     expect(status.pendingCompaction?.messagesCompacted).toBeGreaterThan(0);
     const summary = segmentOf(status, "summary");
     const messages = segmentOf(status, "messages");
     expect(summary.count).toBeGreaterThan(0);
     expect(summary.tokens).toBeGreaterThan(0);
-    expect(messages.count).toBeLessThan(20);
-    expect(summary.tokens + messages.tokens).toBeLessThanOrEqual(
-      Math.floor(status.inputBudgetTokens / 3),
-    );
+    expect(messages.count).toBeLessThan(40);
+    expect(summary.tokens + messages.tokens).toBeLessThanOrEqual(status.inputBudgetTokens);
   });
 
   // PR #3678 review (C12): an undeclared window reads as the default planning window and says so.
@@ -568,7 +608,7 @@ describe("grounded context status", () => {
   // PR #3678 review (C4/C12): a grounded chat's readings carry the sources, so the logged savings
   // must be the conversation's own, equal to the saved checkpoint's.
   it("logs the conversation's own savings when a grounded chat with a pending compaction compacts", () => {
-    const seeded = fixture(10, "Wir besprechen die Kontoführung im Detail. ".repeat(40));
+    const seeded = fixture(20, "Wir besprechen die Kontoführung im Detail. ".repeat(40));
     const deps = {
       ...seeded.deps,
       contextProfile: deriveContextProfile({
@@ -599,9 +639,7 @@ describe("grounded context status", () => {
     expect(compacted?.extra?.tokensSaved).toBe(after.compaction?.tokensSaved);
   });
 
-  // PR #3678 review: the send path compares the complete assembly — history plus the empty
-  // current-user scaffold — with the threshold. A history just below the meter's old history-only
-  // count compacted on send while the meter reported free tokens.
+  // The actual model window determines whether a source-free history projection overflows.
   it("predicts the grounded send path's compaction at the threshold boundary", () => {
     const { deps, chatId } = fixture(0);
     const modelDeps = {
@@ -613,7 +651,7 @@ describe("grounded context status", () => {
       }),
     };
     for (const [role, content] of [
-      ["user", "Fact: alpha ".repeat(962)],
+      ["user", "Fact: alpha ".repeat(4_000)],
       ["assistant", "Acknowledged."],
     ] as const) {
       deps.store.createMessage({
@@ -642,8 +680,8 @@ describe("grounded context status", () => {
     expect(status.pendingCompaction).toBeDefined();
   });
 
-  it("uses the same bounded conversation lane to read a saved grounded compaction", () => {
-    const { deps, chatId } = fixture();
+  it("reads a saved checkpoint only at its full conversation budget", () => {
+    const { deps, chatId } = fixture(40, "Review notes. ".repeat(500));
     const modelDeps = {
       ...deps,
       contextProfile: deriveContextProfile({
@@ -944,6 +982,8 @@ describe("composer context status and manual maintenance", () => {
       currentMessage(deps, chatId, "Which requirements still apply?"),
       "fixture",
       "corr-grounded-projection",
+      undefined,
+      2_346,
     );
     expect(continuity.answerContext).not.toBe("");
     const event = sink.events.find((entry) => entry.op === "chat.continuity.degraded");
@@ -976,6 +1016,8 @@ describe("composer context status and manual maintenance", () => {
       user,
       "fixture",
       "corr-optional-continuity",
+      undefined,
+      981,
     );
     expect(continuity.answerContext).toBe("");
     expect(continuity.retrievalContent).toBe(user.content);
@@ -1099,7 +1141,14 @@ describe("composer context status and manual maintenance", () => {
       shortResult: undefined,
       taskType: undefined,
     });
-    const continuity = groundedConversationContinuity(modelDeps, current, "fixture");
+    const continuity = groundedConversationContinuity(
+      modelDeps,
+      current,
+      "fixture",
+      undefined,
+      undefined,
+      8_000,
+    );
     expect(continuity.compaction).toBeDefined();
     expect(continuity.compaction?.conversationCoverage?.contextWindowTokens).toBeLessThanOrEqual(
       8_000,
@@ -1152,7 +1201,14 @@ describe("composer context status and manual maintenance", () => {
       shortResult: undefined,
       taskType: undefined,
     });
-    const continuity = groundedConversationContinuity(modelDeps, current, "fixture");
+    const continuity = groundedConversationContinuity(
+      modelDeps,
+      current,
+      "fixture",
+      undefined,
+      undefined,
+      8_000,
+    );
     persistChatCompactionEvidence(modelDeps, {
       compaction: continuity.compaction,
       chatId,

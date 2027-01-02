@@ -13,6 +13,23 @@ function jsonResponse(body: unknown, status = 200): Response {
 }
 
 describe("fetchCodingWorkbenchSidecarGatewayProfile", () => {
+  it.each([0, -1, 0.5, 2_147_483_648, "30000"])(
+    "rejects an invalid wait of %s",
+    async (retryAfterMs) => {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn().mockResolvedValueOnce(
+          jsonResponse({
+            status: "unavailable",
+            reason: "tool-calling-unverified",
+            retryAfterMs,
+          }),
+        ),
+      );
+      await expect(fetchCodingWorkbenchSidecarGatewayProfile()).rejects.toThrow(/retryAfterMs/u);
+    },
+  );
+
   afterEach(() => {
     vi.unstubAllGlobals();
   });

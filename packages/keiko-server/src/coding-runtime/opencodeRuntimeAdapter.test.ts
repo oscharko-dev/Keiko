@@ -2914,6 +2914,111 @@ describe("OpenCode runtime adapter native session tree and interrupted turns", (
     }
   });
 
+  it.each(["history", "control"])("settles a refused question with %s first", async (first) => {
+    const activityLog = createBufferedServerLogSink();
+    const harness = turnHarness({ activityLog });
+    harness.later[0] = [event(1, "question")];
+    harness.status = (): TreeStatus => "held";
+    const { adapter, stop } = await armed(harness);
+    try {
+      const turn = waiting(adapter);
+      await harness.deliver(control("activity"));
+      if (first === "control") await harness.deliver(control("interrupted"));
+      harness.later[1] = [event(2, "terminal-interrupted")];
+      await expect(adapter.reconcile()).resolves.toMatchObject({ ok: true });
+      if (first === "history") await harness.deliver(control("interrupted"));
+      expect(turn.settled()).toBe(false);
+      harness.status = (): TreeStatus => "terminal";
+      await harness.deliver(control("terminal"));
+      await expect(turn.result).resolves.toBe("interrupted");
+      expect(
+        activityLog.events.filter((line) => line.op === "coding-runtime.native-turn.interrupted"),
+      ).toHaveLength(1);
+    } finally {
+      await stop();
+    }
+  });
+
+  it.each([
+    ["question", "history"],
+    ["question", "control"],
+    ["permission", "history"],
+    ["permission", "control"],
+  ] as const)("keeps a genuine failure of a %s with %s first", async (kind, first) => {
+    const harness = turnHarness();
+    harness.later[0] = [event(1, kind)];
+    const { adapter, stop } = await armed(harness);
+    try {
+      await harness.deliver(control("activity"));
+      if (first === "control") await harness.deliver(control("interrupted"));
+      harness.later[1] = [event(2, "terminal-failure")];
+      if (first === "history") await harness.deliver(control("interrupted"));
+      harness.status = (): TreeStatus => "terminal";
+      await expect(waiting(adapter).result).resolves.toBe(false);
+    } finally {
+      await stop();
+    }
+  });
+
+  it.each(["question", "permission"] as const)(
+    "settles an interrupted %s from history alone, without a live report",
+    async (kind) => {
+      const harness = turnHarness();
+      harness.later[0] = [event(1, kind), event(2, "terminal-interrupted")];
+      harness.status = (): TreeStatus => "terminal";
+      const { adapter, stop } = await armed(harness);
+      try {
+        await expect(waiting(adapter).result).resolves.toBe("interrupted");
+        expect(adapter.armTurn()).toBe(true);
+        harness.later[2] = [event(3, kind), event(4, "terminal")];
+        await expect(waiting(adapter).result).resolves.toBe(true);
+      } finally {
+        await stop();
+      }
+    },
+  );
+
+  it("retries rejected history before accepting a live interruption", async () => {
+    const harness = turnHarness();
+    harness.later[0] = [event(1, "question")];
+    const { adapter, stop } = await armed(harness);
+    try {
+      await harness.deliver(control("activity"));
+      await harness.deliver(control("interrupted"));
+      const history = vi
+        .fn<() => readonly GovernedEvent[]>()
+        .mockReturnValueOnce([event(3, "terminal-failure")]) // Skips sequence 2.
+        .mockReturnValue([event(2, "observation"), event(3, "terminal-failure")]);
+      Object.defineProperty(harness.later, 1, { get: history });
+      harness.status = (): TreeStatus => "terminal";
+      await expect(waiting(adapter).result).resolves.toBe(false);
+      expect(history).toHaveBeenCalledTimes(2);
+    } finally {
+      await stop();
+    }
+  });
+
+  it.each(["history", "control"])("leaves Stop to its caller with %s first", async (first) => {
+    const harness = turnHarness();
+    harness.later[0] = [event(1, "question")];
+    harness.status = (): TreeStatus => "held";
+    const { adapter, stop } = await armed(harness);
+    try {
+      const caller = new AbortController();
+      const turn = adapter.waitForTerminal(caller.signal);
+      await harness.deliver(control("activity"));
+      if (first === "control") await harness.deliver(control("interrupted"));
+      harness.later[1] = [event(2, "terminal-interrupted")];
+      await harness.deliver(control(first === "control" ? "terminal" : "interrupted"));
+      caller.abort();
+      await expect(turn).resolves.toBe(false);
+      expect(adapter.turnWaitExpired?.()).toBe(false);
+      expect(adapter.armTurn()).toBe(true);
+    } finally {
+      await stop();
+    }
+  });
+
   it("releases the next turn right after an interrupted one", async () => {
     const harness = turnHarness();
     harness.later[0] = [event(1, "observation"), event(2, "observation")];

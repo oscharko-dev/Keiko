@@ -3,7 +3,7 @@
 // Real Git against loopback listeners on ephemeral ports; the person's configuration is never read.
 
 import { execFileSync, spawn, type ChildProcess } from "node:child_process";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { writeFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { createServer as createHttpServer, type Server as HttpServer } from "node:http";
 import { createServer as createHttpsServer, type Server as HttpsServer } from "node:https";
 import type { AddressInfo } from "node:net";
@@ -12,6 +12,7 @@ import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { classifyGitRemoteFailure } from "./classify.js";
 import {
+  defaultGitNetworkProcessRunner,
   createGitConnectorCloneRunner,
   createGitConnectorFetchRunner,
   gitConnectorTransportSettings,
@@ -100,6 +101,41 @@ afterEach(async () => {
     ),
   );
   rmSync(root, { recursive: true, force: true });
+});
+
+it("trusts a scoped corporate CA through a recording CONNECT proxy on a machine fetch", async () => {
+  const { cert, key } = makeCertificate();
+  const server = createHttpsServer(
+    { cert: readFileSync(cert), key: readFileSync(key) },
+    emptyRepositoryHandler(),
+  );
+  const proxy = createHttpServer();
+  const onConnect = vi.fn();
+  proxy.on("connect", (request, socket) => {
+    onConnect(request.method);
+    socket.write("HTTP/1.1 200 Connection established\r\n\r\n");
+    server.emit("connection", socket);
+  });
+  const port = await listen(proxy);
+  const url = "https://127.0.0.1/app.git";
+  const config = join(root, "home", ".gitconfig");
+  const session = {
+    cwd: root,
+    timeoutMs: 10000,
+    maxBytes: 65536,
+    transport: { systemFile: join(root, "empty-system") },
+  };
+  const args = ["ls-remote", url];
+  writeFileSync(config, `[http "${url}"]\nproxy = http://127.0.0.1:${String(port)}\n`);
+  const refused = await defaultGitNetworkProcessRunner(args, session);
+  expect(refused.exitCode).not.toBe(0);
+  writeFileSync(
+    config,
+    `[http "${url}"]\nproxy = http://127.0.0.1:${String(port)}\nsslCAInfo = "${cert.replaceAll("\\", "/")}"\nschannelUseSSLCAInfo = true\n`,
+  );
+  const trusted = await defaultGitNetworkProcessRunner(args, session);
+  expect(trusted.exitCode, trusted.stderr).toBe(0);
+  expect(onConnect).toHaveBeenCalledTimes(2);
 });
 
 describe("connected transfer transport", () => {

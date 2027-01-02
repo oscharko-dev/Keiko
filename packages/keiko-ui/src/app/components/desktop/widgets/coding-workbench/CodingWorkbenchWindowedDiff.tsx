@@ -7,6 +7,7 @@ import {
   useMemo,
   useRef,
   useState,
+  type RefObject,
   type ReactNode,
 } from "react";
 import type { ClientCodingWorkbenchDiffSurface } from "@oscharko-dev/keiko-contracts/runtime/diagnostics";
@@ -29,6 +30,7 @@ import { WorkbenchReviewHandoff } from "./codingWorkbenchReviewHandoff";
 import {
   DIFF_WINDOW_PAGE_ROWS,
   diffFileMetrics,
+  diffPageCount,
   diffTotals,
   isWindowedDiff,
   sliceDiffPage,
@@ -41,6 +43,7 @@ import {
 import { InlineMessage } from "../shared/InlineMessage";
 import { Icons } from "../../Icons";
 import { FileOfFolder } from "./CodingWorkbenchTurnFiles";
+import { showAtTop, useReportDiffShown } from "./CodingWorkbenchDecisionAnswers";
 import styles from "./CodingWorkbenchWindow.module.css";
 
 // #4108 — the one place the Coding Workbench renders a parsed diff's files. A diff within the
@@ -230,6 +233,8 @@ function WindowedDiff(props: WindowedDiffProps): ReactNode {
   const t = useCodingWorkbenchTranslate();
   const formatNumber = useNumberFormat();
   const { fileIndex, file, view, selectFile, selectPage } = useDiffWindowState(surface, files);
+  const index = useRef<HTMLUListElement>(null);
+  useReportPosition(files, fileIndex, view, index);
   if (file === undefined || view === null) return null;
   const pages = (
     <WindowPages page={view.page} pageCount={view.pageCount} onSelect={selectPage} t={t} />
@@ -243,6 +248,7 @@ function WindowedDiff(props: WindowedDiffProps): ReactNode {
         t={t}
       />
       <WindowFileIndex
+        listRef={index}
         files={files}
         active={fileIndex}
         formatNumber={formatNumber}
@@ -270,6 +276,32 @@ function WindowedDiff(props: WindowedDiffProps): ReactNode {
       {pages}
     </>
   );
+}
+
+/** The page on screen, counted across all files, for the decision card around this change. */
+function useReportPosition(
+  files: readonly GitEditorDiffFile[],
+  fileIndex: number,
+  view: DiffPage | null,
+  index: RefObject<HTMLUListElement | null>,
+): void {
+  const counts = useMemo(
+    () => files.map((file) => diffPageCount(diffFileMetrics(file).rows)),
+    [files],
+  );
+  const before = counts.slice(0, Math.max(0, fileIndex)).reduce((sum, count) => sum + count, 0);
+  const pages = counts.reduce((sum, count) => sum + count, 0);
+  // Focus goes with the view: a keyboard or screen reader user lands on the file shown, with the
+  // other files and the pages of this one next to it.
+  const showPages = useCallback((): void => {
+    const shown = index.current?.querySelector<HTMLElement>('[aria-pressed="true"]');
+    if (!shown) return;
+    shown.focus({ preventScroll: true });
+    showAtTop(shown);
+  }, [index]);
+  // One file can be changed in several steps; the person is asked about the files.
+  const paths = new Set(files.map((file) => file.path)).size;
+  useReportDiffShown(before + (view?.page ?? 0) + 1, pages, paths, showPages);
 }
 
 function WindowedFileSection({
@@ -363,12 +395,14 @@ function WindowNotice({
 }
 
 function WindowFileIndex({
+  listRef,
   files,
   active,
   formatNumber,
   onSelect,
   t,
 }: {
+  readonly listRef: RefObject<HTMLUListElement | null>;
   readonly files: readonly GitEditorDiffFile[];
   readonly active: number;
   readonly formatNumber: (value: number) => string;
@@ -377,7 +411,11 @@ function WindowFileIndex({
 }): ReactNode {
   const locale = useLocale();
   return (
-    <ul className={styles.changesFileList} aria-label={t("codingWorkbench.diffWindow.files")}>
+    <ul
+      ref={listRef}
+      className={styles.changesFileList}
+      aria-label={t("codingWorkbench.diffWindow.files")}
+    >
       {files.map((file, index) => (
         <li key={`${file.path}:${String(index)}`} className={styles.changesFileItem}>
           <button

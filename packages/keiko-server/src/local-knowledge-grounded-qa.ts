@@ -18,6 +18,7 @@ import {
   type OpenAIEmbeddingRequest,
   type RerankResult,
 } from "@oscharko-dev/keiko-model-gateway";
+import { fitGroundedHistory } from "./grounded-history-fit.js";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import { createGroundedSynthesisCallBudget } from "./grounded-answer.js";
 import {
@@ -1013,6 +1014,7 @@ interface AnswerGeneratorContext {
 }
 
 interface LocalKnowledgeFittingPrompt {
+  readonly query?: AnswerGeneratorInput["query"];
   readonly messages: GatewayCallRequest["messages"];
   readonly synthesisMessages: ReturnType<typeof buildLocalKnowledgeMessages>["messages"];
   readonly numericEvidence: readonly SentCitationEvidence[];
@@ -1377,7 +1379,7 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
     const completePassageChars = passages.map(({ excerpt }) =>
       excerpt.shortened ? 0 : excerpt.text.length,
     );
-    return fitKnowledgePrompt(
+    const fitted = fitKnowledgePrompt(
       available,
       (count, passageChars) => ({
         ...this.renderFittingPrompt(input, passages.slice(0, count), skill, passageChars, profile),
@@ -1387,6 +1389,26 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
       { correlationId: this.context.correlationId, diagnostics: this.context.deps.diagnostics },
       { floor: ANSWER_PASSAGE_CHARS_MIN, ceiling },
     );
+    const prompt = fitGroundedHistory(
+      this.context.deps.groundedHistory,
+      profile ?? DEFAULT_CONTEXT_PROFILE,
+      fitted.prompt,
+      (question) => {
+        const query = { ...input.query, answerQuestion: redactText(this.context.deps, question) };
+        return {
+          ...this.renderFittingPrompt(
+            { ...input, query },
+            passages.slice(0, fitted.referenceCount),
+            skill,
+            fitted.passageChars,
+            profile,
+          ),
+          completePassageChars,
+          query,
+        };
+      },
+    );
+    return { ...fitted, prompt };
   }
 
   private callWithinWindow(
@@ -1438,7 +1460,11 @@ class StoreBackedAnswerGenerator implements AnswerGenerator {
       shortened: fitted.prompt.shortened,
       prompt: {
         messages: fitted.prompt.messages,
-        withoutSources: this.withoutSources(input, skill, fitted.prompt),
+        withoutSources: this.withoutSources(
+          { ...input, query: fitted.prompt.query ?? input.query },
+          skill,
+          fitted.prompt,
+        ),
         sentReferenceCount: fitted.referenceCount,
         availableReferenceCount: available,
         protectedSkill:

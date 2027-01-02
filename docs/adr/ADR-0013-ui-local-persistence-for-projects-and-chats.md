@@ -1001,6 +1001,14 @@ corrupt non-null transcripts fail closed. Coding History isolation also applies 
 This storage does not authorize or replay execution; authority, approvals and the mutation journal
 retain those decisions. The registered Activity Log records only identity digests, phase and counts.
 
+**2027-01-01.** A turn may consume its own live source reads. A stored read cannot
+prove which current connection still permits every returned passage, especially in a mixed
+request or after a reconnection. Later model requests omit both the read arguments and its
+result. They keep the person's question, the displayed reply and mutation receipts. A new read
+uses the current scope. V121 advances the history revision once for Chats with tool transcripts,
+so earlier derived summaries lose their eligibility. The original conversation and transcripts
+stay available in the local store. `chat.continuity.capture` reports the number of omitted reads.
+
 ### Repository removal and moved folders (#4666, #4667)
 
 `DELETE /api/projects` removes a repository together with its chats, its messages and its single-root

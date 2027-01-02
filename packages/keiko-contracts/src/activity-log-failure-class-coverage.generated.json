@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 471,
-  "completeClassCount": 471,
+  "supportedClassCount": 472,
+  "completeClassCount": 472,
   "completeness": "complete",
   "classes": [
     {
@@ -5353,6 +5353,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "omittedReadCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "retainedItems",
@@ -44494,6 +44500,62 @@
             "causeChain": false
           },
           "proofIds": ["git.last-sync.omitted.emitted-line"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "git-machine-transport",
+      "requirementContract": "git-machine-transport",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["end"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": [],
+        "end": ["git.machine.transport"],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "git.machine.transport",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["git.machine.transport"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "git.machine.transport",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "end",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "destinationCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
+              "name": "transportSource",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": ["closed-enum", "completeness-state", "count", "loss-state"],
+          "frameCauseEvidence": {
+            "frames": false,
+            "causeChain": false
+          },
+          "proofIds": ["git.machine.transport.body-free"],
           "replayReferences": [],
           "missingObligations": []
         }

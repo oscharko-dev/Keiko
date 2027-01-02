@@ -526,3 +526,52 @@ describe("the refusal line", () => {
     expect(line).toMatchObject({ operation: "push", phase: "send", refusal });
   });
 });
+
+// a repository Git cannot read for a moment is not "not a Git repository".
+describe("a repository that cannot be read just now", () => {
+  it.each(["preview", "approve", "execute"] as const)(
+    "is said so by push %s, with its cause on the Activity Log",
+    async (step) => {
+      fixture.commit("Change");
+      const body = step === "preview" ? REQUEST.push : await confirmed("push");
+      writeFileSync(join(fixture.work, ".git", "index"), "not an index");
+      const result = await fixture.call("push", step, body);
+      expect(result.status).toBe(409);
+      expect(result.body).toMatchObject({
+        error: { code: "GIT_DELIVERY_PUSH_REPOSITORY_READ_FAILED" },
+      });
+      expect(dispatched()).toBe(0);
+      const line = fixture.events.find((event) => event.op === "git.delivery.mutation.failed");
+      expect(line?.correlationId).toBe("person-send-test");
+      expect(line?.extra?.frames).toBeDefined();
+    },
+  );
+
+  it("is said so when a later read of the review fails", async () => {
+    fixture.commit("Change");
+    // The snapshot reads fine; counting the new commits does not.
+    fixture.git(["update-ref", "refs/remotes/origin/master", "HEAD~1"]);
+    rmSync(join(fixture.work, ".git", "objects", "info"), { recursive: true, force: true });
+    const parent = fixture.git(["rev-parse", "HEAD~1"]);
+    rmSync(join(fixture.work, ".git", "objects", parent.slice(0, 2), parent.slice(2)));
+    const result = await fixture.call("push", "preview", REQUEST.push);
+    expect(result.body).toMatchObject({
+      error: { code: "GIT_DELIVERY_PUSH_REPOSITORY_READ_FAILED" },
+    });
+  });
+
+  it("is said so when the read fails after the last check, before anything is sent", async () => {
+    fixture.commit("Change");
+    const body = await approved("push");
+    fixture.afterLastCheck(() => {
+      writeFileSync(join(fixture.work, ".git", "index"), "not an index");
+    });
+    const result = await fixture.call("push", "execute", body);
+    expect(result.body).toMatchObject({
+      error: { code: "GIT_DELIVERY_PUSH_REPOSITORY_READ_FAILED" },
+    });
+    expect(dispatched()).toBe(0);
+    const lines = fixture.events.filter((event) => event.op === "git.delivery.mutation.failed");
+    expect(lines).toHaveLength(1);
+  });
+});

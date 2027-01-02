@@ -133,8 +133,8 @@ function logGitHubPushPreflight(deps: Deps, correlationId: string, outcome: Bind
 function refusalPreparation(outcome: PreflightRefusal): Preparation {
   if (outcome === "no-pod" || outcome === "credential-unavailable")
     return { kind: "refused", rejection: "github-connection-required" };
-  return outcome === "destination-changed"
-    ? { kind: "refused", rejection: "destination-changed" }
+  return outcome === "destination-changed" || outcome === "transport-unavailable"
+    ? { kind: "refused", rejection: outcome }
     : { kind: "refused" };
 }
 

@@ -38,6 +38,7 @@ import {
 
 const planned = vi.hoisted((): { current: unknown } => ({ current: undefined }));
 vi.mock("./gitCloneCredential.js", () => ({
+  gitConnectorTransport: (): undefined => undefined,
   planCloneCredential: (): unknown => planned.current,
 }));
 

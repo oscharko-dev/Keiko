@@ -119,3 +119,27 @@ it("focuses the dialog before paint for callers without a question key", () => {
   render(review());
   expect(screen.getByRole("alertdialog")).toHaveFocus();
 });
+
+// A low window scrolls the panel: focusing Cancel would jump past what the question is about.
+it("opens at the question, not at its buttons, when the panel has to scroll", () => {
+  const height = vi.spyOn(HTMLElement.prototype, "scrollHeight", "get").mockReturnValue(600);
+  const visible = vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(200);
+  try {
+    render(
+      <ConfirmDialog
+        title="Push this branch?"
+        body="Others can see this work on the server."
+        cancelLabel="Cancel"
+        confirmLabel="Confirm"
+        cancelFocusKey="first"
+        onCancel={(): void => undefined}
+        onConfirm={(): void => undefined}
+      />,
+    );
+    expect(screen.getByRole("alertdialog")).toHaveFocus();
+    expect(screen.getByText("Cancel")).not.toHaveFocus();
+  } finally {
+    height.mockRestore();
+    visible.mockRestore();
+  }
+});

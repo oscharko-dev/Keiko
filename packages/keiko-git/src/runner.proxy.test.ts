@@ -1,0 +1,611 @@
+import { execFileSync } from "node:child_process";
+import {
+  appendFileSync,
+  readFileSync,
+  mkdirSync,
+  mkdtempSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
+import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { classifyGitRemoteFailure } from "./classify.js";
+import { gitEnv } from "./env.js";
+import {
+  defaultGitNetworkProcessRunner,
+  machineGitTransport,
+  gitWorktreeWriteRunner,
+} from "./runner.js";
+
+let root: string;
+let repo: string;
+let proxy: string;
+let url: string;
+const servers: Server[] = [];
+const requests: string[] = [];
+const options = {
+  timeoutMs: 10000,
+  maxBytes: 32768,
+  transport: { systemFile: join(tmpdir(), "keiko-proxy-fixture-off") },
+};
+
+async function listen(server: Server): Promise<string> {
+  servers.push(server);
+  await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+  const address = server.address();
+  if (address === null || typeof address === "string") throw new Error("Missing fixture port");
+  return "http://127.0.0.1:" + String(address.port);
+}
+
+async function handleTransfer(req: IncomingMessage, res: ServerResponse): Promise<void> {
+  const request = new URL(req.url ?? "/", url);
+  if (!request.pathname.startsWith("/app.git/")) {
+    res.writeHead(403).end();
+    return;
+  }
+  const bytes: Buffer[] = [];
+  for await (const chunk of req) if (Buffer.isBuffer(chunk)) bytes.push(chunk);
+  const input = Buffer.concat(bytes);
+  const reply = execFileSync("git", ["http-backend"], {
+    input,
+    env: {
+      ...gitEnv(),
+      GIT_PROJECT_ROOT: root,
+      GIT_HTTP_EXPORT_ALL: "1",
+      PATH_INFO: request.pathname,
+      QUERY_STRING: request.search.slice(1),
+      REQUEST_METHOD: req.method,
+      CONTENT_TYPE: req.headers["content-type"],
+      CONTENT_LENGTH: String(input.length),
+    },
+  });
+  const end = reply.indexOf("\r\n\r\n");
+  if (end < 0) throw new Error("Missing Git fixture headers");
+  for (const header of reply.subarray(0, end).toString().split("\r\n")) {
+    const index = header.indexOf(":");
+    if (index > 0) res.setHeader(header.slice(0, index), header.slice(index + 1).trim());
+  }
+  res.end(reply.subarray(end + 4));
+}
+
+function fixtureGit(...args: string[]): void {
+  execFileSync("git", args, {
+    cwd: repo,
+    env: { ...gitEnv(), GIT_ALLOW_PROTOCOL: "file" },
+    stdio: "ignore",
+  });
+}
+
+beforeEach(async () => {
+  root = mkdtempSync(join(tmpdir(), "keiko-proxy-"));
+  repo = join(root, "repo");
+  mkdirSync(repo);
+  vi.stubEnv("HOME", root);
+  vi.stubEnv("USERPROFILE", root);
+  vi.stubEnv("XDG_CONFIG_HOME", root);
+  fixtureGit("init", "-q", "--initial-branch=main");
+  // An empty helper in the first global file drops every helper of the host, so no test here can
+  // reach a real credential store (a keychain window would hang the run).
+  mkdirSync(join(root, "git"));
+  writeFileSync(join(root, "git", "config"), "[credential]\n helper =\n");
+  options.transport.systemFile = join(root, "isolated-system");
+  writeFileSync(options.transport.systemFile, "");
+  url = (await listen(createServer((_req, res) => res.writeHead(403).end()))) + "/app.git";
+  fixtureGit("remote", "add", "origin", url);
+  fixtureGit(
+    "-c",
+    "user.name=Fixture",
+    "-c",
+    "user.email=test@invalid",
+    "commit",
+    "--allow-empty",
+    "-qm",
+    "fixture",
+  );
+  fixtureGit("clone", "--bare", "--", repo, join(root, "app.git"));
+  requests.length = 0;
+  proxy = await listen(
+    createServer((req, res) => {
+      requests.push(req.url ?? "");
+      void handleTransfer(req, res).catch(() => res.destroy());
+    }),
+  );
+});
+
+afterEach(async () => {
+  vi.unstubAllEnvs();
+  await Promise.all(
+    servers.splice(0).map(
+      (server) =>
+        new Promise<void>((resolve) => {
+          server.closeAllConnections();
+          server.close(() => {
+            resolve();
+          });
+        }),
+    ),
+  );
+  rmSync(root, { force: true, recursive: true });
+});
+
+const sources = ["account", "per-url", "system", "keiko", "remote", "user-proxy"] as const;
+function settings(source: (typeof sources)[number]): void {
+  const section = source === "per-url" ? `http "${url}"` : "http";
+  const config = source === "system" ? join(root, "system") : join(root, ".gitconfig");
+  const route = source === "remote" ? 'remote "origin"' : section;
+  if (source === "user-proxy") proxy = proxy.replace("://", "://fixture:sample%21@");
+  writeFileSync(
+    config,
+    `[${route}]\n proxy = ${source === "keiko" ? "" : proxy}\n[http]\n sslVerify = false\n[core]\n gitProxy = forbidden\n[alias]\n fetch = !exit 99\n[url "${url}/redirected/"]\n insteadOf = ${url}\n`,
+  );
+}
+
+describe.each(sources)("machine Git via %s proxy", (source) => {
+  it.each(["clone", "fetch", "pull", "ls-remote", "pr-head"])(
+    "routes %s through the recording proxy",
+    async (command) => {
+      settings(source);
+      const target = command === "clone" ? url : "origin";
+      const args =
+        command === "clone"
+          ? [command, "--", target, join(root, "dest")]
+          : command === "pr-head"
+            ? [
+                "fetch",
+                "--no-tags",
+                "--",
+                "origin",
+                "refs/heads/main:refs/keiko/pr-checkout/0123456789abcdef01234567",
+              ]
+            : [command, target, ...(command === "pull" ? ["HEAD"] : [])];
+      const result = await defaultGitNetworkProcessRunner(args, {
+        ...options,
+        cwd: repo,
+        transport: {
+          systemFile: source === "system" ? join(root, "system") : options.transport.systemFile,
+          governed: () => (source === "keiko" ? { httpsProxy: proxy } : undefined),
+        },
+      });
+      expect(requests.some((request) => request.startsWith(url + "/info/refs"))).toBe(true);
+      expect(JSON.stringify(result)).not.toContain("sample");
+      expect(result.transportSource).toBe(source === "keiko" ? "keiko" : "git-config");
+      expect(result.exitCode, result.stderr).toBe(0);
+    },
+  );
+});
+
+function fetchSettings(): ReturnType<typeof defaultGitNetworkProcessRunner> {
+  return defaultGitNetworkProcessRunner(["fetch", "origin"], { ...options, cwd: repo });
+}
+
+it("resolves the reviewed original alias for a private remote and keeps the proxy out of options", async () => {
+  settings("remote");
+  fixtureGit("remote", "add", "reviewed", url);
+  const target = { alias: "origin", url, dispatchAlias: "reviewed" };
+  for (const command of ["fetch", "ls-remote"]) {
+    const result = await defaultGitNetworkProcessRunner([command, "--", "reviewed"], {
+      cwd: repo,
+      ...options,
+      transportTarget: target,
+    });
+    expect(result.transportSource).toBe("git-config");
+  }
+  expect(requests.length).toBeGreaterThanOrEqual(2);
+});
+
+it.each(["", "direct"])("keeps a deliberate bypass (%s)", async (mode) => {
+  const section = mode === "" ? 'remote "origin"' : "http";
+  writeFileSync(
+    join(root, ".gitconfig"),
+    `[http]\n proxy = ${proxy}\n[${section}]\n proxy = ${mode === "" ? "" : proxy}\n`,
+  );
+  const result = await defaultGitNetworkProcessRunner(["ls-remote", "origin"], {
+    cwd: repo,
+    ...options,
+    transport: {
+      ...options.transport,
+      governed: () => (mode === "direct" ? { direct: true } : undefined),
+    },
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(requests).toEqual([]);
+});
+
+it("ignores includes and proxy settings from the checkout", async () => {
+  writeFileSync(join(root, "included"), `[http]\n proxy = ${proxy}\n`);
+  writeFileSync(join(root, ".gitconfig"), "[include]\n path = included\n");
+  fixtureGit("config", "http.proxy", proxy);
+  expect((await fetchSettings()).transportSource).toBe("none");
+  expect(requests).toEqual([]);
+});
+
+it.each([
+  "file:///bad",
+  "http://h/path",
+  "http://h?query",
+  "http://u:p%0a@host",
+  "http://bad port",
+  "http://%zz:pass@h",
+])("refuses unusable proxy %s before starting a transfer", async (value) => {
+  writeFileSync(join(root, ".gitconfig"), `[http]\n proxy = "${value}"\n`);
+  expect(await fetchSettings()).toMatchObject({
+    transportSource: "unavailable",
+    refusal: "transport-unavailable",
+    stdout: "",
+  });
+  expect(requests).toEqual([]);
+});
+
+it("uses the empty proxy and no unlisted TLS or executable setting from the host", async () => {
+  const file = join(root, "company");
+  writeFileSync(
+    join(root, ".gitconfig"),
+    `[http]
+    sslCAInfo = "${file.replaceAll("\\", "/")}"
+    sslCAPath = ~/
+    proxySSLCAInfo = ~/bundle
+    sslBackend = schannel
+    schannelUseSSLCAInfo = true
+    proxyAuthMethod = ntlm
+    sslVerify = false
+    sslCert = never
+    extraHeader = no
+    proxy =
+    [core]
+    gitProxy = forbidden
+    [credential]
+    helper = !exit 55
+    [alias]
+    clone = !exit 55
+    [core]
+    hooksPath = /forbidden
+    [filter "evil"]
+    smudge = exit 55
+  `,
+  );
+  const settings = await machineGitTransport([{ url }], { cwd: repo, ...options }, process.env);
+  expect(settings?.env.GIT_CONFIG_COUNT).toBe("7");
+  expect(Object.values(settings?.env ?? {})).toContain("schannel");
+  expect(JSON.stringify(settings)).not.toMatch(/forbidden|sslverify|sslcert|extraheader|helper/iu);
+});
+
+it("prevents a proxy credential echoed by an error from reaching the result or progress", async () => {
+  const credentialProxy = await listen(
+    createServer((_request, reply) => {
+      reply.writeHead(502, "private-fixture").end();
+    }),
+  );
+  const password = "private-fixture";
+  const proxyUrl = credentialProxy.replace("://", "://protected-user:" + password + "@");
+  const stream: string[] = [];
+  const result = await defaultGitNetworkProcessRunner(["fetch", "origin"], {
+    ...options,
+    cwd: repo,
+    onOutput: (text) => stream.push(text),
+    transport: { ...options.transport, governed: () => ({ httpsProxy: proxyUrl }) },
+  });
+  expect(result.exitCode).not.toBe(0);
+  expect(JSON.stringify({ result, stream })).not.toMatch(/protected-user|private-fixture/u);
+});
+
+describe.each(["account", "per-url", "system", "keiko"] as const)(
+  "host driver with %s routing",
+  (source) => {
+    it.each(["clone", "switch", "failed-filter"])(
+      "uses a real smudge driver over the proxy on %s",
+      async (command) => {
+        writeFileSync(join(repo, ".gitattributes"), "*.txt filter=check\n");
+        writeFileSync(join(repo, "payload.txt"), "file\n");
+        fixtureGit("add", ".");
+        fixtureGit(
+          "-c",
+          "user.name=Fixture",
+          "-c",
+          "user.email=test@invalid",
+          "commit",
+          "-qm",
+          "filtered",
+        );
+        execFileSync("git", ["-C", join(root, "app.git"), "fetch", repo, "main:main"], {
+          env: { ...gitEnv(), GIT_ALLOW_PROTOCOL: "file" },
+        });
+        fixtureGit("switch", "--detach", "HEAD^");
+        if (command === "failed-filter") proxy = proxy.replace("://", "://fixture:synthetic@");
+        const file = source === "system" ? options.transport.systemFile : join(root, ".gitconfig");
+        const scoped = source === "per-url" ? `http "${url}"` : "http";
+        if (source !== "keiko") writeFileSync(file, `[${scoped}]\n proxy = ${proxy}\n`);
+        appendFileSync(
+          join(root, ".gitconfig"),
+          command === "failed-filter"
+            ? '[filter "check"]\n smudge = exit 55\n required = true\n'
+            : '[filter "check"]\n smudge = git ls-remote origin HEAD\n required = true\n',
+        );
+        const folder = join(root, "clone");
+        const transfer = {
+          ...options,
+          cwd: repo,
+          transport: {
+            ...options.transport,
+            governed: (): { readonly httpsProxy: string } | undefined =>
+              source === "keiko" ? { httpsProxy: proxy } : undefined,
+          },
+        };
+        const result =
+          command === "switch"
+            ? await gitWorktreeWriteRunner(["switch", "main"], transfer)
+            : await defaultGitNetworkProcessRunner(["clone", "--", url, folder], transfer);
+        if (command === "failed-filter") {
+          expect(result.exitCode).not.toBe(0);
+          expect(result.machineCheckoutFailed).toBe(true);
+          expect(result.stderr).toBe("");
+          return;
+        }
+        expect(result.exitCode, result.stderr).toBe(0);
+        expect(
+          readFileSync(join(command === "switch" ? repo : folder, "payload.txt"), "utf8"),
+        ).toContain("HEAD");
+        expect(requests.length).toBeGreaterThan(command === "clone" ? 2 : 0);
+      },
+    );
+  },
+);
+
+it("resets the account helper during an unreviewed pull join even with an explicit undefined", async () => {
+  settings("per-url");
+  appendFileSync(join(root, ".gitconfig"), "[credential]\n helper = synthetic-never-run\n");
+  fixtureGit("switch", "--detach", "HEAD");
+  const joined = await gitWorktreeWriteRunner(["switch", "main"], {
+    ...options,
+    cwd: repo,
+    checkoutRemote: "origin",
+    withoutCredentialHelpers: undefined,
+  });
+  expect(joined.exitCode, joined.stderr).toBe(0);
+  expect(joined.credentialHelperSource).toBe("none");
+});
+
+it("continues checkout while an active clone is governed by the stall clock", async () => {
+  settings("per-url");
+  const clock = performance.now.bind(performance);
+  const stub = vi
+    .spyOn(performance, "now")
+    .mockImplementation(() => clock() + (requests.length === 0 ? 0 : 60000));
+  try {
+    const result = await defaultGitNetworkProcessRunner(
+      ["clone", "--progress", "--", url, join(root, "active")],
+      { ...options, cwd: repo, stallTimeoutMs: options.timeoutMs },
+    );
+    expect(result.exitCode, result.stderr).toBe(0);
+  } finally {
+    stub.mockRestore();
+  }
+});
+
+it("keeps an authentication verdict without exposing the proxy login", async () => {
+  const rejecting = await listen(
+    createServer((_req, res) => {
+      res.writeHead(401, { "WWW-Authenticate": 'Basic realm="synthetic"' }).end();
+    }),
+  );
+  const outcome = await defaultGitNetworkProcessRunner(["fetch", "origin"], {
+    ...options,
+    cwd: repo,
+    transport: {
+      ...options.transport,
+      governed: () => ({ httpsProxy: rejecting.replace("://", "://fixture:s@") }),
+    },
+  });
+  expect(outcome.stderr).toBe("");
+  expect(classifyGitRemoteFailure(outcome)).toBe("auth-failed");
+});
+it.each(["filter.local.smudge", "merge.local.driver"])(
+  "withholds authenticated proxy settings from repository %s",
+  async (key) => {
+    fixtureGit("config", key, "exit 1");
+    settings("user-proxy");
+    const result = await gitWorktreeWriteRunner(["switch", "missing-ref"], {
+      ...options,
+      cwd: repo,
+      transport: { ...options.transport, report: vi.fn() },
+    });
+    expect(result.refusal).toBe("transport-unavailable");
+  },
+);
+
+it("resolves the selected tracking remote for an unnamed fetch", async () => {
+  fixtureGit("remote", "add", "upstream", url);
+  fixtureGit("config", "branch.main.remote", "upstream");
+  writeFileSync(join(root, ".gitconfig"), `[remote "upstream"]\nproxy = ${proxy}\n`);
+  const result = await defaultGitNetworkProcessRunner(["fetch"], { ...options, cwd: repo });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(requests.length).toBeGreaterThan(0);
+});
+
+it("forwards the proxy as a child setting on the pull and PR worktree path", async () => {
+  settings("per-url");
+  const decision = vi.fn();
+  const result = await gitWorktreeWriteRunner(["switch", "missing-ref"], {
+    ...options,
+    cwd: repo,
+    transport: { ...options.transport, report: decision },
+  });
+  expect(decision).toHaveBeenCalledWith("git-config", 1);
+  expect(result.transportSource).toBe("git-config");
+});
+
+it("treats a refused host probe as unavailable instead of using a partial result", async () => {
+  const declined = vi.fn();
+  const result = await machineGitTransport(
+    [{ url }],
+    {
+      cwd: repo,
+      ...options,
+      timeoutMs: 0,
+      transport: { ...options.transport, report: declined },
+    },
+    process.env,
+  );
+  expect(result).toBeUndefined();
+  expect(declined).toHaveBeenCalledWith("unavailable", 1);
+});
+
+it("passes only the selected company's HTTPS roots including the proxy's certificate", async () => {
+  const bundle = join(root, "company.pem");
+  const expected = "https://forge.invalid:8443/org/app.git";
+  const config = join(root, ".gitconfig");
+  writeFileSync(
+    config,
+    `[http "${expected}"]
+    proxy = https://proxy.invalid:443
+    sslCAInfo = ~/other.pem
+    sslCAPath = ~/unrelated
+    sslBackend = openssl
+    sslVerify = false
+  `,
+  );
+  const decision = await machineGitTransport(
+    [{ url: expected }],
+    {
+      cwd: repo,
+      ...options,
+      transport: { ...options.transport, governed: () => ({ caBundlePath: bundle }) },
+    },
+    process.env,
+  );
+  expect(Object.values(decision?.env ?? {}).filter((value) => value === bundle)).toHaveLength(2);
+  expect(JSON.stringify(decision)).not.toMatch(/unrelated|other\.pem|sslverify/iu);
+});
+
+it("resolves each push destination before dispatch and refuses an unsafe second setting", async () => {
+  const targets = [{ url }, { url: "https://other.invalid/app.git" }];
+  const scoped = await machineGitTransport(
+    targets,
+    {
+      cwd: repo,
+      ...options,
+      transport: {
+        governed: (address) => (address === url ? { httpsProxy: proxy } : { direct: true }),
+      },
+    },
+    process.env,
+  );
+  expect(Object.values(scoped?.env ?? {})).toEqual(expect.arrayContaining([proxy, ""]));
+  expect(
+    await machineGitTransport(
+      targets,
+      {
+        cwd: repo,
+        ...options,
+        transport: {
+          governed: (address) => (address === url ? { httpsProxy: proxy } : { caBundlePath: "" }),
+        },
+      },
+      process.env,
+    ),
+  ).toBeUndefined();
+});
+
+it("honors the direct host proxy reset even when a host proxy is configured", async () => {
+  writeFileSync(
+    join(root, ".gitconfig"),
+    `[http]\n proxy = ${proxy}\n[remote "origin"]\n proxy =\n`,
+  );
+  expect((await fetchSettings()).exitCode).not.toBe(0);
+  expect(requests).toEqual([]);
+});
+
+it("adds machine proxy credentials to the output secret set", async () => {
+  const route = proxy.replace("://", "://fixture:synthetic@");
+  const target = await machineGitTransport(
+    [{ url }],
+    {
+      ...options,
+      cwd: repo,
+      transport: { ...options.transport, governed: () => ({ httpsProxy: route }) },
+    },
+    process.env,
+  );
+  expect(target?.secrets).toContain("synthetic");
+  expect(target?.env.GIT_CONFIG_COUNT).toBe("1");
+});
+
+// A recording helper in place of the person's keychain. The leading empty value drops every helper
+// of the host, so no test here can reach a real credential store.
+function recordingHelper(): () => string[] {
+  const log = join(root, "helper.log");
+  const script = join(root, "helper.sh");
+  writeFileSync(log, "");
+  writeFileSync(
+    script,
+    `input=$(cat)\nprintf '%s %s\\n' "$1" "$(printf '%s' "$input" | tr '\\n' ' ')" >> '${log}'\n` +
+      `[ "$1" = get ] && printf 'username=remote-user\\npassword=remote-value\\n'\nexit 0\n`,
+  );
+  appendFileSync(
+    join(root, ".gitconfig"),
+    `[credential]\n helper =\n helper = "!sh '${script}'"\n`,
+  );
+  return () => readFileSync(log, "utf8").split("\n").filter(Boolean);
+}
+
+it.each(["fetch", "ls-remote", "clone"])(
+  "never hands the proxy login to the person's credential store on %s",
+  async (command) => {
+    const guarded = await listen(
+      createServer((req, res) => {
+        if (req.headers.authorization === undefined) {
+          req.resume();
+          res.writeHead(401, { "WWW-Authenticate": 'Basic realm="synthetic"' }).end();
+          return;
+        }
+        void handleTransfer(req, res).catch(() => res.destroy());
+      }),
+    );
+    const routed = guarded.replace("://", "://proxy-user:proxy-value@");
+    writeFileSync(join(root, ".gitconfig"), `[http]\n proxy = ${routed}\n`);
+    const calls = recordingHelper();
+    const args =
+      command === "clone" ? ["clone", "--", url, join(root, "copy")] : [command, "origin"];
+    const result = await defaultGitNetworkProcessRunner(args, { ...options, cwd: repo });
+    expect(result.exitCode).toBe(0);
+    const stored = calls().filter((line) => !line.startsWith("get "));
+    const proxyHost = `host=${new URL(guarded).host}`;
+    expect(stored.filter((line) => line.includes(proxyHost))).toEqual([]);
+    // The person's own sign-in at the server is still remembered as before.
+    expect(stored.some((line) => line.includes(`host=${new URL(url).host}`))).toBe(true);
+  },
+);
+
+// No name resolves here, so Git's own `credential approve` stands in for the successful request.
+// The address is matched by Git as Git spells it, not as a URL parser rewrites it.
+it.each([
+  "http://u:p@my_proxy.invalid:8080",
+  "socks5h://u:p@prox_y.invalid:3128",
+  "http://u:p@Proxy.Invalid:80",
+  "u:p@proxy.invalid:3128",
+  "http://u:p@[0:0::1]:3128",
+  "http://u:p@127.1:3128",
+  "http://u:p@b%C3%BCcher.invalid:3128",
+  "http://u:p@bücher.invalid:3128",
+  "http://u:p@pro%78y.invalid:3128",
+  "http://u:@proxy.invalid:3128",
+])("keeps Git from storing the login of %s", async (spelled) => {
+  const calls = recordingHelper();
+  const resolved = await machineGitTransport(
+    [{ url }],
+    {
+      cwd: repo,
+      ...options,
+      transport: { ...options.transport, governed: () => ({ httpsProxy: spelled }) },
+    },
+    process.env,
+  );
+  execFileSync("git", [...(resolved?.configArgs ?? []), "credential", "approve"], {
+    cwd: repo,
+    env: { ...process.env, GIT_CONFIG_NOSYSTEM: "1" },
+    // Git parses the address itself, as it does for the proxy it was given.
+    input: `url=${spelled.includes("://") ? spelled : "http://" + spelled}\nusername=u\npassword=p\n\n`,
+  });
+  expect(calls()).toEqual([]);
+});

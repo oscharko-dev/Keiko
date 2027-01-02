@@ -15,6 +15,7 @@ import {
   currentRedactionSecrets,
   type UiHandlerDeps,
 } from "./deps.js";
+import { gatewayMessagesForTurn, usableGatewayTurns } from "./conversation-gateway.js";
 import { composeConversationPrompt, conversationSystemPrompt } from "./conversation-prompt.js";
 import { deploymentContentPolicy } from "./content-redactor.js";
 import {
@@ -49,7 +50,7 @@ import {
 import { hasGroundingScope } from "./chat-grounding.js";
 import {
   groundedConversationLaneProfile,
-  groundedHistoryLaneTokens,
+  recentGroundedHistoryReserve,
 } from "./grounded-conversation-continuity.js";
 
 function checkpointForProfile(
@@ -71,11 +72,21 @@ interface CountedHistory {
   readonly latestPromptContext: GroundedPromptContextWire | undefined;
 }
 
+function historyContent(
+  message: Parameters<typeof usableGatewayTurns>[0][number],
+  grounded: boolean,
+): string {
+  const turns = usableGatewayTurns([message]);
+  if (grounded) return JSON.stringify(turns.flatMap(gatewayMessagesForTurn));
+  return turns[0]?.content ?? message.content;
+}
+
 function countHistory(
   deps: UiHandlerDeps,
   chatId: string,
   profile: ContextProfile,
   checkpoint: ContextCompactionRecord | undefined,
+  grounded = false,
 ): CountedHistory {
   const systemTokens = countGatewayPromptTokens(
     {
@@ -102,7 +113,7 @@ function countHistory(
       if (message.role !== "user" && message.role !== "assistant") continue;
       messageTokens +=
         countGatewayPromptTokens(
-          { messages: [{ role: message.role, content: message.content }] },
+          { messages: [{ role: message.role, content: historyContent(message, grounded) }] },
           profile.tokenAccounting,
         ) - empty;
       messages += 1;
@@ -120,7 +131,7 @@ function countHistory(
   };
 }
 
-// The send path compacts proactively once the prompt reaches 90 % of the input budget and then
+// Plain Chat compacts proactively once the prompt reaches 90 % of the input budget and then
 // targets 70 % (chat-compaction-thresholds.ts, shared with selectGatewayPromptAssembly). The meter
 // applies the same rule, so it reports what the next request will actually carry instead of the raw
 // stored history — a history larger than the window is never shown as 340 % of it (customer report
@@ -193,12 +204,18 @@ function pendingCompaction(
   counted: CountedHistory,
   correlationId: string | undefined,
   loaded: LoadedHistoryCheckpoint,
-  fixedRequestTokens = 0,
+  request: { readonly fixedTokens: number; readonly grounded: boolean },
 ): PendingProjection | undefined {
-  const scaffold = currentRequestScaffoldTokens(profile.tokenAccounting) + fixedRequestTokens;
-  if (counted.tokens + scaffold < profile.effectiveInputBudget * AUTOMATIC_COMPACTION_THRESHOLD)
+  const { fixedTokens, grounded } = request;
+  const scaffold = currentRequestScaffoldTokens(profile.tokenAccounting) + fixedTokens;
+  if (
+    counted.tokens + scaffold <
+    profile.effectiveInputBudget * (grounded ? 1 : AUTOMATIC_COMPACTION_THRESHOLD)
+  )
     return undefined;
-  const target = Math.floor(profile.effectiveInputBudget * AUTOMATIC_COMPACTION_TARGET) - scaffold;
+  const target =
+    Math.floor(profile.effectiveInputBudget * (grounded ? 1 : AUTOMATIC_COMPACTION_TARGET)) -
+    scaffold;
   const outcome = compactionProjection(deps, chatId, profile, target, correlationId, loaded);
   if (outcome === undefined) return undefined;
   const tokensAfter = countGatewayPromptTokens(
@@ -229,19 +246,6 @@ function storedConversation(
   };
 }
 
-type GroundedLane = Pick<NonNullable<ContextBreakdownInput["grounded"]>, "historyLaneTokens">;
-
-// While the chat is grounded, its next question carries sources beside the conversation lane.
-function groundedShare(
-  deps: UiHandlerDeps,
-  chatId: string,
-  profile: ContextProfile,
-): GroundedLane | undefined {
-  const chat = deps.store.findChatById(chatId);
-  if (chat === undefined || !hasGroundingScope(chat)) return undefined;
-  return { historyLaneTokens: groundedHistoryLaneTokens(profile) };
-}
-
 // The latest grounded request describes the current request's shape only while the chat is still
 // grounded and the model still plans the window that request was planned for. After a model switch
 // or changed input/output limits its reference counts and size are history: the meter keeps the source share
@@ -262,20 +266,28 @@ function currentGroundedRequest(
 }
 
 function groundedSourceEstimate(
-  grounding: GroundedLane | undefined,
+  profile: ContextProfile,
   observed: GroundedPromptContextWire | undefined,
   current: GroundedPromptContextWire | undefined,
 ): ContextBreakdownInput["grounded"] {
-  if (grounding === undefined) return undefined;
   const lastPrompt =
     observed === undefined || current !== undefined
       ? observed
       : { ...observed, sentReferenceCount: 0, availableReferenceCount: 0 };
-  return { ...grounding, lastPrompt };
+  const protectedHistory = recentGroundedHistoryReserve(profile);
+  const sourceTokens = Math.min(
+    lastPrompt?.sourceTokens ?? 0,
+    profile.effectiveInputBudget - protectedHistory,
+  );
+  return {
+    historyLaneTokens: profile.effectiveInputBudget - sourceTokens,
+    lastPrompt: lastPrompt === undefined ? undefined : { ...lastPrompt, sourceTokens },
+  };
 }
 
 function groundedStatusFields(
   lastPrompt: GroundedPromptContextWire | undefined,
+  segments: NonNullable<ChatContextStatusWire["segments"]>,
 ): Pick<ChatContextStatusWire, "knowledgeSources" | "lastRequest"> {
   if (lastPrompt === undefined) return {};
   return {
@@ -287,7 +299,8 @@ function groundedStatusFields(
         : {}),
     },
     knowledgeSources: {
-      tokens: lastPrompt.sourceTokens,
+      tokens:
+        segments.find((segment) => segment.id === "knowledge")?.tokens ?? lastPrompt.sourceTokens,
       sentReferenceCount: lastPrompt.sentReferenceCount,
       availableReferenceCount: lastPrompt.availableReferenceCount,
     },
@@ -317,25 +330,24 @@ function inspectConversationContext(
   readonly currentPrompt: GroundedPromptContextWire | undefined;
   readonly grounded: ContextBreakdownInput["grounded"];
 } {
-  const currentGrounding = groundedShare(deps, chatId, profile);
-  // Checkpoint validity, counting and pending compaction use the same conversation profile as
-  // the grounded send path. Comparing its 8,000-token checkpoint against a full model window
-  // would discard a valid checkpoint as though that lane had expanded.
-  const conversationProfile =
-    currentGrounding === undefined ? profile : groundedConversationLaneProfile(profile);
-  const checkpoint = checkpointForProfile(loaded, conversationProfile);
-  const counted = countHistory(deps, chatId, conversationProfile, checkpoint);
+  const chat = deps.store.findChatById(chatId);
+  const connected = chat !== undefined && hasGroundingScope(chat);
+  // Only a conversation-wide checkpoint is durable, even while sources are attached.
+  const checkpoint = checkpointForProfile(loaded, profile);
+  const counted = countHistory(deps, chatId, profile, checkpoint, connected);
   const currentPrompt = currentGroundedRequest(
     counted.latestPromptContext,
-    currentGrounding !== undefined,
+    connected,
     profile,
     modelId,
   );
-  const grounded = groundedSourceEstimate(
-    currentGrounding,
-    counted.latestPromptContext,
-    currentPrompt,
-  );
+  const grounded = connected
+    ? groundedSourceEstimate(profile, counted.latestPromptContext, currentPrompt)
+    : undefined;
+  const conversationProfile =
+    grounded === undefined
+      ? profile
+      : groundedConversationLaneProfile(profile, grounded.historyLaneTokens);
   return { conversationProfile, checkpoint, counted, currentPrompt, grounded };
 }
 
@@ -402,6 +414,35 @@ function windowFields(
   };
 }
 
+function instructionTokens(
+  grounded: ContextBreakdownInput["grounded"],
+  fixed: number,
+  counted: CountedHistory,
+): number {
+  return Math.max(fixed, (grounded?.lastPrompt?.instructionTokens ?? 0) - counted.systemTokens);
+}
+
+function groundedBudgetFields(
+  grounded: ContextBreakdownInput["grounded"],
+  fixedRequestTokens: number,
+): Pick<ChatContextStatusWire, "conversationInputBudgetTokens"> {
+  if (grounded === undefined) return {};
+  return {
+    conversationInputBudgetTokens: Math.max(0, grounded.historyLaneTokens - fixedRequestTokens),
+  };
+}
+
+function manualBudgetReached(
+  counted: CountedHistory,
+  profile: ContextProfile,
+  fixed: number,
+): boolean {
+  return (
+    counted.messages >= 2 &&
+    counted.tokens + fixed >= profile.effectiveInputBudget * MANUAL_COMPACTION_THRESHOLD
+  );
+}
+
 function contextStatusWithCheckpoint(
   deps: UiHandlerDeps,
   chatId: string,
@@ -414,7 +455,7 @@ function contextStatusWithCheckpoint(
     inspectConversationContext(deps, chatId, modelId, profile, loaded);
   const protectedSkill = protectedSkillStatus(deps, chatId, profile);
   const tools = connectorToolsStatus(deps, chatId, modelId, profile, correlationId);
-  const fixedRequestTokens = grounded === undefined ? protectedSkill.tokens + tools.tokens : 0;
+  const fixedRequestTokens = protectedSkill.tokens + tools.tokens;
   const pending = pendingCompaction(
     deps,
     chatId,
@@ -422,7 +463,10 @@ function contextStatusWithCheckpoint(
     counted,
     correlationId,
     loaded,
-    fixedRequestTokens,
+    {
+      fixedTokens: instructionTokens(grounded, fixedRequestTokens, counted),
+      grounded: grounded !== undefined,
+    },
   );
   const breakdown = contextBreakdown({
     profile,
@@ -437,18 +481,13 @@ function contextStatusWithCheckpoint(
     ...(tools.connectors.length === 0 ? {} : { connectors: tools.connectors }),
     ...windowFields(deps, modelId, profile),
     estimatedInputTokens: breakdown.usedTokens,
-    canCompact:
-      counted.messages >= 2 &&
-      counted.tokens + fixedRequestTokens >=
-        conversationProfile.effectiveInputBudget * MANUAL_COMPACTION_THRESHOLD,
+    canCompact: manualBudgetReached(counted, profile, fixedRequestTokens),
     ...checkpointSavings(checkpoint, counted),
     ...(pending === undefined ? {} : { pendingCompaction: pending.wire }),
-    ...groundedStatusFields(currentPrompt),
+    ...groundedStatusFields(currentPrompt, breakdown.segments),
     segments: breakdown.segments,
     autoCompactionAtTokens: breakdown.autoCompactionAtTokens,
-    ...(grounded === undefined
-      ? {}
-      : { conversationInputBudgetTokens: grounded.historyLaneTokens }),
+    ...groundedBudgetFields(grounded, fixedRequestTokens),
   };
 }
 
@@ -494,16 +533,13 @@ function manualCompactionBudget(
   correlationId: string,
 ): { readonly profile: ContextProfile; readonly budget: number } {
   const modelProfile = currentContextProfileForModel(deps, modelId) ?? DEFAULT_CONTEXT_PROFILE;
-  const grounded = groundedShare(deps, chatId, modelProfile) !== undefined;
-  const profile = grounded ? groundedConversationLaneProfile(modelProfile) : modelProfile;
-  const fixedTokens = grounded
-    ? 0
-    : protectedSkillStatus(deps, chatId, modelProfile).tokens +
-      connectorToolsStatus(deps, chatId, modelId, modelProfile, correlationId).tokens;
+  const fixedTokens =
+    protectedSkillStatus(deps, chatId, modelProfile).tokens +
+    connectorToolsStatus(deps, chatId, modelId, modelProfile, correlationId).tokens;
   return {
-    profile,
+    profile: modelProfile,
     budget: Math.floor(
-      Math.max(0, profile.effectiveInputBudget - fixedTokens) * AUTOMATIC_COMPACTION_TARGET,
+      Math.max(0, modelProfile.effectiveInputBudget - fixedTokens) * AUTOMATIC_COMPACTION_TARGET,
     ),
   };
 }

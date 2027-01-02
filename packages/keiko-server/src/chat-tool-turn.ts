@@ -1013,6 +1013,15 @@ export abstract class ChatToolTurn<Context extends ToolConsumerContext = ToolCon
   public onTranscript(listener: (message: ChatMessage) => void | Promise<void>): void {
     this.notify = listener;
   }
+  /** Upper bound before the first offer narrows the turn catalog. */
+  public initialPromptOverhead(accounting: Parameters<typeof countGatewayPromptTokens>[1]): number {
+    const messages = [this.instruction, ...this.runtimeContext, ...this.continuation];
+    return (
+      countGatewayPromptTokens({ messages, tools: this.toolDefinitions }, accounting) -
+      countGatewayPromptTokens({ messages: [] }, accounting)
+    );
+  }
+
   public hasUsableObservation(): boolean {
     return this.usableObservation;
   }
@@ -2582,6 +2591,7 @@ export type ChatToolTurnPort = Pick<
   | "settleRetryFailure"
   | "bindEvidenceSources"
 > & {
+  readonly initialPromptOverhead?: ChatToolTurn["initialPromptOverhead"];
   /** Absent on a turn double; a real turn numbers follow-up search passages for citation. */
   readonly knowledgeCitations?: KnowledgeCitationReadout | undefined;
   /** Present only on a turn whose source is the connected-folder tool. */

@@ -405,6 +405,46 @@ describe("the result card", () => {
     const missedCard = (missed: MissedStep, props: Partial<TurnSummaryProps> = {}): ReactNode =>
       card({ missed: [missed], ...props });
 
+    it("names the missing proof without an action when there is no bound checkout", () => {
+      render(
+        missedCard({ step: "push", cause: "verified-commit-required" }, { onOpenGit: undefined }),
+      );
+      expect(row("Not pushed")).toHaveTextContent(/verified commit for this run/u);
+      expect(screen.queryByRole("button", { name: "Open Git" })).toBeNull();
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+    });
+
+    it("opens Git for a personal commit without asking the agent to push it again", () => {
+      const { onDraft, onOpenGit } = spies();
+      render(
+        missedCard({ step: "push", cause: "verified-commit-required" }, { onDraft, onOpenGit }),
+      );
+      const line = row("Not pushed");
+      expect(line).toHaveTextContent(/verified commit for this run/u);
+      expect(line).toHaveTextContent(/publish your own commit/u);
+      expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      fireEvent.click(within(line).getByRole("button", { name: "Open Git" }));
+      expect(onOpenGit).toHaveBeenCalledOnce();
+      expect(onDraft).not.toHaveBeenCalled();
+    });
+
+    it.each(["github-origin-required", "github-connection-required"] as const)(
+      "names %s directly on the pull request line",
+      (cause) => {
+        render(missedCard({ step: "pullRequest", cause }, spies()));
+        const line = row("Pull request not opened");
+        expect(line).toHaveTextContent(
+          cause === "github-origin-required" ? /origin.*GitHub/u : /GitHub connection/u,
+        );
+        expect(line).toHaveAttribute("data-tone", "warning");
+        fireEvent.click(within(line).getByRole("button", { name: "What to do" }));
+        expect(line).toHaveTextContent(
+          cause === "github-origin-required" ? /origin in Git/u : /Knowledge Pods/u,
+        );
+        expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
+      },
+    );
+
     it("with its reason, its help and one way out", () => {
       const { onDraft } = spies();
       render(missedCard({ step: "push", cause: "github-access" }, { onDraft }));

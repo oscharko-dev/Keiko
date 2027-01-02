@@ -19,6 +19,7 @@ import type {
   GitDeliveryRepoPolicyPack,
   GitDeliveryRiskClass,
 } from "@oscharko-dev/keiko-contracts";
+import { machineTransport } from "../gitMachineTransport.js";
 import {
   GIT_DELIVERY_POLICY_SCHEMA_VERSION,
   evaluateGitPolicy,
@@ -165,7 +166,8 @@ function publishAdapterFor(
   const activityLog = seams.activityLog ?? processServerLogSink();
   return createNodeGitPublishAdapter({
     workspace,
-    processEnv: process.env,
+    processEnv: deps.env ?? process.env,
+    transport: machineTransport(deps, activityLog, correlationId),
     now,
     ...(seams.beforeRemoteDispatch === undefined
       ? {}

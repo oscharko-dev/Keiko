@@ -326,14 +326,18 @@ const MISSED_WITH_HELP = [
   "protected-branch",
   "signing",
   "github-access",
+  "github-connection-required",
+  "github-origin-required",
   "unconfirmed",
 ] as const satisfies readonly MissedStepCause[];
 
-// Only the Git window can settle these: asking Keiko again would end the same way, or do it twice.
+// The person can review these in Git. A repeated request could fail again or duplicate a push.
 const SETTLED_IN_GIT: ReadonlySet<MissedStepCause> = new Set([
   "not-allowed",
   "not-reviewable",
   "git-refused",
+  "verified-commit-required",
+  "remote-required",
   "unconfirmed",
 ]);
 
@@ -362,6 +366,10 @@ function MissedStepLine({
   );
 }
 
+function needsGitHubSetup(cause: MissedStepCause): boolean {
+  return cause === "github-connection-required" || cause === "github-origin-required";
+}
+
 function MissedStepAction({
   step,
   cause,
@@ -374,6 +382,7 @@ function MissedStepAction({
   readonly onOpenGit: (() => void) | undefined;
 }): ReactNode {
   const t = useCodingWorkbenchTranslate();
+  if (needsGitHubSetup(cause)) return null;
   if (SETTLED_IN_GIT.has(cause))
     return onOpenGit === undefined ? null : (
       <Button size="sm" onClick={onOpenGit}>
@@ -427,7 +436,7 @@ export function linesOfferDraft(
   checks: readonly TurnVerification[],
 ): boolean {
   return (
-    missed.some(({ cause }) => !SETTLED_IN_GIT.has(cause)) ||
+    missed.some(({ cause }) => !SETTLED_IN_GIT.has(cause) && !needsGitHubSetup(cause)) ||
     checkLines(checks).some(({ cause }) => cause !== undefined && cause !== "no-runnable-steps")
   );
 }

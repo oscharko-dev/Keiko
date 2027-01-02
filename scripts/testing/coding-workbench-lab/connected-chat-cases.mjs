@@ -93,11 +93,10 @@ export const CONNECTED_CHAT_CAMPAIGNS = Object.freeze({
     {
       id: "compaction-setup-note-2",
       setupNote: 2,
-      establishHistoryCheckpoint: true,
     },
     {
       id: "compaction-general-after",
-      requireHistoryCheckpoint: true,
+      establishHistoryCheckpoint: true,
       question:
         "How should a team compare alternatives with uncertain evidence? Suggest a short general process, under 100 words.",
     },
@@ -175,7 +174,9 @@ export async function materializeCompactionCases(modelProfile) {
     "grounded-conversation-continuity.js",
   );
   const lane = groundedHistoryLaneTokens(modelProfile);
-  const budget = Math.floor(lane * 0.55);
+  // Two notes of this size pass the 50 % that a manual compaction needs.
+  const budget = Math.floor(lane * 0.3);
+  const { MAX_DESKTOP_CHAT_INPUT_BYTES } = await importBuilt("keiko-contracts", "bff-wire.js");
   return CONNECTED_CHAT_CAMPAIGNS.compaction.map((row) => {
     if (row.setupNote === undefined) return row;
     const question = boundedUserNote(
@@ -184,6 +185,8 @@ export async function materializeCompactionCases(modelProfile) {
       modelProfile.tokenAccounting,
       countContextTokens,
     );
+    if (Buffer.byteLength(question) > MAX_DESKTOP_CHAT_INPUT_BYTES)
+      throw new UsageError("compaction-note-does-not-fit");
     return {
       ...row,
       question,

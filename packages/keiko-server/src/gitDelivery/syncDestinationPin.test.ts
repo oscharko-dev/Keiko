@@ -163,6 +163,8 @@ describe("a fetch pinned to the reviewed address", () => {
       "--",
       remote,
     ]);
+    // A proxy can contain credentials. The resolver receives the alias and destination in memory.
+    expect(run?.configuration).not.toContain("proxy.example.invalid");
     expect(run?.configuration).toBe(
       [
         `[remote "${remote}"]`,
@@ -170,7 +172,6 @@ describe("a fetch pinned to the reviewed address", () => {
         '\tfetch = "+refs/heads/*:refs/remotes/origin/*"',
         '\tprune = "true"',
         '\tfollowremotehead = "never"',
-        '\tproxy = "http://proxy.example.invalid:3128"',
         '\tpartialclonefilter = "blob:none"',
         '\tpromisor = "true"',
         `[url "${WITH_LOGIN}"]`,

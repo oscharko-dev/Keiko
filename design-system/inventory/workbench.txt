@@ -21,6 +21,7 @@ components ContextNoticeContent CodingRunContextNotice FreshSessionNotice FreshS
 packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchComposerMenu.tsx
 components MenuOptions ComposerMenuPopover SlashCommandPopover SkillMentionPopover
 
+packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDecisionAnswers.tsx
 packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDisclosureChevron.tsx
 components DisclosureChevron
 

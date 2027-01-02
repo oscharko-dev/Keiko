@@ -67,6 +67,47 @@ it("backfills both v56 indexes from v55 originals and preserves index integrity"
   }
 });
 
+it("rebuilds old tool-derived summaries once and preserves every stored message", () => {
+  using db = legacyConversation(120);
+  const transcript =
+    '{"schemaVersion":1,"exchanges":[{"call":{"id":"call-1","name":"knowledge_documents","arguments":{"view":"inventory"}}}]}';
+  db.prepare("UPDATE chat_messages SET tool_transcript_json=? WHERE id='existing-user'").run(
+    transcript,
+  );
+  const store = buildUiStoreOverDatabase(db);
+  const revision = store.chatHistoryRevision("existing-chat");
+  const saved = store.writeChatContinuityCheckpoint(
+    "existing-chat",
+    {
+      schemaVersion: "1",
+      laneId: "history-summary",
+      reason: "Legacy turn",
+      itemsBefore: 2,
+      itemsAfter: 1,
+      tokensBefore: 100,
+      tokensAfter: 20,
+      conversationCoverage: {
+        version: 1,
+        throughMessageId: "existing-assistant",
+        historyRevision: revision,
+        contextWindowTokens: 4096,
+      },
+    },
+    undefined,
+  );
+  expect(saved).toBe(true);
+  const snapshot = (): unknown =>
+    db
+      .prepare("SELECT id,content,tool_transcript_json FROM chat_messages ORDER BY timestamp")
+      .all();
+  const before = snapshot();
+  runMigrations(db);
+  runMigrations(db);
+  expect(snapshot()).toEqual(before);
+  expect(store.chatHistoryRevision("existing-chat")).toBe(revision + 1);
+  expect(store.readChatContinuityCheckpoint("existing-chat")).toBeUndefined();
+});
+
 describe("v55 migration — private chat continuity", () => {
   it("preserves a v54 conversation and admits its private checkpoint after an idempotent upgrade", () => {
     const db = legacyConversation();

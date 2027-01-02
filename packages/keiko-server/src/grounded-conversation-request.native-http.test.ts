@@ -84,7 +84,12 @@ async function loadAuthoredCases(): ReturnType<CaseMaterializer["materializeComp
     import.meta.url,
   );
   const catalog = (await import(url.href)) as CaseMaterializer;
-  return catalog.materializeCompactionCases(deriveContextProfileFromCapability(CAPABILITY));
+  // Keep the original incident question byte-identical while production history expands.
+  return catalog.materializeCompactionCases({
+    ...deriveContextProfileFromCapability(CAPABILITY),
+    // The lab sizes a note at 30 % of this budget: the incident note's 4,400 tokens.
+    effectiveInputBudget: 14_667,
+  });
 }
 const AUTHORED_CASES = await loadAuthoredCases();
 function originalNote(): string {

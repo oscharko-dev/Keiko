@@ -177,7 +177,10 @@ other modes ask the operator.
   line with `phase: refused`, a closed `reason` and `errorKind` (`unavailable`, or
   `authority-denied` for a failed caller guard), under the run's correlation id, and the coding
   tool facade forwards the closed reason with guidance text so the model is told the true cause
-  instead of inventing one (ADR-0137).
+  instead of inventing one (ADR-0137). Early delivery refusals can precede a record.
+  The closed safe activity outcome identifies a missing verified commit, origin or GitHub
+  connection. Open Git opens the run's checkout for human review and a separate confirmation.
+  An unavailable remote detail list affects GitHub detection independently of the sync result.
 
 ### D2 — The publish-rejection taxonomy is derived in the trusted layer, surfaced as typed tokens
 

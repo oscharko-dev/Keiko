@@ -17,6 +17,7 @@ import {
 } from "@oscharko-dev/keiko-workflows/context-budget";
 import type { ChatMessage, UiStore } from "./store/index.js";
 import { logChatContinuityCheckpoint } from "./chat-continuity-log.js";
+import { priorTurnExchanges } from "./chat-tool-history.js";
 import { usableGatewayTurns } from "./conversation-gateway.js";
 import {
   boundedConversationSourceSpans,
@@ -114,6 +115,7 @@ interface HistoryAccumulator {
   sourceSpans: NonNullable<ContextCompactionRecord["sourceSpans"]>[number][];
   throughMessageId: string | undefined;
   unitsVisited: number;
+  omittedReadCount: number;
   timestampTies: number;
   previousAnchor?: number | undefined;
   checkpointDisposition: CheckpointDisposition;
@@ -163,6 +165,7 @@ export function captureChatHistory(
       ...(state.timestampTies > 0 ? { timestampTies: state.timestampTies } : {}),
       foldedItems: state.compactedCount,
       retainedItems: history.length,
+      ...(state.omittedReadCount > 0 ? { omittedReadCount: state.omittedReadCount } : {}),
       contextWindowTokens: profile.maxInputTokens,
       effectiveInputBudgetTokens: profile.effectiveInputBudget,
       ...checkpointBudgetEvidence(checkpoint),
@@ -186,6 +189,11 @@ function checkpointBudgetEvidence(checkpoint: ContextCompactionRecord | undefine
 
 function recordHistoryVisit(state: HistoryAccumulator, unit: readonly ChatMessage[]): void {
   state.unitsVisited += 1;
+  for (const entry of unit) {
+    const exchanges = entry.toolTranscript?.exchanges;
+    if (exchanges !== undefined)
+      state.omittedReadCount += exchanges.length - priorTurnExchanges(exchanges).length;
+  }
   const timestamp = unit[0]?.timestamp;
   if (timestamp !== undefined && timestamp === state.previousAnchor) state.timestampTies += 1;
   state.previousAnchor = timestamp;
@@ -379,6 +387,7 @@ function emptyHistoryAccumulator(): HistoryAccumulator {
     throughMessageId: undefined,
     modelSummary: undefined,
     unitsVisited: 0,
+    omittedReadCount: 0,
     timestampTies: 0,
     checkpointDisposition: "none",
   };

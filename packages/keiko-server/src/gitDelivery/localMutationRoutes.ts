@@ -28,12 +28,15 @@ import {
 } from "./approvalStore.js";
 import {
   executeGovernedMutation,
+  readOrReportFailure,
   gitCommandMovesCheckoutHead,
+  logGitDeliveryNoSpawnRefusal,
   gitDeliveryMutationResponse,
   resolveProjectWorkspace,
   type GitDeliveryExecutionSeams,
   type GitDeliveryMutationResponseBody,
 } from "./execution.js";
+import { createdBranchKeepsFiles, switchHold, switchKeepsFiles } from "./headKeepingSwitch.js";
 import { claimWorkbenchCheckout, workbenchRunsInCheckout } from "../workbench-checkout.js";
 import {
   gitDeliveryAuthorityDenial,
@@ -118,6 +121,25 @@ function localMutationAuthorityTarget(command: GitMutationCommand): GitDeliveryA
   return command.kind === "branch-switch" ? { headBranchName: command.branchName } : {};
 }
 
+type BranchCreatePayload = Record<string, unknown> & {
+  readonly branchName: string;
+  readonly baseBranchName: string;
+  readonly startPointRefHash: string;
+  readonly startPointKind?: "revision";
+};
+
+function isBranchCreatePayload(obj: Record<string, unknown>): obj is BranchCreatePayload {
+  return (
+    isNonEmptyString(obj.branchName) &&
+    isNonEmptyString(obj.baseBranchName) &&
+    isNonEmptyString(obj.startPointRefHash) &&
+    (obj.startPointKind === undefined || obj.startPointKind === "revision") &&
+    (obj.thenSwitch === undefined || typeof obj.thenSwitch === "boolean") &&
+    // A revision start names its commit by object id, never by an expression Git would resolve.
+    (obj.startPointKind !== "revision" || isGitObjectId(obj.startPointRefHash))
+  );
+}
+
 const BRANCH_CREATE_SPEC: LocalMutationSpec = {
   pattern: "/api/git-delivery/local-branch/create",
   operation: "branch-create",
@@ -127,16 +149,10 @@ const BRANCH_CREATE_SPEC: LocalMutationSpec = {
     "baseBranchName",
     "startPointRefHash",
     "startPointKind",
+    "thenSwitch",
   ]),
   parse: (obj) => {
-    if (
-      isNonEmptyString(obj.branchName) &&
-      isNonEmptyString(obj.baseBranchName) &&
-      isNonEmptyString(obj.startPointRefHash) &&
-      (obj.startPointKind === undefined || obj.startPointKind === "revision") &&
-      // A revision start names its commit by object id, never by an expression Git would resolve.
-      (obj.startPointKind !== "revision" || isGitObjectId(obj.startPointRefHash))
-    ) {
+    if (isBranchCreatePayload(obj)) {
       return {
         ok: true,
         command: {
@@ -215,6 +231,8 @@ interface ValidatedRequest {
   readonly command: GitMutationCommand;
   readonly approval: ParsedGitDeliveryApprovalRequest;
   readonly userInitiated: boolean;
+  /** The Git client switches to the new branch right after creating it. */
+  readonly thenSwitch: boolean;
 }
 
 type Validation =
@@ -265,6 +283,7 @@ function validate(spec: LocalMutationSpec, parsed: unknown): Validation {
       command: command.command,
       approval,
       userInitiated: parsedObject.userInitiated === true,
+      thenSwitch: parsedObject.thenSwitch === true,
     },
   };
 }
@@ -364,6 +383,7 @@ interface LocalMutationExecutionInput {
   readonly approval: ParsedGitDeliveryApprovalRequest;
   readonly seams: GitDeliveryExecutionSeams;
   readonly correlationId: string | undefined;
+  readonly switching: FollowingSwitch;
 }
 
 async function executeLocalMutationRoute({
@@ -374,8 +394,11 @@ async function executeLocalMutationRoute({
   approval,
   seams,
   correlationId,
+  switching,
 }: LocalMutationExecutionInput): Promise<RouteResult> {
   try {
+    const held = await heldSwitch(deps, switching, correlationId);
+    if (held !== undefined) return held;
     const result = await executeGovernedMutation(
       command,
       () =>
@@ -410,7 +433,7 @@ export const createHandleLocalMutation = (
     if (!read.ok) return read.result;
     const validation = validate(spec, read.value);
     if (validation.kind === "err") return validation.result;
-    const { projectId, command, approval, userInitiated } = validation.value;
+    const { projectId, command, approval, userInitiated, thenSwitch } = validation.value;
     const workspace = resolveProjectWorkspace(deps, projectId);
     if (workspace === undefined) return errResult(404, "GIT_DELIVERY_LOCAL_UNKNOWN_PROJECT");
     const operation = spec.operation ?? localDeliveryOperationFor(command);
@@ -427,6 +450,8 @@ export const createHandleLocalMutation = (
       seams,
     });
     if (authorityDenial !== undefined) return authorityDenial;
+    const follows = (): boolean =>
+      canFollowHumanCheckoutBranch(ctx, deps, workspace, userInitiated);
     const hold = holdCheckoutForHeadMove(deps, workspace.root, command, ctx.correlationId);
     if (hold === "refused") return checkoutInUseResult(command);
     try {
@@ -436,10 +461,9 @@ export const createHandleLocalMutation = (
         workspace,
         command,
         approval,
-        seams: localCheckoutMutationSeams(seams, hold, (): boolean =>
-          canFollowHumanCheckoutBranch(ctx, deps, workspace, userInitiated),
-        ),
+        seams: localCheckoutMutationSeams(seams, hold, follows),
         correlationId: ctx.correlationId,
+        switching: { workspace, command, thenSwitch, follows },
       });
     } finally {
       hold?.();
@@ -492,6 +516,62 @@ function holdCheckoutForHeadMove(
     (root) => workbenchRunsInCheckout(deps, root),
     correlationId,
   );
+}
+
+interface FollowingSwitch {
+  readonly workspace: WorkspaceInfo;
+  readonly command: GitMutationCommand;
+  readonly thenSwitch: boolean;
+  /** Whether the workspace binding follows the switch, which an offered Undo needs. */
+  readonly follows: () => boolean;
+}
+
+// Relaxed only where the binding follows: an Undo is admitted for the branch the binding names.
+async function followingSwitchKeepsFiles({
+  command,
+  workspace,
+  follows,
+}: FollowingSwitch): Promise<boolean> {
+  if (!follows()) return false;
+  return command.kind === "branch-create"
+    ? createdBranchKeepsFiles(command.branchName, command.startPointRefHash, workspace)
+    : switchKeepsFiles(command, workspace, undefined);
+}
+
+/**
+ * Answers a switch the checkout cannot take before anything is written, so a new branch is not left
+ * behind unswitched, and names an offered Undo as its cause.
+ */
+async function heldSwitch(
+  deps: UiHandlerDeps,
+  request: FollowingSwitch,
+  correlationId: string | undefined,
+): Promise<RouteResult | undefined> {
+  const { workspace, command, thenSwitch } = request;
+  const reserve = deps.reserveCodingCheckoutMutation;
+  const creates = command.kind === "branch-create" && thenSwitch;
+  if (reserve === undefined || (!creates && command.kind !== "branch-switch")) return undefined;
+  const log = deps.activityLog ?? processServerLogSink();
+  const keepsFiles = await readOrReportFailure(
+    () => followingSwitchKeepsFiles(request),
+    log,
+    command.kind,
+    correlationId,
+  );
+  const hold = switchHold(reserve, workspace.root, keepsFiles);
+  // A plain switch another operation holds is refused by the kernel, as every head move is.
+  if (hold === undefined || (!creates && hold !== "offered-undo")) return undefined;
+  logGitDeliveryNoSpawnRefusal(log, command.kind, correlationId, hold);
+  const body: GitDeliveryMutationResponseBody = {
+    schemaVersion: "1",
+    status: "blocked",
+    actionKind: command.kind,
+    phaseReached: "preflight",
+    policyOutcome: "allowed",
+    blockReason: "checkout-busy",
+    ...(hold === "offered-undo" ? { heldBy: hold } : {}),
+  };
+  return { status: 200, body };
 }
 
 // The Git Client's own closed answer for "another operation uses this repository": a failed local

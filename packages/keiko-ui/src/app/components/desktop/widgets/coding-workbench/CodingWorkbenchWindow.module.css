@@ -834,8 +834,41 @@ output.helpText {
   );
 }
 
-.cmpDockNotices[data-decision="true"]:has(.cmpDecisionAnswers > p) {
+.cmpDockNotices[data-decision="true"]:has(.cmpDecisionAnswers > p:not([data-part-shown])) {
   --decision-message: calc(4 * var(--space-6));
+}
+
+/* The note about the part of a large change that is shown is two lines at its longest. */
+.cmpDockNotices[data-decision="true"]:has(.cmpDecisionAnswers > p[data-part-shown]:only-of-type) {
+  --decision-message: calc(2 * var(--space-6));
+}
+
+/* While a yes waits, "Read on" stands with the answers and they may take a second line. The dock
+   then keeps room for both lines under the title; the composer below gives way. */
+@container (max-width: 380px) {
+  .cmpDockNotices[data-decision="true"]:has(.cmpDecisionAnswers [data-read-on]) {
+    min-block-size: calc(
+      var(--space-16) + 2 * var(--control-height) + 4 * var(--space-3) +
+        var(--decision-message, 0px)
+    );
+  }
+}
+
+/* In a decision card nothing scrolls on its own: the card is read in one piece, so "Read on" leads
+   past every line before a yes is offered. The shared message and diff classes follow the same rule
+   in globals.css. */
+.cmpDockNotices[data-decision="true"]
+  :is(.cmp-approval-commit-message, .cmp-approval-edit-diff, .approvalChangedFiles) {
+  max-height: none;
+  max-block-size: none;
+  overflow: visible;
+}
+
+.cmpDecisionAnswers {
+  min-inline-size: 0;
+  margin-inline: 0;
+  padding: 0;
+  border: 0;
 }
 
 .cmpDockNotices[data-decision="true"] .cmpDecisionAnswers {

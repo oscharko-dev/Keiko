@@ -2064,12 +2064,19 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
         </p>
         <p>
           The message stands where the answer should have been and says how to get it. A failed read
-          is an error. A read that ran out of time is a calm hint (see the table on the messages
-          page). An unavailable diff, or an unavailable changes list in the Coding Workbench, is a
-          calm note, announced politely; an empty diff never stands in for it. Retry stays in place
-          while the read it asked for runs, keeps the keyboard focus, and names its read for
-          assistive technology. In the toolbar and in Files, where no card fits, the same Retry
-          stands beside the failed line.
+          is an error. An unavailable list of remote details is a compact, polite info note in light
+          and dark. Keep Retry and name the affected function beside the list notice: “GitHub
+          detection is unavailable. The sync result is shown separately.”
+          <span lang="de"
+            >„Die GitHub-Erkennung ist nicht verfügbar. Das Ergebnis der Synchronisierung steht
+            separat.“</span
+          >
+          Keep the actual sync result visible. A read that ran out of time is a calm hint (see the
+          table on the messages page). An unavailable diff, or an unavailable changes list in the
+          Coding Workbench, is a calm note, announced politely; an empty diff never stands in for
+          it. Retry stays in place while the read it asked for runs, keeps the keyboard focus, and
+          names its read for assistive technology. In the toolbar and in Files, where no card fits,
+          the same Retry stands beside the failed line.
         </p>
         <div style="display: grid; gap: 12px; max-width: 420px">
           <div class="c-msg c-msg--danger c-msg--compact" role="alert">
@@ -2139,7 +2146,8 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           Push, Publish upstream and Create pull request ask once before anything leaves the
           computer. Each dialog names the repository, server, branch and head commit. A push shows
           the number and subjects of commits when the last fetch establishes them. A pull request
-          shows its title and target branch. Focus starts on Cancel.
+          shows its title and target branch. Focus starts on Cancel; where the dialog has to scroll,
+          it starts on the dialog at its title, so the question is read first.
         </p>
         <p>
           Without a known state of the server's branch the title is "Push this branch?" ("Diesen
@@ -2361,6 +2369,18 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <div class="c-msg-act"><button class="c-btn">Open Knowledge Pods</button></div>
               </div>
             </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Keiko couldn't read the repository</div>
+                <p class="c-msg-tx">
+                  Nothing was sent. Try again. If it stays, check the repository with Git.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Try again</button></div>
+              </div>
+            </div>
             <div class="c-msg c-msg--info c-msg--compact">
               <span class="c-msg-ico" aria-hidden="true"
                 ><span class="ico" data-licon="info" data-size="16"></span
@@ -2382,6 +2402,19 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <p class="c-msg-tx">
                   Your administrator can change this. Your commits stay on this computer.
                 </p>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Keiko couldn't use the proxy or certificate settings</div>
+                <p class="c-msg-tx">
+                  Nothing was sent. Check the proxy and certificate settings of Git and of Keiko,
+                  then try again.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Try again</button></div>
               </div>
             </div>
             <div class="c-msg c-msg--danger c-msg--compact">
@@ -2449,6 +2482,19 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <div class="c-msg-act"><button class="c-btn">Knowledge Pods öffnen</button></div>
               </div>
             </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Keiko konnte das Repository nicht lesen</div>
+                <p class="c-msg-tx">
+                  Es wurde nichts gesendet. Versuche es erneut. Bleibt es dabei, prüfe das
+                  Repository mit Git.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Erneut versuchen</button></div>
+              </div>
+            </div>
             <div class="c-msg c-msg--info c-msg--compact">
               <span class="c-msg-ico" aria-hidden="true"
                 ><span class="ico" data-licon="info" data-size="16"></span
@@ -2471,6 +2517,21 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <p class="c-msg-tx">
                   Deine Administration kann das ändern. Deine Commits bleiben auf diesem Computer.
                 </p>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">
+                  Keiko konnte die Proxy- oder Zertifikatseinstellungen nicht verwenden
+                </div>
+                <p class="c-msg-tx">
+                  Es wurde nichts gesendet. Prüfe die Proxy- und Zertifikatseinstellungen von Git
+                  und von Keiko und versuche es erneut.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Erneut versuchen</button></div>
               </div>
             </div>
             <div class="c-msg c-msg--danger c-msg--compact">

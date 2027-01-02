@@ -296,6 +296,18 @@ export async function compactionCases(session, runtime, chat, env) {
   return materializeCompactionCases(profile);
 }
 
+// A grounded request summarizes for itself alone; only a manual compaction stores a checkpoint.
+async function compactHistory(session, runtime, chat) {
+  const status = requireSuccess(
+    await request(session, "POST", "/api/chats/context/compact", {
+      ...chatAddress(chat),
+      modelId: runtime.selectedModel,
+    }),
+  );
+  if (!status.compaction?.messagesCompacted)
+    throw new UsageError("compaction-checkpoint-unobserved");
+}
+
 async function runCampaign({ session, runtime, chat, output, cases, evidenceStore }) {
   let checkpoint;
   for (const row of cases) {
@@ -309,6 +321,7 @@ async function runCampaign({ session, runtime, chat, output, cases, evidenceStor
     try {
       if (row.requireHistoryCheckpoint && checkpoint?.disposition !== "observed")
         throw new UsageError("compaction-checkpoint-unobserved");
+      if (row.establishHistoryCheckpoint) await compactHistory(session, runtime, chat);
       const record = await runCase(session, runtime, chat, row, evidenceStore);
       if (row.requireHistoryCheckpoint)
         record.checkpointContinuity = historyCheckpointContinuity(

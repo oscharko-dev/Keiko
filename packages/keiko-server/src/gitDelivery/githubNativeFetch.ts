@@ -526,7 +526,7 @@ async function joinImported(
     worktree,
     options.reviewed?.pullStrategy ?? "fast-forward",
     tracking,
-    joinOptions,
+    { ...joinOptions, checkoutRemote: options.remoteAlias },
     { witness: options.reviewed?.joinWitness, read },
   );
   if (joined.stderr.includes(IGNORED_FILE_IN_THE_WAY))

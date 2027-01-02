@@ -121,6 +121,7 @@ import {
   currentRedactionSecrets,
 } from "./deps.js";
 import { withAdoptedContextWindowRetry } from "./gateway-context-window.js";
+import { fitGroundedHistory } from "./grounded-history-fit.js";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import {
   fitKnowledgePrompt,
@@ -3066,6 +3067,22 @@ function settleHybridRetry(
   };
 }
 
+function expandHybridHistory(
+  initial: HybridGroundedAskCtx,
+  passages: FittedPassages,
+): HybridGroundedAskCtx {
+  const { promptCtx } = fitGroundedHistory(
+    initial.deps.groundedHistory,
+    hybridSynthesisProfile(initial),
+    { promptCtx: initial, messages: hybridPromptMessages(initial, passages) },
+    (answerContent) => {
+      const expanded = { ...initial, answerContent };
+      return { promptCtx: expanded, messages: hybridPromptMessages(expanded, passages) };
+    },
+  );
+  return promptCtx;
+}
+
 async function hybridAnswerAttempt(
   ctx: HybridGroundedAskCtx,
   answerer: ResolvedAnswerer,
@@ -3075,15 +3092,16 @@ async function hybridAnswerAttempt(
 ): Promise<FittedHybridAnswer> {
   const budget = ctx.originalSynthesisBudget ?? modelWindowAwareBudget(ctx.deps, ctx.modelId);
   const usage = hybridRetrievalUsage(ctx);
-  const promptCtx = hybridContextWithinWindow(
+  const initial = hybridContextWithinWindow(
     {
       ...ctx,
       synthesisInputTokensMax: Math.max(0, budget.modelInputTokensMax - usage.promptTokens),
     },
     selected,
   );
-  const passages = hybridCandidatesWithinWindow(promptCtx, selected);
+  const passages = hybridCandidatesWithinWindow(initial, selected);
   const { sent, passageChars } = passages;
+  const promptCtx = expandHybridHistory(initial, passages);
   const user = hybridUserMessage(promptCtx, sent);
   const system = hybridSystemPrompt(ctx.deps, passages);
   ctx.assertEvidenceCurrent?.();

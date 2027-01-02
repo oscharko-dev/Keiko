@@ -3111,6 +3111,7 @@ function shownToolState(
 function failedToolState(tool: CodingSafeActivityTool): ShownToolState {
   const exitCode = tool.presentation?.exitCode;
   if (exitCode !== undefined && exitCode !== 0) return "exited";
+  if (unfinishedGitState(tool.presentation?.gitOutcome) === "not-done") return "not-done";
   const outcome = tool.presentation?.verificationOutcome;
   // The call is over, so nothing waits any more: the check did not run for want of that decision.
   if (outcome === "waiting-for-trust") return "not-run";

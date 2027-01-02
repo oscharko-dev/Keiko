@@ -1574,6 +1574,7 @@ function idleCandidates(
   children: BackgroundChildren,
 ): readonly Candidate[] {
   const key = `${id}:idle`;
+  if (outcome === "interrupted") return [candidate(key, "terminal-interrupted", outcome)];
   if (outcome !== "succeeded") return [candidate(key, "terminal-failure", outcome)];
   const unreported = [...children.launched].filter((child) => !children.reported.has(child));
   if (unreported.length === 0 && children.jobs.size === 0)

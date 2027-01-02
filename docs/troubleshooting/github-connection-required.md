@@ -22,8 +22,10 @@ over a one-use local channel that only Keiko's helper can reach. Without a conne
 the repository, the remote is refused as `github-connection-required`; an anonymous fetch of a
 public repository still works.
 
-The native transport runs with Keiko's isolated Git configuration, so proxy and certificate
-settings in the person's Git configuration (`http.proxy`, `http.sslCAInfo`) do not apply to it.
+A transfer that uses a GitHub connection gets its proxy and certificate authorities from Keiko.
+When Git uses the computer's own sign-in or reads anonymously, Keiko checks its egress settings
+first, then the matching settings in the system and user Git files. An empty proxy value requests
+a direct connection. Keiko reads these entries without following includes.
 
 **Diagnostic Steps**
 
@@ -31,6 +33,11 @@ settings in the person's Git configuration (`http.proxy`, `http.sslCAInfo`) do n
 keiko support export   # prints the path of the private report it writes
 keiko support analyze <report.json> --json
 ```
+
+In the timeline, look for `git.machine.transport` under the operation's correlation ID.
+`transportSource` names Keiko (`keiko`), Git (`git-config`), no settings (`none`), or a refusal
+before sending (`unavailable`). A server that could not be reached received no transfer. When a
+push broke off during sending, fetch before you try again to see which commits arrived.
 
 In the timeline, `github.push.preflight` carries a closed `bindingOutcome` that names why the push
 could or could not use a connection. `connected` and `unconnected` (a local or non-GitHub
@@ -77,7 +84,13 @@ entries instead.
 5. For `destination-changed`, the remote's push addresses changed after the card was shown. Read the
    addresses again in the repository settings, then start the push again so a new card shows the
    current destination. Never approve a card whose destination you did not read.
-6. For native fetch and push through a corporate proxy, set `KEIKO_HTTPS_PROXY` in the environment
+6. For connected clone, fetch and push through a corporate proxy, set `KEIKO_HTTPS_PROXY` in the environment
    that starts Keiko. Check `KEIKO_NO_PROXY` for hosts that should connect directly. For a private
    certificate authority, set `KEIKO_CA_BUNDLE_PATH` to a readable PEM bundle. Restart Keiko and
-   retry the operation with TLS verification enabled. See [administrator controls](../trust/administrator-controls.md).
+   retry the operation with TLS verification enabled.
+7. For repositories using the computer's credentials, put `http.proxy` and `http.sslCAInfo` directly
+   in the user or system Git configuration, including a matching `[http "https://host:port/"]`
+   section if needed. If the terminal reads a separate company file through `include.path` or
+   `includeIf`, ask the administrator to place the settings directly in a protected scope or set
+   them in Keiko. Check `remote.origin.proxy` if one remote behaves differently.
+   See [administrator controls](../trust/administrator-controls.md).

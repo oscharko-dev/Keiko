@@ -1377,6 +1377,7 @@ export interface UiHandlerDeps
   readonly mcpChatCatalog?: McpChatCatalogRuntime;
   /** Projection of the existing Memory admission for the productive grounded phase only. */
   readonly groundedMemoryContextAvailable?: boolean;
+  readonly groundedHistory?: import("./grounded-history-fit.js").GroundedHistoryPlan | undefined;
   // Whether an operator configured the memory deployment ceiling. Only a configured
   // `governed-assist` ceiling keeps routine facts for review; the absent baseline accepts them in
   // every mode (#4206).

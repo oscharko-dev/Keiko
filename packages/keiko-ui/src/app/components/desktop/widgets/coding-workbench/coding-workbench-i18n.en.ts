@@ -208,6 +208,14 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Another run or Git step was using this folder.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
     "Git or a rule of this project did not allow it.",
+  "codingWorkbench.turnSummary.missedWhy.verified-commit-required":
+    "Keiko has no verified commit for this run. To publish your own commit, open Git.",
+  "codingWorkbench.turnSummary.missedWhy.remote-required":
+    "This repository has no origin remote. Check the remotes in Git.",
+  "codingWorkbench.turnSummary.missedWhy.github-origin-required":
+    "The origin remote must point to a repository on GitHub or a connected GitHub server.",
+  "codingWorkbench.turnSummary.missedWhy.github-connection-required":
+    "Keiko needs a GitHub connection for this repository.",
   "codingWorkbench.turnSummary.missedWhy.github-access":
     "Keiko has no access to GitHub for this project.",
   "codingWorkbench.turnSummary.missedWhy.message-rules":
@@ -233,6 +241,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Use a branch of its own for the task.",
   "codingWorkbench.turnSummary.missedHelp.signing":
     "Check the signing setup of Git. Then try again.",
+  "codingWorkbench.turnSummary.missedHelp.github-origin-required":
+    "Check origin in Git. A local push can succeed even when the remote has no pull request service.",
+  "codingWorkbench.turnSummary.missedHelp.github-connection-required":
+    "Check the GitHub connection in Knowledge Pods. It must include this repository.",
   "codingWorkbench.turnSummary.missedHelp.github-access":
     "Check the GitHub connection in Knowledge Pods and in Settings. Then try again.",
   "codingWorkbench.turnSummary.missedHelp.unconfirmed":
@@ -1359,6 +1371,9 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.model.setup.choose-another-model": "Choose a model",
   "codingWorkbench.composer.model.setup.activate-model": "Activate a model",
   "codingWorkbench.modelActivation.settings": "Details in Settings > Models",
+  "codingWorkbench.toolCheck.wait":
+    "The last check was inconclusive. Keiko pauses briefly before you can check again.",
+  "codingWorkbench.toolCheck.retry": "Check tool calling in {seconds} s",
   "codingWorkbench.toolCheck.action": "Check tool calling",
   "codingWorkbench.toolCheck.pending":
     "Checking tool calling for {model}… You can keep editing your draft.",
@@ -1402,6 +1417,11 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.controls.resumeMode.label": "Resume autonomy",
   "codingWorkbench.controls.resumeMode.help":
     "Resume with the server-confirmed current mode or a stricter mode. Widening is unavailable.",
+  "codingWorkbench.approval.readOn": "Read on",
+  "codingWorkbench.approval.readOnHint": "Allowing waits until you have seen the end of this card.",
+  "codingWorkbench.approval.partShown": "Part {page} of {pages} shown. Files affected: {files}.",
+  "codingWorkbench.approval.otherPages": "Other pages",
+  "codingWorkbench.approval.answers": "Answers",
   "codingWorkbench.approval.expired": "This approval request has expired.",
   "codingWorkbench.approval.editUnconfirmedTitle": "This review is closed.",
   "codingWorkbench.approval.editUnconfirmed":
@@ -2408,6 +2428,14 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
     "Not done: this checkout has executable Git filters, so Keiko will not switch its branch.",
   "codingWorkbench.activity.git.branch-preflight":
     "Not done: Git reports a repository condition that blocks the branch, for example a merge in progress.",
+  "codingWorkbench.activity.git.verified-commit-required":
+    "Keiko has no verified commit for this run. To publish your own commit, open Git.",
+  "codingWorkbench.activity.git.remote-required":
+    "This repository has no origin remote. Check the remotes in Git.",
+  "codingWorkbench.activity.git.github-origin-required":
+    "The origin remote must point to a repository on GitHub or a connected GitHub server.",
+  "codingWorkbench.activity.git.github-connection-required":
+    "Keiko needs a GitHub connection for this repository.",
   "codingWorkbench.activity.git.changed":
     "Not done: the change or the repository changed after this step was proposed.",
   "codingWorkbench.activity.git.not-done": "Not done: the step failed or its result is uncertain.",

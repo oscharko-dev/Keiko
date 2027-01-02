@@ -1,3 +1,4 @@
+import { machineTransport } from "./gitMachineTransport.js";
 import { lookup as lookupHost } from "node:dns/promises";
 import { randomUUID } from "node:crypto";
 import type { Stats } from "node:fs";
@@ -577,7 +578,10 @@ const CLONE_CHECKOUT_FAILED = "warning: Clone succeeded, but checkout failed.";
 
 function checkoutFailedAfterTransfer(result: GitProcessResult): boolean {
   if (result.exitCode === 0 || result.truncated || result.aborted === true) return false;
-  return result.stderr.split(/[\r\n]+/u).includes(CLONE_CHECKOUT_FAILED);
+  return (
+    result.machineCheckoutFailed === true ||
+    result.stderr.split(/[\r\n]+/u).includes(CLONE_CHECKOUT_FAILED)
+  );
 }
 
 // The checkout of a connected clone has no network and writes only its own progress; a very large
@@ -620,6 +624,11 @@ const CLONE_FAILURE: Readonly<Record<Exclude<GitRemoteFailureReason, "none">, Cl
       status: 503,
       code: "GIT_UNAVAILABLE",
       message: "Git is not available on this host.",
+    },
+    "transport-unavailable": {
+      status: 409,
+      code: "GIT_CLONE_FAILED",
+      message: "Git could not use the proxy or certificate settings. No transfer started.",
     },
     "credential-discovery-unavailable": {
       status: 409,
@@ -913,6 +922,19 @@ function podHint(plan: Extract<CloneCredentialPlan, { kind: "machine" }>): Clone
   return plan.podOutdated === true ? "outdated" : plan.connectionHost;
 }
 
+function machineCloneRunner(
+  deps: UiHandlerDeps,
+  effects: CloneEffects,
+  correlationId: string,
+): GitProcessRunner {
+  const transport = machineTransport(deps, effects.activityLog, correlationId);
+  return observedGitRunner(
+    (args, options) => defaultGitNetworkProcessRunner(args, { ...options, transport }),
+    effects.activityLog,
+    correlationId,
+  );
+}
+
 async function runClone(
   ctx: RouteContext,
   deps: UiHandlerDeps,
@@ -950,7 +972,9 @@ async function runClone(
   const failed = await effects.cloneRunner(
     plan.kind === "connection" ? plan.repositoryUrl : request.repositoryUrl,
     staging,
-    plan.kind === "connection" ? plan.runner(observe) : observe(defaultGitNetworkProcessRunner),
+    plan.kind === "connection"
+      ? plan.runner(observe)
+      : machineCloneRunner(deps, effects, correlationId),
     run,
   );
   return {

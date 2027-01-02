@@ -22,6 +22,7 @@ import {
   productionWorkspaceMatches,
   type ProductionWorkspaceAuthorityInput,
   resolveProductionRuntimeContext,
+  heldWorkspaceMatches,
   configuredRuntimeMaxDurationMinutes,
   runtimeMaxDurationMs,
 } from "./productionRuntimeWorkspaceAuthority.js";
@@ -865,6 +866,22 @@ function liveFixture() {
     },
   };
 }
+
+it.each([
+  ["local", true],
+  ["worktree", false],
+] as const)(
+  "admits the Undo of a held run after a branch switch of a %s checkout: %s",
+  (executionLocation, admitted) => {
+    const { input, request, instance } = liveFixture();
+    const context = resolveProductionRuntimeContext(input, request);
+    // The Git window followed the person to another branch at the same commit.
+    Object.assign(instance, { executionLocation, taskBranch: "feature/next" });
+
+    expect(heldWorkspaceMatches(input, context)).toBe(admitted);
+    expect(productionWorkspaceMatches(input, context)).toBe(false);
+  },
+);
 
 it("mints explicit Jira admin scope only beside a selected Pod, without changing mode defaults", () => {
   const { input, request } = liveFixture();

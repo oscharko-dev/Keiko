@@ -8655,6 +8655,27 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "git-machine-transport",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: [],
+      end: ["git.machine.transport"],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["git.machine.transport"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["git.machine.transport"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["git.machine.transport"],
+    requiredEvidenceClasses: ["closed-enum", "completeness-state", "count", "loss-state"],
+    requiredFrameOperations: [],
+    requiredCauseOperations: [],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "git-process-failure",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

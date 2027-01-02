@@ -1353,7 +1353,22 @@ it("never ends a turn on its cumulative prompt tokens, only on its tool-call bud
   expect(f.calls.length * 700_000).toBeGreaterThan(5_000_000);
 });
 
-it("preserves complete parallel assistant exchanges through real Gateway and reloaded Chat history", async () => {
+function assertHistoricalReadBoundary(f: Fixture): void {
+  expect(f.calls[1]?.messages.filter((message) => message.role === "tool")).toHaveLength(2);
+  expect(
+    f.calls[2]?.messages.some(
+      (message) => message.role === "tool" || message.toolCalls !== undefined,
+    ),
+  ).toBe(false);
+  expect(
+    f.calls[2]?.messages.some(
+      (message) => message.content === "Both source observations are available.",
+    ),
+  ).toBe(true);
+  expect(f.deps.store.listMessages(f.chatId)[0]?.toolTranscript?.exchanges).toHaveLength(2);
+}
+
+it("keeps live parallel observations together and restores only the displayed answer next turn", async () => {
   const f = fixture({ reasoningHistory: "required-with-tools" });
   const config = f.deps.gatewayConfig?.current();
   if (config === undefined) throw new TypeError("Missing gateway fixture config");
@@ -1401,7 +1416,8 @@ it("preserves complete parallel assistant exchanges through real Gateway and rel
     f.calls[2]?.messages
       .filter((message) => message.role === "assistant")
       .map((message) => message.reasoningContent),
-  ).toEqual(["Inspect both configured sources.", "Inspect both configured sources."]);
+  ).toEqual(["Inspect both configured sources."]);
+  assertHistoricalReadBoundary(f);
   expect(JSON.stringify(f.deps.store.listMessages(f.chatId))).not.toContain(
     "Inspect both configured sources.",
   );

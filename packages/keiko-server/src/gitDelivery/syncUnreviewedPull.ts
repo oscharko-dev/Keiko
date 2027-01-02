@@ -150,12 +150,18 @@ export function pullInTwoSteps(
         : [...args.slice(0, index), "fetch", ...named.tags, "--", named.remote, ...named.refspecs];
     const fetched = await network(fetchArgs, options);
     if (fetched.exitCode !== 0 || fetched.truncated) return fetched;
+    const { remote: checkoutRemote, tracking = BRANCH_UPSTREAM } = named ?? {};
     // The join reaches no remote: nothing of the fetch's credential handling travels with it.
     return integrateTracking(
       worktree,
       "fast-forward",
-      named?.tracking ?? BRANCH_UPSTREAM,
-      { ...options, githubCredentialWebUrls: undefined, withoutCredentialHelpers: undefined },
+      tracking,
+      {
+        ...options,
+        checkoutRemote,
+        githubCredentialWebUrls: undefined,
+        withoutCredentialHelpers: undefined,
+      },
       { read },
     );
   };

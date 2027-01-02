@@ -785,6 +785,7 @@ export function codingToolGitPresentation(
   result: CodingToolResult,
   intent?: DeliveryIntent,
 ): CodingSafeActivityToolPresentation {
+  if (result.status === "failed") return deliveryRefusalPresentation(result.reasonCode, intent);
   if (result.status !== "completed") return {};
   const gitOutcome = gitStepOutcomeOf(result, intent);
   // Stage and unstage share the `keiko_git_stage` tool name: the row names which one it was (U-49).
@@ -794,6 +795,24 @@ export function codingToolGitPresentation(
     ...(gitOutcome === undefined ? {} : { gitOutcome }),
     ...(gitAction === undefined ? {} : { gitAction }),
   });
+}
+
+// Early refusals never write a delivery record. Project only the closed causes of a
+// delivery request. Neither guidance nor a repository identifier enters the presentation.
+function deliveryRefusalPresentation(
+  reason: string | undefined,
+  intent: DeliveryIntent | undefined,
+): CodingSafeActivityToolPresentation {
+  if (intent !== "push" && intent !== "pull-request") return {};
+  switch (reason) {
+    case "verified-commit-required":
+    case "remote-required":
+    case "github-origin-required":
+    case "github-connection-required":
+      return { gitOutcome: reason };
+    default:
+      return {};
+  }
 }
 
 /** The opaque reference a proposal and the execute that redeems it share (a digest of the id). */

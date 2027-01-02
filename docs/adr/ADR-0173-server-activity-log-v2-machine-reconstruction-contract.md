@@ -1355,9 +1355,9 @@ through buffered transport. Ambiguous non-envelope responses or a missing stream
 request identity and require reconciliation, without automatic replay.
 
 The live grounded context meter records `conversationInputBudgetTokens` and
-`sourceCapacityTokens` on `chat.context.management`. Its compaction threshold applies to the
-bounded conversation lane, not the whole model input; unused source capacity remains separately
-identified. Checkpoint validity uses that same lane profile. These fields are counts only and
+`sourceCapacityTokens` on `chat.context.management`. The first is the input left for the
+conversation after the fixed request parts; unused source capacity remains separately identified.
+Checkpoint validity uses the whole model conversation profile. These fields are counts only and
 retain the existing timeline, causal correlation and sufficiency contract.
 
 Gateway admission additionally records `imageCount`, optional `documentCount`, the selected

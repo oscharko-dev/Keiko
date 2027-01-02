@@ -1736,6 +1736,8 @@ describe("POST /api/diagnostics/client", () => {
     { interaction: "progress-state", progressState: "working" },
     { interaction: "agent-selected", agent: "custom" },
     { interaction: "pending-decision-focused" },
+    { interaction: "decision-awaits-read" },
+    { interaction: "decision-read-on" },
     { interaction: "question-focus-kept" },
     { interaction: "question-enter-ignored" },
     {

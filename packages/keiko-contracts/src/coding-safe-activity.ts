@@ -243,6 +243,10 @@ export const CODING_SAFE_ACTIVITY_GIT_OUTCOMES = [
   "branch-not-local-checkout",
   "branch-executable-filters",
   "branch-preflight",
+  "verified-commit-required",
+  "remote-required",
+  "github-origin-required",
+  "github-connection-required",
   "changed",
   "not-done",
 ] as const;

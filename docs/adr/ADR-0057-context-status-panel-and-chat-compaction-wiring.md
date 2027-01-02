@@ -138,14 +138,13 @@ per-lane source counts from `contextSummary.laneCounts`, plus a "Compaction acti
 compaction" indicator from `contextSummary.compactionActive`. It reuses `MetricRow`
 (GroundedAnswer.tsx:68) for all rows and `formatTokens` (lib/format.ts:94) for token numbers.
 
-The live composer meter is a separate request projection. Grounded conversation history has its
-own lane, capped at 8,000 tokens and a third of the usable input. Automatic compaction is triggered
-at 90% of that lane, even when the full model input is mostly empty. The meter identifies the lane
-budget explicitly, shows conversation headroom and its remaining compaction buffer separately from
-additional source capacity, and never labels unused source capacity as a conversation buffer.
-Source excerpts are fetched afresh per question and are trimmed, rather than summarized, to fit the
-remaining input. The previous grounded request's source share is an estimate for the next turn;
-the allocator's assembled estimate and provider/gateway request accounting remain distinct.
+**2027-01-01.** A fixed conversation ceiling discarded early details even when the
+rendered evidence and the entire conversation fit together. Grounded requests protect recent
+turns during ranked source selection, then use the remaining usable input for conversation.
+The final fit counts the rendered request with its chosen excerpts. A summary needed for this
+question is temporary. Its audit record carries no reusable history coverage. Only conversation-wide
+maintenance writes a checkpoint. The composer estimates the next source cost from the previous
+fitted request and shows the remaining conversation budget up to the input limit.
 
 The answer disclosure is labeled **Source context**. Its estimate counts selected source-excerpt content;
 prompt formatting, system instructions and conversation messages belong to the full-request
@@ -155,9 +154,8 @@ and citation references. Fitting the gateway request can reduce the selected exc
 sent source share is recorded separately in `promptContext`. The panel never presents a source-only
 estimate as the total prompt.
 
-Checkpoint validation and manual compaction use the same bounded conversation profile as grounded
-sending. A valid 8,000-token lane checkpoint is not invalidated by comparison with a larger full
-model window. Checkpoints stamped with an effective input budget remain reusable when only the
+Checkpoint validation and manual compaction use the whole model conversation profile.
+This keeps a source-heavy turn from deciding how much history survives detachment. Checkpoints stamped with an effective input budget remain reusable when only the
 model window grows and the independent input ceiling keeps that budget unchanged. Legacy records
 without the budget stamp retain their window-based comparison. The shared capture evidence records
 both current and stamped input budgets when known. A failed checkpoint listing or manifest read

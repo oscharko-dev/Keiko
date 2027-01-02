@@ -2129,6 +2129,7 @@ export {
   readStagedConflictMarkerFileCount,
   readStagedPaths,
   readGitStagedRows,
+  readGitHeadIfBorn,
   createGitReadSession,
   type NodeGitWorktreeReaderDeps,
   type GitReadSession,

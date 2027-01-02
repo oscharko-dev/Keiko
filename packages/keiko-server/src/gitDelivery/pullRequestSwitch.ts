@@ -206,7 +206,10 @@ export async function switchToPullRequestBranch(
   );
 }
 
-type SwitchRefusal = NonNullable<Parameters<typeof logGitDeliveryNoSpawnRefusal>[3]>;
+type SwitchRefusal = Exclude<
+  NonNullable<Parameters<typeof logGitDeliveryNoSpawnRefusal>[3]>,
+  "offered-undo"
+>;
 
 function refuseSwitchDispatch(
   request: PullRequestSwitch,

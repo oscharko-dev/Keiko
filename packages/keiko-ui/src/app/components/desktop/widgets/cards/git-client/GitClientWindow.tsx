@@ -31,6 +31,7 @@ import type {
   SetStateAction,
 } from "react";
 import {
+  ApiError,
   isGitPersonSendRefused,
   type GitBranchListEntry,
   type GitBranchListResponse,
@@ -112,6 +113,7 @@ import {
   takeStartPageFocus,
 } from "./closed-repository";
 import type { RepositoryRemoval } from "../../coding-workbench/CodingWorkbenchRepositoryRemove";
+import { useRepositoryMessages } from "./git-repository-i18n";
 import { GitRepositoryRemoveDialog, useGitRepositoryRemoval } from "./GitRepositoryRemoval";
 import { ChangesPane } from "./ChangesPane";
 import type { ChangesTab } from "./ChangesPane";
@@ -685,11 +687,16 @@ function settlePushNotice(
   recordGitPresentation("git sync outcome");
 }
 
+/** The server's word for a repository that is there but could not be read just now. */
+const REPOSITORY_READ_FAILED = "GIT_DELIVERY_PUSH_REPOSITORY_READ_FAILED";
+
 function failPush(context: SyncExecutionContext, input: PushInput, error: unknown): void {
   if (isBrowserSessionWait(error)) settlePushNotice(context, input, "session-ended", false);
   // Without an answer the commits may have arrived: the person looks, nothing is sent again.
   else if (error instanceof UnansweredSendError)
     settlePushNotice(context, input, "no-answer", true);
+  else if (error instanceof ApiError && error.code === REPOSITORY_READ_FAILED)
+    settlePushNotice(context, input, "repository-unread", false);
   else failSync(context, error);
 }
 
@@ -1422,12 +1429,14 @@ function RemotesReadNotice({
   readonly onRetry: () => void;
 }): ReactNode {
   const optionalT = useOptionalWidgetTranslate();
+  const repository = useRepositoryMessages();
   if (failure === null) return null;
   return (
     <div className={styles.cmpNotice}>
       <GitReadNotice
         read="gitRemotes"
         message={optionalT("gitClientWindow.remotes.loadFailed")}
+        note={repository["gitClientWindow.remotes.impact"]}
         timedOut={failure.timedOut}
         busy={failure.busy}
         onRetry={onRetry}
@@ -3066,6 +3075,7 @@ export function GitClientWindow({
           branchName,
           baseBranchName,
           ...start,
+          thenSwitch: true,
         });
         if (created.status !== "succeeded") return created;
         // #3645: the branch is durably created from this point on regardless of what the

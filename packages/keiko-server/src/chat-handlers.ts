@@ -58,6 +58,7 @@ import {
   type GatewayHistorySnapshot,
 } from "./chat-history-snapshot.js";
 import { rehydrateChatHistory } from "./chat-history-rehydration.js";
+import { priorTurnExchanges } from "./chat-tool-history.js";
 import { createHash, randomUUID } from "node:crypto";
 import { basename } from "node:path";
 import {
@@ -2312,7 +2313,8 @@ export function buildGatewayAssembly(
       content: request.content,
       discussionMode: request.discussionMode,
       imageCount: request.attachments.filter((attachment) => attachment.kind === "image").length,
-      toolExchanges: currentUser.toolTranscript?.exchanges,
+      // A retry or regeneration can promote a stored user message to the request slot.
+      toolExchanges: priorTurnExchanges(currentUser.toolTranscript?.exchanges),
     },
     profile: currentContextProfileForModel(deps, modelId) ?? DEFAULT_CONTEXT_PROFILE,
     memoryEntries: memory.context.memories,

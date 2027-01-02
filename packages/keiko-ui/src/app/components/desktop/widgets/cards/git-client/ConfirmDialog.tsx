@@ -67,7 +67,7 @@ export interface ConfirmDialogProps {
    * (aria-disabled), so focus never drops to the page body.
    */
   readonly confirmBlocked?: boolean;
-  /** Focus starts on Cancel and returns to it whenever this key changes (a new question). */
+  /** Focus starts on Cancel, and on the dialog where it scrolls; a changed key asks anew. */
   readonly cancelFocusKey?: string;
   /** Spoken to a screen reader when it changes, e.g. the second question replacing the first. */
   readonly announcement?: string;
@@ -85,6 +85,20 @@ function useEscapeToCancel(onCancel: () => void): void {
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [onCancel]);
+}
+
+/**
+ * Focuses the safe answer. A panel that scrolls would jump past its facts to reach that button, so
+ * there the dialog takes the focus and opens at its title: the question is read before it is answered.
+ */
+function focusSafeAnswer(dialog: HTMLDivElement | null, cancel: HTMLButtonElement | null): void {
+  const panel = cancel?.closest("section");
+  if (!panel || panel.scrollHeight <= panel.clientHeight + 1) {
+    cancel?.focus();
+    return;
+  }
+  panel.scrollTop = 0;
+  dialog?.focus({ preventScroll: true });
 }
 
 /** Save the trigger before moving focus. The lock's passive effect would otherwise capture Cancel. */
@@ -106,7 +120,7 @@ function useDialogFocus(
     returnFocusOverride: () => trigger.current,
   });
   useLayoutEffect(() => {
-    if (key !== undefined) cancel.current?.focus();
+    if (key !== undefined) focusSafeAnswer(dialog.current, cancel.current);
     else if (!dialog.current?.contains(document.activeElement)) dialog.current?.focus();
   }, [cancel, dialog, key]);
 }

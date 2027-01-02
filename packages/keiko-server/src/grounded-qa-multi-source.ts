@@ -81,6 +81,7 @@ import {
 import type { OwnAssessmentPolicy } from "@oscharko-dev/keiko-contracts/runtime/grounded-assessment";
 import { normalizeGroundedAnswerAssessment } from "./grounded-answer-assessment.js";
 import { withAdoptedContextWindowRetry } from "./gateway-context-window.js";
+import { fitGroundedHistory } from "./grounded-history-fit.js";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 import type { Chat, ChatMessage } from "./store/index.js";
 import {
@@ -773,9 +774,29 @@ export function fittedMultiSourcePrompt(
   correlationId?: string,
 ): SentGroundedPrompt & { readonly packs: readonly LabeledPack[] } {
   const fitted = loggedMultiSourceFit(question, labeledPacks, redactor, options, correlationId);
+  const budget = multiSourceInputTokens(labeledPacks, options);
+  const expanded = fitGroundedHistory(
+    options.historyPlan,
+    {
+      effectiveInputBudget: budget,
+      tokenAccounting: options.tokenAccounting,
+      byteOverage: (messages) => promptByteLength(messages) - modelInputPromptByteLimit(budget),
+    },
+    { question, messages: fitted.messages },
+    (value) => ({
+      question: value,
+      messages: buildRawMultiSourceGatewayMessages(
+        value,
+        fitted.packs,
+        redactor,
+        fitted.omissionPathBytes,
+        options,
+      ),
+    }),
+  );
   return {
     packs: fitted.packs,
-    messages: fitted.messages,
+    messages: expanded.messages,
     protectedSkill:
       options.protectedSkill === undefined
         ? undefined
@@ -784,7 +805,7 @@ export function fittedMultiSourcePrompt(
             maxInputTokens: multiSourceInputTokens(labeledPacks, options),
           }),
     withoutSources: buildRawMultiSourceGatewayMessages(
-      question,
+      expanded.question,
       fitted.packs.map((entry) => ({ ...entry, pack: { ...entry.pack, files: [] } })),
       redactor,
       -1,
@@ -1066,6 +1087,7 @@ function multiSourceRemainingPromptOptions(
   const options = groundedPromptOptions(ctx.deps, ctx.modelId, accounting);
   return {
     ...options,
+    historyPlan: ctx.deps.groundedHistory,
     protectedSkill:
       ctx.answerOptions.userMessageId === undefined
         ? undefined
@@ -1092,6 +1114,7 @@ function multiSourceRepairPrompt(
       currentContentRedactor(ctx.deps),
       {
         ...promptOptions,
+
         protectedSkill:
           ctx.answerOptions.userMessageId === undefined
             ? undefined

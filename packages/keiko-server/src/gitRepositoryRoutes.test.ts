@@ -325,8 +325,11 @@ describe("git repository routes", () => {
       "git",
       [
         'const fs = require("node:fs");',
-        `fs.writeFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ args: process.argv.slice(2), env: process.env }));`,
-        'fs.mkdirSync(require("node:path").join(process.argv.at(-1), ".git"), { recursive: true });',
+        `const file = ${JSON.stringify(capturePath)};`,
+        "const args = process.argv.slice(2);",
+        'if(args.includes("clone"))fs.writeFileSync(file, JSON.stringify({args,env:process.env}));',
+        'if(args.includes("checkout"))fs.writeFileSync(file+".checkout",JSON.stringify({args,env:process.env}));',
+        'if(args.includes("clone"))fs.mkdirSync(require("node:path").join(process.argv.at(-1), ".git"), { recursive: true });',
         "process.exit(0);",
       ].join("\n"),
     );
@@ -349,8 +352,9 @@ describe("git repository routes", () => {
         readonly args: readonly string[];
         readonly env: NodeJS.ProcessEnv;
       };
-      expect(capture.args.slice(-5, -1)).toEqual([
+      expect(capture.args.slice(-6, -1)).toEqual([
         "clone",
+        "--no-checkout",
         "--progress",
         "--",
         "https://github.com/acme/app.git",
@@ -366,7 +370,17 @@ describe("git repository routes", () => {
       expect(capture.env.GIT_ASKPASS).not.toBe("/tmp/unsafe-askpass");
       expect(capture.env.SSH_ASKPASS).not.toBe("/tmp/unsafe-ssh-askpass");
       expect(capture.env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
-      expect(capture.env.GIT_CONFIG_GLOBAL).toBeUndefined();
+      expect(capture.env.GIT_CONFIG_GLOBAL).toBe(
+        process.platform === "win32" ? "NUL" : "/dev/null",
+      );
+      const conversion = JSON.parse(
+        readFileSync(capturePath + ".checkout", "utf8"),
+      ) as typeof capture;
+      expect(conversion.args).toContain("checkout");
+      expect(conversion.env.GIT_CONFIG_GLOBAL).toBeUndefined();
+      expect(conversion.env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+      expect(conversion.env.GIT_WORK_TREE).toBe(capture.args.at(-1));
+      expect(conversion.args).toContain("credential.helper=");
     } finally {
       vi.unstubAllEnvs();
       rmSync(trustedBin, { recursive: true, force: true });

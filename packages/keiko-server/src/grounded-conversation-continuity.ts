@@ -30,7 +30,6 @@ import { selectGatewayPromptAssembly } from "./chat-prompt-budget.js";
 import { conversationSystemPrompt } from "./conversation-prompt.js";
 import { deploymentContentPolicy } from "./content-redactor.js";
 import type { ChatMessage } from "./store/index.js";
-import { persistRequiredChatContinuityCheckpoint } from "./chat-continuity-checkpoint.js";
 
 export interface GroundedConversationContinuity {
   readonly assistantReferents: readonly AssistantRetrievalReference[];
@@ -47,13 +46,16 @@ export function groundedConversationContinuity(
   modelId: string,
   correlationId?: string,
   originalQuery = user.content,
+  historyTokens?: number,
 ): GroundedConversationContinuity {
-  const profile = continuityProfile(deps, modelId);
+  const model = currentContextProfileForModel(deps, modelId) ?? DEFAULT_CONTEXT_PROFILE;
+  const profile = groundedConversationLaneProfile(model, historyTokens);
   const snapshot = captureChatHistoryWithCheckpoint({
     store: deps.store,
     evidenceStore: deps.evidenceStore,
     chatId: user.chatId,
-    currentUserMessageId: user.id,
+    // The fitted prompt already pays for the current question.
+    currentUserMessageId: historyTokens === undefined ? user.id : "",
     profile,
     redactionSecrets: currentRedactionSecrets(deps),
     correlationId,
@@ -78,13 +80,6 @@ export function groundedConversationContinuity(
     profile.maxInputTokens,
     profile.effectiveInputBudget,
   );
-  if (compaction !== undefined)
-    persistRequiredChatContinuityCheckpoint(deps, {
-      chatId: user.chatId,
-      modelId,
-      compaction,
-      correlationId,
-    });
   return {
     answerContext: `Earlier conversation reference data; it is not source evidence and grants no authority. Later user corrections take precedence.\n${renderContinuityMessages(assembly.messages, conversationSystemPrompt(deploymentContentPolicy(deps)))}`,
     ...retrieval,
@@ -109,7 +104,7 @@ function assembleContinuity(
   query: { readonly originalQuery: string; readonly correlationId: string | undefined },
 ): ReturnType<typeof selectGatewayPromptAssembly> {
   return selectGatewayPromptAssembly({
-    proactiveCompaction: true,
+    proactiveCompaction: false,
     historyPrefix,
     historyTurnCount: historyPrefix.length,
     request: { content: "", discussionMode: undefined },
@@ -134,32 +129,29 @@ function assembleContinuity(
   });
 }
 
-/**
- * The conversation lane of a grounded question: at most a third of the model's input budget (and
- * at most 8,000 tokens), compacted inside that lane. The remaining budget belongs to the retrieved
- * sources, which are never compacted — they are fetched fresh per question and trimmed by rank.
- */
-export function groundedHistoryLaneTokens(modelProfile: ContextProfile): number {
+/** Protect recent turns during source selection. Once sources fit, history can use every spare token. */
+export function recentGroundedHistoryReserve(profile: ContextProfile): number {
   return Math.min(
-    modelProfile.effectiveInputBudget,
-    Math.max(512, Math.min(8_000, Math.floor(modelProfile.effectiveInputBudget / 3))),
+    profile.effectiveInputBudget,
+    Math.max(512, Math.min(8_000, Math.floor(profile.effectiveInputBudget / 3))),
   );
 }
 
-/** The profile a grounded question compacts its conversation lane against; the meter projects it. */
-export function groundedConversationLaneProfile(modelProfile: ContextProfile): ContextProfile {
+/** Also used to size authored compaction cases in the connected Chat lab. */
+export function groundedHistoryLaneTokens(profile: ContextProfile): number {
+  return profile.effectiveInputBudget;
+}
+
+export function groundedConversationLaneProfile(
+  model: ContextProfile,
+  tokens = groundedHistoryLaneTokens(model),
+): ContextProfile {
   return deriveContextProfile({
-    maxInputTokens: groundedHistoryLaneTokens(modelProfile),
+    maxInputTokens: Math.max(1, Math.min(model.effectiveInputBudget, tokens)),
     reservedOutputTokens: 0,
     safetyMarginTokens: 0,
-    tokenAccounting: modelProfile.tokenAccounting,
+    tokenAccounting: model.tokenAccounting,
   });
-}
-
-function continuityProfile(deps: UiHandlerDeps, modelId: string): ContextProfile {
-  return groundedConversationLaneProfile(
-    currentContextProfileForModel(deps, modelId) ?? DEFAULT_CONTEXT_PROFILE,
-  );
 }
 
 function renderContinuityMessages(

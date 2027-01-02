@@ -1,4 +1,5 @@
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
+import { machineTransport } from "./gitMachineTransport.js";
 import { captureActivityLog } from "./activityLogCapture.test-support.js";
 import { describe, expect, it, vi } from "vitest";
 import type { GitProcessResult, GitProcessRunner } from "@oscharko-dev/keiko-git";
@@ -40,6 +41,88 @@ function onlyEvent(events: readonly ServerLogEvent[]): ServerLogEvent {
   expect(event.extra).toMatchObject({ completeness: "complete", loss: "none" });
   return event;
 }
+
+describe("machine transport decisions", () => {
+  it.each([
+    [
+      { KEIKO_HTTPS_PROXY: "http://operator.invalid:81", HTTPS_PROXY: "http://machine.invalid:82" },
+      { httpsProxy: "http://operator.invalid:81" },
+    ],
+    [
+      { HTTPS_PROXY: "http://fixture:synthetic@proxy.invalid:83" },
+      { httpsProxy: "http://fixture:synthetic@proxy.invalid:83" },
+    ],
+    [{ NO_PROXY: "forge.invalid" }, { direct: true }],
+    [{ KEIKO_HTTPS_PROXY: "http://proxy.invalid", NO_PROXY: "forge.invalid" }, { direct: true }],
+  ] as const)("uses the gateway bypass and host environment", (env, expected) => {
+    const policy = machineTransport({ env }, captureActivityLog().sink, "route");
+    expect(policy.governed?.("https://forge.invalid/app")).toMatchObject(expected);
+  });
+
+  it.each([
+    "https://name:p%21@proxy.invalid",
+    "https://proxy.invalid/embedded",
+    "https://bad proxy",
+    "https://proxy.invalid?invalid=1",
+  ])("prevents a fallback changing the selected route for %s", (raw) => {
+    const policy = machineTransport(
+      { env: { HTTPS_PROXY: raw, HTTP_PROXY: "http://other.invalid" } },
+      captureActivityLog().sink,
+      "route",
+    );
+    const route = (): ReturnType<NonNullable<typeof policy.governed>> =>
+      policy.governed?.("https://forge.invalid/app");
+    if (raw.includes("@")) expect(route()?.httpsProxy).toBe(raw);
+    else expect(route).toThrow("git-transport-unavailable");
+  });
+
+  it("refuses an unsafe Keiko value even with another proxy available", () => {
+    const policy = machineTransport(
+      {
+        env: {
+          KEIKO_HTTPS_PROXY: "http://bad:synthetic@proxy.invalid",
+          HTTP_PROXY: "http://other.invalid",
+        },
+      },
+      captureActivityLog().sink,
+      "route",
+    );
+    expect(() => policy.governed?.("https://forge.invalid/app")).toThrow(
+      "git-transport-unavailable",
+    );
+  });
+
+  it("leaves an unconfigured process to protected Git settings", () => {
+    expect(
+      machineTransport({}, captureActivityLog().sink, undefined).governed?.(
+        "https://forge.invalid",
+      ),
+    ).toBeUndefined();
+  });
+  it.each(["keiko", "git-config", "unavailable", "none"] as const)(
+    "projects %s without proxy data",
+    (source) => {
+      const log = captureActivityLog();
+      const policy = machineTransport(
+        { env: { KEIKO_HTTPS_PROXY: "http://proxy.invalid:3128" } },
+        log.sink,
+        "corr-machine",
+      );
+      expect(policy.governed?.("https://forge.invalid/a")?.httpsProxy).toContain("proxy.invalid");
+      policy.report?.(source, 1);
+      const event = log.events[0];
+      if (event === undefined) throw new Error("Missing route event");
+      expect(event).toMatchObject({
+        op: "git.machine.transport",
+        correlationId: "corr-machine",
+        extra: { transportSource: source },
+      });
+      const line = formatActivityLogProofLine(event);
+      expect(line).not.toContain("proxy.invalid");
+      if (source === "unavailable") expectActivityLogProof("git.machine.transport.body-free", line);
+    },
+  );
+});
 
 describe("logGitProcessOutcome", () => {
   it("records failed credential admission as unavailable without echoing configuration", () => {

@@ -23,6 +23,8 @@ import {
 import {
   classifyWorkspaceRemoteHost,
   gitEnv,
+  machineGitTransport,
+  type MachineGitTransport,
   hostCredentialConfigArgs,
   isAdmittedPushDestination,
   isHostedGitHubHostname,
@@ -83,6 +85,7 @@ export interface NodeGitPublishAdapterDeps {
   // The repository root the push runs in. Reused as the spawn-boundary workspace root.
   readonly workspace: WorkspaceInfo;
   readonly processEnv?: NodeJS.ProcessEnv | undefined;
+  readonly transport?: MachineGitTransport | undefined;
   readonly now?: (() => number) | undefined;
   readonly spawn?: SpawnFn | undefined;
   // Defaults to the governed REMOTE lane. A push legitimately egresses to the remote and must be
@@ -123,7 +126,7 @@ export type GitConnectedPushPreparation = (
       readonly kind: "refused";
       readonly rejection?: Extract<
         GitPublishRejectionReason,
-        "github-connection-required" | "destination-changed"
+        "github-connection-required" | "destination-changed" | "transport-unavailable"
       >;
     }
 >;
@@ -136,7 +139,9 @@ function executionResult(
   return { ...gitDeliveryExecutionResult(outcome, durationMs), ...extra };
 }
 
-type RunContext = GitDeliveryCommandContext;
+type RunContext = GitDeliveryCommandContext & {
+  readonly transportSystemFile?: string | undefined;
+};
 
 const GOVERNED_GIT_PUBLISH_CONFIG_ARGS: readonly string[] = [
   "-c",
@@ -162,6 +167,7 @@ function buildRunContext(deps: NodeGitPublishAdapterDeps): RunContext {
   const { policy } = ctx.runDeps;
   return {
     ...ctx,
+    transportSystemFile: deps.transport?.systemFile,
     runDeps: {
       ...ctx.runDeps,
       policy: {
@@ -191,10 +197,10 @@ function guardRemoteDispatch(ctx: RunContext, current: (() => boolean) | undefin
 // A non-zero push exit means the remote (or a local precondition) rejected the push. The reason is
 // classified from the combined, already-redacted output; only the typed reason + content-free error
 // code are returned. A push Keiko stopped for taking too long may have arrived: `no-answer`.
-function rejectionFromExit(result: CommandResult): GitPublishExecResult {
+function rejectionFromExit(result: CommandResult, started: boolean): GitPublishExecResult {
   return gitDeliveryExitFailure(
     result,
-    "no-answer",
+    started ? "no-answer" : "remote-unavailable",
     classifyGitPublishRejection,
     gitPublishRejectionToErrorCode,
   );
@@ -226,20 +232,50 @@ function runPublishGit(ctx: RunContext, argv: readonly string[]): Promise<Comman
 
 // This file's ONE governed git invocation: the push, the tracking follow-up and the read of the
 // branch's current upstream all spawn through it, with the same sandbox, rules and evidence.
+// Git reports pack progress only after negotiating with the peer. Keep a single bit across
+// timeout teardown, when the command supervisor deliberately discards all captured output.
+function observeTransfer(ctx: RunContext, transfer: { started: boolean }): RunContext {
+  const { spawn } = ctx.runDeps;
+  const watch: SpawnFn = (command, args, options) => {
+    const child = spawn(command, args, options);
+    let tail = "";
+    child.stderr?.on("data", (chunk: Buffer) => {
+      const text = tail + chunk.toString("utf8");
+      if (/Writing objects:|Total \d+ \(delta |remote failed to report status/u.test(text))
+        transfer.started = true;
+      tail = text.slice(-32);
+    });
+    return child;
+  };
+  return { ...ctx, runDeps: { ...ctx.runDeps, spawn: watch } };
+}
+
 async function runPush(
   ctx: RunContext,
   argv: readonly string[],
 ): Promise<{ readonly exec: GitPublishExecResult; readonly stdout: string }> {
   let result: CommandResult;
+  // A connector can update a ref silently. Only the machine route opts into the
+  // pre-dispatch deadline verdict, with forced progress to observe a pack.
+  const transfer = { started: !argv.includes("--progress") };
   try {
-    result = await runPublishGit(ctx, argv);
+    result = await runPublishGit(observeTransfer(ctx, transfer), argv);
   } catch (error) {
-    return { exec: gitDeliveryInvocationFailure(error, 0, "no-answer"), stdout: "" };
+    return {
+      exec: gitDeliveryInvocationFailure(
+        error,
+        0,
+        transfer.started ? "no-answer" : "remote-unavailable",
+      ),
+      stdout: "",
+    };
   }
   if (result.exitCode === 0) {
     return { exec: executionResult("succeeded", result.durationMs), stdout: result.stdout };
   }
-  return { exec: rejectionFromExit(result), stdout: "" };
+  // The matcher returns only a closed verdict. A short login can match ordinary
+  // diagnostic words, so classify privately before discarding both streams.
+  return { exec: rejectionFromExit(result, transfer.started), stdout: "" };
 }
 
 export function createNodeGitPublishAdapter(
@@ -402,6 +438,15 @@ async function readForeignPushHelpers(
     ...ctx,
     runDeps: {
       ...ctx.runDeps,
+      policy: {
+        ...ctx.runDeps.policy,
+        pinnedEnv: {
+          ...ctx.runDeps.policy.pinnedEnv,
+          ...(ctx.transportSystemFile === undefined
+            ? {}
+            : { GIT_CONFIG_SYSTEM: ctx.transportSystemFile }),
+        },
+      },
       // The injected process effect belongs to the publisher. Inspect local configuration through
       // the normal validated Git lookup, before dispatch can change the repository alias.
       spawn: nodeSpawnFn,
@@ -416,39 +461,77 @@ async function readForeignPushHelpers(
   return helpers;
 }
 
+function accountDispatch(
+  base: RunContext,
+  resolved: NonNullable<Awaited<ReturnType<typeof machineGitTransport>>>,
+  current: () => boolean,
+): RunContext {
+  const scrub = Object.fromEntries(
+    resolved.secrets.map((value, index) => [`KEIKO_PRIVATE_PROXY_${String(index)}`, value]),
+  );
+  return guardRemoteDispatch(
+    {
+      ...base,
+      runDeps: {
+        ...base.runDeps,
+        processEnv: { ...base.runDeps.processEnv, ...scrub },
+        policy: {
+          ...base.runDeps.policy,
+          pinnedEnv: {
+            ...base.runDeps.policy.pinnedEnv,
+            ...resolved.env,
+            GIT_ALLOW_PROTOCOL: "file:http:https:git:ssh",
+          },
+        },
+      },
+    },
+    current,
+  );
+}
+
 async function runForeignTransport(
   ctx: RunContext,
   refspec: string,
   sha: string,
   remotes: readonly string[],
-  current: (() => boolean) | undefined,
+  deps: NodeGitPublishAdapterDeps,
+  alias: string,
 ): Promise<GitPublishExecResult> {
+  const resolved = await machineGitTransport(
+    remotes.map((url) => ({ url, alias })),
+    {
+      cwd: ctx.runDeps.workspace.root,
+      timeoutMs: ctx.timeoutMs ?? 30000,
+      maxBytes: 32768,
+      abortSignal: ctx.signal,
+      transport: deps.transport,
+    },
+    ctx.runDeps.processEnv,
+  );
+  // A cancelled lookup is the person's stop, not a fault of their settings.
+  if (ctx.signal.aborted) return executionResult("aborted", 0);
+  if (resolved === undefined)
+    return executionResult("failed", 0, {
+      rejectionReason: "transport-unavailable",
+      errorCode: "precondition-failed",
+    });
   const helpers = await readForeignPushHelpers(ctx, remotes);
   const destination = remotes.flatMap((url) => ["-c", `remote.keiko-publish.pushurl=${url}`]);
   return withPrivatePublishMetadata(ctx.runDeps.workspace, sha, async (view) => {
     const base = privateRunContext(ctx, view);
-    const dispatch = guardRemoteDispatch(
-      {
-        ...base,
-        runDeps: {
-          ...base.runDeps,
-          policy: {
-            ...base.runDeps.policy,
-            pinnedEnv: {
-              ...base.runDeps.policy.pinnedEnv,
-              GIT_ALLOW_PROTOCOL: "file:http:https:git:ssh",
-            },
-          },
-        },
-      },
-      () => view.isCurrent() && current?.() !== false,
+    const dispatch = accountDispatch(
+      base,
+      resolved,
+      () => view.isCurrent() && deps.beforeRemoteDispatch?.() !== false,
     );
     return runPushExec(dispatch, [
       ...helpers,
+      ...resolved.configArgs,
       ...destination,
       "-c",
       "http.followRedirects=false",
       "push",
+      "--progress",
       "keiko-publish",
       refspec,
     ]);
@@ -477,7 +560,8 @@ async function runPinnedPush(
     refspec,
     req.verifiedCommitSha,
     remotes,
-    deps.beforeRemoteDispatch,
+    deps,
+    req.remoteAlias,
   );
   if (result.outcome === "succeeded") {
     const remoteIsCurrent = async (): Promise<boolean> => {

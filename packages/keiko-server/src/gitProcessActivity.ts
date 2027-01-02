@@ -83,6 +83,7 @@ const REFUSAL_ERROR_KIND: Readonly<Record<GitRefusalClass, string>> = {
   "config-override": "git-option-refused",
   "untrusted-executable": "git-executable-untrusted",
   "credential-discovery-unavailable": "credential-discovery-unavailable",
+  "transport-unavailable": "transport-unavailable",
 };
 
 /** `errorKind` for a run the bounded caller cancelled — also not a git failure. */
@@ -147,6 +148,7 @@ const GIT_PROCESS_REFUSED_OPERATION = defineActivityLogOperation({
         "config-override",
         "untrusted-executable",
         "credential-discovery-unavailable",
+        "transport-unavailable",
       ],
     },
     ...GIT_PROCESS_FAILURE_FIELD_CONTRACTS,
@@ -261,6 +263,7 @@ const CLOSED_GIT_ERROR_KINDS: Readonly<Record<string, ActivityLogErrorKind>> = {
   "git-executable-untrusted": "unsafe-target",
   "git-option-refused": "authority-denied",
   "credential-discovery-unavailable": "unavailable",
+  "transport-unavailable": "unavailable",
   [TRUNCATED_ERROR_KIND]: "unavailable",
   "git-missing": "unavailable",
   "not-a-repository": "unavailable",

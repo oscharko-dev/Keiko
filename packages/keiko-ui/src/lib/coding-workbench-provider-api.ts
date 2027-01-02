@@ -121,6 +121,13 @@ function collectSidecarAvailableReasons(value: Record<string, unknown>, reasons:
   validateSidecarRunMetadata(value.runMetadata, reasons);
 }
 
+function validToolWait(reason: unknown, wait: unknown): boolean {
+  return (
+    wait === undefined ||
+    (reason === "tool-calling-unverified" && isPositiveSafeInteger(wait) && wait <= 2_147_483_647)
+  );
+}
+
 function validateSidecarGatewayProfileResponse(
   value: unknown,
 ): CodingWorkbenchProviderValidation | CodingWorkbenchProviderValidationFailure {
@@ -132,6 +139,9 @@ function validateSidecarGatewayProfileResponse(
       !CODING_WORKBENCH_SIDECAR_UNAVAILABLE_REASONS.has(value.reason)
     ) {
       reasons.push("reason is invalid");
+    }
+    if (!validToolWait(value.reason, value.retryAfterMs)) {
+      reasons.push("retryAfterMs is invalid");
     }
     return reasons.length === 0 ? { ok: true } : { ok: false, reasons };
   }

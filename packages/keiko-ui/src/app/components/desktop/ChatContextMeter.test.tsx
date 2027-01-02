@@ -150,12 +150,13 @@ describe("Chat context window breakdown", () => {
     expect(knowledge).toHaveTextContent("25%");
   });
 
-  it("describes the actual conversation lane without a hardcoded policy cap", () => {
+  it("states when a grounded chat summarizes, without a hardcoded policy cap", () => {
     const panel = openGroundedPanel({ ...groundedStatus(), conversationInputBudgetTokens: 768 });
     const policy = [...panel.querySelectorAll("p")].find((paragraph) =>
       paragraph.textContent?.includes("retrieved fresh"),
     );
-    expect(within(panel).getByText(/90% of the 768-token conversation budget/)).toBeInTheDocument();
+    expect(within(panel).getByText(/only when they no longer fit/)).toBeInTheDocument();
+    expect(within(panel).queryByText(/90%/)).toBeNull();
     expect(policy).toHaveTextContent("never summarized");
     expect(policy).not.toHaveTextContent("8,000");
     expect(policy).not.toHaveTextContent("a third");
@@ -196,13 +197,13 @@ describe("Chat context window breakdown", () => {
     expect(within(panel).getByText("Conversation headroom")).toBeInTheDocument();
     expect(
       within(panel).getByText(
-        "Automatic compaction at 90% of the 8,000-token conversation budget. Sources use separate capacity.",
+        "Older messages are summarized only when they no longer fit beside a question's sources, and only for that question.",
       ),
     ).toBeInTheDocument();
     expect(
       within(panel).getByText("3,329 conversation tokens until automatic compaction."),
     ).toBeInTheDocument();
-    expect(within(panel).queryByText(/90% of usable input capacity/)).toBeNull();
+    expect(within(panel).queryByText(/90%/)).toBeNull();
   });
 
   it("warns when references were left out and states the measured request size", () => {

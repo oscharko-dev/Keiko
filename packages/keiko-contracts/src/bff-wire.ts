@@ -1241,9 +1241,12 @@ export interface ChatContextStatusWire {
    * Absent from servers that predate the breakdown.
    */
   readonly segments?: readonly ChatContextSegmentWire[] | undefined;
-  /** The bounded conversation lane in a grounded chat; sources use the remaining usable input. */
+  /** Input left for the conversation in a grounded chat once the fixed request parts are counted. */
   readonly conversationInputBudgetTokens?: number | undefined;
-  /** Input tokens at which Keiko compacts its conversation lane before the next request (90 %). */
+  /**
+   * Input tokens at which Keiko summarizes older messages before the next request: 90 % of the
+   * usable input, or, in a grounded chat, the point where they no longer fit beside the sources.
+   */
   readonly autoCompactionAtTokens?: number | undefined;
   /**
    * True while the probe that asks the deployment for its undeclared window is still running: the

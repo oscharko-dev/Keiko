@@ -844,9 +844,12 @@
           browser checks each open Workbench's run status again. A failed run-status read offers
           Retry status check in the affected window. It reads the current run again without sending
           the task or repeating a Stop request. A recovery Retry needs a current run status. Check
-          tool calling shows progress for an explicit check and keeps the draft. If Keiko cannot
-          fully undo an edit, the first failure stops the run and asks the person to review the
-          workspace before continuing. The message explains that Keiko could not safely apply an
+          tool calling shows progress for an explicit check and keeps the draft. After an
+          inconclusive check, use a compact inline info message in both themes. Say why the model
+          needs a break, show the remaining seconds on the disabled button and enable it at expiry.
+          Keep the countdown outside the live output. Only a person starts the next check. If Keiko
+          cannot fully undo an edit, the first failure stops the run and asks the person to review
+          the workspace before continuing. The message explains that Keiko could not safely apply an
           edit. A check that could not start keeps its own status. Say that edits are preserved and
           offer a manual check if permitted. Name an operating system only when the run identifies
           it.

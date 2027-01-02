@@ -353,6 +353,27 @@ describe("the upstream read before tracking is set", () => {
 });
 
 describe("classifyGitPublishRejection", () => {
+  it.each([
+    ["macOS", "Failed to connect to forge.invalid port 443 after 2 ms: Couldn't connect to server"],
+    ["Linux", "Failed to connect to forge.invalid port 443: Connection refused"],
+    ["proxy", "Could not resolve proxy: proxy.invalid"],
+  ])("reports no connection before sending on %s", (_platform, diagnostic) => {
+    const output = `error: RPC failed; curl 7 ${diagnostic}\nfatal: the remote end hung up unexpectedly`;
+    expect(classifyGitPublishRejection(output)).toBe("remote-unavailable");
+  });
+  it.each([
+    "Resolving timed out after 30000 milliseconds",
+    "Connection timed out before the client connected",
+    "Proxy CONNECT aborted",
+    "Could not resolve host: example.invalid",
+    "Failed to connect to forge.invalid port 443: Operation timed out",
+  ])("refuses a pre-transfer deadline on %s", (error) => {
+    expect(
+      classifyGitPublishRejection(
+        `error: RPC failed; curl 28 ${error}\nfatal: the remote end hung up unexpectedly`,
+      ),
+    ).toBe("remote-unavailable");
+  });
   const cases: readonly (readonly [string, string])[] = [
     ["! [rejected] feat -> feat (non-fast-forward)", "non-fast-forward"],
     ["Updates were rejected because the remote contains work that you do", "fetch-first"],
@@ -390,6 +411,7 @@ describe("classifyGitPublishRejection", () => {
       "error: RPC failed; curl 56 Recv failure: Connection reset by peer\nfatal: the remote end hung up unexpectedly",
       "no-answer",
     ],
+    ["Writing objects: 100%\nerror: RPC failed; curl 7 Failed to connect to host", "no-answer"],
     ["error: RPC failed; curl 28 Operation timed out after 300000 milliseconds", "no-answer"],
     ["error: RPC failed; HTTP 502 curl 22 The requested URL returned error: 502", "no-answer"],
     ["client_loop: send disconnect: Broken pipe", "no-answer"],

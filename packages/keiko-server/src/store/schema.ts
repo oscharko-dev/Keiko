@@ -33,7 +33,7 @@ import {
   repairOrphanWorkspaceManifests,
 } from "./workspaceManifests.js";
 
-export const SCHEMA_VERSION = 120;
+export const SCHEMA_VERSION = 121;
 
 const FRESH_SESSION_REASON_SCHEMA_VERSION = 102;
 const WAKE_FENCE_REASON_SCHEMA_VERSION = 103;
@@ -4138,6 +4138,13 @@ export const MIGRATIONS: readonly Migration[] = [
       ALTER TABLE coding_native_checks ADD COLUMN owner_started TEXT;
       ALTER TABLE coding_native_checks ADD COLUMN owner_unique TEXT;
       ${HISTORY_MESSAGE_INDEX_SQL}`,
+  },
+  {
+    version: 121,
+    // Older summaries can include tool payloads. The existing revision trigger retires only
+    // derived context. Stored messages, exchanges and visible answers keep their original bytes.
+    sql: `UPDATE chats SET history_revision = history_revision + 1
+      WHERE id IN (SELECT chat_id FROM chat_messages WHERE tool_transcript_json IS NOT NULL);`,
   },
 ];
 

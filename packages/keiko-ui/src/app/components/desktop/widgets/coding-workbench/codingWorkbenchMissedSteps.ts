@@ -26,6 +26,10 @@ export type MissedStepCause =
   | "git-busy"
   | "git-refused"
   | "github-access"
+  | "verified-commit-required"
+  | "remote-required"
+  | "github-origin-required"
+  | "github-connection-required"
   | "message-rules"
   | "not-allowed"
   | "not-approved"
@@ -84,7 +88,7 @@ const DELIVERY_CAUSES: Readonly<
   "payload-changed": "changed",
   "provider-failed": "unconfirmed",
   "ambiguous-remote": "unconfirmed",
-  "github-connection-required": "github-access",
+  "github-connection-required": "github-connection-required",
   "github-access-required": "github-access",
   "preflight-failed": "git-refused",
 };
@@ -98,6 +102,10 @@ const OUTCOME_CAUSES: Readonly<Partial<Record<CodingSafeActivityGitOutcome, Miss
   "unsaved-changes": "unsaved",
   blocked: "not-allowed",
   "commit-protected-branch": "protected-branch",
+  "verified-commit-required": "verified-commit-required",
+  "remote-required": "remote-required",
+  "github-origin-required": "github-origin-required",
+  "github-connection-required": "github-connection-required",
   changed: "changed",
 };
 

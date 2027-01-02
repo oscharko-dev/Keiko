@@ -50,11 +50,41 @@ export type OwnerPrivateFileRefusal = (typeof OWNER_PRIVATE_FILE_REFUSALS)[numbe
 
 /** A registry file Keiko refuses, with the closed reason; the message never quotes the file. */
 export class OwnerPrivateFileRefused extends Error {
-  public constructor(public readonly reason: OwnerPrivateFileRefusal) {
-    super(`owner-private-file-${reason}`);
+  public constructor(
+    public readonly reason: OwnerPrivateFileRefusal,
+    options?: ErrorOptions,
+  ) {
+    super(`owner-private-file-${reason}`, options);
     this.name = "OwnerPrivateFileRefused";
   }
 }
+
+// Which rule of the Windows check refused the file. The class name is all the Activity Log takes
+// from it (`causeChain`), so the line names the rule and nothing of the file or the account.
+class MalformedDescriptorRefusal extends Error {}
+class ForeignOwnerRefusal extends Error {}
+class NullDaclRefusal extends Error {}
+class ForeignWriteRefusal extends Error {}
+class ForeignAccessRefusal extends Error {}
+class UnsupportedAceRefusal extends Error {}
+
+type WindowsRefusedRule = Exclude<
+  Extract<ReturnType<typeof windowsOwnerPrivateVerdict>, { readonly kind: "refused" }>["reason"],
+  "not-regular-file" | "replaced" | "unavailable" | "not-directory"
+>;
+
+// A file verdict answers neither of the last two (unavailable facts are handled before it).
+const WINDOWS_REFUSAL_CAUSES: Readonly<
+  Record<WindowsRefusedRule, new () => Error> &
+    Partial<Record<"unavailable" | "not-directory", new () => Error>>
+> = {
+  "malformed-descriptor": MalformedDescriptorRefusal,
+  "foreign-owner": ForeignOwnerRefusal,
+  "null-dacl": NullDaclRefusal,
+  "foreign-write": ForeignWriteRefusal,
+  "foreign-access": ForeignAccessRefusal,
+  "unsupported-ace": UnsupportedAceRefusal,
+};
 
 /**
  * `not-run`: the check gave no usable answer at all (it did not start, was too slow or broke off).
@@ -229,7 +259,8 @@ function readModelMemoryOnce(path: string, maxBytes: number): ModelMemoryBytes |
         check(named)(descriptor, stat);
       } catch (error) {
         if (!(error instanceof OwnerPrivateFileUnproven)) throw error;
-        if (refusedModelFiles.has(named)) throw new OwnerPrivateFileRefused("not-owner-private");
+        if (refusedModelFiles.has(named))
+          throw new OwnerPrivateFileRefused("not-owner-private", { cause: error });
         assertNamedFile(named, descriptor);
         ownerCheck = error.gap;
       }
@@ -363,8 +394,11 @@ function assertInspectedPrivate(
   const verdict = windowsOwnerPrivateVerdict(facts, principal, opened);
   if (verdict.kind === "owner-private") return;
   if (verdict.reason === "replaced") throw new OwnerPrivateFileReplaced();
+  if (verdict.reason === "not-regular-file") throw new OwnerPrivateFileRefused("not-regular-file");
+  const Rule = WINDOWS_REFUSAL_CAUSES[verdict.reason];
   throw new OwnerPrivateFileRefused(
-    verdict.reason === "not-regular-file" ? "not-regular-file" : "not-owner-private",
+    "not-owner-private",
+    Rule === undefined ? undefined : { cause: new Rule() },
   );
 }
 

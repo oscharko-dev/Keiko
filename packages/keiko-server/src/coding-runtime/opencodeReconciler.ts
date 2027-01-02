@@ -10,6 +10,7 @@ export const OPEN_CODE_EVENT_KINDS = [
   "terminal",
   "terminal-control",
   "terminal-failure",
+  "terminal-interrupted",
 ] as const;
 export type OpenCodeEventKind = (typeof OPEN_CODE_EVENT_KINDS)[number];
 export type OpenCodeCompactionActivity =

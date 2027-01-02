@@ -11,6 +11,7 @@ import { VIEWER_SCROLL_REGION, ViewerDialog } from "../../modals/ViewerDialog";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 import type { DiffViewLabels } from "../cards/shared/diffView";
 import { diffLabels } from "./CodingWorkbenchChanges";
+import { BesideDecisionCard } from "./CodingWorkbenchDecisionAnswers";
 import { CodingWorkbenchDiffFiles } from "./CodingWorkbenchWindowedDiff";
 import type { CodingWorkbenchTranslate } from "./coding-workbench-i18n";
 import { changedFileCount, nativeEditDiffFile } from "./nativeEditDiff";
@@ -140,29 +141,31 @@ function LargeEditView({
   readonly t: CodingWorkbenchTranslate;
 }): ReactNode {
   return (
-    <ViewerDialog
-      title={title}
-      icon={<DiffIcon size={16} aria-hidden="true" />}
-      closeLabel={t("codingWorkbench.approval.native.edit.close")}
-      onClose={close}
-      returnFocusFallback={returnFocus}
-      testId="coding-workbench-native-edit-viewer"
-    >
-      <section
-        {...VIEWER_SCROLL_REGION}
-        className={styles.cmpReviewViewerBody}
-        aria-label={title}
-        // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the change must be keyboard-scrollable
-        tabIndex={0}
+    <BesideDecisionCard>
+      <ViewerDialog
+        title={title}
+        icon={<DiffIcon size={16} aria-hidden="true" />}
+        closeLabel={t("codingWorkbench.approval.native.edit.close")}
+        onClose={close}
+        returnFocusFallback={returnFocus}
+        testId="coding-workbench-native-edit-viewer"
       >
-        {masked ? (
-          <p className={styles["cmp-approval-edit-masked"]}>
-            {t("codingWorkbench.approval.native.edit.masked")}
-          </p>
-        ) : null}
-        <EditDiff files={files} labels={labels} idPrefix={idPrefix} />
-      </section>
-    </ViewerDialog>
+        <section
+          {...VIEWER_SCROLL_REGION}
+          className={styles.cmpReviewViewerBody}
+          aria-label={title}
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- the change must be keyboard-scrollable
+          tabIndex={0}
+        >
+          {masked ? (
+            <p className={styles["cmp-approval-edit-masked"]}>
+              {t("codingWorkbench.approval.native.edit.masked")}
+            </p>
+          ) : null}
+          <EditDiff files={files} labels={labels} idPrefix={idPrefix} />
+        </section>
+      </ViewerDialog>
+    </BesideDecisionCard>
   );
 }
 

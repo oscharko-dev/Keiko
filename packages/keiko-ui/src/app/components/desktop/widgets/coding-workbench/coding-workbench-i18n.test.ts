@@ -292,6 +292,10 @@ describe("Coding Workbench translations", () => {
     "codingWorkbench.activity.git.branch-not-local-checkout",
     "codingWorkbench.activity.git.branch-executable-filters",
     "codingWorkbench.activity.git.branch-preflight",
+    "codingWorkbench.activity.git.verified-commit-required",
+    "codingWorkbench.activity.git.remote-required",
+    "codingWorkbench.activity.git.github-origin-required",
+    "codingWorkbench.activity.git.github-connection-required",
     "codingWorkbench.activity.git.changed",
     "codingWorkbench.activity.git.not-done",
   ] as const)("localizes the reasoning label %s in both catalogs", (key) => {
