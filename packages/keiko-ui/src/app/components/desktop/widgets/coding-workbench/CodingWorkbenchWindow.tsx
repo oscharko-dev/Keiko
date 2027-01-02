@@ -5442,11 +5442,7 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           />
         </div>
         <div ref={dockEnd} className={styles.composerDock}>
-          <div
-            ref={dock}
-            className={`${styles.cmpDockNotices} cmp-decision-read-whole`}
-            data-decision={dockDecision}
-          >
+          <div ref={dock} className={styles.cmpDockNotices} data-decision={dockDecision}>
             <WorkbenchAlert notice={props.actionNotice} />
             <WaitingQuestions
               count={questionCount}

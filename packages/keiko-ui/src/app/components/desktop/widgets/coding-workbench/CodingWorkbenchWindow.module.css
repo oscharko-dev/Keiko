@@ -885,13 +885,45 @@ output.helpText {
 }
 
 /* In a decision card nothing scrolls on its own: the card is read in one piece, so "Read on" leads
-   past every line before a yes is offered. The shared message and diff classes follow the same rule
-   in globals.css. */
+   past every line before a yes is offered. */
 .cmpDockNotices[data-decision="true"]
   :is(.cmp-approval-commit-message, .cmp-approval-edit-diff, .approvalChangedFiles) {
   max-height: none;
   max-block-size: none;
   overflow: visible;
+}
+
+.cmpDockNotices[data-decision="true"]
+  :is(
+    :global(.rv-body),
+    :global(.rv-code),
+    :global(.sm-pre),
+    :global(.sm-pre[data-long="true"]),
+    :global(.sm-table-wrapper)
+  ) {
+  max-height: none;
+  max-block-size: none;
+  overflow: visible;
+}
+
+.cmpDockNotices[data-decision="true"] :global(.sm-pre) code {
+  min-width: 0;
+}
+
+.cmpDockNotices[data-decision="true"] :global(.sm-code-line) {
+  grid-template-columns: calc(var(--sm-code-line-no-width, 2ch) + 24px) minmax(0, 1fr);
+}
+
+.cmpDockNotices[data-decision="true"]
+  :is(:global(.sm-code-line) > *, :global(.sm-table-wrapper) td, :global(.sm-table-wrapper) th) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmpDockNotices[data-decision="true"] :global(.rv-src) {
+  min-inline-size: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 .cmpDecisionAnswers {

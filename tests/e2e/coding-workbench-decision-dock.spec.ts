@@ -637,6 +637,7 @@ for (const decision of ALLOW_DECISIONS) {
         expect(fixture.approvalDecisionCount(), "nothing is allowed unseen").toBe(0);
         // Every step moves on; the card ends within a bounded number of them.
         await readToEnd(dock, allow);
+        await expect.poll(() => endInView(bar)).toBe(true);
         await expect(allow).not.toHaveAttribute("aria-disabled", "true");
         await expect(readOn).toBeHidden();
       }
