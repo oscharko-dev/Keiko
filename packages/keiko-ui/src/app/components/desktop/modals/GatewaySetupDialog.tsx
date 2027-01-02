@@ -563,14 +563,26 @@ interface DialogCopy {
   readonly submitRequirements: string;
 }
 
-function computeDialogCopy(preserveExisting: boolean, t: GatewaySetupTranslate): DialogCopy {
+function computeDialogCopy(
+  preserveExisting: boolean,
+  connectionCheck: ConnectionCheck,
+  t: GatewaySetupTranslate,
+): DialogCopy {
+  let description: string;
+  if (connectionCheck === "unreadable") {
+    description = t("gatewaySetup.ui.copy.connectionUnreadable");
+  } else if (connectionCheck === "unavailable") {
+    description = t("gatewaySetup.ui.copy.connectionCheckFailed");
+  } else {
+    description = preserveExisting
+      ? t("gatewaySetup.ui.copy.descriptionUpdate")
+      : t("gatewaySetup.ui.copy.descriptionSetup");
+  }
   return {
     title: preserveExisting
       ? t("gatewaySetup.ui.copy.titleUpdate")
       : t("gatewaySetup.ui.copy.titleSetup"),
-    description: preserveExisting
-      ? t("gatewaySetup.ui.copy.descriptionUpdate")
-      : t("gatewaySetup.ui.copy.descriptionSetup"),
+    description,
     submitRequirements: preserveExisting
       ? t("gatewaySetup.ui.copy.requirementsUpdate")
       : t("gatewaySetup.ui.copy.requirementsSetup"),
@@ -3769,7 +3781,7 @@ export function GatewaySetupDialog({
     hasGatewayCredentialInput,
     hasFigmaCredentialInput,
   });
-  const dialogCopy = computeDialogCopy(preserveExisting, t);
+  const dialogCopy = computeDialogCopy(preserveExisting, connectionCheck, t);
   const modelNames = storedModels.map((model) => model.id);
   const visibleModelNames = modelNames.slice(0, 6);
   const hiddenModelCount = Math.max(0, modelNames.length - visibleModelNames.length);
@@ -3906,11 +3918,7 @@ export function GatewaySetupDialog({
               {dialogCopy.title}
             </h1>
             <p aria-live="polite" id={embeddingChange === undefined ? "gw-setup-desc" : undefined}>
-              {connectionCheck === "unreadable"
-                ? t("gatewaySetup.ui.copy.connectionUnreadable")
-                : connectionCheck === "unavailable"
-                  ? t("gatewaySetup.ui.copy.connectionCheckFailed")
-                  : dialogCopy.description}
+              {dialogCopy.description}
             </p>
           </div>
 
