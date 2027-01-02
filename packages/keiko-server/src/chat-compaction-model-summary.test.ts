@@ -339,6 +339,32 @@ it("keeps no broken JSON as the summary of a model without a response format", a
   expect(requireModelSummary(evidence, 2).status).toBe("invalid");
 });
 
+it.each([
+  { supportsResponseFormat: false, named: true },
+  { supportsResponseFormat: true, named: false },
+])(
+  "names the expected fields in the prompt only without a response format: $named",
+  async ({ supportsResponseFormat, named }) => {
+    const prompts: string[] = [];
+    const model: ModelPort = {
+      call: (request): Promise<NormalizedResponse> => {
+        prompts.push(String(request.messages[0]?.content));
+        return Promise.reject(new Error("prompt captured"));
+      },
+    };
+
+    await enrichChatCompactionWithModelSummary(
+      deps(createInMemoryEvidenceStore(), model, supportsResponseFormat),
+      defaultEnrichmentInput(),
+    );
+
+    expect(prompts).toHaveLength(1);
+    for (const field of ['"content"', '"openThreads"', "1200 characters"]) {
+      expect(prompts[0]?.includes(field)).toBe(named);
+    }
+  },
+);
+
 it("joins a discarded background summary to the shared absent-correlation marker", async () => {
   const history = createInMemoryUiStore();
   const path = mkdtempSync(join(tmpdir(), "keiko-summary-correlation-"));

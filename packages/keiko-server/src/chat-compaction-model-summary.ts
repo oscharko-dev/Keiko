@@ -202,6 +202,17 @@ const MODEL_SUMMARY_RESPONSE_FORMAT: ResponseFormat = {
   },
 };
 
+// Without a response format the prompt is the only place the model learns the fields and the room it
+// has. A model that invents its own is kept as raw text and cut at the limit.
+function summarySystemPrompt(responseMode: ModelSummaryResponseMode): string {
+  if (responseMode === "structured") return SUMMARY_SYSTEM_PROMPT;
+  return [
+    SUMMARY_SYSTEM_PROMPT,
+    `The schema: ${JSON.stringify(MODEL_SUMMARY_RESPONSE_FORMAT.schema)}`,
+    `All text together must stay within ${String(CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS)} characters.`,
+  ].join("\n");
+}
+
 export interface ChatCompactionModelSummaryInput extends ChatCompactionEvidenceInput {
   readonly historyPrefix: readonly ChatMessage[];
   // The originating request correlation survives detached model-summary enrichment so its
@@ -591,7 +602,7 @@ async function callModelWithTimeout(
       {
         modelId,
         messages: [
-          { role: "system", content: SUMMARY_SYSTEM_PROMPT },
+          { role: "system", content: summarySystemPrompt(responseMode) },
           { role: "user", content: prompt },
         ],
         stream: false,
