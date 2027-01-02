@@ -182,6 +182,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: Each pending approval shows again after a dropped reply or a reconnect, a review stays open across repeated reads with the time you still have, and you can stop the answer meanwhile. #5012
 - Chat: A click on a model menu that moves while Keiko reloads now opens it. #5071
 - Chat: The Activity Log now records why an answer used your message without extra conversation history when that history could not fit. #5071
+- Chat: Keiko again summarises long conversations with GPT-5 models served through LiteLLM; the model no longer refuses the request and leaves Keiko with its rule-based replacement. #5012
 - Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887
 - Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
 - Knowledge Pods: When an answer needs several facts and the link between them is missing in the documents, Keiko asks the model to say so instead of guessing. #4931
@@ -321,6 +322,10 @@ described in the [release policy](docs/release/release-policy.md).
 - Project checks: On Linux, stopping a check while its protected environment is still starting also ends the waiting helper process. #4947
 - Updates: When Keiko cannot check for updates, the command line names the source, says how to retry and returns exit code 3. #5067
 - Updates: When the package source cannot be reached at the moment you install, Keiko now says so instead of reporting that the update no longer matches your installation. #5012
+- Updates: An update check now says when the npm registry is unavailable or limiting requests, and when to try again. #5012
+- Updates: Keiko now names a blocked proxy connection and tells you when the proxy asks you to sign in. #5012
+- Updates: When GitHub Releases or your release mirror cannot provide a release, its manifest or its checksum, Keiko names that source and how to retry, in the update window and in the command line. #5012
+- Updates: A download that fails while a portable update is being prepared now names the release source and says how to try again. #5012
 - Command line: `keiko update check` now says why your package source gave no answer, such as an expired sign-in, missing read access or an unreachable source. #5012
 - Startup and saving: Keiko explains how to restore write access when a read-only data folder blocks the start or a database write. The draft stays available for retry. #5067
 - Connectors: Completed configured MCP calls with text answers show the sent arguments and the returned text. #5067
@@ -330,6 +335,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Setup: An unreadable connection setting is explained with how to repair it, and saving stays off until then. #5071
 - Windows: Model activation can be saved when a long data folder pushes the temporary file past the usual path length. #5012
 - Windows: Model settings saved while running as administrator belong to you, so they work after a normal restart. #5012
+- Knowledge Pods: An answer that writes the source’s name into its citation, such as [1, Lastenheft], shows its sources again. #5012
 
 ### Known limits
 
