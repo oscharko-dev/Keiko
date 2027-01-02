@@ -58,7 +58,7 @@ export function rejectsOutputTokenField(payload: unknown, field: OutputTokenFiel
 }
 
 // A proxy writes the contracted and the typographic forms too: "don't support", "doesn’t support".
-const NOT_SUPPORT = String.raw`(?:do(?:es)? not|do(?:es)?n't) support`;
+const NOT_SUPPORT = `(?:do(?:es)? not|do(?:es)?n't) support`;
 
 function rejectionText(error: Readonly<Record<string, unknown>>): string {
   const message = typeof error.message === "string" ? error.message : "";
@@ -101,8 +101,8 @@ function namesParameter(param: unknown): boolean {
 
 // A proxy can append unrelated request settings. Only trust a field at the refusal itself.
 function refusesNamedField(message: string, field: SamplingField): boolean {
-  const before = String.raw`(?:unsupported|unknown|unrecognized) (?:parameter|field|value)s?|${NOT_SUPPORT}(?: parameters?)?`;
-  const after = String.raw`(?:is )?(?:unsupported|not supported|not permitted|unrecognized|unknown)|${NOT_SUPPORT}|extra inputs`;
+  const before = `(?:unsupported|unknown|unrecognized) (?:parameter|field|value)s?|${NOT_SUPPORT}(?: parameters?)?`;
+  const after = `(?:is )?(?:unsupported|not supported|not permitted|unrecognized|unknown)|${NOT_SUPPORT}|extra inputs`;
   // LiteLLM on a model that reasons: "only supports …, top_p, … when reasoning_effort resolves".
   const conditional = String.raw`\bonly supports [a-z_, ]*\b${field}\b[a-z_, ]* when reasoning[_.]effort\b`;
   return (
