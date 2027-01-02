@@ -1971,6 +1971,14 @@ function checkFeedbackMessage(
   }
   if (isUpdateCheckUnavailable(report)) return t("updates.check.unavailable");
   if (!report.updateAvailable) return t("updates.check.current");
+  return availableCheckFeedback(report, session, t);
+}
+
+function availableCheckFeedback(
+  report: UpdatePreflightReport,
+  session: UpdateSessionStatus,
+  t: I18nTranslate,
+): string {
   if (packageUpdateIssue(report) !== undefined) return t("updates.check.packageIssue");
   if (isPortableManagedPolicyDisabled(session)) return t("updates.check.policyDisabled");
   if (isManualUpdatePath(report, session)) return t("updates.check.manualStillRequired");

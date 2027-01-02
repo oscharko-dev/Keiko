@@ -141,6 +141,16 @@ export function isTerminalUpdateSession(session: UpdateSession): boolean {
   );
 }
 
+function terminalFailureMessage(session: UpdateSession): string {
+  if (session.releaseFailure !== undefined) {
+    const origin =
+      session.releaseFailure.releaseSource === "mirror" ? "Release mirror" : "GitHub Releases";
+    const reason = sourceReason(session.releaseFailure);
+    if (reason !== undefined) return `${origin} · ${reason}`;
+  }
+  return session.message;
+}
+
 export function renderApplyTerminal(
   session: UpdateSession | undefined,
   status?: UpdateSessionStatus,
@@ -157,12 +167,5 @@ export function renderApplyTerminal(
         : "Next step: run `keiko restart`, then `keiko update status`.";
     return [`Update apply result: ${session.phase}`, session.message, nextStep];
   }
-  if (session.releaseFailure !== undefined) {
-    const origin =
-      session.releaseFailure.releaseSource === "mirror" ? "Release mirror" : "GitHub Releases";
-    const reason = sourceReason(session.releaseFailure);
-    if (reason !== undefined)
-      return [`Update apply result: ${session.phase}`, `${origin} · ${reason}`];
-  }
-  return [`Update apply result: ${session.phase}`, session.message];
+  return [`Update apply result: ${session.phase}`, terminalFailureMessage(session)];
 }

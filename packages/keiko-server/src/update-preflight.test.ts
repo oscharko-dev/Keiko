@@ -2927,6 +2927,38 @@ it("records actual blocked portable preflight classification with the request co
   }
 });
 
+// A release read follows a successful npm lookup. Evidence reads follow matching release metadata.
+function loopbackSource(stage: string, origin: string): ReturnType<typeof depsWith> {
+  const target = "macos-arm64";
+  const localFetch: typeof fetch = async (input) => {
+    const url = requestUrl(input);
+    if (stage === "release" && new URL(url).hostname === "registry.npmjs.org")
+      return jsonResponse({ latest: "9.0.0" });
+    if ((stage === "manifest" || stage === "checksum") && url.endsWith("/latest"))
+      return jsonResponse(portableRelease(target));
+    if (stage === "checksum" && url.endsWith("manifest.json"))
+      return jsonResponse(portableManifest(target));
+    return fetch(origin);
+  };
+  const env = sourceEnvironment(stage, origin);
+  return depsWith(localFetch, { env });
+}
+
+function expectedFailureOrigin(
+  stage: string,
+  origin: string,
+): Pick<Awaited<ReturnType<typeof runUpdatePreflight>>, "registryHost" | "releaseSource"> {
+  if (stage === "configured") return { registryHost: new URL(origin).host };
+  if (stage === "default") return { registryHost: "registry.npmjs.org" };
+  return { releaseSource: stage === "manifest" ? "mirror" : "github" };
+}
+
+function sourceEnvironment(stage: string, origin: string): Record<string, string> {
+  if (stage === "configured") return { npm_config_registry: `${origin}/` };
+  if (stage === "manifest") return { KEIKO_PORTABLE_RELEASE_MIRROR: "https://mirror.example" };
+  return {};
+}
+
 describe("unanswered update sources", () => {
   it.each([
     [403, "proxy-blocked"],
@@ -2991,41 +3023,15 @@ describe("unanswered update sources", () => {
     const address = server.address();
     if (!address || typeof address === "string") throw new Error("Missing test address");
     const origin = `http://127.0.0.1:${String(address.port)}`;
-    const target = "macos-arm64";
-    const localFetch: typeof fetch = async (input) => {
-      const url = requestUrl(input);
-      if (stage === "release" && new URL(url).hostname === "registry.npmjs.org")
-        return jsonResponse({ latest: "9.0.0" });
-      if ((stage === "manifest" || stage === "checksum") && url.endsWith("/latest"))
-        return jsonResponse(portableRelease(target));
-      if (stage === "checksum" && url.endsWith("manifest.json"))
-        return jsonResponse(portableManifest(target));
-      return fetch(origin);
-    };
-    const deps = depsWith(localFetch, {
-      env:
-        stage === "configured"
-          ? { npm_config_registry: origin + "/" }
-          : stage === "manifest"
-            ? { KEIKO_PORTABLE_RELEASE_MIRROR: "https://mirror.example" }
-            : {},
-    });
-
+    const deps = loopbackSource(stage, origin);
     try {
       const report = await runUpdatePreflight(deps, {
         currentVersion: "0.2.10",
-
         bundledCatalog: baseCatalog(),
         installMode: () =>
-          ["default", "configured", "release"].includes(stage) ? NPM_MODE : portableMode(target),
+          ["default", "configured", "release"].includes(stage) ? NPM_MODE : portableMode(),
       });
-      if (stage === "configured" || stage === "default") {
-        expect(report.registryHost).toBe(
-          stage === "configured" ? new URL(origin).host : "registry.npmjs.org",
-        );
-      } else {
-        expect(report.releaseSource).toBe(stage === "manifest" ? "mirror" : "github");
-      }
+      expect(report).toMatchObject(expectedFailureOrigin(stage, origin));
       expect(report.packageSourceCause).toBe(cause);
       expect(report.packageSourceHttpStatus).toBe(status === 0 ? undefined : status);
       expect(report.oneClickEligible).toBe(false);
