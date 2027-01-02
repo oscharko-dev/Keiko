@@ -738,10 +738,9 @@ test("paged edit: every answer can be brought into view in German 450x380 @smoke
   // "Read on" leaves the row once the card was read to its end, so it is looked at first.
   for (const name of ["Weiterlesen", "Einmal erlauben", "Ablehnen", "Weitere Seiten"]) {
     const button = dock.getByRole("button", { name, exact: true });
+    // Focus alone brings it up. A further wheel step moves the window's own content in Firefox, at
+    // the end of the card, and takes the button out of view again.
     await button.focus();
-    // This title and the part shown do not fit above the row here: a short scroll shows all of it.
-    await dock.hover({ position: { x: 20, y: 20 } });
-    await page.mouse.wheel(0, 40);
     await expect(button).toBeInViewport({ ratio: 1 });
     expect(await reachable(button), name).toBe(true);
   }
