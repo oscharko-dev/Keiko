@@ -181,12 +181,21 @@ function applyGoverned(
   governed: ReturnType<NonNullable<MachineGitTransport["governed"]>>,
 ): boolean {
   const direct = governed?.direct === true;
-  const proxy = settings.has("proxy") ? undefined : governed?.httpsProxy;
+  const own = settings.get("proxy");
+  const offered = governed?.httpsProxy;
+  const proxy = own === undefined || addsLogin(own, offered) ? offered : undefined;
   if (direct) settings.set("proxy", "");
   else if (proxy !== undefined) settings.set("proxy", proxy);
   if (governed?.caBundlePath === undefined) return direct || proxy !== undefined;
   applyTrust(settings, governed.caBundlePath);
   return true;
+}
+
+// The same proxy with the login Git's entry leaves out, as the proxy variables may carry it.
+function addsLogin(own: string, offered: string | undefined): boolean {
+  if (own === "" || own.includes("@") || offered?.includes("@") !== true) return false;
+  const [a, b] = [URL.parse(own), URL.parse(offered)];
+  return a !== null && a.protocol === b?.protocol && a.host === b.host;
 }
 
 function policySource(keiko: boolean, count: number): GitTransportSource {

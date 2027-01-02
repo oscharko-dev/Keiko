@@ -229,6 +229,25 @@ it("keeps an empty proxy in Git as a direct connection although Keiko has one", 
   expect(requests.some((request) => request.startsWith("http"))).toBe(false);
 });
 
+it.each([
+  ["the same proxy", (own: string): string => own, "keiko"],
+  ["another proxy", (): string => "http://127.0.0.1:9", "git-config"],
+] as const)("adds a login only to the proxy Git names (%s)", async (_name, at, source) => {
+  writeFileSync(join(root, ".gitconfig"), `[http]\n proxy = ${proxy}\n`);
+  const offered = at(proxy).replace("://", "://fixture:opaque-fixture@");
+  const result = await defaultGitNetworkProcessRunner(["fetch", "origin"], {
+    ...options,
+    cwd: repo,
+    transport: {
+      systemFile: options.transport.systemFile,
+      governed: () => ({ httpsProxy: offered }),
+    },
+  });
+  expect(result.exitCode, result.stderr).toBe(0);
+  expect(result.transportSource).toBe(source);
+  expect(requests.length).toBeGreaterThan(0);
+});
+
 it.each(["", "direct"])("keeps a deliberate bypass (%s)", async (mode) => {
   const section = mode === "" ? 'remote "origin"' : "http";
   writeFileSync(

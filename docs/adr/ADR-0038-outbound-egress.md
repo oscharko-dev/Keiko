@@ -243,7 +243,8 @@ named remote, is used as Git uses it, ahead of Keiko's and of the proxy variable
 keeps a direct connection. Keiko's egress proxy applies where Git names none. Keiko's bypass list and
 company certificate apply either way; a bypass is explicit even when the account would otherwise use
 a proxy. Git resolves its direct system and global entries with includes off in a fresh directory
-outside the checkout. The checkout's own settings never choose the proxy: a repository is not trusted
+outside the checkout. A proxy login from the variables is added only to the same proxy. The checkout's
+own settings do not choose the proxy of the transfer's address and remote: a repository is not trusted
 with a connection. A proxy set only there is not used; set it in the user or system Git
 configuration. The adapter accepts
 only `http.proxy`, `sslCAInfo`, `sslCAPath`, `sslBackend`, `schannelUseSSLCAInfo`, `proxySSLCAInfo`,

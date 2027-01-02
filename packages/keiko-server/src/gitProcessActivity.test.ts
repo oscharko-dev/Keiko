@@ -79,6 +79,7 @@ describe("machine transport decisions", () => {
   it.each([
     ["http://fixture:synthetic@other.invalid:83", "http://configured.invalid:3128"],
     ["http://fixture:synthetic@configured.invalid:83", "http://configured.invalid:3128"],
+    ["https://fixture:synthetic@configured.invalid:3128", "http://configured.invalid:3128"],
     [
       "http://fixture:synthetic@configured.invalid:3128",
       "http://fixture:synthetic@configured.invalid:3128",

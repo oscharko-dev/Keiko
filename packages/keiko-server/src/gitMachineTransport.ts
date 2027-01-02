@@ -115,8 +115,9 @@ function keepsDecided(
 }
 
 function sameProxy(left: string, right: string): boolean {
-  const host = URL.parse(left)?.host;
-  return host !== undefined && host === URL.parse(right)?.host;
+  // The scheme counts: a login must not move from a TLS proxy to a plain one.
+  const [a, b] = [URL.parse(left), URL.parse(right)];
+  return a !== null && a.protocol === b?.protocol && a.host === b.host;
 }
 
 function fromVariables(env: NonNullable<TransportDeps["env"]>, proxy: string): boolean {
