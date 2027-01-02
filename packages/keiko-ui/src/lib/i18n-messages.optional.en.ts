@@ -4127,6 +4127,19 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "editorVerification.kind.build": "build",
   "editorVerification.starting": "Verification: starting…",
   "editorVerification.step": "Verification: {step}…",
+  "editorVerification.blocked.waiting": "blocked. Waiting for the report.",
+  "editorVerification.blocked.isolation": "This computer cannot isolate the check.",
+  "editorVerification.blocked.changed":
+    "The approved scripts changed. Review them before retrying.",
+  "editorVerification.blocked.binding": "Keiko could not verify the approved scripts.",
+  "editorVerification.blocked.memory": "Keiko cannot enforce the memory limit on this computer.",
+  "editorVerification.blocked.windows":
+    "Windows Workbench execution is unavailable or no longer allowed.",
+  "editorVerification.blocked.plan":
+    "The check does not match the workspace or the supported steps.",
+  "editorVerification.blocked.missing": "Keiko blocked the check. The report gives no reason.",
+  "editorVerification.blocked.unknown":
+    "Keiko blocked the check. The report gives no recognized reason.",
   "editorVerification.stepDone": "Verification: {step} {status}",
   "editorVerification.waiting": "Verification: waiting for a free connection",
   "editorVerification.cancelling": "Verification: cancelling…",

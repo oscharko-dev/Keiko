@@ -326,7 +326,31 @@ function emit(root: string, entry: ProjectRunState, next: SharedRunState): void 
   });
 }
 
+// The editor receives the orchestrator's bounded report at completion. Map only its
+// known denial prefixes to local copy. Details can include workspace or script text.
+const BLOCKED_CHECK_REASONS: ReadonlyArray<readonly [string, OptionalWidgetMessageKey]> = [
+  ["isolation unavailable: ", "editorVerification.blocked.isolation"],
+  ["scripts changed after approval: ", "editorVerification.blocked.changed"],
+  ["scripts could not be bound to the approved bytes: ", "editorVerification.blocked.binding"],
+  ["memory ceiling requires complete process-tree monitoring", "editorVerification.blocked.memory"],
+  [
+    "Windows Workbench execution is unavailable or no longer authorized.",
+    "editorVerification.blocked.windows",
+  ],
+  ["verification plan rejected: ", "editorVerification.blocked.plan"],
+];
+
+function blockedCheckReason(report: VerificationReport): OptionalWidgetMessageKey {
+  const detail = report.results.find((result) => result.status === "denied")?.detail?.trim();
+  if (!detail) return "editorVerification.blocked.missing";
+  return (
+    BLOCKED_CHECK_REASONS.find(([prefix]) => detail.startsWith(prefix))?.[1] ??
+    "editorVerification.blocked.unknown"
+  );
+}
+
 function verdictLabel(t: OptionalWidgetTranslate, report: VerificationReport): string {
+  if (report.overallStatus === "denied") return verdictText(t, t(blockedCheckReason(report)));
   return verdictText(t, verificationVerdictLabel(t, report.overallStatus, report.counts.skipped));
 }
 
@@ -350,7 +374,10 @@ function labelFor(event: EditorVerificationEvent): SharedRunState & { readonly t
         text: (t) =>
           t("editorVerification.stepDone", {
             step: stepName(t, event.stepKind),
-            status: verificationVerdictLabel(t, event.status, 0),
+            status:
+              event.status === "denied"
+                ? t("editorVerification.blocked.waiting")
+                : verificationVerdictLabel(t, event.status, 0),
           }),
         terminal: false,
       };

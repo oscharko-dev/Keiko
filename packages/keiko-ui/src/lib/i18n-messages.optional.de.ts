@@ -4347,6 +4347,23 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editorVerification.kind.build": "Build",
   "editorVerification.starting": "Verifizierung: startet…",
   "editorVerification.step": "Verifizierung: {step}…",
+  "editorVerification.blocked.waiting": "blockiert. Keiko wartet auf den Bericht.",
+  "editorVerification.blocked.isolation":
+    "Dieser Computer kann die Prüfung nicht isoliert ausführen.",
+  "editorVerification.blocked.changed":
+    "Die freigegebenen Skripte wurden geändert. Prüfe sie vor dem nächsten Versuch.",
+  "editorVerification.blocked.binding":
+    "Keiko konnte die freigegebenen Skripte nicht verifizieren.",
+  "editorVerification.blocked.memory":
+    "Keiko kann das Speicherlimit auf diesem Computer nicht durchsetzen.",
+  "editorVerification.blocked.windows":
+    "Die Ausführung in der Windows-Workbench ist nicht verfügbar oder nicht mehr erlaubt.",
+  "editorVerification.blocked.plan":
+    "Die Prüfung passt nicht zum Arbeitsbereich oder zu den unterstützten Schritten.",
+  "editorVerification.blocked.missing":
+    "Keiko hat die Prüfung blockiert. Im Bericht fehlt der Grund.",
+  "editorVerification.blocked.unknown":
+    "Keiko hat die Prüfung blockiert. Keiko konnte den Grund im Bericht nicht zuordnen.",
   "editorVerification.stepDone": "Verifizierung: {step} {status}",
   "editorVerification.waiting": "Verifizierung: wartet auf eine freie Verbindung",
   "editorVerification.cancelling": "Verifizierung: wird abgebrochen…",
