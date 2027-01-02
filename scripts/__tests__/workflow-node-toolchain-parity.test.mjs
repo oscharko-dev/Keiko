@@ -145,56 +145,57 @@ describe("workflow Node toolchain parity rejects", () => {
 });
 
 describe("workflow Node toolchain parity", () => {
-  it("selects the exact base runtime even when the candidate advances the baseline", () => {
-    const { steps } = parse(readFileSync(join(WORKFLOW_DIR, "ci.yml"), "utf8")).jobs[
-      "change-scope"
-    ];
-    const { setupNode, gates } = classify(steps);
-    const setup = setupNode[0];
-    expect(steps[setup].with["node-version"]).toBe("${{ steps.base-runtime.outputs.node }}");
-    const pin = steps[setup - 1];
-    expect(pin.id).toBe("base-runtime");
-    expect(steps[setup - 2].with.ref).toContain("github.event.pull_request.base.sha");
-    expect(gates).toEqual([setup + 1]);
-    const cwd = mkdtempSync(join(tmpdir(), "keiko-selector-runtime-"));
-    try {
-      mkdirSync(join(cwd, "scripts"));
-      const gate = readFileSync(join(repoRoot, "scripts", GATE_SCRIPT), "utf8");
-      for (const version of [EXPECTED_NODE_BASELINE, "26.0.0"]) {
-        writeFileSync(
-          join(cwd, "scripts", GATE_SCRIPT),
-          gate.replaceAll(EXPECTED_NODE_BASELINE, version),
-        );
-        execFileSync("bash", ["-euc", pin.run], {
-          cwd,
-          env: { ...process.env, GITHUB_OUTPUT: "output" },
-        });
-        expect(readFileSync(join(cwd, "output"), "utf8").trim()).toBe(`node=${version}`);
-        rmSync(join(cwd, "output"));
+  it.each([["ci.yml", "secret-scan"]])(
+    "%s selects the exact base runtime even when the candidate advances the baseline",
+    (file, job) => {
+      const { steps } = parse(readFileSync(join(WORKFLOW_DIR, file), "utf8")).jobs[job];
+      const { setupNode, gates } = classify(steps);
+      const setup = setupNode[0];
+      expect(steps[setup].with["node-version"]).toBe("${{ steps.base-runtime.outputs.node }}");
+      const pin = steps[setup - 1];
+      expect(pin.id).toBe("base-runtime");
+      expect(steps[setup - 2].with.ref).toContain("github.event.pull_request.base.sha");
+      expect(gates).toEqual(setupNode.map((index) => index + 1));
+      const cwd = mkdtempSync(join(tmpdir(), "keiko-selector-runtime-"));
+      try {
+        mkdirSync(join(cwd, "scripts"));
+        const gate = readFileSync(join(repoRoot, "scripts", GATE_SCRIPT), "utf8");
+        for (const version of [EXPECTED_NODE_BASELINE, "26.0.0"]) {
+          writeFileSync(
+            join(cwd, "scripts", GATE_SCRIPT),
+            gate.replaceAll(EXPECTED_NODE_BASELINE, version),
+          );
+          execFileSync("bash", ["-euc", pin.run], {
+            cwd,
+            env: { ...process.env, GITHUB_OUTPUT: "output" },
+          });
+          expect(readFileSync(join(cwd, "output"), "utf8").trim()).toBe(`node=${version}`);
+          rmSync(join(cwd, "output"));
+        }
+        // A declaration the step cannot read as one exact version must stop the job, never pin.
+        const declared = `export const EXPECTED_NODE_BASELINE = "${EXPECTED_NODE_BASELINE}";`;
+        expect(gate).toContain(declared);
+        for (const invalid of [
+          "",
+          declared.replace(EXPECTED_NODE_BASELINE, "26"),
+          declared.replace(EXPECTED_NODE_BASELINE, "v26.0.0"),
+          declared.replace(EXPECTED_NODE_BASELINE, "26.0.0-rc.1"),
+          declared.replace(EXPECTED_NODE_BASELINE, "latest"),
+          `${declared}\n${declared}`,
+        ]) {
+          writeFileSync(join(cwd, "scripts", GATE_SCRIPT), gate.replace(declared, invalid));
+          const refused = spawnSync("bash", ["-euc", pin.run], {
+            cwd,
+            env: { ...process.env, GITHUB_OUTPUT: "output" },
+          });
+          expect(refused.status, invalid).not.toBe(0);
+          expect(existsSync(join(cwd, "output")), invalid).toBe(false);
+        }
+      } finally {
+        rmSync(cwd, { recursive: true, force: true });
       }
-      // A declaration the step cannot read as one exact version must stop the job, never pin.
-      const declared = `export const EXPECTED_NODE_BASELINE = "${EXPECTED_NODE_BASELINE}";`;
-      expect(gate).toContain(declared);
-      for (const invalid of [
-        "",
-        declared.replace(EXPECTED_NODE_BASELINE, "26"),
-        declared.replace(EXPECTED_NODE_BASELINE, "v26.0.0"),
-        declared.replace(EXPECTED_NODE_BASELINE, "26.0.0-rc.1"),
-        declared.replace(EXPECTED_NODE_BASELINE, "latest"),
-        `${declared}\n${declared}`,
-      ]) {
-        writeFileSync(join(cwd, "scripts", GATE_SCRIPT), gate.replace(declared, invalid));
-        const refused = spawnSync("bash", ["-euc", pin.run], {
-          cwd,
-          env: { ...process.env, GITHUB_OUTPUT: "output" },
-        });
-        expect(refused.status, invalid).not.toBe(0);
-        expect(existsSync(join(cwd, "output")), invalid).toBe(false);
-      }
-    } finally {
-      rmSync(cwd, { recursive: true, force: true });
-    }
-  });
+    },
+  );
 
   it("finds the Node setup steps at all, so a parsing regression cannot pass this file vacuously", () => {
     // Without this, a YAML shape change that made `stepGroups` return nothing would turn every
@@ -217,7 +218,8 @@ describe("workflow Node toolchain parity", () => {
         const step = group.steps[index];
         expect(
           step.with?.["node-version"] ===
-            (group.label === ".github/workflows/ci.yml:change-scope"
+            (group.label === ".github/workflows/ci.yml:secret-scan" &&
+            index === classify(group.steps).setupNode[0]
               ? "${{ steps.base-runtime.outputs.node }}"
               : EXPECTED_NODE_BASELINE),
           `${group.label} step ${index}`,

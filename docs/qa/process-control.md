@@ -1,6 +1,6 @@
 # Statistical process control of the delivery
 
-Keiko changes its own quality gates often: tests are selected by risk, proofs are reused, checks
+Keiko changes its own quality gates often: checks are added, merged or removed, and checks
 move from GitHub to a developer machine. Every such change can let more defects through without
 anything turning red. This control answers one question at every merge: **do more defects escape
 than before?** It is part of [#4858](https://github.com/oscharko-dev/Keiko/issues/4858).
@@ -25,6 +25,10 @@ node scripts/instrument-msa.mjs process-control             # reproduce the dete
 | **Defects that escaped the gates**                  | merged pull request | 0.25     | 0.50      | 3.5   | yes               |
 | **Red CI runs of pull requests**                    | decided CI run      | 0.53     | 0.70      | 6     | no                |
 | **Runs that were red, then green without a change** | decided CI run      | 0.02     | 0.06      | 3     | no                |
+
+CI reuses no proof of a pull request any more: every run on `dev` measures the merged commit. Where
+this page speaks of stopping proof reuse, nothing in CI acts on it any more. The
+last column records which charts counted against that reuse.
 
 - An **escaped defect** is one of: a red run on `dev` after a merge (several red workflows on one
   merge count once), a hotfix release within 72 hours of the release it repairs, an issue labelled
@@ -142,10 +146,8 @@ ones into the plan and set `flowLimitsSettled` to `true`. From then on the plan 
 
 ## When it alarms
 
-1. **Stop.** While an alarm marked "no local proof replaces a check on GitHub" is open, the workflow
-   skips its job `Local proofs may count`, which keeps local proofs from counting (below). The run
-   itself stays green and carries a warning, because the alarm says nothing about the commit it stands
-   on. Start no further gate change.
+1. **Stop.** While a stopping alarm is open, start no further gate change. The run itself stays green
+   and carries a warning, because the alarm says nothing about the commit it stands on.
 2. **Contain.** If a gate change let the defects through, take its way back. The alarm names the newest
    one that is older than the newest defect: the time a finding was reported, not the merge it is
    counted at, and for a red full control the start of its first red run.
@@ -211,39 +213,9 @@ A control that stops working must not look like a calm process:
   window of sixty. The table of the automated reviewer adds two for each merge it reads, about 40 as a
   rule and 120 at most, once the alarms are out. The board shows the number of the last one. A merge
   therefore starts only one measurement. Two merges within the same hour can still exceed the limit once
-  the window is full. That run ends red, so it permits nothing; if GitHub refuses the alarm as well, the
+  the window is full. That run ends red; if GitHub refuses the alarm as well, the
   board is simply not updated. The next measurement judges both merges.
-- **The workflow does not run at all.** The board says when it was last measured, and a local proof may
-  count only after a recent permission (below).
-
-### The lock on proof reuse
-
-Two legs stand outside this lock, because the owner decided that the arm64 Mac jobs run on the
-project's own Mac: a signed proof from that Mac answers `Portable secure-read smoke (macos-arm64)`
-and `Cross-platform smoke (macos-latest)` ([local-ci.md](local-ci.md)). Nothing compares the two automatically yet, so the operator does: if a
-Mac proof and a GitHub run of the same tree ever disagree, the operator sets `KEIKO_MAC_PROOF=off`
-and uses "Re-run all jobs", and the Mac proof stops counting. A result already given does not change by
-itself: the operator does the same for every open pull request where one of these two legs ran the
-step `Require the signed proof of our Mac`, and for every run still going in which the job
-`Mac smoke proof` or `Mac proof` chose our Mac, whether its leg has run that step yet or not,
-cancelling the run first.
-
-No other local proof replaces a GitHub check yet. The proof of the coverage jobs
-([local-ci.md](local-ci.md)) is built and switched off. This is the contract for switching such a proof on:
-a proof from a developer machine counts only while the job `Local proofs may count` ended `success`
-in the newest `process-control.yml` run on `dev` that finished without being skipped, and the job
-`Measure the delivery process` of that run finished at most 36 hours ago. Its verifier reads that
-rule from the base revision, not from the pull request. The conclusion of the run is never the
-permission: a run with an open alarm is also green, and only its job is skipped. An open stopping
-alarm, a failed measurement and a silent control then all lead to the same safe state: every check
-runs on GitHub. After a merge the previous verdict stands until CodeQL has finished, usually within
-40 minutes. It was the last check of 15 of the 20 merges before 2026-12-22. A check that ends later
-is judged by the next measurement, at the latest after the next six-hourly one.
-
-While local proofs are only compared with GitHub and replace nothing yet, `--proofs <file.jsonl>`
-adds those comparisons to a run by hand: one local green that GitHub calls red ends it with exit 3.
-The workflow does not see that file. The change that lets a proof replace a check must therefore
-also bring the comparisons to a place the workflow reads.
+- **The workflow does not run at all.** The board says when it was last measured.
 
 ## Start times
 
@@ -266,5 +238,5 @@ hour or so apart. If the delay changes for good, move them:
 
 The short scheduled checks keep their times, because they do not compete for runners. The eight runs
 above must not be cancelled to free runners: `nightly-test-control.yml` is the only complete
-measurement of `dev` that does not reuse a pull request's proof. If one was cancelled, start it by
+measurement of `dev` that includes the hosted Mac jobs. If one was cancelled, start it by
 hand.

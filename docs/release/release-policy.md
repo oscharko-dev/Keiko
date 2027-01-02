@@ -56,8 +56,8 @@ from the release it replaces.
 A hotfix is a patch with the smallest change that repairs one urgent defect, nothing else on
 board. Every stable release is cut from `dev`, so a hotfix lands on `dev` and its release is cut at
 once, outside the weekly train. A `hotfix/` pull request that carries only the fix and the version
-cut takes the [hotfix lane](../qa/hotfix-lane.md): a lean CI proof with every security gate, which
-the `dev` run and the release reuse instead of measuring the merged tree again. A hotfix that commits a
+cut takes the [hotfix lane](../qa/hotfix-lane.md): the same checks as every pull request, with a
+restriction on what the branch may carry. A hotfix that commits a
 search-quality record does not get the lane. If `dev` already holds an unreleased `feat`, the release carries it
 and becomes the next minor, because the number must describe the content. While the higher minor is on next, a maintenance cut may place a patch of
 the preceding minor on latest through the protected dev procedure in the

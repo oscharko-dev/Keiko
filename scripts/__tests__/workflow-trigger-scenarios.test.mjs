@@ -50,40 +50,10 @@ describe("nightly test-selection control", () => {
 
 describe("CI pull-request lifecycle admission", () => {
   const workflow = loadWorkflow("ci.yml");
-  it.each(Object.entries(workflow.jobs))(
-    "%s excludes closed metadata events before executing candidate work",
-    (_id, job) => {
-      expect(conditionAllowsEvent(job.if, "pull_request", "closed")).toBe(false);
-      expect(conditionAllowsEvent(job.if, "pull_request", "")).toBe(false);
-    },
-  );
-
-  it.each([
-    "protected-branch-gate",
-    "change-scope",
-    "verified-tree",
-    "secret-scan",
-    "semantic-duplication",
-    "core-quality",
-    "ui",
-    "ci",
-  ])("%s still admits an open pull request", (id) => {
-    expect(conditionAllowsEvent(workflow.jobs[id].if, "pull_request", "open")).toBe(true);
+  it.each(["secret-scan", "quality", "ui", "ci"])("%s runs for every live event", (id) => {
+    for (const event of ["pull_request", "push", "merge_group", "workflow_dispatch"])
+      expect(conditionAllowsEvent(workflow.jobs[id].if, event, "open")).toBe(true);
   });
-
-  it.each(["push", "merge_group", "workflow_dispatch"])(
-    "keeps the lifecycle entry gates available for %s",
-    (event) => {
-      for (const id of [
-        "protected-branch-gate",
-        "change-scope",
-        "verified-tree",
-        "secret-scan",
-        "ci",
-      ])
-        expect(conditionAllowsEvent(workflow.jobs[id].if, event)).toBe(true);
-    },
-  );
 
   it.each([
     ["ci", "ci"],

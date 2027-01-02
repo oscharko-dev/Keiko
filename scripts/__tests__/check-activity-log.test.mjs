@@ -51,18 +51,10 @@ const read = (path) => readFileSync(join(repoRoot, path), "utf8");
 // Harness deadline for the one fixture registry program this suite compiles, not a product budget.
 const FIXTURE_PROGRAM_TIMEOUT_MS = 2 * 60_000;
 const GATE_COMMAND = "npm run check:activity-log";
-// ADR-0178 reuse, #4042 live-PR admission, the base-owned check plan and a change of measurement
-// records alone (#5030); no product-change filtering (matched exactly). The `ci` aggregate accepts
-// each of these skips only with its own proof (verified-tree-evidence-reuse, dev-quality-workflows).
-const ACTIVITY_LOG_REUSE_GUARD =
-  "${{ !contains(needs.verified-tree.outputs.ci-out, ',core-quality,') && !cancelled() && (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && !contains(needs.verified-tree.outputs.proven-gates, ',core-quality,') && needs.verified-tree.outputs.measurements-only != 'true' }}";
-
-/**
- * The gate's hosting job header, anchored by its own `name:`. The guard line alone appears on all
- * ten gated jobs, so a bare-line mutation would rewrite the first of those instead of this host.
- */
-const GATE_HOST_HEADER = "    name: Core quality\n    needs: [verified-tree, coverage-first]\n";
-const GATE_HOST_GUARDED = `${GATE_HOST_HEADER}    if: ${ACTIVITY_LOG_REUSE_GUARD}\n`;
+// The gate is one step of the `core` leg of the `quality` job. The leg selector is the only condition
+// it may carry, and no leg of that job may fail without failing the run.
+const GATE_STEP_CONDITION = "matrix.check == 'core'";
+const GATE_HOST_HEADER = "    name: Quality (${{ matrix.check }})\n";
 const STEP_COUNT = ACTIVITY_LOG_GATE_STEPS.length;
 const REQUIRED_CONSTITUENTS = [
   "check:op-catalog",
@@ -301,23 +293,26 @@ function hostingJobs(workflow) {
   );
 }
 
+/** What lets the hosting job or its step be skipped, or fail without failing the run. */
+function hostFindings(job, step) {
+  const advisory = job["continue-on-error"] !== undefined;
+  const conditional = step.if !== GATE_STEP_CONDITION || step["continue-on-error"] !== undefined;
+  const legs = job.strategy?.matrix?.check ?? [];
+  return [
+    [job.if !== undefined, "ci-job-conditional"],
+    [!legs.includes("core"), "ci-leg-missing"],
+    [advisory, "ci-job-advisory"],
+    [conditional, "ci-step-conditional"],
+  ].flatMap(([found, finding]) => (found ? [finding] : []));
+}
+
 function ciFindings(workflowText) {
   const workflow = parse(workflowText);
   const hosts = hostingJobs(workflow);
   if (hosts.length !== 1) return [hosts.length === 0 ? "ci-step-missing" : "ci-step-duplicated"];
   const [{ name, job, step }] = hosts;
-  const findings = [];
-  if (!(workflow.jobs.ci?.needs ?? []).includes(name)) findings.push("ci-job-not-required");
-  // Only live PR admission, exact prior proof and the closed measurement record lane
-  // (ADR-0178 D13) can narrow this host. That lane cannot edit an emitter or a scenario.
-  // Match the complete condition. A path filter or broader exception fails the pin.
-  if (job.if !== undefined && job.if !== ACTIVITY_LOG_REUSE_GUARD) {
-    findings.push("ci-job-conditional");
-  }
-  if (step.if !== undefined || step["continue-on-error"] !== undefined) {
-    findings.push("ci-step-conditional");
-  }
-  return findings;
+  const required = (workflow.jobs.ci?.needs ?? []).includes(name);
+  return [...(required ? [] : ["ci-job-not-required"]), ...hostFindings(job, step)];
 }
 
 function documentationFindings(inputs) {
@@ -469,7 +464,7 @@ describe.each([
     ],
     [
       "the hosting job leaves the required aggregate",
-      (w) => ({ ...w, workflow: replaced(w.workflow, "      - core-quality\n", "") }),
+      (w) => ({ ...w, workflow: replaced(w.workflow, "      - quality\n", "") }),
       "ci-job-not-required",
     ],
     [
@@ -518,57 +513,46 @@ describe.each([
       (w) => ({ ...w, agents: `${w.agents}\nRun \`npm run check:activity-log-lite\`.\n` }),
       "agents-unknown-command:check:activity-log-lite",
     ],
-    // The full expression admits one exact records-only lane. These
-    // mutations prove the narrowing is not a hole: the condition class the pin exists to reject —
-    // a changed-file scope — must still fail, and so must any broadened form of the guard itself.
+    // The class the pin exists to reject is any way for the gate to be skipped or to fail quietly.
     [
-      "the hosting job reverses only the measurement record decision",
-      (input) => ({
-        ...input,
-        workflow: replaced(
-          input.workflow,
-          GATE_HOST_GUARDED,
-          GATE_HOST_GUARDED.replace("measurements-only != 'true'", "measurements-only == 'true'"),
-        ),
-      }),
-      "ci-job-conditional",
-    ],
-    [
-      "the hosting job takes a changed-file condition instead of the reuse guard",
+      "the hosting job takes a changed-file condition",
       (w) => ({
         ...w,
         workflow: replaced(
           w.workflow,
-          GATE_HOST_GUARDED,
+          GATE_HOST_HEADER,
           `${GATE_HOST_HEADER}    if: \${{ needs.change-scope.outputs.documentation-only != 'true' }}\n`,
         ),
       }),
       "ci-job-conditional",
     ],
     [
-      "the hosting job broadens the reuse guard",
+      "the core leg leaves the matrix",
+      (w) => ({ ...w, workflow: replaced(w.workflow, "check: [core, ", "check: [") }),
+      "ci-leg-missing",
+    ],
+    [
+      "the gate's leg becomes advisory",
+      (w) => ({
+        ...w,
+        workflow: replaced(w.workflow, "  quality:\n", "  quality:\n    continue-on-error: true\n"),
+      }),
+      "ci-job-advisory",
+    ],
+    [
+      "the step condition widens to a changed-file one",
       (w) => ({
         ...w,
         workflow: replaced(
           w.workflow,
-          GATE_HOST_GUARDED,
-          `${GATE_HOST_HEADER}    if: \${{ !cancelled() && (!contains(needs.verified-tree.outputs.proven-gates, ',core-quality,') || github.event_name == 'push') }}\n`,
+          `- name: Activity Log implementation gate\n        if: ${GATE_STEP_CONDITION}\n`,
+          `- name: Activity Log implementation gate\n        if: ${GATE_STEP_CONDITION} && github.event_name == 'push'\n`,
         ),
       }),
-      "ci-job-conditional",
+      "ci-step-conditional",
     ],
   ])("fails when %s", (_label, mutate, finding) => {
     expect(gateWiringFindings(mutate(current))).toContain(finding);
-  });
-
-  // The other half of the narrowing: an absent condition is still accepted, so the pin does not
-  // drift into demanding the guard it merely tolerates.
-  it("still accepts a hosting job that carries no condition at all", () => {
-    const withoutCondition = {
-      ...current,
-      workflow: replaced(current.workflow, GATE_HOST_GUARDED, GATE_HOST_HEADER),
-    };
-    expect(gateWiringFindings(withoutCondition)).not.toContain("ci-job-conditional");
   });
 });
 

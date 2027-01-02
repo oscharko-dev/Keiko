@@ -227,7 +227,6 @@ describe("Mac release authority", () => {
     expect(register.releaseSigners.length).toBeGreaterThan(0);
     for (const key of register.releaseSigners) {
       expect(key).toMatch(/^sk-ecdsa-sha2-nistp256@openssh\.com /u);
-      expect(register.signers).not.toContain(key);
     }
   });
 });

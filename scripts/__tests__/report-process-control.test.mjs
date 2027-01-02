@@ -1486,17 +1486,12 @@ describe("scheduled quality runs", () => {
 
   it("counts a full control as missing when only a coverage shard lost its machine", async () => {
     // The guard of the coverage job is red because of a shard, like the aggregate after it.
-    const guard = "Require every coverage suite to have executed";
+    const guard = "Require all coverage jobs to succeed";
     const { jobs } = parse(readText(CI_PATH));
     expect(jobs["coverage-sonar"].steps.map(({ name }) => name)).toContain(guard);
-    const suites = [
-      ["coverage-packages", "Coverage shard (packages 1/6)"],
-      ["coverage-scripts", "Coverage shard (scripts 1/3)"],
-      ["coverage-ui", "Coverage suite (keiko-ui)"],
-    ];
-    for (const [id, name] of suites) {
-      expect(name.startsWith(jobs[id].name.split("${{")[0]), id).toBe(true);
-    }
+    const suites = ["packages 1", "scripts 1", "ui 1"].map((leg) => `Coverage (${leg})`);
+    expect(jobs.coverage.name).toBe("Coverage (${{ matrix.suite }} ${{ matrix.shard }})");
+    expect(jobs["coverage-sonar"].needs).toBe("coverage");
     const world = calm();
     const night = run({
       event: "schedule",
@@ -1515,7 +1510,7 @@ describe("scheduled quality runs", () => {
       job(1, "Coverage and SonarCloud", guard, "failure"),
       job(2, "ci", "Require every job", "failure"),
     ];
-    for (const [, name] of suites) {
+    for (const name of suites) {
       const shard = (conclusion) => job(3, name, "Run the shard", conclusion);
       attempt(world, night, 1, "failure", [shard(null), ...joins]);
       expect((await measure(world, [])).keys, name).toEqual(["missing-nightly-test-control"]);
@@ -1526,7 +1521,7 @@ describe("scheduled quality runs", () => {
     // A shard stopped at its time limit leaves the guard and the aggregate red as well. The aggregate
     // then judged. Where it lost its machine too, beside a lost job, there is no verdict.
     const stopped = {
-      ...job(3, suites[0][1], "Run the shard", "cancelled"),
+      ...job(3, suites[0], "Run the shard", "cancelled"),
       conclusion: "cancelled",
     };
     const lost = job(4, "Secret scan", "Scan", null);
@@ -2698,7 +2693,6 @@ describe("the workflow", () => {
   ])("after exit code %i of the measurement the step ends with %i", (nodeExit, status) => {
     const result = shell("Measure and update the notice board", { nodeExit, args: ["-e"] });
     expect(result.status).toBe(status);
-    expect(result.output).toBe(nodeExit === 0 ? "calm=yes\n" : "");
     expect(result.calls).toContain("report-process-control.mjs --publish");
     const title = "::warning title=Process control alarm::";
     const warnings = result.stdout.split("\n").filter((line) => line.startsWith(title));
@@ -2715,18 +2709,8 @@ describe("the workflow", () => {
     expect(limits.reduce((sum, limit) => sum + limit, 0)).toBeLessThan(whole);
   });
 
-  it("lets local proofs count only after a measurement without a stopping alarm", () => {
-    const { measure: measuring, permit } = source.jobs;
-    expect(measuring.outputs).toEqual({ calm: "${{ steps.measure.outputs.calm }}" });
-    expect(step("Measure and update the notice board").id).toBe("measure");
-    expect(permit.needs).toBe("measure");
-    expect(permit.if).toBe("${{ needs.measure.outputs.calm == 'yes' }}");
-    expect(permit.permissions).toEqual({});
+  it("names the notice board and lets no step of the measurement hide a failure", () => {
     expect(JSON.stringify(source.jobs)).not.toContain("continue-on-error");
-    // The lock names both jobs, so the document and the workflow must not drift apart.
-    const lock = readText("docs/qa/process-control.md").split("### The lock on proof reuse")[1];
-    expect(lock).toContain(`\`${permit.name}\``);
-    expect(lock).toContain(`\`${measuring.name}\``);
     const board = `/issues/${String(committed.noticeBoardIssue)}`;
     expect(step("Measure and update the notice board").env.NOTICE_BOARD).toMatch(
       new RegExp(`${board}$`, "u"),

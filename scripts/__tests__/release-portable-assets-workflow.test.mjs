@@ -196,7 +196,6 @@ describe("portable release-trust workflow", () => {
 
   it("keeps native signing optional and out of the release authority path", () => {
     expect(Object.keys(portableWorkflowDocument.jobs)).toEqual([
-      "input-plan",
       "rehearsal-readiness",
       "release-files",
       "attest-release-files",
@@ -668,11 +667,12 @@ describe("stable release rehearsal on dev", () => {
     const dispatch = namedStep(inputs, "Validate approved runtime inputs");
     expect(dispatch.if).toBe("${{ github.event_name == 'workflow_dispatch' }}");
     expect(dispatch.run).toBe("npm run check:portable-approvals");
-    const core = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs[
-      "core-quality"
-    ].steps.map((step) => step.run);
-    expect(core).toContain("npm run check:release-required-workflows");
-    expect(core).toContain("npm run check:portable-approvals");
+    const core = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs.quality.steps.map(
+      (step) => step.run,
+    );
+    const commands = core.join("\n");
+    expect(commands).toContain("npm run check:release-required-workflows");
+    expect(commands).toContain("npm run check:portable-approvals");
   });
 
   it("builds and assembles exactly the commit that triggered the run", () => {
@@ -683,7 +683,7 @@ describe("stable release rehearsal on dev", () => {
       if (job.uses !== undefined) continue;
       const checkout = job.steps.find((step) => String(step.uses).startsWith("actions/checkout@"));
       expect(checkout, `${jobName} checkout`).toBeDefined();
-      if (jobName === "input-plan" || jobName === "release-packages") {
+      if (jobName === "release-packages") {
         expect(checkout.with.ref).toBe("${{ github.event.pull_request.base.sha }}");
         expect(checkout.with["persist-credentials"]).toBe(false);
         continue;

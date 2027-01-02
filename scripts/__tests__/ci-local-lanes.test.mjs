@@ -62,7 +62,6 @@ function jobOf(steps, overrides = {}) {
     definition: {},
     needs: {},
     matrix: null,
-    declared: {},
     standIns: {},
     env: {},
     timeoutMinutes: 1,

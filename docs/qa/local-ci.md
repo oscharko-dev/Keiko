@@ -159,10 +159,7 @@ taken from the shared image. Jobs, steps and commands of this repository that ne
 by name in `scripts/lib/ci-local/plan.mjs`, each with its reason:
 
 - **`X64_ONLY_LEGS`**: jobs whose subject is an x64 binary. They run only where containers are x64.
-- **`DECLARED_STEPS`**: the question whether GitHub already proved this tree. A local run always
-  measures, so the answer is no.
-- **`X64_ONLY_COMMANDS`**: checks whose verdict depends on the processor, with a command that answers part
-  of them elsewhere.
+- **`LOCAL_MAC_JOBS`**: Mac jobs GitHub leaves to the night on a pull request. A local run takes them.
 - **`PULL_REQUEST_TEXT_COMMANDS`**: checks of the pull request's title and text, which do not exist yet.
 - **`STAND_INS`**: a repository command that answers part of a step only GitHub can run. Today that is
   the new-code coverage condition in place of the SonarCloud analysis.
@@ -213,11 +210,6 @@ the memory and processor seconds of each Linux job.
 modules, browser builds and timing-sensitive tests can differ. A Linux job that passes here and fails
 there for that reason is a finding about the job or the product, not noise.
 
-The editor release evidence records compressed sizes, and the same file can compress to another size
-on another processor. The evidence is measured on Linux x64. Elsewhere `check-editor-evidence-origin.mjs`
-compares the built files and the budgets and does not judge the sizes: where both processors compress a
-build alike, equal sizes are correct evidence. Only GitHub proves the compressed sizes.
-
 **Software of the hosted image.** This image carries less of it. A job that relies on a missing tool fails
 here. A test that skips itself without its tool passes here without an answer, which is why the image installs
 PowerShell at the version of GitHub's image. Install another such tool in the workflow step, or in
@@ -264,29 +256,14 @@ node <this checkout>/scripts/ci-local.mjs --base <base commit of that run>
 
 The red one must fail in the same job for the same reason.
 
-## Signed proofs from the project's Mac
+## Signed release measurements from the project's Mac
 
-Two checks behind the required `ci` check are answered by the project's own Mac:
-`Portable secure-read smoke (macos-arm64)` and `Cross-platform smoke (macos-latest)`. A pull request into `dev` and an integration push there allocate Linux for these
-two Apple Silicon decisions. The verifier of dev still checks the registered
-identity, signing key, tree, workflow, runtime and every required step. An
-accepted proof is required a second time in the leg. A refusal, fork, disabled
-verification (`KEIKO_MAC_PROOF=off`), or missing proof produces a summary
-saying the head was not measured on macOS. A new measurement needs its own
-decision on a new run. Linux and Windows keep their native work. Scheduled full
-control runs the Apple Silicon and Intel measurements on GitHub every night.
-The register and calibrations are in [mac-proof.json](mac-proof.json).
-
-```bash
-node scripts/run-mac-proof.mjs --head <commit> --vm <base VM folder> --vmtool <program> \
-  --ssh-key <key of the VM> --key <signing key> --check all
-```
-
-`--check` names a registered check, a comma-separated list, or `all`; without it the secure-read check
-runs. Each check runs in its own clone of the base VM, and with several checks each has a folder of its
-own below `--out`. A check that cannot be made leaves the others their turn, and the command then
-exits 2. A run that signs several checks refuses an `--out` inside the checkout, where the files of the
-first check would deny the next one its signature.
+A pull request needs no proof from the project's Mac: the Mac checks run locally with `npm run ci:local`
+and every night on GitHub. A release is different. Its macOS measurements of the staged npm package are
+run in a disposable VM on the release owner's Mac and signed there; `release.yml` publishes only what
+carries them. The registered checks and the release keys are in [mac-proof.json](mac-proof.json). The
+[release operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root)
+has the commands, the staging digest and the signature transport.
 
 The command needs a macOS VM it can clone:
 
@@ -295,188 +272,29 @@ The command needs a macOS VM it can clone:
   long as the VM does, and ends the VM on `SIGTERM`. The DHCP server of the Mac then lists the
   address in `/var/db/dhcpd_leases`.
 - The guest runs the macOS the register names, has the Command Line Tools and has a user `ci` who
-  accepts `--ssh-key` over SSH.
+  accepts `--ssh-key` over SSH. For the release boundary that account can run noninteractive `sudo -n`,
+  and the guest starts without the `keikoqa` user or home. The host checks both before installing
+  tools; only the guest creates that standard account.
 
-Without these the command answers `NOT CHECKED` and publishes nothing.
+Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`, `--archive`) must lie
+inside the working directory, the home folder or the temporary folder, after links are followed. The
+signing key stays on the host.
 
-For the release boundary, the isolated guest must also allow the SSH account to
-run noninteractive `sudo -n` and start without the `keikoqa` user or home. The host checks both before
-installing tools. Only the guest creates that standard account. Keep the signing key on the host.
-
-See [the release operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root) for the staging digest, separate purposes and signature transport.
-
-Every path the command takes (`--vm`, `--vmtool`, `--ssh-key`, `--key`, `--out`) must lie inside
-the working directory, the home folder or the temporary folder, after links are followed.
-
-Sign from a clean checkout of the current `dev`, best a clone used for nothing else: the command
-refuses any other. It takes nothing from the checkout's installed packages: the one parser it needs is
-downloaded as `dev`'s lockfile pins it and checked against that digest. It starts no VM while one of
-an earlier run is still running, and none for a `dependabot/` head. To attach the measurement to a pull request's current head, publish its proof
-before the verifier decides. If it arrives later, use “Re-run all jobs” so both
-decision jobs and both summaries see it. Once `dev` has moved, update the branch
-and sign its current candidate.
-
-For the push run of `dev` give the commit of that run as `--head`. A commit `dev` holds is proven as
-its own change on the commit before it, also after `dev` has moved on, as long as `ci.yml` is still
-the one that commit has. Once `ci.yml` on `dev` differs,
-the deferred result identifies the missing measurement. Nightly full control
-uses the current workflow.
-
-The command clones the base VM, fetches `dev` and the head from the public repository inside it, and
-runs the job's steps one after another over SSH, with the pinned Node.js and only the variables of the
-job. The host reads every exit status itself; no file the VM writes says what was checked. A green run
-in which every step the register names ran is signed for the tree of head merged onto `dev` and for the digest of the job's definition, and
-published as a ref of its own (`refs/mac-proofs/<tree>/<check>`). The clone is removed. With
-`--no-sign` instead of `--key` the check only runs and reports, also against an older `dev` commit
-named with `--base`; that compares it with a run GitHub has already judged. Such a run takes the
-register from the checkout, so a new check can be tried before `dev` has it.
-
-No run is added on GitHub to compare: the green run and the red control below are what the proof
-rests on. The nightly full run of `ci.yml` uses no proof, so it runs both legs on a hosted Mac for the
-`dev` of that night. When it contradicts a proof, set `KEIKO_MAC_PROOF` to `off`.
-
-A check is calibrated only when it can also go red. `--red-control`, only with `--no-sign`, applies the
-check's registered damage (`docs/qa/mac-proof-controls/<check>.patch`) in the guest, right before the step
-the register names for it. Exit 0 means that exactly this step failed and printed the registered reason.
-A step that stays green or fails otherwise is a failed control (exit 1); a patch that no longer applies or
-changes nothing, and a run that fails earlier, check nothing (exit 2). The result reads `control-red` or
-`control-failed`, never `success`. A control counts only together with a green run of the same tree:
-without that run, the step could have failed for this reason before the damage.
-
-The jobs `mac-proof` and `mac-smoke-proof` of `ci.yml` decide who answers a leg, and the leg then asks
-for the proof:
-
-- Both run the verifier and read the register and the workflow as `dev` has them at that moment, so a
-  pull request cannot bring its own, and taking a key or a check off `dev` counts at once.
-- Nothing of the pull request runs for this: no setup action that starts tools inside the checkout and
-  no script of its tree. The verifier runs on the Node.js of the runner image.
-- A pull request into `dev` from this repository may present a signed proof where
-  the decision permits it. The summary distinguishes an absent measurement from
-  a valid proof. A fork or a Dependabot branch never runs on the project's Mac.
-- A push run of `dev` judges what `dev` already holds, so there a change to the verification is
-  answered under its own rules, and only for one commit on the previous `dev`. The same tree as a
-  proven merge needs no new proof. The tag and publish workflows run their own jobs and read no proof,
-  but they rely on the `dev` run of the tagged commit.
-- A proof counts only for the same tree, when `ci.yml` of the checked-out commit equals `dev`'s byte
-  for byte, for 24 hours, and, for a pull request, when no file of the verification itself changed.
-  What the job runs from the tree is the code under test, as on a hosted runner.
-- Anything missing, different, old or unreadable covers nothing.
+The host measures from a clean checkout of the current `dev`. It takes nothing from the checkout's
+installed packages: the one parser it needs is downloaded as `dev`'s lockfile pins it and checked
+against that digest. It starts no VM while one of an earlier run is still running, and none for a
+`dependabot/` head. The guest fetches `dev` and the head from the public repository and runs the steps
+one after another over SSH, with the pinned Node.js and only the variables of the step. The host reads
+every exit status itself; no file the VM writes says what was checked. The clone is removed afterwards.
 
 What stays open:
 
-- The Mac signs what it observed. Whoever controls that account can sign anything a pull request is
-  judged by, so only a head that the coordinator or the pull request's thread named is proven there. A
-  release has a key of its own, which the release owner must create so that each use asks for
-  their confirmation
-  ([operator procedure](../release/release-publish-workflow.md#mac-operator-procedure-for-a-stable-npm-root)).
+- The Mac signs what it observed. Whoever controls that account can sign, so only a head that the
+  release owner named is measured, and the release key asks for their confirmation at each use.
 - The VM has the network access of the Mac's NAT: code in it can reach services the Mac or the local
   network offers.
-- The workflow is the pull request's own, as for every check of `ci.yml`: a change that removes a job
-  or forges its answer is not stopped by the proof, only by the review of `ci.yml`.
-- The guest runs macOS 27 with the Command Line Tools, GitHub's runners macOS 26 with Xcode. Each
-  proof states the guest's versions; the nightly run keeps the hosted side in view.
-- The `dev` run after the merge reuses, for the identical tree, the successful jobs and matrix legs
-  that ADR-0178 lists, also from a pull request run that failed elsewhere. A leg answered by a proof
-  is not among them: it is checked against the key and the signer of that moment, and disabling local proof defers measurement to nightly full control.
-
-## Coverage jobs proven while GitHub runs (built, switched off)
-
-The ten coverage jobs behind the required `ci` check (six package shards, three script shards and
-`keiko-ui`) can be measured by the project's own Mac, in the Linux containers of `ci:local`, while the
-pull request's run does everything else. A proven job keeps its name, puts the Mac's files where it
-would have written them, checks every digest and uploads them as always. `Coverage and SonarCloud` then
-merges and judges them as if they had been measured there: the floors, the 85 % and SonarCloud stay on
-GitHub. It is off: the repository variable `KEIKO_MAC_COVERAGE` is not `on`, and the comparison below
-is still open.
-
-```bash
-node scripts/run-mac-coverage-proof.mjs --head <commit> --key <signing key>
-```
-
-Sign from a clean checkout of the current `dev` with its packages installed (`npm ci --ignore-scripts`)
-and Docker running as described above; unlike the secure-read command it uses them. The head must be the
-tip of a branch of this repository: push it to a branch of its own, start the command, and push it to the
-pull request's branch once the command says that the claim is out. A job that finds no claim at its first
-look ends, and GitHub measures everything.
-
-**For now it signs no pull request.** The runner measures only a tree that a commit of `dev` holds (see
-"What stays open"), and what follows describes a signed run once it has a Docker of its own.
-
-1. The command publishes a signed claim for the tree of head merged onto `dev` and renews it every
-   minute. A claim promises six minutes. It reads only `ci.yml` of the change and runs its jobs only in
-   containers, never on the Mac itself. The jobs run in the usual work directory of
-   `ci:local`, so only one run of either goes at a time. A second signed run of the same tree on that Mac
-   is refused while the first one still runs, because it would end the first one's claim. With its first claim
-   a signed run withdraws every earlier proof of the tree, however it then ends.
-2. The job `Mac coverage proof` looks every 15 seconds. It waits only while such a claim holds, and
-   starts no new wait after 38 minutes. Without a claim it ends at once, and it starts no wait while the
-   lock below is closed. After a wait it hands on only what is still published and still judged good. A Mac that dies costs up to six minutes more. The Mac publishes all proofs together, after its
-   last job. It signs nothing measured on a processor the register does not list as calibrated. When every
-   job the change selects is proven, a signed run removes its copy of the uploads; when one is not, it
-   keeps them in its run folder, so the reason can be found.
-3. The results travel through Git, as packed files under `refs/mac-coverage-files/<day>/`. A signed run
-   removes those of three or more days ago; `scripts/lib/mac-proof/pack.mjs` says how they are packed.
-4. The signed statement under `refs/mac-coverage/<tree>/<check>` names the tree, the definition of the
-   job, the tests the change selects, the processor, each step's result and the digest of each file.
-   Signatures of the secure-read proof above are not accepted here, nor the other way round.
-5. A coverage job restores the files only when its proof was accepted and carries every file the job
-   uploads. When that fails, a digest does not fit or the files cannot be fetched, it measures itself.
-
-The conditions of the secure-read proof hold here too: `dev`'s verifier, register and workflow, the same
-tree, 24 hours, no fork, no `dependabot/` branch, no change of the verification itself. That includes
-`ci-local` and its image, because they decide what a container run means. Unlike that proof, a coverage
-proof also counts for no release and no `hotfix/` branch. A job that is red on the Mac is not a verdict:
-GitHub runs it. While `KEIKO_CI_FULL_TESTS` is set, a change for which `ci:local` would select only some
-packages gets no accepted proof, so do not start the Mac for it.
-
-A coverage proof also obeys [the lock on proof reuse](process-control.md#the-lock-on-proof-reuse). The
-job `Mac coverage proof` asks GitHub for the newest process control of `dev`, with `actions: read`, before
-it waits and again before it accepts what it has. An open stopping alarm, a failed or missing
-measurement, one older than 36 hours or an answer GitHub does not give means no proof, and GitHub runs
-every coverage job. A proof counts only in the attempt that asked for it: after "Re-run failed jobs" the
-coverage jobs measure again.
-
-The variable is set only once the comparisons of Mac and GitHub results reach the workflow of the process
-control, as that lock demands; nothing brings them there yet. Before that, one run of the Mac is compared with GitHub's for the same tree, and the red
-control has to go red. GitHub keeps its uploads for one day; fetch them in time with
-`gh run download <run> --dir <folder>`.
-
-```bash
-# <commit>: a commit of dev whose pull request GitHub measured
-node scripts/run-mac-coverage-proof.mjs --head <commit> --base <its base> --no-sign
-node scripts/compare-mac-coverage.mjs summarize <run folder>/artifacts/ci.yml ours.json.gz
-node scripts/compare-mac-coverage.mjs summarize <folder of GitHub's uploads> github.json.gz
-node scripts/compare-mac-coverage.mjs compare ours.json.gz github.json.gz
-node scripts/run-mac-coverage-proof.mjs --head <commit> --base <its base> --no-sign --red-control
-```
-
-The command names the run's folder. The comparison is equal only when in all nine package and script
-shards the same tests ran with the same outcome and both sides hold the UI job's coverage. That job
-uploads no list of its tests: compare their number in the two logs. The control adds one failing test to
-each of the three suites; exit 0 means that each made its job red and was named. Then record the
-comparison as `calibration` of a new entry in the `coverage.history` of
-[`mac-proof.json`](mac-proof.json): the compared `tree`, `ourMac` and `github` as `green`, and the
-`redControls`. The secure-read check and the coverage jobs accept the same `signers`, so until the
-newest entry holds that record the runner signs no coverage proof and the verifier accepts none,
-whoever signed it. A later change of the coverage entry adds a history entry and needs a new
-comparison. `KEIKO_MAC_COVERAGE` set to `on` lets pull requests use proofs, and `off` stops it for new
-runs. Leave it `off` while the runner measures only what `dev` holds: no pull request
-that brings anything new can get a proof from it.
-
-What stays open:
-
-- The Mac's containers are arm64, GitHub's runners x64. A test that fails only on x64 is seen when a job
-  measures on GitHub: in every release pull request except a hotfix, which runs no coverage job, and in
-  the nightly full run of `dev`. The `dev` run after the merge reuses the pull request's uploads
-  (ADR-0178), also those a job restored from the Mac and whatever the switch and the register say by
-  then, and while they still exist does not see it.
-- A proof is only as good as the head it measured, so only a head that the coordinator or the pull
-  request's thread named is measured there.
-- The runner measures only a tree that a commit of `dev` holds, with `origin` set to this repository,
-  and its local CI starts no job unless it merges to that same tree. Measuring a pull request's head
-  needs a virtual machine of its own, which the runner does not use yet. On that Mac, run `ci:local`
-  only on code you would run there directly.
-- Nothing compares Mac and GitHub regularly after the switch-on.
+- The guest runs macOS 27 with the Command Line Tools, GitHub's runners macOS 26 with Xcode. Each proof
+  states the guest's versions; the nightly run keeps the hosted side in view.
 
 ## Pull-request step parity and first failures
 

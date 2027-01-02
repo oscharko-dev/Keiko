@@ -162,11 +162,6 @@ class Job {
   }
 
   async runStep(step, extra) {
-    const declared = this.spec.declared?.[step.id];
-    if (declared !== undefined) {
-      this.record(step, "success", { outputs: declared.outputs });
-      return;
-    }
     const started = Date.now();
     try {
       const unavailable = this.unavailableReason(step);

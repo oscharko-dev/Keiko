@@ -1,8 +1,3 @@
-export function testPlanScope(packages: readonly string[] | null): string;
-export function keepPlatformClassification(
-  graph: ReadonlyMap<string, ReadonlySet<string>>,
-  paths: readonly string[],
-): boolean;
 export function coverageSelection(value?: string): string[] | null;
 export const ROOT_TEST_GLOB: string;
 export const SCRIPT_TEST_GLOB: string;

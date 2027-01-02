@@ -51,10 +51,11 @@ function npmRuns(text) {
 
 function workflowRuns(file) {
   const workflow = parse(readFileSync(join(workflowsDir, file), "utf8"));
-  // Scoped readers run only for data changes. A version cut cannot qualify for that plan.
-  const runs = Object.entries(workflow.jobs ?? {})
-    .filter(([name]) => file !== "ci.yml" || name !== "measurement-records")
-    .flatMap(([, job]) => (job.steps ?? []).map((step) => withoutComments(step.run ?? "")));
+  // A step that runs on pushes only proves nothing about a pull request.
+  const runs = Object.values(workflow.jobs ?? {})
+    .flatMap((job) => job.steps ?? [])
+    .filter((step) => !String(step.if ?? "").includes("github.event_name == 'push'"))
+    .map((step) => withoutComments(step.run ?? ""));
   const on = workflow.on ?? workflow[true] ?? {};
   const triggers = typeof on === "string" ? [on] : Array.isArray(on) ? on : Object.keys(on);
   return { runs, pullRequest: triggers.includes("pull_request") };

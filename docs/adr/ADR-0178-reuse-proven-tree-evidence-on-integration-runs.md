@@ -15,6 +15,11 @@ Amended 2026-12-23 (owner order, #4947): on `dev` the unit of reuse is one job o
 Amended 2026-12-23 (#4947): a release pull request builds the release files and the tag run takes them
 over (D10), and a coverage job may restore what the project's Mac measured (switched off, D1).
 
+Amended 2027-01-01: `ci.yml` is one pipeline without plans. The `dev` run no longer reuses the CI
+verdict of a pull request, and the hotfix lane is no longer a leaner proof. The sections below that
+describe that reuse are history; the release's reuse of qualification runs and of the npm root is
+unchanged.
+
 ## Amends
 
 - [ADR-0135](ADR-0135-deterministic-dev-delivery-and-keiko-for-quality.md): the required matrix that
@@ -453,15 +458,8 @@ entry points. A schedule or manual full control still allocates the real Mac run
 
 ### Owner change, 2026-12-28 — one plan on the integration base
 
-[The check contract](../qa/test-concept.md) assigns a check to each measured input.
-Use the base checkout and the verified merge parents. A correction belongs to its
-measured PR and current base. A positive omission is event-specific. It never
-becomes reusable evidence on its own. A version cut carries the independently
-reproduced mechanical difference on a measured dev base. No product test is
-admitted by a branch name or by changing only the version of the root manifest.
-Every omitted job needs a positive decision and the current required verdict
-checks all running jobs. The owner switch `KEIKO_CI_FULL_TESTS` restores full
-admission, including hotfixes and correction heads.
+Withdrawn on 2027-01-01 with the single pipeline: every pull request runs the whole of
+`.github/workflows/ci.yml`, and no plan selects checks from the changed paths.
 
 ## Consequences
 

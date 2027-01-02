@@ -9,11 +9,21 @@ const workflow = parse(
 );
 
 describe("CI provenance authority", () => {
-  it.each(["build-scan-sbom-smoke", "firefox-smoke", "webkit-smoke", "ui", "ui-journeys"])(
-    "%s executes candidate code without OIDC or attestation authority",
+  const readOnly = ["read"];
+
+  it("grants no job anything unless it asks for it", () => {
+    expect(workflow.permissions).toEqual({});
+  });
+
+  // Every job but the attesting one runs code of the change.
+  it.each(Object.keys(workflow.jobs).filter((id) => id !== "sbom-provenance"))(
+    "%s executes candidate code without OIDC, attestation or write authority",
     (id) => {
-      expect(workflow.jobs[id].permissions).toEqual({ contents: "read" });
-      expect(workflow.jobs[id].steps.some((step) => step.uses?.startsWith("actions/attest@"))).toBe(
+      const job = workflow.jobs[id];
+      expect(job.permissions).toBeDefined();
+      for (const level of Object.values(job.permissions)) expect(readOnly).toContain(level);
+      expect(job.permissions).not.toHaveProperty("id-token");
+      expect((job.steps ?? []).some((step) => step.uses?.startsWith("actions/attest@"))).toBe(
         false,
       );
     },
@@ -22,7 +32,7 @@ describe("CI provenance authority", () => {
   it("attests only trusted push artifacts without executing repository code", () => {
     const job = workflow.jobs["sbom-provenance"];
     expect(job.if).toBe("${{ github.event_name == 'push' }}");
-    expect(job.needs).toEqual(["build-scan-sbom-smoke", "ui"]);
+    expect(job.needs).toEqual(["secret-scan", "build-scan-sbom-smoke", "ui"]);
     expect(job.permissions).toEqual({
       actions: "read",
       attestations: "write",

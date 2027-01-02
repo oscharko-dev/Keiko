@@ -12,42 +12,7 @@ import { isDeepStrictEqual } from "node:util";
 
 const HOTFIX_BRANCH_PREFIX = "hotfix/";
 
-/** The jobs the full matrix runs and the hotfix lane does not. docs/qa/hotfix-lane.md says why. */
-export const HOTFIX_SKIPPED_JOB_NAMES = Object.freeze([
-  "Repository lint (1/2)",
-  "Repository lint (2/2)",
-  "Coverage suite (keiko-ui)",
-  "Coverage and SonarCloud",
-  "Coverage shard (packages 1/6)",
-  "Coverage shard (packages 2/6)",
-  "Coverage shard (packages 3/6)",
-  "Coverage shard (packages 4/6)",
-  "Coverage shard (packages 5/6)",
-  "Coverage shard (packages 6/6)",
-  "Coverage shard (scripts 1/3)",
-  "Coverage shard (scripts 2/3)",
-  "Coverage shard (scripts 3/3)",
-  "Firefox smoke (shard 1/2)",
-  "Firefox smoke (shard 2/2)",
-  "WebKit smoke (shard 1/2)",
-  "WebKit smoke (shard 2/2)",
-]);
-
 /** The name of the job that proves a hotfix; a run that lacks its success is no hotfix evidence. */
-export const HOTFIX_LANE_JOB_NAME = "Hotfix lane";
-
-/** The cross-platform legs a hotfix runs: the macOS proof and the Windows install smoke. */
-export const HOTFIX_CROSS_PLATFORM_EXCLUDE = Object.freeze([
-  Object.freeze({ os: "macos-latest", leg: "install" }),
-  Object.freeze({ os: "macos-latest", leg: "install-optional" }),
-  Object.freeze({ os: "windows-latest", leg: "full" }),
-  Object.freeze({ os: "windows-latest", leg: "install-optional" }),
-]);
-
-export const FULL_CROSS_PLATFORM_EXCLUDE = Object.freeze([
-  Object.freeze({ os: "macos-latest", leg: "install" }),
-  Object.freeze({ os: "macos-latest", leg: "install-optional" }),
-]);
 
 const WORKSPACE_SOURCE = /^packages\/keiko-[a-z][a-z0-9-]*\/src\/[^\0]+$/u;
 const WORKSPACE_MANIFEST = /^packages\/keiko-[a-z][a-z0-9-]*\/package\.json$/u;
@@ -256,15 +221,4 @@ export function classifyHotfixChange(changes, inspect) {
     if (reason !== undefined) refused.push({ path: change.path, reason });
   }
   return refused.length === 0 ? { admitted: true } : { admitted: false, refused };
-}
-
-/**
- * Lint and test inputs of the lane: the changed code files that still exist.
- * @param {readonly string[]} paths
- * @param {(path: string) => boolean} exists
- * @returns {{ lint: string[], related: string[] }}
- */
-export function hotfixLaneInputs(paths, exists) {
-  const code = paths.filter((path) => /\.(?:[cm]?[jt]sx?)$/u.test(path) && exists(path));
-  return { lint: code, related: code };
 }

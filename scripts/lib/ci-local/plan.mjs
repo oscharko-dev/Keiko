@@ -23,24 +23,12 @@ export const X64_ONLY_LEGS = Object.freeze([
 ]);
 
 /**
- * Steps whose answer is known without running them. `verified-tree` asks GitHub whether an earlier
- * run already proved this tree; a local run always measures, so the answer is no.
+ * Jobs GitHub leaves to the night on a pull request into dev. A local run takes them, so that a green
+ * run here has measured macOS too; off an Apple silicon Mac they are reported as not answered.
  */
-export const DECLARED_STEPS = Object.freeze([
-  {
-    workflow: "ci.yml",
-    job: "verified-tree",
-    step: "resolve",
-    outputs: { "tree-verified": "false" },
-  },
-  // `mac-proof` and `mac-smoke-proof` ask whether the signed proof of a Mac may answer a leg; a
-  // local run runs the leg.
-  ...["mac-proof", "mac-smoke-proof"].map((job) => ({
-    workflow: "ci.yml",
-    job,
-    step: "decide",
-    outputs: { covered: "[]", open: "[]" },
-  })),
+export const LOCAL_MAC_JOBS = Object.freeze([
+  { workflow: "ci.yml", job: "mac-hosted-secure-read" },
+  { workflow: "ci.yml", job: "mac-hosted-smoke" },
 ]);
 
 /** Repository commands that answer part of what a step only GitHub can run would have answered. */
@@ -51,19 +39,6 @@ export const STAND_INS = Object.freeze([
     step: "sonar-pull-request-scope",
     name: "New-code coverage at the SonarCloud threshold",
     run: "npm run check:coverage:new-code",
-  },
-]);
-
-/**
- * Commands whose verdict depends on the processor, and what answers part of them elsewhere: the
- * editor evidence records compressed sizes, which can differ between machines for the same file.
- */
-export const X64_ONLY_COMMANDS = Object.freeze([
-  {
-    command: "npm run check:editor-release-evidence",
-    name: "Editor release evidence without its compressed sizes",
-    script: "scripts/check-editor-evidence-origin.mjs",
-    run: "node scripts/check-editor-evidence-origin.mjs",
   },
 ]);
 
@@ -245,16 +220,14 @@ function stepLabel(step) {
 }
 
 /** Marks a step this machine cannot answer, with what answers part of it instead. */
-function unavailableHere(step, host) {
+function unavailableHere(step) {
   const unknown = unknownSetting(step, STEP_SETTINGS);
   if (unknown !== undefined) return { unavailable: `the step setting ${unknown}` };
   const command = step.run?.trim();
   if (PULL_REQUEST_TEXT_COMMANDS.has(command)) {
     return { unavailable: "the pull request's title and text" };
   }
-  const standIn = X64_ONLY_COMMANDS.find((entry) => entry.command === command);
-  if (standIn === undefined || host.containerArch === "x64") return {};
-  return { unavailable: "an x64 processor", standIn };
+  return {};
 }
 
 /** The steps of a repository action with its inputs, or why they cannot stand for it. */
@@ -279,7 +252,7 @@ function resolveSteps(steps, environment) {
   return steps.map((step) => ({
     ...step,
     label: stepLabel(step),
-    ...unavailableHere(step, environment.host),
+    ...unavailableHere(step),
     ...(step.uses?.startsWith("./") ? actionSteps(step, environment) : {}),
   }));
 }
@@ -361,7 +334,6 @@ function legOf(workflow, id, leg, context) {
     prepared: steps.some((step) => step.run?.trim() === INSTALL_COMMAND),
     // A hosted runner allows user namespaces only after this action; so does the container.
     sandbox: steps.some((step) => step.action === SANDBOX_ACTION),
-    declared: register(DECLARED_STEPS, workflow.file, id),
     standIns: register(STAND_INS, workflow.file, id),
     ...placement(job, leg, context.host),
   };
@@ -453,7 +425,10 @@ function planLegs(workflow, id, finished, environment) {
     return wholeJob(workflow, id, `reads what ${unanswered.join(", ")} could not answer here`);
   }
   const undecided = missing.length > 0 && dependsOnUnchecked(definition.if, missing);
-  if (!undecided && !evaluateCondition(definition.if, scope)) return [];
+  const local = LOCAL_MAC_JOBS.some(
+    ({ workflow: file, job }) => file === workflow.file && job === id,
+  );
+  if (!local && !undecided && !evaluateCondition(definition.if, scope)) return [];
   if (missing.length > 0) {
     return wholeJob(workflow, id, `waits for ${missing.join(", ")}, not checked here`);
   }

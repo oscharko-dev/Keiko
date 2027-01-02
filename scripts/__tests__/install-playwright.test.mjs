@@ -1,5 +1,6 @@
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
+import { parse } from "yaml";
 import { describe, expect, it, vi } from "vitest";
 
 import {
@@ -171,15 +172,22 @@ function workflowText(name) {
 describe("the browser jobs of the pull-request workflow", () => {
   const workflow = workflowText("ci.yml");
 
+  const installSteps = Object.values(parse(workflow).jobs).flatMap((job) =>
+    job.steps
+      .filter((step) => step.run?.includes("node scripts/install-playwright.mjs"))
+      .map((step) => ({ step, job })),
+  );
+
   it("install their browsers through this script only", () => {
     expect(workflow).not.toContain("playwright install");
-    expect(workflow.match(/node scripts\/install-playwright\.mjs \w+/gu)).toHaveLength(5);
+    expect(installSteps).toHaveLength(5);
   });
 
   it("bound each install step well below the job limit", () => {
-    const steps = workflow.match(/timeout-minutes: 15\n +run: node scripts\/install-playwright/gu);
-
-    expect(steps).toHaveLength(4);
+    for (const { step, job } of installSteps) {
+      expect(step["timeout-minutes"]).toBeLessThanOrEqual(15);
+      expect(step["timeout-minutes"]).toBeLessThan(job["timeout-minutes"]);
+    }
   });
 });
 

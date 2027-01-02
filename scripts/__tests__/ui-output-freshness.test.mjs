@@ -156,19 +156,6 @@ describe("the static UI export is judged only when it was built from the present
     expect(run("--before")).toBe(1);
   });
 
-  it("is asked by the local stand-in for the release evidence before it measures", () => {
-    const root = builtCheckout();
-    write(root, "docs/release/1209-bundle-evidence.json", "{}");
-    write(root, "packages/keiko-ui/src/app/page.tsx", "export default 2;");
-    const result = spawnSync(
-      process.execPath,
-      [join(repoRoot, "scripts/check-editor-evidence-origin.mjs")],
-      { cwd: root, encoding: "utf8" },
-    );
-    expect(result.status).toBe(1);
-    expect(result.stderr).toContain("was not built from the present sources");
-  });
-
   it.each([
     ["asks about the export for the static-export scan", ["--require-static-export"], 1, ""],
     ["does not ask when the wrapped check reads no export", ["--other"], 7, "--other"],

@@ -222,9 +222,9 @@ function validateCiWorkflow(source) {
       "required ci must run diff-scoped semantic duplication",
     ],
     ["- secret-scan", "required ci must aggregate the secret scan"],
-    ["- semantic-duplication", "required ci must aggregate semantic duplication"],
+    ["- quality", "required ci must aggregate semantic duplication"],
     [
-      "- run: npm run check:external-quality-config",
+      "npm run check:external-quality-config",
       "required ci must execute check:external-quality-config",
     ],
   ];

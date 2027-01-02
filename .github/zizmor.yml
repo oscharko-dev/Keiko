@@ -6,41 +6,6 @@
 # lines, re-run `zizmor .` locally: a shifted line either drops the ignore (the gate fails
 # loudly) or, rarely, points at different code (re-verify the reasoning still applies).
 rules:
-  cache-poisoning:
-    ignore:
-      # The four coverage jobs added by Issue #2704 (coverage-packages, coverage-ui,
-      # coverage-scripts, coverage-sonar) restore caches. None of them publishes, signs, or attests
-      # anything - all four hold contents: read, and coverage-sonar additionally actions: read
-      # (#4796) to download the proving run's coverage artifacts; a read-only token cannot sign,
-      # publish or write anything. Every ci.yml job that DOES hold
-      # signing-relevant permissions (currently build-scan-sbom-smoke and ui, both
-      # attestations: write / id-token: write for artifact attestations) uses no cache at all and
-      # keeps package-manager-cache: false, same as release.yml and portable-assets.yml - so there
-      # is no privileged consumer for a cache poisoned here.
-      # Each cached artifact is also re-verified AFTER restore, so a poisoned entry cannot be used
-      # even inside the job that restored it: the npm download cache is re-verified per package
-      # against the lockfile by `npm ci --ignore-scripts` (node_modules is never cached), and the
-      # USearch runtime and the Sonar Scanner CLI archive are re-verified against their pinned
-      # SHA-256 values by provision-usearch.mjs and by an explicit `sha256sum --check` that fails
-      # the job closed.
-      # Only the save-capable `actions/cache` needs an entry; the three `actions/cache/restore`
-      # steps in the measuring jobs are not flagged, because a job that cannot write a cache cannot
-      # poison one.
-      # These anchors are LINE NUMBERS, so any edit that inserts a line above one of them silently
-      # invalidates it and the required `zizmor` job goes red on an unrelated pull request. That is
-      # not hypothetical - it is how this file last broke. `npm run check:zizmor-anchors` verifies
-      # every anchor still points at a save-capable cache step and prints the corrected numbers,
-      # locally, before the push.
-      # The two anchors this block previously carried (ci.yml:63, ci.yml:172) were verified dead
-      # before removal: `zizmor` reports zero cache-poisoning findings for the pre-#2704 ci.yml with
-      # no ignore list at all.
-      # USearch runtime: coverage-packages, coverage-ui, coverage-scripts
-      - ci.yml:1088
-      - ci.yml:1234
-      - ci.yml:1363
-      # coverage-sonar: npm download cache (the one job that saves it), Sonar Scanner CLI archive
-      - ci.yml:1588
-      - ci.yml:1793
   dangerous-triggers:
     ignore:
       # ADR-0161: the infrastructure-signature observer must see runs that have already completed, and
@@ -71,7 +36,7 @@ rules:
       # checks out `dev` explicitly (never the triggering run's head), reads of the triggering run
       # only whether it is this repository's own and no pull request's, runs only committed repository
       # code and holds no secret. Its only write grant is `issues: write`, used for one fixed issue.
-      - process-control.yml:19
+      - process-control.yml:18
       # #5023: a published release is checked for coherence once Release has completed, and
       # `workflow_run` is the trigger that fires after the whole run. It is not the classic misuse.
       # On `workflow_run` every job that runs requires a release dispatch of this repository whose

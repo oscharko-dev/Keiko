@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
+import { parse } from "yaml";
 import { describe, expect, it } from "vitest";
 
 const here = dirname(fileURLToPath(import.meta.url));
@@ -46,8 +47,24 @@ describe("zizmor workflow job", () => {
     expect(jobBlock).toContain("persist-credentials: false");
   });
 
-  it("documents the cache-poisoning ignore with why ci.yml has no privileged cache consumer", () => {
-    expect(config).toMatch(/cache-poisoning:\n\s+ignore:\n(\s+#[^\n]+\n)+\s+- ci\.yml:\d+/u);
+  // The ignore accepted caches that ci.yml saved. It saves none now, so the acceptance stays gone: a
+  // new saving step needs its own documented justification, and an attesting job restores no cache.
+  it("keeps no cache-poisoning ignore while ci.yml saves no cache", () => {
+    expect(config).not.toMatch(/cache-poisoning:/u);
+    const ci = parse(readFileSync(resolve(repoRoot, ".github/workflows/ci.yml"), "utf8"));
+    for (const [id, job] of Object.entries(ci.jobs)) {
+      const uses = job.steps.map((step) => String(step.uses ?? ""));
+      expect(
+        uses.filter((action) => action.startsWith("actions/cache@")),
+        id,
+      ).toEqual([]);
+      if (job.permissions?.attestations === "write") {
+        expect(
+          uses.filter((action) => action.startsWith("actions/cache")),
+          id,
+        ).toEqual([]);
+      }
+    }
   });
 
   it("carries no misfeature ignore since the MSVC GITHUB_ENV steps were removed", () => {
