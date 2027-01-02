@@ -1,4 +1,4 @@
-import type { UpdatePreflightReport } from "@oscharko-dev/keiko-contracts";
+import type { PackageSourceCause, UpdatePreflightReport } from "@oscharko-dev/keiko-contracts";
 
 export interface UpdateResult {
   readonly result: "current" | "update-available" | "blocked" | "could-not-check";
@@ -7,15 +7,43 @@ export interface UpdateResult {
   readonly nextStep?: string;
 }
 
+// The same causes and words as the update window's notice.
+const SOURCE_CAUSES: Readonly<Record<PackageSourceCause, string>> = {
+  "login-missing":
+    "Set up access to the package source. Enter your credentials or ask IT to do it.",
+  "login-rejected":
+    "Sign-in to the package source expired or wrong. Renew your credentials or ask IT to do it.",
+  "access-denied":
+    "No access to a package. Ask the administrator of your package source for read access.",
+  unreachable: "The package source cannot be reached. Check your network or VPN and try again.",
+  "certificate-unknown":
+    "The package source's certificate is unknown. Ask IT to install the company certificate.",
+  "certificate-invalid":
+    "The package source's certificate is not valid. It has expired or does not match the address. Pass the details to IT.",
+  "login-unusable":
+    "Add an access token for the package source. Your password is too short, incomplete or unreadable. IT can give you a token.",
+};
+
+function sourceReason(report: UpdatePreflightReport): string | undefined {
+  const cause = report.packageSourceCause;
+  if (cause === undefined) return undefined;
+  const status = report.packageSourceHttpStatus;
+  const answered = status === undefined ? "" : ` (HTTP ${String(status)})`;
+  return `${SOURCE_CAUSES[cause]}${answered}`;
+}
+
 function failedCheck(report: UpdatePreflightReport): UpdateResult {
   const portable = report.registryStatus === "not-used";
   const source = portable ? "GitHub Releases" : (report.registryHost ?? "configured npm registry");
   const nextStep = "Check access to the source, then run `keiko update check`.";
+  const reason = sourceReason(report);
   return {
     result: "could-not-check",
     source,
     nextStep,
-    message: `Could not check for updates using ${source}. ${nextStep}`,
+    message: [`Could not check for updates using ${source}.`, reason, nextStep]
+      .filter((part) => part !== undefined)
+      .join(" "),
   };
 }
 
