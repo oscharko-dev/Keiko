@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { workspaceStorageArgs } from "./support/workspace-storage.js";
 import { cleanupEditorWorkspaces, createGitEditorWorkspace } from "./support/editorWorkspace.js";
 import { expect, test, type Page, type Route } from "@playwright/test";
@@ -160,6 +161,16 @@ async function interceptGovernedMergeRoutes(page: Page, ledger: RouteLedger): Pr
 
 const GIT_WINDOW_ID = "issue-478-governed-git";
 
+// Merge acts on a server: the Git window keeps it disabled for a repository without a remote. Every
+// governed route is intercepted, so the reserved address is never contacted.
+function createMergeWorkspace(): string {
+  const { root } = createGitEditorWorkspace();
+  execFileSync("git", ["remote", "add", "origin", "https://git.invalid/keiko/merge-fixture.git"], {
+    cwd: root,
+  });
+  return root;
+}
+
 async function seedGitWindow(page: Page, root: string): Promise<void> {
   const project = await page.request.post("/api/projects", {
     headers: { "X-Keiko-CSRF": "1" },
@@ -200,7 +211,7 @@ function ensureEvidenceDir(): void {
 }
 
 test("the Git window opens its Merge pane from a registered checkout", async ({ page }) => {
-  await seedGitWindow(page, createGitEditorWorkspace().root);
+  await seedGitWindow(page, createMergeWorkspace());
   await page.goto("/");
   const git = page.locator(`[data-window-id="${GIT_WINDOW_ID}"]`);
   await expect(git.getByRole("button", { name: "Branch: main" })).toBeVisible();
@@ -226,7 +237,7 @@ function artifactPath(name: ArtifactName): string {
 
 async function openGovernedMergeWindow(page: Page, ledger: RouteLedger): Promise<string> {
   await interceptGovernedMergeRoutes(page, ledger);
-  const { root } = createGitEditorWorkspace();
+  const root = createMergeWorkspace();
   await seedGitWindow(page, root);
   await page.goto("/");
   const git = page.locator(`[data-window-id="${GIT_WINDOW_ID}"]`);
