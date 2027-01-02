@@ -1231,9 +1231,7 @@ describe("weakly supported citations", () => {
           knowledgeCitations: {
             open: (): void => undefined,
             base: (): number => 1,
-            passages: () => [
-              { reference: followUp, excerpt: "Upload the build.", shortened: false },
-            ],
+            passages: () => [{ reference: followUp, excerpt: "Upload the build." }],
           },
         }),
       },
