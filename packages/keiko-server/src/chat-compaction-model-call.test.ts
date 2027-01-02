@@ -75,32 +75,35 @@ describe("bounded compaction model calls", () => {
 
 describe("scheduled chat summaries", () => {
   const chats = ["a", "b", "c", "d"];
-  const claimAll = (): ReturnType<typeof claimChatSummarySlot>[] =>
-    chats.map((chat) => claimChatSummarySlot(chat));
+  const slot = (chat: string): Exclude<ReturnType<typeof claimChatSummarySlot>, string> => {
+    const claimed = claimChatSummarySlot(chat);
+    if (typeof claimed === "string") throw new Error(`no slot: ${claimed}`);
+    return claimed;
+  };
   const cancelAll = (): void => {
     for (const chat of [...chats, "e"]) cancelScheduledChatSummary(chat);
   };
 
-  it("lets a newer summary replace its chat's waiting one while every slot is taken", () => {
-    const first = claimAll();
-    expect(claimChatSummarySlot("e")).toBeUndefined();
-    const newer = claimChatSummarySlot("a");
-    expect(first[0]?.signal.aborted).toBe(true);
-    expect(newer?.signal.aborted).toBe(false);
-    expect(first[1]?.signal.aborted).toBe(false);
-    // The replaced call releasing late must not free its successor's slot.
-    first[0]?.release();
-    expect(claimChatSummarySlot("e")).toBeUndefined();
-    newer?.release();
-    expect(claimChatSummarySlot("e")).toBeDefined();
+  it("leaves a running summary alone when its chat gets a newer turn", () => {
+    const running = slot("a");
+    expect(claimChatSummarySlot("a")).toBe("running");
+    expect(running.signal.aborted).toBe(false);
+    running.release();
+    expect(slot("a").signal.aborted).toBe(false);
+    cancelAll();
+  });
+
+  it("holds one slot per chat and reports when all are taken", () => {
+    for (const chat of chats) slot(chat);
+    expect(claimChatSummarySlot("e")).toBe("full");
     cancelAll();
   });
 
   it("frees the slot and stops the call when the chat is gone", () => {
-    const first = claimAll();
+    const claimed = chats.map(slot);
     cancelScheduledChatSummary("b");
-    expect(first[1]?.signal.aborted).toBe(true);
-    expect(claimChatSummarySlot("e")).toBeDefined();
+    expect(claimed[1]?.signal.aborted).toBe(true);
+    expect(slot("e").signal.aborted).toBe(false);
     cancelAll();
   });
 });

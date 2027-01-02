@@ -397,15 +397,6 @@ async function enrichWithAnswers(
   return { summary: requireModelSummary(evidence, 2) };
 }
 
-it("keeps no raw answer in fields it did not ask for", async () => {
-  expect(INVENTED_FIELDS_ANSWER.length).toBeGreaterThan(1_200);
-
-  const { summary } = await enrichWithAnswers([INVENTED_FIELDS_ANSWER]);
-
-  expect(summary.status).toBe("invalid");
-  expect(summary.content).not.toContain("source_turns");
-});
-
 it.each([
   ["plain text", (text: string): string => text],
   ["the content field", (text: string): string => JSON.stringify({ content: text })],
@@ -429,6 +420,87 @@ it.each([
   expect(summary).toMatchObject({ status: "valid", validationState: "redacted" });
   expect(summary.content.length).toBeLessThanOrEqual(1_200);
   expect(summary.content.endsWith(ending)).toBe(true);
+});
+
+// The recorded Mac run: a later turn had stored a longer checkpoint before the summary of the
+// shorter one arrived, and four of five usable summaries were thrown away.
+it("keeps a summary that a later turn has already moved past", async () => {
+  const history = createInMemoryUiStore();
+  const path = mkdtempSync(join(tmpdir(), "keiko-summary-later-"));
+  history.createProject(path, "Summary fixture");
+  const chatId = history.createChat(path, "Summary fixture", MODEL_ID).id;
+  const source = [0, 1, 2, 3].map((index) =>
+    history.createMessage({
+      chatId,
+      role: index % 2 === 0 ? "user" : "assistant",
+      content: `Turn ${String(index)}`,
+      timestamp: index + 1,
+      runId: undefined,
+      workflowId: undefined,
+      workflowStatus: undefined,
+      shortResult: undefined,
+      taskType: undefined,
+    }),
+  );
+  const coverage = (
+    through: number,
+  ): NonNullable<ContextCompactionRecord["conversationCoverage"]> => ({
+    version: 1,
+    throughMessageId: source[through]?.id ?? "",
+    historyRevision: history.chatHistoryRevision(chatId),
+    contextWindowTokens: 4096,
+  });
+  history.writeChatContinuityCheckpoint(
+    chatId,
+    { ...compactionRecord(), itemsBefore: 4, conversationCoverage: coverage(3) },
+    undefined,
+  );
+  try {
+    await enrichChatCompactionWithModelSummary(
+      { ...deps(createInMemoryEvidenceStore(), structuredSummaryModel([])), store: history },
+      {
+        ...defaultEnrichmentInput(),
+        chatId,
+        compaction: { ...compactionRecord(), conversationCoverage: coverage(1) },
+      },
+    );
+    const stored = history.readChatContinuityCheckpoint(chatId)?.record;
+    expect(stored?.itemsBefore).toBe(4);
+    expect(stored?.modelSummary).toMatchObject({ status: "valid", coveredItems: 2 });
+  } finally {
+    history.close();
+    rmSync(path, { recursive: true, force: true });
+  }
+});
+
+// The stored setup of the Mac run: the model's structured output is known, the request flag is not.
+it("asks a model with known structured output for the response format", async () => {
+  const calls: GatewayRequest[] = [];
+  const base = deps(createInMemoryEvidenceStore(), structuredSummaryModel(calls), false);
+  const config = base.config ?? gatewayConfig(false);
+  await enrichChatCompactionWithModelSummary(
+    {
+      ...base,
+      config: {
+        ...config,
+        capabilities: (config.capabilities ?? []).map((capability) => ({
+          ...capability,
+          structuredOutput: true,
+        })),
+      },
+    },
+    defaultEnrichmentInput(),
+  );
+  expect(requireFirstRequest(calls).responseFormat?.type).toBe("json_schema");
+});
+
+it("keeps an answer in other fields as readable text, shortened between entries", async () => {
+  const { summary } = await enrichWithAnswers([INVENTED_FIELDS_ANSWER]);
+
+  expect(summary).toMatchObject({ status: "valid" });
+  expect(summary.content).toContain("- Punkt 0: Lagerhaltung");
+  expect(summary.content.length).toBeLessThanOrEqual(1_200);
+  expect(summary.content.endsWith("Abrechnung")).toBe(true);
 });
 
 it("joins a discarded background summary to the shared absent-correlation marker", async () => {

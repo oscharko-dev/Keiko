@@ -89,9 +89,9 @@ export async function callChatCompactionModel(
   }
 }
 
-// One background summary per chat, at most this many at a time. A newer turn supersedes the older
-// summary of its chat, whose result the changed history would discard anyway, so a call waiting out
-// a rate limit never holds a slot that a current one needs.
+// One background summary per chat, at most this many at a time. A running one is left to finish: its
+// result still holds after later turns, and a call waiting out a rate limit holds only its own chat's
+// slot.
 const MAX_SCHEDULED_SUMMARIES = 4;
 const scheduledSummaries = new Map<string, AbortController>();
 
@@ -100,15 +100,15 @@ export interface ChatSummarySlot {
   readonly release: () => void;
 }
 
-/** Stops the chat's scheduled summary: a newer one replaces it, or the chat is gone. */
+/** Stops the chat's scheduled summary when the chat is gone. */
 export function cancelScheduledChatSummary(chatId: string): void {
   scheduledSummaries.get(chatId)?.abort();
   scheduledSummaries.delete(chatId);
 }
 
-export function claimChatSummarySlot(chatId: string): ChatSummarySlot | undefined {
-  cancelScheduledChatSummary(chatId);
-  if (scheduledSummaries.size >= MAX_SCHEDULED_SUMMARIES) return undefined;
+export function claimChatSummarySlot(chatId: string): ChatSummarySlot | "running" | "full" {
+  if (scheduledSummaries.has(chatId)) return "running";
+  if (scheduledSummaries.size >= MAX_SCHEDULED_SUMMARIES) return "full";
   const controller = new AbortController();
   scheduledSummaries.set(chatId, controller);
   return {

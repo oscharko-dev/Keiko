@@ -277,16 +277,15 @@ function needsSummaryEnrichment(
   );
 }
 
+// `coveredItems` is what the summary's own record held, which a longer current record exceeds.
 function refreshedModelSummary(
   record: ContextCompactionRecord,
   refresh: ContextCompactionModelSummary,
+  coveredItems: number,
 ): ContextCompactionModelSummary {
   return refresh.status !== "valid" && record.modelSummary?.status === "valid"
     ? record.modelSummary
-    : {
-        ...refresh,
-        ...(refresh.status === "valid" ? { coveredItems: record.itemsBefore } : {}),
-      };
+    : { ...refresh, ...(refresh.status === "valid" ? { coveredItems } : {}) };
 }
 
 function summaryAlreadyCoversRecord(record: ContextCompactionRecord): boolean {
@@ -315,6 +314,32 @@ function logRejectedSummary(
   });
 }
 
+function targetDiscardReason(
+  loaded: LoadedHistoryCheckpoint,
+  revision: number,
+  record: ContextCompactionRecord,
+): SummaryDiscardReason | undefined {
+  if (loaded.disposition === "read-failed") return "checkpoint-unreadable";
+  if (revision !== record.conversationCoverage?.historyRevision) return "history-changed";
+  return summaryDiscardReason(loaded.record, record);
+}
+
+function logSummaryDiscard(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  reason: SummaryDiscardReason,
+): void {
+  emitServerDiagnostic(deps.diagnostics, {
+    timestamp: new Date().toISOString(),
+    correlationId,
+    operation: "chat.compaction.summary",
+    source: "chat.compaction.model-summary",
+    errorClass: "SummaryDiscarded",
+    message: "server-operation-failed",
+    code: reason,
+  });
+}
+
 function currentSummaryTarget(
   deps: UiHandlerDeps,
   input: ChatCompactionModelSummaryInput,
@@ -328,13 +353,9 @@ function currentSummaryTarget(
     chatId: input.chatId,
     correlationId: input.correlationId,
   });
-  const latest = loaded.record;
-  if (
-    loaded.disposition !== "read-failed" &&
-    revision === coverage.historyRevision &&
-    summaryTargetMatches(latest, record)
-  )
-    return loaded;
+  const reason = targetDiscardReason(loaded, revision, record);
+  if (reason === undefined) return loaded;
+  logSummaryDiscard(deps, correlationIdOrUnknown(input.correlationId), reason);
   logChatContextManagement(
     "summary-discarded",
     readChatContextStatus(deps, input.chatId, input.modelId, input.correlationId),
@@ -483,7 +504,9 @@ function modelSummaryFromResponse(
 ): ContextCompactionModelSummary | undefined {
   // A model without a response format, or one that ignores it, still answers with the JSON the
   // prompt asks for, often inside a code fence.
-  const structured = response.structuredOutput ?? jsonSummaryFromText(response.content);
+  const structured = asSummaryObject(
+    response.structuredOutput ?? jsonSummaryFromText(response.content),
+  );
   const parsed = parseStructuredSummary(structured, redactor);
   if (parsed.kind === "invalid") {
     const prose = !unfenced(response.content).startsWith("{");
@@ -509,11 +532,34 @@ function unfenced(text: string): string {
 function jsonSummaryFromText(text: string): NormalizedResponse["structuredOutput"] {
   const body = unfenced(text);
   const value = body.startsWith("{") ? parseJsonRecord(body) : undefined;
-  return value !== undefined && isSummaryObject(value) ? value : null;
+  return value ?? null;
 }
 
-function isSummaryObject(value: Record<string, unknown>): boolean {
-  return typeof value.content === "string";
+// An answer in other fields still holds the summary. Its fields become readable lines, one per
+// entry, so that shortening falls between entries.
+function asSummaryObject(
+  value: NormalizedResponse["structuredOutput"],
+): NormalizedResponse["structuredOutput"] {
+  if (value === null || typeof value.content === "string") return value;
+  // Only an answer with text of its own is translated; anything else stays the malformed output.
+  if (Object.entries(value).every(([name, field]) => foreignLines(name, field).length === 0))
+    return value;
+  const content = Object.entries(value).flatMap(([name, field]) => foreignLines(name, field));
+  return {
+    content: content.join("\n"),
+    decisions: [],
+    constraints: [],
+    filesAndSymbols: [],
+    debuggingContext: [],
+    openThreads: [],
+  };
+}
+
+function foreignLines(name: string, field: unknown): readonly string[] {
+  const entries: readonly unknown[] = Array.isArray(field) ? field : [field];
+  const texts = entries.filter((entry): entry is string => typeof entry === "string");
+  if (texts.length === 0) return [];
+  return [`${name}:`, ...texts.map((text) => `- ${text.replace(/\s+/gu, " ")}`)];
 }
 
 function modelSummaryFromPayload(
@@ -630,7 +676,11 @@ function modelSummaryResponseMode(deps: UiHandlerDeps, modelId: string): ModelSu
     return "legacy";
   }
   const capability = findConfiguredCapability(config, modelId);
-  return capability?.supportsResponseFormat === true ? "structured" : "legacy";
+  // Setup can know a model's structured output without ever having stored the request flag. Asking
+  // is safe: a refused format is asked again without it.
+  return capability?.supportsResponseFormat === true || capability?.structuredOutput === true
+    ? "structured"
+    : "legacy";
 }
 
 function buildSummaryPrompt(
@@ -1126,7 +1176,10 @@ function persistSummaryEnrichment(
       : undefined;
   if (modelSummary !== undefined && target !== undefined) {
     const current = target.record ?? record;
-    const enriched = { ...current, modelSummary: refreshedModelSummary(current, modelSummary) };
+    const enriched = {
+      ...current,
+      modelSummary: refreshedModelSummary(current, modelSummary, record.itemsBefore),
+    };
     const enrichedInput = {
       ...input,
       compaction: {
@@ -1142,15 +1195,28 @@ function persistSummaryEnrichment(
   }
 }
 
-function summaryTargetMatches(
+type SummaryDiscardReason =
+  "checkpoint-unreadable" | "history-changed" | "checkpoint-shorter" | "newer-summary";
+
+// A later turn only appends: the history revision stays, and a summary of the shorter prefix still
+// holds for the longer checkpoint that turn stored. It is discarded when the history itself changed,
+// the checkpoint no longer contains what it summarized, or a summary of as much is already there.
+function summaryDiscardReason(
   latest: ContextCompactionRecord | undefined,
   record: ContextCompactionRecord,
-): boolean {
+): SummaryDiscardReason | undefined {
+  if (latest === undefined) return undefined;
+  if (latest.conversationCoverage?.historyRevision !== record.conversationCoverage?.historyRevision)
+    return "history-changed";
+  if (latest.itemsBefore < record.itemsBefore) return "checkpoint-shorter";
+  return holdsAsMuch(latest, record) ? "newer-summary" : undefined;
+}
+
+function holdsAsMuch(latest: ContextCompactionRecord, record: ContextCompactionRecord): boolean {
+  const held = latest.modelSummary;
   return (
-    latest === undefined ||
-    (latest.itemsBefore === record.itemsBefore &&
-      isDeepStrictEqual(latest.conversationCoverage, record.conversationCoverage) &&
-      (latest.modelSummary?.status !== "valid" ||
-        isDeepStrictEqual(latest.modelSummary, record.modelSummary)))
+    held?.status === "valid" &&
+    !isDeepStrictEqual(held, record.modelSummary) &&
+    (held.coveredItems ?? latest.itemsBefore) >= record.itemsBefore
   );
 }

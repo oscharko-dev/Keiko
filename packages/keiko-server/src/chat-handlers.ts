@@ -2461,7 +2461,8 @@ function scheduleCompactionModelSummary(
 ): void {
   if (input.compaction === undefined) return;
   const slot = claimChatSummarySlot(input.chatId);
-  if (slot === undefined) {
+  if (slot === "running") return;
+  if (slot === "full") {
     logSkippedCompactionSummary(deps, correlationId);
     return;
   }
