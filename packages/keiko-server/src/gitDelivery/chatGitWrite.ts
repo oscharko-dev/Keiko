@@ -228,6 +228,7 @@ const LOG = defineActivityLogOperation({
         "network-failure",
         "conflict",
         "precondition-failed",
+        "switch-overwrite",
         "signature-failed",
         "internal-error",
         "approval-required",

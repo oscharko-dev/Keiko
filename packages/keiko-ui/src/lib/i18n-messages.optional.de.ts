@@ -1150,6 +1150,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Branch und der Remote-Branch haben sich beide geändert. Keiko übernimmt nur Änderungen, die sich sauber anwenden lassen.",
   "chat.git.reason.branchChanged":
     "Der Branch hat sich geändert oder ein anderer Git-Vorgang lief in diesem Repository, während Keiko gearbeitet hat. Erneut fragen.",
+  "chat.git.reason.switchOverwrite":
+    "Ein Branchwechsel würde lokale Änderungen oder unversionierte Dateien überschreiben. Committe deine Änderungen oder verschiebe die betroffenen Dateien aus dem Repository. Versuche es dann erneut.",
   "chat.git.reason.gitRefused":
     "Git konnte diese Änderung nicht abschließen. Den Status des Repositorys prüfen.",
   "chat.git.reason.mergeInProgress":

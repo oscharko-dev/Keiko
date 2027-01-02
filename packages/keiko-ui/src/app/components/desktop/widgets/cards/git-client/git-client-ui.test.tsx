@@ -63,6 +63,24 @@ describe("Git mutation outcome", () => {
     expect(await screen.findByText(/Lösche dann die Sperrdatei.*index\.lock/u)).toBeInTheDocument();
   });
 
+  it("explains what blocks the switch in both languages", async () => {
+    const refused = outcome({
+      actionKind: "branch-switch",
+      status: "recovery-required",
+      executionErrorCode: "switch-overwrite",
+    });
+    show(refused);
+    expect(screen.getByTestId("git-outcome-headline")).toHaveTextContent(
+      /overwrite local changes or untracked files.*Commit.*move/u,
+    );
+    cleanup();
+    window.localStorage.setItem(I18N_STORAGE_KEY, "de");
+    show(refused);
+    expect(
+      await screen.findByText(/lokale Änderungen oder unversionierte Dateien überschreiben/u),
+    ).toBeVisible();
+  });
+
   it("announces an approval requirement politely", () => {
     show(outcome({ status: "approval-required" }));
     expect(screen.getByTestId("git-outcome-headline")).toHaveRole("status");

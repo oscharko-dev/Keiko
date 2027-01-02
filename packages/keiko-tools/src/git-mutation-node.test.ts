@@ -58,6 +58,27 @@ async function answerSigningRead(rec: SpawnRecorder, stdout: string, code = 0): 
 }
 
 describe("node git mutation adapter — governed argv reaches the spawn boundary", () => {
+  it.each([
+    [
+      "Your local changes to the following files would be overwritten by checkout:",
+      "switch-overwrite",
+    ],
+    [
+      "The following untracked working tree files would be overwritten by checkout:",
+      "switch-overwrite",
+    ],
+    ["invalid reference: target", "precondition-failed"],
+  ])("classifies a switch refusal without returning paths: %s", async (reason, errorCode) => {
+    const rec = recordingSpawn();
+    const pending = makeAdapter(rec).switchBranch({ branchName: "target" });
+    await continuePastLazyFetchGuardProbe(rec);
+    rec.child.stderr.emit("data", Buffer.from(`error: ${reason}\n\tprivate.txt\nAborting\n`));
+    rec.child.emit("close", 1, null);
+    const result = await pending;
+    expect(result).toMatchObject({ outcome: "failed", errorCode });
+    expect(JSON.stringify(result)).not.toContain("private.txt");
+  });
+
   it("spawns exactly the governed literalized `git add -- <path>` and reports success on exit 0", async () => {
     const rec = recordingSpawn();
     const ad = makeAdapter(rec);

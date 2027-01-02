@@ -3270,9 +3270,11 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           </table>
         </div>
         <p>
-          A stage, unstage, commit or branch step that meets a locked repository says that nothing
-          was changed and that waiting helps. Keiko removes a lock only when a crash of its own left
-          it. For any other lock it also names the file a person can delete once no Git is running.
+          When switching would overwrite local work, use the warning in
+          <a href="messages.html#mapping">Messages</a>. Keep the file names out of the notice. A
+          stage, unstage, commit or branch step that meets a locked repository says that nothing was
+          changed and that waiting helps. Keiko removes a lock only when a crash of its own left it.
+          For any other lock it also names the file a person can delete once no Git is running.
         </p>
         <div class="gw-ask-pair">
           <div class="gw-ask-says" lang="en">

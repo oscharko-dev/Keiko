@@ -10448,6 +10448,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "swift",
   "switch",
   "switch-failed",
+  "switch-overwrite",
   "switch-target-missing",
   "switched-off",
   "symbol",

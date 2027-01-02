@@ -101,6 +101,7 @@ describe("a Git refusal in plain words", () => {
     ["provider-rejected", "chat.git.reason.remoteRejected"],
     ["git-missing", "chat.git.reason.gitMissing"],
     ["unsafe-repository", "chat.git.reason.unsafeRepository"],
+    ["switch-overwrite", "chat.git.reason.switchOverwrite"],
     ["precondition-failed", "chat.git.reason.gitRefused"],
   ])("names a change Git refused as %s in its own sentence", (reason, sentence) => {
     const data = { operation: "git.commit", outcome: "failed", pathCount: 0, reason };

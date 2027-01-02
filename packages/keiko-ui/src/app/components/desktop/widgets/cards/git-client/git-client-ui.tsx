@@ -228,7 +228,11 @@ function localRepositoryAction(
   return LOCAL_REPOSITORY_ACTIONS.find((action) => action === kind);
 }
 
-function branchRecovery(outcome: GitMutationOutcome): "branchName" | "branchExists" | null {
+function branchRecovery(
+  outcome: GitMutationOutcome,
+): "branchName" | "branchExists" | "overwrite" | null {
+  if (outcome.actionKind === "branch-switch" && outcome.executionErrorCode === "switch-overwrite")
+    return "overwrite";
   if (outcome.actionKind !== "branch-create") return null;
   if (outcome.preflightFindingCodes?.includes("branch-already-exists")) return "branchExists";
   return outcome.executionErrorCode === "precondition-failed" ? "branchName" : null;
@@ -241,7 +245,7 @@ function branchRecovery(outcome: GitMutationOutcome): "branchName" | "branchExis
 // `locked` also says how the person ends it.
 function failureRecovery(
   outcome: GitMutationOutcome,
-): "branchName" | "branchExists" | "signing" | "busy" | "undo" | "locked" | null {
+): "branchName" | "branchExists" | "overwrite" | "signing" | "busy" | "undo" | "locked" | null {
   if (outcome.status === "blocked" && outcome.blockReason === "checkout-busy")
     return outcome.heldBy === "offered-undo" ? "undo" : "busy";
   if (outcome.status !== "recovery-required" && outcome.status !== "failed")
@@ -253,6 +257,7 @@ function failureRecovery(
 }
 
 const RECOVERY_TEXTS = {
+  overwrite: ["chat.git.reason.switchOverwrite"],
   branchName: ["gitClientWindow.ui.checkBranchName"],
   branchExists: ["gitClientWindow.ui.branchExists"],
   signing: ["gitClientWindow.ui.commitSigningRecovery"],
@@ -278,7 +283,7 @@ function outcomeCodes(
     ...(outcome.requiredApprovers ?? []).map((code) =>
       t("gitClientWindow.outcome.code.approver", { code }),
     ),
-    ...(executionErrorCode !== undefined && recovery !== "signing"
+    ...(executionErrorCode !== undefined && recovery !== "signing" && recovery !== "overwrite"
       ? [t("gitClientWindow.outcome.code.error", { code: executionErrorCode })]
       : []),
     ...(outcome.messageViolations ?? []).map((code) => t(`commitComposer.violation.${code}`)),

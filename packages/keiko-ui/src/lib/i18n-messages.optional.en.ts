@@ -1093,6 +1093,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This branch and the remote branch have both changed. Keiko only takes changes that apply cleanly.",
   "chat.git.reason.branchChanged":
     "The branch changed, or another Git operation was running in this repository, while Keiko was working. Ask again.",
+  "chat.git.reason.switchOverwrite":
+    "Switching branches would overwrite local changes or untracked files. Commit your changes or move the affected files outside the repository, then try again.",
   "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
   "chat.git.reason.mergeInProgress":
     "A merge is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",

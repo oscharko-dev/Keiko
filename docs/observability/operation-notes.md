@@ -849,6 +849,10 @@ every way Keiko itself sends is refused, not only the Git window; a run's propos
 
 ## Governed branch start
 
+`git.delivery.mutation.completed` reports `executionErrorCode: switch-overwrite` when Git refuses a
+branch switch to preserve local changes or untracked files. Only the closed code is carried.
+File names and Git output stay local.
+
 `git.delivery.mutation.completed` carries the optional closed field `startPointKind: revision` for a
 branch created at a commit or a detached HEAD rather than at a local branch, from the Git window's
 New branch dialog or from Chat. The line names neither the branch nor the commit; the field is

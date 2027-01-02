@@ -205,6 +205,7 @@ const REASON_GROUPS = {
     "head-hash-mismatch",
     "verified-commit-drifted",
   ],
+  "chat.git.reason.switchOverwrite": ["switch-overwrite"],
   // The default for every non-zero Git exit: Git refused, the repository did not move on its own.
   "chat.git.reason.gitRefused": ["precondition-failed"],
   "chat.git.reason.alreadyInitialized": ["already-initialized"],
