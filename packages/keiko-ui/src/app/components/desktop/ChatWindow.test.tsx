@@ -4114,6 +4114,46 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
     },
   );
 
+  it("keeps a model chip press when the Chat composer moves before release", () => {
+    narrowRow();
+    const model = { ...chatModelCapability("test-chat-1"), workflowEligible: true };
+    render(
+      <ChatSessionProvider
+        value={makeSession({
+          models: [model],
+          selectedModel: model.id,
+          activeChat: makeChat({ selectedModel: model.id }),
+        })}
+      >
+        <ChatWindow compact controlsNarrow workflowCompact />
+      </ChatSessionProvider>,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "Chat model: test-chat-1" });
+    const capture = vi.fn();
+    Object.defineProperty(trigger, "setPointerCapture", { value: capture });
+    const original = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    let bounds = new DOMRect(10, 10, 40, 30);
+    vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => bounds);
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: (x: number) => (x >= bounds.left && x < bounds.right ? trigger : document.body),
+    });
+    try {
+      const mouse = { pointerType: "mouse", isPrimary: true, pointerId: 7, button: 0 };
+      fireEvent.pointerDown(trigger, { ...mouse, clientX: 20, clientY: 25 });
+      bounds = new DOMRect(80, 10, 40, 30);
+      const target = capture.mock.calls.length === 0 ? document.body : trigger;
+      fireEvent.pointerUp(target, { ...mouse, clientX: 20, clientY: 25 });
+      fireEvent.click(target, { detail: 1, clientX: 20, clientY: 25 });
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(capture).toHaveBeenCalledExactlyOnceWith(7);
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(document, "elementFromPoint");
+      else Object.defineProperty(document, "elementFromPoint", original);
+    }
+  });
+
   it("opens a readable model menu without search for a short list", async () => {
     narrowRow();
     const user = userEvent.setup();

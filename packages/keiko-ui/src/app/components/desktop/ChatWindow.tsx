@@ -215,6 +215,7 @@ import { dictationCaptureSupported } from "./hooks/dictation-recorder";
 import { realtimeVoiceTransportSupported } from "./hooks/voice-rtc-transport";
 import { VoiceDictationButton, VoiceDictationComposerStatus } from "./VoiceDictation";
 import { VoiceDictationWaveform } from "./VoiceDictationWaveform";
+import { useComposerMenuPress } from "./composer/useComposerMenuPress";
 import { ComposerBar, useModelPlace } from "./composer/ComposerBar";
 import { useAssistantSpeech } from "./hooks/useAssistantSpeech";
 import { VoicePlaybackMuteButton } from "./VoicePlayback";
@@ -2753,9 +2754,14 @@ function ComposerContextControls({
     t("chat.model.menuTitle"),
   );
   const { modelName, modelTip } = composerModelNaming(status, selectedModel, t);
+  const menuPress = useComposerMenuPress(() => {
+    reportClientDiagnostic("Keiko kept a press on a moving Chat menu.", {
+      composerActivity: "composer-menu-press-kept",
+    });
+  });
 
   return (
-    <div className={COMPOSER_MODEL_GROUP_CLASS}>
+    <div className={COMPOSER_MODEL_GROUP_CLASS} {...menuPress}>
       <AttachButton model={selectedModelCapability} onFiles={onAttachFiles} />
       {inMenu ? null : (
         <div

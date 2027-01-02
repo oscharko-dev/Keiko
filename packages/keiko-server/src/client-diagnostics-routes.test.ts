@@ -323,6 +323,7 @@ describe("POST /api/diagnostics/client", () => {
     "scope-refusal-skipped-owner",
     "scope-refusal-skipped-draft",
     "scope-refusal-skipped-unproven",
+    "composer-menu-press-kept",
     "summary-draft-retained",
     "summary-draft-recovery-shown",
     "context-details-expanded",

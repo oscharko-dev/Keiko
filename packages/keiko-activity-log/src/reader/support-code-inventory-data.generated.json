@@ -3493,6 +3493,7 @@
     "keiko-ui/app/components/desktop/composer/composerClasses",
     "keiko-ui/app/components/desktop/composer/composerFiles",
     "keiko-ui/app/components/desktop/composer/svgAttachment",
+    "keiko-ui/app/components/desktop/composer/useComposerMenuPress",
     "keiko-ui/app/components/desktop/connected-folder-tool-presentation",
     "keiko-ui/app/components/desktop/connected-git-tool-presentation",
     "keiko-ui/app/components/desktop/connectedEvidenceInspection.test-fixtures",

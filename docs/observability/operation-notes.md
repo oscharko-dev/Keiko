@@ -3192,6 +3192,9 @@ composer edit already held by the canonical conversation.
 `client.composer.activity`, and "Undo" records `coding-task-draft-restored` with the same
 correlation id. Neither carries the task text.
 
+When Chat keeps a mouse press on a composer menu that moved, `client.composer.activity` records
+`composer-menu-press-kept` with its correlation id. No coordinates, labels or selection are recorded.
+
 When text was typed before the saved draft was first read, `client.composer.activity` records
 `saved-draft-joined` once both texts were joined in the composer, in Chat and in the Coding
 Workbench. A send that took the typed text first leaves only the older draft and records no join.

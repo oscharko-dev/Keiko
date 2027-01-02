@@ -8687,6 +8687,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "workspace-sync-idle",
           "workspace-sync-active",
           "workspace-sync-pull-pending",
+          "composer-menu-press-kept",
           "literal-input-preserved",
           "draft-resynchronized",
           "saved-draft-joined",
