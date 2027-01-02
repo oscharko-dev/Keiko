@@ -8436,6 +8436,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "provisioning",
   "proxied-sdp",
   "proxy-auth-required",
+  "proxy-blocked",
   "proxy-blocked-by-policy",
   "proxy-egress-failed",
   "proxy-unreachable",
