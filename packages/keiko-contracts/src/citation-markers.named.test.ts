@@ -8,7 +8,8 @@ const NAMES = new Map<number, readonly string[]>([
   [4, ["7"]],
 ]);
 
-const plain = (text: string): PlainCitationMarkers => plainCitationMarkers(text, (index) => NAMES.get(index) ?? []);
+const plain = (text: string): PlainCitationMarkers =>
+  plainCitationMarkers(text, (index) => NAMES.get(index) ?? []);
 
 describe("markers that repeat their source's name", () => {
   // The first three are answers of the customer path with a local Gemma model.
