@@ -67,6 +67,11 @@ import {
   type CommandTerminationEvidence,
   type SpawnFn,
 } from "./exec.js";
+import {
+  createSignInWatch,
+  SIGN_IN_TRACE_ENV,
+  withoutSignInTrace,
+} from "./git-push-sign-in-watch.js";
 import { type CommandResult, type SandboxPolicy } from "./types.js";
 
 export interface NodeGitPublishAdapterDeps {
@@ -217,6 +222,16 @@ async function runPushExec(
   return (await runPush(ctx, argv)).exec;
 }
 
+// A push that ran out of time while Git waited for the sign-in is not a network fault.
+function namingSignIn(
+  exec: GitPublishExecResult,
+  signIn: ReturnType<typeof createSignInWatch>,
+): GitPublishExecResult {
+  return exec.errorCode === "timeout" && signIn.waiting()
+    ? { ...exec, rejectionReason: "sign-in-waiting" }
+    : exec;
+}
+
 function runPublishGit(
   ctx: RunContext,
   argv: readonly string[],
@@ -239,7 +254,11 @@ function runPublishGit(
 // branch's current upstream all spawn through it, with the same sandbox, rules and evidence.
 // Git reports pack progress only after negotiating with the peer. Keep a single bit across
 // timeout teardown, when the command supervisor deliberately discards all captured output.
-function observeTransfer(ctx: RunContext, transfer: { started: boolean }): RunContext {
+function observeTransfer(
+  ctx: RunContext,
+  transfer: { started: boolean },
+  signIn: ReturnType<typeof createSignInWatch>,
+): RunContext {
   const { spawn } = ctx.runDeps;
   const watch: SpawnFn = (command, args, options) => {
     const child = spawn(command, args, options);
@@ -249,6 +268,7 @@ function observeTransfer(ctx: RunContext, transfer: { started: boolean }): RunCo
       if (/Writing objects:|Total \d+ \(delta |remote failed to report status/u.test(text))
         transfer.started = true;
       tail = text.slice(-32);
+      signIn.read(chunk.toString("utf8"));
     });
     return child;
   };
@@ -263,24 +283,24 @@ async function runPush(
   // A connector can update a ref silently. Only the machine route opts into the
   // pre-dispatch deadline verdict, with forced progress to observe a pack.
   const transfer = { started: !argv.includes("--progress") };
+  const signIn = createSignInWatch();
   try {
-    result = await runPublishGit(observeTransfer(ctx, transfer), argv);
+    const raw = await runPublishGit(observeTransfer(ctx, transfer, signIn), argv);
+    result = { ...raw, stderr: withoutSignInTrace(raw.stderr) };
   } catch (error) {
-    return {
-      exec: gitDeliveryInvocationFailure(
-        error,
-        0,
-        transfer.started ? "no-answer" : "remote-unavailable",
-      ),
-      stdout: "",
-    };
+    const exec = gitDeliveryInvocationFailure(
+      error,
+      0,
+      transfer.started ? "no-answer" : "remote-unavailable",
+    );
+    return { exec: namingSignIn(exec, signIn), stdout: "" };
   }
   if (result.exitCode === 0) {
     return { exec: executionResult("succeeded", result.durationMs), stdout: result.stdout };
   }
   // The matcher returns only a closed verdict. A short login can match ordinary
   // diagnostic words, so classify privately before discarding both streams.
-  return { exec: rejectionFromExit(result, transfer.started), stdout: "" };
+  return { exec: namingSignIn(rejectionFromExit(result, transfer.started), signIn), stdout: "" };
 }
 
 export function createNodeGitPublishAdapter(
@@ -492,6 +512,7 @@ function accountDispatch(
           pinnedEnv: {
             ...base.runDeps.policy.pinnedEnv,
             ...resolved.env,
+            ...SIGN_IN_TRACE_ENV,
             GIT_ALLOW_PROTOCOL: "file:http:https:git:ssh",
           },
         },

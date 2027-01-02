@@ -1484,3 +1484,66 @@ describe("governed remote publish (Node) — a credential helper that holds its 
     GIT_INTEGRATION_TIMEOUT_MS,
   );
 });
+
+// A push that runs out of time while Git waits for the account's sign-in (a keychain window nobody
+// answers) is not a network fault, and Keiko must not send the person looking at their network.
+describe("governed remote publish (Node) — a push that ran out of time", () => {
+  async function timedOutPush(asksForSignIn: boolean): Promise<unknown> {
+    const server = createServer((_request, response) => {
+      // A server that asks for a sign-in, or one that never answers.
+      if (!asksForSignIn) return;
+      response.writeHead(401, { "WWW-Authenticate": 'Basic realm="git"' });
+      response.end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("no port");
+      const home = join(work, "..", "home");
+      mkdirSync(home);
+      // A helper that waits like a system window nobody answers.
+      const helper = "!f() { sleep 60; }; f";
+      git(work, ["config", "--file", join(home, ".gitconfig"), "credential.helper", helper]);
+      git(work, ["remote", "set-url", "origin", `http://127.0.0.1:${String(address.port)}/r.git`]);
+      const adapter = createNodeGitPublishAdapter({
+        workspace: info,
+        processEnv: {
+          PATH: process.env.PATH ?? "",
+          HOME: home,
+          USERPROFILE: home,
+          NO_PROXY: "127.0.0.1",
+        },
+        timeoutMs: 5_000,
+      });
+      return await adapter.publish(pushCommand());
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+
+  it(
+    "names the sign-in when the server asked for one and none was sent",
+    async () => {
+      expect(await timedOutPush(true)).toMatchObject({
+        outcome: "failed",
+        errorCode: "timeout",
+        rejectionReason: "sign-in-waiting",
+      });
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
+  it(
+    "still names the network when the server never answered",
+    async () => {
+      expect(await timedOutPush(false)).toMatchObject({
+        outcome: "failed",
+        errorCode: "timeout",
+        rejectionReason: "remote-unavailable",
+      });
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+});

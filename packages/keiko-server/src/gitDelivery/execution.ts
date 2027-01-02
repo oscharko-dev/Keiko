@@ -312,6 +312,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "repository-not-found",
         "remote-unavailable",
         "transport-unavailable",
+        "sign-in-waiting",
         "no-answer",
         "not-mergeable",
         "checks-failing",

@@ -216,6 +216,7 @@ const LOG = defineActivityLogOperation({
         "remote-alias-missing",
         "remote-unreachable",
         "transport-unavailable",
+        "sign-in-waiting",
         "no-answer",
         "operation-in-progress",
         "no-operation-to-abort",
