@@ -55,7 +55,7 @@ import { gitHubTemplateOptions, recordGitHubReviewFacts } from "./reviewActivity
 import type { GitHubChatReviews } from "./chatReviews.js";
 
 const GITHUB_SUMMARY_GUIDANCE = [
-  'To review, summarize or explain a pull request (an issue: operation "github_issue"), use github_read operation "github_review_summary" with its number first.',
+  'Review or summarize a pull request with github_read operation "github_review_summary" and its number; for an issue use "github_issue".',
   "Use the fact block for all counts. Say explicitly when a source is incomplete.",
   "Explain the change in everyday words in the person's language. When a technical term is necessary, explain it in one short clause.",
   'When you identify a risk, call github_read with github_review_summary again for the same pull request. Put the risks in its risks field as {"text":"plain-language statement","evidence":["an exact evidence ID returned by this summary"]}. Give every named file or check its matching ID. Never show IDs or hashes in your answer.',

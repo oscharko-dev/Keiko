@@ -1228,11 +1228,20 @@ function refusalHintOf(
   );
 }
 
+/** The read the result really is, when the number asked for named the other kind. */
+function foundOperation(data: GitHubResultRecord): unknown {
+  if (data.outcome !== "succeeded") return data.operation;
+  if (data.numberIs === "issue") return "github.issue";
+  return data.numberIs === "pull-request" ? "github.pull-request" : data.operation;
+}
+
 export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView | undefined {
   const data = record(exchange.result?.data);
   if (data === undefined) return undefined;
-  const title = operationTitle(exchange, data);
-  if (title === undefined) return undefined;
+  const asked = operationTitle(exchange, data);
+  if (asked === undefined) return undefined;
+  const found = foundOperation(data);
+  const title = found === data.operation ? asked : (OPERATIONS.get(String(found)) ?? asked);
   const items = resultItems(data);
   const repository = gitHubRepositoryName(data.repository);
   const reason = gitHubResultText(data.reason);
@@ -1243,7 +1252,7 @@ export function gitHubResultView(exchange: ChatToolExchange): GitHubResultView |
     reason,
     refusalHint: refusalHintOf(exchange, data, reason),
     ...otherGitHub(data, reason),
-    issue: ISSUE_READS.has(data.operation),
+    issue: ISSUE_READS.has(found),
     ...searchStatus(data),
     ...rateLimitStatus(data),
     ...mergeBlockers(data),

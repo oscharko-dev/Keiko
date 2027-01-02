@@ -40,20 +40,37 @@ const OTHER_KIND: ReadonlyMap<string, OtherKind> = new Map([
   ],
 ]);
 
-const SUMMARY_FIELDS = new Set(["outcome", "repository", "items", "truncated"]);
+const SUMMARY_FIELDS = new Set([
+  "outcome",
+  "repository",
+  "items",
+  "truncated",
+  "hiddenContentCount",
+  "nativeRefused",
+  "reason",
+  "rule",
+]);
 
 function only(data: CatalogJsonObject, fields: ReadonlySet<string>): CatalogJsonObject {
   return Object.fromEntries(Object.entries(data).filter(([name]) => fields.has(name)));
 }
 
+/**
+ * What the read of the other kind says, as the answer to the read that was asked. A second "not
+ * found" adds nothing; any other refusal is the real reason the number could not be read.
+ */
 function answeredAsOther(
   asked: string,
   other: OtherKind,
+  first: ManagedMcpToolResult,
   found: ManagedMcpToolResult,
 ): ManagedMcpToolResult {
+  if (found.data.reason === "github-target-not-found") return first;
   // The summary declares a result of its own, so it takes only what it declares of the read.
   const data = asked === "github.review-summary" ? only(found.data, SUMMARY_FIELDS) : found.data;
-  return { data: { ...data, operation: asked, numberIs: other.numberIs } };
+  return found.isError === true
+    ? { isError: true, data: { ...data, operation: asked } }
+    : { data: { ...data, operation: asked, numberIs: other.numberIs } };
 }
 
 /** Wraps the reads that take one number so that the number's kind never has to be guessed. */
@@ -75,7 +92,7 @@ export function withEitherNumberKind<Context extends ManagedMcpInvocationContext
           { ...(repository === undefined ? {} : { repository }), number },
           context,
         );
-        return found.isError === true ? first : answeredAsOther(tool.name, other, found);
+        return answeredAsOther(tool.name, other, first, found);
       },
     });
   });

@@ -3496,3 +3496,26 @@ it("speaks to the person as du in the strings the review added", () => {
     "Verschiebe oder entferne sie zuerst",
   );
 });
+
+it.each([
+  ["github.review-summary", "issue", "issues", "GitHub issue"],
+  ["github.pull-request", "issue", "issues", "GitHub issue"],
+  ["github.issue", "pull-request", "pull", "GitHub pull request"],
+])(
+  "heads and links %s as the %s the number really names",
+  (operation, numberIs, segment, title) => {
+    const href = `https://github.com/fixture/project/${segment}/151`;
+    renderTranscript(
+      readExchange({
+        operation,
+        numberIs,
+        outcome: "succeeded",
+        repository: "fixture/project",
+        items: [{ number: 151, title: "Synthetic", url: href }],
+      }),
+    );
+
+    expect(screen.getByText(title)).toBeVisible();
+    expect(screen.getByRole("link", { name: /151/u })).toHaveAttribute("href", href);
+  },
+);

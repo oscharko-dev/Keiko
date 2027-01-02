@@ -17,9 +17,20 @@ const context: ManagedMcpInvocationContext = {
 
 const ISSUE = { id: 9, number: 151, title: "Synthetic issue", body: "Visible", state: "open" };
 
-function upstream(kind: "issue" | "pull" | "neither"): Options["request"] {
+type Kind = "issue" | "pull" | "neither";
+type Override = (path: string) => { status: number; body: unknown } | undefined;
+
+function upstream(kind: Kind, override?: Override): Options["request"] {
   return (_binding, operation) => {
     const path = operation.kind === "rest" ? operation.path : "";
+    const forced = override?.(path);
+    if (forced !== undefined)
+      return Promise.resolve({
+        kind: "response",
+        headers: new Headers(),
+        insideRepository: true,
+        ...forced,
+      });
     if (!/\/(?:pulls|issues)\/151$/u.test(path))
       return Promise.resolve({
         kind: "response",
@@ -50,7 +61,8 @@ function upstream(kind: "issue" | "pull" | "neither"): Options["request"] {
 
 async function read(
   tool: string,
-  kind: "issue" | "pull" | "neither",
+  kind: Kind,
+  override?: Override,
 ): Promise<{ readonly data: Readonly<Record<string, unknown>>; readonly recorded: string[] }> {
   const endpoints = githubConnectionEndpoints("https://github.com");
   if (endpoints === undefined) throw new TypeError("Invalid fixture URL");
@@ -61,7 +73,7 @@ async function read(
       scope: createGitHubRepositoryScope([{ id: 33, owner: "fixture", name: "allowed" }], 33, 2),
       accountId: 7,
     }),
-    request: upstream(kind),
+    request: upstream(kind, override),
     maxTextBytes: () => 2048,
     activity: {
       recordRead: (_id, operation, observation) => {
@@ -106,4 +118,22 @@ describe("a number of the other kind", () => {
       expect(data.numberIs).toBeUndefined();
     },
   );
+});
+
+describe("when the other read fails for a reason of its own", () => {
+  it.each([
+    ["github.review-summary", "/pulls/151", "/issues/151"],
+    ["github.pull-request", "/pulls/151", "/issues/151"],
+    ["github.issue", "/issues/151", "/pulls/151"],
+  ])("%s reports that reason, not a wrong number", async (tool, asked, other) => {
+    const { data } = await read(tool, "neither", (path) => {
+      if (path.endsWith(other)) return { status: 403, body: { message: "Forbidden" } };
+      if (!path.endsWith(asked)) return undefined;
+      return tool === "github.issue"
+        ? { status: 200, body: { ...ISSUE, pull_request: { url: "x" } } }
+        : { status: 404, body: { message: "Not Found" } };
+    });
+
+    expect(data).toMatchObject({ outcome: "refused", operation: tool, reason: "access-forbidden" });
+  });
 });

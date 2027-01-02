@@ -509,6 +509,14 @@ describe("GitHub everyday reads", () => {
       expect(result.data).not.toHaveProperty("items");
     },
   );
+  it("refuses a pull request body as an issue when the pull request read fails too", async () => {
+    const f = fixture();
+    f.request.mockResolvedValueOnce(response({ ...PULL, id: 401, number: 42, pull_request: {} }));
+    f.request.mockResolvedValueOnce({ ...response({}, 404), insideRepository: true });
+    const result = await tool(f, "github.issue").execute({ number: 42 }, context);
+    expect(result.data).toMatchObject({ outcome: "refused", numberIs: "pull-request" });
+    expect(result.data).not.toHaveProperty("items");
+  });
   it.each(EVERYDAY_READS)("projects a scoped %s result", async (name, args, upstream, item) => {
     const f = fixture();
     if (name.startsWith("github.search-")) f.request.mockResolvedValueOnce(response(LIVE_IDENTITY));

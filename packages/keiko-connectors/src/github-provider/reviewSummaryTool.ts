@@ -148,6 +148,8 @@ export const GITHUB_REVIEW_SUMMARY_DECLARATION = {
         // Set, with the issue in `items`, when the number named an issue.
         numberIs: { type: "string", enum: ["issue"] },
         items: GITHUB_READ_RESULT.properties.items,
+        hiddenContentCount: GITHUB_READ_RESULT.properties.hiddenContentCount,
+        nativeRefused: GITHUB_READ_RESULT.properties.nativeRefused,
         ...GITHUB_REVIEW_SUMMARY_FIELDS,
       },
       ["outcome", "operation"],
