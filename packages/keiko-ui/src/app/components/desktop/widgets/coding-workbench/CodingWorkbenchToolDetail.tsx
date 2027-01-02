@@ -260,7 +260,7 @@ function nativeEditHint(tool: CodingSafeActivityTool): "editBusy" | "editUnknown
 }
 
 function nativeEditError(message: string | undefined): "editBusy" | "editUnknown" | undefined {
-  if (message === undefined || !message.startsWith("Unable to edit ")) return undefined;
+  if (!message?.startsWith("Unable to edit ")) return undefined;
   if (
     /: (?:Error: )?(?:EBUSY:|ERROR_SHARING_VIOLATION\b|The process cannot access the file because it is being used by another process\b)/iu.test(
       message,
