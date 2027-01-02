@@ -355,6 +355,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: Without a GitHub connection, HTTPS transfers take only the proxy, certificate authority and credential helper settings from Git’s system settings. Put client certificates, extra headers and the certificate check into your user settings. #5062
 - Git: When a setting in a repository’s own Git configuration stops a transfer, the message does not name the setting. #5062
 - Git window: Keiko can open a pull request for you without a Coding Workbench run, but it cannot yet change the title or description of an existing one there; change it on your Git server. #5012
+- Chat: In long conversations, the summary Keiko asks the model for is built from at most 16 of the earlier messages, long ones shortened, and 14,000 characters in all, so a detail from far back or from the middle of a long message can be missing. Ask about it again with the detail, or start a new chat for a new topic. #5012
 
 ## 1.15.0
 
