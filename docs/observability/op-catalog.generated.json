@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "848d5913f59cd137c9116af737e62bd94260023db209f5d92473cfd17562ebf4",
+    "catalogDigest": "c75006952d4c1d8f2819788eac721218f8b558ca92dd81e513fe6c69e4a232fd",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -4105,6 +4105,7 @@
               "remote-alias-missing",
               "remote-unreachable",
               "transport-unavailable",
+              "sign-in-waiting",
               "no-answer",
               "operation-in-progress",
               "no-operation-to-abort",
@@ -4134,7 +4135,7 @@
         "proofIds": ["chat.git.write.body-free"],
         "releaseImpact": "minor",
         "registrationSite": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:68",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:402"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/chatGitWrite.ts:406"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -17332,6 +17333,12 @@
             "required": false,
             "values": ["charged", "already-charged", "per-check"]
           },
+          "shellLine": {
+            "type": "string",
+            "dataClass": "closed-enum",
+            "required": false,
+            "values": ["not-seen", "ambiguous", "unshowable", "too-long", "part-missing"]
+          },
           "patchBytes": {
             "type": "integer",
             "dataClass": "count",
@@ -17366,8 +17373,8 @@
         "failureClasses": ["coding-runtime-native-policy"],
         "proofIds": ["coding-runtime.native-policy.decided.emitted-line"],
         "releaseImpact": "minor",
-        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3270",
-        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3545"]
+        "registrationSite": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3322",
+        "emitterSites": ["packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3604"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37725,7 +37732,7 @@
         "proofIds": ["git.delivery.dispatch.no-spawn.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:135",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:883"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:884"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -37882,6 +37889,7 @@
               "repository-not-found",
               "remote-unavailable",
               "transport-unavailable",
+              "sign-in-waiting",
               "no-answer",
               "not-mergeable",
               "checks-failing",
@@ -37968,7 +37976,7 @@
         "proofIds": ["git.delivery.mutation.completed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:210",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:2046"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:2047"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38047,8 +38055,8 @@
         "failureClasses": ["git-delivery-precondition"],
         "proofIds": ["git.delivery.mutation.failed.emitted-line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:390",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:2133"]
+        "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:391",
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:2134"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -38729,7 +38737,7 @@
         "proofIds": ["git.delivery.push.upstream-tracking-failed.emitted-line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/gitDelivery/execution.ts:164",
-        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:907"]
+        "emitterSites": ["packages/keiko-server/src/gitDelivery/execution.ts:908"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -103803,6 +103811,12 @@
                   "required": false
                 },
                 {
+                  "name": "shellLine",
+                  "type": "string",
+                  "dataClass": "closed-enum",
+                  "required": false
+                },
+                {
                   "name": "toolKind",
                   "type": "string",
                   "dataClass": "closed-enum",
@@ -160590,7 +160604,7 @@
     {
       "op": "chat.git.write",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:606",
+      "site": "packages/keiko-server/src/gitDelivery/chatGitWrite.ts:610",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -161717,7 +161731,7 @@
     {
       "op": "coding-runtime.native-policy.decided",
       "category": "process",
-      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3273",
+      "site": "packages/keiko-server/src/coding-runtime/opencodeNativePolicy.ts:3325",
       "package": "keiko-server"
     },
     {
@@ -163772,7 +163786,7 @@
     {
       "op": "git.delivery.mutation.failed",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/gitDelivery/execution.ts:393",
+      "site": "packages/keiko-server/src/gitDelivery/execution.ts:394",
       "package": "keiko-server"
     },
     {

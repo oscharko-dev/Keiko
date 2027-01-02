@@ -2161,6 +2161,7 @@
     "keiko-server/coding-runtime/opencodeNativeRepositoryInstructions",
     "keiko-server/coding-runtime/opencodeNativeSessionDirectory",
     "keiko-server/coding-runtime/opencodeNativeSessionTree",
+    "keiko-server/coding-runtime/opencodeNativeShellCommand",
     "keiko-server/coding-runtime/opencodeNativeShellPolicy",
     "keiko-server/coding-runtime/opencodeNativeTools",
     "keiko-server/coding-runtime/opencodeNativeWindowsVetting",
