@@ -604,14 +604,12 @@ function withGitHubRepository(
     : remote;
 }
 
-// A remote held by a GitHub Pod is reached with its connection, which follows no rewrite.
-function connectionRemote(deps: UiHandlerDeps, url: string | undefined): boolean {
-  if (url === undefined) return false;
-  try {
-    return inspectGitHubWorkspaceRemote(deps, url).kind !== "unbound";
-  } catch {
-    return true;
-  }
+// A remote held by a GitHub Pod is reached with its connection, which follows no rewrite. Where the
+// connections cannot be read, that is already recorded and said, and no redirect is claimed.
+function connectionRemote(deps: UiHandlerDeps, remote: GitRemoteSummary): boolean {
+  if (remote.githubUnavailable === true) return true;
+  const url = remote.fetchUrl;
+  return url !== undefined && inspectGitHubWorkspaceRemote(deps, url).kind !== "unbound";
 }
 
 function redirect(stored: string | undefined, effective: string | undefined): string | undefined {
@@ -638,7 +636,7 @@ async function withRedirects(
   if (result.exitCode !== 0 || result.truncated) return remotes;
   const effective = new Map(parseRemotes(result.stdout).map((it) => [it.name, it]));
   return remotes.map((remote) => {
-    if (connectionRemote(deps, remote.fetchUrl)) return remote;
+    if (connectionRemote(deps, remote)) return remote;
     const now = effective.get(remote.name);
     const redirectedTo = redirect(remote.fetchUrl, now?.fetchUrl);
     const pushRedirectedTo = redirect(remote.pushUrl, now?.pushUrl);
@@ -687,6 +685,9 @@ async function remotesRead(
       activityLog: (rawOptions ?? deps.gitRouteOptions)?.activityLog ?? processServerLogSink(),
       correlationId: ctx.correlationId,
     });
+    const remotes = parseRemotes(result.stdout).map((remote) =>
+      withGitHubRepository(deps, remote, recorderFor),
+    );
     return {
       status: 200,
       body: redacted(deps, {
@@ -695,10 +696,9 @@ async function remotesRead(
         repositoryRoot: repo.repositoryRoot,
         state: "available",
         available: true,
-        remotes: (redirects
-          ? await withRedirects(deps, repo, options, parseRemotes(result.stdout), ctx.correlationId)
-          : parseRemotes(result.stdout)
-        ).map((remote) => withGitHubRepository(deps, remote, recorderFor)),
+        remotes: redirects
+          ? await withRedirects(deps, repo, options, remotes, ctx.correlationId)
+          : remotes,
         truncated: result.truncated,
       } satisfies GitRemotesResponse),
     };
