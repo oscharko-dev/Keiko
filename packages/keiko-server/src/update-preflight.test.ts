@@ -2962,7 +2962,6 @@ describe("unanswered update sources", () => {
     ["configured", 429, "rate-limited"],
   ] as const)("names %s failure %i", async (stage, status, cause) => {
     const server = createServer((_request, response) => {
-      
       response.writeHead(status, { "x-ratelimit-remaining": "0", "retry-after": "0" });
       response.end("private-response");
     });
@@ -2978,7 +2977,7 @@ describe("unanswered update sources", () => {
     try {
       const report = await runUpdatePreflight(deps, {
         currentVersion: "0.2.10",
-        
+
         installMode: () => NPM_MODE,
       });
       expect(report.registryHost).toBe(

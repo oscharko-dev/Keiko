@@ -423,6 +423,21 @@ export class OutboundHttpEgressError extends Error {
   }
 }
 
+// Only a reply to CONNECT establishes a proxy refusal. Local policy uses the same egress codes.
+class ProxyConnectRefusal extends OutboundHttpEgressError {
+  readonly proxyConnectStatus: 403 | 407;
+
+  constructor(status: 403 | 407) {
+    super(
+      status === 407 ? "PROXY_AUTH_REQUIRED" : "PROXY_BLOCKED_BY_POLICY",
+      status === 407
+        ? "The configured proxy requires authentication."
+        : "The configured proxy rejected outbound egress.",
+    );
+    this.proxyConnectStatus = status;
+  }
+}
+
 const FORWARDED_CREDENTIAL_HEADERS = new Set([
   "authorization",
   "x-litellm-key",
@@ -1479,17 +1494,11 @@ async function createTlsTunnel(
   const authority = `${connectHost}:${targetPort(target)}`;
   socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`);
   const status = connectStatus(await readConnectHeader(socket, signal));
-  if (status === 407) {
-    socket.destroy();
-    throw new OutboundHttpEgressError(
-      "PROXY_AUTH_REQUIRED",
-      "The configured proxy requires authentication.",
-    );
-  }
   if (status < 200 || status >= 300) {
     socket.destroy();
+    if (status === 403 || status === 407) throw new ProxyConnectRefusal(status);
     throw new OutboundHttpEgressError(
-      status === 403 ? "PROXY_BLOCKED_BY_POLICY" : "PROXY_EGRESS_FAILED",
+      "PROXY_EGRESS_FAILED",
       "The configured proxy rejected outbound egress.",
     );
   }
