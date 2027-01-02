@@ -365,6 +365,86 @@ it.each([
   },
 );
 
+// The shape and size of a recorded GPT-5 mini answer: its own field names, no `content`, and the
+// fact that mattered at the very end, past the summary limit.
+const INVENTED_FIELDS_ANSWER = JSON.stringify(
+  {
+    version: "keiko-chat-compaction-summary-v1",
+    source_turns: 35,
+    facts: Array.from(
+      { length: 14 },
+      (_, index) =>
+        `Punkt ${String(index)}: Lagerhaltung prüft Vorgang ${String(index)}, Rückmeldung nach Abstimmung mit der Abrechnung`,
+    ),
+    decisions: ["Leitstand wird ab heute 'Koralle' genannt"],
+    uncertainties: ["Ausweichzentrale: ‚Keller, Gebäude Sieben‘ wurde im Chat genannt"],
+  },
+  null,
+  2,
+);
+
+const FITTING_ANSWER = JSON.stringify({
+  content: "Leitstand Koralle. Ausweichzentrale im Keller von Gebäude Sieben.",
+  decisions: [],
+  constraints: [],
+  filesAndSymbols: [],
+  debuggingContext: [],
+  openThreads: [],
+});
+
+async function enrichWithAnswers(
+  answers: readonly string[],
+): Promise<{ summary: ContextCompactionModelSummary; prompts: string[] }> {
+  const evidence = createInMemoryEvidenceStore();
+  const prompts: string[] = [];
+  const model: ModelPort = {
+    call: (request): Promise<NormalizedResponse> => {
+      prompts.push(String(request.messages[0]?.content));
+      const content = answers[Math.min(prompts.length, answers.length) - 1] ?? "";
+      return Promise.resolve(response(content, null));
+    },
+  };
+  await enrichChatCompactionWithModelSummary(
+    deps(evidence, model, false),
+    defaultEnrichmentInput(),
+  );
+  return { summary: requireModelSummary(evidence, 2), prompts };
+}
+
+it("asks once more for an answer in other fields and past the limit", async () => {
+  expect(INVENTED_FIELDS_ANSWER.length).toBeGreaterThan(1_200);
+
+  const { summary, prompts } = await enrichWithAnswers([INVENTED_FIELDS_ANSWER, FITTING_ANSWER]);
+
+  expect(prompts).toHaveLength(2);
+  expect(prompts[1]).toContain("did not fit");
+  expect(summary).toMatchObject({ status: "valid" });
+  expect(summary.content).toContain("Gebäude Sieben");
+});
+
+it("keeps no raw answer in other fields when the second one is no better", async () => {
+  const { summary, prompts } = await enrichWithAnswers([INVENTED_FIELDS_ANSWER]);
+
+  expect(prompts).toHaveLength(2);
+  expect(summary.status).toBe("invalid");
+  expect(summary.content).not.toContain("source_turns");
+});
+
+it.each([
+  ["plain text", (text: string): string => text],
+  ["the content field", (text: string): string => JSON.stringify({ content: text })],
+])("never cuts a long answer inside a sentence: %s", async (_name, wrap) => {
+  const sentence = "Der Leitstand heißt Koralle und Frau Petersen betreut die Zollanmeldungen.";
+  const long = Array.from({ length: 30 }, () => sentence).join(" ");
+
+  const { summary, prompts } = await enrichWithAnswers([wrap(long)]);
+
+  expect(prompts).toHaveLength(2);
+  expect(summary).toMatchObject({ status: "valid", validationState: "redacted" });
+  expect(summary.content.length).toBeLessThanOrEqual(1_200);
+  expect(summary.content.endsWith("Zollanmeldungen.")).toBe(true);
+});
+
 it("joins a discarded background summary to the shared absent-correlation marker", async () => {
   const history = createInMemoryUiStore();
   const path = mkdtempSync(join(tmpdir(), "keiko-summary-correlation-"));

@@ -172,7 +172,7 @@ export const SUMMARY_SYSTEM_PROMPT = [
   "Mark uncertainty explicitly. Do not include secrets, absolute paths, raw logs, or code blocks.",
 ].join("\n");
 
-const MODEL_SUMMARY_RESPONSE_FORMAT: ResponseFormat = {
+const MODEL_SUMMARY_RESPONSE_FORMAT: Extract<ResponseFormat, { readonly type: "json_schema" }> = {
   type: "json_schema",
   name: "chat_compaction_running_summary",
   strict: true,
@@ -204,13 +204,51 @@ const MODEL_SUMMARY_RESPONSE_FORMAT: ResponseFormat = {
 
 // Without a response format the prompt is the only place the model learns the fields and the room it
 // has. A model that invents its own is kept as raw text and cut at the limit.
-function summarySystemPrompt(responseMode: ModelSummaryResponseMode): string {
-  if (responseMode === "structured") return SUMMARY_SYSTEM_PROMPT;
+function summarySystemPrompt(responseMode: ModelSummaryResponseMode, again: boolean): string {
+  const limit = String(CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS);
   return [
     SUMMARY_SYSTEM_PROMPT,
-    `The schema: ${JSON.stringify(MODEL_SUMMARY_RESPONSE_FORMAT.schema)}`,
-    `All text together must stay within ${String(CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS)} characters.`,
+    ...(responseMode === "structured"
+      ? []
+      : [
+          `The schema: ${JSON.stringify(MODEL_SUMMARY_RESPONSE_FORMAT.schema)}`,
+          `All text together must stay within ${limit} characters.`,
+        ]),
+    ...(again
+      ? [
+          `Your previous answer did not fit. Use only the fields of the schema and keep all text together clearly shorter than ${limit} characters: keep the facts that matter later and drop the rest.`,
+        ]
+      : []),
   ].join("\n");
+}
+
+function structuredAnswer(response: NormalizedResponse): NormalizedResponse["structuredOutput"] {
+  return response.structuredOutput ?? jsonSummaryFromText(response.content);
+}
+
+// 0: the answer fits. 1: usable, but too long. 2: fields Keiko does not know, or broken JSON.
+function answerMisfit(response: NormalizedResponse): 0 | 1 | 2 {
+  const structured = structuredAnswer(response);
+  if (structured === null && unfenced(response.content).startsWith("{")) return 2;
+  const text = structured === null ? response.content : rawSummaryText(structured);
+  return text.length > CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS ? 1 : 0;
+}
+
+function rawSummaryText(structured: Record<string, unknown>): string {
+  if (typeof structured.content === "string" && structured.content.length > 0) {
+    return structured.content;
+  }
+  return Object.values(structured)
+    .flatMap((value): unknown[] => (Array.isArray(value) ? value : []))
+    .join("; ");
+}
+
+// A text past its limit ends after its last whole sentence or line, never inside one.
+function wholeSentences(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const head = value.slice(0, maxChars + 1);
+  const end = [...head.matchAll(/[.!?;](?=\s)|\n/gu)].at(-1);
+  return end === undefined ? "" : head.slice(0, end.index + 1).trimEnd();
 }
 
 export interface ChatCompactionModelSummaryInput extends ChatCompactionEvidenceInput {
@@ -471,7 +509,7 @@ function modelSummaryFromResponse(
 ): ContextCompactionModelSummary | undefined {
   // A model without a response format, or one that ignores it, still answers with the JSON the
   // prompt asks for, often inside a code fence.
-  const structured = response.structuredOutput ?? jsonSummaryFromText(response.content);
+  const structured = structuredAnswer(response);
   const parsed = parseStructuredSummary(structured, redactor);
   if (parsed.kind === "invalid") {
     const prose = !unfenced(response.content).startsWith("{");
@@ -559,22 +597,35 @@ async function callSummaryModel(
   readonly answeredMode: ModelSummaryResponseMode;
 }> {
   const correlationId = correlationIdOrUnknown(input.correlationId);
-  const ask = (mode: ModelSummaryResponseMode): Promise<ModelSummaryCallResult> =>
-    callModelWithTimeout(
-      call.model,
-      input.modelId,
-      call.prompt,
-      mode,
-      correlationId,
-      call.timeoutMs,
-      call.signal,
-    );
-  const result = await ask(responseMode);
-  if (responseMode !== "structured" || !refusesRequestShape(result)) {
-    return { result, answeredMode: responseMode };
+  const ask = (mode: ModelSummaryResponseMode, again = false): Promise<ModelSummaryCallResult> =>
+    callModelWithTimeout(call, input.modelId, mode, correlationId, again);
+  let answeredMode = responseMode;
+  let result = await ask(answeredMode);
+  if (answeredMode === "structured" && refusesRequestShape(result)) {
+    logSummaryFailure(deps, correlationId, result.error);
+    answeredMode = "legacy";
+    result = await ask(answeredMode);
   }
-  logSummaryFailure(deps, correlationId, result.error);
-  return { result: await ask("legacy"), answeredMode: "legacy" };
+  if (result.kind !== "response" || answerMisfit(result.response) === 0) {
+    return { result, answeredMode };
+  }
+  logSummaryMisfit(deps, correlationId, answerMisfit(result.response));
+  const second = await ask(answeredMode, true);
+  const better =
+    second.kind === "response" && answerMisfit(second.response) <= answerMisfit(result.response);
+  return { result: better ? second : result, answeredMode };
+}
+
+function logSummaryMisfit(deps: UiHandlerDeps, correlationId: string, misfit: 1 | 2 | 0): void {
+  emitServerDiagnostic(deps.diagnostics, {
+    timestamp: new Date().toISOString(),
+    correlationId,
+    operation: "chat.compaction.summary",
+    source: "chat.compaction.model-summary",
+    errorClass: "SummaryDidNotFit",
+    message: "server-operation-failed",
+    code: misfit === 1 ? "summary-too-long" : "summary-unknown-fields",
+  });
 }
 
 function refusesRequestShape(
@@ -588,21 +639,20 @@ function refusesRequestShape(
 }
 
 async function callModelWithTimeout(
-  model: ModelPort,
+  call: SummaryCall,
   modelId: string,
-  prompt: string,
   responseMode: ModelSummaryResponseMode,
   correlationId: string,
-  timeoutMs: number,
-  signal: AbortSignal,
+  again: boolean,
 ): Promise<ModelSummaryCallResult> {
+  const { model, prompt, timeoutMs, signal } = call;
   try {
     const response = await callChatCompactionModel(
       model.call.bind(model),
       {
         modelId,
         messages: [
-          { role: "system", content: summarySystemPrompt(responseMode) },
+          { role: "system", content: summarySystemPrompt(responseMode, again) },
           { role: "user", content: prompt },
         ],
         stream: false,
@@ -977,7 +1027,9 @@ function normalizeSummaryText(
   if (compacted.length === 0 || containsPseudoRoleMarker(compacted)) {
     return undefined;
   }
-  const clamped = clampText(compacted, maxChars);
+  const clamped = allowMultiline
+    ? wholeSentences(compacted, maxChars)
+    : clampText(compacted, maxChars);
   const changed =
     redacted !== raw ||
     stripUnsafeFormatChars(redacted) !== redacted ||
@@ -1003,7 +1055,7 @@ function synthesizeSummaryContent(fields: {
   if (lines.length === 0) {
     return undefined;
   }
-  return clampText(lines.join("\n"), CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS);
+  return wholeSentences(lines.join("\n"), CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS) || undefined;
 }
 
 function renderSummaryLine(label: string, values: readonly string[]): string | undefined {
