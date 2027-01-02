@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "0e3d01cb2079b20c31377922edd6fb006e710baac264e97c77eeb4fa4322c804",
+    "catalogDigest": "69117cc447385ad3095452b841e61b5f515711668abe9c571d6c1673448de661",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2786,8 +2786,8 @@
         "failureClasses": ["compaction-fact-classification"],
         "proofIds": ["chat.compaction.facts.classified.line"],
         "releaseImpact": "patch",
-        "registrationSite": "packages/keiko-server/src/chat-compaction-model-summary.ts:75",
-        "emitterSites": ["packages/keiko-server/src/chat-compaction-model-summary.ts:611"]
+        "registrationSite": "packages/keiko-server/src/chat-compaction-model-summary.ts:80",
+        "emitterSites": ["packages/keiko-server/src/chat-compaction-model-summary.ts:690"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -3797,8 +3797,8 @@
         },
         "failureClasses": ["chat-deletion"],
         "proofIds": ["chat.deletion.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:236",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:250"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:237",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:251"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58529,8 +58529,8 @@
         },
         "failureClasses": ["project-removal"],
         "proofIds": ["project.removal.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:192",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:822"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:193",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:823"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -58563,8 +58563,8 @@
         },
         "failureClasses": ["workspace-reconnect"],
         "proofIds": ["project.workspace.reconnect.outcome"],
-        "registrationSite": "packages/keiko-server/src/store-handlers.ts:168",
-        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:688"]
+        "registrationSite": "packages/keiko-server/src/store-handlers.ts:169",
+        "emitterSites": ["packages/keiko-server/src/store-handlers.ts:689"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -156925,7 +156925,7 @@
     "violations": []
   },
   "legacyDiscovery": {
-    "dynamicCount": 139,
+    "dynamicCount": 138,
     "unknownCategoryCount": 185,
     "authoritative": false
   },
@@ -159699,14 +159699,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:971",
-      "sourceKind": "diagnostic-operation",
-      "package": "keiko-server"
-    },
-    {
-      "op": "<dynamic>",
-      "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2060",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2059",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -160226,7 +160219,7 @@
     {
       "op": "<dynamic>",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:2044",
+      "site": "packages/keiko-server/src/store-handlers.ts:2048",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -160268,7 +160261,7 @@
     {
       "op": "DELETE /api/projects",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:895",
+      "site": "packages/keiko-server/src/store-handlers.ts:896",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -160710,7 +160703,7 @@
     {
       "op": "chat.compaction.facts.classified",
       "category": "gateway",
-      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:78",
+      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:83",
       "package": "keiko-server"
     },
     {
@@ -160723,14 +160716,21 @@
     {
       "op": "chat.compaction.summary",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:277",
+      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:287",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2495",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2487",
+      "sourceKind": "diagnostic-operation",
+      "package": "keiko-server"
+    },
+    {
+      "op": "chat.compaction.summary.scheduled",
+      "category": "diagnostic",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2508",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -160816,7 +160816,7 @@
     {
       "op": "chat.deletion",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:238",
+      "site": "packages/keiko-server/src/store-handlers.ts:239",
       "package": "keiko-server"
     },
     {
@@ -160866,7 +160866,7 @@
     {
       "op": "chat.memory.auto-maintenance",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:1621",
+      "site": "packages/keiko-server/src/chat-handlers.ts:1620",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -160879,7 +160879,7 @@
     {
       "op": "chat.regeneration.cut-record",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:5226",
+      "site": "packages/keiko-server/src/chat-handlers.ts:5239",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -165378,7 +165378,7 @@
     {
       "op": "project.create.trust.grant",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:539",
+      "site": "packages/keiko-server/src/store-handlers.ts:540",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -165391,19 +165391,19 @@
     {
       "op": "project.removal",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:194",
+      "site": "packages/keiko-server/src/store-handlers.ts:195",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "setup",
-      "site": "packages/keiko-server/src/store-handlers.ts:170",
+      "site": "packages/keiko-server/src/store-handlers.ts:171",
       "package": "keiko-server"
     },
     {
       "op": "project.workspace.reconnect",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/store-handlers.ts:704",
+      "site": "packages/keiko-server/src/store-handlers.ts:705",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
