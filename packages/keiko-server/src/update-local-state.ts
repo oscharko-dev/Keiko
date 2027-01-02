@@ -1205,14 +1205,7 @@ function sessionPhaseForLifecycle(lifecyclePhase: unknown): string {
   return lifecyclePhase === "confirmed" || lifecyclePhase === "preparing" ? "preparing" : "running";
 }
 
-function validReleaseFailure(value: unknown): boolean {
-  if (
-    !isRecord(value) ||
-    !hasOnlyKeys(value, ["releaseSource", "packageSourceCause", "packageSourceHttpStatus"])
-  )
-    return false;
-  if (value.releaseSource !== "github" && value.releaseSource !== "mirror") return false;
-  const status = value.packageSourceHttpStatus;
+function validReleaseCause(cause: unknown, status: unknown): boolean {
   if (status === undefined)
     return enumValue(
       [
@@ -1222,17 +1215,27 @@ function validReleaseFailure(value: unknown): boolean {
         "certificate-unknown",
         "certificate-invalid",
       ],
-      value.packageSourceCause,
+      cause,
     );
-  if (value.packageSourceCause === "rate-limited") return status === 403 || status === 429;
-  if (value.packageSourceCause === "access-denied") return status === 403;
+  if (cause === "rate-limited") return status === 403 || status === 429;
+  if (cause === "access-denied") return status === 403;
   return (
-    value.packageSourceCause === "unreachable" &&
+    cause === "unreachable" &&
     typeof status === "number" &&
     Number.isInteger(status) &&
     status >= 500 &&
     status <= 599
   );
+}
+
+function validReleaseFailure(value: unknown): boolean {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["releaseSource", "packageSourceCause", "packageSourceHttpStatus"])
+  )
+    return false;
+  if (value.releaseSource !== "github" && value.releaseSource !== "mirror") return false;
+  return validReleaseCause(value.packageSourceCause, value.packageSourceHttpStatus);
 }
 
 // eslint-disable-next-line complexity, max-lines-per-function

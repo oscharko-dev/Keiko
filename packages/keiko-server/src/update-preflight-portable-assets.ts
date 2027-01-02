@@ -211,15 +211,13 @@ function notNeededOutcome(
   };
 }
 
-export async function fetchPortableGitHubReleaseAssets(
+async function checkedLatestRelease(
   deps: UiHandlerDeps,
-  currentVersion: string,
   target: UpdatePortableTarget,
-  correlationId?: string,
-): Promise<PortableGitHubReleaseOutcome> {
-  let result: LatestReleaseFetch;
+  correlationId: string | undefined,
+): Promise<LatestReleaseFetch> {
   try {
-    result = await fetchLatestRelease(deps, correlationId);
+    return await fetchLatestRelease(deps, correlationId);
   } catch (error) {
     recordPortableFetchFailure(
       deps.activityLog,
@@ -229,12 +227,21 @@ export async function fetchPortableGitHubReleaseAssets(
       correlationId,
       portableReleaseOrigin(deps.env),
     );
-    return unavailableOutcome(
+    const failureDetails =
       error instanceof PortableAssetRedirectError
         ? {}
-        : releaseRequestFailure(error, portableReleaseOrigin(deps.env) ?? "github"),
-    );
+        : releaseRequestFailure(error, portableReleaseOrigin(deps.env) ?? "github");
+    return { status: "unavailable", failureDetails };
   }
+}
+
+export async function fetchPortableGitHubReleaseAssets(
+  deps: UiHandlerDeps,
+  currentVersion: string,
+  target: UpdatePortableTarget,
+  correlationId?: string,
+): Promise<PortableGitHubReleaseOutcome> {
+  const result = await checkedLatestRelease(deps, target, correlationId);
   if (result.status === "unavailable") return unavailableOutcome(result.failureDetails);
   if (result.status === "malformed") return malformedOutcome();
   if (compareSemver(result.release.targetVersion, currentVersion) <= 0) {

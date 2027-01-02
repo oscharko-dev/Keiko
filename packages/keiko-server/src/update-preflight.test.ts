@@ -3040,7 +3040,11 @@ describe("unanswered update sources", () => {
     } finally {
       deps.store.close();
       server.closeAllConnections();
-      await new Promise<void>((resolve) => server.close(() => resolve()));
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
     }
   });
 });
