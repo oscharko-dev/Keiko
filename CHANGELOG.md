@@ -162,6 +162,12 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: You can disconnect one of several connected folders or Git comparisons even when another of them no longer exists. #5012
 - Chat: When Keiko cannot use your saved model settings, for example because of their owner or permissions, the setup hint now says why your model is no longer activated and what to do. #5012
 - Chat and Coding Workbench: Deleting a long chat, or removing a project with many chats or tasks, no longer makes Keiko pause for seconds or longer. Other chats keep answering meanwhile. #3012 #5012
+- Chat and Coding Workbench: The Dictate button and the voice controls come back after you connect the browser again, without reloading the page. #5012
+- Coding Workbench and Settings: The saved autonomy mode is read again once the browser is connected again. #5012
+- Folder and file selection: Browse buttons become usable again once the browser is connected again. #5012
+- Chat: The context reading recovers once the browser is connected again. #5012
+- Coding Workbench: GitHub issue access and the workspace trust state are read again once the browser is connected again. #5012
+- Chat and Coding Workbench: The note about saved model settings is read again once the browser is connected again. #5012
 - Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887
 - Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
 - Knowledge Pods: When an answer needs several facts and the link between them is missing in the documents, Keiko asks the model to say so instead of guessing. #4931
@@ -223,6 +229,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: Pushing without a GitHub connection signs in also when your credential helper line in the Git configuration contains the password itself. #5062
 - Git: When a push stops because Git is still waiting for your sign-in, Keiko now says so and what to do, instead of asking you to check the network. #5062
 - Git: When one of your Git address rules leads somewhere else, the Git window names the address Keiko really connects to. #5062
+- Git: A push from the Git window without a GitHub connection now reads your own Git settings, so your credential helper also sees settings such as `credential.useHttpPath`. #5062
 - Editor: Text you typed right before you closed the window, switched files or reloaded is offered again. Very long text may still be lost on a reload, and text that looks like a key is never kept. #3012
 - Editor: The first workspace search takes your typing, not the open file. #3012
 - Editor: A file keeps its byte order mark when you save it. #3012
@@ -295,6 +302,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Updates and installation: After a start that failed because the disk was full, Keiko starts again once there is free space. #5012
 - Project checks: On Linux, stopping a check while its protected environment is still starting also ends the waiting helper process. #4947
 - Updates: When Keiko cannot check for updates, the command line names the source, says how to retry and returns exit code 3. #5067
+- Updates: When the package source cannot be reached at the moment you install, Keiko now says so instead of reporting that the update no longer matches your installation. #5012
+- Command line: `keiko update check` now says why your package source gave no answer, such as an expired sign-in, missing read access or an unreachable source. #5012
 - Startup and saving: Keiko explains how to restore write access when a read-only data folder blocks the start or a database write. The draft stays available for retry. #5067
 - Connectors: Completed configured MCP calls with text answers show the sent arguments and the returned text. #5067
 
@@ -303,6 +312,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Coding Workbench: On Windows, tasks run without a sandbox. Commands run with your Windows account’s permissions, so run only tasks you trust. #5058
 - Git: Without a GitHub connection, HTTPS transfers take only the proxy, certificate authority and credential helper settings from Git’s system settings. Put client certificates, extra headers and the certificate check into your user settings. #5062
 - Git: When a setting in a repository’s own Git configuration stops a transfer, the message does not name the setting. #5062
+- Git window: Keiko can open a pull request for you without a Coding Workbench run, but it cannot yet change the title or description of an existing one there; change it on your Git server. #5012
 
 ## 1.15.0
 
