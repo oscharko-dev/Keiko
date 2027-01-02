@@ -667,8 +667,12 @@ jobs:
           require_shards scripts 3
           require_shards ui 2
       - name: Reassemble merged package coverage
+        # Vitest loads every shard report at once, and each holds the counters of all files its shard
+        # reached (about 130 MB). With 14 reports 3 GB ran out; with 8 GB the run peaks at 6.1 GB on
+        # a 16 GB runner. Rejected: fewer shards (the longest job grows, and the pull request with
+        # it) and merging in stages (Vitest refuses the blob reporter while it merges).
         env:
-          NODE_OPTIONS: --max-old-space-size=3072
+          NODE_OPTIONS: --max-old-space-size=8192
         run: npm run test:coverage:packages:merge
       - name: Reassemble merged script coverage
         run: npm run test:coverage:scripts:merge
@@ -1491,41 +1495,43 @@ jobs:
         run: node scripts/check-ci-merge-candidate.mjs
       - name: Verify governed Node.js and npm toolchain
         run: node scripts/check-runtime-toolchain.mjs --exact
-      - name: Check that the selected runtime is on npm
-        id: publication
-        shell: pwsh
-        env:
-          KEIKO_CHANGE_BASE_SHA: ${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.sha }}
-        run: |
-          git fetch --no-tags --depth=1 origin $env:KEIKO_CHANGE_BASE_SHA
-          if ($LASTEXITCODE) { exit $LASTEXITCODE }
-          node scripts/check-npm-runtime-published.mjs
-          exit $LASTEXITCODE
       - name: Install dependencies
-        if: ${{ steps.publication.outputs.measurable == 'true' }}
         run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Build the unpublished root package
-        if: ${{ steps.publication.outputs.measurable == 'true' }}
         run: npm run build
       - name: Assemble the unpublished root package
-        if: ${{ steps.publication.outputs.measurable == 'true' }}
         shell: pwsh
         run: |
           npm run prepare:bin
           if ($LASTEXITCODE) { exit $LASTEXITCODE }
           npm run build:ui
       - name: Restore the stock container access of the hosted Windows image
-        if: ${{ steps.publication.outputs.measurable == 'true' }}
+        if: runner.os == 'Windows'
         shell: pwsh
         timeout-minutes: 5
         run: ./scripts/restore-hosted-windows-container-access.ps1
       - name: Install and admit the npm runtime from the reviewed registry artifact
-        if: ${{ steps.publication.outputs.measurable == 'true' }}
+        id: native-admission
         shell: pwsh
         run: |
           $receipt = Join-Path $env:RUNNER_TEMP "npm-runtime-receipt.json"
           node scripts/testing/qualify-coding-workbench-customer-shape.mjs --npm-runtime-target windows-x64 $receipt
           exit $LASTEXITCODE
+      - name: Retain the closed npm runtime failure evidence
+        if: ${{ failure() && steps.native-admission.outcome == 'failure' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-runtime-failure-${{ github.run_attempt }}-windows-x64
+          path: ${{ runner.temp }}/npm-runtime-failure.json
+          if-no-files-found: warn
+          retention-days: 7
+      - name: Retain the identity and admission evidence
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: npm-runtime-qualification-windows-x64
+          path: ${{ runner.temp }}/npm-runtime-receipt.json
+          if-no-files-found: error
+
   ci:
     name: ${{ (github.event_name != 'pull_request' || github.event.pull_request.state == 'open') && 'ci' || 'inactive PR - ci' }}
     # Runs even when the run is cancelled: a skipped required check would count as passed.

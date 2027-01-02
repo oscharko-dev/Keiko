@@ -114,10 +114,10 @@ it("runs the selected Windows OpenCode proof without release authority", () => {
 });
 
 // The cross-platform matrix runs Windows-only proofs in its `full` leg alone (#4855); the npm
-// admission has its own job and proves only a runtime version that is on npm.
+// admission has its own job, and its Windows-only steps carry the plain runner condition.
 const CI_RESTORE_CONDITIONS = {
   "ci.yml:cross-platform-smoke": "runner.os == 'Windows' && matrix.leg == 'full'",
-  "ci.yml:windows-npm-admission": "${{ steps.publication.outputs.measurable == 'true' }}",
+  "ci.yml:windows-npm-admission": "runner.os == 'Windows'",
 };
 
 // Each hosted entry that starts OpenCode inside the Windows AppContainer needs the stock client
@@ -279,17 +279,6 @@ const HTML_MANUAL_FIXTURE_IDS = [
 ];
 
 describe("CI test/gate wiring guard", () => {
-  it("gives the runtime publication check a base commit on every trigger", () => {
-    const step = parse(ci).jobs["windows-npm-admission"].steps.find(
-      (candidate) => candidate.id === "publication",
-    );
-    // A nightly or hand run has no base commit and a new branch has only zeros: both fall back to
-    // the commit under test, or the required result is red without any defect.
-    expect(step.env.KEIKO_CHANGE_BASE_SHA).toBe(
-      "${{ github.event.pull_request.base.sha || (github.event.before != '0000000000000000000000000000000000000000' && github.event.before) || github.sha }}",
-    );
-  });
-
   it("keeps package coverage blob paths aligned with the governed Vitest 4 reporter", () => {
     expect(rootManifest.scripts["test:coverage:packages:shard"]).toContain("--reporter=blob");
     expect(rootManifest.scripts["test:coverage:packages:merge"]).toContain(

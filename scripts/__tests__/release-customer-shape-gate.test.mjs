@@ -1548,19 +1548,21 @@ describe("native npm runtime qualification", () => {
     const release = parse(workflow);
     const native = parse(pullRequestWorkflow).jobs["qualify-npm-runtime"];
     const build = native.steps.find((step) => step.name === "Build the unpublished root package");
-    // A pull request builds and admits Windows from its own tree; release calls are unchanged.
-    const unpublished =
-      "${{ inputs.npm_runtime_candidate || github.event_name == 'pull_request' && !inputs.qualify_npm_runtime }}";
+    // A pull request admits Windows from its own tree in ci.yml; release calls are unchanged.
+    const unpublished = "${{ inputs.npm_runtime_candidate }}";
     expect(build.if).toBe(unpublished);
     expect(
       native.steps.find((step) => step.name === "Assemble the unpublished root package").if,
     ).toBe(unpublished);
-    expect(native.if).toBe(
-      "${{ inputs.qualify_npm_runtime || inputs.npm_runtime_candidate || github.event_name == 'pull_request' }}",
-    );
+    expect(native.if).toBe("${{ inputs.qualify_npm_runtime || inputs.npm_runtime_candidate }}");
     expect(native.strategy.matrix.include).toContain(
-      "github.event_name == 'pull_request' && !inputs.qualify_npm_runtime && !inputs.npm_runtime_candidate",
+      "inputs.qualify_npm_runtime && vars.KEIKO_RELEASE_MAC_EVIDENCE != 'hosted'",
     );
+    const pullRequest = parse(readFileSync(".github/workflows/ci.yml", "utf8")).jobs;
+    expect(pullRequest["windows-npm-admission"].name).toBe(
+      "Qualify fresh npm runtime admission on windows-x64",
+    );
+    expect(pullRequest.ci.needs).toContain("windows-npm-admission");
     expect(
       native.steps.some(
         (step) => step.with?.["artifact-ids"] === "${{ inputs.staged_root_artifact_id }}",
