@@ -3,6 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GitHubIssueReaderAuthorizationWire } from "@oscharko-dev/keiko-contracts";
 
 import { ApiError } from "@/lib/api";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import {
   resetClientDiagnosticWriter,
   setClientDiagnosticWriter,
@@ -72,6 +73,19 @@ describe("useGitHubIssueReaderAuthorization", (): void => {
       revision: 4,
       error: null,
     });
+  });
+
+  it("reads a grant refused for a missing connection again once connected", async (): Promise<void> => {
+    const load = vi
+      .fn<() => Promise<GitHubIssueReaderAuthorizationWire>>()
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401))
+      .mockResolvedValue(grant(true, 4));
+    const view = renderHook((): GitHubIssueReaderAuthorization => useHook("/repos/a", { load }));
+    await waitFor((): void => expect(view.result.current.error).toBe("hydrate"));
+
+    act((): void => notifyCodingAppSessionActive());
+
+    await waitFor((): void => expect(view.result.current.authorized).toBe(true));
   });
 
   it("reports no repository, fail-closed, without a request when the path is null", (): void => {

@@ -11,6 +11,7 @@
 // under the control — so the hook re-reads and shows what the server now holds, and the operator
 // decides again against the fresh revision.
 
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   GitHubIssueReaderAuthorizationWire,
@@ -106,6 +107,7 @@ interface GrantController {
 function useGrantController(
   load: LoadGitHubIssueReaderAuthorization,
   repositoryPath: string | null,
+  noteFailure: (error: unknown) => void,
 ): GrantController {
   const [state, setState] = useState<GrantState>(NO_GRANT);
   const [pending, setPending] = useState(repositoryPath !== null);
@@ -139,6 +141,7 @@ function useGrantController(
         .catch((error_: unknown): void => {
           if (!current(request)) return;
           diagnose("read", error_);
+          noteFailure(error_);
           setState(NO_GRANT);
           setError(isUnknownRepository(error_) ? "unknown-repository" : "hydrate");
         })
@@ -146,7 +149,7 @@ function useGrantController(
           if (current(request)) setPending(false);
         });
     },
-    [current, load, nextSequence],
+    [current, load, nextSequence, noteFailure],
   );
   return { state, pending, error, read, nextSequence, current, setPending, setError, setState };
 }
@@ -213,7 +216,10 @@ export function useGitHubIssueReaderAuthorization(
 ): GitHubIssueReaderAuthorization {
   const load = options.load ?? fetchGitHubIssueReaderAuthorization;
   const persist = options.persist ?? updateGitHubIssueReaderAuthorization;
-  const grant = useGrantController(load, repositoryPath);
+  const noteFailure = useAskAgainOnSessionReturn(() => {
+    if (repositoryPath !== null) grant.read(repositoryPath);
+  });
+  const grant = useGrantController(load, repositoryPath, noteFailure);
   const { read, nextSequence, setPending, setError, setState } = grant;
 
   // Hydrate for the named repository; a path change retires the previous read. No repository

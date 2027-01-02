@@ -162,7 +162,10 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
   const [deploymentCeiling, setDeploymentCeiling] = useState<CodingWorkbenchMode | null>(null);
   const sequence = useRef(0);
   const [askedAgain, setAskedAgain] = useState(0);
-  const noteRefusal = useAskAgainOnSessionReturn(() => setAskedAgain((count) => count + 1));
+  // A save under way outlives the refused read: its answer is the newer state.
+  const noteRefusal = useAskAgainOnSessionReturn(() => {
+    if (!pending) setAskedAgain((count) => count + 1);
+  });
   const mounted = useRef(true);
 
   useEffect((): (() => void) => {

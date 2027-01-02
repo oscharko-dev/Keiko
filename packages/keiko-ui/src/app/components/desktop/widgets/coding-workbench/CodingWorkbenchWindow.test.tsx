@@ -1,3 +1,4 @@
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import type { ChatDraft, CodingModelChoiceWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { windowClosePreparation } from "../../windows/chatWindowActivity";
 import { sha256Hex } from "../../hooks/canonical-voice-hasher-runtime";
@@ -12478,6 +12479,28 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
         }),
       );
       resetClientDiagnosticWriter();
+      read.mockRestore();
+    });
+
+    it("reads the record state again once a browser that was not connected has a session", async () => {
+      publishCatalog([FRESH]);
+      const read = refusedRecord().mockRejectedValueOnce(
+        new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401),
+      );
+      renderFirstStart("conversation-not-ready", { root: "/repo", onOpenSettings: vi.fn() });
+      await waitFor(() => {
+        expect(read).toHaveBeenCalled();
+      });
+
+      act(() => {
+        notifyCodingAppSessionActive();
+      });
+
+      await waitFor(() => {
+        expect(screen.getByTestId("coding-workbench-setup-hint")).toHaveTextContent(
+          "Saved model settings not used",
+        );
+      });
       read.mockRestore();
     });
 
