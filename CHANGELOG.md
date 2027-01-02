@@ -21,7 +21,7 @@ described in the [release policy](docs/release/release-policy.md).
 
 ### Improved
 
-- Knowledge Pods: while small files are processed, the pod page names the file being read beside its place in the run. #4904
+- Knowledge Pods: while small files are processed, the pod page names the file in progress beside its place in the run. #4904
 - Packages: Keiko now refuses a package registry sign-in over plain HTTP outside your internal network and tells you to switch the registry URL to HTTPS. Inside the network it says so once. #4924
 
 - Coding Workbench: The commit result names the checks that passed on what was committed, with their package folders. #4931

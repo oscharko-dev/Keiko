@@ -257,7 +257,7 @@ function passageProgress(
   );
 }
 
-/** The file being read and its place in the run; the place alone until the name is known. */
+/** The file in progress and its place in the run; the place alone until the name is known. */
 function RunDocumentLine({
   name,
   position,

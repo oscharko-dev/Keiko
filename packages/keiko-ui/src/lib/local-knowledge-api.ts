@@ -725,7 +725,7 @@ export interface CapsuleDetail {
   // Bounded large-document ingestion (Epic #1160, Issue #1286). Optional so an older BFF response
   // without it still renders.
   readonly largeDocumentHealth?: CapsuleLargeDocumentHealth;
-  /** The file being read right now; only while a run writes the pod. */
+  /** The file in progress; only while a run writes the pod. */
   readonly currentDocumentName?: string;
 }
 
