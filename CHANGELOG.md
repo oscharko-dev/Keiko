@@ -191,6 +191,8 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat: Keiko keeps the summary a model writes even when it is wrapped in a code block, contains code, has more than ten lines or has a single entry Keiko cannot use. #5012
 - Chat: Keiko now summarises long conversations also with models that refuse a fixed answer format. #5012
 - Chat: Keiko now tells a model without a fixed answer format which fields to use, and no longer cuts a long summary in the middle of a sentence. #5012
+- Chat: Keiko now keeps the summary of a long conversation also when you send your next message before it is ready, or when the model answers in a different shape than asked. #5012
+- Chat: An older passage Keiko looks up again no longer overrides a later correction kept in the summary. #5012
 - Knowledge Pods: When a pod moves to another search model, Keiko checks all new search data before it is used, and prepares again what belongs to a different model of the same name. #4887
 - Knowledge Pods: While a pod moves to another search model, its card counts the finished passages, including those saved before a pause. #4963
 - Knowledge Pods: When an answer needs several facts and the link between them is missing in the documents, Keiko asks the model to say so instead of guessing. #4931
@@ -347,6 +349,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Chat and Coding Workbench: After you choose a skill from the button in the message box, the keyboard focus moves to the chosen skill instead of being lost. #5012
 - Chat and Coding Workbench: In a very low window the message box shrinks to one line, so the conversation stays visible. #5012
 - Coding Workbench: In a low window, a long decision card can be read to its end and allowed again; the last lines no longer stay hidden behind the answer buttons. #5012
+- Coding Workbench: In a narrow window, a short approval card is shown whole again beside the taller message box, so “Allow once” can be used right away. While a decision waits, the message box rests at one line. #5012
 - Chat and Coding Workbench: Closing a window no longer reports an unsaved draft while Keiko is still saving it. #5012
 
 ### Known limits
@@ -355,7 +358,7 @@ described in the [release policy](docs/release/release-policy.md).
 - Git: Without a GitHub connection, HTTPS transfers take only the proxy, certificate authority and credential helper settings from Git’s system settings. Put client certificates, extra headers and the certificate check into your user settings. #5062
 - Git: When a setting in a repository’s own Git configuration stops a transfer, the message does not name the setting. #5062
 - Git window: Keiko can open a pull request for you without a Coding Workbench run, but it cannot yet change the title or description of an existing one there; change it on your Git server. #5012
-- Chat: In long conversations, the summary Keiko asks the model for is built from at most 16 of the earlier messages, long ones shortened, and 14,000 characters in all, so a detail from far back or from the middle of a long message can be missing. Ask about it again with the detail, or start a new chat for a new topic. #5012
+- Chat: In long conversations, the summary Keiko asks the model for is built from at most 16 of the earlier messages (the first 4 and the last 12), long ones shortened, and 14,000 characters in all, and the summary itself holds at most 1,200 characters. A detail from far back or from the middle of a long message can therefore be missing. Ask about it again with the detail, or start a new chat for a new topic. #5012
 
 ## 1.15.0
 
