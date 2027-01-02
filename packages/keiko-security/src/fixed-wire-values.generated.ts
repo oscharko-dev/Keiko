@@ -9912,6 +9912,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "sighup",
   "sigint",
   "sign-in",
+  "sign-in-waiting",
   "signal",
   "signal-aborted",
   "signal.ice.candidate",

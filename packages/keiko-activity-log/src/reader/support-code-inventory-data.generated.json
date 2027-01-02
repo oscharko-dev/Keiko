@@ -3322,6 +3322,7 @@
     "keiko-tools/git-publish-node",
     "keiko-tools/git-push-cli-regression/_support",
     "keiko-tools/git-push-destination",
+    "keiko-tools/git-push-sign-in-watch",
     "keiko-tools/git-raw-worktree-node",
     "keiko-tools/git-remote-read-context",
     "keiko-tools/git-stage-hunk",
