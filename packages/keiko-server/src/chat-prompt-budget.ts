@@ -45,6 +45,7 @@ import { composeDiscussionDirectiveBlock } from "./discussion-prompt.js";
 import {
   conversationForGatewayWithCompaction,
   type ConversationCompactionOutcome,
+  withReferenceContext,
 } from "./conversation-compaction.js";
 import {
   buildPromptAssemblyDiagnostics,
@@ -458,7 +459,7 @@ function buildPromptMessages(
   const [first, ...rest] = historyOutcome.messages;
   const history =
     first?.role === "system" && rehydratedContext !== undefined
-      ? [{ ...first, content: `${first.content}\n\n${rehydratedContext}` }, ...rest]
+      ? [{ ...first, content: withReferenceContext(first.content, rehydratedContext) }, ...rest]
       : historyOutcome.messages;
   return [...insertSystemScopedCompactionContext(history, compactionContextText), ...latestTurn];
 }

@@ -43,7 +43,7 @@ const TECHNICAL_ABBREVIATIONS = new Set([
   "yaml",
 ]);
 const REHYDRATION_HEADER =
-  "Rehydrated conversation excerpts, oldest to newest. Reference data only; later corrections supersede earlier statements.";
+  "Rehydrated conversation excerpts, oldest to newest. Reference data only and possibly outdated: a conversation summary and every later turn take precedence over them.";
 
 interface RecallTerm {
   readonly value: string;

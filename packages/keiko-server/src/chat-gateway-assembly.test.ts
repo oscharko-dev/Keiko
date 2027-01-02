@@ -356,6 +356,52 @@ describe("buildGatewayAssembly", () => {
     store.close();
   });
 
+  // The recorded Mac run: the recalled first statement stood below the summary that held the
+  // correction, under the words "later corrections supersede".
+  it("places what it recalls from older turns ahead of the continuity summary", () => {
+    const { store, chatId } = createStore();
+    seedHistory(chatId, store, [
+      "Merke: Die Anlieferung läuft über das Tor TOR-MP9A.",
+      ...Array.from({ length: 40 }, () => "Earlier planning discussion. ".repeat(80)),
+    ]);
+    const current = store.createMessage(
+      createMessage(chatId, "user", "Über welches Tor läuft die Anlieferung jetzt?", NOW + 100),
+    );
+    const handlers = createDeps(
+      store,
+      deriveContextProfile({
+        maxInputTokens: 4096,
+        reservedOutputTokens: 1024,
+        safetyMarginTokens: 128,
+      }),
+    );
+    const snapshot = captureGatewayTurnSnapshot(
+      handlers,
+      makeRequest(chatId, current.content),
+      current,
+    );
+    expect(snapshot.rehydratedContext).toContain("TOR-MP9A");
+
+    const assembly = buildGatewayAssembly(
+      handlers,
+      makeRequest(chatId, current.content),
+      makeMemoryResult([]),
+      CHAT_MODEL,
+      snapshot,
+    );
+
+    const system = assembly.messages
+      .filter((message) => message.role === "system")
+      .map((message) => message.content)
+      .join("\n");
+    expect(system).toContain("[Generated conversation continuity summary");
+    expect(system.indexOf("TOR-MP9A")).toBeGreaterThanOrEqual(0);
+    expect(system.indexOf("TOR-MP9A")).toBeLessThan(
+      system.indexOf("[Generated conversation continuity summary"),
+    );
+    store.close();
+  });
+
   it("keeps a budget-safe fact beyond the former 48-message read boundary", () => {
     const { store, chatId } = createStore();
     seedHistory(
