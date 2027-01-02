@@ -273,6 +273,12 @@
       "pullRequest": 5067,
       "change": "Release alignment measures against the newest published version of either channel and reads skipped versions from a register; the release run requests the Mac audit itself.",
       "switchBack": "Revert check-release-alignment.mjs, check-published-mac-control.mjs, release.yml, coding-workbench-customer-shape.yml, skipped-versions.json, ci-test-concept.mjs and test-concept.md of this change."
+    },
+    {
+      "at": "2027-01-02T00:09:03Z",
+      "pullRequest": 5070,
+      "change": "One pipeline: every check runs on every pull request; test planning, proof reuse and the pull-request Mac proof are gone.",
+      "switchBack": "Revert this pull request as a whole. This also replaces the ways back named above for #4971, #4999 and #5067 where they name files or variables that no longer exist."
     }
   ],
   "reviewer": {
