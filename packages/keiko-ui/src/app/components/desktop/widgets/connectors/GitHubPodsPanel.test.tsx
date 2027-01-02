@@ -718,6 +718,26 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("never closes over edits typed after the lost answer", async () => {
+    const user = userEvent.setup();
+    const stored = { ...POD, revision: POD.revision + 1, displayName: "Alpha 2" };
+    await showPods(locale);
+    vi.mocked(updateGitHubPod).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await choose(user, labels.more, labels.edit);
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    const name = edit.getByLabelText(labels.name, { exact: true });
+    await user.type(name, " 2");
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    expect(await edit.findByRole("alert")).toBeInTheDocument();
+    await user.type(name, " newer");
+    vi.mocked(listGitHubPods).mockResolvedValue([stored, OTHER]);
+    act(() => notifyGitHubConnectorsChanged());
+    await screen.findByRole("button", { name: labels.more.replace("Alpha", "Alpha 2") });
+    await act(() => Promise.resolve());
+    expect(name).toBeInTheDocument();
+    expect(name).toHaveValue("Alpha 2 newer");
+  });
+
   it("keeps the form and its message while the list still shows the old Pod", async () => {
     const user = userEvent.setup();
     await showPods(locale);
