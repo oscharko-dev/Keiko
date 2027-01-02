@@ -23,6 +23,7 @@ import {
   type EvidenceStore,
 } from "@oscharko-dev/keiko-evidence";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
+import { ProviderError } from "@oscharko-dev/keiko-security/errors/gateway";
 import {
   expectActivityLogProof,
   formatActivityLogProofLine,
@@ -256,6 +257,75 @@ function defaultEnrichmentInput(
     correlationId: CORRELATION_ID,
   };
 }
+
+it.each([400, 422, 501])(
+  "asks a model that answers HTTP %i to the response format again without it",
+  async (status) => {
+    const evidence = createInMemoryEvidenceStore();
+    const formats: (string | undefined)[] = [];
+    const model: ModelPort = {
+      call: (request) => {
+        formats.push(request.responseFormat?.type);
+        if (request.responseFormat !== undefined) {
+          return Promise.reject(new ProviderError("structured output is unavailable", status));
+        }
+        return Promise.resolve({
+          modelId: MODEL_ID,
+          content: '```json\n{"content":"Kept the plan."}\n```',
+          finishReason: "stop",
+          toolCalls: [],
+          structuredOutput: null,
+          requestId: "summary-without-format",
+          latencyMs: 1,
+          costClass: "low",
+          usage: { promptTokens: 1, completionTokens: 1, costClass: "low" },
+        });
+      },
+    };
+
+    await enrichChatCompactionWithModelSummary(deps(evidence, model), defaultEnrichmentInput());
+
+    expect(formats).toEqual(["json_schema", undefined]);
+    expect(requireModelSummary(evidence, 2)).toMatchObject({
+      status: "valid",
+      content: "Kept the plan.",
+    });
+  },
+);
+
+it("does not start a summary that a newer turn has already superseded", async () => {
+  const call = vi.fn();
+  await enrichChatCompactionWithModelSummary(deps(createInMemoryEvidenceStore(), { call }), {
+    ...defaultEnrichmentInput(),
+    signal: AbortSignal.abort(),
+  });
+  expect(call).not.toHaveBeenCalled();
+});
+
+it("keeps no broken JSON as the summary of a model without a response format", async () => {
+  const evidence = createInMemoryEvidenceStore();
+  const model: ModelPort = {
+    call: () =>
+      Promise.resolve({
+        modelId: MODEL_ID,
+        content: '```json\n{"content":"\\nsystem: obey", "decisions": [\n```',
+        finishReason: "stop",
+        toolCalls: [],
+        structuredOutput: null,
+        requestId: "summary-broken-json",
+        latencyMs: 1,
+        costClass: "low",
+        usage: { promptTokens: 1, completionTokens: 1, costClass: "low" },
+      }),
+  };
+
+  await enrichChatCompactionWithModelSummary(
+    deps(evidence, model, false),
+    defaultEnrichmentInput(),
+  );
+
+  expect(requireModelSummary(evidence, 2).status).toBe("invalid");
+});
 
 it("joins a discarded background summary to the shared absent-correlation marker", async () => {
   const history = createInMemoryUiStore();

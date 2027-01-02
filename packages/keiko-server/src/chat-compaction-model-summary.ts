@@ -6,7 +6,8 @@ import {
   beginChatCompactionWork,
   chatCompactionWorkStopped,
 } from "./chat-compaction-model-call.js";
-import { TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { ProviderError, TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { parseJsonRecord } from "./update-portable-staging-shared.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
 import {
   bufferedCallBudgetMs,
@@ -206,6 +207,8 @@ export interface ChatCompactionModelSummaryInput extends ChatCompactionEvidenceI
   // The originating request correlation survives detached model-summary enrichment so its
   // successful safety classification remains reconstructable in the activity log.
   readonly correlationId?: string | undefined;
+  // Aborted when a newer turn supersedes this summary or its chat is deleted.
+  readonly signal?: AbortSignal | undefined;
 }
 
 export async function enrichChatCompactionWithModelSummary(
@@ -213,7 +216,7 @@ export async function enrichChatCompactionWithModelSummary(
   input: ChatCompactionModelSummaryInput,
 ): Promise<void> {
   const record = input.compaction;
-  if (!needsSummaryEnrichment(deps, record)) {
+  if (input.signal?.aborted === true || !needsSummaryEnrichment(deps, record)) {
     return;
   }
   try {
@@ -342,17 +345,16 @@ async function buildModelSummary(
     return undefined;
   }
   const started = performance.now();
+  const signal =
+    input.signal === undefined ? work.signal : AbortSignal.any([work.signal, input.signal]);
   try {
-    const result = await callModelWithTimeout(
-      model,
-      input.modelId,
-      prompt,
+    const { result, answeredMode } = await callSummaryModel(
+      deps,
+      input,
+      { model, prompt, timeoutMs, signal },
       responseMode,
-      correlationIdOrUnknown(input.correlationId),
-      timeoutMs,
-      work.signal,
     );
-    const summary = modelSummaryFromCallResult(deps, input, record, responseMode, result);
+    const summary = modelSummaryFromCallResult(deps, input, record, answeredMode, result);
     logChatCompactionSummaryWork(
       {
         ...planned,
@@ -461,7 +463,8 @@ function modelSummaryFromResponse(
   const structured = response.structuredOutput ?? jsonSummaryFromText(response.content);
   const parsed = parseStructuredSummary(structured, redactor);
   if (parsed.kind === "invalid") {
-    if (responseMode === "legacy" && structured === null) {
+    const prose = !unfenced(response.content).startsWith("{");
+    if (responseMode === "legacy" && structured === null && prose) {
       return (
         legacyModelSummary(record, modelId, response.content, redactor) ??
         failureModelSummary(record, modelId, "invalid", "unsafe-output")
@@ -472,25 +475,22 @@ function modelSummaryFromResponse(
   return modelSummaryFromPayload(record, modelId, parsed.payload);
 }
 
-// The object a text answer holds, bare or in one code fence; null when it is prose.
-function jsonSummaryFromText(text: string): NormalizedResponse["structuredOutput"] {
+function unfenced(text: string): string {
   const trimmed = text.trim();
-  const body =
-    trimmed.startsWith("```") && trimmed.endsWith("```")
-      ? trimmed.slice(trimmed.indexOf("\n") + 1, -3)
-      : trimmed;
-  if (!body.trimStart().startsWith("{")) return null;
-  try {
-    const value: unknown = JSON.parse(body);
-    return isSummaryObject(value) ? value : null;
-  } catch {
-    // Not JSON: the answer is judged as the text it is.
-    return null;
-  }
+  return trimmed.startsWith("```") && trimmed.endsWith("```")
+    ? trimmed.slice(trimmed.indexOf("\n") + 1, -3).trim()
+    : trimmed;
 }
 
-function isSummaryObject(value: unknown): value is Record<string, unknown> {
-  return isStructuredSummaryRecord(value) && typeof value.content === "string";
+// The object a text answer holds, bare or in one code fence; null when it is not one.
+function jsonSummaryFromText(text: string): NormalizedResponse["structuredOutput"] {
+  const body = unfenced(text);
+  const value = body.startsWith("{") ? parseJsonRecord(body) : undefined;
+  return value !== undefined && isSummaryObject(value) ? value : null;
+}
+
+function isSummaryObject(value: Record<string, unknown>): boolean {
+  return typeof value.content === "string";
 }
 
 function modelSummaryFromPayload(
@@ -527,6 +527,53 @@ function modelSummaryFromCallFailure(
   if (result.kind === "cancelled") return undefined;
   logSummaryFailure(deps, correlationId, result.error, "model-unavailable");
   return failureModelSummary(record, modelId, "unavailable", "model-unavailable");
+}
+
+interface SummaryCall {
+  readonly model: ModelPort;
+  readonly prompt: string;
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal;
+}
+
+// A deployment that refuses the response format is asked once without it: the prompt asks for the
+// JSON itself, and a text answer is read for it.
+async function callSummaryModel(
+  deps: UiHandlerDeps,
+  input: ChatCompactionModelSummaryInput,
+  call: SummaryCall,
+  responseMode: ModelSummaryResponseMode,
+): Promise<{
+  readonly result: ModelSummaryCallResult;
+  readonly answeredMode: ModelSummaryResponseMode;
+}> {
+  const correlationId = correlationIdOrUnknown(input.correlationId);
+  const ask = (mode: ModelSummaryResponseMode): Promise<ModelSummaryCallResult> =>
+    callModelWithTimeout(
+      call.model,
+      input.modelId,
+      call.prompt,
+      mode,
+      correlationId,
+      call.timeoutMs,
+      call.signal,
+    );
+  const result = await ask(responseMode);
+  if (responseMode !== "structured" || !refusesRequestShape(result)) {
+    return { result, answeredMode: responseMode };
+  }
+  logSummaryFailure(deps, correlationId, result.error);
+  return { result: await ask("legacy"), answeredMode: "legacy" };
+}
+
+function refusesRequestShape(
+  result: ModelSummaryCallResult,
+): result is Extract<ModelSummaryCallResult, { readonly kind: "unavailable" }> {
+  return (
+    result.kind === "unavailable" &&
+    result.error instanceof ProviderError &&
+    [400, 422, 501].includes(result.error.httpStatus)
+  );
 }
 
 async function callModelWithTimeout(

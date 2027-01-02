@@ -2,6 +2,7 @@ import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { memoryLearningRuntime } from "./memory-learning.js";
 import { browserChatMessages, type ChatLifecycleRefresh } from "./chat-message-projection.js";
 
+import { cancelScheduledChatSummary } from "./chat-compaction-model-call.js";
 import {
   revokeChangedJiraChatAuthority,
   revokeJiraChatAccess,
@@ -1005,7 +1006,10 @@ function commitProjectRemoval(
       // The database already ended its selections. An injected lifecycle can keep its own pointer.
       // End that one only after commit, before any other cleanup can change it.
       if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
-      for (const chatId of deletedChatIds) interruptChatGenerations(deps, chatId);
+      for (const chatId of deletedChatIds) {
+        interruptChatGenerations(deps, chatId);
+        cancelScheduledChatSummary(chatId);
+      }
       try {
         purge?.();
       } catch (error) {
@@ -2155,6 +2159,7 @@ export async function handleDeleteChat(
           const purge = deps.conversationAttachmentStore?.deleteForChat(projectPath, id);
           deps.store.deleteChat(id, ctx.correlationId);
           recordChatDeletion(ctx, purge?.unreadable ?? 0);
+          cancelScheduledChatSummary(id);
           revokeJiraChatAccess(deps, id, ctx.correlationId);
           clearGroundedContextIndexesForConversation(id);
           clearGroundedTurnsForConversation(id);

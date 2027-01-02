@@ -3,6 +3,8 @@ import type { NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
   callChatCompactionModel,
+  cancelScheduledChatSummary,
+  claimChatSummarySlot,
   beginChatCompactionWork,
   chatCompactionWorkStopped,
   stopChatCompactionWork,
@@ -68,5 +70,37 @@ describe("bounded compaction model calls", () => {
       callChatCompactionModel(call, request, controller.signal, 30_000),
     ).rejects.toThrow();
     expect(call).not.toHaveBeenCalled();
+  });
+});
+
+describe("scheduled chat summaries", () => {
+  const chats = ["a", "b", "c", "d"];
+  const claimAll = (): ReturnType<typeof claimChatSummarySlot>[] =>
+    chats.map((chat) => claimChatSummarySlot(chat));
+  const cancelAll = (): void => {
+    for (const chat of [...chats, "e"]) cancelScheduledChatSummary(chat);
+  };
+
+  it("lets a newer summary replace its chat's waiting one while every slot is taken", () => {
+    const first = claimAll();
+    expect(claimChatSummarySlot("e")).toBeUndefined();
+    const newer = claimChatSummarySlot("a");
+    expect(first[0]?.signal.aborted).toBe(true);
+    expect(newer?.signal.aborted).toBe(false);
+    expect(first[1]?.signal.aborted).toBe(false);
+    // The replaced call releasing late must not free its successor's slot.
+    first[0]?.release();
+    expect(claimChatSummarySlot("e")).toBeUndefined();
+    newer?.release();
+    expect(claimChatSummarySlot("e")).toBeDefined();
+    cancelAll();
+  });
+
+  it("frees the slot and stops the call when the chat is gone", () => {
+    const first = claimAll();
+    cancelScheduledChatSummary("b");
+    expect(first[1]?.signal.aborted).toBe(true);
+    expect(claimChatSummarySlot("e")).toBeDefined();
+    cancelAll();
   });
 });

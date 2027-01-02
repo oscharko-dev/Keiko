@@ -88,3 +88,33 @@ export async function callChatCompactionModel(
     if (cancel !== undefined) signal.removeEventListener("abort", cancel);
   }
 }
+
+// One background summary per chat, at most this many at a time. A newer turn supersedes the older
+// summary of its chat, whose result the changed history would discard anyway, so a call waiting out
+// a rate limit never holds a slot that a current one needs.
+const MAX_SCHEDULED_SUMMARIES = 4;
+const scheduledSummaries = new Map<string, AbortController>();
+
+export interface ChatSummarySlot {
+  readonly signal: AbortSignal;
+  readonly release: () => void;
+}
+
+/** Stops the chat's scheduled summary: a newer one replaces it, or the chat is gone. */
+export function cancelScheduledChatSummary(chatId: string): void {
+  scheduledSummaries.get(chatId)?.abort();
+  scheduledSummaries.delete(chatId);
+}
+
+export function claimChatSummarySlot(chatId: string): ChatSummarySlot | undefined {
+  cancelScheduledChatSummary(chatId);
+  if (scheduledSummaries.size >= MAX_SCHEDULED_SUMMARIES) return undefined;
+  const controller = new AbortController();
+  scheduledSummaries.set(chatId, controller);
+  return {
+    signal: controller.signal,
+    release: (): void => {
+      if (scheduledSummaries.get(chatId) === controller) scheduledSummaries.delete(chatId);
+    },
+  };
+}
