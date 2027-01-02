@@ -101,13 +101,17 @@ interface GrantController {
   readonly setState: (state: GrantState) => void;
 }
 
+function failedRead(error: unknown): GitHubIssueReaderAuthorizationError {
+  diagnose("read", error);
+  return isUnknownRepository(error) ? "unknown-repository" : "hydrate";
+}
+
 // The read path, shared by hydration, `reload`, and the post-conflict re-read. `after` is the error
 // the re-read is recovering from: a successful re-read after a conflict keeps naming the conflict,
 // because the operator still has to learn that their change did not apply.
 function useGrantController(
   load: LoadGitHubIssueReaderAuthorization,
   repositoryPath: string | null,
-  noteFailure: (error: unknown) => void,
 ): GrantController {
   const [state, setState] = useState<GrantState>(NO_GRANT);
   const [pending, setPending] = useState(repositoryPath !== null);
@@ -121,6 +125,10 @@ function useGrantController(
       sequence.current += 1;
     };
   }, []);
+  // A save under way answers with the newer state, so a refused read waits until it has settled.
+  const noteFailure = useAskAgainOnSessionReturn(() => {
+    if (repositoryPath !== null) read(repositoryPath, error === "persist" ? error : null);
+  }, pending);
   const nextSequence = useCallback((): number => (sequence.current += 1), []);
   const current = useCallback(
     (request: number): boolean => mounted.current && request === sequence.current,
@@ -140,10 +148,9 @@ function useGrantController(
         })
         .catch((error_: unknown): void => {
           if (!current(request)) return;
-          diagnose("read", error_);
           noteFailure(error_);
           setState(NO_GRANT);
-          setError(isUnknownRepository(error_) ? "unknown-repository" : "hydrate");
+          setError(failedRead(error_));
         })
         .finally((): void => {
           if (current(request)) setPending(false);
@@ -216,11 +223,7 @@ export function useGitHubIssueReaderAuthorization(
 ): GitHubIssueReaderAuthorization {
   const load = options.load ?? fetchGitHubIssueReaderAuthorization;
   const persist = options.persist ?? updateGitHubIssueReaderAuthorization;
-  const noteFailure = useAskAgainOnSessionReturn(() => {
-    // A save under way answers with the newer state; a read would drop that answer.
-    if (repositoryPath !== null && !grant.pending) grant.read(repositoryPath);
-  });
-  const grant = useGrantController(load, repositoryPath, noteFailure);
+  const grant = useGrantController(load, repositoryPath);
   const { read, nextSequence, setPending, setError, setState } = grant;
 
   // Hydrate for the named repository; a path change retires the previous read. No repository

@@ -88,6 +88,30 @@ describe("useGitHubIssueReaderAuthorization", (): void => {
     await waitFor((): void => expect(view.result.current.authorized).toBe(true));
   });
 
+  it("reads a refused grant only after a save under way has settled", async (): Promise<void> => {
+    const save = deferred<GitHubIssueReaderAuthorizationWire>();
+    const load = vi
+      .fn<() => Promise<GitHubIssueReaderAuthorizationWire>>()
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401))
+      .mockResolvedValue(grant(false, 5));
+    const persist = vi.fn((): Promise<GitHubIssueReaderAuthorizationWire> => save.promise);
+    const view = renderHook((): GitHubIssueReaderAuthorization =>
+      useHook("/repos/a", { load, persist }),
+    );
+    await waitFor((): void => expect(view.result.current.error).toBe("hydrate"));
+    act((): void => view.result.current.change(true));
+
+    act((): void => notifyCodingAppSessionActive());
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await act(async (): Promise<void> => {
+      save.reject(new ApiError("BAD_REQUEST", "Invalid.", 400));
+      await Promise.resolve();
+    });
+    await waitFor((): void => expect(view.result.current.revision).toBe(5));
+    expect(view.result.current.error).toBe("persist");
+  });
+
   it("reports no repository, fail-closed, without a request when the path is null", (): void => {
     const load = vi.fn((): Promise<GitHubIssueReaderAuthorizationWire> =>
       Promise.resolve(grant(true, 1)),

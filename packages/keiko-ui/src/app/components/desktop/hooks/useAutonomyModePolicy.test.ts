@@ -142,6 +142,7 @@ describe("useAutonomyModePolicy", (): void => {
     });
     await waitFor((): void => expect(load).toHaveBeenCalledTimes(2));
     await waitFor((): void => expect(view.result.current.requestedMode).toBe("supervised-coding"));
+    expect(view.result.current.error).toBe("persist");
   });
 
   it("ignores stale hydration after a newer persisted selection settles", async (): Promise<void> => {

@@ -162,14 +162,11 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
   const [deploymentCeiling, setDeploymentCeiling] = useState<CodingWorkbenchMode | null>(null);
   const sequence = useRef(0);
   const [askedAgain, setAskedAgain] = useState(0);
-  const [owed, setOwed] = useState(false);
-  const noteRefusal = useAskAgainOnSessionReturn(() => setOwed(true));
   // A save under way outlives a new read, so the read waits until it has settled.
-  useEffect((): void => {
-    if (!owed || pending) return;
-    setOwed(false);
-    setAskedAgain((count) => count + 1);
-  }, [owed, pending]);
+  const noteRefusal = useAskAgainOnSessionReturn(
+    () => setAskedAgain((count) => count + 1),
+    pending,
+  );
   const mounted = useRef(true);
 
   useEffect((): (() => void) => {
@@ -191,7 +188,8 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
           setMemoryMode(policy.requestedMode);
         }
         setDeploymentCeiling(policy.deploymentCeiling);
-        setError(null);
+        // A save that failed stays said: reading the policy again does not save it.
+        setError((previous) => (previous === "persist" ? previous : null));
       })
       .catch((failure: unknown): void => {
         if (active) noteRefusal(failure);
