@@ -34,15 +34,16 @@ function prompt(content: string): { messages: { role: "user"; content: string }[
 }
 
 it.each([
-  ["", 2048, 1, 0],
-  ["private history", 2048, 3, 1],
-  ["private history", 0, 0, 0],
-] as const)(
-  "records the baseline fallback for history %s with budget %i",
-  (history, limit, attempts, over) => {
+  { history: "", limit: 2048, overhead: 0, inputBudget: 2048, attempts: 1, over: 0 },
+  { history: "private history", limit: 2048, overhead: 0, inputBudget: 2048, attempts: 3, over: 1 },
+  { history: "private history", limit: 0, overhead: 0, inputBudget: 0, attempts: 0, over: 0 },
+  { history: "private history", limit: 128, overhead: 129, inputBudget: 0, attempts: 0, over: 0 },
+])(
+  "records the baseline fallback after $attempts attempts with budget $limit and overhead $overhead",
+  ({ history, limit, overhead, inputBudget, attempts, over }) => {
     const sink = createBufferedServerLogSink();
     setServerLogger(createServerLogger({ sink, level: "info" }));
-    const plan = planFor(history);
+    const plan = { ...planFor(history), overhead: () => overhead };
     const baseline = prompt("private question");
     expect(
       fitGroundedHistory(
@@ -59,7 +60,7 @@ it.each([
       correlationId: "corr-history-fit",
       extra: {
         attempts,
-        inputBudget: limit,
+        inputBudget,
         over,
         reason: history === "" ? "empty" : "budget-exceeded",
       },

@@ -66,7 +66,7 @@ export function fitGroundedHistory<T extends GatewayPromptTokenInput>(
     countGatewayPromptTokens(input, window.tokenAccounting, {
       contextWindow: window.maxInputTokens,
     });
-  const limit = window.effectiveInputBudget - plan.overhead(window.tokenAccounting);
+  const limit = Math.max(0, window.effectiveInputBudget - plan.overhead(window.tokenAccounting));
   const baseTokens = count(baseline);
   const recent = count({ messages: [{ role: "user", content: plan.initial.answerContext }] });
   let budget = limit - baseTokens + recent;
