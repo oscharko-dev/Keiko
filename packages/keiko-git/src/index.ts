@@ -26,6 +26,7 @@ export {
   createGitConnectorFetchRunner,
   createGitProcessRunner,
   defaultGitProcessRunner,
+  isDefaultGitProcessRunner,
   defaultGitNetworkProcessRunner,
   endGitProcessTreesWith,
   GIT_CHILD_DETACHED,

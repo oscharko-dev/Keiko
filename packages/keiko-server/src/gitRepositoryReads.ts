@@ -42,7 +42,7 @@ import {
 import {
   containsPath,
   createGitProcessRunner,
-  defaultGitProcessRunner,
+  isDefaultGitProcessRunner,
   GIT_BASE_ARGS,
   networkGitEnv,
   withoutSignIn,
@@ -639,7 +639,7 @@ async function withRedirects(
   recorderFor: ReturnType<typeof unreadableConnectionRecorder>,
 ): Promise<readonly GitRemoteSummary[]> {
   // A host that brings its own runner has no configuration of the person to read.
-  if (remotes.length === 0 || options.runnerIdentity !== defaultGitProcessRunner) return remotes;
+  if (remotes.length === 0 || !isDefaultGitProcessRunner(options.runnerIdentity)) return remotes;
   const runner = observedGitRunner(
     createGitProcessRunner(networkGitEnv),
     processServerLogSink(),

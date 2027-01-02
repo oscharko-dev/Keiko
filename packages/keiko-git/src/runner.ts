@@ -1253,6 +1253,11 @@ export function createLocalGitProcessRunner(
 
 export const defaultGitProcessRunner: GitProcessRunner = createLocalGitProcessRunner();
 
+// Answers whether a host kept Keiko's own runner, without handing that runner to the caller.
+export function isDefaultGitProcessRunner(runner: GitProcessRunner): boolean {
+  return runner === defaultGitProcessRunner;
+}
+
 async function runWithEffectiveLineEndings(
   hostEnv: () => NodeJS.ProcessEnv,
   args: readonly string[],
