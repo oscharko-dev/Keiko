@@ -9,7 +9,7 @@
   "typedRegistry": {
     "schemaVersion": 1,
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "3ee5a02a47f54da5d9fe9019fb44ba576405f3d80bbf2e0f9338c043db5b5709",
+    "catalogDigest": "019b0aafdd8f60c1ce707d8ea3f49810246d078bc9de213b79edbe5eedd7808c",
     "obligationCategories": [
       "typed-operation-registration",
       "closed-bounded-fields",
@@ -2787,7 +2787,7 @@
         "proofIds": ["chat.compaction.facts.classified.line"],
         "releaseImpact": "patch",
         "registrationSite": "packages/keiko-server/src/chat-compaction-model-summary.ts:80",
-        "emitterSites": ["packages/keiko-server/src/chat-compaction-model-summary.ts:753"]
+        "emitterSites": ["packages/keiko-server/src/chat-compaction-model-summary.ts:764"]
       },
       {
         "contractKind": "activity-log-operation",
@@ -160716,28 +160716,28 @@
     {
       "op": "chat.compaction.summary",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:309",
+      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:311",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "chat.compaction.summary",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:335",
+      "site": "packages/keiko-server/src/chat-compaction-model-summary.ts:337",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2488",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2492",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
     {
       "op": "chat.compaction.summary.scheduled",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:2509",
+      "site": "packages/keiko-server/src/chat-handlers.ts:2513",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
@@ -160886,7 +160886,7 @@
     {
       "op": "chat.regeneration.cut-record",
       "category": "diagnostic",
-      "site": "packages/keiko-server/src/chat-handlers.ts:5240",
+      "site": "packages/keiko-server/src/chat-handlers.ts:5244",
       "sourceKind": "diagnostic-operation",
       "package": "keiko-server"
     },
