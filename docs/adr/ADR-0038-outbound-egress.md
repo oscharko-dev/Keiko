@@ -245,10 +245,13 @@ company certificate apply either way; a bypass is explicit even when the account
 a proxy. The account's own Git file applies to the transfer as it does for Git itself, so client
 certificates, extra headers and verification settings keep working. Keiko reads proxy and certificate
 entries from the system and account files, following their includes, and the conditional ones as the
-checkout matches them. A proxy login from the variables is added only to the same proxy. The checkout's
-own settings do not choose the proxy of the transfer's address and remote: a repository is not trusted
-with a connection. A proxy set only there is not used; set it in the user or system Git
-configuration. The adapter accepts
+checkout matches them. A proxy login from the variables is added only to the same proxy. A repository
+is not trusted with a connection: before a fetch, pull, push or remote listing in a checkout, Keiko
+stops with `repository-transport-setting` when the repository's own files hold a certificate, proxy
+or login setting, whatever address or remote it names, unless a setting handed to the transfer
+outranks it. Harmless transfer tuning and values that only tighten verification stay. The accepted
+verification choice is handed to the transfer with the address. Bundle and packfile URIs are off for every transfer.
+The adapter accepts
 only `http.proxy`, `sslCAInfo`, `sslCAPath`, `sslBackend`, `schannelUseSSLCAInfo`, `proxySSLCAInfo`,
 `proxyAuthMethod` in the HTTP section and `remote.<reviewed alias>.proxy`. A named remote
 overrides an HTTP default, including with an empty value. Keiko passes accepted settings explicitly

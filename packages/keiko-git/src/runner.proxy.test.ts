@@ -18,6 +18,7 @@ import {
   machineGitTransport,
   gitWorktreeWriteRunner,
 } from "./runner.js";
+import { transportOutsideRepository } from "./repository-transport.js";
 
 let root: string;
 let repo: string;
@@ -285,6 +286,122 @@ describe("the account's own transport settings", () => {
   });
 });
 
+describe("a repository's own transport settings", () => {
+  function run(): ReturnType<typeof defaultGitNetworkProcessRunner> {
+    return defaultGitNetworkProcessRunner(["fetch", "origin"], { ...options, cwd: repo });
+  }
+
+  beforeEach(() => {
+    writeFileSync(join(root, ".gitconfig"), `[http]\n proxy = ${proxy}\n`);
+  });
+
+  it.each([
+    ["certificate verification", "http.sslVerify", "false"],
+    ["certificate verification for the address", "http.URL.sslVerify", "false"],
+    ["an extra header", "http.extraHeader", "X-Company: gate"],
+    ["a certificate authority", "http.sslCAInfo", "/tmp/authority.pem"],
+    ["a client certificate", "http.URL.sslCert", "/tmp/client.pem"],
+    ["a cookie file", "http.cookieFile", "/tmp/cookies"],
+    ["a foreign remote helper", "remote.origin.vcs", "foreign"],
+  ])("stops a transfer over %s", async (_name, key, value) => {
+    fixtureGit("config", key.replace("URL", url), value.replace("PROXY", proxy));
+    const result = await run();
+    expect(result.refusal).toBe("repository-transport-setting");
+    expect(requests).toEqual([]);
+  });
+
+  it.each([["http.URL.proxy"], ["remote.origin.proxy"], ["http.proxy"]])(
+    "never sends anything to a proxy named in %s",
+    async (key) => {
+      const seen: string[] = [];
+      const elsewhere = await listen(
+        createServer((req, res) => {
+          seen.push(req.url ?? "");
+          res.writeHead(403).end();
+        }),
+      );
+      writeFileSync(join(root, ".gitconfig"), "");
+      fixtureGit("config", key.replace("URL", url), elsewhere);
+      await run();
+      expect(seen).toEqual([]);
+    },
+  );
+
+  it.each(["include", "worktree"])("reads the checkout's %s file as its own", async (kind) => {
+    if (kind === "include") {
+      writeFileSync(join(repo, ".git", "extra"), "[http]\n sslVerify = false\n");
+      fixtureGit("config", "include.path", "extra");
+    } else {
+      fixtureGit("config", "extensions.worktreeConfig", "true");
+      fixtureGit("config", "--worktree", "http.sslVerify", "false");
+    }
+    expect((await run()).refusal).toBe("repository-transport-setting");
+    expect(requests).toEqual([]);
+  });
+
+  it.each([
+    ["http.version", "HTTP/1.1"],
+    ["http.postBuffer", "524288"],
+    ["http.sslVerify", "true"],
+    ["http.followRedirects", "false"],
+  ])("keeps the harmless %s", async (key, value) => {
+    fixtureGit("config", key, value);
+    const result = await run();
+    expect(result.exitCode, result.stderr).toBe(0);
+  });
+
+  it("leaves the account's own choice in force", async () => {
+    appendFileSync(join(root, ".gitconfig"), `[http "${url}"]\n sslVerify = false\n`);
+    const result = await run();
+    expect(result.exitCode, result.stderr).toBe(0);
+  });
+
+  it.each([
+    ["an address of another remote", "http.https://elsewhere.invalid/.sslVerify", "false"],
+    ["a proxy of another remote", "remote.other.proxy", "http://elsewhere.invalid"],
+    ["a helper of another remote", "remote.other.vcs", "foreign"],
+  ])("stops a transfer over %s", async (_name, key, value) => {
+    fixtureGit("config", key, value);
+    expect((await run()).refusal).toBe("repository-transport-setting");
+    expect(requests).toEqual([]);
+  });
+
+  it("keeps a password of the address off the command line", async () => {
+    const secret = ["pass", "word"].join("");
+    const pins = await transportOutsideRepository(
+      (args) => defaultGitNetworkProcessRunner([...args], { ...options, cwd: repo }),
+      repo,
+      [`https://bot:${secret}@host.invalid/app.git`],
+    );
+    expect(pins).toEqual(["-c", "http.https://bot@host.invalid/app.git.sslVerify=true"]);
+  });
+
+  it.each([
+    ["", "true"],
+    ["[http]\n sslVerify = false\n", "false"],
+  ])("hands the accepted verification choice to the transfer (%s)", async (global, verify) => {
+    writeFileSync(join(root, ".gitconfig"), global);
+    const address = "https://host.invalid/app.git";
+    const pins = await transportOutsideRepository(
+      (args) => defaultGitNetworkProcessRunner([...args], { ...options, cwd: repo }),
+      repo,
+      [address],
+    );
+    expect(pins).toEqual(["-c", `http.${address}.sslVerify=${verify}`]);
+  });
+
+  it.each(["fetch.bundleURI", "transfer.bundleURI", "fetch.uriProtocols"])(
+    "downloads nothing from elsewhere over %s",
+    async (key) => {
+      const elsewhere = url.replace("/app.git", "/bundle");
+      fixtureGit("config", key, key === "fetch.bundleURI" ? elsewhere : "true");
+      const result = await run();
+      expect(result.exitCode, result.stderr).toBe(0);
+      expect(requests.filter((request) => request.includes("bundle"))).toEqual([]);
+    },
+  );
+});
+
 it.each(["", "direct"])("keeps a deliberate bypass (%s)", async (mode) => {
   const section = mode === "" ? 'remote "origin"' : "http";
   writeFileSync(
@@ -307,7 +424,7 @@ it("ignores includes and proxy settings from the checkout", async () => {
   writeFileSync(join(repo, ".git", "included"), `[http]\n proxy = ${proxy}\n`);
   fixtureGit("config", "include.path", "included");
   fixtureGit("config", "http.proxy", proxy);
-  expect((await fetchSettings()).transportSource).toBe("none");
+  expect((await fetchSettings()).refusal).toBe("repository-transport-setting");
   expect(requests).toEqual([]);
 });
 

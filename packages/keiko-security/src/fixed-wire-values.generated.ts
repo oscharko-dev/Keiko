@@ -8950,6 +8950,7 @@ export const FIXED_WIRE_VALUES: ReadonlySet<string> = new Set([
   "repository-search",
   "repository-seed-skipped",
   "repository-seeded",
+  "repository-transport-setting",
   "repository-trust-bound",
   "repository-unavailable",
   "repository-unreachable",

@@ -1156,6 +1156,7 @@
     "keiko-git/line-ending-config",
     "keiko-git/machine-transport",
     "keiko-git/network-credentials",
+    "keiko-git/repository-transport",
     "keiko-git/resolve",
     "keiko-git/runner",
     "keiko-git/types",

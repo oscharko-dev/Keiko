@@ -179,6 +179,14 @@ function remoteFailurePhraseMatch(text: string): GitRemoteFailureReason | undefi
   )?.[0];
 }
 
+// A repository setting answers outwardly like any transport that cannot be used; the process
+// evidence keeps the refusal's own name.
+const REFUSED_BEFORE_TRANSFER: ReadonlyMap<string | undefined, GitRemoteFailureReason> = new Map([
+  ["credential-discovery-unavailable", "credential-discovery-unavailable"],
+  ["transport-unavailable", "transport-unavailable"],
+  ["repository-transport-setting", "transport-unavailable"],
+] as const);
+
 /**
  * Classifies ONE remote-facing git run. Deterministic: the same result always yields the same reason.
  * Precedence: spawn failure, Keiko's wall-clock stop, the recognized cause phrases, Keiko's byte-cap
@@ -207,11 +215,8 @@ export function classifyGitRemoteFailure(result: GitProcessResult): GitRemoteFai
   // See GitRemoteFailureReason above.
   if (result.aborted === true) return "cancelled";
   if (result.timedOut === true) return "timeout";
-  if (
-    result.refusal === "credential-discovery-unavailable" ||
-    result.refusal === "transport-unavailable"
-  )
-    return result.refusal;
+  const refused = REFUSED_BEFORE_TRANSFER.get(result.refusal);
+  if (refused !== undefined) return refused;
   if (result.privateFailure !== undefined) return result.privateFailure;
   const matched = remoteFailurePhraseMatch(`${result.stdout}\n${result.stderr}`.toLowerCase());
   if (matched !== undefined) return matched;

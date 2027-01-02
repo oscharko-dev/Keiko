@@ -39358,6 +39358,7 @@ export const ACTIVITY_LOG_OPERATION_REGISTRY = [
           "untrusted-executable",
           "credential-discovery-unavailable",
           "transport-unavailable",
+          "repository-transport-setting",
         ],
       },
       failureKind: {

@@ -84,6 +84,7 @@ const REFUSAL_ERROR_KIND: Readonly<Record<GitRefusalClass, string>> = {
   "untrusted-executable": "git-executable-untrusted",
   "credential-discovery-unavailable": "credential-discovery-unavailable",
   "transport-unavailable": "transport-unavailable",
+  "repository-transport-setting": "repository-transport-setting",
 };
 
 /** `errorKind` for a run the bounded caller cancelled — also not a git failure. */
@@ -149,6 +150,7 @@ const GIT_PROCESS_REFUSED_OPERATION = defineActivityLogOperation({
         "untrusted-executable",
         "credential-discovery-unavailable",
         "transport-unavailable",
+        "repository-transport-setting",
       ],
     },
     ...GIT_PROCESS_FAILURE_FIELD_CONTRACTS,

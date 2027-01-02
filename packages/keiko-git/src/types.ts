@@ -26,6 +26,8 @@ export type GitRefusalClass =
   /** Host credential configuration could not be read completely; the remote command never ran. */
   | "credential-discovery-unavailable"
   | "transport-unavailable"
+  /** The repository's configuration decides certificates, proxy or login; no transfer started. */
+  | "repository-transport-setting"
   /**
    * A `git` on PATH that resolves to a location this process must not trust — workspace-contained,
    * or group/world-writable (KEIKO-0263's planted-binary indicator). Not an argv refusal, but the

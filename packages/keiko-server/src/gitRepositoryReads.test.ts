@@ -1323,12 +1323,15 @@ interface SpawnRecord {
 
 function expectSpawnFloor(record: SpawnRecord): void {
   const settings = ["--includes", "--no-includes"].some((flag) => record.args.includes(flag));
-  const helperDiscovery = settings && record.args.includes("--show-scope");
+  const helperDiscovery = settings && record.args.includes(String.raw`^credential(\..*)?\.helper$`);
   const transfer = record.args.includes("fetch") || record.args.includes("pull");
   // Only the bounded settings reads can read system configuration. Both remote
   // operations restore isolation; every phase retains the same credential/secret floor.
   // The account's file read inside the checkout needs no system configuration.
-  const system = settings && !record.args.includes("--global");
+  // The look at what the transfer would use runs in the transfer's own environment.
+  const transferView =
+    !helperDiscovery && ["--show-scope", "--type=bool"].some((flag) => record.args.includes(flag));
+  const system = settings && !transferView && !record.args.includes("--global");
   expect(record.env.GIT_CONFIG_NOSYSTEM).toBe(system ? "0" : "1");
   if (helperDiscovery) {
     expect(record.args.slice(-6)).toEqual([
@@ -1459,6 +1462,8 @@ describe("git process env factories", () => {
           "config",
           "remote",
           "config",
+          "settings",
+          "settings",
           "settings",
           "settings",
           "settings",

@@ -28,8 +28,11 @@ Git files is used first, and Keiko's egress proxy applies where Git names none. 
 requests a direct connection. Keiko's bypass list and company certificate apply in both cases. Keiko
 follows includes in those files, and your own Git file applies to the transfer as it does for Git.
 
-A proxy set only in the repository's own configuration is not used. Set it in the user or system Git
-configuration.
+A repository's own configuration does not decide certificates, proxy or login. Where the repository holds such a
+setting, for any address or remote, a fetch, pull or push with the computer's own sign-in stops
+before it contacts a server. Move the setting into your user or system Git
+configuration and remove it from the repository. Transfer tuning such as `http.version` or
+`http.postBuffer` stays usable there.
 
 **Diagnostic Steps**
 

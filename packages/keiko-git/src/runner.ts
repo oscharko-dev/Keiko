@@ -32,6 +32,7 @@ import type {
   GitProcessRunner,
   GitRefusalClass,
 } from "./types.js";
+import { transportOutsideRepository, NO_REDIRECTED_DOWNLOAD_ARGS } from "./repository-transport.js";
 
 // Grace period between SIGTERM and SIGKILL: a git process that ignores SIGTERM (stuck on a dead
 // filesystem, wedged hook) must never wedge the caller for longer than the timeout plus this.
@@ -94,6 +95,7 @@ const NETWORK_CONFIG_ARGS: readonly string[] = [
   "fetch.recurseSubmodules=false",
   "-c",
   "submodule.recurse=false",
+  ...NO_REDIRECTED_DOWNLOAD_ARGS,
 ];
 
 // Git options that make a remote-facing subcommand run a local command of the caller's choosing:
@@ -887,7 +889,7 @@ export function createGitConnectorFetchRunner(
     return () => Promise.resolve(refusedOptionResult("transport", "config-override"));
   const run = createGitProcessRunnerWithFixedArgs(
     () => ({ ...gitEnv(), ...resolved.env, GIT_ALLOW_PROTOCOL: "https" }),
-    [...resolved.configArgs, ...credentialConfig],
+    [...NO_REDIRECTED_DOWNLOAD_ARGS, ...resolved.configArgs, ...credentialConfig],
     dispatch,
   );
   return async (args, options) => {
@@ -1575,8 +1577,63 @@ function unavailableRoute(options: GitProcessOptions, count: number): GitProcess
   return transportRefusal();
 }
 
-function mustResolveRemote(checkout: boolean, options: GitProcessOptions): boolean {
-  return !checkout || options.checkoutRemote !== undefined;
+const REMOTE_TRANSFERS: ReadonlySet<string> = new Set(["fetch", "pull", "push", "ls-remote"]);
+
+// Every address the transfer would reach: a push goes to each push address of its remote.
+async function transferUrls(
+  read: DestinationRead,
+  args: readonly string[],
+  cwd: string,
+  target: GitTransportTarget,
+): Promise<readonly string[]> {
+  // Only a push reaches more than the first address of its remote.
+  if (target.repository === undefined || gitSubcommand(args) !== "push") return [target.url];
+  const listed = await read([
+    "-C",
+    cwd,
+    "remote",
+    "get-url",
+    "--all",
+    "--push",
+    "--",
+    target.dispatchAlias ?? "",
+  ]);
+  const urls = listed.exitCode === 0 ? listed.stdout.split(/\r?\n/u).filter(Boolean) : [];
+  return [...new Set([target.url, ...urls])];
+}
+
+// A clone has no repository yet; a merge or rebase contacts no server.
+async function heldTransport(
+  args: readonly string[],
+  options: GitProcessOptions,
+  { env, transport, target }: Omit<MachineDispatch, "started" | "checkout">,
+): Promise<MachineDispatch["transport"] | undefined> {
+  if (target === undefined || !REMOTE_TRANSFERS.has(gitSubcommand(args) ?? "")) return transport;
+  const run = createGitProcessRunnerWithFixedArgs(
+    () => ({ ...env, ...transport.env }),
+    [...NETWORK_CONFIG_ARGS, ...transport.configArgs],
+  );
+  const read: DestinationRead = (query) =>
+    run(query, { ...options, onOutput: undefined, maxBytes: 16384, stallTimeoutMs: undefined });
+  const urls = await transferUrls(read, args, options.cwd, target);
+  const pins = await transportOutsideRepository(read, options.cwd, urls);
+  return pins && { ...transport, configArgs: [...transport.configArgs, ...pins] };
+}
+
+function repositoryRefusal(options: GitProcessOptions): GitProcessResult {
+  options.transport?.report?.("unavailable", 1, 0);
+  return {
+    ...refusedOptionResult("repository-transport-setting", "repository-transport-setting"),
+    transportSource: "unavailable",
+  };
+}
+
+function lacksDestination(
+  target: GitTransportTarget | undefined,
+  checkout: boolean,
+  options: GitProcessOptions,
+): boolean {
+  return target === undefined && (!checkout || options.checkoutRemote !== undefined);
 }
 
 function reportRedirect(target: GitTransportTarget | undefined, options: GitProcessOptions): void {
@@ -1591,7 +1648,7 @@ async function runMachineGit(
 ): Promise<GitProcessResult> {
   const started = performance.now();
   const target = await networkTarget(args, options, env);
-  if (target === undefined && mustResolveRemote(checkout, options)) {
+  if (lacksDestination(target, checkout, options)) {
     return unavailableRoute(options, 0);
   }
   const transport = await machineGitTransport(
@@ -1600,6 +1657,8 @@ async function runMachineGit(
     process.env,
   );
   if (transport === undefined) return transportRefusal();
+  const held = await heldTransport(args, options, { env, target, transport });
+  if (held === undefined) return repositoryRefusal(options);
   reportRedirect(target, options);
   const converts = checkout || gitSubcommand(args) === "pull";
   if (
@@ -1609,7 +1668,13 @@ async function runMachineGit(
   ) {
     return unavailableRoute(options, 1);
   }
-  return executeMachineTransfer(args, options, { env, target, transport, started, checkout });
+  return executeMachineTransfer(args, options, {
+    env,
+    target,
+    transport: held,
+    started,
+    checkout,
+  });
 }
 
 interface MachineDispatch {

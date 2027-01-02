@@ -36,7 +36,7 @@ vi.mock("node:child_process", async (importOriginal) => {
       const child = new FakeChild();
       spawned.push(args);
       queueMicrotask(() => {
-        const credentialQuery = args.includes("--show-scope");
+        const credentialQuery = args.includes(String.raw`^credential(\..*)?\.helper$`);
         if (credentialQuery) beforeListing?.();
         const result = credentialQuery ? listing : addressAnswer(args);
         child.stdout.end(result.stdout);
@@ -165,7 +165,9 @@ describe("Git Delivery fetch credential reset", () => {
       FETCH_PREVIEW,
     );
     expect(sync.outcome).toBe("authority-denied");
-    expect(spawned.filter((args) => args.includes("--show-scope"))).toEqual([spawned.at(-1)]);
+    expect(spawned.filter((args) => args.some((arg) => arg.startsWith("^credential")))).toEqual([
+      spawned.at(-1),
+    ]);
     expect(spawned.every((args) => args.includes("config") || args.includes("get-url"))).toBe(true);
   });
 });
@@ -183,9 +185,9 @@ describe("credential admission cannot masquerade as remote success (#4411 review
       timeoutMs: 100,
       maxBytes: 1024,
     });
-    expect(spawned).toHaveLength(8);
+    expect(spawned).toHaveLength(10);
     expect(timers.mock.calls.map((call) => call[1])).toEqual([
-      100, 100, 100, 100, 100, 100, 100, 20,
+      100, 100, 100, 100, 100, 100, 100, 100, 100, 20,
     ]);
     expect(classifyGitRemoteFailure(result)).toBe("none");
   });
@@ -201,7 +203,7 @@ describe("credential admission cannot masquerade as remote success (#4411 review
       timeoutMs: 100,
       maxBytes: 1024,
     });
-    expect(spawned).toHaveLength(7);
+    expect(spawned).toHaveLength(9);
     expect(result).toMatchObject({ timedOut: true, aborted: false, truncated: true });
     expect(result.refusal).toBeUndefined();
     expect(classifyGitRemoteFailure(result)).toBe("timeout");
@@ -220,7 +222,7 @@ describe("credential admission cannot masquerade as remote success (#4411 review
       maxBytes: 1024,
       abortSignal: controller.signal,
     });
-    expect(spawned).toHaveLength(7);
+    expect(spawned).toHaveLength(9);
     expect(result.refusal).toBeUndefined();
     expect(classifyGitRemoteFailure(result)).toBe("cancelled");
     expect(result.stdout + result.stderr).toBe("");
@@ -235,8 +237,8 @@ describe("credential admission cannot masquerade as remote success (#4411 review
         timeoutMs: 5_000,
         maxBytes: 1024,
       });
-      expect(spawned).toHaveLength(8);
-      expect(spawned[7]).toContain("fetch");
+      expect(spawned).toHaveLength(10);
+      expect(spawned[9]).toContain("fetch");
       expect(result).toMatchObject({ exitCode: 0, credentialHelperSource: "none" });
       expect(classifyGitRemoteFailure(result)).toBe("none");
     },
@@ -255,8 +257,8 @@ describe("credential admission cannot masquerade as remote success (#4411 review
         timeoutMs: 5_000,
         maxBytes: 1024,
       });
-      expect(spawned).toHaveLength(7);
-      expect(spawned[6]).toContain("--show-scope");
+      expect(spawned).toHaveLength(9);
+      expect(spawned[8]).toContain(String.raw`^credential(\..*)?\.helper$`);
       expect(network.exitCode).not.toBe(0);
       expect(network).toMatchObject({
         refusal: "credential-discovery-unavailable",
