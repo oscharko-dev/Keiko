@@ -1646,6 +1646,46 @@ function reportRedirect(target: GitTransportTarget | undefined, options: GitProc
   if (target?.rewrittenFrom !== undefined) options.onRedirect?.(withoutSignIn(target.url));
 }
 
+// The lookups before a transfer share its one deadline: each gets what is left of it, and one that
+// was cancelled or used it up is reported as that, never as settings that cannot be used.
+function remainingTime(options: GitProcessOptions, started: number): GitProcessOptions {
+  const left = options.timeoutMs - (performance.now() - started);
+  return { ...options, timeoutMs: Math.max(1, left) };
+}
+
+function lookupStop(options: GitProcessOptions, started: number): GitProcessResult | undefined {
+  if (signalIsAborted(options.abortSignal)) return abortedProcessResult();
+  return performance.now() - started >= options.timeoutMs ? timedOutProcessResult() : undefined;
+}
+
+type MachineLookup = Pick<MachineDispatch, "target" | "transport">;
+
+async function lookUpRoute(
+  args: readonly string[],
+  options: GitProcessOptions,
+  env: NodeJS.ProcessEnv,
+  checkout: boolean,
+  started: number,
+): Promise<MachineLookup | GitProcessResult> {
+  const left = (): GitProcessOptions => remainingTime(options, started);
+  const target = await networkTarget(args, left(), env);
+  if (lacksDestination(target, checkout, options)) return unavailableRoute(options, 0);
+  const transport = await machineGitTransport(
+    target === undefined ? [] : [target],
+    left(),
+    process.env,
+  );
+  if (transport === undefined) return transportRefusal();
+  const held = await heldTransport(args, left(), { env, target, transport });
+  if (held === undefined) return repositoryRefusal(options);
+  reportRedirect(target, options);
+  const converts = checkout || gitSubcommand(args) === "pull";
+  if (transport.secrets.length > 0 && converts && (await hasLocalConversionCommand(args, left()))) {
+    return unavailableRoute(options, 1);
+  }
+  return { target, transport: held };
+}
+
 async function runMachineGit(
   args: readonly string[],
   options: GitProcessOptions,
@@ -1653,34 +1693,11 @@ async function runMachineGit(
   checkout = false,
 ): Promise<GitProcessResult> {
   const started = performance.now();
-  const target = await networkTarget(args, options, env);
-  if (lacksDestination(target, checkout, options)) {
-    return unavailableRoute(options, 0);
-  }
-  const transport = await machineGitTransport(
-    target === undefined ? [] : [target],
-    options,
-    process.env,
-  );
-  if (transport === undefined) return transportRefusal();
-  const held = await heldTransport(args, options, { env, target, transport });
-  if (held === undefined) return repositoryRefusal(options);
-  reportRedirect(target, options);
-  const converts = checkout || gitSubcommand(args) === "pull";
-  if (
-    transport.secrets.length > 0 &&
-    converts &&
-    (await hasLocalConversionCommand(args, options))
-  ) {
-    return unavailableRoute(options, 1);
-  }
-  return executeMachineTransfer(args, options, {
-    env,
-    target,
-    transport: held,
-    started,
-    checkout,
-  });
+  const route = await lookUpRoute(args, options, env, checkout, started);
+  const stopped = lookupStop(options, started);
+  if (stopped !== undefined) return stopped;
+  if ("exitCode" in route) return route;
+  return executeMachineTransfer(args, options, { env, ...route, started, checkout });
 }
 
 interface MachineDispatch {

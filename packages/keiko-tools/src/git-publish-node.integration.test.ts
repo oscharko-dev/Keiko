@@ -759,12 +759,13 @@ it("keeps the no-connection verdict with a one-character proxy login", async () 
         process.execPath,
         [
           "-e",
-          "process.stderr.write('fatal: Failed to connect to forge.invalid');process.exitCode=1;",
+          // A verdict that is not the fallback, spelt with both login characters.
+          "process.stderr.write('fatal: server certificate verification failed for x509');process.exitCode=1;",
         ],
         options,
       ),
   }).publish(pushCommand());
-  expect(attempt.rejectionReason).toBe("remote-unavailable");
+  expect(attempt.rejectionReason).toBe("certificate-not-trusted");
 });
 
 it("names unusable proxy settings, never an unreachable server", async () => {

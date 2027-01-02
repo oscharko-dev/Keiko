@@ -1321,6 +1321,12 @@ interface SpawnRecord {
   readonly env: NodeJS.ProcessEnv;
 }
 
+// The two reads with a scope are named, so that neither can stand in for the other.
+function settingsLabel(args: readonly string[]): string {
+  if (args.includes(String.raw`^credential(\..*)?\.helper$`)) return "helpers";
+  return args.includes("--show-scope") ? "repository" : "settings";
+}
+
 function expectSpawnFloor(record: SpawnRecord): void {
   const settings = ["--includes", "--no-includes"].some((flag) => record.args.includes(flag));
   const helperDiscovery = settings && record.args.includes(String.raw`^credential(\..*)?\.helper$`);
@@ -1466,15 +1472,15 @@ describe("git process env factories", () => {
           "settings",
           "settings",
           "settings",
+          "repository",
           "settings",
-          "settings",
-          "settings",
+          "helpers",
           transfer,
         ];
         expect(
           records.map((record) =>
             record.args.includes("--no-includes") || record.args.includes("--includes")
-              ? "settings"
+              ? settingsLabel(record.args)
               : record.args.find((arg) =>
                   ["symbolic-ref", "config", "remote", "fetch", "pull"].includes(arg),
                 ),

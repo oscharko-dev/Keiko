@@ -446,6 +446,57 @@ describe("hooks defined in Git configuration", () => {
   });
 });
 
+describe("the one deadline of the lookups before a transfer", () => {
+  function run(
+    governed: () => undefined,
+    abortSignal?: AbortSignal,
+  ): ReturnType<typeof defaultGitNetworkProcessRunner> {
+    return defaultGitNetworkProcessRunner(["fetch", "origin"], {
+      ...options,
+      cwd: repo,
+      ...(abortSignal === undefined ? {} : { abortSignal }),
+      transport: { ...options.transport, governed },
+    });
+  }
+
+  afterEach(() => vi.restoreAllMocks());
+
+  it("reports a cancelled lookup as cancelled, not as unusable settings", async () => {
+    const controller = new AbortController();
+    const result = await run(() => {
+      controller.abort();
+      throw new Error("lookup stopped");
+    }, controller.signal);
+    expect(result).toMatchObject({ aborted: true });
+    expect(result.refusal).toBeUndefined();
+  });
+
+  it("reports a lookup that used up the time as timed out", async () => {
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const result = await run(() => {
+      now.mockReturnValue(options.timeoutMs);
+      throw new Error("lookup stopped");
+    });
+    expect(result).toMatchObject({ timedOut: true });
+    expect(result.refusal).toBeUndefined();
+  });
+
+  it("gives each later step only the time that is left", async () => {
+    writeFileSync(join(root, ".gitconfig"), `[http]\n proxy = ${proxy}\n`);
+    const now = vi.spyOn(performance, "now").mockReturnValue(0);
+    const timers = vi.spyOn(globalThis, "setTimeout");
+    let from = 0;
+    await run(() => {
+      now.mockReturnValue(options.timeoutMs - 2000);
+      from = timers.mock.calls.length;
+      return undefined;
+    });
+    const later = timers.mock.calls.slice(from).map((call) => call[1] ?? 0);
+    expect(later.length).toBeGreaterThan(0);
+    expect(later.filter((delay) => delay > 2000)).toEqual([]);
+  });
+});
+
 it.each(["", "direct"])("keeps a deliberate bypass (%s)", async (mode) => {
   const section = mode === "" ? 'remote "origin"' : "http";
   writeFileSync(
