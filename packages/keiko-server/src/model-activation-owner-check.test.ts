@@ -346,13 +346,17 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
           log: { write: (event): void => void events.push(event) },
         });
         const models = ["chat-a", "chat-b"];
-        activate(memory(), provider());
-        choice.write("chat-b", models, "corr-old");
+        onWindows(fileWritableBy(PRINCIPAL.userSid), () => {
+          activate(memory(), provider());
+          choice.write("chat-b", models, "corr-old");
+        });
         const old = readFileSync(path);
         const running = memory();
         const read = (): ReturnType<typeof choice.read> =>
           choice.read(models, () => true, "corr-read");
         onWindows(fileWritableBy(PRINCIPAL.userSid), () => {
+          // Both files now represent a prior build that relied on the token's default owner.
+          host.owned.clear();
           host.previousOwner = owner;
           expect(restored(running, provider())).toEqual([]);
           expect(read()).toMatchObject({ unread: true, modelId: null });
