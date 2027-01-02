@@ -171,7 +171,12 @@ import {
   storedVectorOf,
   type PodIndexReplacement,
 } from "../embedding-migration.js";
-import { holdPodForIndexing, isPodBeingIndexed, waitUntilPodIsIdle } from "./active-runs.js";
+import {
+  holdPodForIndexing,
+  noteRunningDocument,
+  isPodBeingIndexed,
+  waitUntilPodIsIdle,
+} from "./active-runs.js";
 import {
   holdDocumentVersion,
   insertRawRows,
@@ -4129,6 +4134,7 @@ async function* handleDiscoveryEvent(
     if (hasCompleteVectorCoverage(state, documentId)) state.replacing.add(documentId);
     else captureRestoreSnapshotIfEligible(state, documentId);
     logDocumentExtractionStarted(state, documentId, evt.sizeBytes);
+    noteRunningDocument(state.capsule.id, evt.relativePath);
     yield {
       kind: "document-discovered",
       jobId: state.jobId,

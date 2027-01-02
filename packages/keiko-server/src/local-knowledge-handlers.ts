@@ -24,6 +24,7 @@ import {
   discoverExtractionCapabilities,
   getCapsule,
   isPodBeingIndexed,
+  runningDocumentName,
   listCapsuleSets,
   listCapsuleSources,
   listCapsules,
@@ -1523,11 +1524,19 @@ async function buildCapsuleResponseBody(
       parserDiagnosticsTotal: diagnostics.total,
       parserDiagnosticsTruncated: diagnostics.total > diagnostics.items.length,
       ...replacementProgress(store, capsule.id),
+      ...currentDocument(capsule.id),
       indexingJobs: jobs.items,
       indexingJobsTotal: jobs.total,
       indexingJobsTruncated: jobs.total > jobs.items.length,
     };
   });
+}
+
+function currentDocument(capsuleId: KnowledgeCapsuleId): {
+  readonly currentDocumentName?: string;
+} {
+  const name = runningDocumentName(capsuleId);
+  return name === undefined ? {} : { currentDocumentName: name };
 }
 
 function deleteActionResponse(input: {

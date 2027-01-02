@@ -25,6 +25,8 @@ interface PodHold {
 export type SearchModelReader = () => CentralEmbeddingModel | undefined;
 
 const HOLDS = new Map<string, Set<PodHold>>();
+// The file a run in this process is on. A display name for the person; never logged or stored.
+const DOCUMENTS = new Map<string, string>();
 const RELEASE_WAITERS = new Map<string, Set<() => void>>();
 
 /**
@@ -45,6 +47,7 @@ export function holdPodForIndexing(
   return (): void => {
     if (!holds.delete(hold) || holds.size > 0) return;
     HOLDS.delete(key);
+    DOCUMENTS.delete(key);
     const waiters = RELEASE_WAITERS.get(key) ?? [];
     RELEASE_WAITERS.delete(key);
     for (const resume of waiters) resume();
@@ -66,6 +69,16 @@ export function runningSearchModel(
 ): CentralEmbeddingModel | undefined {
   const holds = [...(HOLDS.get(String(capsuleId)) ?? [])];
   return holds.find((hold) => hold.searchModel !== undefined)?.searchModel?.();
+}
+
+export function noteRunningDocument(capsuleId: KnowledgeCapsuleId, relativePath: string): void {
+  const name = relativePath.split(/[\\/]/u).at(-1) ?? relativePath;
+  DOCUMENTS.set(String(capsuleId), name);
+}
+
+/** The name of the file being read, while a run in this process writes the pod. */
+export function runningDocumentName(capsuleId: KnowledgeCapsuleId): string | undefined {
+  return DOCUMENTS.get(String(capsuleId));
 }
 
 export function isPodBeingIndexed(capsuleId: KnowledgeCapsuleId, phase?: "replacement"): boolean {

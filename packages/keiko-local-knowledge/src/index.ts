@@ -92,6 +92,7 @@ export { settleInterruptedPod } from "./indexing/settled-pod-state.js";
 export {
   holdPodForIndexing,
   isPodBeingIndexed,
+  runningDocumentName,
   waitUntilPodIsIdle,
 } from "./indexing/active-runs.js";
 export {
