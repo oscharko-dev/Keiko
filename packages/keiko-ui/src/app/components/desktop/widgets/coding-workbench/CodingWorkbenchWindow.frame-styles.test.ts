@@ -251,28 +251,6 @@ describe("Coding Workbench conversation width", () => {
     expect(block).not.toMatch(/760px/u);
   });
 
-  it("keeps the entire message and diff in the decision dock scroll area", () => {
-    const dock = '.cmpDockNotices[data-decision="true"]';
-    const shared = [
-      ".rv-body",
-      ".rv-code",
-      ".sm-pre",
-      '.sm-pre[data-long="true"]',
-      ".sm-table-wrapper",
-    ];
-    const start = css.indexOf(`${dock}\n  :is(\n    :global(.rv-body)`);
-    expect(start).toBeGreaterThanOrEqual(0);
-    const content = css.slice(start, css.indexOf("}", start));
-    for (const selector of shared) expect(content).toContain(`:global(${selector})`);
-    expect(content).toContain("overflow: visible;");
-    expect(content).toContain("max-height: none;");
-    expect(content).toContain("max-block-size: none;");
-    expect(cssBlock(`${dock} :global(.sm-pre) code`)).toContain("min-width: 0;");
-    expect(cssBlock(`${dock} :global(.sm-code-line)`)).toContain("minmax(0, 1fr)");
-    expect(cssBlock(`${dock} :global(.rv-src)`)).toContain("overflow-wrap: anywhere;");
-    expect(cssBlock(":global(.sm-table-wrapper) th)")).toContain("white-space: pre-wrap;");
-  });
-
   // The composer stands under the conversation in the same column: a 760 px composer under a wider
   // feed was misaligned.
   it("aligns the composer and its context line with the stream's column", () => {

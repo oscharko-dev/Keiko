@@ -10,7 +10,7 @@
 }
 /* The Skills button reads like the composer's other chips: height, radius and label size follow
    globals.css `.cmp-model-select`; keep them in step. */
-.cmpControls > button:not(:global(.cmp-icon)) {
+.cmpControls > button.cmpStandalone {
   min-height: 34px;
   border: 1px solid var(--border-subtle);
   border-radius: 10px;
@@ -19,7 +19,7 @@
   padding: 6px 12px;
   cursor: pointer;
 }
-.cmpControls > button:not(:global(.cmp-icon)):hover:not(:disabled) {
+.cmpControls > button.cmpStandalone:hover:not(:disabled) {
   background: var(--button-secondary-surface-hover);
   border-color: var(--button-secondary-border);
   color: var(--button-secondary-text);

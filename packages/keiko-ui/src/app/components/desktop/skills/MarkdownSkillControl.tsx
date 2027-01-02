@@ -112,7 +112,12 @@ function SkillsButton({
   if (placement === "none") return null;
   if (placement === "standalone") {
     return (
-      <button type="button" onClick={onOpen} aria-haspopup="dialog">
+      <button
+        type="button"
+        className={styles.cmpStandalone}
+        onClick={onOpen}
+        aria-haspopup="dialog"
+      >
         {title}
       </button>
     );
