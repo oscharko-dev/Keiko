@@ -1293,6 +1293,8 @@ export interface CloneRepositoryOptions {
   /** Aborting stops the clone on the server and removes the folder it created. */
   readonly signal?: AbortSignal;
   readonly onProgress?: (progress: CloneRepositoryProgress) => void;
+  /** The address Keiko connects to when the person's Git settings redirect the entered one. */
+  readonly onRedirect?: (address: string) => void;
 }
 
 /**

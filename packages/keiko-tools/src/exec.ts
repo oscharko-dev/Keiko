@@ -59,6 +59,7 @@ import {
 import { nodeWorkspaceFs } from "@oscharko-dev/keiko-workspace/internal/fs";
 import {
   CommandCancelledError,
+  CommandCapacityError,
   CommandDeniedError,
   CommandTimeoutError,
   ExecutableNotFoundError,
@@ -227,8 +228,8 @@ export interface RunCommandDeps {
   // command is never admitted when its eventual `.cmd` grandchild could not be bounded. Tests may
   // inject deterministic capacity; a custom killWindowsTree already owns its own containment.
   readonly windowsTerminationCapacity?: WindowsTerminationCapacity | undefined;
-  // Longest a validated Windows command waits, unspawned, for a concurrency slot before the same
-  // pre-spawn denial as before. Defaults to DEFAULT_WINDOWS_SLOT_WAIT_MS.
+  // Longest a validated Windows command waits, unspawned, for a concurrency slot and its stall
+  // budget before the pre-spawn refusal. Defaults to DEFAULT_WINDOWS_SLOT_WAIT_MS.
   readonly windowsSlotWaitMs?: number | undefined;
   // Deps-level default for the per-input `onTerminated` seam (RunCommandInput below). Production
   // composition boundaries that build ONE RunCommandDeps for a whole lane (the tool-host registry,
@@ -289,7 +290,8 @@ export interface RunCommandInput {
   // The complete stdout of a settled run before the scrub, for a typed reader that must compare
   // content byte for byte (Git blobs against the index or the working tree): a scrubbed copy is
   // different content. Never called for a truncated or window-retained run. The receiver may only
-  // compare or scrub the bytes; the CommandResult stays redacted (ADR-0006 D5).
+  // compare or scrub the bytes, or hand the account's own Git configuration back to Git (a push's
+  // credential helper lines); the CommandResult stays redacted (ADR-0006 D5).
   readonly onStdoutBytes?: ((bytes: Uint8Array) => void) | undefined;
 }
 
@@ -360,6 +362,8 @@ interface WindowsTaskkillBudgetReservation extends WindowsTaskkillBudget {
 
 interface WindowsTaskkillBudgetPool extends WindowsTaskkillBudget {
   readonly reserve: (slots: number) => WindowsTaskkillBudgetReservation | undefined;
+  /** How long until the current window ends and what was spent in it comes back. */
+  readonly msUntilRefill: () => number;
 }
 
 interface WindowsTaskkillBudgetState {
@@ -464,6 +468,7 @@ export function createWindowsTaskkillBudget(
       refundTaskkillBudgetToWindow(state, now(), unusedMs);
     },
     reserve: (slots) => reserveTaskkillBudget(state, now, slots),
+    msUntilRefill: (): number => Math.max(1, state.windowResetAt - now()),
   };
 }
 
@@ -605,9 +610,9 @@ export interface WindowsTerminationReservation {
 export interface WindowsTerminationCapacity {
   readonly reserve: (processEnv: NodeJS.ProcessEnv) => WindowsTerminationReservation | undefined;
   /**
-   * Waits, first come first served, for a concurrency slot and admits it with the same checks as
-   * `reserve`. Resolves undefined when the wait bound expires, the signal aborts, or a freed slot
-   * cannot be funded from the stall budget; never admits without both.
+   * Waits, first come first served, until there is both a concurrency slot and the stall budget for
+   * it, then admits with the same checks as `reserve`. Resolves undefined when the wait bound
+   * expires or the signal aborts; never admits without both.
    */
   readonly acquire?: (
     processEnv: NodeJS.ProcessEnv,
@@ -621,7 +626,25 @@ const DEFAULT_WINDOWS_SLOT_WAIT_MS = 30_000;
 
 interface WindowsSlotWaiter {
   readonly processEnv: NodeJS.ProcessEnv;
-  readonly admit: (reserve: () => WindowsTerminationReservation | undefined) => void;
+  /** Settles the wait with what `reserve` gives; false, and still waiting, when it gives nothing. */
+  readonly admit: (reserve: () => WindowsTerminationReservation | undefined) => boolean;
+}
+
+function admitWaiter(
+  reserve: () => WindowsTerminationReservation | undefined,
+  resolve: (reservation: WindowsTerminationReservation) => void,
+  reject: Parameters<ConstructorParameters<PromiseConstructor>[0]>[1],
+): boolean {
+  // A throwing admission rejects this wait, never the release that is draining the queue.
+  try {
+    const reservation = reserve();
+    if (reservation === undefined) return false;
+    resolve(reservation);
+  } catch (error) {
+    if (error instanceof Error) reject(error);
+    else reject(new Error("Windows termination capacity admission failed"));
+  }
+  return true;
 }
 
 function waitForWindowsSlot(
@@ -629,6 +652,7 @@ function waitForWindowsSlot(
   processEnv: NodeJS.ProcessEnv,
   signal: AbortSignal,
   maxWaitMs: number,
+  drain: () => void,
 ): Promise<WindowsTerminationReservation | undefined> {
   return new Promise(
     (resolve, reject: Parameters<ConstructorParameters<PromiseConstructor>[0]>[1]) => {
@@ -645,26 +669,55 @@ function waitForWindowsSlot(
       const expire = (): void => {
         leave();
         resolve(undefined);
+        drain();
       };
       const waiter: WindowsSlotWaiter = {
         processEnv,
         admit: (reserve) => {
-          leave();
-          // A throwing admission rejects this wait, never the release that is draining the queue.
-          try {
-            resolve(reserve());
-          } catch (error) {
-            if (error instanceof Error) reject(error);
-            else reject(new Error("Windows termination capacity admission failed"));
-          }
+          return admitWaiter(
+            reserve,
+            (reservation) => {
+              leave();
+              resolve(reservation);
+            },
+            (error: Error) => {
+              leave();
+              reject(error);
+            },
+          );
         },
       };
       waiters.push(waiter);
       const timer = setTimeout(expire, maxWaitMs);
       timer.unref();
       signal.addEventListener("abort", expire, { once: true });
+      queueMicrotask(drain);
     },
   );
+}
+
+// The head of the queue is admitted as soon as it can be. A finished tree kill can leave a free
+// slot unfunded; then the queue also waits for the end of the stall window.
+function windowsSlotQueue(
+  slots: { readonly available: number },
+  admit: (processEnv: NodeJS.ProcessEnv) => WindowsTerminationReservation | undefined,
+  budget: WindowsTaskkillBudgetPool,
+): { readonly waiters: WindowsSlotWaiter[]; readonly drain: () => void } {
+  const waiters: WindowsSlotWaiter[] = [];
+  let refill: NodeJS.Timeout | undefined;
+  const drain = (): void => {
+    clearTimeout(refill);
+    while (slots.available > 0) {
+      const waiter = waiters[0];
+      if (waiter === undefined) return;
+      if (!waiter.admit(() => admit(waiter.processEnv))) {
+        refill = setTimeout(drain, budget.msUntilRefill());
+        refill.unref();
+        return;
+      }
+    }
+  };
+  return { waiters, drain };
 }
 const TREE_KILLS_PER_RUN = 2;
 
@@ -724,28 +777,22 @@ export function createWindowsTerminationCapacity(
   elapsedNow: () => number = () => performance.now(),
 ): WindowsTerminationCapacity {
   const slots = { available: maxConcurrent };
-  const waiters: WindowsSlotWaiter[] = [];
-  const drain = (): void => {
-    while (slots.available > 0) {
-      const waiter = waiters.shift();
-      if (waiter === undefined) return;
-      waiter.admit(() => admit(waiter.processEnv));
-    }
+  const release = (): void => {
+    queue.drain();
   };
-  const admit = admitWindowsCommand(slots, drain, {
+  const admit = admitWindowsCommand(slots, release, {
     killWindowsTree,
     resolveInvocation,
     runTaskkill,
     budget,
     elapsedNow,
   });
+  const queue = windowsSlotQueue(slots, admit, budget);
   return {
     reserve: (processEnv) =>
-      slots.available <= 0 || waiters.length > 0 ? undefined : admit(processEnv),
+      slots.available <= 0 || queue.waiters.length > 0 ? undefined : admit(processEnv),
     acquire: (processEnv, signal, maxWaitMs) =>
-      slots.available > 0 && waiters.length === 0
-        ? Promise.resolve().then(() => admit(processEnv))
-        : waitForWindowsSlot(waiters, processEnv, signal, maxWaitMs),
+      waitForWindowsSlot(queue.waiters, processEnv, signal, maxWaitMs, queue.drain),
   };
 }
 
@@ -2867,7 +2914,7 @@ function reserveWindowsTermination(
     deps.windowsTerminationCapacity ?? productionWindowsTerminationCapacity
   ).reserve(deps.processEnv);
   if (reservation === undefined) {
-    throw new CommandDeniedError("Windows termination capacity exhausted", input.command);
+    throw new CommandCapacityError("Windows termination capacity exhausted", input.command);
   }
   return reservation;
 }
@@ -3499,5 +3546,5 @@ async function acquireWindowsSlot(
     throw failure;
   }
   if (reservation !== undefined) return reservation;
-  throw new CommandDeniedError("Windows termination capacity exhausted", command);
+  throw new CommandCapacityError("Windows termination capacity exhausted", command);
 }

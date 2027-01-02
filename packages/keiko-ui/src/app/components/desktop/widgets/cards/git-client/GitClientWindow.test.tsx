@@ -1391,6 +1391,44 @@ describe("GitClientWindow — repository list", () => {
     expect(row.getAttribute("aria-label")).toMatch(/^index\.ts src\/, /u);
   });
 
+  it("holds sync for a different commit on the same branch", async () => {
+    const client = makeClient({
+      getStatus: vi.fn(async () => makeStatus({ headCommit: "a".repeat(40) })),
+      getSummary: vi.fn(async () => makeSummary({ headCommit: "b".repeat(40) })),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    expect(await screen.findByRole("button", { name: /^Retry/u })).toBeVisible();
+    expect(screen.getAllByText(/The Git reads disagree/u).length).toBeGreaterThan(0);
+    expect(screen.queryByRole("button", { name: "Run sync: Fetch" })).toBeNull();
+  });
+
+  it("refreshes both reads when the summary is the newer checkout", async () => {
+    const client = makeClient({
+      getStatus: vi
+        .fn(async () => makeStatus({ branch: "feat/w" }))
+        .mockResolvedValueOnce(makeStatus()),
+      getSummary: vi.fn(async () => makeSummary({ branch: "feat/w", upstream: undefined })),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await userEvent.setup().click(await screen.findByRole("button", { name: /^Retry/u }));
+    expect(await screen.findByText("Commit to feat/w")).toBeVisible();
+    expect(await screen.findByRole("button", { name: "Run sync: Publish upstream" })).toBeEnabled();
+  });
+
+  it("holds sync when an outside switch leaves a summary of the previous branch", async () => {
+    const next = deferred<GitRepositorySummary>();
+    const client = makeClient({
+      getSummary: vi.fn(async () => makeSummary()).mockImplementationOnce(() => next.promise),
+    });
+    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+    await screen.findByText("Commit to main");
+    await act(async () => next.resolve(makeSummary({ branch: "feat/w", upstream: undefined })));
+    expect(screen.queryByRole("button", { name: "Run sync: Publish upstream" })).toBeNull();
+    expect(screen.queryByText(/Publish feat\/w/u)).toBeNull();
+    await userEvent.setup().click(await screen.findByRole("button", { name: /^Retry/u }));
+    expect(await screen.findByRole("button", { name: "Run sync: Fetch" })).toBeEnabled();
+  });
+
   // U-35 (#4491): a change made by an IDE or a terminal converges when the document becomes
   // visible, without disturbing the selected change or the commit summary being typed.
   it("converges after an outside change on visibility and keeps the selection and typed summary", async (): Promise<void> => {
@@ -2987,7 +3025,11 @@ describe("GitClientWindow — add-repository dialog", () => {
           destinationPath: "/tmp/repo",
         },
         expect.any(String),
-        { onProgress: expect.any(Function), signal: expect.any(AbortSignal) },
+        {
+          onProgress: expect.any(Function),
+          onRedirect: expect.any(Function),
+          signal: expect.any(AbortSignal),
+        },
       ),
     );
     await waitFor(() => expect(client.reconnectRepository).toHaveBeenCalledWith(REPO_A.path));
@@ -5264,6 +5306,9 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
       .fn<GitClientSeam["getSummary"]>()
       .mockResolvedValue(makeSummary({ behind: 1 }));
     const client = makeClient({
+      getStatus: vi
+        .fn(async () => makeStatus({ branch: peerTarget.branch }))
+        .mockResolvedValueOnce(makeStatus()),
       getSummary,
       syncPreview: vi.fn<GitClientSeam["syncPreview"]>(async (input) =>
         makeSyncPreview(input.operation, peerTarget),
@@ -5574,6 +5619,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
               ),
             }
           : {}),
+        getStatus: vi.fn(async () => makeStatus({ branch: "feature/local" })),
         getSummary: vi.fn(async () =>
           makeSummary({
             upstream: undefined,
@@ -5952,6 +5998,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     let summary = makeSummary({ ahead: 2 });
     let refuse: () => void = () => undefined;
     const client = pushClient({
+      getStatus: vi.fn(async () => makeStatus({ branch: summary.branch })),
       getSummary: vi.fn(async () => summary),
       pushPropose: vi.fn<GitClientSeam["pushPropose"]>(
         () =>

@@ -4463,6 +4463,7 @@ describe("private OpenCode run control", () => {
                 permission: "shell",
                 configured: "allow",
                 resources: [command],
+                shellLines: [command],
                 source: { type: "tool", messageID: "msg_assistant", id },
               }),
             });
@@ -5961,6 +5962,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
             permission: "shell",
             configured: "ask",
             resources: ["npm test"],
+            shellLines: ["npm test"],
             source: { type: "tool", messageID: "msg_assistant", id: "call_shell" },
           }),
         });
@@ -8413,6 +8415,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
         sessionID: "ses_tool",
         permission: "shell",
         resources,
+        shellLines: [resources.join(" && ")],
         configured: "allow",
         source: { type: "tool", messageID: "msg_1", id },
       });
@@ -8423,7 +8426,7 @@ describe("native policy asks on the tool bridge (#3897 review)", () => {
       await handleAsk(fixture, shellAsk("call_masked", ["npm test", "true"]));
       // The admitted line travels with its check, so a pass can credit what else it ran.
       expect(verificationAdmitted.mock.calls).toEqual([
-        [{ messageId: "msg_1", callId: "call_test" }, "test", ["cd packages/app", "npm test"]],
+        [{ messageId: "msg_1", callId: "call_test" }, "test", ["cd packages/app && npm test"]],
         [{ messageId: "msg_1", callId: "call_typecheck" }, "typecheck", ["npm run typecheck"]],
       ]);
       verificationAdmitted.mockReturnValueOnce("busy");
@@ -9196,6 +9199,7 @@ describe("native tool evidence from the runtime's own history (#3873, #3897 revi
           sessionID: "ses_tool",
           permission,
           resources: [resource],
+          shellLines: [resource],
           source: { type: "tool", messageID, id: callId },
           configured: "ask",
         }),
@@ -10433,6 +10437,67 @@ describe("private OpenCode tool bridge", () => {
       });
       for (const release of releases) release();
       await expect(read).resolves.toMatchObject({ status: 200 });
+      await expect(parked).resolves.toMatchObject({ status: 200 });
+    } finally {
+      for (const release of releases) release();
+      await fixture.stop();
+    }
+  });
+
+  // A workspace scan has a long deadline but waits for nobody: pending approvals never turn it away.
+  it("admits a repository search while the lane of operator-awaiting requests is full", async () => {
+    const releases: (() => void)[] = [];
+    const facade: CodingToolFacade = {
+      execute: vi.fn(
+        () =>
+          new Promise<typeof completed>((resolve) => {
+            releases.push((): void => {
+              resolve(completed);
+            });
+          }),
+      ),
+    };
+    const fixture = await startBridgeFixture(facade, { requestDeadlineMs: 1_000, maxInFlight: 1 });
+    const handle = (body: string): Promise<{ readonly status: number }> =>
+      fixture.runtime.toolBridge.handle({
+        method: "POST",
+        headers: new Headers(authorized),
+        body,
+      });
+    try {
+      const parked = handle(
+        JSON.stringify({
+          action: "verification",
+          verifierId: "test",
+          targetPath: "",
+          actionId: "tool:call_verify",
+          idempotencyKey: "idempotency-verify",
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(facade.execute).toHaveBeenCalledOnce();
+      });
+      const search = handle(
+        JSON.stringify({
+          action: "search",
+          repositoryRequest: {
+            kind: "search",
+            mode: "literal",
+            query: "needle",
+            caseSensitive: false,
+            includeGlobs: [],
+            excludeGlobs: [],
+            maxResults: 20,
+          },
+          actionId: "tool:call_search",
+          idempotencyKey: "idempotency-search",
+        }),
+      );
+      await vi.waitFor(() => {
+        expect(facade.execute).toHaveBeenCalledTimes(2);
+      });
+      for (const release of releases) release();
+      await expect(search).resolves.toMatchObject({ status: 200 });
       await expect(parked).resolves.toMatchObject({ status: 200 });
     } finally {
       for (const release of releases) release();
@@ -13953,6 +14018,7 @@ describe("turn revert on the run port (B3, S04)", () => {
           sessionID: "ses_tool",
           permission,
           resources: [resource],
+          shellLines: [resource],
           configured: "allow",
           source: { type: "tool", messageID: "msg_peer", id: callId },
         }),

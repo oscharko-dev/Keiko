@@ -50,6 +50,11 @@ that file to `<name>.refused-…` beside the new one, with its contents and perm
 go on without a backup, make sure only your account can change the folder, activate the model again
 and pick it again for Chat and the Coding Workbench.
 
+On Windows a record can also be refused because it does not belong to your account, for example
+after an earlier version of Keiko was started as administrator. Activate
+the model again and pick it again for Chat and the Coding Workbench; no folder change is needed.
+Keiko sets the old files aside and saves new ones that belong to you.
+
 For a new backup, set `$source` to the stopped data folder and `$destination` to a new, empty private
 folder. For a restore, set `$source` to that trusted backup and `$destination` to a fresh private
 folder at the original location, after moving the existing folder aside. Use this PowerShell command

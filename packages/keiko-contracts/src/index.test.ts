@@ -973,7 +973,8 @@ describe("keiko-contracts package surface", () => {
     expect(GIT_DELIVERY_CHECKS_OVERALL_STATUSES).toHaveLength(4);
     expect(GIT_DELIVERY_PULL_REQUEST_STATUSES).toHaveLength(3);
     expect(GIT_DELIVERY_BRANCH_MATCH_KINDS).toHaveLength(2);
-    expect(GIT_DELIVERY_EXECUTION_ERROR_CODES).toHaveLength(7);
+    // #5071: "switch-overwrite" names the local files a branch switch would overwrite.
+    expect(GIT_DELIVERY_EXECUTION_ERROR_CODES).toHaveLength(8);
     expect(GIT_DELIVERY_EXECUTION_OUTCOMES).toHaveLength(4);
     expect(GIT_DELIVERY_MERGE_BLOCK_REASONS).toHaveLength(6);
 

@@ -318,6 +318,8 @@ describe("attestWindowsVaultCustody", () => {
     const h = harness([foreign, foreign]);
     expect(() => attest(h)).toThrow("not private to the current Windows user (foreign-owner)");
     expect(custodyLine(h)).toMatchObject({ outcome: "refused", reason: "foreign-owner" });
+    // Nothing is rewritten: protecting would make this user the owner of a key another one knows.
+    expect(h.protectedPaths).toEqual([]);
   });
 
   it("refuses when the object cannot be protected", () => {

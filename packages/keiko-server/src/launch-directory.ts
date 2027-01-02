@@ -8,7 +8,7 @@ import { homedir } from "node:os";
 import { realpath } from "node:fs/promises";
 import { dirname, isAbsolute, relative } from "node:path";
 import { containsPath } from "@oscharko-dev/keiko-git";
-import { keikoDataFolders } from "./keiko-data-folders.js";
+import { keikoDataFolders, windowsScratchFolders } from "./keiko-data-folders.js";
 
 export const PROGRAM_FOLDER_LAUNCH_ENV = "KEIKO_LAUNCH_FROM_PROGRAM_FOLDER";
 
@@ -257,15 +257,32 @@ export async function installationDenialCauseAsync(
   return judge(() => resolved) ?? (await dataFolderDenialAsync(path, resolved));
 }
 
+/**
+ * Chat metadata may live under the program folder (ADR-0121 D9), even on a first launch, so data is
+ * checked on its own. A folder that only holds the Windows scratch folder keeps a Chat too: every
+ * Windows home folder does, and a first Chat from there grants no file access. Inside it, and for
+ * every other data folder, the full rule applies.
+ */
+export async function chatDataFolderDenial(
+  path: string,
+): Promise<InstallationDenialCause | undefined> {
+  const scratch = windowsScratchFolders();
+  const folders = keikoDataFolders().filter((folder) => !scratch.includes(folder));
+  if (await insideKeikoDataFolderAsync(path, scratch)) return "keiko-data-folder";
+  return dataFolderDenialAsync(path, await resolveSystemNameAsync(path), folders);
+}
+
 // The data-folder rule once the path's own system name is known: an unresolvable name is refused.
 async function dataFolderDenialAsync(
   path: string,
   resolved: SystemName,
+  folders?: readonly string[],
 ): Promise<InstallationDenialCause | undefined> {
-  if (await overlapsKeikoDataFolderAsync(path, undefined)) return "keiko-data-folder";
+  if (await overlapsKeikoDataFolderAsync(path, undefined, folders)) return "keiko-data-folder";
   if (resolved.kind === "failed") return "unresolvable-name";
   const systemPath = resolved.kind === "named" ? resolved.name : undefined;
-  return (await overlapsKeikoDataFolderAsync(path, systemPath)) ? "keiko-data-folder" : undefined;
+  const overlapping = await overlapsKeikoDataFolderAsync(path, systemPath, folders);
+  return overlapping ? "keiko-data-folder" : undefined;
 }
 
 // The operating-system names a data folder has had (links followed, Windows short names written

@@ -26,11 +26,13 @@ export type PersonSendReason =
   | "created-unconfirmed"
   | "server-unreachable"
   | "transport-unusable"
+  | "sign-in-waiting"
   | "no-answer"
   | "push-refused"
   | "pr-exists"
   | "pr-refused"
   | "server-busy"
+  | "keiko-busy"
   | "not-created"
   | "not-updated"
   | "unconfirmed"
@@ -80,11 +82,13 @@ const REASONS: Readonly<Record<WordedReason, ReasonView>> = {
   "send-unavailable": { tone: "danger", step: "tryAgain" },
   "server-unreachable": { tone: "danger", step: "tryAgain" },
   "transport-unusable": { tone: "warn", step: "tryAgain" },
+  "sign-in-waiting": { tone: "warn", step: "tryAgain" },
   "no-answer": { tone: "warn", step: "fetch" },
   "push-refused": { tone: "warn", step: "createBranch" },
   "pr-exists": { tone: "info" },
   "pr-refused": { tone: "warn", step: "tryAgain" },
   "server-busy": { tone: "warn", step: "tryAgain" },
+  "keiko-busy": { tone: "warn", step: "tryAgain" },
   "not-created": { tone: "danger", step: "tryAgain" },
   "not-updated": { tone: "danger", step: "tryAgain" },
   unconfirmed: { tone: "warn" },
@@ -99,6 +103,7 @@ const PUSH_REJECTIONS: Readonly<Record<string, PersonSendReason>> = {
   "fetch-first": "server-ahead",
   "remote-unavailable": "server-unreachable",
   "transport-unavailable": "transport-unusable",
+  "sign-in-waiting": "sign-in-waiting",
   "no-answer": "no-answer",
   "destination-changed": "changed",
 };

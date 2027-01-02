@@ -34,6 +34,7 @@ Setup and history need rules for independent slots, source changes, scheduling a
 - [CodingWorkbenchQuestions.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchQuestions.tsx)
 - [CodingWorkbenchRepositoryAdd.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryAdd.tsx)
 - [CodingWorkbenchRepositoryRemove.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositoryRemove.tsx)
+- [CodingWorkbenchPlaceMore.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchPlaceMore.tsx)
 - [CodingWorkbenchRepositorySelector.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchRepositorySelector.tsx)
 - [CodingWorkbenchResearchGrant.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchResearchGrant.tsx)
 - [CodingWorkbenchSchedules.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchSchedules.tsx)

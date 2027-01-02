@@ -13,6 +13,7 @@ import {
   currentConversationMemoryModeRevision,
   useConversationMemorySettings,
 } from "./memorySettings";
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 
 type AutonomyModePolicyError = "hydrate" | "persist" | null;
 type PersistAutonomyMode = (
@@ -160,6 +161,12 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
   const [error, setError] = useState<AutonomyModePolicyError>(null);
   const [deploymentCeiling, setDeploymentCeiling] = useState<CodingWorkbenchMode | null>(null);
   const sequence = useRef(0);
+  const [askedAgain, setAskedAgain] = useState(0);
+  // A save under way outlives a new read, so the read waits until it has settled.
+  const noteRefusal = useAskAgainOnSessionReturn(
+    () => setAskedAgain((count) => count + 1),
+    pending,
+  );
   const mounted = useRef(true);
 
   useEffect((): (() => void) => {
@@ -181,9 +188,11 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
           setMemoryMode(policy.requestedMode);
         }
         setDeploymentCeiling(policy.deploymentCeiling);
-        setError(null);
+        // A save that failed stays said: reading the policy again does not save it.
+        setError((previous) => (previous === "persist" ? previous : null));
       })
-      .catch((): void => {
+      .catch((error_: unknown): void => {
+        if (active) noteRefusal(error_);
         if (
           active &&
           request === sequence.current &&
@@ -198,7 +207,7 @@ export function useAutonomyModePolicy(options: AutonomyModePolicyOptions = {}): 
     return (): void => {
       active = false;
     };
-  }, [load, setMemoryMode]);
+  }, [askedAgain, load, noteRefusal, setMemoryMode]);
 
   const change = useCallback(
     (mode: CodingWorkbenchMode): void => {

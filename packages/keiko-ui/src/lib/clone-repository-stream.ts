@@ -29,6 +29,8 @@ function cloneProgressOf(value: unknown): CloneRepositoryProgress | undefined {
   return { phase: phase as CloneRepositoryProgress["phase"], percent };
 }
 
+const CLONE_EVENTS: ReadonlySet<string> = new Set(["progress", "redirect", "result", "failure"]);
+
 function cloneStreamEnded(): ApiError {
   return new ApiError("GIT_CLONE_STREAM_ENDED", "The clone answer ended early.", 502);
 }
@@ -57,17 +59,24 @@ function withFailureFacts(failure: ApiError, error: CloneFailureBody): ApiError 
   return failure;
 }
 
+type CloneListeners = Pick<CloneRepositoryOptions, "onProgress" | "onRedirect">;
+
+function reportRedirect(data: unknown, onRedirect: CloneListeners["onRedirect"]): undefined {
+  const { address } = (data ?? {}) as { address?: unknown };
+  if (typeof address === "string" && address !== "") onRedirect?.(address);
+}
+
 // One stream frame: progress is reported, the result is returned, a failure is thrown.
 function readCloneFrame(
   frame: string,
-  onProgress: ((progress: CloneRepositoryProgress) => void) | undefined,
+  { onProgress, onRedirect }: CloneListeners,
 ): ProjectResponse | undefined {
   const lines = frame.split("\n");
   const event = lines
     .find((line) => line.startsWith("event:"))
     ?.slice(6)
     .trim();
-  if (event !== "progress" && event !== "result" && event !== "failure") return undefined;
+  if (!CLONE_EVENTS.has(event ?? "")) return undefined;
   const text = lines
     .filter((line) => line.startsWith("data:"))
     .map((line) => line.slice(5).trimStart())
@@ -78,6 +87,7 @@ function readCloneFrame(
   } catch {
     throw cloneStreamEnded();
   }
+  if (event === "redirect") return reportRedirect(data, onRedirect);
   if (event === "progress") {
     const progress = cloneProgressOf(data);
     if (progress !== undefined) onProgress?.(progress);
@@ -90,7 +100,7 @@ function readCloneFrame(
 
 async function readCloneStream(
   body: ReadableStream<Uint8Array>,
-  onProgress: CloneRepositoryOptions["onProgress"],
+  listeners: CloneListeners,
 ): Promise<ProjectResponse> {
   const reader = body.getReader();
   const decoder = new TextDecoder();
@@ -102,7 +112,7 @@ async function readCloneStream(
       const frames = buffer.split("\n\n");
       buffer = frames.pop() ?? "";
       for (const frame of frames) {
-        const result = readCloneFrame(frame, onProgress);
+        const result = readCloneFrame(frame, listeners);
         if (result !== undefined) return result;
       }
       if (chunk.done) throw cloneStreamEnded();
@@ -132,5 +142,5 @@ export async function cloneRepositoryStreaming(
   });
   if (!response.ok) throw await bffFailure(response, "POST", path);
   if (response.body === null) throw cloneStreamEnded();
-  return readCloneStream(response.body, options.onProgress);
+  return readCloneStream(response.body, options);
 }

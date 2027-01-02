@@ -259,13 +259,15 @@ wrapper. POSIX still sends `SIGTERM` in addition to the sentinel.
 executes on that loop. One Windows run can pay the 5 000 ms bound twice (SIGTERM and SIGKILL), so
 `WindowsTerminationCapacity` deliberately admits at most THREE live Windows commands process-wide.
 Each admitted command reserves two units from the same 30-second/60-second rolling budget used by
-direct LSP tree kills. A fourth concurrent command, already validated, waits for a released slot
-first come first served — unspawned, with no ephemeral HOME, bounded by its abort signal and
-`windowsSlotWaitMs` (30 s by default) — and `reserve` never overtakes a waiter (#4068). A command
-whose wait expires, or for which two budget units are not available when a slot frees, is denied
-with `CommandDeniedError` before ephemeral HOME creation or spawn; the stall budget itself never
-waits. A free slot still admits synchronously, and an injected capacity without `acquire` keeps the
-immediate denial. Held units
+direct LSP tree kills. A command that is already validated and finds no free slot, or a free slot
+whose two units the window cannot fund, waits first come first served — unspawned, with no
+ephemeral HOME, bounded by its abort signal and `windowsSlotWaitMs` (30 s by default) — until a
+slot is released or the window refills, and `reserve` never overtakes a waiter (#4068). Only when
+that wait expires is it refused with `CommandCapacityError` (a `CommandDeniedError`) before
+ephemeral HOME creation or spawn. The Git readers pass it on unwrapped, so a refused read is
+answered as busy rather than as a repository failure; the execute paths still report a refused
+command as an internal failure. An injected capacity without `acquire` keeps the immediate
+refusal. Held units
 remain charged across a window rollover; completed calls refund only their unused wait, and release
 returns only units the command never consumed. Releasing a concurrency slot therefore cannot reset
 the stall budget, and `runCommand` plus LSP termination together cannot stack past the process-wide
@@ -557,6 +559,11 @@ Tool `output` strings are redacted at two points:
    it takes the credential floor (`machine-metadata`) rather than the full redactor: the one
    content-bearing read that may, on that condition. Blob
    text that is shown passes the default all-environment-value scrub first (`scrubGitBlobText`).
+   One other read takes the exact stdout bytes: a push without a GitHub connection lists the
+   account's `credential.helper` lines and hands them back to Git unchanged, because a scrubbed line
+   would give Git a placeholder as the password. Those bytes only become arguments of that push.
+   Nothing the adapter returns or reports carries them; the push's own `CommandResult.args` holds
+   them and must not leave the adapter.
    The verification runtime-target probe (`resolveVerificationRuntimeTarget`) uses the `credentials-only` scrub for
    one reason: it runs only a fixed, repository-independent Node metadata script whose output is
    bounded to 1 KiB and parsed against a closed key set, and a host that exports `NODE_VERSION` (the
@@ -665,8 +672,8 @@ Tool consumers (`WorkspaceToolHost` callers) depend only on the `ToolPort` inter
 - **Windows termination safety deliberately caps concurrency.** At most three Windows
   `runCommand` children may be live process-wide because each reserves both bounded tree-kill
   escalations from the shared rolling stall budget. A fourth concurrent command waits, bounded and
-  unspawned, for a released slot and is denied before spawn with `CommandDeniedError` only when
-  that wait expires; it is never started with weaker descendant containment. The bounded wait
+  unspawned, for a released slot and a funded reservation and is refused before spawn with
+  `CommandCapacityError` only when that wait expires; it is never started with weaker descendant containment. The bounded wait
   replaced the immediate denial because ordinary fan-out (a four-read Git snapshot, concurrent
   server requests) otherwise failed every time on Windows (#4068). Callers must still surface the
   ordinary correlated denied outcome rather than retrying in an unbounded loop.

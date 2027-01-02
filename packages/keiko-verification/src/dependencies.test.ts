@@ -1,3 +1,4 @@
+import { HTTPS_REQUIRED_SCOPE_REGISTRY } from "./registryEgress.js";
 import { CommandDeniedError } from "@oscharko-dev/keiko-tools";
 import {
   existsSync,
@@ -3014,6 +3015,27 @@ describe("planDependencyBootstrap — a configured registry (#4877)", () => {
         "node_modules/left-pad": { ...registryEntry("left-pad"), resolved: `${CORP}l.tgz` },
       });
       expect(plan(root, withScope(CORP))).toMatchObject({ reason: "unapproved-source" });
+    });
+
+    it("explains an unusable login at lockfile admission for its own scope only", () => {
+      const decisions: string[] = [];
+      const onLogin = (kind: string): void => {
+        decisions.push(kind);
+      };
+      const registry = {
+        ...NEXUS,
+        scopes: [
+          { scope: "@other", url: "https://unusable-scope-registry.invalid/" },
+          { scope: "@corp", url: HTTPS_REQUIRED_SCOPE_REGISTRY, onLogin },
+        ],
+      };
+      expect(plan(locked(undefined, "node_modules/x"), registry).kind).toBe("install");
+      expect(decisions).toEqual([]);
+      expect(plan(locked(undefined), registry)).toMatchObject({
+        kind: "refused",
+        reason: "registry-scope-unusable",
+      });
+      expect(decisions).toEqual(["https-required"]);
     });
 
     it("says that the scope's registry cannot be used, wherever the lockfile points", async () => {

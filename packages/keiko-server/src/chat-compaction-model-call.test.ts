@@ -3,6 +3,8 @@ import type { NormalizedResponse } from "@oscharko-dev/keiko-model-gateway";
 import type { ModelPort } from "@oscharko-dev/keiko-harness";
 import {
   callChatCompactionModel,
+  cancelScheduledChatSummary,
+  claimChatSummarySlot,
   beginChatCompactionWork,
   chatCompactionWorkStopped,
   stopChatCompactionWork,
@@ -68,5 +70,52 @@ describe("bounded compaction model calls", () => {
       callChatCompactionModel(call, request, controller.signal, 30_000),
     ).rejects.toThrow();
     expect(call).not.toHaveBeenCalled();
+  });
+});
+
+describe("scheduled chat summaries", () => {
+  const chats = ["a", "b", "c", "d"];
+  const slot = (chat: string): Exclude<ReturnType<typeof claimChatSummarySlot>, string> => {
+    const claimed = claimChatSummarySlot(chat);
+    if (typeof claimed === "string") throw new Error(`no slot: ${claimed}`);
+    return claimed;
+  };
+  const cancelAll = (): void => {
+    for (const chat of [...chats, "e"]) cancelScheduledChatSummary(chat);
+  };
+
+  it("leaves a running summary alone when its chat gets a newer turn", () => {
+    const running = slot("a");
+    expect(claimChatSummarySlot("a")).toBe("running");
+    expect(running.signal.aborted).toBe(false);
+    running.release();
+    expect(slot("a").signal.aborted).toBe(false);
+    cancelAll();
+  });
+
+  it("replaces a running summary once the history was edited", () => {
+    const outdated = claimChatSummarySlot("a", 1);
+    if (typeof outdated === "string") throw new Error(outdated);
+    expect(claimChatSummarySlot("a", 1)).toBe("running");
+    const current = claimChatSummarySlot("a", 2);
+    expect(outdated.signal.aborted).toBe(true);
+    outdated.release();
+    expect(current).not.toBeTypeOf("string");
+    expect(claimChatSummarySlot("a", 2)).toBe("running");
+    cancelAll();
+  });
+
+  it("holds one slot per chat and reports when all are taken", () => {
+    for (const chat of chats) slot(chat);
+    expect(claimChatSummarySlot("e")).toBe("full");
+    cancelAll();
+  });
+
+  it("frees the slot and stops the call when the chat is gone", () => {
+    const claimed = chats.map(slot);
+    cancelScheduledChatSummary("b");
+    expect(claimed[1]?.signal.aborted).toBe(true);
+    expect(slot("e").signal.aborted).toBe(false);
+    cancelAll();
   });
 });

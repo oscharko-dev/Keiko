@@ -645,9 +645,7 @@ async function verifyHistoryAndPullEvidence(
   );
 
   await gitWindow.getByRole("button", { name: "Run sync: Pull" }).click();
-  // KEIKO-0228 (#2894, #3089): the worktree-mutation confirmation is a div with role="alertdialog"
-  // (the native <dialog open> shell it replaced advertised modality it never delivered), so the
-  // implicit "dialog" role no longer matches it. Query the role the product now exposes.
+  // KEIKO-0228 (#2894, #3089): query the alertdialog role on the confirmation panel.
   await page
     .getByRole("alertdialog", { name: "Confirm pull" })
     .getByRole("button", {

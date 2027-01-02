@@ -124,9 +124,9 @@ const MODEL_CHIP_SELECT_CLASS = `${COMPOSER_SELECT_CLASS} ${composerParts.cmpMod
 
 // PascalCase aliases so the JSX tag itself signals "component", not member access (S6770).
 const AUTHORITY_MARKS = {
-  "governed-assist": Icons.codingWorkbench,
-  "supervised-coding": Icons.eye,
-  "autonomous-delivery": Icons.unlock,
+  "governed-assist": Icons.shieldCheck,
+  "supervised-coding": Icons.shield,
+  "autonomous-delivery": Icons.shieldAlert,
 } satisfies Readonly<Record<CodingWorkbenchMode, typeof Icons.codingWorkbench>>;
 const PauseIcon = Icons.pause;
 const FwdIcon = Icons.fwd;
@@ -1084,26 +1084,6 @@ export function TaskStartSection(props: TaskStartSectionProps): ReactNode {
   );
 }
 
-interface ComposerPlace {
-  /** The conversation has begun, so its place is chosen. */
-  readonly settled: boolean;
-  readonly open: boolean;
-  readonly toggle: () => void;
-}
-
-function useComposerPlace(input: TaskStartSectionProps): ComposerPlace {
-  const settled = input.runId !== undefined || input.continuesConversation === true;
-  const [opened, setOpened] = useState(false);
-  useEffect(() => {
-    if (!settled) setOpened(false);
-  }, [settled]);
-  return {
-    settled,
-    open: !settled || opened,
-    toggle: (): void => setOpened((current) => !current),
-  };
-}
-
 function composerPlaceholder(input: TaskStartSectionProps, t: CodingWorkbenchTranslate): string {
   return t(
     input.runId === undefined && input.continuesConversation !== true
@@ -1113,29 +1093,22 @@ function composerPlaceholder(input: TaskStartSectionProps, t: CodingWorkbenchTra
 }
 
 /** Project, location and branch: their names arrive late and move the chips under a press. */
-function PlaceLine({
-  open,
-  children,
-}: {
-  readonly open: boolean;
-  readonly children: ReactNode;
-}): ReactNode {
+function PlaceLine({ children }: { readonly children: ReactNode }): ReactNode {
   return (
-    <div data-place-open={open} {...useComposerMenuPress()}>
+    <div data-task-place {...useComposerMenuPress()}>
       {children}
     </div>
   );
 }
 
 function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode {
-  const place = useComposerPlace(input);
   const wid = useWorkbenchDomId();
   const followUpHelpId = useId();
   const showFollowUpHelp =
     input.runState === "running" && !controller.deliveryEnabled && input.taskIntent.trim() !== "";
   return (
     <>
-      <PlaceLine open={place.open}>{input.workspaceControls}</PlaceLine>
+      <PlaceLine>{input.workspaceControls}</PlaceLine>
       <div
         className={`cmp-box ${COMPOSER_BOX_CLASS}`}
         onCompositionStart={controller.composeOverDeferredStart}
@@ -1171,7 +1144,7 @@ function TaskComposerBox({ input, controller, t }: ComposerViewProps): ReactNode
               t={t}
             />
           }
-          footer={<ComposerFooter input={input} controller={controller} place={place} t={t} />}
+          footer={<ComposerFooter input={input} controller={controller} t={t} />}
         />
       </div>
     </>
@@ -1283,15 +1256,9 @@ function SubmitBlockedFeedback({
   );
 }
 
-function ComposerFooter({
-  input,
-  controller,
-  place,
-  t,
-}: ComposerViewProps & { readonly place: ComposerPlace }): ReactNode {
+function ComposerFooter({ input, controller, t }: ComposerViewProps): ReactNode {
   return (
     <ComposerBar actions={barActions(input, controller)}>
-      <PlaceControl place={place} t={t} />
       <ComposerConfigurationControls
         input={input}
         t={t}
@@ -1315,35 +1282,6 @@ function ComposerFooter({
 function barActions(input: TaskStartSectionProps, controller: TaskComposerController): number {
   if (input.runState === "paused") return 2;
   return input.runState === "running" && controller.deliveryEnabled ? 2 : 1;
-}
-
-// After the first message the place leaves the composer; the plus brings its line back.
-function PlaceControl({
-  place,
-  t,
-}: {
-  readonly place: ComposerPlace;
-  readonly t: CodingWorkbenchTranslate;
-}): ReactNode {
-  useComposerControl(
-    place.settled
-      ? {
-          id: "place",
-          width: 0,
-          always: true,
-          menu: {
-            label: t(
-              place.open
-                ? "codingWorkbench.composer.place.hide"
-                : "codingWorkbench.composer.place.show",
-            ),
-            icon: <FolderIcon size={16} />,
-            onSelect: place.toggle,
-          },
-        }
-      : null,
-  );
-  return null;
 }
 
 function DictationControl({

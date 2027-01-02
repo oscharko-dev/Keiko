@@ -1,14 +1,11 @@
 "use client";
 
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, type ReactNode } from "react";
 
-import { fetchConfig } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
-import { clientErrorEvidence } from "@/lib/client-error-evidence";
-import { correlationIdOf } from "@/lib/client-error-summary";
-import { bffRequestErrorKind } from "@/lib/http";
 import { modelSetupStep, type SetupCondition, type SetupStep } from "@/lib/setup-condition";
 import type { ModelActivation } from "@/lib/useModelActivation";
+import { useModelMemoryRefused } from "../../useModelMemoryRefused";
 import { SetupHint, type SetupHintAction } from "../../SetupHint";
 import {
   useCodingWorkbenchTranslate,
@@ -96,32 +93,6 @@ function recordHint(windowKey: string | undefined, steps: string): void {
   if (steps !== "") reportClientDiagnostic(`[keiko] coding workbench setup hint: ${steps}`);
 }
 
-// A stored model record the server refused for its permissions explains why the model is no longer
-// activated. It explains nothing else: a removed model or a too small context keeps its own words.
-function useModelMemoryRefused(step: SetupStep | null): boolean {
-  const [refused, setRefused] = useState(false);
-  useEffect(() => {
-    let current = true;
-    if (step === null) return undefined;
-    fetchConfig().then(
-      (answer) => {
-        if (current) setRefused(answer.config?.modelMemoryRefused === true);
-      },
-      (error: unknown) => {
-        reportClientDiagnostic("[keiko] coding workbench setup hint: model record state unread", {
-          correlationId: correlationIdOf(error),
-          errorKind: bffRequestErrorKind(error),
-          errorEvidence: clientErrorEvidence(error),
-        });
-      },
-    );
-    return (): void => {
-      current = false;
-    };
-  }, [step]);
-  return step === "activate-model" && refused;
-}
-
 export function CodingWorkbenchSetupHint({
   windowKey,
   setup,
@@ -133,7 +104,7 @@ export function CodingWorkbenchSetupHint({
   const t = useCodingWorkbenchTranslate();
   const step = modelSetupStep(setup);
   const running = input.activation.state.status === "running";
-  const refused = useModelMemoryRefused(step);
+  const refused = useModelMemoryRefused(step, "coding workbench");
   const steps = setup.kind === "setup-needed" ? setup.steps : [];
   const shownSteps = step === null || running ? "" : steps.join("+");
   useEffect(() => {

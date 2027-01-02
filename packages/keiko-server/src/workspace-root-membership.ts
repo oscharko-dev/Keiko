@@ -12,7 +12,16 @@ import type {
 } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { containsPath } from "@oscharko-dev/keiko-git";
 import { pathDenialCauseAsyncRecorded } from "./files-deny.js";
-import { isProjectAvailable, type Project, type UiStore } from "./store/index.js";
+import { chatDataFolderDenial } from "./launch-directory.js";
+import { recordWorkspaceRootDenied } from "./workspace-root-denial-log.js";
+import type { UiHandlerDeps } from "./deps.js";
+import {
+  UiStoreError,
+  uiDbOverlapsProject,
+  isProjectAvailable,
+  type Project,
+  type UiStore,
+} from "./store/index.js";
 import { parseWorkspaceManifestRecord } from "./workspace-manifests.js";
 import { inspectWorkspaceRootIdentity } from "./workspace-root-identity.js";
 
@@ -195,6 +204,29 @@ export function projectReadDenial(
     probed.set(project.path, denial);
   }
   return denial;
+}
+
+/** Both new and registered Chat roots must be outside the data folder before persistence. */
+export async function assertChatPathAllowed(
+  path: string,
+  deps: UiHandlerDeps,
+  scope: ReadabilityScope,
+): Promise<void> {
+  const cause = await chatDataFolderDenial(path);
+  if (cause === undefined && !uiDbOverlapsProject(deps.uiDbPath, path)) return;
+  // Selection may already have logged this folder while filtering registered projects.
+  // Always check the current names above, even when the earlier probe was successful.
+  if ((await readabilityByScope.get(scope)?.get(path)) === undefined)
+    recordWorkspaceRootDenied(
+      {
+        reason:
+          cause === "unresolvable-name" ? "installation-name-unresolvable" : "keiko-data-folder",
+        failureKind: "DENIED",
+        errorKind: "authority-denied",
+      },
+      scope,
+    );
+  throw new UiStoreError("INVALID_PATH", "This folder cannot keep a Chat.", 403);
 }
 
 export async function projectReadable(project: Project, scope: ReadabilityScope): Promise<boolean> {

@@ -164,6 +164,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
     surface: "tools-workflows",
   },
   { owner: "keiko-server", emitterPrefix: "damaged-data", surface: "bff" },
+  { owner: "keiko-server", emitterPrefix: "registry-login-notice", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "diagnostics-log", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "editor", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "evidence-retention-log", surface: "runtime-packages" },

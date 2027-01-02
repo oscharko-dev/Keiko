@@ -642,7 +642,10 @@ function SummaryCard({
 }): ReactNode {
   const t = useTranslate();
   const visibleSession = sessionForDisplay(session, report);
-  const showBackupAdvice = report.updateAvailable && visibleSession === undefined;
+  const showBackupAdvice =
+    report.updateAvailable &&
+    visibleSession === undefined &&
+    report.packageSourceCause === undefined;
   const tone = updateTone(report, visibleSession, remediation);
   return (
     <div className="upd-summary" data-tone={tone}>
@@ -1942,12 +1945,20 @@ function portableInstallModeFeedback(
   return undefined;
 }
 
+function updateSourceLabel(report: UpdatePreflightReport, t: I18nTranslate): string | undefined {
+  if (report.releaseSource === "mirror") return t("sourceNotice.mirror");
+  if (report.releaseSource === "github") return t("sourceNotice.github");
+  if (report.registryHost !== undefined) return t("sourceNotice.npm");
+  return undefined;
+}
+
 function checkFeedbackMessage(
   report: UpdatePreflightReport,
   session: UpdateSessionStatus,
   manualInstallState: ManualInstallDisplayState,
   t: I18nTranslate,
 ): string {
+  if (report.packageSourceCause !== undefined) return t("updates.check.unavailable");
   if (manualInstallState === "verified") {
     return t("updates.check.manualInstalled", { version: report.currentVersion });
   }
@@ -1960,6 +1971,14 @@ function checkFeedbackMessage(
   }
   if (isUpdateCheckUnavailable(report)) return t("updates.check.unavailable");
   if (!report.updateAvailable) return t("updates.check.current");
+  return availableCheckFeedback(report, session, t);
+}
+
+function availableCheckFeedback(
+  report: UpdatePreflightReport,
+  session: UpdateSessionStatus,
+  t: I18nTranslate,
+): string {
   if (packageUpdateIssue(report) !== undefined) return t("updates.check.packageIssue");
   if (isPortableManagedPolicyDisabled(session)) return t("updates.check.policyDisabled");
   if (isManualUpdatePath(report, session)) return t("updates.check.manualStillRequired");
@@ -2263,6 +2282,12 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
         setPollFailures(0);
         await refresh("poll");
       } catch (error) {
+        // The source went away since the last check: a fresh check shows its own calm notice.
+        if (error instanceof ApiError && error.code === "UPDATE_SOURCE_UNAVAILABLE") {
+          reportClientDiagnostic("update-window: start-source-unavailable");
+          await refresh("manual");
+          return;
+        }
         setState({ status: "error", message: errorMessage(error, t) });
       } finally {
         setBusy(undefined);
@@ -2322,6 +2347,7 @@ export function UpdateWindow({ api = DEFAULT_API }: UpdateWindowProps): ReactNod
       {report.packageSourceCause !== undefined && visibleSession === undefined ? (
         // The source refused or could not be reached: the notice replaces the generic next step.
         <PackageSourceNotice
+          source={updateSourceLabel(report, t)}
           cause={report.packageSourceCause}
           status={report.packageSourceHttpStatus}
           loginFile=".npmrc (npm)"

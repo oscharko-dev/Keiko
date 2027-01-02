@@ -186,7 +186,9 @@ digest, install identity, eligibility, expiry, and the confirmed impact. Portabl
 bind the exact release, archive, manifest, checksum, and sidecar identities and digests. Revalidation
 must reject changed install facts or release evidence before execution. A rejected, expired, replayed,
 or lost claim requires a new preflight and confirmation; restart must not reconstruct a usable
-execution token from durable state. Execution stays pinned to the consumed candidate if `latest`
+execution token from durable state. One rejection is different: when the package source gives the
+revalidation no answer (`source-unavailable`), nothing about the candidate was judged, so its claim is
+not consumed and stays usable until it expires. Execution stays pinned to the consumed candidate if `latest`
 changes afterward. Tokens and raw impact content never enter activity evidence.
 
 ### npm updates: read, install beside, switch at the restart
@@ -437,3 +439,23 @@ Implementation work under this ADR must satisfy these gates before it is conside
 - [Local runtime state contract](../local-runtime-state-contract.md)
 - [Security boundaries](../security-and-audit-boundaries.md)
 - [Release publish workflow](../release/release-publish-workflow.md)
+
+### Update source failures (#5012)
+
+A failed update lookup carries a closed cause and, when available, the source HTTP status.
+The public npm registry and configured registries share server failure and rate limit notices.
+Only configured registries prompt for package credentials. A refused proxy tunnel names the
+proxy and distinguishes sign-in from blocked access. A proxy code never becomes a registry status.
+The update window and CLI use the same causes. Response bodies and connection details stay private.
+
+For a target release, GitHub Releases and a configured portable mirror use closed source names.
+A missing response during metadata, manifest or checksum retrieval permits a fresh check and
+leaves the reviewed claim subject to its existing expiry and revalidation. A usable bundled release
+summary still suffices for npm. Failure to load optional notes about the installed version does
+not invalidate a successful npm version lookup. Malformed or untrusted evidence stays ineligible.
+
+The portable installer checks the immutable release again after authorization. A read failure
+before handoff can include the same closed release source, cause and optional HTTP status on the
+failed session. The updater keeps the ordinary failure and retry rules. A redirect refusal, an
+identity change or a failed integrity check keeps its own refusal. The UI offers a new source
+check before manual installation instructions when a required read failed.

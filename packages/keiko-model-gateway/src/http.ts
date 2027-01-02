@@ -1,3 +1,4 @@
+import { checkRegistryLogin, registryLoginTransport } from "@oscharko-dev/keiko-security";
 import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { lookup as dnsLookup } from "node:dns/promises";
@@ -419,6 +420,21 @@ export class OutboundHttpEgressError extends Error {
     this.name = "OutboundHttpEgressError";
     this.code = code;
     this.policyReason = policyReason;
+  }
+}
+
+// Only a reply to CONNECT establishes a proxy refusal. Local policy uses the same egress codes.
+class ProxyConnectRefusal extends OutboundHttpEgressError {
+  readonly proxyConnectStatus: 403 | 407;
+
+  constructor(status: 403 | 407) {
+    super(
+      status === 407 ? "PROXY_AUTH_REQUIRED" : "PROXY_BLOCKED_BY_POLICY",
+      status === 407
+        ? "The configured proxy requires authentication."
+        : "The configured proxy rejected outbound egress.",
+    );
+    this.proxyConnectStatus = status;
   }
 }
 
@@ -906,7 +922,11 @@ async function fetchNodeDirect(
   url: string,
   init: PreparedRequestInit,
   responseLimit: ResponseByteLimit,
-  connection: { readonly ca?: string[]; readonly lookup: LookupFunction | undefined },
+  connection: {
+    readonly ca?: string[];
+    readonly lookup: LookupFunction | undefined;
+    readonly agent?: false;
+  },
 ): Promise<Response> {
   const wire = await prepareNodeWire(init);
   const https = usesHttps(url);
@@ -1119,6 +1139,13 @@ async function enforceOutboundTargetPolicy(
   if (literalReason !== undefined) throw blockedTargetError(literalReason);
   if (!options.resolveDns) return undefined;
   const addresses = await boundedDnsLookup(normalizeHost(target.hostname), options.signal);
+  if (egress?.registryLogin !== undefined)
+    checkRegistryLogin(
+      target,
+      false,
+      addresses.map(({ address }) => address),
+      egress.registryLogin,
+    );
   for (const address of addresses) {
     const reason = outboundAddressBlockedReason(
       address.address,
@@ -1467,17 +1494,11 @@ async function createTlsTunnel(
   const authority = `${connectHost}:${targetPort(target)}`;
   socket.write(`CONNECT ${authority} HTTP/1.1\r\nHost: ${authority}\r\n\r\n`);
   const status = connectStatus(await readConnectHeader(socket, signal));
-  if (status === 407) {
-    socket.destroy();
-    throw new OutboundHttpEgressError(
-      "PROXY_AUTH_REQUIRED",
-      "The configured proxy requires authentication.",
-    );
-  }
   if (status < 200 || status >= 300) {
     socket.destroy();
+    if (status === 403 || status === 407) throw new ProxyConnectRefusal(status);
     throw new OutboundHttpEgressError(
-      status === 403 ? "PROXY_BLOCKED_BY_POLICY" : "PROXY_EGRESS_FAILED",
+      "PROXY_EGRESS_FAILED",
       "The configured proxy rejected outbound egress.",
     );
   }
@@ -1857,9 +1878,14 @@ function attemptPrimaryFetch(
   doFetch: typeof fetch,
   responseLimit: ResponseByteLimit,
   pinnedAddresses: readonly LookupAddress[] | undefined,
+  egress: OutboundHttpEgressConfig | undefined,
 ): Promise<Response> {
   if (pinnedAddresses !== undefined) {
-    return fetchNodeDirect(url, init, responseLimit, { lookup: pinnedLookup(pinnedAddresses) });
+    return fetchNodeDirect(url, init, responseLimit, {
+      lookup: pinnedLookup(pinnedAddresses),
+      // A pooled socket could predate the DNS decision for this login.
+      ...(egress?.registryLogin !== undefined && !usesHttps(url) ? { agent: false } : {}),
+    });
   }
   if (typeof responseLimit !== "number")
     throw new TypeError("SSE event budgets require the governed HTTP response stream.");
@@ -2014,6 +2040,7 @@ async function fetchDirectDefaultThenCaBundle(
       plan.doFetch,
       plan.responseLimit,
       plan.pinnedAddresses,
+      plan.egress,
     );
   } catch (error) {
     const recoverable = usesHttps(url) && isRecoverableTlsTrustError(error);
@@ -2052,7 +2079,9 @@ function planGatewayDns(
   egress: OutboundHttpEgressConfig | undefined,
 ): GatewayDnsPlan {
   return {
-    pinForConnect: usesRealTransport && proxy === undefined && doFetch === NATIVE_FETCH,
+    pinForConnect:
+      proxy === undefined &&
+      (egress?.registryLogin !== undefined || (usesRealTransport && doFetch === NATIVE_FETCH)),
     pinForProxyConnect:
       usesRealTransport && proxy !== undefined && egress?.pinProxiedConnectTarget === true,
   };
@@ -2128,6 +2157,20 @@ interface GatewayProxyPlan {
   readonly proxy: URL | undefined;
 }
 
+function registryAwareProxy(
+  target: URL,
+  egress: OutboundHttpEgressConfig | undefined,
+  usesRealTransport: boolean,
+): string | undefined {
+  const login = egress?.registryLogin;
+  if (!usesRealTransport && login === undefined) return undefined;
+  const proxy = proxyForTarget(target, egress);
+  const proxied = proxy !== undefined;
+  if (login !== undefined && registryLoginTransport(target, proxied) === "https-required")
+    checkRegistryLogin(target, proxied, [], login);
+  return proxy;
+}
+
 // Extracted from gatewayFetch to keep its line count and cyclomatic complexity within budget.
 function planGatewayProxy(
   url: string,
@@ -2138,7 +2181,7 @@ function planGatewayProxy(
   const doFetch = fetchImpl ?? globalThis.fetch;
   const target = new URL(url);
   const usesRealTransport = fetchImpl === undefined || fetchImpl === NATIVE_FETCH;
-  const proxyRaw = usesRealTransport ? proxyForTarget(target, egress) : undefined;
+  const proxyRaw = registryAwareProxy(target, egress, usesRealTransport);
   // Validate the configured proxy before target DNS work so malformed/credentialed proxy settings
   // fail with their deterministic policy error rather than an unrelated target lookup failure.
   const proxy = proxyRaw === undefined ? undefined : parseProxyUrl(proxyRaw);

@@ -359,6 +359,20 @@ describe("GitHub Pods hub", () => {
     expect(removeGitHubConnection).not.toHaveBeenCalled();
   });
 
+  it("closes after a lost create once the Pod is listed, and keeps its connection", async () => {
+    vi.mocked(createGitHubPod).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    const user = userEvent.setup();
+    const edit = await connectInForm(user);
+    await user.click(edit.getByRole("button", { name: "Create GitHub Pod" }));
+    expect(await edit.findByRole("alert")).toBeInTheDocument();
+    vi.mocked(listGitHubPods).mockResolvedValue([
+      { ...POD, displayName: "Release review", repositories: POD.repositories.slice(0, 1) },
+    ]);
+    act(() => notifyGitHubConnectorsChanged());
+    await vi.waitFor(() => expect(screen.queryByRole("form")).not.toBeInTheDocument());
+    expect(removeGitHubConnection).not.toHaveBeenCalled();
+  });
+
   it("removes a connection the form saved when the form closes without a Pod", async () => {
     const user = userEvent.setup();
     const edit = await connectInForm(user);
@@ -698,6 +712,57 @@ describe.each(["en", "de"] as const)("GitHub Pod lifecycle in %s", (locale) => {
     await user.type(edit.getByLabelText(labels.name, { exact: true }), " 2");
     await user.click(edit.getByRole("button", { name: labels.save }));
     expect(await edit.findByRole("alert")).toHaveTextContent(text[locale]);
+  });
+
+  it("closes the form once the list shows that a save with a lost answer is stored", async () => {
+    const user = userEvent.setup();
+    const stored = { ...POD, revision: POD.revision + 1, displayName: "Alpha 2" };
+    await showPods(locale);
+    vi.mocked(updateGitHubPod).mockImplementationOnce(async () => {
+      vi.mocked(listGitHubPods).mockResolvedValue([stored, OTHER]);
+      throw new TypeError("Failed to fetch");
+    });
+    await choose(user, labels.more, labels.edit);
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    await user.type(edit.getByLabelText(labels.name, { exact: true }), " 2");
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    await waitFor(() => {
+      expect(screen.queryByRole("form", { name: labels.edit })).not.toBeInTheDocument();
+    });
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("never closes over edits typed after the lost answer", async () => {
+    const user = userEvent.setup();
+    const stored = { ...POD, revision: POD.revision + 1, displayName: "Alpha 2" };
+    await showPods(locale);
+    vi.mocked(updateGitHubPod).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await choose(user, labels.more, labels.edit);
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    const name = edit.getByLabelText(labels.name, { exact: true });
+    await user.type(name, " 2");
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    expect(await edit.findByRole("alert")).toBeInTheDocument();
+    await user.type(name, " newer");
+    vi.mocked(listGitHubPods).mockResolvedValue([stored, OTHER]);
+    act(() => notifyGitHubConnectorsChanged());
+    await screen.findByRole("button", { name: labels.more.replace("Alpha", "Alpha 2") });
+    await act(() => Promise.resolve());
+    expect(name).toBeInTheDocument();
+    expect(name).toHaveValue("Alpha 2 newer");
+  });
+
+  it("keeps the form and its message while the list still shows the old Pod", async () => {
+    const user = userEvent.setup();
+    await showPods(locale);
+    vi.mocked(updateGitHubPod).mockRejectedValueOnce(new TypeError("Failed to fetch"));
+    await choose(user, labels.more, labels.edit);
+    const edit = within(await screen.findByRole("form", { name: labels.edit }));
+    await user.type(edit.getByLabelText(labels.name, { exact: true }), " 2");
+    await user.click(edit.getByRole("button", { name: labels.save }));
+    expect(await edit.findByRole("alert")).toBeInTheDocument();
+    await waitFor(() => expect(listGitHubPods).toHaveBeenCalledTimes(2));
+    expect(edit.getByRole("button", { name: labels.save })).toBeEnabled();
   });
 
   it("persists a changed repository set and an independently chosen default", async () => {

@@ -68,7 +68,7 @@ class FakeEventSource {
 }
 
 // A report whose one check ended as the run did, so its overall status is the one its checks add up to.
-function completed(overall: string): Record<string, unknown> {
+function completed(overall: string, detail?: string): Record<string, unknown> {
   return {
     report: {
       workspaceRoot: "/ws",
@@ -79,6 +79,7 @@ function completed(overall: string): Record<string, unknown> {
           command: "npm",
           args: ["test"],
           status: overall,
+          detail,
           exitCode: null,
           signal: null,
           durationMs: 1,
@@ -298,11 +299,38 @@ describe("useEditorVerificationRun", () => {
   });
 
   it.each([
-    ["skipped", "not fully checked"],
-    ["denied", "not verified (denied)"],
-  ])(
+    ["skipped", "not fully checked", undefined],
+    ["denied", "Keiko blocked the check. The report gives no reason.", undefined],
+    [
+      "denied",
+      "The check does not match the workspace or the supported steps.",
+      "verification plan rejected: workspace root mismatch",
+    ],
+    ["denied", "This computer cannot isolate the check.", "isolation unavailable: private-data"],
+    [
+      "denied",
+      "The approved scripts changed. Review them before retrying.",
+      "scripts changed after approval: private-data",
+    ],
+    [
+      "denied",
+      "Keiko could not verify the approved scripts.",
+      "scripts could not be bound to the approved bytes: private-data",
+    ],
+    [
+      "denied",
+      "Keiko cannot enforce the memory limit on this computer.",
+      "memory ceiling requires complete process-tree monitoring on this host; refusing to execute without enforcement",
+    ],
+    [
+      "denied",
+      "Windows Workbench execution is unavailable or no longer allowed.",
+      "Windows Workbench execution is unavailable or no longer authorized.",
+    ],
+    ["denied", "Keiko blocked the check. The report gives no recognized reason.", "private-data"],
+  ] as const)(
     "settles a run whose checks were %s and never says that it passed",
-    async (overall, verdict) => {
+    async (overall, verdict, detail) => {
       const { result } = render();
       await tick();
       await act(async () => {
@@ -318,7 +346,7 @@ describe("useEditorVerificationRun", () => {
           kinds: ["test"],
           startedAtMs: 1,
         });
-        source?.emit("run-completed", { runId: "run-1", ...completed(overall) });
+        source?.emit("run-completed", { runId: "run-1", ...completed(overall, detail) });
       });
       await tick();
       expect(result.current.verificationRunning).toBe(false);
@@ -1491,7 +1519,7 @@ describe("useEditorVerificationRun", () => {
         await Promise.resolve();
       });
       expect(result.current.statusBarRun?.label).toBe(
-        "Verification: typecheck not verified (denied)",
+        "Verification: typecheck blocked. Waiting for the report.",
       );
       await act(async () => {
         FakeEventSource.instances[0]?.emit("run-completed", {

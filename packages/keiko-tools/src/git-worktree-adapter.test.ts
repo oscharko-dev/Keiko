@@ -3,6 +3,7 @@
 // the pure operand guards + argv builders + porcelain parser, and exercises the real spawn boundary
 // against a disposable git repository (add / list / remove a managed worktree).
 
+import { HOOKS_OFF_SETTINGS } from "@oscharko-dev/keiko-git";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import {
@@ -402,7 +403,7 @@ describe("withCheckoutConfig (#4068)", () => {
   it("pins the checkout settings on a policy that pins none", () => {
     vi.spyOn(process, "platform", "get").mockReturnValue("win32");
     expect(withCheckoutConfig(DEFAULT_SANDBOX_POLICY).pinnedEnv).toMatchObject({
-      GIT_CONFIG_COUNT: "2",
+      GIT_CONFIG_COUNT: String(2 + HOOKS_OFF_SETTINGS.length),
       GIT_CONFIG_KEY_0: "core.autocrlf",
       GIT_CONFIG_VALUE_0: "false",
       GIT_CONFIG_KEY_1: "core.longpaths",
@@ -417,7 +418,13 @@ describe("withCheckoutConfig (#4068)", () => {
       pinnedEnv: { GIT_CONFIG_COUNT: "1", GIT_CONFIG_KEY_0: "gc.auto", GIT_CONFIG_VALUE_0: "0" },
     };
     expect(withCheckoutConfig(policy).pinnedEnv).toEqual({
-      GIT_CONFIG_COUNT: "3",
+      ...Object.fromEntries(
+        HOOKS_OFF_SETTINGS.flatMap(([key, value], index) => [
+          [`GIT_CONFIG_KEY_${String(3 + index)}`, key],
+          [`GIT_CONFIG_VALUE_${String(3 + index)}`, value],
+        ]),
+      ),
+      GIT_CONFIG_COUNT: String(3 + HOOKS_OFF_SETTINGS.length),
       GIT_CONFIG_KEY_0: "gc.auto",
       GIT_CONFIG_VALUE_0: "0",
       GIT_CONFIG_KEY_1: "core.autocrlf",

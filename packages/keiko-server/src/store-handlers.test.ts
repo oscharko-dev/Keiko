@@ -3165,6 +3165,22 @@ describe("GET /api/chats", () => {
 
 // ─── Route 18: POST /api/chats ───────────────────────────────────────────────
 describe("POST /api/chats", () => {
+  it("refuses a registered project that now holds Keiko's data", async () => {
+    store.createProject(projDir);
+    vi.stubEnv("KEIKO_MEMORY_DIR", projDir);
+    try {
+      const res = await browser.fetch(url("/api/chats"), {
+        method: "POST",
+        headers: POST_HEADERS,
+        body: JSON.stringify({ projectPath: projDir, title: "Hi", selectedModel: CHAT_MODEL }),
+      });
+      expect(res.status).toBe(403);
+      expect(store.listChats(projDir)).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("creates a chat, returns 201", async () => {
     store.createProject(projDir);
     const res = await browser.fetch(url("/api/chats"), {
@@ -3583,6 +3599,35 @@ describe("PATCH /api/chats", () => {
 
       expect(res.status).toBe(400);
       expect(store.findChatById(chat.id)?.gitChangeScopes).toBeUndefined();
+    });
+
+    // With two comparisons whose relationships had ended, neither could be removed: each removal
+    // validated the other. What stays after a removal is only what is still active.
+    it("removes one of several comparisons and keeps only the active rest", async () => {
+      const { relationship } = buildRelationshipDeps();
+      await restartWithDeps({ relationship });
+      store.createProject(projDir);
+      const chat = store.createChat(projDir, "t", "m");
+      const digest = "e".repeat(64);
+      const live = gitChangeScopeFixture({
+        relationshipId: createActiveGitChangeRelationship(relationship, "ws-1", chat.id, digest),
+        snapshotDigest: digest,
+      });
+      const ended = gitChangeScopeFixture({ relationshipId: "rel-ended-a" });
+      const other = gitChangeScopeFixture({ relationshipId: "rel-ended-b" });
+      store.updateChat(chat.id, { gitChangeScopes: [ended, other, live] });
+      const patch = (gitChangeScopes: readonly ChatGitChangeScope[]): Promise<Response> =>
+        browser.fetch(url(`/api/chats?id=${encodeURIComponent(chat.id)}`), {
+          method: "PATCH",
+          headers: PATCH_HEADERS,
+          body: JSON.stringify({ gitChangeScopes }),
+        });
+
+      const unknown = gitChangeScopeFixture({ relationshipId: "rel-never-held" });
+      expect((await patch([unknown])).status).toBe(400);
+
+      expect((await patch([other, live])).status).toBe(200);
+      expect(store.findChatById(chat.id)?.gitChangeScopes).toEqual([live]);
     });
 
     it("accepts a gitChangeScopes entry bound to this chat's own active relationship", async () => {
@@ -4131,6 +4176,41 @@ describe("PATCH /api/chats", () => {
     expect(body.chat.connectedScopes[1]?.root).toBe(realpathSync(beta));
     // Back-compat single field reflects the first source.
     expect(body.chat.connectedScope?.kind).toBe("directory");
+  });
+
+  // With two connected folders gone, neither could be disconnected: each removal re-checked the
+  // other, and a Files window bound to one could not be closed.
+  it("disconnects one folder while another connected folder is gone", async () => {
+    store.createProject(projDir);
+    const c = store.createChat(projDir, "t", "m");
+    const roots = [join(tmp, "gone-a"), join(tmp, "gone-b")];
+    for (const root of roots) mkdirSync(root);
+    const patch = (connectedScopes: readonly ChatConnectedScope[]): Promise<Response> =>
+      browser.fetch(url(`/api/chats?id=${encodeURIComponent(c.id)}`), {
+        method: "PATCH",
+        headers: PATCH_HEADERS,
+        body: JSON.stringify({ connectedScopes }),
+      });
+    const bound = await patch(
+      roots.map((root, index) => ({
+        kind: "workspace-root",
+        relativePaths: [],
+        connectedAtMs: index + 1,
+        root,
+      })),
+    );
+    const held = ((await bound.json()) as { chat: { connectedScopes: ChatConnectedScope[] } }).chat
+      .connectedScopes;
+    for (const root of roots) rmSync(root, { recursive: true });
+    const [first, second] = held as [ChatConnectedScope, ChatConnectedScope];
+
+    // Anything but a pure removal still checks every folder.
+    expect((await patch([{ ...second, connectedAtMs: 9 }])).status).toBe(400);
+    expect((await patch([second, first])).status).toBe(400);
+
+    const res = await patch([second]);
+    expect(res.status).toBe(200);
+    expect(store.findChatById(c.id)?.connectedScopes).toEqual([second]);
   });
 
   it("canonicalizes a symlinked connectedScopes root before persistence", async () => {

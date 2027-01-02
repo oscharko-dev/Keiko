@@ -28,3 +28,14 @@ export function runSummarySyncDelayMs(attempt: number): number {
     RUN_SUMMARY_SYNC_MAX_INTERVAL_MS,
   );
 }
+
+/** Poll spacing is 1 s for 14 polls, then 2 s, 4 s and 8 s for 15 polls each, then holds at 10 s. */
+const RESTORED_TURN_POLL_BASE_MS = 1000;
+const RESTORED_TURN_POLL_MAX_DELAY_MS = 10_000;
+const RESTORED_TURN_POLLS_PER_STEP = 15;
+export function restoredTurnPollDelayMs(attempt: number): number {
+  return Math.min(
+    RESTORED_TURN_POLL_MAX_DELAY_MS,
+    RESTORED_TURN_POLL_BASE_MS * 2 ** Math.floor(attempt / RESTORED_TURN_POLLS_PER_STEP),
+  );
+}

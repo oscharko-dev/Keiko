@@ -72,9 +72,12 @@ async function rowFacts(bar: Locator): Promise<RowFacts> {
 
 /** Project, location and branch above the input of a new task: one line, inside the window. */
 async function placeRow(frame: Locator): Promise<{ rows: number; cut: readonly string[] }> {
-  return frame.locator("[data-place-open]").evaluate((node) => {
+  return frame.locator("[data-task-place]").evaluate((node) => {
     const edge = node.getBoundingClientRect().right + 1;
-    const chips = [...node.querySelectorAll<HTMLElement>("[role=combobox]")];
+    // A branch that a narrow strip takes behind "…" has no box of its own.
+    const chips = [...node.querySelectorAll<HTMLElement>("[role=combobox]")].filter(
+      (chip) => chip.getClientRects().length > 0,
+    );
     const tops = new Set(chips.map((chip) => Math.round(chip.getBoundingClientRect().top)));
     const cut = chips.filter((chip) => chip.getBoundingClientRect().right > edge);
     return { rows: tops.size, cut: cut.map((chip) => chip.getAttribute("aria-label") ?? "") };
@@ -172,11 +175,9 @@ for (const state of [null, "running", "paused"] as const) {
       const mode = bar.getByRole("combobox", { name: "Run authority" });
       await expect(mode).toContainText("Build");
       await expect(mode).toHaveAttribute("title", /Build · /u);
-      if (state === null) {
-        expect(await placeRow(frame), `place at ${String(width)} px`).toEqual({ rows: 1, cut: [] });
-      } else {
-        // The transcript has the whole room of the place line again (workbench-frame-4876.spec.ts).
-        await expect(frame.locator("[data-place-open]")).toBeHidden();
+      // Where the task works stays in view, before and during the run (#composer-place).
+      expect(await placeRow(frame), `place at ${String(width)} px`).toEqual({ rows: 1, cut: [] });
+      if (state !== null) {
         await expect(bar.getByRole("button", { name: "Stop run", exact: true })).toBeVisible();
       }
     }
@@ -192,12 +193,52 @@ test("a long draft of a new task keeps project, location and branch in view @smo
   await expect
     .poll(() => draft.evaluate((node) => node.scrollHeight > node.clientHeight))
     .toBe(true);
-  const chips = frame.locator("[data-place-open]").getByRole("combobox");
+  const chips = frame.locator("[data-task-place]").getByRole("combobox");
   await expect(chips).toHaveCount(3);
   for (const chip of await chips.all()) {
     await expect(chip).toBeInViewport({ ratio: 1 });
   }
   await expect(draft).toBeInViewport({ ratio: 1 });
+});
+
+test("a narrow window takes the branch behind the strip's menu @smoke", async ({ page }) => {
+  const frame = await openWorkbench(page, null);
+  const strip = frame.locator("[data-task-place]");
+  const branch = strip.getByRole("combobox", { name: "Choose coding branch" });
+  const more = strip.getByRole("button", { name: /^More/u });
+  await expect(branch).toBeVisible();
+  await expect(more).toBeHidden();
+  await setWindowWidth(frame, 330);
+  await expect(branch).toBeHidden();
+  await more.click();
+  const menu = page.getByRole("region", { name: "Branch" });
+  const held = menu.getByRole("combobox", { name: "Choose coding branch" });
+  await expect(held).toBeEnabled();
+  // The list is drawn outside the panel; opening it keeps the panel.
+  await held.click();
+  await expect(page.getByRole("option", { name: "dev" })).toBeVisible();
+  await page.keyboard.press("Escape");
+  await expect(menu).toBeVisible();
+  // Also with a long branch name the menu stays within the composer.
+  await expectInside(menu, frame.locator(".cmp-box").first());
+  // A strip that widens again takes the branch back; the panel does not stay behind.
+  await setWindowWidth(frame, 1000);
+  await expect(menu).toBeHidden();
+  await expect(branch).toBeVisible();
+});
+
+test("the field rests at three lines, and at one in a low window @smoke", async ({ page }) => {
+  const frame = await openWorkbench(page, null);
+  const draft = frame.getByRole("textbox", { name: "Task instructions" });
+  const lines = (): Promise<number> =>
+    draft.evaluate((node) =>
+      Math.round(node.clientHeight / parseFloat(getComputedStyle(node).lineHeight)),
+    );
+  await expect.poll(lines).toBe(3);
+  await frame.evaluate((node) => {
+    node.style.height = "420px";
+  });
+  await expect.poll(lines).toBe(1);
 });
 
 test("what leaves the Workbench row stands behind the plus and works there @smoke", async ({

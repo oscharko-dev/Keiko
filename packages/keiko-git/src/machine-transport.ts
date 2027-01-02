@@ -18,7 +18,8 @@ export interface MachineGitTransport {
           }
         | undefined)
     | undefined;
-  readonly report?: ((source: GitTransportSource, count: number) => void) | undefined;
+  readonly report?:
+    ((source: GitTransportSource, count: number, rewritten: number) => void) | undefined;
   /** Explicit host injection only. Ambient GIT_CONFIG_* never enters this lane. */
   readonly systemFile?: string | undefined;
 }
@@ -27,6 +28,10 @@ export interface GitTransportTarget {
   readonly url: string;
   readonly alias?: string | undefined;
   readonly dispatchAlias?: string | undefined;
+  /** The checkout of a named remote: the account's conditional includes are judged from there. */
+  readonly repository?: string | undefined;
+  /** The stored address `url` was rewritten from; the transfer gets exactly this one rule. */
+  readonly rewrittenFrom?: string | undefined;
 }
 
 interface MachineSettings {
@@ -80,7 +85,7 @@ function hostProbe(
   return async (query) => {
     const timeoutMs = options.timeoutMs - (performance.now() - started);
     if (timeoutMs <= 0) refused();
-    const result = await run(env)(["config", "--no-includes", "--null", ...query], {
+    const result = await run(env)(["config", "--includes", "--null", ...query], {
       cwd: options.cwd,
       timeoutMs,
       maxBytes: 64 * 1024,
@@ -162,60 +167,123 @@ function proxyStoreReset(proxy: string): string[] {
   ]);
 }
 
-function applyGoverned(
-  settings: Settings,
-  governed: ReturnType<NonNullable<MachineGitTransport["governed"]>>,
-): void {
-  if (governed?.direct === true) settings.set("proxy", "");
-  else if (governed?.httpsProxy !== undefined) settings.set("proxy", governed.httpsProxy);
-  if (governed?.caBundlePath === undefined) return;
-  settings.set("sslcainfo", governed.caBundlePath);
+function applyTrust(settings: Settings, caBundlePath: string): void {
+  settings.set("sslcainfo", caBundlePath);
   settings.delete("sslcapath");
   settings.set("schannelusesslcainfo", "true");
   if (/^https:\/\//iu.test(settings.get("proxy") ?? ""))
-    settings.set("proxysslcainfo", governed.caBundlePath);
+    settings.set("proxysslcainfo", caBundlePath);
 }
 
-function policySource(governed: unknown, count: number): GitTransportSource {
-  if (governed !== undefined) return "keiko";
+// A proxy named in Git wins over Keiko's, as it wins over the proxy variables for Git itself; an
+// empty one keeps its direct connection. Keiko's proxy fills the gap. Keiko's bypass and company
+// certificate apply either way. Reports whether anything of Keiko's took effect.
+function applyGoverned(
+  settings: Settings,
+  governed: ReturnType<NonNullable<MachineGitTransport["governed"]>>,
+): boolean {
+  const direct = governed?.direct === true;
+  const own = settings.get("proxy");
+  const offered = governed?.httpsProxy;
+  const proxy = own === undefined || addsLogin(own, offered) ? offered : undefined;
+  if (direct) settings.set("proxy", "");
+  else if (proxy !== undefined) settings.set("proxy", proxy);
+  if (governed?.caBundlePath === undefined) return direct || proxy !== undefined;
+  applyTrust(settings, governed.caBundlePath);
+  return true;
+}
+
+// The same proxy with the login Git's entry leaves out, as the proxy variables may carry it.
+function addsLogin(own: string, offered: string | undefined): boolean {
+  if (own === "" || own.includes("@") || offered?.includes("@") !== true) return false;
+  const [a, b] = [URL.parse(own), URL.parse(offered)];
+  return a !== null && a.protocol === b?.protocol && a.host === b.host;
+}
+
+function policySource(keiko: boolean, count: number): GitTransportSource {
+  if (keiko) return "keiko";
   return count === 0 ? "none" : "git-config";
 }
 
-function validateTarget(url: string): void {
-  if (!URL.canParse(url) || /[\s\\\0]/u.test(url) || new URL(url).password !== "") refused();
+// A password is accepted only in the address a rewrite of the person's own configuration names.
+function validateTarget(url: string, rewritten: boolean): void {
+  if (!URL.canParse(url) || /[\s\\\0]/u.test(url)) refused();
+  if (!rewritten && new URL(url).password !== "") refused();
+}
+
+// Settings are keyed without the password, which only the one rewrite rule needs.
+function withoutPassword(url: string): { readonly key: string; readonly secrets: string[] } {
+  const parsed = new URL(url);
+  if (parsed.password === "") return { key: url, secrets: [] };
+  const secrets = [parsed.password, decodeURIComponent(parsed.password)];
+  parsed.password = "";
+  return { key: parsed.href, secrets };
+}
+
+// The account's own file as Git reads it inside this checkout, conditional includes and all. The
+// checkout's file is not part of the answer.
+async function accountInCheckout(
+  own: Probe,
+  url: string,
+  alias: string | undefined,
+): Promise<{ readonly values: Settings; readonly remote: string | undefined }> {
+  const global: Probe = (query) => own(["--global", ...query]);
+  return {
+    values: readHttp(await global(["--get-urlmatch", "http", url])),
+    remote: await remoteProxy(global, alias),
+  };
+}
+
+async function namedSettings(
+  url: string,
+  alias: string | undefined,
+  read: Probe,
+  own: Probe | undefined,
+): Promise<Settings> {
+  const values = readHttp(await read(["--get-urlmatch", "http", url]));
+  let remote = await remoteProxy(read, alias);
+  if (own !== undefined) {
+    const account = await accountInCheckout(own, url, alias);
+    for (const [name, value] of account.values) values.set(name, value);
+    remote = account.remote ?? remote;
+  }
+  if (remote !== undefined) values.set("proxy", remote);
+  return values;
 }
 
 async function forDestination(
   target: GitTransportTarget,
   read: Probe,
+  own: Probe | undefined,
   env: NodeJS.ProcessEnv,
   policy: MachineGitTransport,
 ): Promise<MachineSettings> {
   const { url, alias } = target;
   if (!/^https?:\/\//iu.test(url)) return { env: {}, configArgs: [], secrets: [], source: "none" };
-  validateTarget(url);
-  const governed = policy.governed?.(url);
-  const values = readHttp(await read(["--get-urlmatch", "http", url]));
-  const remote = await remoteProxy(read, alias);
-  if (remote !== undefined) values.set("proxy", remote);
-  applyGoverned(values, governed);
-  const source = policySource(governed, values.size);
+  validateTarget(url, target.rewrittenFrom !== undefined);
+  const { key } = withoutPassword(url);
+  const governed = policy.governed?.(key);
+  const values = await namedSettings(key, alias, read, own);
+  const count = values.size;
+  const source = policySource(applyGoverned(values, governed), count);
   // An empty override also blocks a checkout's remote proxy from outranking the route.
   if (!values.has("proxy")) values.set("proxy", "");
   return explicitEntries(target, values, env, source);
 }
 
 function explicitEntries(
-  { url, dispatchAlias }: GitTransportTarget,
+  { url, dispatchAlias, rewrittenFrom }: GitTransportTarget,
   values: Settings,
   env: NodeJS.ProcessEnv,
   source: GitTransportSource,
 ): MachineSettings {
   const proxy = values.get("proxy") ?? "";
-  const secrets = proxySecrets(proxy);
+  const { key, secrets: passwords } = withoutPassword(url);
+  const secrets = [...proxySecrets(proxy), ...passwords];
   const entries: Record<string, string> = {};
-  for (const [name, value] of values) entries[`http.${url}.${name}`] = validate(name, value, env);
+  for (const [name, value] of values) entries[`http.${key}.${name}`] = validate(name, value, env);
   if (dispatchAlias !== undefined) entries[`remote.${dispatchAlias}.proxy`] = proxy;
+  if (rewrittenFrom !== undefined) entries[`url.${url}.insteadOf`] = safeValue(rewrittenFrom);
 
   return { env: entries, configArgs: proxyStoreReset(proxy), secrets, source };
 }
@@ -265,7 +333,11 @@ async function resolveRoutes(
     );
     const routes = await targets.reduce<Promise<MachineSettings[]>>(async (pending, target) => {
       const previous = await pending;
-      const next = await forDestination(target, read, env, policy);
+      const own =
+        target.repository === undefined
+          ? undefined
+          : hostProbe(run, { ...options, cwd: target.repository }, env);
+      const next = await forDestination(target, read, own, env, policy);
       return [...previous, next];
     }, Promise.resolve([]));
     return childSettings(routes);
@@ -277,9 +349,13 @@ async function resolveRoutes(
 function reportTransport(
   policy: MachineGitTransport | undefined,
   source: GitTransportSource,
-  count: number,
+  targets: readonly GitTransportTarget[],
 ): void {
-  policy?.report?.(source, count);
+  // Only an HTTP(S) transfer is handed a rule; any other one applies the person's rules itself.
+  const added = targets.filter(
+    (target) => target.rewrittenFrom !== undefined && /^https?:\/\//iu.test(target.url),
+  ).length;
+  policy?.report?.(source, targets.length, added);
 }
 
 export async function resolveMachineTransport(
@@ -292,11 +368,11 @@ export async function resolveMachineTransport(
     const result = targets.some((target) => /^https?:\/\//iu.test(target.url))
       ? await resolveRoutes(targets, options, host, run)
       : childSettings([]);
-    reportTransport(options.transport, result.source, targets.length);
+    reportTransport(options.transport, result.source, targets);
     return result;
   } catch {
     // The failed probe or URL parser can include a credential. Only the closed cause may leave.
-    reportTransport(options.transport, "unavailable", targets.length);
+    reportTransport(options.transport, "unavailable", targets);
     return undefined;
   }
 }

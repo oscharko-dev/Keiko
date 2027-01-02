@@ -79,6 +79,21 @@ describe("useAskAgainOnSessionReturn", () => {
     expect(askAgain).toHaveBeenCalledTimes(1);
   });
 
+  it("waits while busy and asks once the write has settled", () => {
+    const askAgain = vi.fn();
+    const { result, rerender } = renderHook(
+      ({ busy }) => useAskAgainOnSessionReturn(askAgain, busy),
+      { initialProps: { busy: true } },
+    );
+    act(() => result.current(refused));
+    act(() => notifyCodingAppSessionActive());
+    expect(askAgain).not.toHaveBeenCalled();
+
+    rerender({ busy: false });
+
+    expect(askAgain).toHaveBeenCalledOnce();
+  });
+
   it("leaves a read that failed for another reason", () => {
     const askAgain = vi.fn();
     const { result } = renderHook(() => useAskAgainOnSessionReturn(askAgain));

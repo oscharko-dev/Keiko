@@ -56,10 +56,15 @@ Shorten the configuration or use your package manager in a configured terminal.
    `[[index]]` in `uv.toml`, to the PyPI repository's `simple/` URL. A credential goes in the URL
    (`https://user:token@host/...`) or, for a named uv index, in `UV_INDEX_<NAME>_USERNAME` and
    `UV_INDEX_<NAME>_PASSWORD`.
-   Prefer `https` URLs for npm and pip: on a gateway that serves only `http`, credentials travel
-   unencrypted.
+   Use `https` for pip to protect the login in transit.
 3. **Maven:** a `<mirror>` in `settings.xml` that points at the Maven group, with its `<server>`
    credential.
+   In the Maven and npm relay, in npm verification and in the update check, use HTTPS for
+   registry sign-in. Keiko refuses an HTTP login through a forward proxy or to an external
+   address. A direct HTTP login works only when every address of the registry is private or
+   loopback. A proxy exemption selects the direct route. Keiko still checks the addresses on
+   each connection. The first time you use this connection, Keiko shows an information notice
+   for that registry on this installation. Switch the registry URL to HTTPS to encrypt the login.
 4. **Proxy and certificate authority:** set `KEIKO_HTTPS_PROXY`, `KEIKO_NO_PROXY` and
    `KEIKO_CA_BUNDLE_PATH` ([administrator controls](administrator-controls.md)). Put the gateway's
    host in `KEIKO_NO_PROXY` when the computers reach it directly. A `KEIKO_NO_PROXY` rule

@@ -90,6 +90,7 @@ const EXECUTION_ERRORS = {
   "network-failure": REJECTIONS["provider-unavailable"],
   conflict: CONFLICTS,
   "precondition-failed": ["warn", "blocked"],
+  "switch-overwrite": ["warn", "blocked"],
   "signature-failed": FAILED,
   timeout: ["hint", "timeout"],
   "internal-error": FAILED,

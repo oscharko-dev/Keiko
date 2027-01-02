@@ -1,5 +1,6 @@
 "use client";
 
+import { useAskAgainOnSessionReturn } from "./hooks/useAskAgainOnSessionReturn";
 import {
   useCallback,
   useEffect,
@@ -37,6 +38,8 @@ interface ContextState {
   readonly status?: ChatContextStatusWire | undefined;
   readonly compacting: boolean;
   readonly error: boolean;
+  /** What the request failed with, so a refused one is asked again once connected. */
+  readonly failure?: unknown;
 }
 
 interface PendingContextRequest {
@@ -119,14 +122,24 @@ function useContextRequestRef(): ContextRequestRef {
   return controller;
 }
 
+/** A measurement refused for a missing browser connection is taken again once connected. */
+function useAskAgainAfterFailure(
+  failure: unknown,
+  setRevision: Dispatch<SetStateAction<number>>,
+): void {
+  const noteRefusal = useAskAgainOnSessionReturn(() => setRevision((value) => value + 1));
+  useEffect(() => {
+    if (failure !== undefined) noteRefusal(failure);
+  }, [failure, noteRefusal]);
+}
+
 function useChatContext(session: ContextSession): {
   state: ContextState;
   compact: () => void;
   retry: () => void;
   busy: boolean;
 } {
-  const chatId = session.activeChat?.id;
-  const projectPath = session.activeChat?.projectPath;
+  const { id: chatId, projectPath } = session.activeChat ?? {};
   const modelId = session.selectedModel;
   const authorityKey = contextAuthorityKey(session);
   const key = JSON.stringify([authorityKey, selectedModelContextGeometry(session)]);
@@ -148,6 +161,7 @@ function useChatContext(session: ContextSession): {
     controller,
     setState,
   );
+  useAskAgainAfterFailure(state.failure, setRevision);
   const compacting = state.compacting && state.compactionAuthorityKey === authorityKey;
   const staleCompaction = state.key !== key && compacting;
   useEffect(() => {
@@ -255,7 +269,7 @@ async function settleContextRequest(
         errorEvidence: clientErrorEvidence(error),
       },
     );
-    setState((previous) => ({ ...previous, compacting: false, error: true }));
+    setState((previous) => ({ ...previous, compacting: false, error: true, failure: error }));
     return undefined;
   }
 }

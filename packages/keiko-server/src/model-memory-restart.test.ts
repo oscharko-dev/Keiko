@@ -102,13 +102,16 @@ function context(method: string, body?: unknown): RouteContext {
 
 // The normal starts run the POSIX check of the host.
 describe.skipIf(process.platform === "win32")("remembered models across a restart", () => {
+  let root: string;
   let dir: string;
   let sink: BufferedServerLogSink;
   const compositions: UiHandlerDeps[] = [];
   const diagnostics: ServerDiagnosticRecord[] = [];
 
   beforeEach(() => {
-    dir = realpathSync(mkdtempSync(join(tmpdir(), "keiko-model-memory-")));
+    root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-model-memory-")));
+    dir = join(root, "data");
+    mkdirSync(dir);
     host.held = undefined;
     host.exclusively = false;
     host.opens = 0;
@@ -125,7 +128,7 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
     vi.unstubAllGlobals();
     vi.restoreAllMocks();
     resetServerLogger();
-    rmSync(dir, { recursive: true, force: true });
+    rmSync(root, { recursive: true, force: true });
   });
 
   function start(): UiHandlerDeps {
@@ -402,7 +405,7 @@ describe.skipIf(process.platform === "win32")("remembered models across a restar
       modelId?: string,
       carried?: Pick<DesktopChatCreateRequestWire, "modelCarriedOver">,
     ): Promise<Chat> {
-      const project = join(dir, "project");
+      const project = join(root, "project");
       mkdirSync(project, { recursive: true });
       const cwd = vi.spyOn(process, "cwd").mockReturnValue(project);
       try {

@@ -42,6 +42,7 @@ import {
   gitDeliveryAuthorityDenial,
   logGitDeliveryAuthorityAdmission,
   type GitDeliveryAuthorityTarget,
+  busyRefusal,
 } from "./requestPreparation.js";
 import {
   hasOnlyAllowedKeys,
@@ -415,11 +416,11 @@ async function executeLocalMutationRoute({
     return result === undefined
       ? errResult(400, "GIT_DELIVERY_LOCAL_BAD_REQUEST")
       : { status: 200, body: deps.redactor(gitDeliveryMutationResponse(result)) };
-  } catch {
+  } catch (error) {
     // The live worktree could not be read (not a git repository, git unavailable). The kernel itself
     // never throws — only the read-only snapshot step can — so this is a precondition failure, not a
     // mutation; nothing was executed.
-    return errResult(409, "GIT_DELIVERY_LOCAL_WORKTREE_UNAVAILABLE");
+    return busyRefusal(error) ?? errResult(409, "GIT_DELIVERY_LOCAL_WORKTREE_UNAVAILABLE");
   }
 }
 

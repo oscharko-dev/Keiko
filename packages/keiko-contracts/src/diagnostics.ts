@@ -434,6 +434,7 @@ export const CLIENT_COMPOSER_ACTIVITIES = [
   "workspace-sync-idle",
   "workspace-sync-active",
   "workspace-sync-pull-pending",
+  "composer-menu-press-kept",
   "literal-input-preserved",
   "draft-resynchronized",
   // The saved draft was read behind text typed before it, and both were kept.

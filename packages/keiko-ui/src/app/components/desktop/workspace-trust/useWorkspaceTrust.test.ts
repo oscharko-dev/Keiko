@@ -6,6 +6,7 @@ import { WORKSPACE_TRUST_SCHEMA_VERSION } from "@oscharko-dev/keiko-contracts/ru
 import { ApiError } from "@/lib/api";
 import { WORKSPACE_TRUST_CHANGED_EVENT } from "@/lib/workspace-trust-api";
 import { WORKSPACE_MANIFEST_CHANGED_EVENT } from "@/lib/workspace-manifest-api";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import { useWorkspaceTrust } from "./useWorkspaceTrust";
 
 const fetchStatus = vi.hoisted(() => vi.fn());
@@ -78,6 +79,18 @@ afterEach(() => {
 });
 
 describe("useWorkspaceTrust", () => {
+  it("reads a status refused for a missing connection again once connected", async () => {
+    fetchStatus
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401))
+      .mockResolvedValue(status("/repo"));
+    const { result } = renderHook(() => useWorkspaceTrust("/repo"));
+    await waitFor(() => expect(result.current.issue).toBe("load"));
+
+    act(() => notifyCodingAppSessionActive());
+
+    await waitFor(() => expect(result.current.status?.projectId).toBe("/repo"));
+  });
+
   it("stays empty and never requests a status without a project", async () => {
     const view = renderHook(() => useWorkspaceTrust(undefined));
 

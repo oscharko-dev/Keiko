@@ -42,11 +42,13 @@ const REASONS: readonly PersonSendReason[] = [
   "branch-differs",
   "server-unreachable",
   "transport-unusable",
+  "sign-in-waiting",
   "no-answer",
   "push-refused",
   "pr-exists",
   "pr-refused",
   "server-busy",
+  "keiko-busy",
   "not-created",
   "not-updated",
   "unconfirmed",
@@ -183,6 +185,7 @@ describe("PersonSendNotice", () => {
     expect(pushRejectionReason("no-answer")).toBe("no-answer");
     expect(pushRejectionReason("remote-unavailable")).toBe("server-unreachable");
     expect(pushRejectionReason("transport-unavailable")).toBe("transport-unusable");
+    expect(pushRejectionReason("sign-in-waiting")).toBe("sign-in-waiting");
     expect(pushRejectionReason("auth-failed")).toBeUndefined();
     expect(pushRejectionReason(undefined)).toBeUndefined();
     expect(knownRefusal("checkout-busy")).toBe("checkout-busy");

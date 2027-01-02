@@ -13528,6 +13528,33 @@ export const ACTIVITY_LOG_FAILURE_CLASS_CONTRACTS = [
   {
     contractKind: "activity-log-failure-class",
     schemaVersion: 1,
+    failureClass: "workspace-registry-login",
+    requiredProductSurfaces: ["keiko-server"],
+    requiredLifecycleOperations: {
+      start: [],
+      state: ["workspace.registry-login"],
+      end: [],
+      failure: [],
+      loss: [],
+    },
+    requiredCausalOperations: ["workspace.registry-login"],
+    requiredLossOperations: [],
+    requiredProofOperations: ["workspace.registry-login"],
+    requiredReplayProofIds: [],
+    requiredResourceOperations: ["workspace.registry-login"],
+    requiredEvidenceClasses: [
+      "closed-enum",
+      "completeness-state",
+      "error-kind",
+      "loss-state",
+      "safe-platform-class",
+    ],
+    requiredFrameOperations: ["workspace.registry-login"],
+    requiredCauseOperations: ["workspace.registry-login"],
+  },
+  {
+    contractKind: "activity-log-failure-class",
+    schemaVersion: 1,
     failureClass: "workspace-script-trust",
     requiredProductSurfaces: ["keiko-server"],
     requiredLifecycleOperations: {

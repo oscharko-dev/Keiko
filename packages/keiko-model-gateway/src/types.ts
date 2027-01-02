@@ -184,6 +184,7 @@ export interface HostCertificate {
 
 export interface OutboundHttpEgressConfig {
   /** Internal narrowing constraints; never parsed from environment or generic egress config. */
+  readonly registryLogin?: import("@oscharko-dev/keiko-security").RegistryLoginObserver | undefined;
   readonly requiredTargetClass?: "public" | "private" | "loopback";
   readonly deniedLoopbackPorts?: readonly number[];
   readonly httpProxy?: string | undefined;

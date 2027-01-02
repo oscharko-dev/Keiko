@@ -3,6 +3,7 @@
 // Co-located tests: `useWorkspaceTrust.test.ts` in this directory covers the refresh path,
 // the grant/revoke mutation paths, `requestRef` deconfliction, event-driven refresh, and the
 // empty-project-id sentinel projection consumed by every downstream trust widget.
+import { useAskAgainOnSessionReturn } from "../hooks/useAskAgainOnSessionReturn";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type { WorkspaceTrustStatus } from "@oscharko-dev/keiko-contracts";
 import {
@@ -36,6 +37,7 @@ export function useWorkspaceTrust(projectId: string | undefined): WorkspaceTrust
   const [issue, setIssue] = useState<"load" | "update">();
   const [failure, setFailure] = useState<WorkspaceTrustFailure>();
   const requestRef = useRef(0);
+  const noteFailure = useAskAgainOnSessionReturn(() => void refresh());
 
   const refresh = useCallback(async (): Promise<void> => {
     requestRef.current += 1;
@@ -61,12 +63,13 @@ export function useWorkspaceTrust(projectId: string | undefined): WorkspaceTrust
       if (request === requestRef.current) {
         setStatus(undefined);
         setIssue("load");
+        noteFailure(error);
         setFailure(workspaceTrustFailure(error));
       }
     } finally {
       if (request === requestRef.current) setLoading(false);
     }
-  }, [projectId]);
+  }, [noteFailure, projectId]);
 
   useEffect(() => {
     void refresh();

@@ -93,6 +93,35 @@ describe("UpdateCandidateAuthority", () => {
     });
   });
 
+  it("names an unreachable package source and keeps the reviewed claim for the next try", () => {
+    const events: SecurityLogEvent[] = [];
+    const authority = createUpdateCandidateAuthority({
+      now: () => NOW,
+      activityLog: { write: (event) => void events.push(event) },
+    });
+    const reviewed = report();
+    const claim = requiredClaim(authority.issue(reviewed, mode()));
+    const sourceDown: UpdatePreflightReport = {
+      ...reviewed,
+      oneClickEligible: false,
+      updateAvailable: false,
+      packageSourceCause: "unreachable",
+    };
+
+    expect(authority.consume(request(claim), "0.3.17", mode(), sourceDown)).toEqual({
+      ok: false,
+      reason: "source-unavailable",
+    });
+    expect(events.at(-1)).toMatchObject({
+      op: "update.candidate.rejected",
+      errorKind: "unavailable",
+      extra: { reason: "source-unavailable" },
+    });
+    expect(authority.consume(request(claim), "0.3.17", mode(), reviewed)).toMatchObject({
+      ok: true,
+    });
+  });
+
   it("does not burn a live claim for invalid token or digest credentials", () => {
     const authority = createUpdateCandidateAuthority({ now: () => NOW });
     const reviewed = report();

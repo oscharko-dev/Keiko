@@ -265,6 +265,91 @@ function restoreClipboard(descriptor: PropertyDescriptor | undefined): void {
 }
 
 describe("UpdateWindow", () => {
+  it("shows npm throttling after an earlier session ended", async () => {
+    const report = preflight({
+      updateAvailable: false,
+      status: "degraded",
+      registryStatus: "unavailable",
+      registryHost: "registry.npmjs.org",
+      packageSourceCause: "rate-limited",
+      packageSourceHttpStatus: 429,
+      oneClickEligible: false,
+    });
+    const api = apiFor({
+      report,
+      status: sessionStatus({ lastSession: session({ phase: "failed" }) }),
+    });
+    render(<UpdateWindow api={api} />);
+    expect(await screen.findByText(/npm.*limiting requests/iu)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+  });
+
+  it("reports a failed npm target check without manual install advice", async () => {
+    const { candidate, ...report } = preflight({
+      registryStatus: "ok",
+      releaseMetadataStatus: "unavailable",
+      packageSourceCause: "unreachable",
+      releaseSource: "github",
+      oneClickEligible: false,
+      manualUpdateRequired: true,
+    });
+    expect(candidate).toBeDefined();
+    const api = apiFor({ report });
+    render(<UpdateWindow api={api} />);
+    fireEvent.click(await screen.findByRole("button", { name: "Try again" }));
+    expect(
+      await screen.findByText("Checked just now. Update status could not be verified."),
+    ).toBeInTheDocument();
+    expect(screen.queryByText(/Manual install is still pending/iu)).toBeNull();
+  });
+
+  it("explains a late portable release outage in the session outcome", async () => {
+    const failed = session({
+      phase: "failed",
+      failureReason: "portable-download-failed",
+      releaseFailure: {
+        releaseSource: "mirror",
+        packageSourceCause: "rate-limited",
+        packageSourceHttpStatus: 429,
+      },
+      message: "generic staging failure",
+    });
+    render(<UpdateWindow api={apiFor({ status: sessionStatus({ lastSession: failed }) })} />);
+    expect(
+      (await screen.findAllByText(/release mirror.*limiting requests/iu)).length,
+    ).toBeGreaterThan(0);
+    expect(screen.queryByText("generic staging failure")).toBeNull();
+  });
+
+  it("names the release mirror and the retry step for a rate limit", async () => {
+    const report = preflight({
+      packageSourceCause: "rate-limited",
+      releaseSource: "mirror",
+      packageSourceHttpStatus: 429,
+      oneClickEligible: false,
+    });
+    render(<UpdateWindow api={apiFor({ report })} />);
+    expect(await screen.findByText(/release mirror.*limiting requests/iu)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Try again" })).toBeEnabled();
+    expect(screen.queryByRole("button", { name: "Install update" })).toBeNull();
+  });
+
+  it("blames the package source, not the installation, when it is gone at install time", async () => {
+    const api = apiFor();
+    vi.mocked(api.checkPreflight).mockResolvedValue(
+      preflight({ packageSourceCause: "unreachable", oneClickEligible: false }),
+    );
+    vi.mocked(api.startSession).mockRejectedValue(
+      new ApiError("UPDATE_SOURCE_UNAVAILABLE", "The package source did not answer.", 503),
+    );
+    render(<UpdateWindow api={api} />);
+
+    fireEvent.click(await screen.findByRole("button", { name: "Install update" }));
+
+    expect(await screen.findByText("The package source cannot be reached")).toBeInTheDocument();
+    expect(screen.queryByText("Update status unavailable")).toBeNull();
+  });
+
   it("starts initial remediation preparation before session status resolves", async () => {
     let resolveSession!: (status: UpdateSessionStatus) => void;
     const impactReport = preflight({

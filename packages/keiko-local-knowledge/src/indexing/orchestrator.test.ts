@@ -6,6 +6,7 @@
 // drain the stream into an array and assert on the sequence/structure of events as the
 // contract surface, with side-effect assertions on `vectors` / `indexing_jobs` rows.
 
+import { runningDocumentName } from "./active-runs.js";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type {
@@ -609,6 +610,17 @@ describe("runIndexingJob — happy path", () => {
 
   afterEach(() => {
     fixture.cleanup();
+  });
+
+  it("names the file it is on while it runs, and no file once the run ends", async () => {
+    const named: (string | undefined)[] = [];
+    for await (const event of runIndexingJob(buildOptions(fixture))) {
+      if (event.kind === "document-discovered") {
+        named.push(runningDocumentName(fixture.capsuleId));
+      }
+    }
+    expect(named).toEqual(["alpha.txt", "beta.txt", "gamma.txt"]);
+    expect(runningDocumentName(fixture.capsuleId)).toBeUndefined();
   });
 
   it("emits the full event sequence and produces vectors for every chunk", async () => {

@@ -61,7 +61,7 @@ export function GitHubPodsPanel({
       <GitHubPodEditing
         editing={editing}
         connections={connections}
-        pods={catalog.pods}
+        catalog={catalog}
         onClose={() => setEditing(undefined)}
       />
       <GitHubPodsFeedback
@@ -85,16 +85,18 @@ export function GitHubPodsPanel({
 function GitHubPodEditing({
   editing,
   connections,
-  pods,
+  catalog,
   onClose,
 }: {
   readonly editing: GitHubPodEditing;
   readonly connections: ReturnType<typeof useGitHubConnections>;
-  readonly pods: readonly GitHubPodView[];
+  readonly catalog: ReturnType<typeof useGitHubPodsCatalog>;
   readonly onClose: () => void;
 }): ReactNode {
   const t = useOptionalWidgetTranslate();
   if (editing === undefined) return null;
+  const { pods } = catalog;
+  const podsListed = !catalog.loading && !catalog.failed;
   if (editing !== "new") {
     return (
       <GitHubPodEditor
@@ -102,6 +104,7 @@ function GitHubPodEditing({
         pod={editing}
         connections={connections}
         pods={pods}
+        podsListed={podsListed}
         onClose={onClose}
       />
     );
@@ -117,6 +120,7 @@ function GitHubPodEditing({
         pod={undefined}
         connections={connections}
         pods={pods}
+        podsListed={podsListed}
         onClose={onClose}
       />
     </ConnectDialog>

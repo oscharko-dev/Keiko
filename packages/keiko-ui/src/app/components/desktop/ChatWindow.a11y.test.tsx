@@ -17,7 +17,7 @@ import { ChatSessionProvider } from "./context/ChatSessionContext";
 import type { ChatSessionApi } from "./hooks/useChatSession";
 import type { Chat, ChatMessage, ProjectWithAvailability } from "@/lib/types";
 import * as memoryApi from "@/lib/memory-api";
-import { fetchFilesSearch, updateChat } from "@/lib/api";
+import { fetchConfig, fetchFilesSearch, updateChat } from "@/lib/api";
 import { fetchCapsules, fetchCapsuleSets } from "@/lib/local-knowledge-api";
 import { I18N_STORAGE_KEY, I18nProvider } from "@/lib/i18n";
 import type { KnowledgeCapsuleId, ModelCapability } from "@oscharko-dev/keiko-contracts";
@@ -28,6 +28,7 @@ vi.mock("@/lib/api", async (importOriginal) => {
     ...actual,
     fetchFilesSearch: vi.fn(),
     updateChat: vi.fn(),
+    fetchConfig: vi.fn(actual.fetchConfig),
   };
 });
 
@@ -520,6 +521,20 @@ describe("ChatWindow first-run setup hint", () => {
     const hint = screen.getByTestId("chat-setup-hint");
     expect(hint).toHaveTextContent("Add one in Settings > Models.");
     expect(within(hint).queryByRole("button")).not.toBeInTheDocument();
+  });
+
+  it("says why when the saved model record was refused, and keeps the action", async () => {
+    vi.mocked(fetchConfig).mockResolvedValueOnce({
+      config: { modelMemoryRefused: true },
+    } as unknown as Awaited<ReturnType<typeof fetchConfig>>);
+    const { container } = renderWindow(noModelSession([setupCapability("inactive-chat")]), {
+      onOpenModelSettings: vi.fn(),
+    });
+    const hint = screen.getByTestId("chat-setup-hint");
+    expect(await within(hint).findByText("Saved model settings not used")).toBeVisible();
+    expect(hint).toHaveTextContent("Activate a model again");
+    expect(within(hint).getByRole("button", { name: "Activate a model" })).toBeVisible();
+    expect(await axe(container)).toHaveNoViolations();
   });
 
   it("says the German hint in the du form", async () => {

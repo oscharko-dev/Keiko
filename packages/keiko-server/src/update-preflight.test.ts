@@ -1,3 +1,4 @@
+import { createServer } from "node:http";
 import { describe, expect, it, vi } from "vitest";
 import { generateKeyPairSync } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
@@ -1139,9 +1140,16 @@ describe("update preflight service", () => {
       await vi.runAllTimersAsync();
       const report = await pending;
 
+      expect(report).toMatchObject({
+        releaseSource: "github",
+        packageSourceCause: "unreachable",
+        releaseMetadataStatus: "unavailable",
+        oneClickEligible: false,
+      });
       expect(report.blockers).toContainEqual(
-        expect.objectContaining({ code: "portable-manifest-malformed" }),
+        expect.objectContaining({ code: "portable-release-unavailable" }),
       );
+      expect(JSON.stringify(report)).not.toContain("sensitive timeout detail");
       expect(events).toContainEqual(
         expect.objectContaining({
           category: "diagnostic",
@@ -2917,4 +2925,126 @@ it("records actual blocked portable preflight classification with the request co
   } finally {
     deps.store.close();
   }
+});
+
+// A release read follows a successful npm lookup. Evidence reads follow matching release metadata.
+function loopbackSource(stage: string, origin: string): ReturnType<typeof depsWith> {
+  const target = "macos-arm64";
+  const localFetch: typeof fetch = async (input) => {
+    const url = requestUrl(input);
+    if (stage === "release" && new URL(url).hostname === "registry.npmjs.org")
+      return jsonResponse({ latest: "9.0.0" });
+    if ((stage === "manifest" || stage === "checksum") && url.endsWith("/latest"))
+      return jsonResponse(portableRelease(target));
+    if (stage === "checksum" && url.endsWith("manifest.json"))
+      return jsonResponse(portableManifest(target));
+    return fetch(origin);
+  };
+  const env = sourceEnvironment(stage, origin);
+  return depsWith(localFetch, { env });
+}
+
+function expectedFailureOrigin(
+  stage: string,
+  origin: string,
+): Pick<Awaited<ReturnType<typeof runUpdatePreflight>>, "registryHost" | "releaseSource"> {
+  if (stage === "configured") return { registryHost: new URL(origin).host };
+  if (stage === "default") return { registryHost: "registry.npmjs.org" };
+  return { releaseSource: stage === "manifest" ? "mirror" : "github" };
+}
+
+function sourceEnvironment(stage: string, origin: string): Record<string, string> {
+  if (stage === "configured") return { npm_config_registry: `${origin}/` };
+  if (stage === "manifest") return { KEIKO_PORTABLE_RELEASE_MIRROR: "https://mirror.example" };
+  return {};
+}
+
+describe("unanswered update sources", () => {
+  it.each([
+    [403, "proxy-blocked"],
+    [407, "proxy-auth-required"],
+  ] as const)("reports CONNECT %i from the proxy", async (status, cause) => {
+    const proxy = createServer();
+    let connects = 0;
+    proxy.on("connect", (_request, socket) => {
+      connects += 1;
+      socket.end(`HTTP/1.1 ${String(status)} Refused\r\nConnection: close\r\n\r\n`);
+    });
+    await new Promise<void>((resolve) => proxy.listen(0, "127.0.0.1", resolve));
+    const address = proxy.address();
+    if (!address || typeof address === "string") throw new Error("Missing proxy address");
+    const deps = depsWith(fetch, {
+      env: { npm_config_registry: `https://127.0.0.1:${String(address.port)}/` },
+      egress: {
+        httpsProxy: `http://127.0.0.1:${String(address.port)}`,
+        acknowledgeProxiedHostnamePolicy: true,
+      },
+    });
+    try {
+      const report = await runUpdatePreflight(deps, {
+        currentVersion: "0.2.10",
+        installMode: () => NPM_MODE,
+      });
+      expect(connects).toBeGreaterThan(0);
+      expect(report.packageSourceCause).toBe(cause);
+      expect(report.packageSourceHttpStatus).toBeUndefined();
+    } finally {
+      deps.store.close();
+      proxy.close();
+    }
+  });
+
+  it.each([
+    ["portable", 0, "unreachable"],
+    ["portable", 403, "rate-limited"],
+    ["portable", 429, "rate-limited"],
+    ["portable", 503, "unreachable"],
+    ["manifest", 0, "unreachable"],
+    ["manifest", 502, "unreachable"],
+    ["checksum", 0, "unreachable"],
+    ["checksum", 429, "rate-limited"],
+    ["release", 429, "rate-limited"],
+    ["release", 503, "unreachable"],
+    ["release", 0, "unreachable"],
+    ["configured", 503, "unreachable"],
+    ["default", 503, "unreachable"],
+    ["default", 429, "rate-limited"],
+    ["configured", 429, "rate-limited"],
+  ] as const)("names %s failure %i", async (stage, status, cause) => {
+    const server = createServer((request, response) => {
+      if (status === 0) {
+        request.socket.destroy();
+        return;
+      }
+      response.writeHead(status, { "x-ratelimit-remaining": "0", "retry-after": "0" });
+      response.end("private-response");
+    });
+    await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
+    const address = server.address();
+    if (!address || typeof address === "string") throw new Error("Missing test address");
+    const origin = `http://127.0.0.1:${String(address.port)}`;
+    const deps = loopbackSource(stage, origin);
+    try {
+      const report = await runUpdatePreflight(deps, {
+        currentVersion: "0.2.10",
+        bundledCatalog: baseCatalog(),
+        installMode: () =>
+          ["default", "configured", "release"].includes(stage) ? NPM_MODE : portableMode(),
+      });
+      expect(report).toMatchObject(expectedFailureOrigin(stage, origin));
+      expect(report.packageSourceCause).toBe(cause);
+      expect(report.packageSourceHttpStatus).toBe(status === 0 ? undefined : status);
+      expect(report.oneClickEligible).toBe(false);
+      expect(report.status).not.toBe("current");
+      expect(JSON.stringify(report)).not.toContain("private-response");
+    } finally {
+      deps.store.close();
+      server.closeAllConnections();
+      await new Promise<void>((resolve) => {
+        server.close(() => {
+          resolve();
+        });
+      });
+    }
+  });
 });

@@ -2,6 +2,7 @@ import type { KnowledgeCapsuleId } from "@oscharko-dev/keiko-contracts";
 import { memoryLearningRuntime } from "./memory-learning.js";
 import { browserChatMessages, type ChatLifecycleRefresh } from "./chat-message-projection.js";
 
+import { cancelScheduledChatSummary } from "./chat-compaction-model-call.js";
 import {
   revokeChangedJiraChatAuthority,
   revokeJiraChatAccess,
@@ -86,6 +87,7 @@ import {
 import { gitChangeObjectId } from "./gitChangeRoutes.js";
 import type { StoredRelationship } from "./store/relationships.js";
 import {
+  assertChatPathAllowed,
   projectsWithWorkspaceAvailability,
   projectWithWorkspaceAvailability,
   userFacingProjects,
@@ -1004,7 +1006,10 @@ function commitProjectRemoval(
       // The database already ended its selections. An injected lifecycle can keep its own pointer.
       // End that one only after commit, before any other cleanup can change it.
       if (scope.activeWorkspaceBound) detachActiveManagedBinding(reportFailure, deps);
-      for (const chatId of deletedChatIds) interruptChatGenerations(deps, chatId);
+      for (const chatId of deletedChatIds) {
+        interruptChatGenerations(deps, chatId);
+        cancelScheduledChatSummary(chatId);
+      }
       try {
         purge?.();
       } catch (error) {
@@ -1294,6 +1299,7 @@ export async function handleCreateChat(
     const title = requireString(body, "title");
     const selectedModel = requireChatModelId(deps, body, "selectedModel");
     const branchLabel = optionalString(body, "branchLabel");
+    await assertChatPathAllowed(projectPath, deps, ctx);
     const chat = deps.store.createChat(projectPath, title, selectedModel, {
       ...(branchLabel === undefined ? {} : { branchLabel }),
       correlationId: ctx.correlationId,
@@ -1804,11 +1810,45 @@ function scopesRequiringAccessValidation(patch: UpdateChatPatch): readonly ChatC
   return [];
 }
 
+// A patch that only removes entries may keep the others without validating them as new ones: that
+// would refuse the removal while another one is gone. Anything but such a removal returns undefined
+// and is validated in full. The caller says what may stay: a folder is checked again by every read,
+// a git change is not, so only one whose relationship is still active stays.
+function remainingAfterRemoval<T>(
+  held: readonly T[],
+  requested: readonly T[],
+  same: (held: T, requested: T) => boolean,
+): readonly T[] | undefined {
+  if (requested.length >= held.length) return undefined;
+  let from = 0;
+  const kept: T[] = [];
+  for (const wanted of requested) {
+    const at = held.findIndex((entry, index) => index >= from && same(entry, wanted));
+    const entry = held[at];
+    if (entry === undefined) return undefined;
+    kept.push(entry);
+    from = at + 1;
+  }
+  return kept;
+}
+
+function sameStoredScope(held: ChatConnectedScope, requested: ChatConnectedScope): boolean {
+  return (
+    held.kind === requested.kind &&
+    held.root === requested.root &&
+    held.connectedAtMs === requested.connectedAtMs &&
+    held.relativePaths.length === requested.relativePaths.length &&
+    held.relativePaths.every((path, index) => path === requested.relativePaths[index])
+  );
+}
+
 function canonicalConnectedScopes(
   deps: UiHandlerDeps,
   chat: Chat,
   scopes: readonly ChatConnectedScope[],
 ): readonly ChatConnectedScope[] {
+  const remaining = remainingAfterRemoval(chat.connectedScopes ?? [], scopes, sameStoredScope);
+  if (remaining !== undefined) return remaining;
   const distinct = new Map<string | symbol, ChatConnectedScope>();
   for (const scope of scopes) {
     const canonical = validateConnectedScopeAccess(deps, chat, scope);
@@ -1849,6 +1889,31 @@ function gitChangeScopePatchNeedsAccessValidation(patch: UpdateChatPatch): boole
   return patch.gitChangeScopes !== undefined && patch.gitChangeScopes !== null;
 }
 
+// Without the relationship engine nothing can be shown to be active: full validation then refuses.
+function activeAfterRemoval(
+  deps: UiHandlerDeps,
+  chat: Chat,
+  req: IncomingMessage,
+  requested: readonly ChatGitChangeScope[],
+): readonly ChatGitChangeScope[] | undefined {
+  const kept = remainingAfterRemoval(
+    chat.gitChangeScopes ?? [],
+    requested,
+    (held, wanted) => held.relationshipId === wanted.relationshipId,
+  );
+  const relationship = deps.relationship;
+  const workspaceId = relationship?.scopeResolver(req)?.workspaceId;
+  if (kept === undefined || relationship === undefined || workspaceId === undefined)
+    return undefined;
+  return kept.filter((scope) =>
+    gitChangeRelationshipMatches(
+      relationship.store.getRelationship(workspaceId, scope.relationshipId),
+      chat,
+      scope,
+    ),
+  );
+}
+
 function canonicalizeGitChangeScopePatch(
   deps: UiHandlerDeps,
   chat: Chat,
@@ -1856,6 +1921,8 @@ function canonicalizeGitChangeScopePatch(
   patch: UpdateChatPatch,
 ): UpdateChatPatch {
   if (!gitChangeScopePatchNeedsAccessValidation(patch)) return patch;
+  const active = activeAfterRemoval(deps, chat, req, patch.gitChangeScopes ?? []);
+  if (active !== undefined) return { ...patch, gitChangeScopes: active };
   return {
     ...patch,
     gitChangeScopes: (patch.gitChangeScopes ?? []).map((scope) =>
@@ -2092,6 +2159,7 @@ export async function handleDeleteChat(
           const purge = deps.conversationAttachmentStore?.deleteForChat(projectPath, id);
           deps.store.deleteChat(id, ctx.correlationId);
           recordChatDeletion(ctx, purge?.unreadable ?? 0);
+          cancelScheduledChatSummary(id);
           revokeJiraChatAccess(deps, id, ctx.correlationId);
           clearGroundedContextIndexesForConversation(id);
           clearGroundedTurnsForConversation(id);
@@ -2246,7 +2314,13 @@ function readChatHandoffMessage(
     status: 200,
     headers: { "Cache-Control": "no-store" },
     body: {
-      messages: browserChatMessages(projection.messages, ctx.correlationId, projection.refresh),
+      messages: browserChatMessages(
+        projection.messages,
+        ctx.correlationId,
+        projection.refresh,
+        undefined,
+        deps.store,
+      ),
       ...(handoffTurn === undefined ? {} : { handoffTurn }),
     } satisfies MessagesResponse,
   };
@@ -2300,6 +2374,7 @@ export function handleListMessages(ctx: RouteContext, deps: UiHandlerDeps): Rout
           ctx.correlationId,
           projection.refresh,
           pageEvidence(before, page, shown),
+          deps.store,
         ),
         ...(shown.earlierCursor === undefined ? {} : { earlierCursor: shown.earlierCursor }),
       } satisfies MessagesResponse,

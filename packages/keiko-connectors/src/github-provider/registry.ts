@@ -1,3 +1,4 @@
+import { GITHUB_NUMBER_KINDS } from "./numberKind.js";
 import type { CatalogJsonObject } from "@oscharko-dev/keiko-contracts/runtime/governed-tool-catalog";
 import {
   GITHUB_EVERYDAY_WRITE_OPERATIONS,
@@ -461,6 +462,8 @@ export const GITHUB_READ_RESULT = {
     /** Host of the linked pull request that belongs to another GitHub. */
     linkHost: { type: "string", maxLength: 255 },
     repository: { type: "string", maxLength: 164 },
+    /** Set when the number named the other kind and this is that issue or pull request. */
+    numberIs: { type: "string", enum: GITHUB_NUMBER_KINDS },
     items: { type: "array", maxItems: GITHUB_READ_MAX_ITEMS, items: ITEM },
     nextPage: CHANGED_FILES_PAGE,
     nextCursor: GITHUB_READ_INPUT_FIELDS.cursor,

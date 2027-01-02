@@ -57,6 +57,14 @@ export function rejectsOutputTokenField(payload: unknown, field: OutputTokenFiel
   return namesField && /unsupported|not supported|unrecognized|unknown/.test(`${code} ${message}`);
 }
 
+// A proxy writes the contracted and the typographic forms too: "don't support", "doesn’t support".
+const NOT_SUPPORT = `(?:do(?:es)? not|do(?:es)?n't) support`;
+
+function rejectionText(error: Readonly<Record<string, unknown>>): string {
+  const message = typeof error.message === "string" ? error.message : "";
+  return message.toLowerCase().replaceAll("\u2019", "'");
+}
+
 /**
  * Whether a provider rejection names `reasoning_effort` and says it (or the value sent) is not
  * accepted, so a request that only PREFERRED no reasoning can be answered once without the field.
@@ -66,14 +74,18 @@ export function rejectsOutputTokenField(payload: unknown, field: OutputTokenFiel
 export function rejectsReasoningEffortParameter(payload: unknown): boolean {
   const error = isRecord(payload) && isRecord(payload.error) ? payload.error : payload;
   if (!isRecord(error)) return false;
-  const message = typeof error.message === "string" ? error.message.toLowerCase() : "";
+  const message = rejectionText(error);
   const code = typeof error.code === "string" ? error.code.toLowerCase() : "";
+  // A refused sampling field may name reasoning_effort as the way out: the sampling field is the
+  // one to leave out.
+  if (SAMPLING_FIELDS.some((field) => rejectsSamplingField(error, field))) return false;
   const names = error.param === "reasoning_effort" || /reasoning[ _]effort/.test(message);
   return (
     names &&
-    /unsupported|not supported|does not support|unrecognized|unknown|extra inputs|not permitted|invalid/.test(
-      `${code} ${message}`,
-    )
+    new RegExp(
+      `unsupported|not supported|${NOT_SUPPORT}|unrecognized|unknown|extra inputs|not permitted|invalid`,
+      "u",
+    ).test(`${code} ${message}`)
   );
 }
 
@@ -89,14 +101,14 @@ function namesParameter(param: unknown): boolean {
 
 // A proxy can append unrelated request settings. Only trust a field at the refusal itself.
 function refusesNamedField(message: string, field: SamplingField): boolean {
-  const before =
-    /(?:unsupported|unknown|unrecognized) (?:parameter|field|value)s?|does not support(?: parameters?)?/u;
-  const after =
-    /(?:is )?(?:unsupported|not supported|not permitted|unrecognized|unknown)|does not support|extra inputs/u;
+  const before = `(?:unsupported|unknown|unrecognized) (?:parameter|field|value)s?|${NOT_SUPPORT}(?: parameters?)?`;
+  const after = `(?:is )?(?:unsupported|not supported|not permitted|unrecognized|unknown)|${NOT_SUPPORT}|extra inputs`;
+  // LiteLLM on a model that reasons: "only supports …, top_p, … when reasoning_effort resolves".
+  const conditional = String.raw`\bonly supports [a-z_, ]*\b${field}\b[a-z_, ]* when reasoning[_.]effort\b`;
   return (
-    new RegExp(String.raw`\b(?:${before.source})[:\s]*[\[{]?\s*['"]?${field}\b`, "u").test(
-      message,
-    ) || new RegExp(String.raw`\b${field}['"]?\s+(?:${after.source})\b`, "u").test(message)
+    new RegExp(conditional, "u").test(message) ||
+    new RegExp(String.raw`\b(?:${before})[:\s]*[\[{]?\s*['"]?${field}\b`, "u").test(message) ||
+    new RegExp(String.raw`\b${field}['"\u0060]?\s+(?:${after})\b`, "u").test(message)
   );
 }
 
@@ -109,13 +121,14 @@ function refusesNamedField(message: string, field: SamplingField): boolean {
 export function rejectsSamplingField(payload: unknown, field: SamplingField): boolean {
   const error = isRecord(payload) && isRecord(payload.error) ? payload.error : payload;
   if (!isRecord(error)) return false;
-  const message = typeof error.message === "string" ? error.message.toLowerCase() : "";
+  const message = rejectionText(error);
   const code = typeof error.code === "string" ? error.code.toLowerCase() : "";
   if (!namesParameter(error.param)) return refusesNamedField(message, field);
   return (
     error.param === field &&
-    /unsupported|not supported|does not support|unrecognized|unknown|extra inputs|not permitted/.test(
-      `${code} ${message}`,
-    )
+    new RegExp(
+      `unsupported|not supported|${NOT_SUPPORT}|unrecognized|unknown|extra inputs|not permitted`,
+      "u",
+    ).test(`${code} ${message}`)
   );
 }

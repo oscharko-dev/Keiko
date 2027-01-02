@@ -1783,6 +1783,100 @@ describe("a client that stops reading (#4522)", () => {
 });
 
 describe("the production upstream", () => {
+  it.each(["maven", "npm"] as const)(
+    "refuses %s login over HTTP even to an internal address through a proxy",
+    async (ecosystem) => {
+      const corporate = await startUpstream((_request, response) => {
+        response.writeHead(500).end();
+      });
+      const upstream = egressRepositoryRelayUpstream(() => ({ httpProxy: corporate.base }), {
+        write: () => undefined,
+      });
+      const fx = await fixture({
+        transport: upstream,
+        target: { ecosystem, upstreamBaseUrl: "http://127.0.0.1/" },
+      });
+      const reply = await send(fx.origin, fx.path(ecosystem === "maven" ? JAR : "left-pad"), {
+        headers:
+          ecosystem === "npm"
+            ? { authorization: `Bearer ${fx.capability}` }
+            : mavenAuth(fx.capability),
+      });
+      expect(reply.status).toBe(403);
+      expect(reply.statusMessage).toContain("HTTPS");
+      expect(corporate.seen).toEqual([]);
+    },
+  );
+
+  it.each(["maven", "npm"] as const)(
+    "refuses %s login directly to an external address",
+    async (ecosystem) => {
+      const transport = egressRepositoryRelayUpstream(() => undefined, sink().sink);
+      const fx = await fixture({
+        transport,
+        target: { ecosystem, upstreamBaseUrl: "http://192.0.2.42/" },
+      });
+      const reply = await send(fx.origin, fx.path(ecosystem === "maven" ? JAR : "left-pad"), {
+        headers:
+          ecosystem === "npm"
+            ? { authorization: `Bearer ${fx.capability}` }
+            : mavenAuth(fx.capability),
+      });
+      expect(reply.status).toBe(403);
+      expect(reply.statusMessage).toContain("HTTPS");
+      expect(lines(fx.records)).toContainEqual(
+        expect.objectContaining({ reason: "registry-https-required" }),
+      );
+    },
+  );
+
+  it.each(["maven", "npm"] as const)(
+    "allows %s login to the actual internal listener when the active proxy is exempted",
+    async (ecosystem) => {
+      const corporate = await startUpstream((_request, reply) => {
+        reply.writeHead(500).end();
+      });
+      const registry = await startUpstream((_request, reply) => {
+        reply.writeHead(200).end("ok");
+      });
+      const records: ServerLogEvent[] = [];
+      const transport = egressRepositoryRelayUpstream(
+        () => ({
+          httpProxy: corporate.base,
+          noProxy: ["127.0.0.1"],
+        }),
+        { write: (event) => void records.push(event) },
+      );
+      const fx = await fixture({
+        transport,
+        upstream: registry,
+        target: {
+          ecosystem,
+          ...(ecosystem === "npm" ? { credential: { kind: "bearer", token: TOKEN } as const } : {}),
+        },
+      });
+      const reply = await send(
+        fx.origin,
+        fx.path(ecosystem === "maven" ? JAR : "left-pad/-/left-pad-1.0.0.tgz"),
+        {
+          headers:
+            ecosystem === "npm"
+              ? { authorization: `Bearer ${fx.capability}` }
+              : mavenAuth(fx.capability),
+        },
+      );
+      expect(reply.status).toBe(200);
+      expect(registry.seen[0]?.headers.authorization).toBe(
+        ecosystem === "npm" ? `Bearer ${TOKEN}` : basic(USER, PASSWORD),
+      );
+      expect(corporate.seen).toHaveLength(0);
+      expect(records.find((event) => event.op === "workspace.registry-login")).toMatchObject({
+        correlationId: RUN_ID,
+        extra: { kind: "internal-http" },
+      });
+    },
+  );
+
   it("logs a refused exchange to the log it was given, under its run", async () => {
     const records: ServerLogEvent[] = [];
     const send = egressRepositoryRelayUpstream(() => undefined, {

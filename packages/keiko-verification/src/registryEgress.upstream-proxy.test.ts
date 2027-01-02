@@ -4,15 +4,40 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createServer as createHttpServer, request as httpRequest } from "node:http";
 import { connect, createServer, Socket, type Server } from "node:net";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   proxiedPlainForwarder,
+  HTTPS_REQUIRED_SCOPE_REGISTRY,
   proxiedUpstreamConnector,
   type PlainForwarder,
   startRegistryEgressProxy,
   type RegistryEgressProxy,
 } from "./registryEgress.js";
 import { writeRegistryEgressUserconfig } from "./registryEgressUserconfig.js";
+
+const replies = vi.hoisted((): string[][] => []);
+vi.mock("node:dns", async (original) => {
+  const dns = await original<typeof import("node:dns")>();
+  return {
+    ...dns,
+    lookup(
+      hostname: string,
+      _options: unknown,
+      callback: (
+        error: Error | null,
+        answers?: readonly { address: string; family: number }[],
+      ) => void,
+    ): void {
+      const answers = replies.shift();
+      if (hostname !== "gateway.fixture.test" || answers === undefined)
+        throw new Error("unexpected lookup");
+      callback(
+        null,
+        answers.map((address) => ({ address, family: 4 })),
+      );
+    },
+  };
+});
 
 // #4877: in a network that reaches packages only through a corporate forward proxy, the install's
 // tunnel to the registry opens through that proxy. Everything runs on loopback: the fake corporate
@@ -373,6 +398,85 @@ describe("an internal registry without TLS (#4877)", () => {
     expect(proxy.counts()).toEqual({ allowed: 1, refused: 0 });
   });
 
+  it("refuses a credential on a public scoped or default address before opening a socket", async () => {
+    const registry = "http://192.0.2.5/npm/";
+    const notices: string[] = [];
+    const onLogin = (kind: string): void => {
+      notices.push(kind);
+    };
+    const proxy = await startRegistryEgressProxy({
+      registry,
+      onLogin,
+      scopedRoutes: [{ registry: "http://[2001:db8::1]/", onLogin }],
+    });
+    cleanups.push(() => proxy.close());
+    for (const url of [registry, "http://[2001:db8::1]/"]) {
+      expect((await viaProxy(proxy, url, { authorization: "Bearer fixture" })).status).toBe(403);
+      expect((await viaProxy(proxy, url, { headers: { cookie: "fixture" } })).status).toBe(403);
+    }
+    expect(notices).toEqual(Array.from({ length: 4 }, () => "https-required"));
+    expect(proxy.counts()).toEqual({ allowed: 0, refused: 4 });
+  });
+
+  it("does not grant a raw tunnel to mixed schemes on the same authority", async () => {
+    const authority = "192.0.2.5:4361";
+    const proxy = await startRegistryEgressProxy({
+      registry: `https://${authority}/`,
+      scopedRoutes: [{ registry: `http://${authority}/npm/` }],
+    });
+    cleanups.push(() => proxy.close());
+    expect((await tunnel(proxy, authority)).status).toBe("HTTP/1.1 403 Forbidden");
+    expect(proxy.counts()).toEqual({ allowed: 0, refused: 1 });
+  });
+
+  it("gives a login to the most specific scoped registry on one origin", async () => {
+    const upstream = await plainServer();
+    const registry = `http://127.0.0.1:${String(upstream.port)}/`;
+    const notices: string[] = [];
+    const proxy = await startRegistryEgressProxy({
+      registry,
+      onLogin: (): void => {
+        notices.push("default");
+      },
+      scopedRoutes: [
+        {
+          registry: registry + "npm/",
+          onLogin: (): void => {
+            notices.push("scope");
+          },
+        },
+      ],
+    });
+    cleanups.push(() => proxy.close());
+    for (const path of ["npm/name", "name"]) {
+      expect(
+        (await viaProxy(proxy, registry + path, { authorization: "Bearer fixture" })).status,
+      ).toBe(200);
+    }
+    expect(notices).toEqual(["scope", "default"]);
+    expect(upstream.seen[0]?.authorization).toBe("Bearer fixture");
+  });
+
+  it("checks fresh answers and uses the admitted address on the same socket", async () => {
+    const upstream = await plainServer();
+    const base = `http://gateway.fixture.test:${String(upstream.port)}/`;
+    const observed: string[] = [];
+    const proxy = await startRegistryEgressProxy({
+      registry: base,
+      onLogin: (kind) => observed.push(kind),
+    });
+    cleanups.push(() => proxy.close());
+    const auth = { authorization: "Bearer fixture" };
+    const read = async (): Promise<number> => (await viaProxy(proxy, base, auth)).status;
+    replies.push(["127.0.0.1", "192.0.2.42"], ["127.0.0.1"], ["192.0.2.42"]);
+    expect(await read()).toBe(403);
+    expect(await read()).toBe(200);
+    expect(await read()).toBe(403);
+    expect(observed).toEqual(["https-required", "internal-http", "https-required"]);
+    expect(upstream.seen).toHaveLength(1);
+    expect(proxy.counts()).toEqual({ allowed: 1, refused: 2 });
+  });
+
   it("drops forwarding metadata and bounds each bodyless registry read", async () => {
     const registry = await plainServer();
     const base = `http://127.0.0.1:${String(registry.port)}/npm/`;
@@ -420,6 +524,22 @@ describe("an internal registry without TLS (#4877)", () => {
   });
 
   // One npm process that reads from an https and an http registry asks for a tunnel to both.
+  it("refuses a scoped login inside a plaintext CONNECT tunnel", async () => {
+    const authority = "192.0.2.9:4362";
+    const proxy = await startRegistryEgressProxy({
+      registry: "https://default.example.test/",
+      scopedRoutes: [{ registry: `http://${authority}/npm/` }],
+    });
+    cleanups.push(() => proxy.close());
+    const { socket } = await tunnel(proxy, authority);
+    socket.write(
+      "GET /npm/x HTTP/1.1\r\nHost: fixture\r\nAuthorization: Bearer fixture\r\nConnection: close\r\n\r\n",
+    );
+    const [answer] = (await once(socket, "data")) as [Buffer];
+    expect(String(answer)).toContain("403 Registry sign-in requires HTTPS");
+    expect(proxy.counts()).toEqual({ allowed: 0, refused: 1 });
+  });
+
   it("serves only reads of the approved origin inside a tunnel to an http registry", async () => {
     const registry = await plainServer();
     const authority = `127.0.0.1:${String(registry.port)}`;
@@ -487,12 +607,20 @@ describe("an internal registry without TLS (#4877)", () => {
   });
 
   it("tells a scope without a usable registry from any other refused destination", async () => {
-    const proxy = await plainEgress("http://127.0.0.1:9/");
+    const decisions: string[] = [];
+    const proxy = await startRegistryEgressProxy({
+      registry: "https://default.example.test/",
+      onUnusableLogin: (decision) => decisions.push(decision),
+    });
+    cleanups.push(() => proxy.close());
     await tunnel(proxy, "elsewhere.example.test:443");
     expect(proxy.refusedUnusableScope()).toBe(false);
     await tunnel(proxy, "unusable-scope-registry.invalid:443");
     expect(proxy.refusedUnusableScope()).toBe(true);
     expect(proxy.counts().refused).toBe(2);
+    expect(decisions).toEqual([]);
+    await tunnel(proxy, `${new URL(HTTPS_REQUIRED_SCOPE_REGISTRY).host}:443`);
+    expect(decisions).toEqual(["https-required"]);
   });
 
   it("sends the read through Keiko's forward proxy in absolute form", async () => {
@@ -502,8 +630,10 @@ describe("an internal registry without TLS (#4877)", () => {
       base,
       proxiedPlainForwarder(`http://127.0.0.1:${String(corporate.port)}`),
     );
-    // Review of the combined #4878/#4877 PR: the registry credential must not cross the proxy.
-    const reply = await viaProxy(proxy, `${base}left-pad`, { authorization: "Basic cmVnaXN0cnk=" });
+    expect((await viaProxy(proxy, base, { authorization: "Bearer fixture" })).status).toBe(403);
+    expect(corporate.seen).toEqual([]);
+    // The proxy must see no part of the refused read.
+    const reply = await viaProxy(proxy, `${base}left-pad`);
     expect(reply.status).toBe(200);
     expect(corporate.seen).toEqual([
       {

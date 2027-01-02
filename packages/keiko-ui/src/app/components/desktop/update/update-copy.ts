@@ -34,6 +34,13 @@ export function sessionForDisplay(
   const last = status.lastSession;
   if (status.activeSession !== undefined) return status.activeSession;
   if (last === undefined || report === undefined) return last;
+  // A finished attempt cannot explain a later lookup. Keep active and recovery actions reachable.
+  if (
+    report.packageSourceCause !== undefined &&
+    last.phase !== "restart-required" &&
+    !awaitsFollowUp(last)
+  )
+    return undefined;
   return isOutdatedSession(last, report) ? undefined : last;
 }
 
@@ -92,6 +99,7 @@ export function isManualUpdatePath(
   session: UpdateSessionStatus,
 ): boolean {
   return (
+    report.packageSourceCause === undefined &&
     report.updateAvailable &&
     (report.manualUpdateRequired ||
       (!report.oneClickEligible && !isReleaseImpactPending(report)) ||
@@ -393,8 +401,25 @@ function openNpmSessionMessage(session: UpdateSession, t: I18nTranslate): string
     : t("updates.package.installing");
 }
 
+function releaseFailureMessage(session: UpdateSession, t: I18nTranslate): string | undefined {
+  const failure = session.releaseFailure;
+  if (session.phase === "failed" && failure?.packageSourceCause !== undefined) {
+    const origin = t(
+      failure.releaseSource === "mirror" ? "sourceNotice.mirror" : "sourceNotice.github",
+    );
+    const cause =
+      failure.packageSourceCause === "unreachable" && (failure.packageSourceHttpStatus ?? 0) >= 500
+        ? "offline"
+        : failure.packageSourceCause;
+    return [origin, t(`sourceNotice.${cause}.title`), t(`sourceNotice.${cause}.text`)].join(" · ");
+  }
+  return undefined;
+}
+
 /** An npm update runs beside the running version; the other kinds keep the server's own words. */
 export function sessionMessage(session: UpdateSession, t: I18nTranslate): string {
+  const reason = releaseFailureMessage(session, t);
+  if (reason !== undefined) return reason;
   if (session.packageManager !== "npm" || replacesInPlace(session)) return session.message;
   if (session.phase === "failed") return npmFailureText(session, t);
   if (session.phase === "cancelled") return t("updates.package.cancelled");

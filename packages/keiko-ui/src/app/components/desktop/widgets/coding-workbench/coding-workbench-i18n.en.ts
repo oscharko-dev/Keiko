@@ -150,7 +150,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.git.uncommittedBefore": "{count} of them from before",
   "codingWorkbench.turnSummary.git.uncounted": "uncommitted files could not be counted",
   "codingWorkbench.turnSummary.git.unreadable":
-    "Git did not answer, so the commit state is unknown.",
+    "Keiko could not check the commit state. Open Git to check the current branch.",
   "codingWorkbench.turnSummary.check": "Check",
   "codingWorkbench.turnSummary.checkPassed": "{verifier} passed",
   "codingWorkbench.turnSummary.checkFailed": "{verifier} failed",
@@ -764,8 +764,8 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.authority.error.persist":
     "Run authority could not be saved. The previous authority remains active.",
   "codingWorkbench.composer.place.fromBranch": "from {branch}",
-  "codingWorkbench.composer.place.show": "Show project, location and branch",
-  "codingWorkbench.composer.place.hide": "Hide project, location and branch",
+  "codingWorkbench.composer.place.more": "More",
+  "codingWorkbench.composer.place.moreBranch": "More. Branch: {branch}",
   "codingWorkbench.composer.agent.label": "What Keiko does",
   "codingWorkbench.composer.agent.build": "Build",
   "codingWorkbench.composer.agent.plan": "Plan",
@@ -1349,7 +1349,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.modelActivation.action": "Activate {model}",
   "codingWorkbench.setupHint.memory-refused.title": "Saved model settings not used",
   "codingWorkbench.setupHint.memory-refused.body":
-    "The file’s permissions let others change it or stop Keiko from opening it, so Keiko left it unchanged. Restore a trusted backup with its permissions and restart Keiko. Or make sure only you can change the folder, then activate a model again.",
+    "Keiko cannot use the saved file: it does not belong to your account, others can change it, or Keiko cannot open it. This can happen after Keiko was started as administrator. Keiko left it unchanged. Activate a model again; Keiko keeps the old file beside the new one.",
   "codingWorkbench.setupHint.choose-model.title": "Set up a model to get started",
   "codingWorkbench.setupHint.choose-model.body":
     "Keiko needs a model from your gateway before it can work on code.",
@@ -2180,6 +2180,10 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.returnedPaths": "Returned paths: {count}",
   "codingWorkbench.activity.memoryRecallCount": "Memories returned: {count}.",
   "codingWorkbench.activity.memoryRecallNone": "No memory was returned.",
+  "codingWorkbench.activity.editBusy":
+    "The file is busy. Close any other program using the file, then try again.",
+  "codingWorkbench.activity.editUnknown":
+    "The edit failed. Close any other program using the file, check write access and try again.",
   "codingWorkbench.activity.editRefusalNotUtf8":
     "The file was left unchanged because it is not saved as UTF-8 text. Check its encoding.",
   "codingWorkbench.activity.editRefusal.DIRTY":

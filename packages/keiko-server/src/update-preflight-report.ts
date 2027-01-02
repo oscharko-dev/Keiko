@@ -14,8 +14,10 @@ import { boundedReleaseNotes, normalizeText, uniqueStrings } from "./update-pref
 import type { GitHubReleaseOutcome, RegistryOutcome } from "./update-preflight-registry.js";
 import { blocker, maxSeverity, uniqueBlockers } from "./update-preflight-impact.js";
 import type { CatalogImpactResolution } from "./update-preflight-impact.js";
+import type { ReleaseFailure } from "./update-preflight-release-failure.js";
 
 interface ReportFields {
+  readonly failureDetails?: ReleaseFailure | undefined;
   readonly updateAvailable: boolean;
   readonly status: UpdatePreflightReport["status"];
   readonly registryStatus: UpdatePreflightReport["registryStatus"];
@@ -186,6 +188,7 @@ function buildReport(base: ReportBase, fields: ReportFields): UpdatePreflightRep
   const patchNotes = patchNotesFrom(fields.release, fields.impact, fields.targetVersion);
   return {
     ...base,
+    ...fields.failureDetails,
     updateAvailable: fields.updateAvailable,
     status: fields.status,
     availabilityState: fields.status,
@@ -330,6 +333,7 @@ function updateAvailableWithoutReleaseReport(
     status: "update-available",
     registryStatus: "ok",
     releaseMetadataStatus: github.status,
+    failureDetails: github.failureDetails,
     severity: impactResolution.severity,
     blockers: impactResolution.blockers,
     warnings: warningsOf(registry.warning, github.warning),
@@ -387,12 +391,14 @@ export function portableReleaseUnavailableReport(
   releaseMetadataStatus: "unavailable" | "malformed",
   blockers: readonly UpdatePreflightBlocker[],
   warnings: readonly string[],
+  failureDetails?: ReleaseFailure,
 ): UpdatePreflightReport {
   return buildReport(base, {
     updateAvailable: false,
     status: "degraded",
     registryStatus: "not-used",
     releaseMetadataStatus,
+    failureDetails,
     installabilitySource: "github-release-asset",
     portableAsset,
     severity: "normal",

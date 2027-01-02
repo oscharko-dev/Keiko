@@ -762,7 +762,7 @@ async function assertSmallPdfLargeDocumentEvidence(
   await expect(largeDocuments.getByText("partial coverage", { exact: true })).toBeVisible();
   await expect(
     largeDocuments.getByText(
-      `${pdfProgress.processedPages.toString()} pages · ${pdfProgress.embeddedChunkCount.toString()}/${pdfProgress.chunkCount.toString()} chunks embedded`,
+      `${pdfProgress.processedPages.toString()} pages · ${pdfProgress.embeddedChunkCount.toString()}/${pdfProgress.chunkCount.toString()} ${pdfProgress.chunkCount === 1 ? "chunk" : "chunks"} embedded`,
     ),
   ).toBeVisible();
   await expect(

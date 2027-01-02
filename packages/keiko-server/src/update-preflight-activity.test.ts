@@ -340,22 +340,33 @@ it("records the update.registry.checked Activity Log proof with its closed failu
   expect(JSON.stringify(event)).not.toContain("could not be reached");
 });
 
-it("records which calm notice a refused source leads to (#4931)", () => {
-  const { events, sink } = capture();
-  recordRegistryCheck(
-    sink,
-    {
-      status: "unavailable",
-      failure: "http-status",
-      httpStatus: 401,
-      sourceCause: "login-rejected",
-    },
-    false,
-    12,
-    "registry-check-cause",
-  );
-  expect(events[0]?.extra).toMatchObject({ httpStatus: 401, sourceCause: "login-rejected" });
-});
+it.each([
+  ["login-rejected", 401],
+  ["rate-limited", 429],
+  ["proxy-auth-required", undefined],
+  ["proxy-blocked", undefined],
+] as const)(
+  "records which calm notice a refused source leads to (#4931)",
+  (sourceCause, httpStatus) => {
+    const { events, sink } = capture();
+    recordRegistryCheck(
+      sink,
+      {
+        status: "unavailable",
+        failure: "http-status",
+        ...(httpStatus === undefined ? {} : { httpStatus }),
+        sourceCause,
+      },
+      false,
+      12,
+      "registry-check-cause",
+    );
+    expect(events[0]?.extra).toMatchObject({
+      ...(httpStatus === undefined ? {} : { httpStatus }),
+      sourceCause,
+    });
+  },
+);
 
 it("records a usable registry check at info without a failure", () => {
   const { events, sink } = capture();

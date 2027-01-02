@@ -1,7 +1,7 @@
 "use client";
 
 import dynamic from "next/dynamic";
-import { useState, type ReactNode } from "react";
+import { useRef, useState, type ReactNode } from "react";
 import { useOptionalWidgetTranslate as useTranslate } from "@/lib/optional-widget-i18n";
 import { Icons } from "../Icons";
 import { DynamicChunkLoadFailure } from "../DynamicChunkLoadFailure";
@@ -9,6 +9,8 @@ import type { ChatMarkdownSkill } from "../hooks/useChatMarkdownSkill";
 import styles from "./MarkdownSkillControl.module.css";
 import { ComposerNotice } from "../composer/ComposerShell";
 import { chipWidth, useComposerControl } from "../composer/ComposerBar";
+import { COMPOSER_ICON_WIDTH } from "../composer/composerBarPlan";
+import { COMPOSER_ICON_CLASS } from "../composer/composerClasses";
 
 const SkillIcon = Icons.spark;
 /** The place kept for a chosen skill before it gives way to the plus menu. */
@@ -40,7 +42,10 @@ function useSkillPlace(
     offered
       ? {
           id: "skill",
-          width: chosen === undefined ? 0 : Math.min(SKILL_CHIP_ROOM, chipWidth(chosen)),
+          width:
+            chosen === undefined
+              ? COMPOSER_ICON_WIDTH
+              : Math.min(SKILL_CHIP_ROOM, chipWidth(chosen)),
           always: true,
           menu: {
             label: t("chat.skills.title"),
@@ -83,6 +88,54 @@ function useSkillRemoval(
   );
 }
 
+type SkillsButtonPlacement = "standalone" | "row" | "none";
+
+/** In the composer's row the button is an icon while no skill is chosen; alone it carries words. */
+function skillsButtonPlacement(
+  inMenu: boolean,
+  reduced: boolean,
+  chosen: string | undefined,
+): SkillsButtonPlacement {
+  if (!inMenu) return "standalone";
+  return reduced || chosen !== undefined ? "none" : "row";
+}
+
+function SkillsButton({
+  placement,
+  onOpen,
+}: {
+  readonly placement: SkillsButtonPlacement;
+  readonly onOpen: () => void;
+}): ReactNode {
+  const t = useTranslate();
+  const title = t("chat.skills.title");
+  if (placement === "none") return null;
+  if (placement === "standalone") {
+    return (
+      <button
+        type="button"
+        className={styles.cmpStandalone}
+        onClick={onOpen}
+        aria-haspopup="dialog"
+      >
+        {title}
+      </button>
+    );
+  }
+  return (
+    <button
+      type="button"
+      className={`${COMPOSER_ICON_CLASS} ui-tip`}
+      aria-label={title}
+      data-tip={title}
+      aria-haspopup="dialog"
+      onClick={onOpen}
+    >
+      <SkillIcon size={16} />
+    </button>
+  );
+}
+
 export function MarkdownSkillControl({
   skill,
   disabled,
@@ -94,6 +147,7 @@ export function MarkdownSkillControl({
 }): ReactNode {
   const t = useTranslate();
   const [open, setOpen] = useState(false);
+  const root = useRef<HTMLDivElement>(null);
   const offered = skill?.chatId !== undefined;
   const chosen = selectedSkillName(skill, t);
   const { reduced, plus } = useSkillPlace(offered, chosen, () => setOpen(true));
@@ -101,12 +155,11 @@ export function MarkdownSkillControl({
   if (!offered) return null;
   const inMenu = plus !== undefined;
   return (
-    <div className={styles.cmpControls} hidden={inMenu && (reduced || chosen === undefined)}>
-      {inMenu ? null : (
-        <button type="button" onClick={() => setOpen(true)} aria-haspopup="dialog">
-          {t("chat.skills.title")}
-        </button>
-      )}
+    <div ref={root} className={styles.cmpControls} hidden={inMenu && reduced}>
+      <SkillsButton
+        placement={skillsButtonPlacement(inMenu, reduced, chosen)}
+        onOpen={() => setOpen(true)}
+      />
       {reduced ? null : (
         <SelectedSkillChip
           skill={skill}
@@ -121,6 +174,7 @@ export function MarkdownSkillControl({
           skill={skill}
           disabled={disabled}
           onClose={() => setOpen(false)}
+          returnFocusFallback={() => root.current?.querySelector("button") ?? plus?.current ?? null}
         />
       ) : null}
     </div>

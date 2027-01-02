@@ -6,6 +6,7 @@ import { deriveContextProfileFromCapability } from "@oscharko-dev/keiko-contract
 import type { ModelCapability } from "@oscharko-dev/keiko-contracts/runtime/gateway";
 import type { ChatContextStatusWire } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { ChatContextMeter } from "./ChatContextMeter";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 import { ChatContextMeterContainer } from "./ChatContextMeterContainer";
 import { ApiError } from "@/lib/api-shared-primitives";
 import {
@@ -553,6 +554,18 @@ describe("Chat context request diagnostics", () => {
     contextApi.fetch.mockReset().mockResolvedValue(status(8_000));
     contextApi.compact.mockReset().mockResolvedValue(status(1_000));
     contextApi.report.mockClear();
+  });
+
+  it("measures again once a browser that was not connected has a session", async () => {
+    contextApi.fetch.mockRejectedValueOnce(
+      new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401),
+    );
+    render(<ChatContextMeterContainer session={contextSession()} />);
+    await waitFor(() => expect(contextApi.report).toHaveBeenCalled());
+
+    act(() => notifyCodingAppSessionActive());
+
+    await screen.findByRole("button", { name: /approximately 80% used/ });
   });
 
   it("remeasures the selected skill before another message is sent", async () => {

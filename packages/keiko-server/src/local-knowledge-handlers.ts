@@ -24,6 +24,7 @@ import {
   discoverExtractionCapabilities,
   getCapsule,
   isPodBeingIndexed,
+  runningDocumentName,
   listCapsuleSets,
   listCapsuleSources,
   listCapsules,
@@ -104,7 +105,11 @@ import {
 import { createPodEmbeddingAdapter } from "./pod-embedding-adapter.js";
 import { localOcrAdapterFromEnv } from "./local-knowledge-ocr-runtime.js";
 import { capsuleRunSummaries } from "./local-knowledge-run-summary.js";
-import { connectorPodAuthRef, hasOnlyConnectorSources } from "./atlassian/connectorPodSource.js";
+import {
+  connectorPodAuthRef,
+  hasConnectorSource,
+  hasOnlyConnectorSources,
+} from "./atlassian/connectorPodSource.js";
 import type { AtlassianSyncJobRegistry } from "./atlassian/syncService.js";
 import { emitServerDiagnostic, serverDiagnosticFromError } from "./diagnostics-log.js";
 import { correlationIdOrUnknown, newCorrelationId } from "./correlation.js";
@@ -1523,11 +1528,20 @@ async function buildCapsuleResponseBody(
       parserDiagnosticsTotal: diagnostics.total,
       parserDiagnosticsTruncated: diagnostics.total > diagnostics.items.length,
       ...replacementProgress(store, capsule.id),
+      ...currentDocument(store, capsule),
       indexingJobs: jobs.items,
       indexingJobsTotal: jobs.total,
       indexingJobsTruncated: jobs.total > jobs.items.length,
     };
   });
+}
+
+function currentDocument(
+  store: KnowledgeStore,
+  capsule: KnowledgeCapsule,
+): { readonly currentDocumentName?: string } {
+  const name = hasConnectorSource(store, capsule) ? undefined : runningDocumentName(capsule.id);
+  return name === undefined ? {} : { currentDocumentName: name };
 }
 
 function deleteActionResponse(input: {

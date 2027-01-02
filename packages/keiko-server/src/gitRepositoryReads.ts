@@ -39,11 +39,22 @@ import {
   type NormalizedGitRouteOptions,
   type RepositoryContext,
 } from "./gitRoutes.js";
-import { containsPath, GIT_BASE_ARGS } from "@oscharko-dev/keiko-git";
+import {
+  containsPath,
+  createGitProcessRunner,
+  isDefaultGitProcessRunner,
+  GIT_BASE_ARGS,
+  networkGitEnv,
+  withoutSignIn,
+} from "@oscharko-dev/keiko-git";
 import { isSafeGitRefName } from "@oscharko-dev/keiko-contracts/runtime/git-repository";
 import { readPullUpstream, plannedUpstream } from "./gitDelivery/syncDestinationPin.js";
 import { parsePorcelainV2Branch } from "./gitPorcelainStatus.js";
-import { isCapTerminatedTruncation, stderrHoldsOnlyGitWarnings } from "./gitProcessActivity.js";
+import {
+  isCapTerminatedTruncation,
+  observedGitRunner,
+  stderrHoldsOnlyGitWarnings,
+} from "./gitProcessActivity.js";
 import {
   logBoundedHistory,
   settleCapCutStatus,
@@ -56,6 +67,8 @@ import type { RouteContext, RouteResult } from "./routes.js";
 import type { UiHandlerDeps } from "./deps.js";
 import { unreadableConnectionRecorder } from "./coding-context/githubIssueReaderAuthorization.js";
 import { inspectGitHubRepositoryOrigin } from "./github/repositoryOrigin.js";
+import { gitHubStorageFailure } from "./github/storageFailure.js";
+import { inspectGitHubWorkspaceRemote } from "./github/workspaceBinding.js";
 import { resolveAppSessionReadAuthority } from "./coding-app-session/appSessionReadAuthority.js";
 
 type UnavailableReason = NonNullable<GitRepositoryStatusResponse["reason"]>;
@@ -592,14 +605,78 @@ function withGitHubRepository(
     : remote;
 }
 
-export const handleGitRemotes = gitHttpReadHandler(readGitRemotes);
+// A remote held by a GitHub Pod is reached with its connection, which follows no rewrite. Where the
+// connections cannot be read, that is recorded and no redirect is claimed.
+function connectionRemote(
+  deps: UiHandlerDeps,
+  remote: GitRemoteSummary,
+  recorderFor: ReturnType<typeof unreadableConnectionRecorder>,
+): boolean {
+  if (remote.githubUnavailable === true) return true;
+  const url = remote.fetchUrl;
+  if (url === undefined) return false;
+  try {
+    return inspectGitHubWorkspaceRemote(deps, url).kind !== "unbound";
+  } catch (error) {
+    if (gitHubStorageFailure(error) === undefined) throw error;
+    recorderFor(url)({ unrecognised: "connection-store-unreadable", cause: error });
+    return true;
+  }
+}
+
+function redirect(stored: string | undefined, effective: string | undefined): string | undefined {
+  return effective === undefined || effective === stored ? undefined : withoutSignIn(effective);
+}
+
+// The list above is read without the person's global configuration. A transfer applies it, so an
+// address it redirects is named here, read as the network run reads it.
+async function withRedirects(
+  deps: UiHandlerDeps,
+  repo: RepositoryContext,
+  options: NormalizedGitRouteOptions,
+  remotes: readonly GitRemoteSummary[],
+  correlationId: string | undefined,
+  recorderFor: ReturnType<typeof unreadableConnectionRecorder>,
+): Promise<readonly GitRemoteSummary[]> {
+  // A host that brings its own runner has no configuration of the person to read.
+  if (remotes.length === 0 || !isDefaultGitProcessRunner(options.runnerIdentity)) return remotes;
+  const runner = observedGitRunner(
+    createGitProcessRunner(networkGitEnv),
+    processServerLogSink(),
+    correlationId,
+  );
+  const result = await runGit(repo, { ...options, runner }, ["remote", "-v"]);
+  if (result.exitCode !== 0 || result.truncated) return remotes;
+  const effective = new Map(parseRemotes(result.stdout).map((it) => [it.name, it]));
+  return remotes.map((remote) => {
+    if (connectionRemote(deps, remote, recorderFor)) return remote;
+    const now = effective.get(remote.name);
+    const redirectedTo = redirect(remote.fetchUrl, now?.fetchUrl);
+    const pushRedirectedTo = redirect(remote.pushUrl, now?.pushUrl);
+    return { ...remote, redirectedTo, pushRedirectedTo };
+  });
+}
+
+export const handleGitRemotes = gitHttpReadHandler((ctx, deps, options) =>
+  remotesRead(ctx, deps, options, true),
+);
 /** Not the summary: clients share its cached read, so one that leaves must not end it. */
 export const handleHttpGitRemotes = withGitReadCancellation(handleGitRemotes);
 
-export async function readGitRemotes(
+/** The list alone, without the redirects the person's global configuration adds for the window. */
+export function readGitRemotes(
   ctx: GitReadRequest,
   deps: UiHandlerDeps,
   rawOptions?: GitRouteOptions,
+): Promise<RouteResult> {
+  return remotesRead(ctx, deps, rawOptions, false);
+}
+
+async function remotesRead(
+  ctx: GitReadRequest,
+  deps: UiHandlerDeps,
+  rawOptions: GitRouteOptions | undefined,
+  redirects: boolean,
 ): Promise<RouteResult> {
   return runFilesHandler(async () => {
     const options = optionsWithDefaults(rawOptions ?? deps.gitRouteOptions, ctx.correlationId);
@@ -621,6 +698,9 @@ export async function readGitRemotes(
       activityLog: (rawOptions ?? deps.gitRouteOptions)?.activityLog ?? processServerLogSink(),
       correlationId: ctx.correlationId,
     });
+    const remotes = parseRemotes(result.stdout).map((remote) =>
+      withGitHubRepository(deps, remote, recorderFor),
+    );
     return {
       status: 200,
       body: redacted(deps, {
@@ -629,9 +709,9 @@ export async function readGitRemotes(
         repositoryRoot: repo.repositoryRoot,
         state: "available",
         available: true,
-        remotes: parseRemotes(result.stdout).map((remote) =>
-          withGitHubRepository(deps, remote, recorderFor),
-        ),
+        remotes: redirects
+          ? await withRedirects(deps, repo, options, remotes, ctx.correlationId, recorderFor)
+          : remotes,
         truncated: result.truncated,
       } satisfies GitRemotesResponse),
     };

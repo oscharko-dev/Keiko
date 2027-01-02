@@ -180,7 +180,21 @@ async function loadedBuiltinPlugins(
   return extractOpenCodeBuiltinPlugins(await client.plugins());
 }
 
-/** The installed plugins and the slash commands a run of this configuration offers. */
+/** Where each offered skill lives, unfiltered: the runtime's own answer, not Keiko's projection. */
+async function offeredSkillPaths(
+  endpoint: URL | string,
+  password: string,
+  workspace: string,
+): Promise<readonly string[]> {
+  const url = new URL("/api/skill", endpoint);
+  url.searchParams.set("location[directory]", workspace);
+  const basic = Buffer.from(`opencode:${password}`).toString("base64");
+  const response = await fetch(url, { headers: { authorization: `Basic ${basic}` } });
+  const body = (await response.json()) as { readonly data: readonly { readonly path: string }[] };
+  return body.data.map((skill) => skill.path);
+}
+
+/** The installed plugins, skills and slash commands a run of this configuration offers. */
 async function offeredByConfiguration(
   binary: string,
   withholdPlugins: boolean,
@@ -188,20 +202,20 @@ async function offeredByConfiguration(
   readonly plugins: readonly string[];
   readonly commands: readonly string[];
   readonly agents: readonly string[];
+  readonly skills: readonly string[];
 }> {
   const root = realpathSync(mkdtempSync(join(tmpdir(), "keiko-withheld-plugins-")));
   prepareIsolatedRoot(root);
   const launched = launchService(binary, root, withholdPlugins);
   const workspace = join(root, "workspace");
   try {
-    const client = createOpenCodeV2HttpClient({
-      endpoint: await childEndpoint(launched.child),
-      password: launched.password,
-    });
+    const endpoint = await childEndpoint(launched.child);
+    const client = createOpenCodeV2HttpClient({ endpoint, password: launched.password });
     const plugins = await loadedBuiltinPlugins(client);
+    const skills = await offeredSkillPaths(endpoint, launched.password, workspace);
     const commands = (await client.commands()).map((command) => command.name);
     const agents = (await client.agents(workspace)).map((agent) => agent.name);
-    return { plugins, commands, agents };
+    return { plugins, commands, agents, skills };
   } finally {
     await stopChild(launched.child);
     rmSync(root, { recursive: true, force: true });
@@ -221,6 +235,8 @@ describe("pinned OpenCode complete service inventory", () => {
         governed.plugins.filter((id) => OPENCODE_WITHHELD_BUILT_IN_PLUGINS.includes(id)),
       ).toEqual([]);
       expect(governed.commands).not.toContain("goal");
+      // The producer's own skills include one that publishes an issue through the GitHub CLI.
+      expect(governed.skills.filter((path) => path.startsWith("skill:"))).toEqual([]);
       expect(governed.agents).toEqual(expect.arrayContaining(["explore", "general"]));
 
       const control = await offeredByConfiguration(binary, false);
@@ -228,6 +244,7 @@ describe("pinned OpenCode complete service inventory", () => {
         expect.arrayContaining([...OPENCODE_WITHHELD_BUILT_IN_PLUGINS]),
       );
       expect(control.commands).toContain("goal");
+      expect(control.skills).toContain("skill://report/SKILL.md");
     },
     180_000,
   );

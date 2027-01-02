@@ -11,6 +11,7 @@
 // under the control — so the hook re-reads and shows what the server now holds, and the operator
 // decides again against the fresh revision.
 
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 import { useCallback, useEffect, useRef, useState } from "react";
 import type {
   GitHubIssueReaderAuthorizationWire,
@@ -100,6 +101,11 @@ interface GrantController {
   readonly setState: (state: GrantState) => void;
 }
 
+function failedRead(error: unknown): GitHubIssueReaderAuthorizationError {
+  diagnose("read", error);
+  return isUnknownRepository(error) ? "unknown-repository" : "hydrate";
+}
+
 // The read path, shared by hydration, `reload`, and the post-conflict re-read. `after` is the error
 // the re-read is recovering from: a successful re-read after a conflict keeps naming the conflict,
 // because the operator still has to learn that their change did not apply.
@@ -119,6 +125,10 @@ function useGrantController(
       sequence.current += 1;
     };
   }, []);
+  // A save under way answers with the newer state, so a refused read waits until it has settled.
+  const noteFailure = useAskAgainOnSessionReturn(() => {
+    if (repositoryPath !== null) read(repositoryPath, error === "persist" ? error : null);
+  }, pending);
   const nextSequence = useCallback((): number => (sequence.current += 1), []);
   const current = useCallback(
     (request: number): boolean => mounted.current && request === sequence.current,
@@ -138,15 +148,15 @@ function useGrantController(
         })
         .catch((error_: unknown): void => {
           if (!current(request)) return;
-          diagnose("read", error_);
+          noteFailure(error_);
           setState(NO_GRANT);
-          setError(isUnknownRepository(error_) ? "unknown-repository" : "hydrate");
+          setError(failedRead(error_));
         })
         .finally((): void => {
           if (current(request)) setPending(false);
         });
     },
-    [current, load, nextSequence],
+    [current, load, nextSequence, noteFailure],
   );
   return { state, pending, error, read, nextSequence, current, setPending, setError, setState };
 }

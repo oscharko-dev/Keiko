@@ -109,6 +109,13 @@ describe("PodRunCard (knowledge-pods.html#mock-long)", () => {
     expect(screen.queryByText(/Document .* of/u)).not.toBeInTheDocument();
   });
 
+  it("names the small file being read beside its place in the run (#mock-small-files)", () => {
+    const run = { ...detail([]), currentDocumentName: "Offer letter.docx" };
+    render(<PodRunCard detail={run} now={NOW} />);
+    expect(screen.getByText("Offer letter.docx")).toBeVisible();
+    expect(screen.getByText("Document 3 of 5")).toBeVisible();
+  });
+
   it("shows the time and the short note while no large document runs", () => {
     render(<PodRunCard detail={detail([])} now={NOW} />);
     expect(screen.queryByTestId("pod-run-document")).not.toBeInTheDocument();

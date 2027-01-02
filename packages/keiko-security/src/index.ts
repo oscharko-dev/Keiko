@@ -311,3 +311,16 @@ export {
   type StoredDataObserver,
   type StoredDataWork,
 } from "./data-upgrade-notice.js";
+
+export {
+  classifyOutboundHost,
+  normalizeHost,
+  type OutboundTargetClass,
+} from "./outbound-address.js";
+export {
+  checkRegistryLogin,
+  registryLoginTransport,
+  RegistryLoginRefusal,
+  type RegistryLoginNoticeKind,
+  type RegistryLoginObserver,
+} from "./registry-login.js";

@@ -234,9 +234,18 @@ describe("CodingWorkbenchNativeActionReview", () => {
   // #3897 review: the command rendered collapsed into one line (no pre-wrap), and a long list of
   // resources pushed Approve off screen. Model-selected text keeps its line breaks and scrolls in
   // one bounded, keyboard-focusable block that reuses the commit-message block pattern.
+  it("shows a shell command that arrives in pieces as one command", () => {
+    render(review({ permission: "shell", resources: ["touch a\ntouch b", "touch c"] }));
+
+    const block = screen.getByRole("list", { name: "Requested command, paths, or addresses" });
+    const entries = within(block).getAllByRole("listitem");
+    expect(entries).toHaveLength(1);
+    expect(entries[0]?.textContent).toBe("touch a\ntouch b\ntouch c");
+  });
+
   it("keeps each resource's line breaks inside one bounded, focusable block", () => {
     const command = "npm run build\n  && npm test -- --run\n# done";
-    render(review({ permission: "shell", resources: [command, "second command"] }));
+    render(review({ permission: "webfetch", resources: [command, "second command"] }));
 
     const block = screen.getByRole("list", { name: "Requested command, paths, or addresses" });
     expect(block).toHaveAttribute("tabindex", "0");

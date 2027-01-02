@@ -223,6 +223,12 @@ missing evidence under Rule 1, then fix the behaviour.
 
 ## Connected-context retrieval and grounded answers
 
+When expanded history does not fit, `chat.continuity.degraded` records the turn correlation,
+the available input budget after overhead, the number of assembly attempts and the last measured
+`over` (the larger of excess tokens and excess bytes, zero before any candidate). An empty
+assembly reports `empty`. Budget exhaustion reports `budget-exceeded`. The answer uses the
+original prompt and the event excludes all conversation and source text.
+
 Connected-context explicit path admission emits anchor/admitted/rejected/line-hint and bounded
 basename discovery counts, a closed rejection-reason list, and selected atom counts on the existing
 `search.connected-context.source-details` operation; the shared correlation joins its completed
@@ -842,6 +848,10 @@ every way Keiko itself sends is refused, not only the Git window; a run's propos
 `sending-switched-off` and Chat's `chat.git.write` line carries the same reason.
 
 ## Governed branch start
+
+`git.delivery.mutation.completed` reports `executionErrorCode: switch-overwrite` when Git refuses a
+branch switch to preserve local changes or untracked files. Only the closed code is carried.
+File names and Git output stay local.
 
 `git.delivery.mutation.completed` carries the optional closed field `startPointKind: revision` for a
 branch created at a commit or a detached HEAD rather than at a local branch, from the Git window's
@@ -1654,7 +1664,10 @@ upstream client and server error and redirect counts, bytes, duration), under th
 correlation. The admission line `coding-runtime.native-build-settings.admitted` adds
 `relayMavenBoundCount`, `relayNpmBoundCount`, `relayPypiBoundCount` (the person's pip and uv
 indexes, #4877), the closed `relayPythonIndexOwner` (`pip`, `uv` or `pip-and-uv`: whose configuration
-named them, usable or not, since a tool without an index of its own borrows the other's), `relayRefusedCount`, the closed
+named them, usable or not, since a tool without an index of its own borrows the other's),
+`relayPythonConfigCount` (pip and uv files read) and `relayPythonIndexEnvironment` (a nonempty
+index setting in the environment). These describe inputs, including overridden ones, without paths,
+addresses or values. The same line includes `relayRefusedCount`, the closed
 `relayRefusalReasons` (including `id-ambiguous`, `rewrite-missed` and the informational
 `profile-inactive`) and the closed `relayNpmTarballRouting`: how the run's npm reaches its
 registries' tarballs. npm moves them onto the relay itself when the default registry is bound and
@@ -2342,7 +2355,10 @@ its own warning on the same correlation. Retrying with narrower grants requires 
 removal of every drive mapping, including stranded letters.
 
 `runtime.windows-start-check.completed` records, for one Windows start check, the closed
-`program`, its `outcome` and `durationMs`. Before a run Keiko asks whether the supervisor starts. An
+`program`, its `outcome` and `durationMs`. A start that Windows refuses to create has no such
+line; the `coding-runtime.windows-program-probe` diagnostic records `NOT_CREATED_<code>` with the
+system's error code, such as `EPERM` or `UNKNOWN`, which tells a block from a missing or locked
+file. Before a run Keiko asks whether the supervisor starts. An
 answer it need not check for is recorded in a `coding-runtime.windows-program-probe` line under the
 start's correlation id: the code `START_KNOWN` means that the answer of the last check was used,
 normally the one from the opening of the Workbench, and `OPENING_AWAITED` that the start began to wait
@@ -2790,7 +2806,8 @@ answer's receipt says so. A regeneration refused because an image of its questio
 means that the chosen model cannot take what the question carries. When a person loads earlier
 messages, `chat.messages.projected` carries `earlierRemaining`. A page that was led further back to reach the
 question of an answer cut at the length limit carries `reachedBackRows`, also on the newest page,
-which then has no `earlierRemaining`.
+which then has no `earlierRemaining`. A read that shortens the decision time shown on later cards to
+the detached turn's earlier end carries `boundedReviewCount`, the number of affected message rows.
 
 Gateway admission additionally records `imageCount`, optional `documentCount`, the selected
 `imageAccounting` rule, `imageReserveTokens`, `localPromptTokens`, `fallbackPromptTokens`, and,
@@ -3174,6 +3191,9 @@ composer edit already held by the canonical conversation.
 "Clear" under the Workbench input records `coding-task-draft-cleared` as a
 `client.composer.activity`, and "Undo" records `coding-task-draft-restored` with the same
 correlation id. Neither carries the task text.
+
+When Chat keeps a mouse press on a composer menu that moved, `client.composer.activity` records
+`composer-menu-press-kept` with its correlation id. No coordinates, labels or selection are recorded.
 
 When text was typed before the saved draft was first read, `client.composer.activity` records
 `saved-draft-joined` once both texts were joined in the composer, in Chat and in the Coding
@@ -3840,3 +3860,12 @@ request that may change something is never sent again: it fails and the person d
 `coding-sidecar.gateway.readiness-insufficient` records `probeMode=cooldown` while a settled,
 inconclusive Workbench check holds another attempt. The profile returns the remaining milliseconds
 for the selected deployment. The log carries only the mode and the existing shortfall facts.
+
+## Package registry sign-in
+
+`workspace.registry-login` records a sign-in decision once while a notice is pending. The closed
+`kind` distinguishes a direct internal HTTP sign-in (`internal-http`), a refusal
+(`https-required`) and a failed installation marker (`storage-unavailable`). The correlation
+identifies the deciding operation. A failed marker leaves the notice remembered for the server
+session. The failed write carries a closed error kind, safe frames and a cause chain.
+Registry names, addresses, hashes, logins and request data stay out.

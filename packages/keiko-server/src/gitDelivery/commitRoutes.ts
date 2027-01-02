@@ -86,6 +86,7 @@ import {
   logGitDeliveryAuthorityAdmission,
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryAuthorityGate,
+  busyRefusal,
 } from "./requestPreparation.js";
 import {
   DEFAULT_GIT_DELIVERY_APPROVAL_STORE,
@@ -696,7 +697,7 @@ export const createHandleCommitPreview = (
       );
     } catch (error) {
       reportPreviewWorktreeFailure(deps, correlationId, error);
-      return errResult(409, "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE");
+      return busyRefusal(error) ?? errResult(409, "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE");
     }
     logCommitPreview(activityLog, correlationId, body);
     return { status: 200, body: deps.redactor(body) };
@@ -1567,6 +1568,8 @@ async function draftWithModel(
       );
     }
     reportDraftWorktreeFailure(deps, run.correlationId, error);
+    const busy = busyRefusal(error);
+    if (busy !== undefined) return busy;
     const code =
       error instanceof GitStagedDraftScopeError
         ? "GIT_DELIVERY_COMMIT_DRAFT_REPOSITORY_ROOT_REQUIRED"
@@ -1682,7 +1685,7 @@ async function conflictMarkerBlockResult(
     );
   } catch (error) {
     reportFailure(error);
-    return errResult(409, "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE");
+    return busyRefusal(error) ?? errResult(409, "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE");
   }
   if (conflictMarkerFileCount === 0) return undefined;
   return {
@@ -1815,7 +1818,7 @@ async function runCommitMutation(
       : { status: 200, body: deps.redactor(gitDeliveryMutationResponse(result)) };
   } catch (error) {
     reportCommitMutationFailure(deps, correlationId, error);
-    return errResult(409, "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE");
+    return busyRefusal(error) ?? errResult(409, "GIT_DELIVERY_COMMIT_WORKTREE_UNAVAILABLE");
   }
 }
 

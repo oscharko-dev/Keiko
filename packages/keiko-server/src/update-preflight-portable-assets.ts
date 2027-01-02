@@ -13,6 +13,7 @@ import { resolvePortableAsset } from "./update-preflight-portable-evidence.js";
 import {
   type GitHubAsset,
   type PortableRelease,
+  PortableAssetRedirectError,
   fetchWithPortableRetry,
   portableReleaseUrl,
   portableReleaseOrigin,
@@ -30,6 +31,12 @@ import {
 import { processServerLogSink } from "./process-log-sink.js";
 import { UNKNOWN_CORRELATION_ID } from "./correlation.js";
 import { updateEgress } from "./package-source-resolution.js";
+import {
+  ReleaseAssetUnavailable,
+  releaseResponseFailure,
+  releaseRequestFailure,
+  type ReleaseFailure,
+} from "./update-preflight-release-failure.js";
 
 const MAX_RELEASE_METADATA_BYTES = 256_000;
 const UPDATE_PREFLIGHT_TIMEOUT_MS = 8_000;
@@ -46,6 +53,7 @@ type LatestReleaseFetch =
     }
   | {
       readonly status: "unavailable";
+      readonly failureDetails: ReleaseFailure;
     }
   | {
       readonly status: "malformed";
@@ -54,6 +62,7 @@ type LatestReleaseFetch =
 export type PortableGitHubReleaseOutcome =
   | {
       readonly status: "unavailable" | "malformed";
+      readonly failureDetails?: ReleaseFailure;
       readonly warning: string;
       readonly blockers: readonly UpdatePreflightBlocker[];
     }
@@ -126,9 +135,10 @@ function validateRelease(raw: unknown): PortableReleaseMetadata | undefined {
   return { id, targetVersion, release: githubReleaseSummary(release), assets };
 }
 
-function unavailableOutcome(): PortableGitHubReleaseOutcome {
+function unavailableOutcome(failureDetails: ReleaseFailure): PortableGitHubReleaseOutcome {
   return {
     status: "unavailable",
+    failureDetails,
     warning: "Release asset metadata is unavailable for portable updates.",
     blockers: [
       portableBlocker(
@@ -173,7 +183,10 @@ async function fetchLatestRelease(
   );
   if (!response.ok) {
     await response.body?.cancel();
-    return { status: "unavailable" };
+    return {
+      status: "unavailable",
+      failureDetails: releaseResponseFailure(response, portableReleaseOrigin(deps.env) ?? "github"),
+    };
   }
   const release = validateRelease(await readJsonCapped(response, MAX_RELEASE_METADATA_BYTES));
   return release === undefined ? { status: "malformed" } : { status: "ok", release };
@@ -198,15 +211,13 @@ function notNeededOutcome(
   };
 }
 
-export async function fetchPortableGitHubReleaseAssets(
+async function checkedLatestRelease(
   deps: UiHandlerDeps,
-  currentVersion: string,
   target: UpdatePortableTarget,
-  correlationId?: string,
-): Promise<PortableGitHubReleaseOutcome> {
-  let result: LatestReleaseFetch;
+  correlationId: string | undefined,
+): Promise<LatestReleaseFetch> {
   try {
-    result = await fetchLatestRelease(deps, correlationId);
+    return await fetchLatestRelease(deps, correlationId);
   } catch (error) {
     recordPortableFetchFailure(
       deps.activityLog,
@@ -216,9 +227,22 @@ export async function fetchPortableGitHubReleaseAssets(
       correlationId,
       portableReleaseOrigin(deps.env),
     );
-    return unavailableOutcome();
+    const failureDetails =
+      error instanceof PortableAssetRedirectError
+        ? {}
+        : releaseRequestFailure(error, portableReleaseOrigin(deps.env) ?? "github");
+    return { status: "unavailable", failureDetails };
   }
-  if (result.status === "unavailable") return unavailableOutcome();
+}
+
+export async function fetchPortableGitHubReleaseAssets(
+  deps: UiHandlerDeps,
+  currentVersion: string,
+  target: UpdatePortableTarget,
+  correlationId?: string,
+): Promise<PortableGitHubReleaseOutcome> {
+  const result = await checkedLatestRelease(deps, target, correlationId);
+  if (result.status === "unavailable") return unavailableOutcome(result.failureDetails);
   if (result.status === "malformed") return malformedOutcome();
   if (compareSemver(result.release.targetVersion, currentVersion) <= 0) {
     return notNeededOutcome(result.release, target);
@@ -235,6 +259,7 @@ export async function fetchPortableGitHubReleaseAssets(
       warnings: resolution.warnings,
     };
   } catch (error) {
+    if (error instanceof ReleaseAssetUnavailable) return unavailableOutcome(error.failure);
     recordPortableFetchFailure(
       deps.activityLog,
       target,
@@ -243,6 +268,6 @@ export async function fetchPortableGitHubReleaseAssets(
       correlationId,
       portableReleaseOrigin(deps.env),
     );
-    return unavailableOutcome();
+    return unavailableOutcome({});
   }
 }

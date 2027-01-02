@@ -563,14 +563,26 @@ interface DialogCopy {
   readonly submitRequirements: string;
 }
 
-function computeDialogCopy(preserveExisting: boolean, t: GatewaySetupTranslate): DialogCopy {
+function computeDialogCopy(
+  preserveExisting: boolean,
+  connectionCheck: ConnectionCheck,
+  t: GatewaySetupTranslate,
+): DialogCopy {
+  let description: string;
+  if (connectionCheck === "unreadable") {
+    description = t("gatewaySetup.ui.copy.connectionUnreadable");
+  } else if (connectionCheck === "unavailable") {
+    description = t("gatewaySetup.ui.copy.connectionCheckFailed");
+  } else {
+    description = preserveExisting
+      ? t("gatewaySetup.ui.copy.descriptionUpdate")
+      : t("gatewaySetup.ui.copy.descriptionSetup");
+  }
   return {
     title: preserveExisting
       ? t("gatewaySetup.ui.copy.titleUpdate")
       : t("gatewaySetup.ui.copy.titleSetup"),
-    description: preserveExisting
-      ? t("gatewaySetup.ui.copy.descriptionUpdate")
-      : t("gatewaySetup.ui.copy.descriptionSetup"),
+    description,
     submitRequirements: preserveExisting
       ? t("gatewaySetup.ui.copy.requirementsUpdate")
       : t("gatewaySetup.ui.copy.requirementsSetup"),
@@ -2957,33 +2969,26 @@ function GatewaySetupEmbeddingConfirmation({
   );
 }
 
-/** The dialog's description, or why setup starts empty when the stored connection file is unreadable. */
-function GatewaySetupDescription({
-  preserveExisting,
-  description,
-}: {
-  readonly preserveExisting: boolean;
-  readonly description: string;
-}): ReactNode {
-  const t = useGatewaySetupTranslate();
-  const [unreadable, setUnreadable] = useState(false);
+type ConnectionCheck = "pending" | "ready" | "unreadable" | "unavailable";
+
+function useConnectionCheck(preserveExisting: boolean): ConnectionCheck {
+  const [check, setCheck] = useState<ConnectionCheck>("pending");
   useEffect(() => {
     if (preserveExisting) return;
     let active = true;
     void fetchConfig().then(
       (stored) => {
-        if (active) setUnreadable(stored.configUnreadable === true);
+        if (active) setCheck(stored.configUnreadable === true ? "unreadable" : "ready");
       },
       () => {
-        // A transport failure carries no evidence about the local file.
-        if (active) setUnreadable(false);
+        if (active) setCheck("unavailable");
       },
     );
     return (): void => {
       active = false;
     };
   }, [preserveExisting]);
-  return unreadable ? t("gatewaySetup.ui.copy.connectionUnreadable") : description;
+  return preserveExisting ? "ready" : check;
 }
 
 export function GatewaySetupDialog({
@@ -3627,7 +3632,8 @@ export function GatewaySetupDialog({
   }
 
   async function submit(): Promise<void> {
-    if (busy || (embeddingChange === undefined && !canSubmit)) return;
+    if (connectionCheck !== "ready" || busy || (embeddingChange === undefined && !canSubmit))
+      return;
     if (embeddingChange === undefined) {
       const active = document.activeElement;
       draftTriggerRef.current =
@@ -3765,8 +3771,9 @@ export function GatewaySetupDialog({
     voiceCredentialInput,
   });
   const hasFigmaCredentialInput = figmaAccessToken.trim() !== "";
+  const connectionCheck = useConnectionCheck(preserveExisting);
   const canSubmit = computeCanSubmit({
-    busy: busy || uploadReadPending,
+    busy: busy || uploadReadPending || connectionCheck !== "ready",
     success,
     requiresGatewayCredentials,
     baseUrl,
@@ -3774,7 +3781,7 @@ export function GatewaySetupDialog({
     hasGatewayCredentialInput,
     hasFigmaCredentialInput,
   });
-  const dialogCopy = computeDialogCopy(preserveExisting, t);
+  const dialogCopy = computeDialogCopy(preserveExisting, connectionCheck, t);
   const modelNames = storedModels.map((model) => model.id);
   const visibleModelNames = modelNames.slice(0, 6);
   const hiddenModelCount = Math.max(0, modelNames.length - visibleModelNames.length);
@@ -3910,11 +3917,8 @@ export function GatewaySetupDialog({
             <h1 id={embeddingChange === undefined ? "gw-setup-title" : undefined}>
               {dialogCopy.title}
             </h1>
-            <p id={embeddingChange === undefined ? "gw-setup-desc" : undefined}>
-              <GatewaySetupDescription
-                preserveExisting={preserveExisting}
-                description={dialogCopy.description}
-              />
+            <p aria-live="polite" id={embeddingChange === undefined ? "gw-setup-desc" : undefined}>
+              {dialogCopy.description}
             </p>
           </div>
 

@@ -2,8 +2,9 @@
    gives way in the order of composerBarPlan.ts. The doubled class outranks the wrapping rules
    globals.css keeps for `.cmp-bar` in a narrow browser. */
 .cmpBar.cmpBar {
-  /* One edge for every control at rest, strong enough to be seen on the dark card. */
-  --border-subtle: var(--border-strong);
+  /* The controls rest without an edge: symbol and words carry them; hover and focus show the
+     target. */
+  --border-subtle: transparent;
   /* composerBarPlan.ts COMPOSER_BAR_GAP */
   gap: 6px;
   flex-wrap: nowrap;
@@ -24,7 +25,12 @@
 }
 
 .cmpBar.cmpBar :is(.cmpIcon, .cmpSelect) {
+  color: var(--text-secondary);
+}
+
+.cmpBar.cmpBar :is(.cmpIcon, .cmpSelect):hover:not(:disabled) {
   color: var(--text-primary);
+  background: var(--button-secondary-surface-hover);
 }
 
 .cmpBar.cmpBar .cmpSelect {

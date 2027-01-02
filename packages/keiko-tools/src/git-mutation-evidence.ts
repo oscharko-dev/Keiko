@@ -160,6 +160,7 @@ const ACTION_HINT_BY_EXECUTION_ERROR: Readonly<
   "network-failure": "wait-for-provider",
   conflict: "resolve-conflicts",
   "precondition-failed": "resolve-conflicts",
+  "switch-overwrite": "resolve-conflicts",
   "signature-failed": "configure-signing",
   timeout: "retry",
   "internal-error": "retry",

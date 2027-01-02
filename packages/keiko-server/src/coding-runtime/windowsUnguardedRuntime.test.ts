@@ -99,6 +99,7 @@ beforeEach(() => {
 
 const createProcess = vi.hoisted(() => vi.fn());
 const execute = vi.hoisted(() => vi.fn());
+import { defaultServerDiagnosticSink } from "../diagnostics-log.js";
 vi.mock("node:fs/promises", async (importOriginal) => {
   const files = await importOriginal<typeof import("node:fs/promises")>();
   return { ...files, rm: vi.fn(files.rm) };
@@ -3018,6 +3019,37 @@ describe("the helper launch probe", () => {
     await expect(joined).resolves.toBe("started");
     expect(createProcess).toHaveBeenCalledTimes(2);
   });
+
+  // Without the system's code a refused start cannot be told apart: application control, a virus
+  // scanner that took the copy away and a missing file all read as "spawn-refused".
+  it.each(["EPERM", "EACCES", "ENOENT", "UNKNOWN", "EBUSY"])(
+    "records the system code %s of a start Windows refused",
+    async (code) => {
+      createProcess.mockImplementationOnce(() => {
+        throw Object.assign(new Error("refused"), { code });
+      });
+      const { helper } = fixture();
+      const recorded = vi
+        .spyOn(defaultServerDiagnosticSink, "record")
+        .mockImplementation(() => undefined);
+      try {
+        await expect(
+          probeWindowsHelperLaunch("copy", admission.signal, {
+            path: helper,
+            identity: `refused-${code}`,
+          }),
+        ).resolves.toBe("spawn-refused");
+        expect(recorded.mock.calls.map(([record]) => record)).toContainEqual(
+          expect.objectContaining({
+            operation: "coding-runtime.windows-program-probe",
+            code: `NOT_CREATED_${code}`,
+          }),
+        );
+      } finally {
+        recorded.mockRestore();
+      }
+    },
+  );
 
   it.each(["EBUSY", "ENOENT", "EPIPE"])(
     "a transient %s never poisons the next probe",

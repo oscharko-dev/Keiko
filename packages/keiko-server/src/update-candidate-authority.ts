@@ -79,6 +79,7 @@ const UPDATE_CANDIDATE_REJECTED_OPERATION = defineActivityLogOperation({
         "claim-mismatch",
         "current-version-changed",
         "install-facts-changed",
+        "source-unavailable",
       ],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
@@ -144,7 +145,8 @@ export type UpdateCandidateRejection =
   | "replayed"
   | "claim-mismatch"
   | "current-version-changed"
-  | "install-facts-changed";
+  | "install-facts-changed"
+  | "source-unavailable";
 
 export type UpdateCandidateConsumption =
   | {
@@ -167,6 +169,8 @@ function candidateRejectionErrorKind(reason: UpdateCandidateRejection): Activity
       return "validation-failed";
     case "unknown":
       return "invalid-request";
+    case "source-unavailable":
+      return "unavailable";
   }
 }
 
@@ -514,6 +518,9 @@ export function createUpdateCandidateAuthority(
         return { ok: false, reason };
       };
       if (!claimMatches(claim, record)) return reject("claim-mismatch");
+      // A source that gave no answer says nothing about the reviewed candidate: nothing is consumed,
+      // and the same claim installs once the source is back.
+      if (freshReport?.packageSourceCause !== undefined) return reject("source-unavailable");
       records.delete(claim.candidateId);
       consumed.set(claim.candidateId, {
         expiresAt: Date.parse(record.snapshot.expiresAt) + ttlMs,

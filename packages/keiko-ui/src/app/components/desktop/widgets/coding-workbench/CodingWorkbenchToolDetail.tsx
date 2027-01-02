@@ -158,7 +158,8 @@ export function ToolFailureExplanation({
         {failureLead(tool, origin, t)}
         {causeText === undefined ? null : ` ${causeText}`}
       </p>
-      {tool.presentation?.refusalReason !== undefined ||
+      {nativeEditHint(tool) !== undefined ||
+      tool.presentation?.refusalReason !== undefined ||
       origin === "keiko-refused" ||
       origin === "cancelled" ? null : (
         <p className={styles.cmpToolHint}>{t("codingWorkbench.activity.failure.agentRetries")}</p>
@@ -228,10 +229,10 @@ function namedFileLead(
 
 // Use the most specific closed fact first, including the read that an edit depended on.
 function editFailureLead(
-  facts: NonNullable<CodingSafeActivityTool["presentation"]>,
+  facts: CodingSafeActivityTool["presentation"],
   t: CodingWorkbenchTranslate,
 ): string | undefined {
-  if (facts.refusalReason === undefined) return undefined;
+  if (facts?.refusalReason === undefined) return undefined;
   if (facts.editReadReason !== undefined)
     return t(`codingWorkbench.activity.editRead.${facts.editReadReason}`);
   if (facts.editPrepareCause !== undefined)
@@ -248,6 +249,27 @@ function editFailureLead(
   return t(`codingWorkbench.activity.editRefusal.${facts.refusalReason}`);
 }
 
+// Native edit errors have no closed lock code. Keep the original message in the details,
+// and never infer a lock just from a failed edit or a name containing "EBUSY".
+function nativeEditHint(tool: CodingSafeActivityTool): "editBusy" | "editUnknown" | undefined {
+  if (tool.tool !== "edit" || tool.state !== "failed" || toolFailureOrigin(tool) !== "tool-error")
+    return undefined;
+  const facts = tool.presentation;
+  if (facts?.refusalReason !== undefined) return undefined;
+  return nativeEditError(facts?.errorText?.text);
+}
+
+function nativeEditError(message: string | undefined): "editBusy" | "editUnknown" | undefined {
+  if (!message?.startsWith("Unable to edit ")) return undefined;
+  if (
+    /: (?:Error: )?(?:EBUSY:|ERROR_SHARING_VIOLATION\b|The process cannot access the file because it is being used by another process\b)/iu.test(
+      message,
+    )
+  )
+    return "editBusy";
+  return message.includes(": ") ? undefined : "editUnknown";
+}
+
 export function isRefusedEdit(tool: CodingSafeActivityTool): boolean {
   return (
     tool.presentation?.failureOrigin === "keiko-refused" &&
@@ -261,6 +283,8 @@ export function foldedEditGuidance(
   t: CodingWorkbenchTranslate,
 ): string | undefined {
   const facts = tool.presentation;
+  const hint = nativeEditHint(tool);
+  if (hint !== undefined) return t(`codingWorkbench.activity.${hint}`);
   if (facts === undefined || !isRefusedEdit(tool)) return undefined;
   return namedFileLead(tool, t) ?? editFailureLead(facts, t);
 }
@@ -270,9 +294,11 @@ function failureLead(
   origin: CodingSafeActivityToolFailureOrigin,
   t: CodingWorkbenchTranslate,
 ): string {
+  const hint = nativeEditHint(tool);
+  if (hint !== undefined) return t(`codingWorkbench.activity.${hint}`);
   const named = namedFileLead(tool, t);
   if (named !== undefined) return named;
-  const edit = tool.presentation === undefined ? undefined : editFailureLead(tool.presentation, t);
+  const edit = editFailureLead(tool.presentation, t);
   if (edit !== undefined) return edit;
   if (origin === "keiko-refused" && tool.presentation?.refusalCause !== undefined) {
     return t("codingWorkbench.activity.failure.not-run");

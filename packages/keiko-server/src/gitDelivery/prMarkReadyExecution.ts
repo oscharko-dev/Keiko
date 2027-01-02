@@ -115,6 +115,7 @@ const MARK_READY_OUTCOME_FIELD_CONTRACTS = {
       "network-failure",
       "conflict",
       "precondition-failed",
+      "switch-overwrite",
       "signature-failed",
       "timeout",
       "internal-error",

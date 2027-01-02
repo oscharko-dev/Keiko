@@ -437,10 +437,14 @@ describe("the result card", () => {
           cause === "github-origin-required" ? /origin.*GitHub/u : /GitHub connection/u,
         );
         expect(line).toHaveAttribute("data-tone", "warning");
-        fireEvent.click(within(line).getByRole("button", { name: "What to do" }));
-        expect(line).toHaveTextContent(
-          cause === "github-origin-required" ? /origin in Git/u : /Knowledge Pods/u,
-        );
+        const help = cause === "github-origin-required" ? /origin in Git/u : /Knowledge Pods/u;
+        const button = within(line).getByRole("button", { name: "What to do" });
+        expect(button).toHaveAttribute("aria-expanded", "false");
+        const guidance = within(line).getByText(help);
+        expect(guidance).not.toBeVisible();
+        fireEvent.click(button);
+        expect(button).toHaveAttribute("aria-expanded", "true");
+        expect(guidance).toBeVisible();
         expect(screen.queryByRole("button", { name: "Try again" })).toBeNull();
       },
     );
@@ -710,9 +714,13 @@ describe("the Git line of a turn", () => {
     expect(screen.getByText("No commit from this turn · 1 file not committed")).toBeVisible();
   });
 
-  it("says calmly that Git did not answer", () => {
+  it("keeps the commit state open when the repository check fails", () => {
     show({ state: "unreadable" });
-    expect(screen.getByText("Git did not answer, so the commit state is unknown.")).toBeVisible();
+    expect(
+      screen.getByText(
+        "Keiko could not check the commit state. Open Git to check the current branch.",
+      ),
+    ).toBeVisible();
   });
 
   it("names the commit also when the files could not be counted", () => {

@@ -1150,6 +1150,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Branch und der Remote-Branch haben sich beide geändert. Keiko übernimmt nur Änderungen, die sich sauber anwenden lassen.",
   "chat.git.reason.branchChanged":
     "Der Branch hat sich geändert oder ein anderer Git-Vorgang lief in diesem Repository, während Keiko gearbeitet hat. Erneut fragen.",
+  "chat.git.reason.switchOverwrite":
+    "Ein Branchwechsel würde lokale Änderungen oder unversionierte Dateien überschreiben. Committe deine Änderungen oder verschiebe die betroffenen Dateien aus dem Repository. Versuche es dann erneut.",
   "chat.git.reason.gitRefused":
     "Git konnte diese Änderung nicht abschließen. Den Status des Repositorys prüfen.",
   "chat.git.reason.mergeInProgress":
@@ -1185,6 +1187,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.remoteUnreachable": "Das Remote war nicht erreichbar.",
   "chat.git.reason.transportUnusable":
     "Git konnte die Proxy- oder Zertifikatseinstellungen nicht verwenden. Es wurde nichts gesendet.",
+  "chat.git.reason.signInWaiting":
+    "Git hat noch auf deine Anmeldung gewartet, deshalb hat Keiko den Push beendet. Bestätige ein offenes Systemfenster oder verbinde bei einem GitHub-Server diesen in Keiko und versuche es erneut.",
   "chat.git.reason.noAnswer":
     "Die Antwort des Servers fehlt. Die Commits sind vielleicht schon dort. Rufe den Stand ab, bevor du erneut pushst.",
   "chat.git.reason.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
@@ -3758,6 +3762,13 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "damagedData.originals": "Gelöscht wurde nichts, die Originale liegen hier:",
   "damagedData.next":
     "Wenn du eine Sicherung deines Keiko-Datenordners hast, beende Keiko, spiele sie zurück und starte neu. Sonst behalte das Original und frage deinen Support.",
+  "registryLogin.title": "Deine Paketquelle verwendet HTTP",
+  "registryLogin.body":
+    "Deine Anmeldedaten werden im internen Netzwerk unverschlüsselt übertragen. Stelle die Adresse der Paketquelle auf HTTPS um.",
+  "registryLogin.refused": "Die Anmeldung bei der Paketquelle erfordert HTTPS",
+  "registryLogin.next":
+    "Keiko hat die Anfrage gestoppt. Stelle die Adresse der Paketquelle auf HTTPS um.",
+  "registryLogin.close": "Hinweis zur Paketquelle schließen",
   "damagedData.close": "Meldung schließen",
   "browserApproval.title": "Diesen Browser verbinden",
   "browserApproval.close": "Schließen",
@@ -4338,6 +4349,23 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "editorVerification.kind.build": "Build",
   "editorVerification.starting": "Verifizierung: startet…",
   "editorVerification.step": "Verifizierung: {step}…",
+  "editorVerification.blocked.waiting": "blockiert. Keiko wartet auf den Bericht.",
+  "editorVerification.blocked.isolation":
+    "Dieser Computer kann die Prüfung nicht isoliert ausführen.",
+  "editorVerification.blocked.changed":
+    "Die freigegebenen Skripte wurden geändert. Prüfe sie vor dem nächsten Versuch.",
+  "editorVerification.blocked.binding":
+    "Keiko konnte die freigegebenen Skripte nicht verifizieren.",
+  "editorVerification.blocked.memory":
+    "Keiko kann das Speicherlimit auf diesem Computer nicht durchsetzen.",
+  "editorVerification.blocked.windows":
+    "Die Ausführung in der Windows-Workbench ist nicht verfügbar oder nicht mehr erlaubt.",
+  "editorVerification.blocked.plan":
+    "Die Prüfung passt nicht zum Arbeitsbereich oder zu den unterstützten Schritten.",
+  "editorVerification.blocked.missing":
+    "Keiko hat die Prüfung blockiert. Im Bericht fehlt der Grund.",
+  "editorVerification.blocked.unknown":
+    "Keiko hat die Prüfung blockiert. Keiko konnte den Grund im Bericht nicht zuordnen.",
   "editorVerification.stepDone": "Verifizierung: {step} {status}",
   "editorVerification.waiting": "Verifizierung: wartet auf eine freie Verbindung",
   "editorVerification.cancelling": "Verifizierung: wird abgebrochen…",
@@ -4453,6 +4481,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.send.pr-refused.title": "Der Server hat diesen Pull Request abgelehnt",
   "gitClientWindow.send.pr-refused.body":
     "Es wurde kein Pull Request erstellt. Prüfe deinen Zugriff, den Titel und die Branches und versuche es dann erneut.",
+  "gitClientWindow.send.keiko-busy.title": "Keiko ist noch mit anderen Git-Aufgaben beschäftigt",
+  "gitClientWindow.send.keiko-busy.body": "Es wurde nichts gesendet. Versuche es gleich erneut.",
   "gitClientWindow.send.server-busy.title": "Der Server nimmt gerade keine Anfragen mehr an",
   "gitClientWindow.send.server-busy.body":
     "Es wurde kein Pull Request erstellt. Warte ein paar Minuten und versuche es dann erneut.",
@@ -4599,6 +4629,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko konnte die Proxy- oder Zertifikatseinstellungen nicht verwenden",
   "gitClientWindow.send.transport-unusable.body":
     "Es wurde nichts gesendet. Prüfe die Proxy- und Zertifikatseinstellungen von Git und von Keiko und versuche es erneut.",
+  "gitClientWindow.send.sign-in-waiting.title": "Git hat noch auf deine Anmeldung gewartet",
+  "gitClientWindow.send.sign-in-waiting.body":
+    "Keiko hat den Push beendet. Deine Commits sind auf diesem Computer sicher. Bestätige ein offenes Systemfenster oder verbinde bei einem GitHub-Server diesen in Keiko und versuche es erneut.",
   "gitClientWindow.send.server-unreachable.title": "Der Server ist nicht erreichbar",
   "gitClientWindow.send.server-unreachable.body":
     "Deine Commits sind auf diesem Computer sicher. Prüfe das Netzwerk und versuche es dann erneut.",
@@ -4668,6 +4701,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Dieser Computer vertraut dem Sicherheitszertifikat des Servers nicht. Prüft die Firma den Netzwerkverkehr, muss ihrem Zertifikat vertraut werden: bei einem Repository über einen GitHub-Pod in den vertrauten Zertifikaten von Keiko (CA-Bundle), bei jedem anderen auf diesem Computer (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git). Bei der Administration nachfragen und noch einmal versuchen.",
   "gitClientWindow.addRepository.code.podAmbiguous":
     "Zwei GitHub-Pods enthalten dieses Repository, deshalb kann Keiko nicht wählen, welche Verbindung gilt. Das Repository in den Knowledge Pods nur einem Pod zuordnen und noch einmal versuchen.",
+  "gitClientWindow.addRepository.redirected":
+    "Deine Git-Einstellungen leiten diese Adresse um. Keiko verbindet sich mit {address}.",
   "gitClientWindow.addRepository.notice.filtersSkipped":
     "Das Repository wurde geklont. Deine Git-Filter (zum Beispiel Git LFS) wurden bei diesem Klonen nicht ausgeführt, große Dateien können daher noch Platzhalterdateien sein. Hole sie im Ordner mit git lfs pull.",
   "gitClientWindow.addRepository.done": "Fertig",
@@ -5395,6 +5430,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gatewaySetup.ui.copy.titleSetup": "Keiko mit deinen internen LLMs verbinden",
   "gatewaySetup.ui.copy.descriptionUpdate":
     "Lass gespeicherte Gateway-Felder leer, um den aktuellen Wert zu behalten. Keiko gibt vorhandene Geheimnisse nie an den Browser zurück.",
+  "gatewaySetup.ui.copy.connectionCheckFailed":
+    "Keiko konnte die gespeicherten Verbindungseinstellungen nicht prüfen. Starte Keiko neu, um sie vor dem Speichern erneut zu prüfen.",
   "gatewaySetup.ui.copy.connectionUnreadable":
     "Keiko konnte die gespeicherten Verbindungseinstellungen nicht lesen. Stelle die Konfigurationsdatei wieder her oder repariere sie und starte Keiko neu, bevor du eine neue Verbindung speicherst.",
   "gatewaySetup.ui.copy.descriptionSetup":
@@ -6200,6 +6237,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
     "Keiko braucht ein Modell aus deinem Gateway, bevor du chatten kannst. Füge eins unter Einstellungen > Modelle hinzu.",
   "chat.setupHint.activate-model.title": "Aktiviere ein Modell, um zu chatten",
   "chat.setupHint.activate-model.body": "Deine Modelle sind eingerichtet.",
+  "chat.setupHint.memory-refused.title": "Gespeicherte Modelleinstellungen nicht verwendet",
+  "chat.setupHint.memory-refused.body":
+    "Keiko kann die gespeicherte Datei nicht verwenden, denn sie gehört nicht deinem Konto, andere können sie ändern oder Keiko kann sie nicht öffnen. Das kann passieren, wenn Keiko als Administrator gestartet wurde. Keiko hat sie nicht verändert. Aktiviere ein Modell neu. Keiko behält die alte Datei neben der neuen.",
   "chat.setupHint.action.choose-model": "Modell einrichten",
   "chat.setupHint.action.activate-model": "Modell aktivieren",
   "chat.loadingGateway": "Verbindung zum Gateway wird hergestellt…",
@@ -6796,6 +6836,18 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "sourceNotice.login-rejected.text": "Erneuere deine Zugangsdaten oder bitte deine IT darum.",
   "sourceNotice.access-denied.title": "Kein Zugriff auf ein Paket",
   "sourceNotice.access-denied.text": "Bitte die Verwaltung deiner Paketquelle um Leserecht.",
+  "sourceNotice.offline.title": "Der Updatedienst ist vorübergehend nicht verfügbar",
+  "sourceNotice.offline.text": "Versuche es später erneut.",
+  "sourceNotice.npm": "npm-Paketquelle",
+  "sourceNotice.github": "GitHub Releases",
+  "sourceNotice.mirror": "Release-Spiegel",
+  "sourceNotice.rate-limited.title": "Die Paketquelle begrenzt die Anfragen",
+  "sourceNotice.rate-limited.text": "Warte ein paar Minuten und versuche es erneut.",
+  "sourceNotice.proxy-blocked.title": "Der Proxy blockiert die Verbindung",
+  "sourceNotice.proxy-blocked.text": "Bitte die IT, den Zugriff auf die Updatequelle freizugeben.",
+  "sourceNotice.proxy-auth-required.title": "Der Proxy verlangt eine Anmeldung",
+  "sourceNotice.proxy-auth-required.text":
+    "Prüfe deine Proxy-Anmeldung mit der IT und versuche es erneut.",
   "sourceNotice.unreachable.title": "Die Paketquelle ist nicht erreichbar",
   "sourceNotice.unreachable.text": "Prüfe Netzwerk oder VPN und versuche es erneut.",
   "sourceNotice.certificate-unknown.title": "Zertifikat der Paketquelle ist unbekannt",
@@ -7699,6 +7751,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.outcome": "{label} in {seconds} s{delta}",
   "gitClientWindow.sync.blocked": "Blockiert: {reason}",
   "gitClientWindow.sync.unavailableLower": "Synchronisierung nicht verfügbar",
+  "gitClientWindow.sync.redirected":
+    "Deine Git-Einstellungen leiten dieses Remote um. Keiko verbindet sich mit {address}.",
   "gitClientWindow.sync.fetch": "Abrufen",
   "gitClientWindow.sync.pull": "Pullen",
   "gitClientWindow.sync.push": "Pushen",
@@ -7726,6 +7780,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.result.unsafeRepository":
     "Git hat die Eigentümerschaft dieses Repositorys abgelehnt",
   "gitClientWindow.sync.result.gitError": "Git hat einen Fehler gemeldet",
+  "gitClientWindow.sync.result.transferError":
+    "Git hat einen Fehler gemeldet. Keiko übernimmt keinen Proxy, der nur im Repository steht. Falls du einen brauchst, lege ihn in den Benutzer- oder Systemeinstellungen von Git fest und versuche es erneut.",
   "gitClientWindow.sync.result.blockedByPolicy": "durch Richtlinie blockiert",
   "gitClientWindow.sync.result.approvalRequired": "Freigabe erforderlich",
   "gitClientWindow.sync.result.failed": "fehlgeschlagen",
@@ -7745,6 +7801,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
   "gitClientWindow.sync.rejection.transportUnusable":
     "die Proxy- oder Zertifikatseinstellungen waren nicht nutzbar",
+  "gitClientWindow.sync.rejection.signInWaiting":
+    "Git hat noch auf deine Anmeldung gewartet. Bestätige das Systemfenster oder verbinde bei einem GitHub-Server diesen in Keiko",
   "gitClientWindow.sync.rejection.noAnswer":
     "die Antwort des Servers fehlt. Rufe den Stand ab, bevor du erneut pushst",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
@@ -7875,6 +7933,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.boundWorkspace": "Aktiver Arbeitsbereich (gebunden)",
   "gitClientWindow.ui.repoToolbar": "Repository-Werkzeugleiste",
   "gitClientWindow.sync.sync": "Sync",
+  "gitClientWindow.sync.branchChanged":
+    "Die Git-Abfragen stimmen nicht überein. Prüfe mit „Erneut versuchen“ die Synchronisierung für den aktuellen Branch.",
   "gitClientWindow.sync.checking": "Synchronisierungsstatus wird geprüft.",
   "gitClientWindow.sync.selectRepo": "Wähle ein Repository zum Synchronisieren.",
   "gitClientWindow.sync.openRepo": "Öffne ein Git-Repository, bevor du synchronisierst.",

@@ -542,9 +542,13 @@
         <h2>Menus</h2>
         <p>
           Use hover on the current actionable item. Avoid pointer-only submenus. Support arrows,
-          Home, End and Escape.
+          Home, End and Escape. An actions menu sets <code>--menu-min-width: 11.25rem</code> on its
+          list and caps the width at the frame. Its rows use the standard control height, row
+          padding, control radius and small body text.
         </p>
-        <div class="token-list"><code>--menu-item-surface-hover</code></div>
+        <div class="token-list">
+          <code>--menu-item-surface-hover</code><code data-component-only>--menu-min-width</code>
+        </div>
       </section>
       <section class="stack" data-group>
         <h2>Toasts</h2>

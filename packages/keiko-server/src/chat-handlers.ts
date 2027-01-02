@@ -288,6 +288,7 @@ import {
   type ChatCompactionEvidenceInput,
 } from "./chat-compaction-evidence.js";
 import { enrichChatCompactionWithModelSummary } from "./chat-compaction-model-summary.js";
+import { claimChatSummarySlot } from "./chat-compaction-model-call.js";
 import { persistRequiredChatContinuityCheckpoint } from "./chat-continuity-checkpoint.js";
 import { CHAT_TURN_WAIT_CANCELLED, runSerializedChatTurn } from "./chat-turn-serializer.js";
 import {
@@ -303,6 +304,7 @@ import {
   RequestBodyTooLargeError,
 } from "./bounded-request-body.js";
 import {
+  assertChatPathAllowed,
   projectReadable,
   userFacingProjects,
   type ReadabilityScope,
@@ -344,8 +346,6 @@ const DEFAULT_CHAT_TITLE = "New chat";
 // up to six bytes per code unit, so retain a bounded envelope large enough to admit the contract's
 // worst-case encoded content plus request metadata.
 const MAX_BODY_BYTES = 2_000_000;
-const MAX_PENDING_COMPACTION_SUMMARIES = 4;
-let pendingCompactionSummaries = 0;
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -459,13 +459,13 @@ async function pickRegisteredProjectPath(
 ): Promise<string> {
   const correlationId = scope.correlationId;
   try {
-    return resolveRegisteredWorkspaceProjectPath(
-      deps.store,
-      await pickProjectPath(body, deps, scope),
-      {
-        preserveLegacyProjectIdentity: true,
-      },
-    );
+    const candidate = await pickProjectPath(body, deps, scope);
+    await assertChatPathAllowed(candidate, deps, scope);
+    const registered = resolveRegisteredWorkspaceProjectPath(deps.store, candidate, {
+      preserveLegacyProjectIdentity: true,
+    });
+    if (registered !== candidate) await assertChatPathAllowed(registered, deps, scope);
+    return registered;
   } catch (error) {
     if (error instanceof UiStoreError && error.code === "PROJECT_IDENTITY_CHANGED")
       logChatCreationIntent("refused", correlationId, "project-identity-changed");
@@ -2459,23 +2459,42 @@ function scheduleCompactionModelSummary(
   historyPrefix: readonly ChatMessage[],
   correlationId: string | undefined,
 ): void {
-  if (
-    input.compaction === undefined ||
-    pendingCompactionSummaries >= MAX_PENDING_COMPACTION_SUMMARIES
-  ) {
+  if (input.compaction === undefined) return;
+  const revision = input.compaction.conversationCoverage?.historyRevision;
+  const slot = claimChatSummarySlot(input.chatId, revision);
+  if (typeof slot === "string") {
+    logSkippedCompactionSummary(deps, correlationId, `summary-${slot}`);
     return;
   }
-  pendingCompactionSummaries += 1;
   const handle = setImmediate(() => {
-    void enrichChatCompactionWithModelSummary(deps, { ...input, historyPrefix, correlationId })
+    void enrichChatCompactionWithModelSummary(deps, {
+      ...input,
+      historyPrefix,
+      correlationId,
+      signal: slot.signal,
+    })
       .catch((error: unknown) => {
         logCompactionSummaryFailure(deps, correlationId, error);
       })
-      .finally(() => {
-        pendingCompactionSummaries -= 1;
-      });
+      .finally(slot.release);
   });
   handle.unref();
+}
+
+function logSkippedCompactionSummary(
+  deps: UiHandlerDeps,
+  correlationId: string | undefined,
+  code: "summary-running" | "summary-full",
+): void {
+  emitServerDiagnostic(deps.diagnostics, {
+    timestamp: new Date().toISOString(),
+    correlationId: correlationId ?? UNKNOWN_CORRELATION_ID,
+    operation: "chat.compaction.summary.scheduled",
+    source: "chat.compaction.model-summary",
+    errorClass: "SummarySkipped",
+    message: "server-operation-failed",
+    code,
+  });
 }
 
 // Replaces a bare `console.warn` (ADR-0173 D5 g25): the scheduled enrichment runs detached from

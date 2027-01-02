@@ -1147,10 +1147,20 @@ Keiko's egress rule). The proxy is chosen by the registry's scheme with the gate
 an `https` registry still gets only a `CONNECT` tunnel carrying npm's own TLS session. For a registry
 that serves only `http` (an internal gateway without TLS) the loopback proxy
 forwards npm's `GET` and `HEAD` requests for that registry's origin, without its own proxy
-credential or hop-by-hop headers, and refuses everything else as before. A login for such a registry
-is never sent through a forward proxy; it is sent directly when no proxy applies, because a
-`NO_PROXY` rule is the administrator's statement that the gateway stands in the company's own
-network, and it is what the person's own npm does. The package-gateway guide asks for `https`.
+credential or hop-by-hop headers, and refuses everything else as before.
+
+For a registry login, the Maven and npm relay, the npm update check and the verifier
+(default and scoped registries) apply the same
+transport decision. HTTPS works directly and through a proxy. HTTP requires both a direct
+route and a nonempty set of exclusively private or loopback addresses under the existing
+egress classification. Proxy exemptions select a route only. Each connection uses the
+addresses it checked, so a change of DNS answer takes effect before another sign-in.
+An anonymous read needs no such exception.
+
+The workspace explains an internal HTTP login once per installation and registry and names the
+next step, switching the registry URL to HTTPS. A refusal also names HTTPS. The installation
+remembers a digest of the registry base only. The Activity Log records the decision as a
+closed kind without the digest, address or credential.
 
 **Trust and early failure (#4885).** The npm of a governed install and of the in-app update gets its
 certificate authorities from one place (`npmTrustEnvironment`): Node's own, the operating system's (`NODE_USE_SYSTEM_CA`) and

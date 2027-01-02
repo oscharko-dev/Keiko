@@ -658,6 +658,8 @@ describe("CI test/gate wiring guard", () => {
     expect(windowsOnly.length).toBeGreaterThan(10);
     const updates = windowsOnly.filter((step) => step.run?.includes("npm run lab:upgrade"));
     expect(updates).toHaveLength(1);
+    // The base can hold a version that was cut and never published, so the start comes from npm.
+    expect(updates[0].run).toContain("npm view @oscharko-dev/keiko versions --json");
     for (const step of windowsOnly) {
       const upgrade =
         "github.event_name == 'pull_request' && matrix.leg == 'install' && runner.os == 'Windows'";

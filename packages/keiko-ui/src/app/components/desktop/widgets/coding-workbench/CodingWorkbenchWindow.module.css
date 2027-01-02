@@ -460,7 +460,7 @@
 
 /* The line with project, location and branch adds its height to the dock's half. The input grows by
    that half, so a long draft of a new task would otherwise push the line out of view. */
-.session:has([data-place-open="true"]) {
+.session:has([data-task-place]) {
   --workbench-dock-share: calc(50% + var(--control-height) + var(--space-3));
 }
 
@@ -854,9 +854,38 @@ output.helpText {
   }
 }
 
+/* In a very short window, as at 200 % zoom on a small screen, that room is more than the whole
+   dock. The decision then takes exactly the dock and the transcript's place, so its answers stay
+   inside the window; the composer follows below it. */
+@container (max-height: 18rem) {
+  .session:has(.cmpDockNotices:is([data-decision="true"], [data-decision="notice"])) {
+    --workbench-dock-share: 100%;
+    --workbench-stream-floor: 0px;
+  }
+
+  /* A definite height, so the dock below can take exactly all of it. */
+  .composerDock:has(.cmpDockNotices:is([data-decision="true"], [data-decision="notice"])) {
+    block-size: 100%;
+  }
+
+  /* Outranks the room the dock otherwise keeps for its answers and their messages. */
+  .session .cmpDockNotices[data-decision]:is([data-decision="true"], [data-decision="notice"]) {
+    flex: 0 0 100%;
+    min-block-size: 0;
+  }
+}
+
+/* In a narrow window that is low as well, answers that carry the part shown are taller than the
+   dock. Pinned, they would stay cut and focus would not bring them up, so there they scroll with the
+   card. Anywhere else they stay pinned. */
+@container (max-width: 380px) and (max-height: 15rem) {
+  .cmpDockNotices[data-decision="true"] .cmpDecisionAnswers:has([data-part-shown]) {
+    position: static;
+  }
+}
+
 /* In a decision card nothing scrolls on its own: the card is read in one piece, so "Read on" leads
-   past every line before a yes is offered. The shared message and diff classes follow the same rule
-   in globals.css. */
+   past every line before a yes is offered. */
 .cmpDockNotices[data-decision="true"]
   :is(.cmp-approval-commit-message, .cmp-approval-edit-diff, .approvalChangedFiles) {
   max-height: none;
@@ -931,41 +960,92 @@ output.helpText {
   display: contents;
 }
 
-/* Above the composer's card the place of a new task takes one line: a long name is shortened inside
-   its chip, the branch before the project. A message about the place takes the line below. */
-[data-place-open] > .cmpRepositorySelector {
-  --border-subtle: var(--border-strong);
-  width: auto;
-  gap: 6px;
+/* The "…" of the strip and what it opens (components.html#composer-place). */
+.cmpPlaceMore {
+  flex: none;
+  display: none;
+  place-items: center;
+  width: var(--control-height);
+  height: var(--control-height);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--text-secondary);
+  cursor: pointer;
 }
 
-[data-place-open] .cmpRepositorySelectorPlace {
+.cmpPlaceMore:hover,
+.cmpPlaceMore[aria-expanded="true"] {
+  background: var(--button-secondary-surface-hover);
+  color: var(--text-primary);
+}
+
+.cmpPlaceMore:focus-visible {
+  outline: var(--focus-width) solid var(--focus-ring);
+  outline-offset: 2px;
+}
+
+.cmpPlacePanel {
+  position: fixed;
+  z-index: 100100;
+  display: grid;
+  gap: var(--space-3);
+  overflow-y: auto;
+  padding: var(--space-4);
+  border: 1px solid var(--border-default);
+  border-radius: var(--radius-floating);
+  background: var(--surface-overlay);
+  box-shadow: var(--card-shadow);
+}
+
+/* In a narrow strip the branch stands behind "…", after its name was shortened as far as it reads. */
+@container place (max-width: 22rem) {
+  [data-task-place] .cmpRepositorySelectorChip[data-chip="branch"] {
+    display: none;
+  }
+
+  .cmpPlaceMore {
+    display: inline-grid;
+  }
+}
+
+/* Above the composer's card the place of the task takes one line: a long name is shortened inside
+   its chip, the branch before the project. A message about the place takes the line below. */
+[data-task-place] > .cmpRepositorySelector {
+  --border-subtle: transparent;
+  container: place / inline-size;
+  width: auto;
+  gap: 6px;
+  /* A strip that looks out from behind the composer card (components.html#composer-place). */
+  margin-inline: var(--space-6);
+  margin-block-end: calc(-1 * (var(--radius-floating) + var(--space-3)));
+  padding: var(--space-2) var(--space-3) calc(var(--radius-floating) + var(--space-2));
+  border-radius: var(--radius-floating) var(--radius-floating) 0 0;
+  background: var(--surface-secondary);
+}
+
+[data-task-place] .cmpRepositorySelectorPlace {
   display: flex;
   min-width: 0;
   flex: 1 0 100%;
-  gap: 6px;
-  margin-block: var(--space-1) var(--space-2);
+  gap: var(--space-3);
 }
 
-[data-place-open] .cmpRepositorySelectorChip {
+[data-task-place] .cmpRepositorySelectorChip {
   flex: 0 1 auto;
   max-width: 22rem;
 }
 
-[data-place-open] .cmpRepositorySelectorChip > [role="combobox"] {
+[data-task-place] .cmpRepositorySelectorChip > [role="combobox"] {
   width: 100%;
   min-width: 0;
   gap: var(--space-4);
-  color: var(--text-primary);
+  color: var(--text-secondary);
 }
 
-[data-place-open] .cmpRepositorySelectorNotice:not(:empty) {
+[data-task-place] .cmpRepositorySelectorNotice:not(:empty) {
   flex: 1 0 100%;
-}
-
-/* A begun conversation has its place: the plus brings the line back. A message stays in view. */
-[data-place-open="false"] .cmpRepositorySelectorPlace {
-  display: none;
 }
 
 .cmpSetupSelector {
@@ -2968,6 +3048,13 @@ fieldset.questionOptions {
   font-style: italic;
 }
 
+/* A waiting decision comes first: the input rests at one line, and the transcript and the notices
+   above it keep no more than one line, so a short card is whole and can be answered at once
+   (design-system/coding-workbench-frame.html). */
+.session:has(.cmpDockNotices[data-decision="true"]) {
+  --composer-resting-input: calc(1lh + var(--space-2));
+}
+
 /* A narrow frame wraps the configuration chips; a short one has no height for them beside the draft. */
 @container (max-width: 720px) or (max-height: 30rem) {
   .session {
@@ -2987,6 +3074,12 @@ fieldset.questionOptions {
           calc(100% - var(--workbench-stream-min, var(--space-16)))
         )
       );
+  }
+}
+
+@container (max-width: 720px) {
+  .session:has(.cmpDockNotices[data-decision="true"]) {
+    --workbench-stream-min: var(--space-10);
   }
 }
 
@@ -3068,27 +3161,27 @@ fieldset.questionOptions {
 
 /* Narrow: the location says itself with its icon, and the names get the room of the carets. Both
    keep their whole text in the tooltip and the accessible name. */
-@container (max-width: 520px) {
-  [data-place-open] .cmpRepositorySelectorChip .cmpPlaceChipCaret,
-  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] .cmpPlaceChipCopy {
+@container place (max-width: 29rem) {
+  [data-task-place] .cmpRepositorySelectorChip .cmpPlaceChipCaret,
+  [data-task-place] .cmpRepositorySelectorChip[data-chip="location"] .cmpPlaceChipCopy {
     display: none;
   }
 
-  [data-place-open] .cmpRepositorySelectorChip > [role="combobox"] {
+  [data-task-place] .cmpRepositorySelectorChip > [role="combobox"] {
     padding-inline: var(--space-3);
   }
 
-  [data-place-open] .cmpRepositorySelectorChip[data-chip="location"] {
+  [data-task-place] .cmpRepositorySelectorChip[data-chip="location"] {
     flex: none;
   }
 
   /* The project keeps its whole name up to nearly half the line; the branch takes the rest. */
-  [data-place-open] .cmpRepositorySelectorChip:not([data-chip]) {
+  [data-task-place] .cmpRepositorySelectorChip:not([data-chip]) {
     max-width: 45%;
     flex: none;
   }
 
-  [data-place-open] .cmpRepositorySelectorChip[data-chip="branch"] {
+  [data-task-place] .cmpRepositorySelectorChip[data-chip="branch"] {
     flex-shrink: 1;
   }
 }

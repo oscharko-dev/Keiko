@@ -1245,13 +1245,21 @@ async function updatePrivateIndex(
   }
   return true;
 }
-async function storesLiteralBytes(
+// The working file in the form the index would store it. Git's patch compares the index with that
+// form, so a hunk is taken from it: with `core.autocrlf`, as Git for Windows sets it, the line
+// breaks differ. The rule is the one a run's verified staging uses for the whole file.
+async function storedForm(
   ctx: GitStageEffectContext,
   file: GitStageFile,
   mode: GitStageLineEndings,
-): Promise<boolean> {
-  const plans = await fileStages(ctx, [file], mode);
-  return plans?.get(file.path)?.plan.kind === "none";
+): Promise<GitStageFile | undefined> {
+  const stage = (await fileStages(ctx, [file], mode))?.get(file.path);
+  if (stage === undefined) return undefined;
+  if (stage.plan.kind === "none") return file;
+  const stored = await stagedObjectId(ctx, file, stage, false);
+  if (stored === undefined) return undefined;
+  const raw = await hashObject(ctx, file.bytes, false);
+  return stored === raw ? file : { ...file, bytes: withoutCrlf(file.bytes) };
 }
 
 function acceptStage(ctx: GitStageEffectContext): (accepted: boolean) => boolean {
@@ -1266,11 +1274,9 @@ async function writeHunkSelection(
   deps: NodeGitWorktreeReaderDeps,
   transaction: GitIndexTransaction,
   selected: GitStageFile,
-  lineEndings: GitStageLineEndings,
 ): Promise<boolean> {
   const length = await readGitObjectIdLength(deps);
   const scoped = withTransactionQuarantine(ctx, transaction, length);
-  if (!(await storesLiteralBytes(scoped, selected, lineEndings))) return false;
   const sha = await hashObject(scoped, selected.bytes, true);
   if (sha.length !== length) return false;
   const entries = indexInfoParts([`${selected.mode} ${sha}\t${selected.path}\0`]);
@@ -1294,9 +1300,11 @@ export async function stageSelectedHunk(
       if (!(await ctx.check()) || !(await gitStageAttributesSupported(ctx, paths))) return false;
       const [file] = await readFiles(ctx.workspaceRoot, paths, ctx.fs);
       if (file === undefined || isGitStageLargeFile(file)) return false;
-      const selected = await selectedStageFile(deps, file, selector);
+      const stored = await storedForm(ctx, file, lineEndings);
+      if (stored === undefined) return false;
+      const selected = await selectedStageFile(deps, stored, selector);
       if (!selected) return false;
-      if (!(await writeHunkSelection(ctx, deps, transaction, selected, lineEndings))) return false;
+      if (!(await writeHunkSelection(ctx, deps, transaction, selected))) return false;
       return transaction.check() && (await ctx.check());
     },
     acceptStage(ctx),

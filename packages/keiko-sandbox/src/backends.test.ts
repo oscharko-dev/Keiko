@@ -738,6 +738,20 @@ describe("native accepted external read roots (#3900 AC5)", () => {
     ).toBeGreaterThan(allowed);
   });
 
+  it("refuses a denied root the profile would reopen as its own", () => {
+    for (const own of ["/accepted/workspace", "/private/state"])
+      expect(() =>
+        buildGatewaySeatbeltCommand(
+          gateway,
+          "/trusted/opencode",
+          [],
+          "/git",
+          { ...filesystem, deniedReadRoots: [own] },
+          "keiko-native",
+        ),
+      ).toThrow("native-seatbelt-filesystem-invalid");
+  });
+
   it("refuses a top-level, relative, overlapping or excess root", () => {
     for (const externalReadRoots of [
       ["/Users"],

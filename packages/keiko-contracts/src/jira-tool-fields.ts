@@ -48,6 +48,8 @@ export interface JiraFieldMetadata {
   readonly epicLink?: true;
   /** Agile Sprint metadata identifies numeric references even on opaque custom fields. */
   readonly sprintReference?: true;
+  /** Approval only. Opaque sprint choices are neither write constraints nor model input. */
+  readonly reviewChoices?: readonly JiraFieldReference[];
   readonly operations: readonly JiraFieldOperation[];
   readonly allowedValues?: readonly JiraFieldReference[];
   /** Jira's declared schema type (`string`, `array:string`, `any`, …) so a caller can shape an

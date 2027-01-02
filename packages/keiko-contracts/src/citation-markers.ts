@@ -522,3 +522,87 @@ export function citationFindingTotal(claim: string): number | undefined {
   const total = match?.[1] === undefined ? Number.NaN : Number.parseInt(match[1], 10);
   return Number.isSafeInteger(total) && total > 0 ? total : undefined;
 }
+
+// ─── Markers that repeat their source's name ──────────────────────────────────
+//
+// A model that is told which source a number stands for sometimes writes both inside the brackets
+// (`[1, Lastenheft]`). That is not part of the marker grammar above: free text in brackets is prose.
+// Only the producer of an answer knows which name belongs to which number, so it rewrites exactly
+// those to the plain marker, before anything reads the answer. A wrong or unknown name, a second
+// number and code stay as the model wrote them.
+
+/** The text with plain markers, and how many markers repeated their source's name. */
+export interface PlainCitationMarkers {
+  readonly text: string;
+  readonly rewritten: number;
+}
+
+// Empty, or nothing but what a marker group is made of.
+const NUMBERS_ONLY_NAME = /^[\d\s,;，；、]*$/u;
+
+// The position just past the closing bracket when `name` stands at `from` and closes the group.
+function endAfterName(text: string, from: number, name: string): number | undefined {
+  const written = text.slice(from, from + name.length);
+  if (written.toLocaleLowerCase() !== name.toLocaleLowerCase()) return undefined;
+  const close = skipSpaces(text, from + name.length);
+  return CLOSE_BRACKETS.has(text.charAt(close)) ? close + 1 : undefined;
+}
+
+interface NamedMarker {
+  readonly marker: string;
+  readonly end: number;
+}
+
+function namedMarkerAt(
+  text: string,
+  start: number,
+  namesOf: (index: number) => readonly string[],
+): NamedMarker | undefined {
+  const item = scanItem(text, skipSpaces(text, start + 1));
+  if (item === undefined) return undefined;
+  const separator = skipSpaces(text, item.next);
+  if (!ITEM_SEPARATORS.has(text.charAt(separator))) return undefined;
+  const from = skipSpaces(text, separator + 1);
+  for (const name of namesOf(Number.parseInt(item.digits, 10))) {
+    // A name that reads as numbers would turn the group `[1, 2]` into `[1]`.
+    if (NUMBERS_ONLY_NAME.test(name)) continue;
+    const end = endAfterName(text, from, name);
+    // `[1, name](url)` is a link of the answer, not a citation.
+    if (end === undefined || text.charAt(end) === "(") continue;
+    return { marker: `${text.charAt(start)}${item.digits}${text.charAt(end - 1)}`, end };
+  }
+  return undefined;
+}
+
+/** Rewrites `[n, name]` to `[n]` where `namesOf(n)` holds the name, outside Markdown code. */
+export function plainCitationMarkers(
+  text: string,
+  namesOf: (index: number) => readonly string[],
+): PlainCitationMarkers {
+  const code = markdownCodeRanges(text);
+  const parts: string[] = [];
+  let copied = 0;
+  let next = 0;
+  let cursor = 0;
+  let rewritten = 0;
+  while (cursor < text.length) {
+    const range = code[next];
+    if (range !== undefined && cursor >= range.start) {
+      cursor = Math.max(cursor, range.end);
+      next += 1;
+      continue;
+    }
+    const found = OPEN_BRACKETS.has(text.charAt(cursor))
+      ? namedMarkerAt(text, cursor, namesOf)
+      : undefined;
+    if (found === undefined) {
+      cursor += 1;
+      continue;
+    }
+    parts.push(text.slice(copied, cursor), found.marker);
+    copied = found.end;
+    cursor = found.end;
+    rewritten += 1;
+  }
+  return { text: parts.join("") + text.slice(copied), rewritten };
+}

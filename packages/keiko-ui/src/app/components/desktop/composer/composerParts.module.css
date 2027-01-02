@@ -22,7 +22,9 @@ div:has(> .cmpComposerInputStack) {
     > .cmpComposerInputStack,
     > [data-composer-layer="normal"]:not([aria-hidden="true"]) > .cmpComposerInputStack
   ) {
-  border-color: var(--text-tertiary);
+  z-index: 1;
+  padding: var(--space-5);
+  border-color: var(--border-default);
   border-radius: var(--radius-floating);
   background: var(--card-surface);
   box-shadow: var(--card-shadow);
@@ -90,16 +92,30 @@ div:has(> .cmpComposerInputStack) {
   box-shadow: none;
 }
 
-/* Both composers start from one visible line and grow with their content. */
+/* Both composers rest at three lines and grow with their content. */
 .cmpComposerInputStack {
-  --composer-input-min-height: calc(1lh + var(--space-2));
+  --composer-input-min-height: calc(3lh + var(--space-2));
   /* The draft limit of the design system's shared composer. */
   --composer-limit: min(220px, var(--composer-draft-room, 220px));
 }
 
 .cmpComposerTextarea {
-  min-block-size: var(--composer-input-min-height, calc(1lh + var(--space-2)));
+  /* A block as the design page draws it: an inline field leaves a stray line gap below itself. */
+  display: block;
+  /* A frame that needs the room for something else lets the input rest lower. */
+  min-block-size: var(
+    --composer-resting-input,
+    var(--composer-input-min-height, calc(3lh + var(--space-2)))
+  );
   max-block-size: var(--composer-limit, 220px);
+}
+
+/* A very low window gives the transcript the room: the input rests at one line there. Chat and the
+   Workbench frame are size containers, so this measures the workspace window, not the browser. */
+@container (max-height: 34rem) {
+  .cmpComposerInputStack {
+    --composer-input-min-height: calc(1lh + var(--space-2));
+  }
 }
 
 .cmpComposerTextarea:placeholder-shown {

@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ApiError, checkGatewayCertificate, fetchModels, setupGateway } from "@/lib/api";
@@ -74,24 +74,28 @@ describe("GatewaySetupDialog", () => {
     });
   });
 
-  it("shows how long a slow credential test has been running (#5012)", () => {
-    vi.useFakeTimers();
+  it("shows how long a slow credential test has been running (#5012)", async () => {
+    vi.mocked(setupGateway).mockImplementation(() => new Promise(() => undefined));
+    render(<GatewaySetupDialog onCancel={vi.fn()} />);
     try {
-      vi.mocked(setupGateway).mockImplementation(() => new Promise(() => undefined));
-      render(<GatewaySetupDialog onCancel={vi.fn()} />);
       fireEvent.change(screen.getByLabelText(/base url/iu), {
         target: { value: "https://llm.example.com/v1" },
       });
       fireEvent.change(screen.getByLabelText(/api token/iu), {
         target: { value: "example-token" },
       });
-      fireEvent.click(screen.getByRole("button", { name: /test & save/iu }));
+      const save = screen.getByRole("button", { name: /test & save/iu });
+      await waitFor(() => expect(save).toBeEnabled());
+      vi.useFakeTimers();
+      fireEvent.click(save);
       act(() => {
         vi.advanceTimersByTime(57_000);
       });
 
       expect(document.querySelector(".gw-pending")?.textContent).toMatch(/57/u);
     } finally {
+      cleanup();
+      await vi.runOnlyPendingTimersAsync();
       vi.useRealTimers();
     }
   });
@@ -692,6 +696,7 @@ describe("GatewaySetupDialog", () => {
       target: { value: "https://llm-gateway.example.com/v1" },
     });
     fireEvent.change(screen.getByLabelText(/api token/i), { target: { value: "example-token" } });
+    await waitFor(() => expect(screen.getByRole("button", { name: /test & save/i })).toBeEnabled());
     vi.useFakeTimers();
     try {
       await act(async () => {
@@ -801,6 +806,19 @@ describe("GatewaySetupDialog", () => {
       await Promise.resolve();
     });
     expect(screen.queryByText(/could not read the saved connection/iu)).toBeNull();
+    expect(screen.getByText(/could not check the saved connection/iu)).toBeVisible();
+    await userEvent.type(screen.getByLabelText(/base url/i), "https://gateway.example.com");
+    await userEvent.type(screen.getByLabelText(/api token/i), "example-token");
+    expect(screen.getByRole("button", { name: /test & save/i })).toBeDisabled();
+  });
+
+  it("prevents a replacement while startup cannot establish whether a connection exists", async () => {
+    const { fetchConfig } = await import("@/lib/api");
+    vi.mocked(fetchConfig).mockImplementationOnce(() => new Promise(() => undefined));
+    render(<GatewaySetupDialog />);
+    await userEvent.type(screen.getByLabelText(/base url/i), "https://gateway.example.com");
+    await userEvent.type(screen.getByLabelText(/api token/i), "example-token");
+    expect(screen.getByRole("button", { name: /test & save/i })).toBeDisabled();
   });
 
   it("explains unreadable connection settings on startup", async () => {
@@ -811,6 +829,10 @@ describe("GatewaySetupDialog", () => {
     });
     render(<GatewaySetupDialog />);
     expect(await screen.findByText(/could not read the saved connection/iu)).toBeVisible();
+    await userEvent.type(screen.getByLabelText(/base url/i), "https://gateway.example.com");
+    await userEvent.type(screen.getByLabelText(/api token/i), "example-token");
+    expect(screen.getByRole("button", { name: /test & save/i })).toBeDisabled();
+    expect(setupGateway).not.toHaveBeenCalled();
   });
 
   it("describes only the visible gateway requirements on first use", () => {

@@ -196,6 +196,7 @@ const REASON_GROUPS = {
     "network-failure",
   ],
   "chat.git.reason.transportUnusable": ["transport-unavailable"],
+  "chat.git.reason.signInWaiting": ["sign-in-waiting"],
   "chat.git.reason.noAnswer": ["no-answer"],
   "chat.git.reason.timedOut": ["timeout", "timed-out"],
   "chat.git.reason.checkoutTimedOut": ["checkout-timed-out"],
@@ -204,6 +205,7 @@ const REASON_GROUPS = {
     "head-hash-mismatch",
     "verified-commit-drifted",
   ],
+  "chat.git.reason.switchOverwrite": ["switch-overwrite"],
   // The default for every non-zero Git exit: Git refused, the repository did not move on its own.
   "chat.git.reason.gitRefused": ["precondition-failed"],
   "chat.git.reason.alreadyInitialized": ["already-initialized"],

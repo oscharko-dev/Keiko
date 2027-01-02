@@ -35,7 +35,11 @@ import {
   isGitHubReadRefusal,
   type GitHubReadRefusal,
 } from "./refusals.js";
-import { GITHUB_READ_INPUT_FIELDS, GITHUB_READ_REPOSITORY } from "./registry.js";
+import {
+  GITHUB_READ_INPUT_FIELDS,
+  GITHUB_READ_REPOSITORY,
+  GITHUB_READ_RESULT,
+} from "./registry.js";
 
 import type { GitHubReviewTurnState } from "./reviewTurnState.js";
 
@@ -141,6 +145,11 @@ export const GITHUB_REVIEW_SUMMARY_DECLARATION = {
         },
         repository: GITHUB_READ_REPOSITORY,
         revision: TEXT,
+        // Set, with the issue in `items`, when the number named an issue.
+        numberIs: { type: "string", enum: ["issue"] },
+        items: GITHUB_READ_RESULT.properties.items,
+        hiddenContentCount: GITHUB_READ_RESULT.properties.hiddenContentCount,
+        nativeRefused: GITHUB_READ_RESULT.properties.nativeRefused,
         ...GITHUB_REVIEW_SUMMARY_FIELDS,
       },
       ["outcome", "operation"],

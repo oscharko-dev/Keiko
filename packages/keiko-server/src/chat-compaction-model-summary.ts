@@ -6,9 +6,13 @@ import {
   beginChatCompactionWork,
   chatCompactionWorkStopped,
 } from "./chat-compaction-model-call.js";
-import { TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { ProviderError, TimeoutError } from "@oscharko-dev/keiko-security/errors/gateway";
+import { parseJsonRecord } from "./update-portable-staging-shared.js";
 import { sha256Hex } from "@oscharko-dev/keiko-security";
-import { bufferedCallBudgetMs } from "@oscharko-dev/keiko-model-gateway/internal/resilience";
+import {
+  bufferedCallBudgetMs,
+  callOutageWindowMs,
+} from "@oscharko-dev/keiko-model-gateway/internal/resilience";
 import type {
   ContextCompactionModelSummary,
   ContextCompactionRecord,
@@ -61,6 +65,7 @@ import { MAX_TIMER_DELAY_MS } from "./abort-race.js";
 import { GATEWAY_ROUTE_DEADLINE_GRACE_MS } from "./gateway-route-deadline.js";
 import { depsRoot, derivedSource } from "./request-deps-root.js";
 import { withChatContentPolicy } from "./content-redactor.js";
+import { withChatOutageWindow } from "./chat-model-wait.js";
 
 const UNCONFIGURED_MODEL_SUMMARY_TIMEOUT_MS = 15_000;
 const pendingSummaryInputs = new WeakMap<
@@ -155,7 +160,9 @@ type ModelSummaryCallResult =
   | { readonly kind: "cancelled" }
   | { readonly kind: "unavailable"; readonly error: unknown };
 
-type ModelSummaryResponseMode = "structured" | "legacy";
+// "attempted" asks for the format although nothing proves the deployment honours it, so the prompt
+// carries the schema too and a prose answer still counts.
+type ModelSummaryResponseMode = "structured" | "attempted" | "legacy";
 
 export const SUMMARY_SYSTEM_PROMPT = [
   "You write compact running continuity summaries for a knowledge-work conversation.",
@@ -167,7 +174,7 @@ export const SUMMARY_SYSTEM_PROMPT = [
   "Mark uncertainty explicitly. Do not include secrets, absolute paths, raw logs, or code blocks.",
 ].join("\n");
 
-const MODEL_SUMMARY_RESPONSE_FORMAT: ResponseFormat = {
+const MODEL_SUMMARY_RESPONSE_FORMAT: Extract<ResponseFormat, { readonly type: "json_schema" }> = {
   type: "json_schema",
   name: "chat_compaction_running_summary",
   strict: true,
@@ -197,11 +204,36 @@ const MODEL_SUMMARY_RESPONSE_FORMAT: ResponseFormat = {
   },
 };
 
+// Without a response format the prompt is the only place the model learns the fields and the room it
+// has. A model that invents its own is kept as raw text and cut at the limit.
+function summarySystemPrompt(responseMode: ModelSummaryResponseMode): string {
+  if (responseMode === "structured") return SUMMARY_SYSTEM_PROMPT;
+  return [
+    SUMMARY_SYSTEM_PROMPT,
+    `The schema: ${JSON.stringify(MODEL_SUMMARY_RESPONSE_FORMAT.schema)}`,
+    `All text together must stay within ${String(CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS)} characters.`,
+  ].join("\n");
+}
+
+// A text past its limit ends after its last whole sentence or line, not inside one. An
+// abbreviation's letter is no sentence end. A text without any boundary is clamped and marked.
+function wholeSentences(value: string, maxChars: number): string {
+  if (value.length <= maxChars) return value;
+  const head = value.slice(0, maxChars + 1);
+  let end: RegExpExecArray | undefined;
+  for (const match of head.matchAll(/(?<![\s.]\p{L})[.!?;](?=\s)|[\u3002\uFF01\uFF1F]|\n/gu)) {
+    if (match.index < maxChars) end = match;
+  }
+  return end === undefined ? clampText(value, maxChars) : head.slice(0, end.index + 1).trimEnd();
+}
+
 export interface ChatCompactionModelSummaryInput extends ChatCompactionEvidenceInput {
   readonly historyPrefix: readonly ChatMessage[];
   // The originating request correlation survives detached model-summary enrichment so its
   // successful safety classification remains reconstructable in the activity log.
   readonly correlationId?: string | undefined;
+  // Aborted when a newer turn supersedes this summary or its chat is deleted.
+  readonly signal?: AbortSignal | undefined;
 }
 
 export async function enrichChatCompactionWithModelSummary(
@@ -209,7 +241,7 @@ export async function enrichChatCompactionWithModelSummary(
   input: ChatCompactionModelSummaryInput,
 ): Promise<void> {
   const record = input.compaction;
-  if (!needsSummaryEnrichment(deps, record)) {
+  if (input.signal?.aborted === true || !needsSummaryEnrichment(deps, record)) {
     return;
   }
   try {
@@ -222,7 +254,10 @@ export async function enrichChatCompactionWithModelSummary(
     }
     logInferredFactClassification(input.correlationId, facts);
     const port = deps.modelPortFactory(input.modelId);
-    const model = port === undefined ? undefined : withChatContentPolicy(deps, port);
+    // A Chat call like any other: a rate limit is waited out within the outage window (the summary
+    // follows the turns that just spent the per-minute limit). Detached, so no turn waits on it.
+    const model =
+      port === undefined ? undefined : withChatOutageWindow(withChatContentPolicy(deps, port));
     const responseMode = modelSummaryResponseMode(deps, input.modelId);
     const modelSummary =
       model === undefined
@@ -244,16 +279,15 @@ function needsSummaryEnrichment(
   );
 }
 
+// `coveredItems` is what the summary's own record held, which a longer current record exceeds.
 function refreshedModelSummary(
   record: ContextCompactionRecord,
   refresh: ContextCompactionModelSummary,
+  coveredItems: number,
 ): ContextCompactionModelSummary {
   return refresh.status !== "valid" && record.modelSummary?.status === "valid"
     ? record.modelSummary
-    : {
-        ...refresh,
-        ...(refresh.status === "valid" ? { coveredItems: record.itemsBefore } : {}),
-      };
+    : { ...refresh, ...(refresh.status === "valid" ? { coveredItems } : {}) };
 }
 
 function summaryAlreadyCoversRecord(record: ContextCompactionRecord): boolean {
@@ -282,6 +316,32 @@ function logRejectedSummary(
   });
 }
 
+function targetDiscardReason(
+  loaded: LoadedHistoryCheckpoint,
+  revision: number,
+  record: ContextCompactionRecord,
+): SummaryDiscardReason | undefined {
+  if (loaded.disposition === "read-failed") return "checkpoint-unreadable";
+  if (revision !== record.conversationCoverage?.historyRevision) return "history-changed";
+  return summaryDiscardReason(loaded.record, record);
+}
+
+function logSummaryDiscard(
+  deps: UiHandlerDeps,
+  correlationId: string,
+  reason: SummaryDiscardReason,
+): void {
+  emitServerDiagnostic(deps.diagnostics, {
+    timestamp: new Date().toISOString(),
+    correlationId,
+    operation: "chat.compaction.summary",
+    source: "chat.compaction.model-summary",
+    errorClass: "SummaryDiscarded",
+    message: "server-operation-failed",
+    code: reason,
+  });
+}
+
 function currentSummaryTarget(
   deps: UiHandlerDeps,
   input: ChatCompactionModelSummaryInput,
@@ -295,13 +355,9 @@ function currentSummaryTarget(
     chatId: input.chatId,
     correlationId: input.correlationId,
   });
-  const latest = loaded.record;
-  if (
-    loaded.disposition !== "read-failed" &&
-    revision === coverage.historyRevision &&
-    summaryTargetMatches(latest, record)
-  )
-    return loaded;
+  const reason = targetDiscardReason(loaded, revision, record);
+  if (reason === undefined) return loaded;
+  logSummaryDiscard(deps, correlationIdOrUnknown(input.correlationId), reason);
   logChatContextManagement(
     "summary-discarded",
     readChatContextStatus(deps, input.chatId, input.modelId, input.correlationId),
@@ -335,17 +391,16 @@ async function buildModelSummary(
     return undefined;
   }
   const started = performance.now();
+  const signal =
+    input.signal === undefined ? work.signal : AbortSignal.any([work.signal, input.signal]);
   try {
-    const result = await callModelWithTimeout(
-      model,
-      input.modelId,
-      prompt,
+    const { result, answeredMode } = await callSummaryModel(
+      deps,
+      input,
+      { model, prompt, timeoutMs, signal },
       responseMode,
-      correlationIdOrUnknown(input.correlationId),
-      timeoutMs,
-      work.signal,
     );
-    const summary = modelSummaryFromCallResult(deps, input, record, responseMode, result);
+    const summary = modelSummaryFromCallResult(deps, input, record, answeredMode, result);
     logChatCompactionSummaryWork(
       {
         ...planned,
@@ -389,13 +444,14 @@ function modelSummaryFromCallResult(
 }
 
 function summaryCallTimeoutMs(deps: UiHandlerDeps, modelId: string): number {
-  const provider = currentGatewayConfig(deps)?.providers.find((item) => item.modelId === modelId);
-  return provider === undefined
-    ? UNCONFIGURED_MODEL_SUMMARY_TIMEOUT_MS
-    : Math.min(
-        bufferedCallBudgetMs(provider, 0) + GATEWAY_ROUTE_DEADLINE_GRACE_MS,
-        MAX_TIMER_DELAY_MS,
-      );
+  const config = currentGatewayConfig(deps);
+  const provider = config?.providers.find((item) => item.modelId === modelId);
+  if (config === undefined || provider === undefined) return UNCONFIGURED_MODEL_SUMMARY_TIMEOUT_MS;
+  const windowMs = callOutageWindowMs(config, "outage-window");
+  return Math.min(
+    bufferedCallBudgetMs(provider, windowMs) + GATEWAY_ROUTE_DEADLINE_GRACE_MS,
+    MAX_TIMER_DELAY_MS,
+  );
 }
 
 function claimSummaryInput(
@@ -448,9 +504,15 @@ function modelSummaryFromResponse(
   redactor: Redactor,
   responseMode: ModelSummaryResponseMode,
 ): ContextCompactionModelSummary | undefined {
-  const parsed = parseStructuredSummary(response.structuredOutput, redactor);
+  // A model without a response format, or one that ignores it, still answers with the JSON the
+  // prompt asks for, often inside a code fence.
+  const structured = asSummaryObject(
+    response.structuredOutput ?? jsonSummaryFromText(response.content),
+  );
+  const parsed = parseStructuredSummary(structured, redactor);
   if (parsed.kind === "invalid") {
-    if (responseMode === "legacy" && response.structuredOutput === null) {
+    const prose = !unfenced(response.content).startsWith("{");
+    if (responseMode !== "structured" && structured === null && prose) {
       return (
         legacyModelSummary(record, modelId, response.content, redactor) ??
         failureModelSummary(record, modelId, "invalid", "unsafe-output")
@@ -459,6 +521,57 @@ function modelSummaryFromResponse(
     return failureModelSummary(record, modelId, "invalid", parsed.reason);
   }
   return modelSummaryFromPayload(record, modelId, parsed.payload);
+}
+
+function unfenced(text: string): string {
+  const trimmed = text.trim();
+  return trimmed.startsWith("```") && trimmed.endsWith("```")
+    ? trimmed.slice(trimmed.indexOf("\n") + 1, -3).trim()
+    : trimmed;
+}
+
+// The object a text answer holds, bare or in one code fence; null when it is not one.
+function jsonSummaryFromText(text: string): NormalizedResponse["structuredOutput"] {
+  const body = unfenced(text);
+  const value = body.startsWith("{") ? parseJsonRecord(body) : undefined;
+  return value ?? null;
+}
+
+// An answer in other fields still holds the summary. Its fields become readable lines, one per
+// entry, so that shortening falls between entries.
+function asSummaryObject(
+  value: NormalizedResponse["structuredOutput"],
+): NormalizedResponse["structuredOutput"] {
+  if (value === null || typeof value.content === "string") return value;
+  const fields = Object.entries(value).filter(([name]) => !NO_SUMMARY_FIELD.test(name));
+  // The list markers written below would hide a role claim from the check on the joined text, so
+  // names and entries are checked as the model wrote them.
+  if (fields.flat(2).some((text) => typeof text === "string" && claimsRole(text))) return value;
+  const content = fields.flatMap(([name, field]) => foreignLines(name, field));
+  // Only an answer with text of its own is translated; anything else stays the malformed output.
+  if (content.length === 0) return value;
+  return {
+    content: content.join("\n"),
+    decisions: [],
+    constraints: [],
+    filesAndSymbols: [],
+    debuggingContext: [],
+    openThreads: [],
+  };
+}
+
+// A version stamp, an error or a refusal is no summary.
+const NO_SUMMARY_FIELD = /version$|^error|^refusal$/iu;
+
+function claimsRole(text: string): boolean {
+  return containsPseudoRoleMarker(stripUnsafeFormatChars(text).normalize("NFKC"));
+}
+
+function foreignLines(name: string, field: unknown): readonly string[] {
+  const entries: readonly unknown[] = Array.isArray(field) ? field : [field];
+  const texts = entries.filter((entry): entry is string => typeof entry === "string");
+  if (texts.length === 0) return [];
+  return [`${name}:`, ...texts.map((text) => `- ${text.replace(/\s+/gu, " ")}`)];
 }
 
 function modelSummaryFromPayload(
@@ -497,28 +610,65 @@ function modelSummaryFromCallFailure(
   return failureModelSummary(record, modelId, "unavailable", "model-unavailable");
 }
 
+interface SummaryCall {
+  readonly model: ModelPort;
+  readonly prompt: string;
+  readonly timeoutMs: number;
+  readonly signal: AbortSignal;
+}
+
+// A deployment that refuses the response format is asked once without it: the prompt asks for the
+// JSON itself, and a text answer is read for it.
+async function callSummaryModel(
+  deps: UiHandlerDeps,
+  input: ChatCompactionModelSummaryInput,
+  call: SummaryCall,
+  responseMode: ModelSummaryResponseMode,
+): Promise<{
+  readonly result: ModelSummaryCallResult;
+  readonly answeredMode: ModelSummaryResponseMode;
+}> {
+  const correlationId = correlationIdOrUnknown(input.correlationId);
+  const ask = (mode: ModelSummaryResponseMode): Promise<ModelSummaryCallResult> =>
+    callModelWithTimeout(call, input.modelId, mode, correlationId);
+  const result = await ask(responseMode);
+  if (responseMode === "legacy" || !refusesRequestShape(result)) {
+    return { result, answeredMode: responseMode };
+  }
+  logSummaryFailure(deps, correlationId, result.error);
+  return { result: await ask("legacy"), answeredMode: "legacy" };
+}
+
+function refusesRequestShape(
+  result: ModelSummaryCallResult,
+): result is Extract<ModelSummaryCallResult, { readonly kind: "unavailable" }> {
+  return (
+    result.kind === "unavailable" &&
+    result.error instanceof ProviderError &&
+    [400, 422, 501].includes(result.error.httpStatus)
+  );
+}
+
 async function callModelWithTimeout(
-  model: ModelPort,
+  call: SummaryCall,
   modelId: string,
-  prompt: string,
   responseMode: ModelSummaryResponseMode,
   correlationId: string,
-  timeoutMs: number,
-  signal: AbortSignal,
 ): Promise<ModelSummaryCallResult> {
+  const { model, prompt, timeoutMs, signal } = call;
   try {
     const response = await callChatCompactionModel(
       model.call.bind(model),
       {
         modelId,
         messages: [
-          { role: "system", content: SUMMARY_SYSTEM_PROMPT },
+          { role: "system", content: summarySystemPrompt(responseMode) },
           { role: "user", content: prompt },
         ],
         stream: false,
         temperature: 0,
         topP: 1,
-        ...(responseMode === "structured" ? { responseFormat: MODEL_SUMMARY_RESPONSE_FORMAT } : {}),
+        ...(responseMode === "legacy" ? {} : { responseFormat: MODEL_SUMMARY_RESPONSE_FORMAT }),
         logContext: { correlationId },
       },
       signal,
@@ -538,7 +688,10 @@ function modelSummaryResponseMode(deps: UiHandlerDeps, modelId: string): ModelSu
     return "legacy";
   }
   const capability = findConfiguredCapability(config, modelId);
-  return capability?.supportsResponseFormat === true ? "structured" : "legacy";
+  // Setup can know a model's structured output without ever having stored the request flag. Asking
+  // is safe: a refused format is asked again without it.
+  if (capability?.supportsResponseFormat === true) return "structured";
+  return capability?.structuredOutput === true ? "attempted" : "legacy";
 }
 
 function buildSummaryPrompt(
@@ -810,7 +963,7 @@ function sanitizeSummaryContent(
   if (typeof raw !== "string") {
     return undefined;
   }
-  if (raw.includes("```") || containsPseudoRoleMarker(stripUnsafeFormatChars(raw))) {
+  if (containsPseudoRoleMarker(stripUnsafeFormatChars(raw))) {
     return undefined;
   }
   const safe = normalizeSummaryText(
@@ -824,39 +977,43 @@ function sanitizeSummaryContent(
     : { value: safe.value, changed: safe.changed };
 }
 
+// A list or an entry the model got wrong is left out. An entry posing as another role rejects the
+// whole answer.
 function sanitizeSummaryItems(raw: unknown, redactor: Redactor): SanitizedSummaryItems | undefined {
-  if (!Array.isArray(raw)) {
-    return undefined;
-  }
-  const values: string[] = [];
-  const seen = new Set<string>();
-  let changed = raw.length > CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEMS;
-  for (const entry of raw) {
-    if (typeof entry !== "string") {
-      return undefined;
-    }
-    const safe = normalizeSummaryText(
-      entry,
-      redactor,
-      CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEM_CHARS,
-      false,
-    );
-    if (safe === undefined) {
-      return undefined;
-    }
+  if (!Array.isArray(raw)) return { values: [], changed: true };
+  const entries: readonly unknown[] = raw;
+  const values = new Set<string>();
+  let kept = 0;
+  let changed = false;
+  for (const entry of entries) {
+    if (values.size >= CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEMS) break;
+    const safe = sanitizeSummaryItem(entry, redactor);
+    if (safe === "pseudo-role") return undefined;
+    if (safe === undefined) continue;
     changed ||= safe.changed;
-    if (seen.has(safe.value)) {
-      changed = true;
-      continue;
-    }
-    seen.add(safe.value);
-    values.push(safe.value);
-    if (values.length >= CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEMS) {
-      changed ||= raw.length > values.length;
-      break;
-    }
+    values.add(safe.value);
+    kept += 1;
   }
-  return { values, changed };
+  // Fewer values than entries: something was left out, repeated or past the bound.
+  changed ||= values.size < entries.length || values.size < kept;
+  return { values: [...values], changed };
+}
+
+function sanitizeSummaryItem(
+  entry: unknown,
+  redactor: Redactor,
+): { readonly value: string; readonly changed: boolean } | "pseudo-role" | undefined {
+  if (typeof entry !== "string") return undefined;
+  const safe = normalizeSummaryText(
+    entry,
+    redactor,
+    CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_ITEM_CHARS,
+    false,
+  );
+  if (safe !== undefined) return safe;
+  return containsPseudoRoleMarker(stripUnsafeFormatChars(entry).normalize("NFKC"))
+    ? "pseudo-role"
+    : undefined;
 }
 
 function normalizeSummaryText(
@@ -869,24 +1026,28 @@ function normalizeSummaryText(
   if (redacted === undefined) {
     return undefined;
   }
-  if (redacted.includes("```")) {
-    return undefined;
-  }
-  const normalized = stripUnsafeFormatChars(redacted).normalize("NFKC").replace(/\r\n?/gu, "\n");
+  // A summary of a conversation about code keeps the code; only the fence that would open a block in
+  // a later prompt is taken apart.
+  const plain = stripUnsafeFormatChars(redacted).normalize("NFKC");
+  const normalized = plain.replace(/`{3,}/gu, "`").replace(/\r\n?/gu, "\n");
   const compacted = allowMultiline
     ? normalized
         .split("\n")
         .map((line) => line.replace(/\s+/gu, " ").trim())
         .filter((line) => line.length > 0)
-        .slice(0, 10)
         .join("\n")
     : normalized.replace(/\s+/gu, " ").trim();
   if (compacted.length === 0 || containsPseudoRoleMarker(compacted)) {
     return undefined;
   }
-  const clamped = clampText(compacted, maxChars);
+  const clamped = allowMultiline
+    ? wholeSentences(compacted, maxChars)
+    : clampText(compacted, maxChars);
   const changed =
-    redacted !== raw || stripUnsafeFormatChars(redacted) !== redacted || clamped !== compacted;
+    redacted !== raw ||
+    stripUnsafeFormatChars(redacted) !== redacted ||
+    plain.includes("```") ||
+    clamped !== compacted;
   return { value: clamped, changed };
 }
 
@@ -907,7 +1068,7 @@ function synthesizeSummaryContent(fields: {
   if (lines.length === 0) {
     return undefined;
   }
-  return clampText(lines.join("\n"), CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS);
+  return wholeSentences(lines.join("\n"), CONTEXT_COMPACTION_MODEL_SUMMARY_MAX_CHARS) || undefined;
 }
 
 function renderSummaryLine(label: string, values: readonly string[]): string | undefined {
@@ -1026,7 +1187,10 @@ function persistSummaryEnrichment(
       : undefined;
   if (modelSummary !== undefined && target !== undefined) {
     const current = target.record ?? record;
-    const enriched = { ...current, modelSummary: refreshedModelSummary(current, modelSummary) };
+    const enriched = {
+      ...current,
+      modelSummary: refreshedModelSummary(current, modelSummary, record.itemsBefore),
+    };
     const enrichedInput = {
       ...input,
       compaction: {
@@ -1042,15 +1206,28 @@ function persistSummaryEnrichment(
   }
 }
 
-function summaryTargetMatches(
+type SummaryDiscardReason =
+  "checkpoint-unreadable" | "history-changed" | "checkpoint-shorter" | "newer-summary";
+
+// A later turn only appends: the history revision stays, and a summary of the shorter prefix still
+// holds for the longer checkpoint that turn stored. It is discarded when the history itself changed,
+// the checkpoint no longer contains what it summarized, or a summary of as much is already there.
+function summaryDiscardReason(
   latest: ContextCompactionRecord | undefined,
   record: ContextCompactionRecord,
-): boolean {
+): SummaryDiscardReason | undefined {
+  if (latest === undefined) return undefined;
+  if (latest.conversationCoverage?.historyRevision !== record.conversationCoverage?.historyRevision)
+    return "history-changed";
+  if (latest.itemsBefore < record.itemsBefore) return "checkpoint-shorter";
+  return holdsAsMuch(latest, record) ? "newer-summary" : undefined;
+}
+
+function holdsAsMuch(latest: ContextCompactionRecord, record: ContextCompactionRecord): boolean {
+  const held = latest.modelSummary;
   return (
-    latest === undefined ||
-    (latest.itemsBefore === record.itemsBefore &&
-      isDeepStrictEqual(latest.conversationCoverage, record.conversationCoverage) &&
-      (latest.modelSummary?.status !== "valid" ||
-        isDeepStrictEqual(latest.modelSummary, record.modelSummary)))
+    held?.status === "valid" &&
+    !isDeepStrictEqual(held, record.modelSummary) &&
+    (held.coveredItems ?? latest.itemsBefore) >= record.itemsBefore
   );
 }

@@ -14,7 +14,7 @@
 // `readStagedPaths` additionally returns the staged relative paths, which stay inside the server for
 // scope inference and are never persisted into evidence.
 
-import { gitEnv } from "@oscharko-dev/keiko-git";
+import { gitEnv, HOOKS_OFF_SETTINGS } from "@oscharko-dev/keiko-git";
 import { createHash } from "node:crypto";
 import {
   isDenied,
@@ -41,7 +41,12 @@ import {
 } from "./exec.js";
 import type { GitWorktreeSnapshot } from "./git-mutation-preflight.js";
 import { eachInSequence } from "./sequential.js";
-import { CommandCancelledError, CommandDeniedError, CommandTimeoutError } from "./errors.js";
+import {
+  CommandCancelledError,
+  CommandCapacityError,
+  CommandDeniedError,
+  CommandTimeoutError,
+} from "./errors.js";
 import { isSafeGitRefName } from "./git-worktree-adapter.js";
 import type { GitStageFile } from "@oscharko-dev/keiko-workspace/internal/git-index";
 import type { GitHeadState } from "./git-head-state.js";
@@ -229,24 +234,34 @@ interface ReadContext {
 
 // #4068 (W7): Git for Windows opens no path of MAX_PATH or more unless core.longpaths is set, and a
 // status or diff read then exits 0 and simply leaves such a file out of the snapshot.
-const WINDOWS_LONG_PATH_CONFIG: Readonly<Record<string, string>> =
-  process.platform === "win32"
-    ? { GIT_CONFIG_COUNT: "3", GIT_CONFIG_KEY_2: "core.longpaths", GIT_CONFIG_VALUE_2: "true" }
-    : {};
+const READ_ONLY_SETTINGS: readonly (readonly [string, string])[] = [
+  ["core.fsmonitor", "false"],
+  ...HOOKS_OFF_SETTINGS,
+  ...(process.platform === "win32" ? [["core.longpaths", "true"] as const] : []),
+];
+
+// The same settings as `-c` would give, as environment entries for these reads.
+function asEnvironment(
+  settings: readonly (readonly [string, string])[],
+): Readonly<Record<string, string>> {
+  const env: Record<string, string> = { GIT_CONFIG_COUNT: String(settings.length) };
+  settings.forEach(([key, value], index) => {
+    env[`GIT_CONFIG_KEY_${String(index)}`] = key;
+    env[`GIT_CONFIG_VALUE_${String(index)}`] = value;
+  });
+  return env;
+}
+
+const READ_ONLY_CONFIG = asEnvironment(READ_ONLY_SETTINGS);
 
 function immutableReadPolicy(policy: SandboxPolicy): SandboxPolicy {
   return {
     ...policy,
     pinnedEnv: {
       ...policy.pinnedEnv,
-      GIT_CONFIG_COUNT: "2",
-      GIT_CONFIG_KEY_0: "core.fsmonitor",
-      GIT_CONFIG_VALUE_0: "false",
-      GIT_CONFIG_KEY_1: "core.hooksPath",
-      GIT_CONFIG_VALUE_1: process.platform === "win32" ? "NUL" : "/dev/null",
-      ...WINDOWS_LONG_PATH_CONFIG,
       GIT_NO_REPLACE_OBJECTS: "1",
       GIT_NO_LAZY_FETCH: "1",
+      ...READ_ONLY_CONFIG,
     },
   };
 }
@@ -675,6 +690,16 @@ async function runRead(
   return result.stdout;
 }
 
+// A refusal by Keiko's own command bound says nothing about the repository and goes up as itself.
+// Otherwise the cause tells a cancelled caller from a refused or failed start; the log carries its
+// class.
+function readSpawnError(argv: readonly string[], error: unknown): Error {
+  if (error instanceof CommandCapacityError) return error;
+  return new GitWorktreeReadError(`git ${argv[0] ?? "?"} failed to run`, "spawn-failed", {
+    cause: error,
+  });
+}
+
 async function runReadResult(
   ctx: ReadContext,
   argv: readonly string[],
@@ -712,10 +737,7 @@ async function runReadResult(
       runDeps,
     );
   } catch (error) {
-    // The cause tells a cancelled caller from a refused or failed start; the log carries its class.
-    throw new GitWorktreeReadError(`git ${argv[0] ?? "?"} failed to run`, "spawn-failed", {
-      cause: error,
-    });
+    throw readSpawnError(argv, error);
   }
   if (result.truncated)
     throw new GitWorktreeReadError("git inspection output was truncated", "truncated");
@@ -1884,7 +1906,8 @@ export async function readStagedConflictMarkerFileCount(
       },
       ctx.runDeps,
     );
-  } catch {
+  } catch (error) {
+    if (error instanceof CommandCapacityError) throw error;
     throw new GitWorktreeReadError("git diff --check failed to run");
   }
   // TRUNCATION FIRST, before the exit code is read — this reader FAILED OPEN without it, and it

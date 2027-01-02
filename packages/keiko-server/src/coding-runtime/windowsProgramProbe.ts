@@ -354,7 +354,8 @@ function recordProbe(probe: Pick<WindowsProbe, "correlationId">, code: string): 
   recordProgramFact(probe.correlationId, code, "routine");
 }
 
-// The shipped program is not the file in its place: a failure to look into, not an observation.
+// A program that is not the shipped one, or that Windows would not start: a failure to look into,
+// not an observation.
 function recordProgramRefusal(correlationId: string | undefined, code: string): void {
   recordProgramFact(correlationId, code, undefined);
 }
@@ -421,8 +422,14 @@ async function probeProgramOnce(
     child = probe.spawn();
   } catch (error) {
     const cause = error instanceof HelperNotCreated ? await error.creationError : error;
-    if (windowsCreationUnavailable(cause, "no-pid") && (probe.isRefusalCode?.(cause.code) ?? true))
+    if (
+      windowsCreationUnavailable(cause, "no-pid") &&
+      (probe.isRefusalCode?.(cause.code) ?? true)
+    ) {
+      // The verdict is closed; the system's code tells a block from a missing or locked file.
+      recordProgramRefusal(probe.correlationId, `NOT_CREATED${errorCodeSuffix(cause)}`);
       return "spawn-refused";
+    }
     throw cause;
   }
   trackCopy(probe.copyPath, child);

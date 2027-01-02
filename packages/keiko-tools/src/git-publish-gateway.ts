@@ -129,6 +129,9 @@ export type GitPublishRejectionReason =
   | "remote-unavailable"
   // The proxy or certificate settings for this address could not be used: nothing was started.
   | "transport-unavailable"
+  // The push ran out of time while Git was still waiting for the account's sign-in: the server asked
+  // for it and none had been sent, so a credential helper (a system window) had not answered.
+  | "sign-in-waiting"
   // The connection was there and ended before the server's answer: the push may have arrived, so it
   // is neither a refusal nor an outage, and nobody may be told that nothing was sent.
   | "no-answer"
@@ -148,6 +151,7 @@ export const GIT_PUBLISH_REJECTION_REASONS: readonly GitPublishRejectionReason[]
   "repository-not-found",
   "remote-unavailable",
   "transport-unavailable",
+  "sign-in-waiting",
   "no-answer",
   "unknown",
 ] as const;
@@ -308,6 +312,7 @@ const REJECTION_ERROR_CODE: Readonly<
   "repository-not-found": "provider-rejected",
   "remote-unavailable": "network-failure",
   "transport-unavailable": "precondition-failed",
+  "sign-in-waiting": "timeout",
   "no-answer": "network-failure",
   unknown: "provider-rejected",
 } as const;
@@ -334,6 +339,7 @@ const REJECTION_DISPOSITION: Readonly<
   "repository-not-found": "user-fixable",
   "remote-unavailable": "retryable",
   "transport-unavailable": "user-fixable",
+  "sign-in-waiting": "user-fixable",
   // Sending again before looking is the one wrong step: the person fetches first.
   "no-answer": "user-fixable",
   unknown: "user-fixable",
@@ -357,6 +363,7 @@ const REJECTION_ACTION_HINT: Readonly<
   "repository-not-found": undefined,
   "remote-unavailable": "retry",
   "transport-unavailable": undefined,
+  "sign-in-waiting": undefined,
   "no-answer": undefined,
   unknown: undefined,
 } as const;
@@ -543,6 +550,23 @@ export function buildUpstreamRead(sourceBranchName: string): GitUpstreamRead {
 
 export function buildReadPublishHostCredentials(): GitUpstreamRead {
   return { argv: HOST_CREDENTIAL_CONFIG_QUERY, commandRules: GIT_UPSTREAM_READ_COMMAND_RULES };
+}
+
+const REWRITTEN_ADDRESS_READ_RULES: readonly CommandRule[] = Object.freeze([
+  {
+    executable: "git",
+    allowedSubcommands: Object.freeze(["ls-remote"]),
+    valueFlags: Object.freeze(["-c"]),
+    denyFlags: Object.freeze(["-C", "--upload-pack", "--exec", "--config-env"]),
+  },
+]);
+
+/** Where Git would go for an address under the configuration in force; contacts no server. */
+export function buildReadRewrittenAddress(address: string): GitUpstreamRead {
+  return {
+    argv: ["ls-remote", "--get-url", "--", address],
+    commandRules: REWRITTEN_ADDRESS_READ_RULES,
+  };
 }
 
 const TRACKING_REF_UPDATE_RULES: readonly CommandRule[] = Object.freeze([

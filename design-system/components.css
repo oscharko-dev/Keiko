@@ -649,7 +649,7 @@
 }
 .c-composer textarea {
   display: block;
-  min-block-size: calc(3em + var(--space-3));
+  min-block-size: calc(3lh + var(--space-2));
   max-block-size: var(--composer-limit);
   field-sizing: content;
   width: 100%;
@@ -720,6 +720,12 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+/* A narrow row: Skills and Connectors wait behind the plus before the model's name shortens. */
+@media (max-width: 480px) {
+  .c-composer-bar .cmp-gives-way {
+    display: none;
+  }
+}
 .cmp-attachment {
   max-inline-size: 100%;
   margin-bottom: var(--space-3);
@@ -779,7 +785,7 @@
    up on its own, and opens its details on hover or focus. The needle and the
    filled share of the dial carry the level, so colour is never alone. */
 .c-speed {
-  --speed: var(--text-faint);
+  --speed: var(--text-secondary);
   --speed-fill: 0;
   --speed-turn: -120deg;
   position: relative;

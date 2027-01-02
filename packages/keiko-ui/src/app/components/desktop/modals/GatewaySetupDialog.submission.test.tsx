@@ -140,13 +140,16 @@ describe("GatewaySetupDialog explicit submission", () => {
     expect(setupGateway).not.toHaveBeenCalled();
   });
 
-  it("leaves Enter immediately after compositionend unhandled and accepts the next Enter", () => {
+  it("leaves Enter immediately after compositionend unhandled and accepts the next Enter", async () => {
     vi.useFakeTimers();
     const response = deferred<GatewaySetupResponse>();
     vi.mocked(setupGateway).mockReturnValue(response.promise);
     try {
-      render(<GatewaySetupDialog />);
+      await act(async () => {
+        render(<GatewaySetupDialog />);
+      });
       fillCredentials();
+      expect(screen.getByRole("button", { name: /test & save/i })).toBeEnabled();
       const token = screen.getByLabelText(/^api token/i);
       fireEvent.compositionEnd(token, { data: "候補" });
       const event = createEvent.keyDown(token, { key: "Enter", isComposing: false });
@@ -255,6 +258,7 @@ describe("GatewaySetupDialog explicit submission", () => {
   it("retains the token after local validation refuses a non-integer timeout", async () => {
     render(<GatewaySetupDialog />);
     fillCredentials();
+    await waitFor(() => expect(screen.getByRole("button", { name: /test & save/i })).toBeEnabled());
     fireEvent.change(screen.getByLabelText(/request timeout.*optional/i), {
       target: { value: "12.5" },
     });
@@ -281,12 +285,15 @@ describe("GatewaySetupDialog explicit submission", () => {
   });
 
   // FU-1220-11.17: a slow gateway check ran for a minute behind one unchanging line.
-  it("counts the waiting time of a slow connection check from ten seconds on", () => {
+  it("counts the waiting time of a slow connection check from ten seconds on", async () => {
     vi.useFakeTimers();
     try {
       vi.mocked(setupGateway).mockReturnValue(deferred<GatewaySetupResponse>().promise);
-      render(<GatewaySetupDialog />);
+      await act(async () => {
+        render(<GatewaySetupDialog />);
+      });
       fillCredentials();
+      expect(screen.getByRole("button", { name: /test & save/i })).toBeEnabled();
       fireEvent.click(screen.getByRole("button", { name: /test & save/i }));
       act(() => vi.advanceTimersByTime(9_000));
       expect(screen.queryByText(/waiting/i)).toBeNull();

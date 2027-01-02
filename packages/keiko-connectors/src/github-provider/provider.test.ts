@@ -496,19 +496,25 @@ const EVERYDAY_READS = [
 ])[];
 
 describe("GitHub everyday reads", () => {
-  it.each([
-    { ...PULL, id: 401, number: 41 },
-    { ...PULL, id: 401, pull_request: {} },
-    [PULL],
-    { ...PULL, id: 0 },
-  ])("refuses an issue detail response for another target or kind", async (body) => {
+  it.each([{ ...PULL, id: 401, number: 41 }, [PULL], { ...PULL, id: 0 }])(
+    "refuses an issue detail response for another target or kind",
+    async (body) => {
+      const f = fixture();
+      f.request.mockResolvedValueOnce(response(body));
+      const result = await tool(f, "github.issue").execute({ number: 42 }, context);
+      expect(result.data).toMatchObject({
+        outcome: "refused",
+        reason: "github-response-unavailable",
+      });
+      expect(result.data).not.toHaveProperty("items");
+    },
+  );
+  it("refuses a pull request body as an issue when the pull request read fails too", async () => {
     const f = fixture();
-    f.request.mockResolvedValueOnce(response(body));
+    f.request.mockResolvedValueOnce(response({ ...PULL, id: 401, number: 42, pull_request: {} }));
+    f.request.mockResolvedValueOnce({ ...response({}, 404), insideRepository: true });
     const result = await tool(f, "github.issue").execute({ number: 42 }, context);
-    expect(result.data).toMatchObject({
-      outcome: "refused",
-      reason: "github-response-unavailable",
-    });
+    expect(result.data).toMatchObject({ outcome: "refused", numberIs: "pull-request" });
     expect(result.data).not.toHaveProperty("items");
   });
   it.each(EVERYDAY_READS)("projects a scoped %s result", async (name, args, upstream, item) => {
@@ -1153,7 +1159,7 @@ describe("GitHub managed read refusals", () => {
     "projects %s HTTP %i with its closed reason and rule",
     async (name, status, headers, reason, facts) => {
       const f = fixture();
-      f.request.mockResolvedValueOnce({
+      f.request.mockResolvedValue({
         ...response({ message: "Synthetic upstream detail" }, status, { ...headers }),
         // Each of these reads names one item, which the transport records on its answer.
         insideRepository: true,
@@ -1168,7 +1174,9 @@ describe("GitHub managed read refusals", () => {
           ...facts,
         },
       });
-      expect(f.activity.recordRead).toHaveBeenCalledExactlyOnceWith(context.correlationId, name, {
+      // A pull request GitHub does not find is also tried as an issue, with a line of its own.
+      expect(f.activity.recordRead).toHaveBeenCalledTimes(status === 404 ? 2 : 1);
+      expect(f.activity.recordRead).toHaveBeenNthCalledWith(1, context.correlationId, name, {
         outcome: "refused",
         reason,
         hiddenContentCount: 0,
@@ -1189,14 +1197,16 @@ describe("GitHub managed read refusals", () => {
     async (name, args) => {
       const f = fixture();
       f.snapshot.at = undefined;
-      f.request.mockResolvedValueOnce({ ...response({}, 404), insideRepository: true });
+      f.request.mockResolvedValue({ ...response({}, 404), insideRepository: true });
       const result = await tool(f, name).execute(args, context);
       expect(result.data).toMatchObject({
         outcome: "refused",
         reason: "github-target-not-found",
         rule: GITHUB_READ_REFUSAL_RULES["github-target-not-found"],
       });
-      expect(f.activity.recordRead).toHaveBeenCalledExactlyOnceWith(
+      // A pull request number is also tried as an issue, and that read has its own line.
+      expect(f.activity.recordRead).toHaveBeenCalledTimes(name === "github.pull-request" ? 2 : 1);
+      expect(f.activity.recordRead).toHaveBeenCalledWith(
         context.correlationId,
         name,
         expect.objectContaining({ outcome: "refused", reason: "github-target-not-found" }),

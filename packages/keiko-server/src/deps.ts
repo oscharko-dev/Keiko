@@ -3205,6 +3205,8 @@ function buildCommandRunner(options: {
 // pattern buildCommandRunner uses, so every finished verification run writes a content-free audit
 // entry instead of running silently unaudited.
 function buildVerificationRunner(options: {
+  readonly uiDbPath: string;
+  readonly activityLog: ServerLogSink;
   readonly store: UiStore;
   readonly evidenceStore: EvidenceStore;
   readonly liveRedactor: Redactor;
@@ -3221,7 +3223,8 @@ function buildVerificationRunner(options: {
     pairingHold: options.pairingHold,
     // #4877: the dependency install reads the registry the person's npm configuration names,
     // through Keiko's own proxy, decided once per run by the central package-source resolution.
-    dependencyRegistry: () => verifierDependencyRegistry(options.env, egress()),
+    dependencyRegistry: () =>
+      verifierDependencyRegistry(options.env, egress(), { registryNotices: options }),
     // #4931: a Python check fetches its wheels from the index the person's pip or uv names.
     pythonSource: () => verifierPythonSource(options.env, egress()),
     evidenceStore: options.evidenceStore,
@@ -4353,6 +4356,7 @@ function buildUpdateRemediation(options: {
 }
 
 interface BuildPeripheralsArgs {
+  readonly registryDbPath: string;
   readonly options: BuildHandlerDepsOptions;
   readonly uiStore: UiStore;
   readonly pairingHold: PairingHold;
@@ -4948,6 +4952,8 @@ function buildPeripherals(args: BuildPeripheralsArgs): PeripheralManagers {
       resolveWorkspaceRootAccess: args.resolveWorkspaceRootAccess,
     }),
     verificationRunner: buildVerificationRunner({
+      uiDbPath: args.registryDbPath,
+      activityLog: args.options.activityLog ?? processServerLogSink(),
       store: args.uiStore,
       evidenceStore: args.evidenceStore,
       liveRedactor: args.liveRedactor,
@@ -5643,6 +5649,7 @@ function buildAssemblyPeripherals(
 ): PeripheralManagers {
   const resolveWorkspaceRootAccess = createWorkspaceRootAccessResolver(args.bundle);
   return buildPeripherals({
+    registryDbPath: args.resolvedUiDbPath,
     options: args.options,
     pairingHold: args.pairingHold,
     uiStore: args.bundle.uiStore,
@@ -5921,6 +5928,7 @@ function repositoryRelayDeps(
       upstream: egressRepositoryRelayUpstream(
         args.connectorEgress,
         args.options.activityLog ?? processServerLogSink(),
+        args.resolvedUiDbPath,
       ),
     },
   };

@@ -1,6 +1,7 @@
 // Cross-document embedding batches (#4780): many short documents share one embedding call, order
 // and per-document outcomes stay as before, and a document that cannot be embedded fails alone.
 
+import { runningDocumentName } from "./active-runs.js";
 import { describe, expect, it } from "vitest";
 
 import type { KnowledgeCapsuleId, KnowledgeSourceId } from "@oscharko-dev/keiko-contracts";
@@ -249,6 +250,19 @@ describe("runIndexingJob — cross-document embedding batches (#4780)", () => {
     expect(run.vectorCount).toBe(2);
     expect(run.statuses).toEqual(["extracted", "extracted"]);
     expect(run.logs.some((line) => line.op === "indexing.document.restored")).toBe(false);
+  });
+
+  it("names the first file of a shared call until the call's files are finished", async () => {
+    const named: (string | undefined)[] = [];
+    const recorded = recordingAdapter(() => {
+      named.push(runningDocumentName(CAPSULE_ID));
+      return undefined;
+    });
+    await indexFiles(shortFiles(6), recorded.adapter, { batchSize: 4 });
+
+    const first = Object.keys(shortFiles(6));
+    expect(named.filter((name) => name !== undefined)).toEqual([first[0], first[4]]);
+    expect(runningDocumentName(CAPSULE_ID)).toBeUndefined();
   });
 
   it("embeds many short documents in shared calls and keeps their order", async () => {

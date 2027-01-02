@@ -1,6 +1,6 @@
 {
   "name": "@oscharko-dev/keiko-ask-human-mcp",
-  "version": "1.17.0",
+  "version": "1.18.0",
   "private": true,
   "type": "module",
   "license": "Apache-2.0",
@@ -18,11 +18,11 @@
     "node": ">=26.13.1 <27"
   },
   "dependencies": {
-    "@oscharko-dev/keiko-activity-log": "1.17.0",
-    "@oscharko-dev/keiko-ask-human": "1.17.0",
-    "@oscharko-dev/keiko-contracts": "1.17.0",
-    "@oscharko-dev/keiko-mcp": "1.17.0",
-    "@oscharko-dev/keiko-security": "1.17.0"
+    "@oscharko-dev/keiko-activity-log": "1.18.0",
+    "@oscharko-dev/keiko-ask-human": "1.18.0",
+    "@oscharko-dev/keiko-contracts": "1.18.0",
+    "@oscharko-dev/keiko-mcp": "1.18.0",
+    "@oscharko-dev/keiko-security": "1.18.0"
   },
   "devDependencies": {
     "axe-core": "4.14.0",

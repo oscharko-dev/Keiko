@@ -134,6 +134,27 @@ function advance(mark: HTMLElement, row: HTMLElement): void {
 }
 
 /**
+ * "Read on" leaves the row once the end was in view. The row and with it the dock get shorter then,
+ * and in a low window the pinned answers would cover the lines that were read last.
+ */
+function useEndStaysInView(
+  held: boolean,
+  mark: RefObject<HTMLDivElement | null>,
+  row: RefObject<HTMLElement | null>,
+): void {
+  const wasHeld = useRef(held);
+  useLayoutEffect(() => {
+    const released = wasHeld.current && !held;
+    wasHeld.current = held;
+    const end = mark.current;
+    const answers = row.current;
+    if (!released || !end || !answers) return;
+    const covered = end.getBoundingClientRect().bottom - answers.getBoundingClientRect().top;
+    if (covered > 0) advance(end, answers);
+  }, [held, mark, row]);
+}
+
+/**
  * Whether the end of the card's text has been in view. Text that grows afterwards, or wraps longer in
  * a narrower window, has to be seen again.
  */
@@ -262,6 +283,7 @@ export function DecisionAnswers({
   const reportedPart = useContext(DiffShownValue);
   const part = reportedPart !== null && reportedPart.pages > 1 ? reportedPart : null;
   const held = useHeldAllow(gated, mark, row);
+  useEndStaysInView(held, mark, row);
   // Read when called: the row is attached after the effects of its children first ran.
   const focusAnswers = useCallback((): void => {
     row.current?.focus({ preventScroll: true });

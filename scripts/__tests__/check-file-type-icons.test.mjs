@@ -171,6 +171,10 @@ describe("one meaning per colour", () => {
     expect(glyphLines('<span data-licon="link"></span> Connect Jira')).toEqual([]);
     expect(glyphLines('<span data-licon="external"></span> export.ts')).toEqual([]);
     expect(glyphLines('<span data-mark="pod"></span> Knowledge Pod')).toEqual([]);
+    // A composer's own button is not beside the heading of the part that follows its form.
+    expect(glyphLines('<form><i data-licon="plug"></i></form>\n<h3>Coding Workbench</h3>')).toEqual(
+      [],
+    );
     expect(glyphForThingFindings("docs/a.html", '<i data-licon="code"></i> a.ts')).toEqual([]);
   });
 

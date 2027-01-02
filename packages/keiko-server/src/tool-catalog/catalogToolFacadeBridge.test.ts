@@ -53,6 +53,7 @@ import {
   type CanonicalCatalogFacadeBridgeInput,
 } from "./catalogToolFacadeBridge.js";
 import type { CatalogToolBudgetPort } from "./catalogToolPorts.js";
+import { GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { COMMAND_RUN_MAX_DURATION_MS } from "../command-wall-time.js";
 import {
   expectActivityLogProof,
@@ -960,6 +961,19 @@ it("gives an unstage proposal and its redemption the catalog budget of staging",
       proposalId: "unstage-1",
     }),
   ).toBeDefined();
+});
+
+// A search or a path discovery walks the whole project: 100,000 files need longer than the command
+// default. They wait for nobody, so they keep their place in the short lane.
+it("gives the workspace scans the long budget without moving them to the waiting lane", () => {
+  const searchRequest = COVERED.find((request) => request.action === "search");
+  if (searchRequest === undefined) throw new Error("Missing search request");
+  for (const request of [searchRequest, discoverRequest]) {
+    expect(openCodeCatalogSettlementBudgetMs(request)).toBe(
+      GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS,
+    );
+    expect(openCodeToolMayAwaitOperator(request)).toBe(false);
+  }
 });
 
 // Owner decision 2026-11-24: a governed command runs up to the command ceiling, so its settlement

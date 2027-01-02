@@ -1388,29 +1388,77 @@ describe("runCommand — timeout & cancellation (fake child)", () => {
     expect(await next).toBeDefined();
   });
 
-  it("denies a waiter whose freed slot the stall budget cannot fund", async () => {
-    const real = createWindowsTaskkillBudget();
-    let funded = true;
-    const budget: typeof real = {
-      ...real,
-      reserve: (slots) => (funded ? real.reserve(slots) : undefined),
-    };
+  // A finished tree kill leaves a little of the stall window spent. The three lifetime
+  // reservations need the whole window, so a free slot can be unfunded: that command waits.
+  it("makes a command wait for the stall budget while a slot is still free", async () => {
+    let elapsed = 0;
+    const budget = createWindowsTaskkillBudget();
     const capacity = createWindowsTerminationCapacity(
-      1,
-      () => "succeeded",
+      3,
+      () => {
+        elapsed += 200;
+        return "succeeded";
+      },
       undefined,
       undefined,
       budget,
+      () => elapsed,
     );
     const env: NodeJS.ProcessEnv = { SystemRoot: String.raw`C:\Windows` };
-    const held = capacity.reserve(env);
-    const waiting = capacity.acquire?.(env, controller().signal, 60_000);
+    const stopped = capacity.reserve(env);
+    stopped?.kill(4242, env);
+    stopped?.release();
+    const first = capacity.reserve(env);
+    const second = capacity.reserve(env);
+    expect(capacity.reserve(env)).toBeUndefined();
+    let admitted = false;
+    const third = capacity.acquire?.(env, controller().signal, 60_000).then((r) => {
+      admitted = r !== undefined;
+      return r;
+    });
+    await new Promise((resolve) => setImmediate(resolve));
+    expect(admitted).toBe(false);
 
-    funded = false;
-    held?.release();
-    expect(await waiting).toBeUndefined();
-    funded = true;
-    expect(capacity.reserve(env)).toBeDefined();
+    first?.release();
+    expect(await third).toBeDefined();
+    expect(admitted).toBe(true);
+    second?.release();
+  });
+
+  it("keeps a waiter whose freed slot cannot be funded yet, and admits it after the window", async () => {
+    vi.useFakeTimers();
+    try {
+      let now = 0;
+      let elapsed = 0;
+      const budget = createWindowsTaskkillBudget(() => now);
+      // Five stops that each ran into the taskkill bound: the window has no reservation left.
+      for (let index = 0; index < 5; index += 1) {
+        expect(budget.tryConsume()).toBe(true);
+        budget.refund(0);
+      }
+      const capacity = createWindowsTerminationCapacity(
+        3,
+        () => "succeeded",
+        undefined,
+        undefined,
+        budget,
+        () => (elapsed += 1),
+      );
+      const env: NodeJS.ProcessEnv = { SystemRoot: String.raw`C:\Windows` };
+      let admitted = false;
+      const waiting = capacity.acquire?.(env, controller().signal, 120_000).then((r) => {
+        admitted = r !== undefined;
+        return r;
+      });
+      await vi.advanceTimersByTimeAsync(0);
+      expect(admitted).toBe(false);
+
+      now = 60_000;
+      await vi.advanceTimersByTimeAsync(60_000);
+      expect(await waiting).toBeDefined();
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it("rejects the waiter, not the releasing command, when a queued admission throws", async () => {

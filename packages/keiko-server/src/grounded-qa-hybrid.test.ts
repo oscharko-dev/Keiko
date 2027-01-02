@@ -2769,6 +2769,34 @@ describe("hybrid bounded citation repair", () => {
     },
   );
 
+  // Customer path with a local Gemma: told to cite "its [n] marker and source label", the model
+  // wrote `[1, Lastenheft]`, and a correct answer showed no source at all.
+  it("counts a marker that repeats its own source's name, without a repair call", async () => {
+    const sink = createBufferedServerLogSink();
+    setServerLogger(createServerLogger({ sink, level: "info" }));
+    const { calls, answer } = await repairAsk("unused", false, {
+      original: "The implementation works [1, Repair A Docs].",
+    });
+    expect(calls).toHaveLength(1);
+    expect(answer.content).toBe("The implementation works [1].");
+    expect(answer.knowledgeCitations).toHaveLength(1);
+    const prompt = calls[0]?.messages.map((message) => message.content).join("\n") ?? "";
+    expect(prompt).toContain("Never put a source name inside the brackets.");
+    expect(prompt).not.toContain("marker and source label");
+    const numeric = sink.events.find(
+      (event) =>
+        event.op === "search.citations.reconciled" && event.extra?.citationKind === "numeric",
+    );
+    expect(numeric?.extra).toMatchObject({ namedMarkerCount: 1, outcome: "cited" });
+  });
+
+  it("does not count a marker that names another source", async () => {
+    const { answer } = await repairAsk("The implementation works [1, Repair B Docs].", false, {
+      original: "The implementation works [1, Repair B Docs].",
+    });
+    expect(answer.knowledgeCitations).toEqual([]);
+  });
+
   it("rejects an invented numeric source after exactly one repair", async () => {
     const { calls, answer } = await repairAsk("The implementation works [99].", true);
     expect(calls).toHaveLength(2);
@@ -4029,10 +4057,13 @@ describe("AC5 routing — single connector must route to handleLocalKnowledgeGro
       const modelPrompts: string[] = [];
       const fakeModelPort: ModelPort = {
         call: (request) => {
-          modelPrompts.push(request.messages.map((message) => message.content).join("\n"));
+          const prompt = request.messages.map((message) => message.content).join("\n");
+          modelPrompts.push(prompt);
+          // As Gemma does: the source's name inside the marker.
+          const label = /^\[1\] (.+)$/mu.exec(prompt)?.[1] ?? "";
           return Promise.resolve({
             modelId: CHAT_MODEL,
-            content: "Local knowledge answer [1].",
+            content: `Local knowledge answer [1, ${label}].`,
             finishReason: "stop" as const,
             toolCalls: [],
             structuredOutput: null,
@@ -4126,6 +4157,9 @@ describe("AC5 routing — single connector must route to handleLocalKnowledgeGro
 
       // Type narrowing confirms we got the right answer shape (throws if wrong groundingKind)
       const lkAnswer = asLocalKnowledge(answer);
+      // The named marker is plain and counts as a citation of this source.
+      expect(lkAnswer.content).toContain("Local knowledge answer [1].");
+      expect(lkAnswer.citations).toHaveLength(1);
       assertKnowledgeSkill(
         answer,
         modelPrompts,

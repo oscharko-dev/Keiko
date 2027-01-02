@@ -25,6 +25,7 @@ import {
   chatSkillBlocksSend,
   expectedMarkdownSkillSelection,
 } from "../hooks/useChatMarkdownSkill";
+import { ComposerBar } from "../composer/ComposerBar";
 import { ApiError } from "@/lib/api";
 import { inspectBrowserApprovals } from "@/lib/browser-approval-api";
 import { carryMarkdownSkillRefusal } from "@/lib/markdown-skill-refusal";
@@ -119,6 +120,29 @@ async function openSkill(dialog: HTMLElement, name = DOCUMENT.name): Promise<voi
 }
 
 describe("Chat Markdown skill controls", () => {
+  it("stands as an icon in the composer's row and hands focus to the chosen chip", async () => {
+    vi.mocked(api.fetchMarkdownSkills).mockResolvedValue([DOCUMENT]);
+    vi.mocked(api.changeMarkdownSkillSelection).mockResolvedValue(SELECTED);
+    const user = userEvent.setup();
+    render(
+      <ComposerBar actions={1}>
+        <Harness />
+      </ComposerBar>,
+    );
+    const button = screen.getByRole("button", { name: "Skills" });
+    expect(button.querySelector("svg")).not.toBeNull();
+    await user.click(button);
+    const dialog = await screen.findByRole("dialog");
+    await user.click(await within(dialog).findByRole("button", { name: "Use in this chat" }));
+    await within(dialog).findByRole("button", { name: "Active in this chat" });
+    await user.keyboard("{Escape}");
+    await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    // The icon button left the row with the choice; the chip that replaced it takes the focus.
+    await waitFor(() =>
+      expect(screen.getByRole("button", { name: /^Boundary review/u })).toHaveFocus(),
+    );
+  });
+
   // #4173: a business user could not tell chat skills from the project lead's Jira templates.
   it("lists Jira templates in their own section and lets each row put one into the chat", async () => {
     const template = { ...DOCUMENT, id: "epic-template", name: "Epic template" };

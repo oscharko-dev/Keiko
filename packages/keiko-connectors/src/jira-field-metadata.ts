@@ -190,12 +190,15 @@ export function projectJiraFieldReference(value: unknown): JiraFieldReference | 
   if (boundedText(label, 256)) result.label = label;
   return result;
 }
-function allowedReferences(value: unknown): readonly JiraFieldReference[] | undefined {
+function allowedReferences(
+  value: unknown,
+  project: (entry: unknown) => JiraFieldReference | undefined = projectJiraFieldReference,
+): readonly JiraFieldReference[] | undefined {
   const values = asArray(value);
   if (values === undefined || values.length > 500) return undefined;
   const result: JiraFieldReference[] = [];
   for (const value of values) {
-    const candidate = projectJiraFieldReference(value);
+    const candidate = project(value);
     if (candidate === undefined) return undefined;
     result.push(candidate);
   }
@@ -248,13 +251,28 @@ function metadataField(value: unknown): JiraFieldMetadata | undefined {
   return metadataFieldDetails(raw.fieldId, raw.name, raw.required, raw);
 }
 export const EPIC_LINK_FIELD_TYPE = "com.pyxis.greenhopper.jira:gh-epic-link";
+function sprintChoice(value: unknown): JiraFieldReference | undefined {
+  const raw = asRecord(value);
+  const id = raw?.id;
+  const name = raw?.name;
+  if (!boundedText(name, 256)) return undefined;
+  if (typeof id === "number" && Number.isSafeInteger(id) && id > 0)
+    return { id: String(id), label: name };
+  return boundedText(id, 256) ? { id, label: name } : undefined;
+}
+
 /** A child belongs only to its own parent. Display facts never admit an extra write identity. */
 function reviewMetadata(
   definition: Pick<JiraFieldMetadata, "kind" | "allowedValues">,
   schema: Record<string, unknown>,
   values: unknown,
-): Pick<JiraFieldMetadata, "sprintReference" | "allowedValues"> {
-  if (schema.custom === "com.pyxis.greenhopper.jira:gh-sprint") return { sprintReference: true };
+): Pick<JiraFieldMetadata, "sprintReference" | "reviewChoices" | "allowedValues"> {
+  if (schema.custom === "com.pyxis.greenhopper.jira:gh-sprint") {
+    const reviewChoices = allowedReferences(values, sprintChoice);
+    return reviewChoices === undefined
+      ? { sprintReference: true }
+      : { sprintReference: true, reviewChoices };
+  }
   if (!isCascading(schema) || !Array.isArray(values) || !definition.allowedValues) return {};
   return {
     allowedValues: definition.allowedValues.map((parent, index) => {

@@ -162,7 +162,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.git.uncounted":
     "nicht committete Dateien konnten nicht gezählt werden",
   "codingWorkbench.turnSummary.git.unreadable":
-    "Git hat nicht geantwortet, der Commit-Stand ist unbekannt.",
+    "Keiko konnte den Commit-Stand nicht prüfen. Öffne Git, um den aktuellen Branch zu prüfen.",
   "codingWorkbench.turnSummary.check": "Prüfung",
   "codingWorkbench.turnSummary.checkPassed": "{verifier} bestanden",
   "codingWorkbench.turnSummary.checkFailed": "{verifier} fehlgeschlagen",
@@ -817,8 +817,8 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.authority.error.persist":
     "Die Rechte konnten nicht gespeichert werden. Die vorherige Auswahl bleibt aktiv.",
   "codingWorkbench.composer.place.fromBranch": "von {branch}",
-  "codingWorkbench.composer.place.show": "Projekt, Ort und Branch zeigen",
-  "codingWorkbench.composer.place.hide": "Projekt, Ort und Branch ausblenden",
+  "codingWorkbench.composer.place.more": "Mehr",
+  "codingWorkbench.composer.place.moreBranch": "Mehr. Branch: {branch}",
   "codingWorkbench.composer.agent.label": "Was Keiko tut",
   "codingWorkbench.composer.agent.build": "Bauen",
   "codingWorkbench.composer.agent.plan": "Planen",
@@ -1411,7 +1411,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.setupHint.memory-refused.title":
     "Gespeicherte Modelleinstellungen nicht verwendet",
   "codingWorkbench.setupHint.memory-refused.body":
-    "Die Berechtigungen der Datei lassen andere sie ändern oder hindern Keiko daran, sie zu öffnen. Darum hat Keiko sie nicht verändert. Stelle eine vertrauenswürdige Sicherung samt Berechtigungen wieder her und starte Keiko neu. Oder sorge dafür, dass nur du den Ordner ändern kannst, und aktiviere dann ein Modell neu.",
+    "Keiko kann die gespeicherte Datei nicht verwenden, denn sie gehört nicht deinem Konto, andere können sie ändern oder Keiko kann sie nicht öffnen. Das kann passieren, wenn Keiko als Administrator gestartet wurde. Keiko hat sie nicht verändert. Aktiviere ein Modell neu. Keiko behält die alte Datei neben der neuen.",
   "codingWorkbench.setupHint.choose-model.title": "Richte ein Modell ein, um loszulegen",
   "codingWorkbench.setupHint.choose-model.body":
     "Keiko braucht ein Modell aus deinem Gateway, bevor es mit Code arbeiten kann.",
@@ -2265,6 +2265,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.activity.returnedPaths": "Zurückgegebene Pfade: {count}",
   "codingWorkbench.activity.memoryRecallCount": "Zurückgegebene Erinnerungen: {count}.",
   "codingWorkbench.activity.memoryRecallNone": "Es wurde keine Erinnerung zurückgegeben.",
+  "codingWorkbench.activity.editBusy":
+    "Die Datei ist belegt. Schließe andere Programme, die die Datei verwenden, und versuche es erneut.",
+  "codingWorkbench.activity.editUnknown":
+    "Die Änderung ist fehlgeschlagen. Schließe andere Programme, die die Datei verwenden, prüfe die Schreibrechte und versuche es erneut.",
   "codingWorkbench.activity.editRefusalNotUtf8":
     "Die Datei blieb unverändert. Prüfe, ob sie als UTF-8-Text gespeichert ist.",
   "codingWorkbench.activity.editRefusal.DIRTY":

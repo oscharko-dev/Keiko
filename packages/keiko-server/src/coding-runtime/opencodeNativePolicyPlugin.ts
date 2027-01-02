@@ -18,6 +18,8 @@ import { GITHUB_NATIVE_CALL_FIELD, GITHUB_NATIVE_WRITE_ACTIONS } from "./codingG
 export const OPENCODE_NATIVE_POLICY_ACTION = "native-policy";
 export const OPENCODE_NATIVE_POLICY_MAX_RESOURCES = 64;
 export const OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS = 2_048;
+/** The longest shell line the plugin sends whole; a longer one is sent empty and refused. */
+export const OPENCODE_NATIVE_POLICY_MAX_SHELL_LINE_CHARS = 16_384;
 export const OPENCODE_NATIVE_POLICY_MAX_RESPONSE_BYTES = 64 * 1_024;
 export const OPENCODE_NATIVE_POLICY_MAX_MESSAGE_CHARS = 1_024;
 /**
@@ -225,6 +227,7 @@ function pluginConstantsSource(programReviewed: boolean): readonly string[] {
     `const ACTION = ${JSON.stringify(OPENCODE_NATIVE_POLICY_ACTION)};`,
     `const MAX_RESOURCES = ${String(OPENCODE_NATIVE_POLICY_MAX_RESOURCES)};`,
     `const MAX_RESOURCE_CHARS = ${String(OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS)};`,
+    `const MAX_SHELL_LINE_CHARS = ${String(OPENCODE_NATIVE_POLICY_MAX_SHELL_LINE_CHARS)};`,
     `const MAX_RESPONSE_BYTES = ${String(OPENCODE_NATIVE_POLICY_MAX_RESPONSE_BYTES)};`,
     `const MAX_MESSAGE_CHARS = ${String(OPENCODE_NATIVE_POLICY_MAX_MESSAGE_CHARS)};`,
     `const WAIT_MS = ${String(OPENCODE_NATIVE_POLICY_WAIT_MS)};`,
@@ -243,7 +246,7 @@ function pluginConstantsSource(programReviewed: boolean): readonly string[] {
     ...managementSource(),
     ...metadataPathSource(),
     ...editNoteSource(),
-    ...windowsShellSource(),
+    ...shellCallSource(),
     ...policyResourceSource(),
     "function source(value) {",
     '  if (!value || typeof value !== "object" || value.type !== "tool") return null;',
@@ -334,18 +337,18 @@ function editNoteSource(): readonly string[] {
   ];
 }
 
-function windowsShellSource(): readonly string[] {
+function shellCallSource(): readonly string[] {
   return [
-    "// Windows: the whole line and directory of a shell call, which the permission question leaves out.",
+    "// The whole line and directory of a shell call: the permission question names only parts of it.",
     "const SHELL_CALLS = new Map();",
     "function noteShellCall(event) {",
-    '  if (process.platform !== "win32" || event.tool !== "shell" || !event.input) return;',
+    '  if (event.tool !== "shell" || !event.input) return;',
     "  const key = callKey(event.sessionID, event.messageID, event.id);",
     "  const seen = SHELL_CALLS.get(key) ?? { lines: new Set(), directories: new Set() };",
     "  const { command, workdir } = event.input;",
-    "  // What cannot be sent whole is sent as an empty line, which nothing judges: the call asks.",
+    "  // What cannot be sent whole is sent as an empty line, which the policy refuses.",
     '  const directory = typeof workdir === "string" ? workdir : "";',
-    '  const whole = typeof command === "string" && command.length <= MAX_RESOURCE_CHARS && directory.length <= MAX_RESOURCE_CHARS;',
+    '  const whole = typeof command === "string" && command.length <= MAX_SHELL_LINE_CHARS && directory.length <= MAX_RESOURCE_CHARS;',
     '  seen.lines.add(whole ? command : "");',
     '  seen.directories.add(whole ? directory : "");',
     "  remember(SHELL_CALLS, key, seen);",

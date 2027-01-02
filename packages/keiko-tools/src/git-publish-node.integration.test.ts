@@ -15,11 +15,13 @@ import { once } from "node:events";
 import {
   appendFileSync,
   chmodSync,
+  existsSync,
   mkdirSync,
   mkdtempSync,
   readFileSync,
   realpathSync,
   rmSync,
+  utimesSync,
   writeFileSync,
 } from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
@@ -29,6 +31,7 @@ import { buildGitDeliveryEvidenceRecord } from "./git-mutation-evidence.js";
 import { GIT_MUTATION_ALLOWED_SUBCOMMANDS } from "./git-mutation-adapter.js";
 import { readGitWorktreeSnapshot } from "./git-worktree-snapshot-node.js";
 import { createNodeGitPublishAdapter } from "./git-publish-node.js";
+import { createNodeGitWorktreeAdapter } from "./git-worktree-adapter.js";
 import { defaultResolveExecutable, nodeSpawnFn, type SpawnFn } from "./exec.js";
 import { GOVERNED_GIT_REMOTE_SANDBOX_POLICY } from "./types.js";
 import { prepareGitHubPushAuthentication } from "./git-push-cli-regression/_support.js";
@@ -756,12 +759,13 @@ it("keeps the no-connection verdict with a one-character proxy login", async () 
         process.execPath,
         [
           "-e",
-          "process.stderr.write('fatal: Failed to connect to forge.invalid');process.exitCode=1;",
+          // A verdict that is not the fallback, spelt with both login characters.
+          "process.stderr.write('fatal: server certificate verification failed for x509');process.exitCode=1;",
         ],
         options,
       ),
   }).publish(pushCommand());
-  expect(attempt.rejectionReason).toBe("remote-unavailable");
+  expect(attempt.rejectionReason).toBe("certificate-not-trusted");
 });
 
 it("names unusable proxy settings, never an unreachable server", async () => {
@@ -1325,7 +1329,7 @@ describe("governed remote publish (Node) — production push spawn contract (#46
     expect(recorder.pushes).toHaveLength(1);
     expectGovernedPush(recorder.pushes[0], environment);
     expect(recorder.pushes[0]?.args.slice(-2)).toEqual([
-      "keiko-publish",
+      expect.stringMatching(/^keiko-publish-[0-9a-f-]{36}$/u),
       `${command.verifiedCommitSha}:refs/heads/feat/x`,
     ]);
   });
@@ -1384,5 +1388,306 @@ describe("governed remote publish (Node) — production push spawn contract (#46
     expect(push?.env.NO_PROXY).toBe("intranet.example");
     expect(push?.env.GIT_DIR).toBeDefined();
     expect(push?.env.GIT_DIR).not.toBe("/elsewhere");
+  });
+});
+
+// The account's own credential helper may carry its secret in the helper line itself. Keiko reads that
+// line to hand it to the push: Git must get it unchanged, and nothing Keiko reports may contain it.
+describe("governed remote publish (Node) — a credential helper that holds its secret", () => {
+  const destination = "https://git.example.invalid/team/repo.git";
+  const secret = `ghp_${"k".repeat(36)}`;
+  const helper = `!f() { echo username=x; echo password=${secret}; }; f`;
+
+  type Receiver = "accepts" | "is-gone" | "cannot-start" | "has-too-many-helpers";
+
+  // Everything the adapter hands its owner about a failure, with what a logger would read of it.
+  function described(error: unknown): string {
+    if (!(error instanceof Error)) return JSON.stringify(error);
+    return [error.message, error.stack, described(error.cause), JSON.stringify(error)].join("\n");
+  }
+
+  async function publishWithHelper(receiver: Receiver): Promise<{
+    readonly pushArguments: readonly string[];
+    readonly reported: string;
+    readonly outcome: string;
+  }> {
+    const home = join(work, "..", "home");
+    mkdirSync(home);
+    const config = join(home, ".gitconfig");
+    git(work, ["config", "--file", config, "credential.helper", helper]);
+    if (receiver === "has-too-many-helpers") {
+      // More entries than Keiko accepts: it refuses the listing, which holds the secret.
+      for (let index = 0; index < 130; index += 1)
+        git(work, ["config", "--file", config, "--add", "credential.helper", helper]);
+    }
+    git(work, ["remote", "set-url", "origin", destination]);
+    const terminations: CommandTerminationEvidence[] = [];
+    const failures: string[] = [];
+    let pushArguments: readonly string[] = [];
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "", HOME: home, USERPROFILE: home },
+      onTerminated: (evidence) => {
+        terminations.push(evidence);
+      },
+      onPreparationFailure: (error) => {
+        failures.push(described(error));
+      },
+      onUpstreamTrackingFailure: () => {
+        failures.push("upstream tracking");
+      },
+      spawn: (command, args, options) => {
+        if (!args.includes("push")) return nodeSpawnFn(command, args, options);
+        pushArguments = [...args];
+        if (receiver === "cannot-start") throw new Error(`spawn failed: ${args.join(" ")}`);
+        const target = receiver === "accepts" ? remote : join(work, "..", "missing.git");
+        return nodeSpawnFn(
+          command,
+          args.map((arg) => arg.replace(destination, target)),
+          options,
+        );
+      },
+    });
+    const result = await adapter.publish(pushCommand({ setUpstreamTracking: true }));
+    return {
+      pushArguments,
+      reported: JSON.stringify([result, terminations, failures]),
+      outcome: result.outcome,
+    };
+  }
+
+  it(
+    "hands Git the helper line unchanged",
+    async () => {
+      const { pushArguments, outcome } = await publishWithHelper("accepts");
+      expect(pushArguments).toContain(`credential.helper=${helper}`);
+      expect(outcome).toBe("succeeded");
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
+  it.each(["accepts", "is-gone", "cannot-start"] as const)(
+    "reports nothing of the secret when the receiver %s",
+    async (receiver) => {
+      const { pushArguments, reported } = await publishWithHelper(receiver);
+      expect(pushArguments.join(" ")).toContain(secret);
+      expect(reported).not.toContain(secret);
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
+  it(
+    "reports nothing of the secret when it refuses the helper listing",
+    async () => {
+      const { pushArguments, reported, outcome } = await publishWithHelper("has-too-many-helpers");
+      expect(pushArguments).toEqual([]);
+      expect(outcome).toBe("failed");
+      expect(reported).toContain("git-publish-credential-config-unavailable");
+      expect(reported).not.toContain(secret);
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+});
+
+// A push that runs out of time while Git waits for the account's sign-in (a keychain window nobody
+// answers) is not a network fault, and Keiko must not send the person looking at their network.
+describe("governed remote publish (Node) — a push that ran out of time", () => {
+  async function timedOutPush(asksForSignIn: boolean): Promise<unknown> {
+    const server = createServer((_request, response) => {
+      // A server that asks for a sign-in, or one that never answers.
+      if (!asksForSignIn) return;
+      response.writeHead(401, { "WWW-Authenticate": 'Basic realm="git"' });
+      response.end();
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    try {
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("no port");
+      const home = join(work, "..", "home");
+      mkdirSync(home);
+      // A helper that waits like a system window nobody answers.
+      const helper = "!f() { sleep 60; }; f";
+      git(work, ["config", "--file", join(home, ".gitconfig"), "credential.helper", helper]);
+      git(work, ["remote", "set-url", "origin", `http://127.0.0.1:${String(address.port)}/r.git`]);
+      const adapter = createNodeGitPublishAdapter({
+        workspace: info,
+        processEnv: {
+          PATH: process.env.PATH ?? "",
+          HOME: home,
+          USERPROFILE: home,
+          NO_PROXY: "127.0.0.1",
+        },
+        timeoutMs: 5_000,
+      });
+      return await adapter.publish(pushCommand());
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+
+  it(
+    "names the sign-in when the server asked for one and none was sent",
+    async () => {
+      expect(await timedOutPush(true)).toMatchObject({
+        outcome: "failed",
+        errorCode: "timeout",
+        rejectionReason: "sign-in-waiting",
+      });
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+
+  it(
+    "still names the network when the server never answered",
+    async () => {
+      expect(await timedOutPush(false)).toMatchObject({
+        outcome: "failed",
+        errorCode: "timeout",
+        rejectionReason: "remote-unavailable",
+      });
+    },
+    GIT_INTEGRATION_TIMEOUT_MS,
+  );
+});
+
+describe("the account's own Git file on a push without a connection (#5062)", () => {
+  async function pushWith(
+    settings: string,
+    stored?: string,
+  ): Promise<{ result: unknown; seen: string }> {
+    const server = createServer((request, response) => {
+      void serveProtectedGit(request, response).catch(() => response.destroy());
+    });
+    server.listen(0, "127.0.0.1");
+    await once(server, "listening");
+    const address = server.address();
+    if (address === null || typeof address === "string") throw new Error("Missing port");
+    const url = `http://127.0.0.1:${String(address.port)}/remote.git`;
+    git(work, ["remote", "set-url", "origin", stored ?? url]);
+    const account = join(work, "..", "account");
+    mkdirSync(account);
+    const seen = join(account, "seen");
+    const { username, password } = FIXTURE_ACCOUNT;
+    // The leading empty helper keeps every helper of the host out of the test.
+    writeFileSync(
+      join(account, ".gitconfig"),
+      `[probe]\n mark = own-file\n[credential]\n useHttpPath = true\n helper =\n helper = "!f() { { echo $1; cat; git config --get probe.mark; } >> '${seen}'; echo username=${username}; echo password=${password}; }; f"\n${settings.replaceAll("URL", url).replaceAll("BASE", url.replace("remote.git", ""))}`,
+    );
+    try {
+      const result = await createNodeGitPublishAdapter({
+        workspace: info,
+        processEnv: { PATH: process.env.PATH ?? "", HOME: account },
+        transport: { systemFile: join(account, "system") },
+      }).publish(pushCommand());
+      return { result, seen: existsSync(seen) ? readFileSync(seen, "utf8") : "" };
+    } finally {
+      server.closeAllConnections();
+      server.close();
+    }
+  }
+
+  it("hands the helper the path and lets it read the file", async () => {
+    const { result, seen } = await pushWith("");
+    expect(result).toMatchObject({ outcome: "succeeded" });
+    expect(seen).toContain("path=remote.git");
+    expect(seen).toContain("own-file");
+  });
+
+  const alias = '[url "BASE"]\n insteadOf = forge:\n';
+
+  it("rewrites the stored address once, as Git does", async () => {
+    const other = '[url "http://127.0.0.1:1/"]\n insteadOf = http://127.0.0.1:\n';
+    const { result } = await pushWith(alias + other, "forge:remote.git");
+    expect(result).toMatchObject({ outcome: "succeeded" });
+  });
+
+  it("stops where the file would rewrite the admitted address again", async () => {
+    const other = '[url "http://127.0.0.1:1/elsewhere"]\n insteadOf = URL\n';
+    const { result, seen } = await pushWith(alias + other, "forge:remote.git");
+    expect(result).toMatchObject({ outcome: "failed", rejectionReason: "transport-unavailable" });
+    expect(seen).toBe("");
+  });
+
+  it("never follows a redirect although the file asks for it", async () => {
+    const elsewhere: string[] = [];
+    const other = createServer((request, response) => {
+      elsewhere.push(request.url ?? "");
+      response.writeHead(403).end();
+    });
+    const redirecting = createServer((request, response) => {
+      const address = other.address();
+      const port = typeof address === "object" && address !== null ? address.port : 0;
+      response.writeHead(301, { Location: `http://127.0.0.1:${String(port)}${request.url ?? ""}` });
+      response.end();
+    });
+    other.listen(0, "127.0.0.1");
+    redirecting.listen(0, "127.0.0.1");
+    await Promise.all([once(other, "listening"), once(redirecting, "listening")]);
+    const address = redirecting.address();
+    if (address === null || typeof address === "string") throw new Error("Missing port");
+    const url = `http://127.0.0.1:${String(address.port)}/remote.git`;
+    try {
+      const { result } = await pushWith(`[http "${url}"]\n followRedirects = true\n`, url);
+      expect(result).toMatchObject({ outcome: "failed" });
+      expect(elsewhere).toEqual([]);
+    } finally {
+      other.close();
+      redirecting.close();
+    }
+  });
+
+  it("sends and runs nothing the file's push habits ask for", async () => {
+    const { result } = await pushWith(
+      "[push]\n pushOption = merge_request.create\n gpgSign = true\n followTags = true\n",
+    );
+    expect(result).toMatchObject({ outcome: "succeeded" });
+  });
+
+  it("runs no hook the file defines", async () => {
+    const marker = join(work, "..", "hook-ran");
+    const { result } = await pushWith(
+      `[hook "probe"]\n event = pre-push\n command = touch '${marker}'\n`,
+    );
+    expect(result).toMatchObject({ outcome: "succeeded" });
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("a snapshot read and hooks from Git configuration", () => {
+  it("runs none", async () => {
+    const marker = join(work, "..", "snapshot-hook-ran");
+    git(work, ["config", "hook.probe.event", "post-index-change"]);
+    git(work, ["config", "hook.probe.command", `touch '${marker}' #`]);
+    utimesSync(join(work, "a.txt"), new Date(2020, 0, 1), new Date(2020, 0, 1));
+    await readGitWorktreeSnapshot({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+    });
+    expect(existsSync(marker)).toBe(false);
+  });
+});
+
+describe("a new task worktree and hooks of the repository", () => {
+  it("runs neither a folder hook nor one from Git configuration", async () => {
+    const folder = join(work, "..", "folder-hook-ran");
+    const configured = join(work, "..", "config-hook-ran");
+    writeFileSync(join(work, ".git", "hooks", "post-checkout"), `#!/bin/sh\ntouch '${folder}'\n`, {
+      mode: 0o755,
+    });
+    git(work, ["config", "hook.probe.event", "reference-transaction"]);
+    git(work, ["config", "hook.probe.command", `touch '${configured}' #`]);
+    const added = await createNodeGitWorktreeAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+    }).addWorktree({
+      worktreePath: join(work, "..", "task"),
+      taskBranch: "task/one",
+      baseRef: "feat/x",
+    });
+    expect(added.ok).toBe(true);
+    expect(existsSync(folder)).toBe(false);
+    expect(existsSync(configured)).toBe(false);
   });
 });

@@ -147,14 +147,14 @@ describe("Coding Workbench composer", () => {
   });
 
   it.each([
-    ["governed-assist", "M16.4 6.5"],
-    ["supervised-coding", "M2.5 12S6 5.5"],
-    ["autonomous-delivery", "M8 10V7a4 4 0 0 1 8 0"],
+    ["governed-assist", "L15.3 9.4"],
+    ["supervised-coding", "L13 3.7"],
+    ["autonomous-delivery", "M12 14.9 h.01"],
   ] as const)("gives %s its authority glyph", (requestedMode, path) => {
     renderComposerWithOverrides({ requestedMode });
     const authority = screen.getByRole("combobox", { name: "Run authority" });
     expect(
-      authority.querySelector(`svg[aria-hidden="true"] path[d^="${path}"]`),
+      authority.querySelector(`svg[aria-hidden="true"] path[d$="${path}"]`),
     ).toBeInTheDocument();
   });
 

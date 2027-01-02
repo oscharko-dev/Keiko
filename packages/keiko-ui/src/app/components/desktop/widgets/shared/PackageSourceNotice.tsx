@@ -19,6 +19,7 @@ const ChevronIcon = Icons.chevron;
 const HINT_CAUSES: ReadonlySet<PackageSourceCause> = new Set(["login-missing", "login-unusable"]);
 
 export interface PackageSourceNoticeProps {
+  readonly source?: string | undefined;
   readonly cause: PackageSourceCause;
   /** The HTTP status, when the source answered. */
   readonly status?: number | undefined;
@@ -66,6 +67,7 @@ function Details({
 
 export function PackageSourceNotice({
   cause,
+  source,
   status,
   onRetry,
   busy = false,
@@ -74,13 +76,15 @@ export function PackageSourceNotice({
   const t = useOptionalWidgetTranslate();
   const hint = HINT_CAUSES.has(cause);
   const Glyph = hint ? Icons.plug : Icons.alert;
+  const message =
+    cause === "unreachable" && status !== undefined && status >= 500 ? "offline" : cause;
   return (
     <InlineMessage
       role="status"
       tone={hint ? "hint" : "warn"}
       icon={<Glyph size={26} />}
-      title={t(`sourceNotice.${cause}.title`)}
-      body={[t(`sourceNotice.${cause}.text`), t("sourceNotice.safe")].join(" ")}
+      title={[source, t(`sourceNotice.${message}.title`)].filter(Boolean).join(" · ")}
+      body={[t(`sourceNotice.${message}.text`), t("sourceNotice.safe")].join(" ")}
       actions={
         onRetry === undefined ? undefined : (
           <button

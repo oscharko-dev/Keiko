@@ -1,3 +1,5 @@
+import { registryLoginObserver } from "./registry-login-notice.js";
+import { RegistryLoginRefusal } from "@oscharko-dev/keiko-security";
 import {
   isStableProductVersion as isStableVersion,
   isProductVersion,
@@ -37,6 +39,11 @@ import {
   updateEgress,
   updateNpmPackageSource,
 } from "./package-source-resolution.js";
+import {
+  releaseRequestFailure,
+  releaseResponseFailure,
+  type ReleaseFailure,
+} from "./update-preflight-release-failure.js";
 
 export const PACKAGE_NAME = "@oscharko-dev/keiko";
 // Only `latest` is read. The dist-tags document stays a few bytes however many versions are
@@ -88,6 +95,7 @@ export interface RegistryOutcome {
 }
 
 export interface GitHubReleaseOutcome {
+  readonly failureDetails?: ReleaseFailure;
   readonly status: "live" | "unavailable" | "malformed";
   readonly release?: UpdatePreflightReleaseSummary;
   readonly warning?: string;
@@ -267,8 +275,9 @@ export function validateGitHubRelease(
   };
 }
 
-function githubReleaseUnavailable(): GitHubReleaseOutcome {
+function githubReleaseUnavailable(failureDetails: ReleaseFailure): GitHubReleaseOutcome {
   return {
+    failureDetails,
     status: "unavailable",
     warning: "GitHub release metadata is unavailable; bundled release impact will be used.",
   };
@@ -303,8 +312,11 @@ function statusCause(
   source: NpmPackageSource,
   status: number,
 ): Pick<RegistryOutcome, "sourceCause"> {
-  if (source.status !== "configured") return {};
-  const cause = packageSourceCauseForStatus(status, source.credential !== undefined);
+  if (source.status !== "configured" && status !== 429 && status < 500) return {};
+  const cause = packageSourceCauseForStatus(
+    status,
+    source.status === "configured" && source.credential !== undefined,
+  );
   return cause === undefined ? {} : { sourceCause: cause };
 }
 
@@ -339,18 +351,24 @@ function readRegistryDocument(
   maxBytes: number,
 ): Promise<Response> {
   const { deps, source } = read;
+  const credential = source.status === "configured" ? source.credential : undefined;
   return gatewayFetch(`${source.registryUrl}${path}`, {
     method: "GET",
     headers: {
       Accept: accept,
-      ...registryAuthorization(source.status === "configured" ? source.credential : undefined),
+      ...registryAuthorization(credential),
     },
     fetchImpl: deps.gatewayReadinessFetch,
     log: deps.activityLog ?? processServerLogSink(),
     logContext: { correlationId: read.correlationId ?? UNKNOWN_CORRELATION_ID },
     timeoutMs: UPDATE_PREFLIGHT_TIMEOUT_MS,
     maxResponseBytes: maxBytes,
-    egress: registryEgress(currentGatewayEgressConfig(deps), source),
+    egress: {
+      ...registryEgress(currentGatewayEgressConfig(deps), source),
+      ...(credential !== undefined && source.registryUrl.startsWith("http:")
+        ? { registryLogin: registryLoginObserver(deps, source.registryUrl, read.correlationId) }
+        : {}),
+    },
   });
 }
 
@@ -440,6 +458,13 @@ export async function fetchRegistryLatestVersion(
 
 // An answer that could not be read is not an unreachable source.
 function thrownOutcome(source: RegistrySourceKind, error: unknown): RegistryOutcome {
+  if (error instanceof RegistryLoginRefusal)
+    return {
+      status: "unavailable",
+      source,
+      failure: "registry-config-refused",
+      warning: error.message,
+    };
   const failure = registryFailure(error);
   if (failure === "json-invalid") {
     return {
@@ -483,7 +508,8 @@ export async function fetchGitHubRelease(
       egress: updateEgress(currentGatewayEgressConfig(deps)),
     });
     if (!response.ok) {
-      return githubReleaseUnavailable();
+      await response.body?.cancel();
+      return githubReleaseUnavailable(releaseResponseFailure(response, "github"));
     }
     const validated = validateGitHubRelease(
       await readJsonCapped(response, MAX_METADATA_BYTES),
@@ -493,8 +519,8 @@ export async function fetchGitHubRelease(
       return githubReleaseMalformed();
     }
     return { status: "live", release: githubReleaseSummary(validated) };
-  } catch {
-    return githubReleaseUnavailable();
+  } catch (error) {
+    return githubReleaseUnavailable(releaseRequestFailure(error, "github"));
   }
 }
 

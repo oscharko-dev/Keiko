@@ -254,6 +254,24 @@ describe("the verdict for an opened file", () => {
 describe("protecting a file Keiko writes", () => {
   const binaries = (name: string): string => `${String.raw`C:\Windows\System32`}\\${name}`;
 
+  it("binds a new staging file to the user even when the default owner is Administrators", () => {
+    const { run, calls } = runner('"host\\dev","' + USER + '"\r\n');
+    const { sink, lines } = recordingSink();
+    const options = { securityLogSink: sink, resolveSystemBinary: binaries };
+    protectWindowsOwnerPrivateFile(FILE, { ...options, runner: run });
+    expect(calls.at(-1)?.args).toEqual([FILE, "/setowner", `*${USER}`]);
+    const denyOwner: WindowsLocalVolumeRunner = (command, args, settings) =>
+      args.includes("/setowner")
+        ? { status: 5, stdout: "", stderr: "denied" }
+        : run(command, args, settings);
+    expect(() => {
+      protectWindowsOwnerPrivateFile(FILE, { ...options, runner: denyOwner });
+    }).toThrow("windows-owner-private-protect-failed");
+    expect(lines).toHaveLength(1);
+    expect(lines.join("")).not.toContain(FILE);
+    expect(lines.join("")).not.toContain(USER);
+  });
+
   it("grants only the user, SYSTEM and Administrators through SIDs", () => {
     const calls: Call[] = [];
     const run: WindowsLocalVolumeRunner = (command, args, options) => {
@@ -271,6 +289,7 @@ describe("protecting a file Keiko writes", () => {
       binaries("whoami.exe"),
       binaries("icacls.exe"),
       binaries("icacls.exe"),
+      binaries("icacls.exe"),
     ]);
     expect(calls[1]?.args).toEqual([FILE, "/reset"]);
     expect(calls[2]?.args).toEqual([
@@ -286,7 +305,29 @@ describe("protecting a file Keiko writes", () => {
       WINDIR: String.raw`C:\Windows`,
       SystemDrive: "C:",
     });
+    // An elevated process creates files owned by Administrators, which a later normal start refuses.
+    expect(calls[3]?.args).toEqual([FILE, "/setowner", `*${USER}`]);
   });
+
+  it.each([259, 260, 275])(
+    "protects a %i-character staging path at the icacls boundary",
+    (length) => {
+      const { run, calls } = runner('"host\\dev","' + USER + '"\r\n');
+      const path = "C:\\" + "x".repeat(199) + "\\" + "y".repeat(length - 203);
+      const target = length < 260 ? path : win32.toNamespacedPath(path);
+      protectWindowsOwnerPrivateFile(path, {
+        securityLogSink: nullSecurityLogSink(),
+        resolveSystemBinary: binaries,
+        runner: run,
+      });
+      inheritWindowsParentDacl(path, {
+        securityLogSink: nullSecurityLogSink(),
+        resolveSystemBinary: binaries,
+        runner: run,
+      });
+      expect(calls.slice(1).map(({ args }) => args[0])).toEqual([target, target, target, target]);
+    },
+  );
 
   // #4068: a confined run's state directory passes its owner-private entries on to every file the
   // runtime later writes there, and to the inheritable grant its tree is given.
@@ -359,7 +400,16 @@ describe("protecting a file Keiko writes", () => {
       setWindowsProgramObserver(undefined);
     }
     const bound = String(WINDOWS_OWNER_PRIVATE_TIMEOUT_MS);
-    expect(order).toEqual([bound, "whoami.exe", bound, "icacls.exe", bound, "icacls.exe"]);
+    expect(order).toEqual([
+      bound,
+      "whoami.exe",
+      bound,
+      "icacls.exe",
+      bound,
+      "icacls.exe",
+      bound,
+      "icacls.exe",
+    ]);
   });
 
   it("fails closed when icacls fails or no SID can be read, and logs body-free", () => {

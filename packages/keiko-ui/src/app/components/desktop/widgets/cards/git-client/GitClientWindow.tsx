@@ -136,7 +136,7 @@ import {
   type PersonSendReason,
   type PersonSendSteps,
 } from "./person-send-notice";
-import { deriveSyncView } from "./SyncControl";
+import { deriveSyncView, type GitSyncView } from "./SyncControl";
 import {
   pushOutcomePresentation,
   syncOutcomePresentation,
@@ -697,6 +697,8 @@ function failPush(context: SyncExecutionContext, input: PushInput, error: unknow
     settlePushNotice(context, input, "no-answer", true);
   else if (error instanceof ApiError && error.code === REPOSITORY_READ_FAILED)
     settlePushNotice(context, input, "repository-unread", false);
+  else if (error instanceof ApiError && error.code === "GIT_DELIVERY_BUSY")
+    settlePushNotice(context, input, "keiko-busy", false);
   else failSync(context, error);
 }
 
@@ -842,6 +844,40 @@ interface ActiveGitClientStateInput {
   readonly remotes: readonly GitRemoteSummary[];
   readonly historyProjectKey: string | null;
   readonly history: GitHistoryResponse | null;
+}
+
+// A project key survives an external checkout. Only a summary for the displayed HEAD
+// may supply the branch, tracking reference and action for a sync or a push preview.
+function checkoutChanged(
+  status: GitRepositoryStatusResponse | null,
+  summary: GitRepositorySummary | null,
+): boolean {
+  if (!status?.available || !summary?.available) return false;
+  return (
+    status.branch !== summary.branch ||
+    status.detached !== summary.detached ||
+    status.headCommit !== summary.headCommit
+  );
+}
+
+function summaryForCheckout(
+  status: GitRepositoryStatusResponse | null,
+  summary: GitRepositorySummary | null,
+  error: string | null,
+  t: OptionalWidgetTranslate,
+): {
+  readonly activeSummary: GitRepositorySummary | null;
+  readonly staleSummary: boolean;
+  readonly visibleSummaryError: string | null;
+} {
+  const staleSummary = checkoutChanged(status, summary);
+  return {
+    activeSummary: staleSummary ? null : summary,
+    staleSummary,
+    visibleSummaryError: staleSummary
+      ? t("gitClientWindow.sync.branchChanged")
+      : readErrorForDisplay(error, status),
+  };
 }
 
 function activeGitClientState(input: ActiveGitClientStateInput): ActiveGitClientState {
@@ -1180,6 +1216,14 @@ const NO_REMOTES: readonly GitRemoteSummary[] = [];
 
 function remotesOf(response: GitRemotesResponse | null): readonly GitRemoteSummary[] {
   return response?.available === true ? response.remotes : NO_REMOTES;
+}
+
+// The redirect of the very remote, and direction, the sync button uses.
+function redirectOf(remotes: readonly GitRemoteSummary[], view: GitSyncView): string | undefined {
+  const remote = remotes.find(({ name }) => name === view.remoteAlias);
+  return view.action === "push" || view.action === "publish-upstream"
+    ? remote?.pushRedirectedTo
+    : remote?.redirectedTo;
 }
 
 interface GitReadState<T> {
@@ -2873,7 +2917,16 @@ export function GitClientWindow({
     reportedConflictRoot.current = conflictRoot;
   }, [hasActiveConflicts, selectedPath]);
   const activeBranches = active.branches;
-  const activeSummary = active.summary;
+  const { activeSummary, staleSummary, visibleSummaryError } = summaryForCheckout(
+    activeStatus,
+    active.summary,
+    summaryRead.error,
+    optionalT,
+  );
+  function retrySummary(): void {
+    if (staleSummary) statusRead.retry();
+    summaryRead.retry();
+  }
   const activeRemotes = active.remotes;
   const activeHistory = active.history;
   const selectedCommit = selectedHistoryEntry(activeHistory, selectedCommitSha);
@@ -3313,7 +3366,6 @@ export function GitClientWindow({
     />
   );
 
-  const visibleSummaryError = readErrorForDisplay(summaryRead.error, activeStatus);
   const sendSteps: SendSteps = {
     createBranch: openNewBranchDialog,
     sync: requestSync,
@@ -3354,13 +3406,14 @@ export function GitClientWindow({
         syncOutcome={syncOutcome}
         syncError={syncError}
         summaryError={visibleSummaryError}
+        redirectedTo={redirectOf(remotesOf(remotesRead.response), syncView)}
         summaryBusy={summaryRead.loading}
         onSelectRepository={reconnectRepository}
         onSwitchBranch={switchBranch}
         onCreateBranch={openNewBranchDialog}
         onRetryBranches={branchesRead.retry}
         onRunSync={requestSync}
-        onRetrySummary={summaryRead.retry}
+        onRetrySummary={retrySummary}
         onOpenEditor={onOpenEditor}
         onOpenFiles={onOpenFiles}
         onConnectToChat={() => setConnectToChatOpen(true)}

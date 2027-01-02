@@ -1,5 +1,13 @@
 "use client";
-import { useEffect, useId, useRef, useState, type ReactNode, type SubmitEvent } from "react";
+import {
+  useEffect,
+  useEffectEvent,
+  useId,
+  useRef,
+  useState,
+  type ReactNode,
+  type SubmitEvent,
+} from "react";
 import {
   GITHUB_REVIEW_TEMPLATE_DIRECTORY,
   isGitHubReviewTemplateDirectory,
@@ -90,6 +98,8 @@ interface GitHubPodFormProps {
   readonly connections: Connections;
   /** Every saved Pod, to tell a connection in use from one that only holds a token. */
   readonly pods: readonly GitHubPodView[];
+  /** Whether `pods` is a list Keiko has read, so a Pod missing from it did not exist yet. */
+  readonly podsListed?: boolean;
   readonly onClose: () => void;
 }
 
@@ -106,12 +116,14 @@ function selectConnection(
 export function GitHubPodEditor({
   pod,
   pods,
+  podsListed,
   connections,
   onClose,
 }: GitHubPodFormProps): ReactNode {
   const t = useOptionalWidgetTranslate();
   if (connections.loading) return <output>{t("githubPods.loading")}</output>;
-  return <LoadedPodEditor pod={pod} pods={pods} connections={connections} onClose={onClose} />;
+  const props = { pod, pods, connections, onClose };
+  return <LoadedPodEditor {...props} {...(podsListed === undefined ? {} : { podsListed })} />;
 }
 
 // A Pod whose connection was removed starts on a connection that still exists. While the list
@@ -139,7 +151,8 @@ function heldConnection(
 }
 
 /** Mounted once the connections are known, so the first selection can default to one of them. */
-function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps): ReactNode {
+function LoadedPodEditor(props: GitHubPodFormProps): ReactNode {
+  const { pod, pods, podsListed, onClose, connections } = props;
   const [chosen, setChosen] = useState(() => initialConnection(pod, connections));
   const connectionId = heldConnection(chosen, pod, connections);
   // Kept from then on: the next read must not move the form back and drop what was typed since.
@@ -147,6 +160,7 @@ function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps
   const [displayName, setDisplayName] = useState(pod?.displayName ?? "");
   return (
     <PodEditorForm
+      podsListed={podsListed === true}
       pod={pod}
       pods={pods}
       onClose={onClose}
@@ -161,6 +175,7 @@ function LoadedPodEditor({ pod, pods, onClose, connections }: GitHubPodFormProps
 }
 
 interface EditorProps extends GitHubPodFormProps {
+  readonly podsListed: boolean;
   readonly displayName: string;
   readonly setDisplayName: (name: string) => void;
   readonly connectionId: string;
@@ -215,22 +230,113 @@ function useScopeDraft(
   };
 }
 
-function usePodEditor(
-  props: Pick<
-    EditorProps,
-    "pod" | "connection" | "connectionId" | "onClose" | "displayName" | "setDisplayName"
-  >,
-): EditorController {
-  const { pod, connection, connectionId, onClose, displayName, setDisplayName } = props;
-  const { scope, setScope } = useScopeDraft(pod, connectionId);
-  const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<EditorController["problem"]>();
-  const locked = useRef(false);
+/** A save Keiko got no answer for: what was sent, and the Pods listed before it. */
+interface UnansweredSave {
+  readonly displayName: string;
+  readonly selection: GitHubPodSelection | undefined;
+  readonly before: readonly GitHubPodView[];
+  readonly pod: GitHubPodView | undefined;
+  /** A rename sends no selection, so the stored one is not compared. */
+  readonly renameOnly: boolean;
+  /** The form as it was sent; once the person changes it, closing it would drop the change. */
+  readonly draft: string;
+}
+
+// A stored save moves the edited Pod to a later revision, or adds the new Pod to the list.
+function showsStored(listed: GitHubPodView, sent: UnansweredSave): boolean {
+  const changed =
+    sent.pod === undefined
+      ? !sent.before.some(({ id }) => id === listed.id)
+      : listed.id === sent.pod.id && listed.revision > sent.pod.revision;
+  return (
+    changed &&
+    listed.displayName === sent.displayName &&
+    (sent.renameOnly || sameScope(listed, sent.selection))
+  );
+}
+
+/**
+ * A lost answer says nothing about what was stored; the list read after every change does. Once it
+ * shows what was sent, the save counts as done and the form closes (#5056). The returned function
+ * notes a save as it is sent and gives back what to call if its answer is lost.
+ */
+function useStoredAfterLostAnswer(
+  pods: readonly GitHubPodView[],
+  podsListed: boolean,
+  form: readonly unknown[],
+  onStored: () => void,
+): (save: Omit<UnansweredSave, "before" | "draft">) => () => void {
+  const draft = JSON.stringify(form);
+  const [sent, setSent] = useState<UnansweredSave>();
+  const confirm = useEffectEvent((lost: UnansweredSave): void => {
+    if (lost.draft !== draft || !pods.some((listed) => showsStored(listed, lost))) return;
+    reportClientDiagnostic("GitHub Pod save confirmed by the list after a lost answer.", {
+      kind: "other",
+    });
+    setSent(undefined);
+    onStored();
+  });
+  useEffect(() => {
+    if (sent !== undefined) confirm(sent);
+  }, [sent, pods, draft]);
+  return (save) => {
+    setSent(undefined);
+    const snapshot = { ...save, before: pods, draft };
+    return () => {
+      // A new Pod is only recognisable against a list Keiko had read when it was sent.
+      if (save.pod !== undefined || podsListed) setSent(snapshot);
+    };
+  };
+}
+
+/** What submitting the form would send, and whether it can be submitted. */
+function podChange(
+  pod: GitHubPodView | undefined,
+  connection: EditorProps["connection"],
+  connectionId: string,
+  name: string,
+  scope: Scope,
+): {
+  readonly selection: GitHubPodSelection | undefined;
+  readonly renameOnly: boolean;
+  readonly valid: boolean;
+} {
   const selection = connection === undefined ? undefined : scopeInput(connection, scope);
   const renameOnly =
     pod?.connection.id === connectionId && (connection === undefined || sameScope(pod, selection));
+  return {
+    selection,
+    renameOnly,
+    valid: name.length > 0 && (selection !== undefined || renameOnly),
+  };
+}
+
+type PodEditorProps = Pick<
+  EditorProps,
+  | "pod"
+  | "pods"
+  | "podsListed"
+  | "connection"
+  | "connectionId"
+  | "onClose"
+  | "displayName"
+  | "setDisplayName"
+>;
+
+function usePodEditor(props: PodEditorProps): EditorController {
+  const { pod, pods, connection, connectionId, onClose, displayName, setDisplayName } = props;
+  const { scope, setScope } = useScopeDraft(pod, connectionId);
   const name = displayName.trim();
-  const valid = name.length > 0 && (selection !== undefined || renameOnly);
+  const { selection, renameOnly, valid } = podChange(pod, connection, connectionId, name, scope);
+  const noteSave = useStoredAfterLostAnswer(
+    pods,
+    props.podsListed,
+    [connectionId, name, scope],
+    onClose,
+  );
+  const [busy, setBusy] = useState(false);
+  const [problem, setProblem] = useState<EditorController["problem"]>();
+  const locked = useRef(false);
   return {
     displayName,
     setDisplayName,
@@ -245,18 +351,36 @@ function usePodEditor(
       locked.current = true;
       setBusy(true);
       setProblem(undefined);
-      void savePod(pod, name, selection, renameOnly)
-        .then((result) => finishPodSave(result, setProblem, onClose))
-        .catch((error: unknown) => {
-          recordFailure("GitHub Pod save failed.", error);
-          setProblem(githubSaveFailure(error));
-        })
-        .finally(() => {
-          locked.current = false;
-          setBusy(false);
-        });
+      const answerLost = noteSave({ displayName: name, selection, pod, renameOnly });
+      void sendPodSave(() => savePod(pod, name, selection, renameOnly), {
+        setProblem,
+        onClose,
+        answerLost,
+      }).finally(() => {
+        locked.current = false;
+        setBusy(false);
+      });
     },
   };
+}
+
+function sendPodSave(
+  save: () => ReturnType<typeof createGitHubPod>,
+  handlers: {
+    readonly setProblem: (problem: EditorController["problem"]) => void;
+    readonly onClose: () => void;
+    readonly answerLost: () => void;
+  },
+): Promise<void> {
+  const { setProblem, onClose, answerLost } = handlers;
+  return save()
+    .then((result) => finishPodSave(result, setProblem, onClose))
+    .catch((error: unknown) => {
+      recordFailure("GitHub Pod save failed.", error);
+      const failure = githubSaveFailure(error);
+      setProblem(failure);
+      if (failure === "unanswered") answerLost();
+    });
 }
 
 function finishPodSave(
@@ -574,10 +698,10 @@ function usePodForm(props: EditorProps): {
 }
 
 function PodEditorForm(props: EditorProps): ReactNode {
-  const { pod, pods, onClose, connection, connections } = props;
+  const { pod, pods, podsListed, onClose, connection, connections } = props;
   const t = useOptionalWidgetTranslate();
   const id = useId();
-  const { cleanup, editor, account } = usePodForm(props);
+  const { cleanup, editor, account } = usePodForm({ ...props, podsListed });
   // Label, base URL and token come first, as for a Jira Pod. The repositories follow once GitHub
   // has accepted the token, because only then can they be listed.
   const draft = props.connectionId === NEW_CONNECTION ? account : undefined;

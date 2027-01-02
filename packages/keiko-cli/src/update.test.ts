@@ -1173,6 +1173,86 @@ describe("keiko update CLI — safe error discriminator", () => {
 // in update.ts and update-output.ts and would drift silently: the poller could accept a session
 // the renderer still treated as "timed out". Iterating UPDATE_SESSION_PHASES here catches the drift
 // against every declared phase, including any added later.
+describe("update check names why the package source gave no answer", () => {
+  it("names the mirror in the portable staging outcome", () => {
+    const failed = updateSession({
+      phase: "failed",
+      failureReason: "portable-download-failed",
+      releaseFailure: {
+        releaseSource: "mirror",
+        packageSourceCause: "rate-limited",
+        packageSourceHttpStatus: 429,
+      },
+    });
+    const text = renderApplyTerminal(failed).join(" ");
+    expect(text).toContain("Release mirror");
+    expect(text).toContain("HTTP 429");
+    expect(text).toContain("limiting requests");
+  });
+
+  it("names the failed target release even after a successful npm lookup", async () => {
+    const report = baseReport({
+      registryStatus: "ok",
+      releaseMetadataStatus: "unavailable",
+      releaseSource: "github",
+      packageSourceCause: "rate-limited",
+      packageSourceHttpStatus: 429,
+      oneClickEligible: false,
+    });
+    const c = makeIo();
+    const code = await runUpdate(["check"], c, {
+      preflight: fakePreflight(report).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(3);
+    expect(c.out()).toContain("GitHub Releases");
+    expect(c.out()).toContain("limiting requests");
+    expect(c.out()).toContain("HTTP 429");
+    expect(c.out()).not.toContain("up to date");
+
+    const structured = makeIo();
+
+    await runUpdate(["check", "--json"], structured, {
+      preflight: fakePreflight(report).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    const response: unknown = JSON.parse(structured.out());
+    expect(response).toHaveProperty("source", "GitHub Releases");
+    expect(response).toHaveProperty("nextStep", expect.stringContaining("HTTP 429"));
+  });
+
+  it.each([
+    ["login-rejected", 401, "Sign-in to the package source expired or wrong"],
+    ["access-denied", 403, "No access to a package"],
+    ["rate-limited", 429, "limiting requests"],
+    ["proxy-auth-required", undefined, "proxy requires sign-in"],
+    ["proxy-blocked", undefined, "proxy blocked"],
+    ["unreachable", 502, "The package source cannot be reached"],
+    ["certificate-unknown", undefined, "The package source's certificate is unknown"],
+  ] as const)("says so for %s", async (cause, status, title) => {
+    const report = baseReport({
+      status: "degraded",
+      availabilityState: "degraded",
+      updateAvailable: false,
+      oneClickEligible: false,
+      registryStatus: "unavailable",
+      packageSourceCause: cause,
+      ...(status === undefined ? {} : { packageSourceHttpStatus: status }),
+    });
+    const c = makeIo();
+    const code = await runUpdate(["check"], c, {
+      preflight: fakePreflight(report).preflight,
+      session: fakeSessionManager(baseStatus()).manager,
+      remediation: fakeRemediation(),
+    });
+    expect(code).toBe(3);
+    expect(c.out()).toContain(title);
+    if (status !== undefined) expect(c.out()).toContain(`HTTP ${String(status)}`);
+  });
+});
+
 describe("update terminal-phase agreement (structural)", () => {
   it("has renderApplyTerminal treat exactly the isTerminalUpdateSession-terminal phases as terminal", () => {
     for (const phase of UPDATE_SESSION_PHASES) {

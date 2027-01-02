@@ -447,6 +447,8 @@ export interface GroundedAnswerResult extends GroundedAnswerEvidenceDeclaration 
   readonly synthesisCallCount?: number | undefined;
   readonly synthesisReservedOutputTokens?: number | undefined;
   readonly sentEvidencePacks?: readonly ConnectedContextPack[] | undefined;
+  /** Markers that repeated their source's name and were made plain. A count only. */
+  readonly namedMarkerCount?: number | undefined;
   readonly filesInPrompt?: number | undefined;
   readonly modelInvoked?: boolean | undefined;
   readonly noEvidence?: boolean | undefined;

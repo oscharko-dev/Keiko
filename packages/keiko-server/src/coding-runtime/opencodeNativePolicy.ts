@@ -43,6 +43,7 @@ import {
   OPENCODE_NATIVE_POLICY_ACTION,
   OPENCODE_NATIVE_POLICY_MAX_RESOURCES,
   OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
+  OPENCODE_NATIVE_POLICY_MAX_SHELL_LINE_CHARS,
 } from "./opencodeNativePolicyPlugin.js";
 import {
   parseNativeEditBase,
@@ -79,6 +80,12 @@ import {
   type ShellCommand,
   type ShellWord,
 } from "./opencodeNativeShellPolicy.js";
+import {
+  judgedShellText,
+  wholeShellCommand,
+  type NativeShellCommand,
+  type ShellLineUnread,
+} from "./opencodeNativeShellCommand.js";
 import { isVettedWindowsCall } from "./opencodeNativeWindowsVetting.js";
 import { OPENCODE_NATIVE_PERMISSION_ACTIONS } from "./opencodeNativeTools.js";
 import type { NativeWorktreeDisposition } from "./opencodeNativeWorktree.js";
@@ -115,11 +122,18 @@ export interface OpenCodeNativePolicyRequest {
    */
   readonly externalTarget?: string | undefined;
   /**
-   * Windows only: the command lines and working directories of the shell call this question belongs
-   * to, as the policy plugin saw them before it ran. The producer's resources are parts of them.
+   * The command lines and working directories of the shell call this question belongs to, as the
+   * policy plugin saw them before it ran. The producer's resources are only parts of them.
    */
   readonly shellLines?: readonly string[] | undefined;
   readonly shellDirectories?: readonly string[] | undefined;
+  /**
+   * A shell call only (`wholeShellCommand`): `resources` are the whole line, and these the parts the
+   * producer reported for it.
+   */
+  readonly reportedCommands?: readonly string[] | undefined;
+  /** A shell call whose whole line is unknown: refused, since nobody could see what would run. */
+  readonly shellLineUnread?: ShellLineUnread | undefined;
   /**
    * The UTF-8 size of the unified diff the producer computed for a proposed `edit` (its permission
    * metadata), measured by the plugin. The run's patch budget is charged with it before the effect (#3897 review). Absent when the producer attached no diff,
@@ -670,6 +684,8 @@ export function openCodeNativeScriptRuns(
  * line's exit status to a command after the check. A descriptor duplication (`2>&1`) is not one.
  */
 function statusPreservingSegments(command: string): readonly string[] | undefined {
+  // Behind a comment nothing runs, so a line that holds one is never a check.
+  if (COMMENT_START.test(command)) return undefined;
   const segments = command.split("&&").map((segment) => segment.trim());
   const decided = segments.some(
     (segment) =>
@@ -679,6 +695,8 @@ function statusPreservingSegments(command: string): readonly string[] | undefine
 }
 
 const DESCRIPTOR_DUPLICATION = /\d?>&\d/gu;
+// A "#" that starts a word, or PowerShell's block comment. A quoted one fails closed as well.
+const COMMENT_START = /(?:^|[\s;&|()<>])#|<#/u;
 const STATUS_HANDOVER = /[;|&\n\r]/u;
 
 const NPX_VERIFICATION_KINDS: ReadonlyMap<string, VerificationKind> = new Map([
@@ -891,8 +909,8 @@ export function parseOpenCodeNativePolicyRequest(
     return undefined;
   return {
     ...identity,
-    resources: bounded,
     ...optional,
+    ...judgedResources(identity.permission, bounded, optional.shellLines),
     ...parseNativeMcpAction(
       identity.permission,
       record.mcpInput ??
@@ -900,6 +918,15 @@ export function parseOpenCodeNativePolicyRequest(
     ),
     ...(target === undefined ? {} : { targetSessionID: target }),
   };
+}
+
+/** A shell call is judged as its whole line; any other ask as what the producer named. */
+function judgedResources(
+  permission: string,
+  resources: readonly string[],
+  shellLines: readonly string[] | undefined,
+): NativeShellCommand | { readonly resources: readonly string[] } {
+  return permission === "shell" ? wholeShellCommand(resources, shellLines) : { resources };
 }
 
 /** `undefined` when absent, `null` when malformed (not a session id). */
@@ -964,7 +991,7 @@ function parseShellList(value: unknown): readonly string[] | undefined | null {
   const entries: readonly unknown[] = value;
   const bounded = entries.every(
     (entry): entry is string =>
-      typeof entry === "string" && entry.length <= OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS,
+      typeof entry === "string" && entry.length <= OPENCODE_NATIVE_POLICY_MAX_SHELL_LINE_CHARS,
   );
   return bounded ? entries : null;
 }
@@ -1436,12 +1463,25 @@ const SHELL_WITHHELD = {
     "Keiko refused this action: this session has no shell on this computer. Run the project's checks with keiko_verification.",
 } as const;
 
+function unreadShell(why: ShellLineUnread): Classified {
+  const advice =
+    why === "unshowable"
+      ? "It holds invisible or line-return characters; write it without them."
+      : "Use a shorter command with shorter lines, or split it into separate calls.";
+  return {
+    reason: "nothing-to-review",
+    message: `Keiko refused this action: it could not read the whole command, so nobody could be shown what would run. ${advice}`,
+  };
+}
+
 function classifyShellRequest(
   request: OpenCodeNativePolicyRequest,
   roots: AdmittedRoots,
 ): Classified {
   if (roots.shellWithheld === true) return SHELL_WITHHELD;
-  return savedOutputWrite(request.resources, roots.toolOutputRoot) ?? classifyShell(request, roots);
+  if (request.shellLineUnread !== undefined) return unreadShell(request.shellLineUnread);
+  const parts = request.reportedCommands ?? request.resources;
+  return savedOutputWrite(parts, roots.toolOutputRoot) ?? classifyShell(request, roots);
 }
 
 /**
@@ -3149,19 +3189,27 @@ function savedOutputWrite(
 
 /**
  * OpenCode reports one resource per simple command of a shell line (`npm test && git push` arrives
- * as two), so every resource is classified on its own: any reserved delivery command refuses the
- * whole line, and the line is vetted only when every command in it is (#3897 audit). `root` is the
+ * as two), so every reported part is classified on its own, and the whole line with them: any
+ * reserved delivery command refuses the line, and it is vetted only when every command in it is
+ * (#3897 audit). `root` is the
  * workspace the path-valued options (`mvn -f`, `npm --prefix`) and `cd` targets must stay inside.
  */
+function trimmedCommands(resources: readonly string[]): readonly string[] {
+  return resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
+}
+
 function classifyShell(request: OpenCodeNativePolicyRequest, roots: AdmittedRoots): Classified {
-  const commands = request.resources.map((resource) => resource.trim()).filter((r) => r.length > 0);
+  const parts = trimmedCommands(request.reportedCommands ?? request.resources);
+  const commands = trimmedCommands([...request.resources, ...parts]);
   if (commands.length === 0) return SHELL_UNVETTED;
-  if (commands.some(reservedShellCommand))
+  const runs = judgedShellText(request.resources.join("\n"));
+  if (parts.some(reservedShellCommand) || isReservedCommand(runs))
     return {
       reason: "delivery-reserved",
       message: OPENCODE_NATIVE_DELIVERY_REFUSAL_MESSAGE,
     };
-  return runsUnasked(request, commands, roots) ? SHELL_VETTED : SHELL_UNVETTED;
+  const judged = [request.resources.join("\n"), ...parts];
+  return runsUnasked(request, judged, roots) ? SHELL_VETTED : SHELL_UNVETTED;
 }
 
 /**
@@ -3175,11 +3223,15 @@ function runsUnasked(
 ): boolean {
   if (process.platform !== "win32")
     return commands.every((command) =>
-      shellSegments(command).every((segment) => isVettedCommandSegment(segment, root)),
+      shellSegments(judgedShellText(command)).every((segment) =>
+        isVettedCommandSegment(segment, root),
+      ),
     );
   const [line, ...otherLines] = request.shellLines ?? [];
   const [directory, ...otherDirectories] = request.shellDirectories ?? [];
   if (line === undefined || otherLines.length > 0 || otherDirectories.length > 0) return false;
+  // A line longer than one review resource is always asked about.
+  if (line.length > OPENCODE_NATIVE_POLICY_MAX_RESOURCE_CHARS) return false;
   return isVettedWindowsCall(
     line,
     directory,
@@ -3400,6 +3452,13 @@ export const CODING_RUNTIME_NATIVE_POLICY_DECIDED_OPERATION = defineActivityLogO
       required: false,
       values: ["charged", "already-charged", "per-check"],
     },
+    // A shell call refused because its whole line was not seen or cannot be shown as it is.
+    shellLine: {
+      type: "string",
+      dataClass: "closed-enum",
+      required: false,
+      values: ["not-seen", "ambiguous", "unshowable", "too-long", "part-missing"],
+    },
     // The UTF-8 size of the producer's diff for a proposed edit, charged to the patch budget.
     patchBytes: { type: "integer", dataClass: "count", required: false },
     // Why an edit was not put to a person, or no longer counted once it was answered: the change
@@ -3559,6 +3618,7 @@ export function recordOpenCodeNativePolicyDecision(
           .update(JSON.stringify(request.resources), "utf8")
           .digest("hex"),
         ...approvalFields(decision, input.approvalCarried === true),
+        ...shellLineField(request.shellLineUnread),
         ...(request.patchBytes === undefined ? {} : { patchBytes: request.patchBytes }),
         ...editRefusalField(input.editRefusal ?? unaskedEditRefusal(decision)),
         ...(input.worktree === undefined ? {} : { worktree: input.worktree }),
@@ -3572,6 +3632,12 @@ function unaskedEditRefusal(
   decision: OpenCodeNativePolicyDecision,
 ): OpenCodeNativeEditRefusal | undefined {
   return decision.effect === "deny" ? decision.editRefusal : undefined;
+}
+
+function shellLineField(unread: ShellLineUnread | undefined): {
+  readonly shellLine?: ShellLineUnread;
+} {
+  return unread === undefined ? {} : { shellLine: unread };
 }
 
 function editRefusalField(refusal: OpenCodeNativeEditRefusal | undefined): {

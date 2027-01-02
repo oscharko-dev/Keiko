@@ -18,6 +18,7 @@ const GIT_MACHINE_TRANSPORT = defineActivityLogOperation({
   emitter: "gitMachineTransport.reportTransport",
   fields: {
     destinationCount: { type: "integer", dataClass: "count", required: true },
+    addedRewriteCount: { type: "integer", dataClass: "count", required: true },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
     transportSource: {
@@ -40,6 +41,7 @@ function reportTransport(
   correlationId: string,
   source: GitTransportSource,
   destinationCount: number,
+  addedRewriteCount: number,
 ): void {
   const context =
     source === "unavailable"
@@ -49,6 +51,7 @@ function reportTransport(
     activityLogEvent(GIT_MACHINE_TRANSPORT, context, {
       transportSource: source,
       destinationCount,
+      addedRewriteCount,
       completeness: "complete",
       loss: "none",
     }),
@@ -92,11 +95,35 @@ function environmentRoute(
   const raw = proxyEnvironment(env, target);
   if (!raw?.trim()) return result;
   const operator = raw === env.KEIKO_HTTPS_PROXY || raw === env.KEIKO_HTTP_PROXY;
-  if (result?.httpsProxy !== undefined && !operator && !raw.includes("@")) {
-    validateEnvironmentProxy(raw);
-    return result;
-  }
+  if (!operator && keepsDecided(env, raw, result?.httpsProxy)) return result;
   return fromEnvironment(result, raw, operator);
+}
+
+// The proxy variables add a login to the proxy Keiko is set to, never put another one in its place.
+// A route Keiko only took from the variables themselves is no such setting.
+function keepsDecided(
+  env: NonNullable<TransportDeps["env"]>,
+  raw: string,
+  decided: string | undefined,
+): boolean {
+  if (decided === undefined) return false;
+  if (!raw.includes("@")) {
+    validateEnvironmentProxy(raw);
+    return true;
+  }
+  return !fromVariables(env, decided) && !sameProxy(raw, decided);
+}
+
+function sameProxy(left: string, right: string): boolean {
+  // The scheme counts: a login must not move from a TLS proxy to a plain one.
+  const [a, b] = [URL.parse(left), URL.parse(right)];
+  return a !== null && a.protocol === b?.protocol && a.host === b.host;
+}
+
+function fromVariables(env: NonNullable<TransportDeps["env"]>, proxy: string): boolean {
+  return [env.HTTPS_PROXY, env.https_proxy, env.HTTP_PROXY, env.http_proxy].some(
+    (value) => value !== undefined && sameProxy(value, proxy),
+  );
 }
 
 function validateEnvironmentProxy(raw: string): void {
@@ -141,8 +168,8 @@ export function machineTransport(
   const id = correlationIdOrUnknown(correlationId);
   return {
     governed: (url): ReturnType<typeof gitConnectorTransport> => machineRoute(deps, url, id),
-    report: (source, count): void => {
-      reportTransport(log, id, source, count);
+    report: (source, count, addedRewrites): void => {
+      reportTransport(log, id, source, count, addedRewrites);
     },
   };
 }

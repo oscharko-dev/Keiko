@@ -146,3 +146,158 @@ it("stages one hunk in a real index and refuses replay without changing the work
     rmSync(root, { recursive: true, force: true });
   }
 });
+
+// Git for Windows sets core.autocrlf=true for the whole system, so this is the ordinary checkout there.
+it.each([
+  { name: "a CRLF checkout", config: "true", attributes: "", eol: "\r\n" },
+  { name: "a line-feed file under autocrlf", config: "true", attributes: "", eol: "\n" },
+  { name: "autocrlf=input", config: "input", attributes: "", eol: "\n" },
+  { name: "a text=auto attribute", config: "false", attributes: "* text=auto\n", eol: "\n" },
+  { name: "an eol=crlf attribute", config: "false", attributes: "* text eol=crlf\n", eol: "\r\n" },
+])("stages one hunk of $name as Git itself would store it", async ({ config, attributes, eol }) => {
+  const root = realpathSync(mkdtempSync(join(process.cwd(), "keiko-stage-hunk-")));
+  const env = {
+    PATH: process.env.PATH ?? "",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(root, "no-local-preferences"),
+  };
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
+  const onDisk = (text: string): string => text.replaceAll("\n", eol);
+  try {
+    git("init", "-q");
+    git("config", "core.autocrlf", config);
+    if (attributes !== "") writeFileSync(join(root, ".gitattributes"), attributes);
+    const file = join(root, "x.txt");
+    writeFileSync(file, onDisk(before));
+    git("add", "--", "x.txt");
+    writeFileSync(file, onDisk(edited));
+    const patch = git(
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--ours",
+      "--",
+      ":(literal)x.txt",
+    );
+    const hunkId = createHash("sha256").update(patch).digest("hex") + ":1";
+    const adapter = createNodeGitMutationAdapter({
+      workspace: {
+        root,
+        selectedRoot: root,
+        name: "test",
+        version: undefined,
+        testFramework: "vitest",
+        sourceDirs: [],
+        testDirs: [],
+        languages: [],
+        ignoreLines: [],
+      },
+      processEnv: env,
+    });
+    expect((await adapter.stage({ hunkId, pathspecs: ["x.txt"] })).outcome).toBe("succeeded");
+    expect(git("show", ":x.txt")).toBe(edited.replace("last", "l"));
+    expect(readFileSync(file, "utf8")).toBe(onDisk(edited));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("still refuses a hunk of a file whose checkout Git could not give back", async () => {
+  const root = realpathSync(mkdtempSync(join(process.cwd(), "keiko-stage-hunk-")));
+  const env = {
+    PATH: process.env.PATH ?? "",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(root, "no-local-preferences"),
+  };
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
+  try {
+    git("init", "-q");
+    git("config", "core.autocrlf", "true");
+    const file = join(root, "x.txt");
+    writeFileSync(file, before);
+    git("add", "--", "x.txt");
+    // Mixed line breaks: staging would rewrite the file's own endings.
+    const mixed = edited.replace("a1\n", "a1\r\n");
+    writeFileSync(file, mixed);
+    const patch = git(
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--ours",
+      "--",
+      ":(literal)x.txt",
+    );
+    const hunkId = createHash("sha256").update(patch).digest("hex") + ":1";
+    const adapter = createNodeGitMutationAdapter({
+      workspace: {
+        root,
+        selectedRoot: root,
+        name: "test",
+        version: undefined,
+        testFramework: "vitest",
+        sourceDirs: [],
+        testDirs: [],
+        languages: [],
+        ignoreLines: [],
+      },
+      processEnv: env,
+    });
+    expect((await adapter.stage({ hunkId, pathspecs: ["x.txt"] })).outcome).toBe("failed");
+    expect(git("show", ":x.txt")).toBe(before);
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});
+
+it("keeps the line breaks of a file the index already holds with carriage returns", async () => {
+  const root = realpathSync(mkdtempSync(join(process.cwd(), "keiko-stage-hunk-")));
+  const env = {
+    PATH: process.env.PATH ?? "",
+    GIT_CONFIG_NOSYSTEM: "1",
+    GIT_CONFIG_GLOBAL: join(root, "no-local-preferences"),
+  };
+  const git = (...args: string[]): string =>
+    execFileSync("git", args, { cwd: root, env, encoding: "utf8" });
+  try {
+    git("init", "-q");
+    const file = join(root, "x.txt");
+    const crlf = (text: string): string => text.replaceAll("\n", "\r\n");
+    writeFileSync(file, crlf(before));
+    git("add", "--", "x.txt");
+    // Git leaves such a path unconverted under autocrlf: the hunk must keep its carriage returns.
+    git("config", "core.autocrlf", "true");
+    writeFileSync(file, crlf(edited));
+    const patch = git(
+      "diff",
+      "--no-ext-diff",
+      "--no-textconv",
+      "--no-color",
+      "--ours",
+      "--",
+      ":(literal)x.txt",
+    );
+    const hunkId = createHash("sha256").update(patch).digest("hex") + ":1";
+    const adapter = createNodeGitMutationAdapter({
+      workspace: {
+        root,
+        selectedRoot: root,
+        name: "test",
+        version: undefined,
+        testFramework: "vitest",
+        sourceDirs: [],
+        testDirs: [],
+        languages: [],
+        ignoreLines: [],
+      },
+      processEnv: env,
+    });
+    expect((await adapter.stage({ hunkId, pathspecs: ["x.txt"] })).outcome).toBe("succeeded");
+    expect(git("show", ":x.txt")).toBe(crlf(edited.replace("last", "l")));
+  } finally {
+    rmSync(root, { recursive: true, force: true });
+  }
+});

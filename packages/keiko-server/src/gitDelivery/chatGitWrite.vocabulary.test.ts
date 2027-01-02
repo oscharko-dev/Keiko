@@ -13,6 +13,7 @@ import {
   GIT_PUBLISH_REJECTION_REASONS,
 } from "@oscharko-dev/keiko-tools";
 import { describe, expect, it } from "vitest";
+import { KERNEL_REASON_ERROR_KIND } from "./chatGitWrite.js";
 import { CHAT_GIT_PLAN_REASONS, CHAT_GIT_SETTLED_PUBLISH_REJECTIONS } from "./chatGitWritePlans.js";
 
 function fieldValues(op: string, field: string): readonly string[] {
@@ -47,6 +48,10 @@ describe("chat.git.write declares every reason its producers settle with", () =>
   it("keeps every closed field within the registry's bound of 64 values", () => {
     for (const field of ["reason", "syncOutcome", "kernelReason"])
       expect(fieldValues("chat.git.write", field).length).toBeLessThanOrEqual(64);
+  });
+
+  it("logs a push that waited for the sign-in as a timeout, not as unknown", () => {
+    expect(KERNEL_REASON_ERROR_KIND["sign-in-waiting"]).toBe("timeout");
   });
 
   it("settles a publish rejection only as a declared reason", () => {

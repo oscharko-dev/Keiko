@@ -5,10 +5,17 @@
 // the same bounded-output behaviour.
 
 import { spawn, type ChildProcess } from "node:child_process";
+import {
+  addressDestination,
+  connectsTo,
+  remoteDestination,
+  withoutSignIn,
+  type DestinationRead,
+} from "./effective-destination.js";
 import { resolveMachineTransport, type GitTransportTarget } from "./machine-transport.js";
 import { classifyGitRemoteFailure } from "./classify.js";
 import { isAbsolute, join } from "node:path";
-import { lstat } from "node:fs/promises";
+import { lstat, mkdtemp, rm } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { StringDecoder } from "node:string_decoder";
 import {
@@ -25,6 +32,8 @@ import type {
   GitProcessRunner,
   GitRefusalClass,
 } from "./types.js";
+import { transportOutsideRepository, NO_REDIRECTED_DOWNLOAD_ARGS } from "./repository-transport.js";
+import { HOOKS_OFF_ARGS } from "./hooks-off.js";
 
 // Grace period between SIGTERM and SIGKILL: a git process that ignores SIGTERM (stuck on a dead
 // filesystem, wedged hook) must never wedge the caller for longer than the timeout plus this.
@@ -55,6 +64,7 @@ const LOCAL_READ_CONFIG_ARGS: readonly string[] = [
   "core.fsmonitor=false",
   "-c",
   "core.editor=true",
+  ...HOOKS_OFF_ARGS,
   // Neither may hand a nested repository a child process (see NESTED_REPOSITORY_ISOLATION_ARGS).
   "-c",
   "diff.submodule=short",
@@ -65,8 +75,7 @@ const NETWORK_CONFIG_ARGS: readonly string[] = [
   ...PLATFORM_GIT_CONFIG_ARGS,
   "-c",
   "core.fsmonitor=false",
-  "-c",
-  `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+  ...HOOKS_OFF_ARGS,
   "-c",
   "core.sshCommand=",
   "-c",
@@ -87,6 +96,7 @@ const NETWORK_CONFIG_ARGS: readonly string[] = [
   "fetch.recurseSubmodules=false",
   "-c",
   "submodule.recurse=false",
+  ...NO_REDIRECTED_DOWNLOAD_ARGS,
 ];
 
 // Git options that make a remote-facing subcommand run a local command of the caller's choosing:
@@ -880,7 +890,7 @@ export function createGitConnectorFetchRunner(
     return () => Promise.resolve(refusedOptionResult("transport", "config-override"));
   const run = createGitProcessRunnerWithFixedArgs(
     () => ({ ...gitEnv(), ...resolved.env, GIT_ALLOW_PROTOCOL: "https" }),
-    [...resolved.configArgs, ...credentialConfig],
+    [...NO_REDIRECTED_DOWNLOAD_ARGS, ...resolved.configArgs, ...credentialConfig],
     dispatch,
   );
   return async (args, options) => {
@@ -1243,6 +1253,11 @@ export function createLocalGitProcessRunner(
 
 export const defaultGitProcessRunner: GitProcessRunner = createLocalGitProcessRunner();
 
+// Answers whether a host kept Keiko's own runner, without handing that runner to the caller.
+export function isDefaultGitProcessRunner(runner: GitProcessRunner): boolean {
+  return runner === defaultGitProcessRunner;
+}
+
 async function runWithEffectiveLineEndings(
   hostEnv: () => NodeJS.ProcessEnv,
   args: readonly string[],
@@ -1457,9 +1472,34 @@ async function defaultFetchRemote(options: GitProcessOptions): Promise<string | 
   return listed.length === 1 ? listed[0] : "origin";
 }
 
+function destinationRead(env: NodeJS.ProcessEnv, options: GitProcessOptions): DestinationRead {
+  const run = createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS);
+  return (query) =>
+    run(query, { ...options, onOutput: undefined, maxBytes: 16384, stallTimeoutMs: undefined });
+}
+
+// `git clone` reads no repository around the folder it runs in, only the new one. The lookup runs in
+// an empty repository beside the destination, so conditional rules of that place apply as in Git.
+async function cloneDestination(
+  address: string,
+  env: NodeJS.ProcessEnv,
+  options: GitProcessOptions,
+): ReturnType<typeof addressDestination> {
+  const folder = await mkdtemp(join(options.cwd, ".keiko-address-")).catch(() => undefined);
+  if (folder === undefined) return undefined;
+  try {
+    const inside = destinationRead(env, { ...options, cwd: folder });
+    const made = await inside(["init", "-q", "--template="]);
+    return made.exitCode === 0 ? await addressDestination(inside, address) : undefined;
+  } finally {
+    await rm(folder, { recursive: true, force: true }).catch(() => undefined);
+  }
+}
+
 async function networkTarget(
   args: readonly string[],
   options: GitProcessOptions,
+  env: NodeJS.ProcessEnv,
 ): Promise<GitTransportTarget | undefined> {
   if (options.transportTarget !== undefined) return options.transportTarget;
   const index = findSubcommandIndex(args);
@@ -1468,9 +1508,16 @@ async function networkTarget(
   if (command === undefined) return undefined;
   const name = await networkRemote(args, index, command, options);
   if (!name) return undefined;
-  if (command === "clone") return { url: name, alias: "origin", dispatchAlias: "origin" };
-  if (name.includes(":") || /^(?:[/\\]|\.{1,2}[/\\])/u.test(name)) return { url: name };
-  return aliasDestination(name, options);
+  const read = destinationRead(env, options);
+  if (command === "clone") {
+    const found = await cloneDestination(name, env, options);
+    return found && { ...found, alias: "origin", dispatchAlias: "origin" };
+  }
+  if (name.includes(":") || /^(?:[/\\]|\.{1,2}[/\\])/u.test(name)) {
+    return await addressDestination(read, name);
+  }
+  const found = await remoteDestination(read, options.cwd, name, command === "push");
+  return found && { ...found, alias: name, dispatchAlias: name, repository: options.cwd };
 }
 
 async function networkRemote(
@@ -1483,26 +1530,6 @@ async function networkRemote(
     ? undefined
     : args.slice(index + 1).find((arg) => !arg.startsWith("-"));
   return explicit ?? options.checkoutRemote ?? defaultFetchRemote(options);
-}
-
-async function aliasDestination(
-  name: string,
-  options: GitProcessOptions,
-): Promise<GitTransportTarget | undefined> {
-  if (/\p{Cc}/u.test(name)) return undefined;
-  const result = await defaultGitProcessRunner(
-    ["-C", options.cwd, "remote", "get-url", "--", name],
-    {
-      ...options,
-      onOutput: undefined,
-      maxBytes: 16384,
-      stallTimeoutMs: undefined,
-    },
-  );
-  if (result.exitCode !== 0 || result.truncated) return undefined;
-  const url = result.stdout.trimEnd();
-  if (url === "" || /\p{Cc}/u.test(url)) return undefined;
-  return { url, alias: name, dispatchAlias: name };
 }
 
 function transportRefusal(): GitProcessResult {
@@ -1552,12 +1579,111 @@ async function hasLocalConversionCommand(
 }
 
 function unavailableRoute(options: GitProcessOptions, count: number): GitProcessResult {
-  options.transport?.report?.("unavailable", count);
+  options.transport?.report?.("unavailable", count, 0);
   return transportRefusal();
 }
 
-function mustResolveRemote(checkout: boolean, options: GitProcessOptions): boolean {
-  return !checkout || options.checkoutRemote !== undefined;
+const REMOTE_TRANSFERS: ReadonlySet<string> = new Set(["fetch", "pull", "push", "ls-remote"]);
+
+// Every address the transfer would reach: a push goes to each push address of its remote.
+async function transferUrls(
+  read: DestinationRead,
+  args: readonly string[],
+  cwd: string,
+  target: GitTransportTarget,
+): Promise<readonly string[]> {
+  // Only a push reaches more than the first address of its remote.
+  if (target.repository === undefined || gitSubcommand(args) !== "push") return [target.url];
+  const listed = await read([
+    "-C",
+    cwd,
+    "remote",
+    "get-url",
+    "--all",
+    "--push",
+    "--",
+    target.dispatchAlias ?? "",
+  ]);
+  const urls = listed.exitCode === 0 ? listed.stdout.split(/\r?\n/u).filter(Boolean) : [];
+  return [...new Set([target.url, ...urls])];
+}
+
+// A clone has no repository yet; a merge or rebase contacts no server.
+async function heldTransport(
+  args: readonly string[],
+  options: GitProcessOptions,
+  { env, transport, target }: Omit<MachineDispatch, "started" | "checkout">,
+): Promise<MachineDispatch["transport"] | undefined> {
+  if (target === undefined || !REMOTE_TRANSFERS.has(gitSubcommand(args) ?? "")) return transport;
+  const run = createGitProcessRunnerWithFixedArgs(
+    () => ({ ...env, ...transport.env }),
+    [...NETWORK_CONFIG_ARGS, ...transport.configArgs],
+  );
+  const read: DestinationRead = (query) =>
+    run(query, { ...options, onOutput: undefined, maxBytes: 16384, stallTimeoutMs: undefined });
+  const urls = await transferUrls(read, args, options.cwd, target);
+  const pins = await transportOutsideRepository(read, options.cwd, urls);
+  return pins && { ...transport, configArgs: [...transport.configArgs, ...pins] };
+}
+
+function repositoryRefusal(options: GitProcessOptions): GitProcessResult {
+  options.transport?.report?.("unavailable", 1, 0);
+  return {
+    ...refusedOptionResult("repository-transport-setting", "repository-transport-setting"),
+    transportSource: "unavailable",
+  };
+}
+
+function lacksDestination(
+  target: GitTransportTarget | undefined,
+  checkout: boolean,
+  options: GitProcessOptions,
+): boolean {
+  return target === undefined && (!checkout || options.checkoutRemote !== undefined);
+}
+
+function reportRedirect(target: GitTransportTarget | undefined, options: GitProcessOptions): void {
+  if (target?.rewrittenFrom !== undefined) options.onRedirect?.(withoutSignIn(target.url));
+}
+
+// The lookups before a transfer share its one deadline: each gets what is left of it, and one that
+// was cancelled or used it up is reported as that, never as settings that cannot be used.
+function remainingTime(options: GitProcessOptions, started: number): GitProcessOptions {
+  const left = options.timeoutMs - (performance.now() - started);
+  return { ...options, timeoutMs: Math.max(1, left) };
+}
+
+function lookupStop(options: GitProcessOptions, started: number): GitProcessResult | undefined {
+  if (signalIsAborted(options.abortSignal)) return abortedProcessResult();
+  return performance.now() - started >= options.timeoutMs ? timedOutProcessResult() : undefined;
+}
+
+type MachineLookup = Pick<MachineDispatch, "target" | "transport">;
+
+async function lookUpRoute(
+  args: readonly string[],
+  options: GitProcessOptions,
+  env: NodeJS.ProcessEnv,
+  checkout: boolean,
+  started: number,
+): Promise<MachineLookup | GitProcessResult> {
+  const left = (): GitProcessOptions => remainingTime(options, started);
+  const target = await networkTarget(args, left(), env);
+  if (lacksDestination(target, checkout, options)) return unavailableRoute(options, 0);
+  const transport = await machineGitTransport(
+    target === undefined ? [] : [target],
+    left(),
+    process.env,
+  );
+  if (transport === undefined) return transportRefusal();
+  const held = await heldTransport(args, left(), { env, target, transport });
+  if (held === undefined) return repositoryRefusal(options);
+  reportRedirect(target, options);
+  const converts = checkout || gitSubcommand(args) === "pull";
+  if (transport.secrets.length > 0 && converts && (await hasLocalConversionCommand(args, left()))) {
+    return unavailableRoute(options, 1);
+  }
+  return { target, transport: held };
 }
 
 async function runMachineGit(
@@ -1567,25 +1693,11 @@ async function runMachineGit(
   checkout = false,
 ): Promise<GitProcessResult> {
   const started = performance.now();
-  const target = await networkTarget(args, options);
-  if (target === undefined && mustResolveRemote(checkout, options)) {
-    return unavailableRoute(options, 0);
-  }
-  const transport = await machineGitTransport(
-    target === undefined ? [] : [target],
-    options,
-    process.env,
-  );
-  if (transport === undefined) return transportRefusal();
-  const converts = checkout || gitSubcommand(args) === "pull";
-  if (
-    transport.secrets.length > 0 &&
-    converts &&
-    (await hasLocalConversionCommand(args, options))
-  ) {
-    return unavailableRoute(options, 1);
-  }
-  return executeMachineTransfer(args, options, { env, target, transport, started, checkout });
+  const route = await lookUpRoute(args, options, env, checkout, started);
+  const stopped = lookupStop(options, started);
+  if (stopped !== undefined) return stopped;
+  if ("exitCode" in route) return route;
+  return executeMachineTransfer(args, options, { env, ...route, started, checkout });
 }
 
 interface MachineDispatch {
@@ -1600,11 +1712,34 @@ function machineTransferPlan(
   args: readonly string[],
   { target, checkout, env, transport }: MachineDispatch,
 ): { readonly split: boolean; readonly child: NodeJS.ProcessEnv } {
-  const isolated =
-    !checkout && /^https?:\/\//iu.test(target?.url ?? "") ? gitEnv().GIT_CONFIG_GLOBAL : undefined;
-  const child = { ...env, GIT_CONFIG_GLOBAL: isolated, ...transport.env };
-  const split = isolated !== undefined && args[0] === "clone" && !args.includes("--no-checkout");
+  // The account's file applies to the transfer as it does for Git; the settings handed over decide
+  // proxy and certificate. A clone's files are checked out in a second step without them.
+  const child = { ...env, ...transport.env };
+  const split =
+    !checkout &&
+    /^https?:\/\//iu.test(target?.url ?? "") &&
+    args[0] === "clone" &&
+    !args.includes("--no-checkout");
   return { child, split };
+}
+
+// The checkout's own rules stay in force during the transfer. One that ties with or outranks the
+// rule handed over would lead somewhere else than decided, reported and shown.
+async function keepsDestination(
+  args: readonly string[],
+  options: GitProcessOptions,
+  target: GitTransportTarget | undefined,
+  child: NodeJS.ProcessEnv,
+): Promise<boolean> {
+  const command = gitSubcommand(args);
+  if (target?.rewrittenFrom === undefined || command === "clone") return true;
+  const reached = await connectsTo(
+    destinationRead(child, options),
+    options.cwd,
+    { alias: target.dispatchAlias, stored: target.rewrittenFrom },
+    command === "push",
+  );
+  return reached === target.url;
 }
 
 async function executeMachineTransfer(
@@ -1614,6 +1749,9 @@ async function executeMachineTransfer(
 ): Promise<GitProcessResult> {
   const { env, transport, started } = dispatch;
   const { child, split } = machineTransferPlan(args, dispatch);
+  if (!(await keepsDestination(args, options, dispatch.target, child))) {
+    return unavailableRoute(options, 1);
+  }
   const timeoutMs = options.timeoutMs - (performance.now() - started);
   if (timeoutMs <= 0) return timedOutProcessResult();
   const result = await runMachineCommand(

@@ -1,4 +1,5 @@
 import type { VerificationAttemptLease } from "../gitDelivery/verifiedCommitTypes.js";
+import { GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import {
   answerUnguardedChoice,
   openUnguardedCheckReason,
@@ -5509,7 +5510,7 @@ describe("H1 repository search mounted into production composition (#3386)", () 
     const bound = semanticSlot({ search: provider });
     const events: ServerLogEvent[] = [];
     const fs = softDeadlineFs(() => {
-      elapsed = 28_500;
+      elapsed = GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS - 1_500;
     });
     const facade = searchFacade({
       workspaceRoot: root,

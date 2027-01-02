@@ -9,7 +9,7 @@
         document.documentElement.dataset.theme = t === "light" || t === "dark" ? t : "dark";
         var c = localStorage.getItem("keiko-ds-contrast");
         if (c === "more") document.documentElement.dataset.hc = "more";
-      } catch (e) {
+      } catch {
         // localStorage can throw when storage is disabled or restricted (private browsing,
         // blocked cookies); the hardcoded fallback below is the complete, correct handling —
         // there is no logging sink on a static doc page to report to.
@@ -621,7 +621,7 @@
               <div class="ev-commit">
                 <span class="graph"
                   ><span class="ico" data-licon="merge" data-size="14"></span></span
-                ><span class="subj">Merge #432 from codex/runtime</span
+                ><span class="subj">Merge #432 from feature/runtime</span
                 ><span class="auth">l.weber</span><span class="when">4h</span>
               </div>
               <div class="ev-commit">

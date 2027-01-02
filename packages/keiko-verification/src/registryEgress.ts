@@ -12,6 +12,12 @@
 // (`writeRegistryEgressUserconfig` in registryEgressUserconfig.ts), never from its environment or
 // arguments, which every process of the same OS user can read; a native run is denied every
 // `.npmrc` by name.
+import {
+  RegistryLoginRefusal,
+  registryLoginTransport,
+  type RegistryLoginObserver,
+} from "@oscharko-dev/keiko-security";
+import { lookup } from "node:dns";
 import { randomBytes, timingSafeEqual } from "node:crypto";
 import {
   createServer,
@@ -23,7 +29,7 @@ import {
   type ServerResponse,
 } from "node:http";
 import { request as httpsRequest } from "node:https";
-import { connect, isIP, type Socket } from "node:net";
+import { connect, isIP, type LookupFunction, type Socket } from "node:net";
 import { connect as tlsConnect } from "node:tls";
 import { reachRegistry, UpstreamProxyError, type RegistryReachVerdict } from "./registryReach.js";
 import { npmTrustedCertificates, npmTrustEnvironment } from "./npmTrust.js";
@@ -50,6 +56,7 @@ const ESTABLISHED_RESPONSE = "HTTP/1.1 200 Connection Established\r\n\r\n";
 export interface DependencyRegistry {
   /** A credential-free http or https URL with a trailing slash. */
   readonly url: string;
+  readonly onLogin?: RegistryLoginObserver | undefined;
   /** The credential the registry expects, resolved host-side; never from the workspace. */
   readonly credential?:
     | { readonly kind: "bearer"; readonly token: string }
@@ -73,7 +80,7 @@ export interface DependencyRegistry {
 /** The registry one npm scope reads from (`@corp:registry`), beside the default registry (#4885). */
 export type ScopedDependencyRegistry = Pick<
   DependencyRegistry,
-  "url" | "credential" | "upstreamProxy"
+  "url" | "credential" | "upstreamProxy" | "onLogin"
 > & {
   /** The scope with its `@`, in lower case. */
   readonly scope: string;
@@ -87,6 +94,8 @@ export type ScopedDependencyRegistry = Pick<
  * someone else may own the name.
  */
 export const UNUSABLE_SCOPE_REGISTRY = "https://unusable-scope-registry.invalid/";
+export const HTTPS_REQUIRED_SCOPE_REGISTRY = "https://https-required-scope-registry.invalid/";
+const HTTPS_REQUIRED_SCOPE_AUTHORITY = `${new URL(HTTPS_REQUIRED_SCOPE_REGISTRY).host}:443`;
 
 const UNUSABLE_SCOPE_AUTHORITY = `${new URL(UNUSABLE_SCOPE_REGISTRY).host}:443`;
 
@@ -120,6 +129,7 @@ export interface RegistryEgressProxy {
 export interface RegistryRoute {
   // The approved registry, a credential-free http or https URL; its origin is the destination.
   readonly registry: string;
+  readonly onLogin?: RegistryLoginObserver | undefined;
   // Opens the upstream connection of an approved tunnel. Tests inject it so no test ever reaches
   // the real registry.
   readonly connectUpstream?: ((host: string, port: number) => Socket) | undefined;
@@ -148,6 +158,7 @@ export interface RegistryEgressWatch {
 export interface RegistryEgressOptions extends RegistryRoute, Partial<RegistryEgressWatch> {
   // The registries of npm scopes, each approved like the default one and reached its own way.
   readonly scopedRoutes?: readonly RegistryRoute[] | undefined;
+  readonly onUnusableLogin?: RegistryLoginObserver | undefined;
   // The PEM file of extra certificate authorities npm is given (`DependencyRegistry.extraCaFile`).
   readonly extraCaFile?: string | undefined;
   // Tests only: observe the listening server, for instance to inject a server-level fault.
@@ -219,6 +230,8 @@ interface Destination {
 interface OpenRoute extends Destination {
   readonly connectUpstream: (host: string, port: number) => Socket;
   readonly forwardUpstream: PlainForwarder | undefined;
+  readonly registry: URL;
+  readonly onLogin: RegistryLoginObserver | undefined;
   /** Checks the way to this registry once, with npm's first request for it. */
   readonly check: () => void;
   /** Notes that a connection to this registry was answered, so that it is known to be reachable. */
@@ -246,6 +259,7 @@ interface ProxyState {
   refused: number;
   unauthenticated: number;
   refusedUnusableScope: boolean;
+  readonly onUnusableLogin?: RegistryLoginObserver | undefined;
   fault?: string;
   readonly sockets: Set<Socket>;
   /** Ends the proxy's own check of the registry when the proxy closes. */
@@ -346,6 +360,19 @@ function closeProxy(server: Server, state: ProxyState): Promise<void> {
   });
 }
 
+// Registries can share an origin. Attribute a login to npm's most specific matching base.
+function loginRoute(routes: readonly OpenRoute[], raw: string | undefined): OpenRoute | undefined {
+  const first = routes[0];
+  if (first === undefined || routes.length === 1) return first;
+  if (raw === undefined || !URL.canParse(raw)) return first;
+  const path = new URL(raw).pathname;
+  return (
+    routes
+      .filter(({ registry }) => path.startsWith(registry.pathname))
+      .sort((a, b) => b.registry.pathname.length - a.registry.pathname.length)[0] ?? first
+  );
+}
+
 // A plain-HTTP request names its destination in the request line. Only a read of an approved `http`
 // registry (an internal gateway without TLS) is forwarded; anything else is refused, and only the
 // install's own request is the install's refused egress.
@@ -357,10 +384,11 @@ function handlePlainRequest(
   response: ServerResponse,
 ): void {
   const authenticated = proxyAuthorized(request, expected);
-  const route = routes.find((candidate) => isApprovedPlainRead(request, candidate));
+  const route = loginRoute(
+    routes.filter((candidate) => isApprovedPlainRead(request, candidate)),
+    request.url,
+  );
   if (authenticated && route !== undefined && boundedPlainRead(request)) {
-    state.allowed += 1;
-    route.check();
     forwardPlainRead(state, request, response, route);
     return;
   }
@@ -411,6 +439,8 @@ function openRoute(
     ...approvedDestination(route.registry),
     connectUpstream: route.connectUpstream ?? directConnector,
     forwardUpstream: route.forwardUpstream,
+    registry: new URL(route.registry),
+    onLogin: route.onLogin,
     answered: (): void => {
       answered = true;
     },
@@ -441,7 +471,13 @@ function handleConnect(
   const named = routes.filter((route) => route.authority === authority);
   const secure = named.find((route) => route.secure);
   const authenticated = proxyAuthorized(request, expected);
-  if (authenticated && secure !== undefined) {
+  // CONNECT names only an authority. An opaque tunnel here could also carry npm's plaintext
+  // reads for the other scheme, bypassing the header check entirely.
+  if (!authenticated || (secure !== undefined && named.some((route) => !route.secure))) {
+    refuse(state, client, authenticated);
+    return;
+  }
+  if (secure !== undefined) {
     state.allowed += 1;
     secure.check();
     tunnel(state, client, head, secure);
@@ -449,19 +485,27 @@ function handleConnect(
   }
   // Only beside another registry: one npm process that talks to an https and an http registry keeps
   // the proxy agent of the first (npm 11 and 12, @npmcli/agent) and asks for a tunnel to both.
-  if (authenticated && named[0] !== undefined && routes.length > 1) {
-    serveTunnelledReads(state, named[0], client, head);
+  if (named[0] !== undefined && routes.length > 1) {
+    serveTunnelledReads(state, named, client, head);
     return;
   }
-  if (authenticated && authority === UNUSABLE_SCOPE_AUTHORITY) state.refusedUnusableScope = true;
+  markUnusableScope(state, authority);
   refuse(state, client, authenticated);
+}
+
+function markUnusableScope(state: ProxyState, authority: string): void {
+  if (authority === UNUSABLE_SCOPE_AUTHORITY) state.refusedUnusableScope = true;
+  if (authority === HTTPS_REQUIRED_SCOPE_AUTHORITY) {
+    state.refusedUnusableScope = true;
+    state.onUnusableLogin?.("https-required");
+  }
 }
 
 // The tunnel to an `http` registry ends here: what npm sends through it is read as HTTP and only the
 // reads are forwarded, exactly as npm's untunnelled reads of such a registry are.
 function serveTunnelledReads(
   state: ProxyState,
-  route: OpenRoute,
+  routes: readonly OpenRoute[],
   client: Socket,
   head: Buffer,
 ): void {
@@ -472,10 +516,14 @@ function serveTunnelledReads(
       response.writeHead(403, { connection: "close" }).end();
       return;
     }
-    state.allowed += 1;
-    route.check();
     // Joined, never resolved: `//host/path` stays a path of the approved origin.
-    request.url = `${route.origin}${path}`;
+    request.url = `${routes[0]?.origin ?? ""}${path}`;
+    const route = loginRoute(routes, request.url);
+    if (route === undefined) {
+      countRefusal(state, true);
+      response.writeHead(403, { connection: "close" }).end();
+      return;
+    }
     forwardPlainRead(state, request, response, route);
   });
   reads.maxHeadersCount = MAX_HEADER_FIELDS;
@@ -502,7 +550,7 @@ function openingState(onRefused: (() => void) | undefined): ProxyState {
 export async function startRegistryEgressProxy(
   options: RegistryEgressOptions,
 ): Promise<RegistryEgressProxy> {
-  const state = openingState(options.onRefused);
+  const state = { ...openingState(options.onRefused), onUnusableLogin: options.onUnusableLogin };
   const routes = [options, ...(options.scopedRoutes ?? [])].map((route) =>
     openRoute(route, options, state.closing.signal),
   );
@@ -648,6 +696,7 @@ export interface PlainReadOptions {
   readonly method: string | undefined;
   readonly headers: OutgoingHttpHeaders;
   readonly timeout: number;
+  readonly lookup?: LookupFunction | undefined;
 }
 
 /** Opens the upstream request of a forwarded plain read; `target` is the absolute URL. */
@@ -727,6 +776,7 @@ const directPlainForwarder: PlainForwarder = (target, options) =>
     headers: options.headers,
     timeout: options.timeout,
     host: hostOf(target),
+    ...(options.lookup === undefined ? {} : { lookup: options.lookup, agent: false }),
     port: target.port === "" ? 80 : Number(target.port),
     path: `${target.pathname}${target.search}`,
   });
@@ -770,16 +820,74 @@ function withoutRegistryCredential(headers: OutgoingHttpHeaders | undefined): Ou
   return kept;
 }
 
+// Node skips lookup for literals. For a name, validate every answer in the socket's own
+// lookup and give precisely that set back to net.connect. No pooled socket or second lookup.
+function loginLookup(route: OpenRoute): LookupFunction {
+  return (hostname, options, done) => {
+    lookup(hostname, { all: true, order: "verbatim" }, (error, answers) => {
+      if (error !== null) {
+        done(error, "", 0);
+        return;
+      }
+      const decision = registryLoginTransport(
+        route.registry,
+        false,
+        answers.map(({ address }) => address),
+      );
+      const first = answers[0];
+      if (decision !== "internal-http" || first === undefined) {
+        route.onLogin?.("https-required");
+        done(new RegistryLoginRefusal(), "", 0);
+        return;
+      }
+      route.onLogin?.(decision);
+      route.check();
+      if (options.all === true) done(null, answers);
+      else done(null, first.address, first.family);
+    });
+  };
+}
+
+function refuseLogin(state: ProxyState, response: ServerResponse): void {
+  countRefusal(state, true);
+  response.writeHead(403, "Registry sign-in requires HTTPS", { connection: "close" }).end();
+}
+
+function plainLogin(
+  route: OpenRoute,
+  request: IncomingMessage,
+): LookupFunction | "refused" | undefined {
+  if (request.headers.authorization === undefined && request.headers.cookie === undefined)
+    return undefined;
+  const decision = registryLoginTransport(route.registry, route.forwardUpstream !== undefined);
+  if (decision === "resolve") return loginLookup(route);
+  if (decision === "https") return "refused";
+  route.onLogin?.(decision);
+  if (decision !== "internal-http") return "refused";
+  route.check();
+  return loginLookup(route);
+}
+
 function forwardPlainRead(
   state: ProxyState,
   request: IncomingMessage,
   response: ServerResponse,
   route: OpenRoute,
 ): void {
+  const guarded = plainLogin(route, request);
+  if (guarded === "refused") {
+    refuseLogin(state, response);
+    return;
+  }
+  if (guarded === undefined) {
+    state.allowed += 1;
+    route.check();
+  }
   track(state, request.socket);
   const target = new URL(request.url ?? "", route.origin);
   const upstream = (route.forwardUpstream ?? directPlainForwarder)(target, {
     method: request.method,
+    lookup: guarded,
     headers: { ...plainReadHeaders(request), host: target.host },
     timeout: UPSTREAM_CONNECT_TIMEOUT_MS,
   });
@@ -789,9 +897,16 @@ function forwardPlainRead(
     else response.writeHead(502, { connection: "close" }).end();
   };
   upstream.once("timeout", fail);
-  upstream.once("error", fail);
+  upstream.once("error", (error) => {
+    if (error instanceof RegistryLoginRefusal) {
+      refuseLogin(state, response);
+      return;
+    }
+    fail();
+  });
   upstream.once("response", (answer) => {
     route.answered();
+    if (guarded !== undefined) state.allowed += 1;
     upstream.setTimeout(TUNNEL_IDLE_TIMEOUT_MS);
     response.writeHead(answer.statusCode ?? 502, answer.headers);
     answer.pipe(response);

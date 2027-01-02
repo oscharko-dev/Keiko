@@ -1093,6 +1093,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This branch and the remote branch have both changed. Keiko only takes changes that apply cleanly.",
   "chat.git.reason.branchChanged":
     "The branch changed, or another Git operation was running in this repository, while Keiko was working. Ask again.",
+  "chat.git.reason.switchOverwrite":
+    "Switching branches would overwrite local changes or untracked files. Commit your changes or move the affected files outside the repository, then try again.",
   "chat.git.reason.gitRefused": "Git could not complete this change. Check the repository status.",
   "chat.git.reason.mergeInProgress":
     "A merge is waiting to be finished in this repository. Finish it or abort it in a terminal. Keiko does not commit until it is done. Nothing was changed.",
@@ -1127,6 +1129,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "chat.git.reason.remoteUnreachable": "The remote could not be reached.",
   "chat.git.reason.transportUnusable":
     "Git could not use the proxy or certificate settings. Nothing was sent.",
+  "chat.git.reason.signInWaiting":
+    "Git was still waiting for your sign-in, so Keiko stopped the push. Confirm the system window if one is open, or, for a GitHub server, connect it in Keiko, then try again.",
   "chat.git.reason.noAnswer":
     "The server's answer didn't arrive. The commits may already be there. Fetch before you push again.",
   "chat.git.reason.timedOut": "Git took too long, so Keiko stopped.",
@@ -3559,6 +3563,12 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "damagedData.originals": "Nothing was deleted, the originals are here:",
   "damagedData.next":
     "If you have a backup of your Keiko data folder, end Keiko, restore it and start again. Otherwise keep the original and ask your support.",
+  "registryLogin.title": "Your registry uses HTTP",
+  "registryLogin.body":
+    "Your sign-in travels unencrypted on the internal network. Switch the registry URL to HTTPS.",
+  "registryLogin.refused": "Registry sign-in needs HTTPS",
+  "registryLogin.next": "Keiko stopped the request. Switch the registry URL to HTTPS.",
+  "registryLogin.close": "Close registry notice",
   "damagedData.close": "Close message",
   "browserApproval.title": "Connect this browser",
   "browserApproval.close": "Close",
@@ -4119,6 +4129,19 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "editorVerification.kind.build": "build",
   "editorVerification.starting": "Verification: starting…",
   "editorVerification.step": "Verification: {step}…",
+  "editorVerification.blocked.waiting": "blocked. Waiting for the report.",
+  "editorVerification.blocked.isolation": "This computer cannot isolate the check.",
+  "editorVerification.blocked.changed":
+    "The approved scripts changed. Review them before retrying.",
+  "editorVerification.blocked.binding": "Keiko could not verify the approved scripts.",
+  "editorVerification.blocked.memory": "Keiko cannot enforce the memory limit on this computer.",
+  "editorVerification.blocked.windows":
+    "Windows Workbench execution is unavailable or no longer allowed.",
+  "editorVerification.blocked.plan":
+    "The check does not match the workspace or the supported steps.",
+  "editorVerification.blocked.missing": "Keiko blocked the check. The report gives no reason.",
+  "editorVerification.blocked.unknown":
+    "Keiko blocked the check. The report gives no recognized reason.",
   "editorVerification.stepDone": "Verification: {step} {status}",
   "editorVerification.waiting": "Verification: waiting for a free connection",
   "editorVerification.cancelling": "Verification: cancelling…",
@@ -4232,6 +4255,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.send.pr-refused.title": "The server refused this pull request",
   "gitClientWindow.send.pr-refused.body":
     "No pull request was created. Check your access, the title and the branches, then try again.",
+  "gitClientWindow.send.keiko-busy.title": "Keiko is still busy with other Git work",
+  "gitClientWindow.send.keiko-busy.body": "Nothing was sent. Try again in a moment.",
   "gitClientWindow.send.server-busy.title": "The server takes no more requests right now",
   "gitClientWindow.send.server-busy.body":
     "No pull request was created. Wait a few minutes, then try again.",
@@ -4371,6 +4396,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko couldn't use the proxy or certificate settings",
   "gitClientWindow.send.transport-unusable.body":
     "Nothing was sent. Check the proxy and certificate settings of Git and of Keiko, then try again.",
+  "gitClientWindow.send.sign-in-waiting.title": "Git was still waiting for your sign-in",
+  "gitClientWindow.send.sign-in-waiting.body":
+    "Keiko stopped the push. Your commits are safe on this computer. Confirm the system window if one is open, or, for a GitHub server, connect it in Keiko, then try again.",
   "gitClientWindow.send.server-unreachable.title": "The server could not be reached",
   "gitClientWindow.send.server-unreachable.body":
     "Your commits are safe on this computer. Check the network, then try again.",
@@ -4437,6 +4465,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "This computer does not trust the server's security certificate. If your company inspects network traffic, its certificate must be trusted: for a repository cloned through a GitHub Pod, in Keiko's trusted certificates (CA bundle); for any other repository, by this computer (the system's certificate store or Git's own settings). Ask your administrator, then try again.",
   "gitClientWindow.addRepository.code.podAmbiguous":
     "Two GitHub Pods hold this repository, so Keiko cannot tell which connection to use. Keep the repository in one Pod in Knowledge Pods and try again.",
+  "gitClientWindow.addRepository.redirected":
+    "Your Git settings redirect this address. Keiko connects to {address}.",
   "gitClientWindow.addRepository.notice.filtersSkipped":
     "The repository was cloned. Your Git filters (for example Git LFS) were not run during this clone, so large files may still be pointer files. Fetch them in the folder with git lfs pull.",
   "gitClientWindow.addRepository.done": "Done",
@@ -5127,6 +5157,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gatewaySetup.ui.copy.titleSetup": "Connect Keiko to your internal LLMs",
   "gatewaySetup.ui.copy.descriptionUpdate":
     "Leave stored gateway fields blank to keep the current value. Keiko never returns existing secrets to the browser.",
+  "gatewaySetup.ui.copy.connectionCheckFailed":
+    "Keiko could not check the saved connection settings. Restart Keiko to check again before saving.",
   "gatewaySetup.ui.copy.connectionUnreadable":
     "Keiko could not read the saved connection settings. Restore or repair the configuration file and restart Keiko before saving a new connection.",
   "gatewaySetup.ui.copy.descriptionSetup":
@@ -5908,6 +5940,9 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
     "Keiko needs a model from your gateway before you can chat. Add one in Settings > Models.",
   "chat.setupHint.activate-model.title": "Activate a model to start chatting",
   "chat.setupHint.activate-model.body": "Your models are set up.",
+  "chat.setupHint.memory-refused.title": "Saved model settings not used",
+  "chat.setupHint.memory-refused.body":
+    "Keiko cannot use the saved file: it does not belong to your account, others can change it, or Keiko cannot open it. This can happen after Keiko was started as administrator. Keiko left it unchanged. Activate a model again; Keiko keeps the old file beside the new one.",
   "chat.setupHint.action.choose-model": "Set up a model",
   "chat.setupHint.action.activate-model": "Activate a model",
   "chat.loadingGateway": "Connecting to your gateway...",
@@ -6475,6 +6510,17 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "sourceNotice.access-denied.title": "No access to a package",
   "sourceNotice.access-denied.text":
     "Ask the administrator of your package source for read access.",
+  "sourceNotice.offline.title": "The update service is temporarily unavailable",
+  "sourceNotice.offline.text": "Try again later.",
+  "sourceNotice.npm": "npm registry",
+  "sourceNotice.github": "GitHub Releases",
+  "sourceNotice.mirror": "Release mirror",
+  "sourceNotice.rate-limited.title": "The package source is limiting requests",
+  "sourceNotice.rate-limited.text": "Wait a few minutes and try again.",
+  "sourceNotice.proxy-blocked.title": "The proxy blocked the connection",
+  "sourceNotice.proxy-blocked.text": "Ask IT to allow access to the update source.",
+  "sourceNotice.proxy-auth-required.title": "The proxy requires sign-in",
+  "sourceNotice.proxy-auth-required.text": "Check your proxy sign-in with IT and try again.",
   "sourceNotice.unreachable.title": "The package source cannot be reached",
   "sourceNotice.unreachable.text": "Check your network or VPN and try again.",
   "sourceNotice.certificate-unknown.title": "The package source's certificate is unknown",
@@ -7350,6 +7396,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.outcome": "{label} in {seconds}s{delta}",
   "gitClientWindow.sync.blocked": "Blocked: {reason}",
   "gitClientWindow.sync.unavailableLower": "sync unavailable",
+  "gitClientWindow.sync.redirected":
+    "Your Git settings redirect this remote. Keiko connects to {address}.",
   "gitClientWindow.sync.fetch": "Fetch",
   "gitClientWindow.sync.pull": "Pull",
   "gitClientWindow.sync.push": "Push",
@@ -7375,6 +7423,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.result.gitMissing": "Git is not available",
   "gitClientWindow.sync.result.unsafeRepository": "Git refused this repository's ownership",
   "gitClientWindow.sync.result.gitError": "Git reported an error",
+  "gitClientWindow.sync.result.transferError":
+    "Git reported an error. Keiko ignores proxy settings saved only in this repository. If you need a proxy, set it in your user or system Git settings, then retry.",
   "gitClientWindow.sync.result.blockedByPolicy": "blocked by policy",
   "gitClientWindow.sync.result.approvalRequired": "approval is required",
   "gitClientWindow.sync.result.failed": "failed",
@@ -7393,6 +7443,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.sync.rejection.remoteUnavailable": "the remote could not be reached",
   "gitClientWindow.sync.rejection.transportUnusable":
     "the proxy or certificate settings could not be used",
+  "gitClientWindow.sync.rejection.signInWaiting":
+    "Git was still waiting for your sign-in. Confirm the system window or, for a GitHub server, connect it in Keiko",
   "gitClientWindow.sync.rejection.noAnswer":
     "the server's answer didn't arrive. Fetch before you push again",
   "gitClientWindow.sync.rejection.unknown": "the remote rejected the push",
@@ -7515,6 +7567,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.boundWorkspace": "Bound active workspace",
   "gitClientWindow.ui.repoToolbar": "Repository toolbar",
   "gitClientWindow.sync.sync": "Sync",
+  "gitClientWindow.sync.branchChanged":
+    "The Git reads disagree. Retry to check sync for the current branch.",
   "gitClientWindow.sync.checking": "Checking repository sync state.",
   "gitClientWindow.sync.selectRepo": "Select a repository to sync.",
   "gitClientWindow.sync.openRepo": "Open a Git repository before syncing.",

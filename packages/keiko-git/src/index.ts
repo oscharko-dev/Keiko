@@ -9,6 +9,7 @@ export { KEIKO_GIT_VERSION } from "./version.js";
 export { machineGitTransport } from "./runner.js";
 export type { MachineGitTransport, GitTransportSource } from "./machine-transport.js";
 export { gitEnv, networkGitEnv } from "./env.js";
+export { HOOKS_OFF_ARGS, HOOKS_OFF_SETTINGS } from "./hooks-off.js";
 export { resolveGitExecutable } from "./git-executable.js";
 export { HOST_CREDENTIAL_CONFIG_QUERY, hostCredentialConfigArgs } from "./network-credentials.js";
 export {
@@ -25,6 +26,7 @@ export {
   createGitConnectorFetchRunner,
   createGitProcessRunner,
   defaultGitProcessRunner,
+  isDefaultGitProcessRunner,
   defaultGitNetworkProcessRunner,
   endGitProcessTreesWith,
   GIT_CHILD_DETACHED,
@@ -64,3 +66,4 @@ export {
   type GitFailureReason,
   type GitRemoteFailureReason,
 } from "./classify.js";
+export { withoutSignIn } from "./effective-destination.js";

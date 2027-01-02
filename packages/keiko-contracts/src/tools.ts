@@ -256,6 +256,16 @@ export const GOVERNED_APPROVAL_TOOL_MAX_DURATION_MS =
 // the scan is bounded in paths and bytes.
 export const GOVERNED_GIT_TOOL_MAX_DURATION_MS = 8 * 60 * 60 * 1_000;
 
+// ─── Workspace scans ────────────────────────────────────────────────────────────────
+// `keiko_repository_search` and `keiko_workspace_discover` walk the whole project and read it file
+// by file through the contained, identity-checked reader, so their time grows with the project:
+// 100,000 small files took 32 s on a fast Linux disk and about 70 s on Windows with a real-time
+// scanner. The 30 s command default ended such a search before it reached its match (same
+// work-ending-limits decision as the Git reads). The walk is finite and keeps no file contents, Stop
+// and authority revocation cancel it, and the Authority Envelope's expiry still ends it earlier, so
+// this is only a runaway backstop.
+export const GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS = 8 * 60 * 60 * 1_000;
+
 // ─── Governed git lanes: the two credential-capable env profiles ─────────────────
 //
 // The fully isolated default above is correct for every tool that runs ON the workspace. It is NOT

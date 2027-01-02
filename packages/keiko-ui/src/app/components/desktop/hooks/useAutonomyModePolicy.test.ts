@@ -4,6 +4,7 @@ import type { CodingWorkbenchMode, MemoryAutonomyPolicyWire } from "@oscharko-de
 
 import { ApiError } from "@/lib/api";
 import { reportClientDiagnostic } from "@/lib/client-diagnostics";
+import { notifyCodingAppSessionActive } from "@/lib/coding-app-session-client";
 
 import {
   currentConversationMemoryMode,
@@ -105,6 +106,43 @@ describe("useAutonomyModePolicy", (): void => {
     expect(view.result.current.requestedMode).toBe("governed-assist");
     expect(view.result.current.effectiveMode).toBeNull();
     expect(view.result.current.error).toBe("hydrate");
+  });
+
+  it("reads the policy again once a browser that was not connected has a session", async (): Promise<void> => {
+    const load = vi
+      .fn<() => Promise<MemoryAutonomyPolicyWire>>()
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401))
+      .mockResolvedValue(policy("supervised-coding", 7));
+    const view = renderHook((): AutonomyModePolicy => useAutonomyModePolicy({ load }));
+    await waitFor((): void => expect(view.result.current.error).toBe("hydrate"));
+
+    act((): void => notifyCodingAppSessionActive());
+
+    await waitFor((): void => expect(view.result.current.requestedMode).toBe("supervised-coding"));
+    expect(view.result.current.error).toBeNull();
+  });
+
+  it("reads the refused policy only after a save under way has settled", async (): Promise<void> => {
+    const save = deferred<MemoryAutonomyPolicyWire>();
+    const load = vi
+      .fn<() => Promise<MemoryAutonomyPolicyWire>>()
+      .mockRejectedValueOnce(new ApiError("BROWSER_SESSION_REQUIRED", "Connect a browser.", 401))
+      .mockResolvedValue(policy("supervised-coding", 9));
+    const persist = vi.fn((): Promise<MemoryAutonomyPolicyWire> => save.promise);
+    const view = renderHook((): AutonomyModePolicy => useAutonomyModePolicy({ load, persist }));
+    await waitFor((): void => expect(view.result.current.error).toBe("hydrate"));
+    act((): void => view.result.current.change("supervised-coding"));
+
+    act((): void => notifyCodingAppSessionActive());
+    expect(load).toHaveBeenCalledTimes(1);
+
+    await act(async (): Promise<void> => {
+      save.reject(new ApiError("BAD_REQUEST", "Invalid.", 400));
+      await Promise.resolve();
+    });
+    await waitFor((): void => expect(load).toHaveBeenCalledTimes(2));
+    await waitFor((): void => expect(view.result.current.requestedMode).toBe("supervised-coding"));
+    expect(view.result.current.error).toBe("persist");
   });
 
   it("ignores stale hydration after a newer persisted selection settles", async (): Promise<void> => {

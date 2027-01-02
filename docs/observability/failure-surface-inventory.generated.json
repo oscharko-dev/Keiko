@@ -4,7 +4,7 @@
   "joinsWith": "docs/observability/op-catalog.generated.json",
   "registry": {
     "schemaDigest": "9740e94c6279e425140dbc63d6f27a04f7c7cc68f18c091d2fd96c3201e217ba",
-    "catalogDigest": "e72d50868075b1f49b6cc6744e183475e07ead1ebca42827bfe118c291e579c9"
+    "catalogDigest": "019b0aafdd8f60c1ce707d8ea3f49810246d078bc9de213b79edbe5eedd7808c"
   },
   "autonomyContext": {
     "role": "closed-context",
@@ -75,10 +75,10 @@
   },
   "failureModes": ["rejection", "dependency-failure", "crash", "loss"],
   "summary": {
-    "operationCount": 938,
-    "proofCount": 972,
-    "resolvedProofCount": 972,
-    "failureClassCount": 472,
+    "operationCount": 939,
+    "proofCount": 973,
+    "resolvedProofCount": 973,
+    "failureClassCount": 473,
     "scenarioCount": 30,
     "resolvedScenarioCount": 30
   },
@@ -272,7 +272,8 @@
         "support.report.ui.delivery-released",
         "support.report.ui.download-refused",
         "support.report.ui.failed",
-        "support.report.ui.started"
+        "support.report.ui.started",
+        "workspace.registry-login"
       ],
       "scenarios": ["bff.crash", "bff.dependency-failure", "bff.rejection"]
     },
@@ -1610,6 +1611,7 @@
     "chat-deletion": ["bff.dependency-failure"],
     "workspace-reconnect": ["bff.dependency-failure"],
     "workspace-root-denial": ["tools-workflows.rejection"],
+    "workspace-registry-login": ["bff.dependency-failure"],
     "workspace-script-trust": ["tools-workflows.rejection"],
     "workspace-script-trust-admission": ["tools-workflows.rejection"],
     "support-query": ["runtime-packages.dependency-failure"],
@@ -1779,7 +1781,10 @@
     "chat.continuity.checkpoint.line": [
       "packages/keiko-server/src/chat-continuity-persistence.test.ts"
     ],
-    "chat.continuity.degraded.line": ["packages/keiko-server/src/chat-context-status.test.ts"],
+    "chat.continuity.degraded.line": [
+      "packages/keiko-server/src/chat-context-status.test.ts",
+      "packages/keiko-server/src/grounded-history-fit.test.ts"
+    ],
     "chat.continuity.rehydration.line": ["packages/keiko-server/src/chat-history-snapshot.test.ts"],
     "chat.creation.intent.decision": [
       "packages/keiko-server/src/store/chatCreationIntents.test.ts"
@@ -4439,6 +4444,7 @@
     "workspace-script-trust.run-manifest-revoked.line": [
       "packages/keiko-server/src/workspace-script-trust.test.ts"
     ],
+    "workspace.registry-login.line": ["packages/keiko-server/src/registry-login-notice.test.ts"],
     "workspace.root.denied.line": [
       "packages/keiko-server/src/grounded-qa-hybrid.test.ts",
       "packages/keiko-server/src/grounded-qa-multi-source.test.ts",

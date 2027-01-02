@@ -13,6 +13,7 @@ import {
   subscribeVoiceCapabilityInvalidation,
 } from "@/lib/api";
 import type { VoiceCapabilityResolution } from "@/lib/types";
+import { useAskAgainOnSessionReturn } from "./useAskAgainOnSessionReturn";
 
 // The API layer owns the shared single-flight cache so successful gateway setup can invalidate it
 // without coupling the setup surface back to this React hook.
@@ -21,10 +22,13 @@ export function clearVoiceCapabilityCacheForTests(): void {
 }
 
 // Returns the resolved voice capability, or `undefined` while the probe is in flight or after it
-// failed. Callers MUST treat `undefined` and an unavailable resolution identically — render no voice
+// failed. A probe Keiko did not answer (not connected, restarting) is asked again once the window
+// has a session. Callers MUST treat `undefined` and an unavailable resolution identically — render no voice
 // affordance — so a slow or failed probe can never leave a broken control in the composer (AC1).
 export function useVoiceCapability(): VoiceCapabilityResolution | undefined {
   const [resolution, setResolution] = useState<VoiceCapabilityResolution | undefined>(undefined);
+  const [askedAgain, setAskedAgain] = useState(0);
+  const noteFailure = useAskAgainOnSessionReturn(() => setAskedAgain((count) => count + 1));
 
   useEffect(() => {
     let cancelled = false;
@@ -37,9 +41,10 @@ export function useVoiceCapability(): VoiceCapabilityResolution | undefined {
         ({ voice }) => {
           if (!cancelled && generation === currentGeneration) setResolution(voice);
         },
-        () => {
+        (error: unknown) => {
           // Fail safe: a failed probe leaves the resolution undefined, so the mic stays hidden and
           // the composer remains fully usable. Never logs errors that may carry transport detail.
+          if (!cancelled && generation === currentGeneration) noteFailure(error);
         },
       );
     };
@@ -49,7 +54,7 @@ export function useVoiceCapability(): VoiceCapabilityResolution | undefined {
       cancelled = true;
       unsubscribe();
     };
-  }, []);
+  }, [askedAgain, noteFailure]);
 
   return resolution;
 }

@@ -269,7 +269,7 @@ describe("Coding Workbench removes a repository from Keiko", () => {
     // outline of the shared Button keeps danger as the text color. Button.test.tsx pins its ink and
     // fill, and the dialog behind it stays on the card surface.
     expect(remove.className).toMatch(/cmpButton_danger/);
-    const panel = screen.getByRole("alertdialog").firstElementChild;
+    const panel = screen.getByRole("alertdialog");
     expect(panel).toBeInstanceOf(HTMLElement);
     expect((panel as HTMLElement).style.background).toBe("var(--surface-primary)");
   });

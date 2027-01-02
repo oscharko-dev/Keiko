@@ -47,6 +47,34 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
+// A page that hides flushes while the window closes: both drain the same write.
+it("keeps a close open for a save that another drain has already started", async () => {
+  const draft = new ChatDraftController(vi.fn());
+  await draft.refresh("chat-a");
+  draft.setText("chat-a", "typed");
+  draft.flush();
+  await expect(draft.prepareClose()).resolves.toBe(true);
+  expect(writeChatDraft).toHaveBeenCalledOnce();
+});
+
+// A close drains saves one after another without a pause; an answer that never covers the words
+// must end the drain instead of writing them again and again until the window is out of memory.
+it("refuses a close when the answer to a save does not take the words over", async () => {
+  let writes = 0;
+  vi.mocked(writeChatDraft).mockImplementation(async (): Promise<ChatDraft> => {
+    writes += 1;
+    if (writes > 20) throw new Error("the drain does not end");
+    return { text: "something else", revision: 1 };
+  });
+  const draft = new ChatDraftController(vi.fn());
+  await draft.refresh("chat-a");
+  draft.setText("chat-a", "typed");
+  await expect(draft.prepareClose()).resolves.toBe(false);
+  expect(writeChatDraft).toHaveBeenCalledOnce();
+  expect(draft.entry("chat-a").text).toBe("typed");
+  draft.forget("chat-a"); // drops the save still scheduled for the words that stay unsaved
+});
+
 function controller(): ChatDraftController {
   return new ChatDraftController(vi.fn());
 }
@@ -1019,6 +1047,44 @@ describe("private chat drafts", () => {
     const saved = new Event("beforeunload", { cancelable: true });
     window.dispatchEvent(saved);
     expect(saved.defaultPrevented).toBe(false);
+  });
+
+  it("flushes typing before the first read without waiting for another timer", async () => {
+    vi.useFakeTimers();
+    const draft = controller();
+    await draft.refresh("other");
+    draft.setText("a", "first words");
+    draft.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writeChatDraft).toHaveBeenCalledWith("a", {
+      text: "first words",
+      expectedRevision: 0,
+      ...composerWrite(),
+    });
+  });
+
+  it.each(["latest", ""])("flushes %j as soon as the previous save settles", async (latest) => {
+    vi.useFakeTimers();
+    const draft = controller();
+    await draft.refresh("a");
+    const pending = deferred<ChatDraft>();
+    vi.mocked(writeChatDraft).mockReturnValueOnce(pending.promise);
+    draft.setText("a", "first");
+    const saving = draft.save("a");
+    await vi.advanceTimersByTimeAsync(0);
+    draft.setText("a", latest);
+    expect(draft.hasUnsaved()).toBe(true);
+    draft.flush();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writeChatDraft).toHaveBeenCalledOnce();
+    pending.resolve({ text: "first", revision: 1 });
+    await saving;
+    await vi.advanceTimersByTimeAsync(0);
+    expect(writeChatDraft).toHaveBeenLastCalledWith("a", {
+      text: latest,
+      expectedRevision: 1,
+      ...(latest === "" ? {} : composerWrite()),
+    });
   });
 
   it("flushes a pending draft when the page hides without beforeunload", async () => {

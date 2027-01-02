@@ -721,9 +721,7 @@ describe("GitClientWindow — explicit name/role/value assertions", () => {
 
       const dialog = screen.getByRole("alertdialog", { name: "Confirm branch switch" });
       expect(dialog).toHaveAttribute("aria-modal", "true");
-      // KEIKO-0228: the dialog must use the div+role="alertdialog" pattern the three siblings ship,
-      // NOT a native <dialog> that advertises aria-modal="true" without any of the modality
-      // machinery showModal() promises (jsdom does not implement showModal at all).
+      // KEIKO-0228: the explicit alertdialog uses the shared focus trap and interaction lock.
       expect(dialog.tagName).not.toBe("DIALOG");
       expect(dialog).toHaveAttribute("role", "alertdialog");
       expect(document.documentElement.dataset.keikoModalOpen).toBe("true");

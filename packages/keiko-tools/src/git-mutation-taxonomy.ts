@@ -111,6 +111,7 @@ const EXECUTION_ERROR_CATEGORY: Readonly<
   "network-failure": "provider-failure",
   conflict: "recovery-required",
   "precondition-failed": "recovery-required",
+  "switch-overwrite": "recovery-required",
   "signature-failed": "recovery-required",
   timeout: "execution-failure",
   "internal-error": "execution-failure",

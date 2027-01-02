@@ -266,6 +266,10 @@ export const OPENCODE_WITHHELD_BUILT_IN_PLUGINS = Object.freeze([
   // Lists the skills a connected MCP server serves and loads them from the server (2.4.2): skill
   // text from a remote server would reach the model beside Keiko's sanitized skills.
   "opencode.mcp.skill",
+  // Ships the producer's own skills. One of them publishes an issue with diagnostics through the
+  // GitHub CLI, which would take project facts out of the machine. A run offers the project's and
+  // Keiko's skills only.
+  "opencode.skill",
   "opencode.tool.machine",
   "opencode.tool.session-interrupt",
   "opencode.tool.session-search",

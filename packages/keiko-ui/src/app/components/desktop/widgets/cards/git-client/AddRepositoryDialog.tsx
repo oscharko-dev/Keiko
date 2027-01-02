@@ -526,6 +526,7 @@ export function AddRepositoryDialog({
   // The clone streams git's progress, and closing the dialog (Cancel, Escape, the backdrop) aborts
   // the request: the server then stops git and removes the folder it created for this clone.
   const [progress, setProgress] = useState<CloneRepositoryProgress | null>(null);
+  const [redirect, setRedirect] = useState<string | null>(null);
   const cloneAbortRef = useRef<AbortController | null>(null);
   const addRepository = (
     correlationId: string,
@@ -537,7 +538,7 @@ export function AddRepositoryDialog({
     return client.cloneRepository(
       { repositoryUrl: repositoryUrl.trim(), destinationPath: shownDestination.trim() },
       correlationId,
-      { signal: controller.signal, onProgress: setProgress },
+      { signal: controller.signal, onProgress: setProgress, onRedirect: setRedirect },
     );
   };
 
@@ -548,6 +549,7 @@ export function AddRepositoryDialog({
     setError(null);
     if (mode === "clone") setKeptNotice(null);
     setProgress(null);
+    setRedirect(null);
     const operation = gitClientAddOperation(mode);
     const correlationId = newClientCorrelationId();
     reportGitClientOperationDiagnostic(
@@ -776,6 +778,12 @@ export function AddRepositoryDialog({
                 <output style={CLONE_PROGRESS_STYLE}>
                   <span aria-hidden="true">{cloneProgressText(progress, t)}</span>
                   <span className="sr-only">{cloneProgressAnnouncement(progress, t)}</span>
+                </output>
+              ) : null}
+
+              {mode === "clone" && redirect !== null && (cloning || error !== null) ? (
+                <output style={{ ...SUBTLE_TEXT_STYLE, display: "block" }}>
+                  {t("gitClientWindow.addRepository.redirected", { address: redirect })}
                 </output>
               ) : null}
 

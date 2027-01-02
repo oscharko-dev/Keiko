@@ -2582,7 +2582,7 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   min-height: 34px;
   padding: 6px 12px;
   border: 1px solid var(--border-subtle);
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   background: transparent;
   color: var(--text-secondary);
 }
@@ -2616,7 +2616,7 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
 .cmp-icon {
   width: 34px;
   height: 34px;
-  border-radius: 10px;
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   color: var(--text-secondary);
@@ -2653,9 +2653,9 @@ html[data-keiko-modal-open="true"] .workspace[data-panning="true"] {
   outline-offset: 2px;
 }
 .cmp-send {
-  width: 36px;
-  height: 36px;
-  border-radius: 10px;
+  width: var(--control-height);
+  height: var(--control-height);
+  border-radius: var(--radius-control);
   display: grid;
   place-items: center;
   color: var(--background-primary);
@@ -8223,7 +8223,7 @@ select.dlg-input {
   display: flex;
   flex-direction: column;
   min-height: 0;
-  container-type: inline-size;
+  container-type: size;
 }
 .chatw-scroll {
   flex: 1;

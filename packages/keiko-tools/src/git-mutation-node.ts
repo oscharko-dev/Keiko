@@ -11,6 +11,7 @@
 // because it carries the Node execution effect; the pure port, builders, and rules it implements are
 // re-exported from the package's main barrel.
 
+import { HOOKS_OFF_ARGS } from "@oscharko-dev/keiko-git";
 import { createHash } from "node:crypto";
 import { dirname, join } from "node:path";
 import type { WorkspaceFs, WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
@@ -294,12 +295,18 @@ function failureFromGitExit(
   return failureFromExit(durationMs, stepIndex, gitExitErrorCode(result, argv));
 }
 
+// Git switch uses checkout diagnostics. Match only its opening line, never a listed path.
+const SWITCH_OVERWRITE =
+  /^error: (?:Your local changes to the following files|The following untracked working tree files) would be overwritten by (?:checkout|switch):\r?\n/u;
+
 function gitExitErrorCode(
   result: CommandResult,
   argv: readonly string[],
 ): GitDeliveryExecutionErrorCode {
   if (gitSigningFailure(argv, result)) return "signature-failed";
   if (!result.truncated && INDEX_LOCK_HELD_PATTERN.test(result.stderr)) return "conflict";
+  if (argv[0] === "switch" && !result.truncated && SWITCH_OVERWRITE.test(result.stderr))
+    return "switch-overwrite";
   return "precondition-failed";
 }
 
@@ -358,8 +365,7 @@ const GOVERNED_GIT_MUTATION_CONFIG_ARGS: readonly string[] = [
   ...(process.platform === "win32" ? ["-c", "core.longpaths=true"] : []),
   "-c",
   "core.fsmonitor=false",
-  "-c",
-  `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+  ...HOOKS_OFF_ARGS,
   "-c",
   "core.pager=cat",
   "-c",

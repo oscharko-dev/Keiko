@@ -40,6 +40,11 @@ import {
 } from "./update-portable-sidecar-verification.js";
 import { portableManifestGenerationSchemaVerified } from "./update-portable-windows-generation.js";
 import { MAX_PORTABLE_MANIFEST_BYTES } from "./update-portable-staging-shared.js";
+import {
+  ReleaseAssetUnavailable,
+  releaseResponseFailure,
+  releaseRequestFailure,
+} from "./update-preflight-release-failure.js";
 
 import {
   portableImpactMetadataValid,
@@ -125,6 +130,8 @@ async function fetchTextAsset(
   );
   if (!response.ok) {
     await response.body?.cancel();
+    const failure = releaseResponseFailure(response, portableReleaseOrigin(deps.env) ?? "github");
+    if (failure.packageSourceCause !== undefined) throw new ReleaseAssetUnavailable(failure);
     return undefined;
   }
   const bytes = await readBytesCapped(response, maxBytes);
@@ -409,6 +416,7 @@ async function readAssetSafely(
   try {
     return await fetchTextAsset(deps, asset, maxBytes, deadlineAt, correlationId);
   } catch (error) {
+    if (error instanceof ReleaseAssetUnavailable) throw error;
     if (error instanceof PortableAssetRedirectError) {
       recordPortableRedirectRefusal(
         deps.activityLog,
@@ -417,16 +425,19 @@ async function readAssetSafely(
         error.reason,
         correlationId,
       );
-    } else {
-      recordPortableFetchFailure(
-        deps.activityLog,
-        target,
-        assetKind,
-        releaseFetchFailureReason(error),
-        correlationId,
-        portableReleaseOrigin(deps.env),
-      );
+      return undefined;
     }
+    recordPortableFetchFailure(
+      deps.activityLog,
+      target,
+      assetKind,
+      releaseFetchFailureReason(error),
+      correlationId,
+      portableReleaseOrigin(deps.env),
+    );
+
+    const failure = releaseRequestFailure(error, portableReleaseOrigin(deps.env) ?? "github");
+    if (failure.packageSourceCause !== undefined) throw new ReleaseAssetUnavailable(failure);
     return undefined;
   }
 }

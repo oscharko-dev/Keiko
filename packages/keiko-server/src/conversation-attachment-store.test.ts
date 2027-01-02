@@ -438,6 +438,59 @@ describe("conversation attachment store", () => {
       expect(store.resolve(first, binding())).toEqual(BYTES);
     });
 
+    it.each([
+      [1, false],
+      [2, false],
+      [3, false],
+      [3, true],
+    ] as const)("handles eviction failure %i with restore failure %s", (position, restoreFails) => {
+      const { vault, entries } = memoryVault();
+      const removed = vi.fn();
+      const store = createConversationAttachmentStore({
+        runtimeStateDir: "/unused",
+        env: {},
+        vault,
+        totalContentBytes: BYTES.length * 3,
+        onRemoved: removed,
+      });
+      const refs = [1, 2, 3].map(() => {
+        const { ref } = store.put({ ...binding(), bytes: BYTES });
+        store.markDelivered(ref, binding());
+        return ref;
+      });
+      const previous = new Map(entries);
+      const failure = new InjectedVaultError("cannot remove image");
+      const remove = vault.delete;
+      let attempt = 0;
+      vi.spyOn(vault, "delete").mockImplementation((ref): void => {
+        attempt += 1;
+        if (attempt === position) throw failure;
+        remove(ref);
+      });
+      const restoreError = new InjectedVaultError("restore failed");
+      if (restoreFails)
+        vi.spyOn(vault, "setMany").mockImplementationOnce(() => {
+          throw restoreError;
+        });
+      const bytes = Buffer.concat([BYTES, BYTES, BYTES]);
+      expect(() =>
+        store.put({
+          ...binding(),
+          bytes,
+          sizeBytes: bytes.length,
+          sha256: createHash("sha256").update(bytes).digest("hex"),
+        }),
+      ).toThrow(restoreFails ? restoreError : failure);
+      if (restoreFails) {
+        expect(removed).toHaveBeenCalledWith("made-room", 2);
+        expect(entries.size).toBe(1);
+        return;
+      }
+      expect(entries).toEqual(previous);
+      expect(removed).not.toHaveBeenCalled();
+      for (const ref of refs) expect(store.resolve(ref, binding())).toEqual(BYTES);
+    });
+
     it("makes room for a new image, the longest delivered one first", () => {
       const { store, upload, deliver } = imageStore(3);
       const [first, second, staged] = [upload(), upload(), upload()];

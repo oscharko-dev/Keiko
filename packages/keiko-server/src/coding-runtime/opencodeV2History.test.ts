@@ -4739,6 +4739,18 @@ describe("a native edit the runtime refused because the file is not UTF-8", () =
     expect(JSON.stringify(line)).not.toContain("PRIVATE_FILE");
   });
 
+  it("projects a native sharing error to the edit step and only its count to the log", () => {
+    const message = "Unable to edit PRIVATE_FILE: EBUSY: file in use";
+    const { signals, line } = project(errored(message));
+    expect(signals[0]).toMatchObject({
+      tool: "edit",
+      state: "failed",
+      presentation: { failureOrigin: "tool-error", errorText: { text: message, truncated: false } },
+    });
+    expect(line).toMatchObject({ toolErrorCount: 1 });
+    expect(JSON.stringify(line)).not.toContain("PRIVATE_FILE");
+  });
+
   it("counts a failed call once, in the pass that first sees it, and never again", () => {
     const sink = createBufferedServerLogSink();
     const projection = createOpenCodeV2HistoryProjection({

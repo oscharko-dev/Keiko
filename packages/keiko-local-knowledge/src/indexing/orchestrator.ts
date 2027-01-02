@@ -171,7 +171,13 @@ import {
   storedVectorOf,
   type PodIndexReplacement,
 } from "../embedding-migration.js";
-import { holdPodForIndexing, isPodBeingIndexed, waitUntilPodIsIdle } from "./active-runs.js";
+import {
+  holdPodForIndexing,
+  noteFinishedDocument,
+  noteRunningDocument,
+  isPodBeingIndexed,
+  waitUntilPodIsIdle,
+} from "./active-runs.js";
 import {
   holdDocumentVersion,
   insertRawRows,
@@ -4129,6 +4135,7 @@ async function* handleDiscoveryEvent(
     if (hasCompleteVectorCoverage(state, documentId)) state.replacing.add(documentId);
     else captureRestoreSnapshotIfEligible(state, documentId);
     logDocumentExtractionStarted(state, documentId, evt.sizeBytes);
+    noteRunningDocument(state.capsule.id, documentId, evt.relativePath);
     yield {
       kind: "document-discovered",
       jobId: state.jobId,
@@ -5423,10 +5430,28 @@ async function prepareRun(
   return { state, sources, policyFailure };
 }
 
+// Every path that ends a file says so in an event, so the events are the one place to note it.
+async function* trackingFinishedDocuments(
+  events: AsyncGenerator<IndexingEvent>,
+): AsyncGenerator<IndexingEvent> {
+  for await (const event of events) {
+    if (
+      event.kind === "document-embedded" ||
+      event.kind === "document-skipped" ||
+      event.kind === "document-failed"
+    ) {
+      if (event.documentId !== undefined) {
+        noteFinishedDocument(event.capsuleId, event.documentId);
+      }
+    }
+    yield event;
+  }
+}
+
 async function* runToTerminal(run: PreparedRun): AsyncGenerator<IndexingEvent> {
   const { state } = run;
   try {
-    yield* runStartedJob(state, run.sources, run.policyFailure);
+    yield* trackingFinishedDocuments(runStartedJob(state, run.sources, run.policyFailure));
   } catch (error_) {
     const error = error_ instanceof SettlementFailedError ? error_.reason : error_;
     // Once the job row says `running`, an escaping throw leaves it there: the next store open

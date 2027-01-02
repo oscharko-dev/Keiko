@@ -308,7 +308,7 @@ async function creationDuringPendingReadiness(input: {
   const runtime = buildUiHandlerDeps({
     configPath: undefined,
     env: {},
-    uiDbPath: join(tmp, "concurrent-creation.db"),
+    uiDbPath: join(tmp, "data", "concurrent-creation.db"),
     evidenceDir: join(tmp, "concurrent-evidence"),
   });
   const request = browser.fetch;

@@ -936,5 +936,6 @@
   "workspace-script-trust.run-manifest-admitted": "tools-workflows",
   "workspace-script-trust.run-manifest-not-admitted": "tools-workflows",
   "workspace-script-trust.run-manifest-revoked": "tools-workflows",
+  "workspace.registry-login": "bff",
   "workspace.root.denied": "tools-workflows"
 }

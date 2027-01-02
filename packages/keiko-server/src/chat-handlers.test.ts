@@ -1,7 +1,7 @@
 import { chatTurnEndAnswerFingerprint } from "@oscharko-dev/keiko-contracts/bff-wire";
 import { resetServerLogger } from "../../../tests/support/activity-log-test-support.js";
 import { createBufferedServerLogSink } from "../../../tests/support/buffered-server-log.js";
-import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync } from "node:fs";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -397,6 +397,70 @@ describe("desktop chat production gateway reuse", () => {
       }
     },
   );
+
+  it.each(["explicit", "fallback", "program", "replay", "registered"])(
+    "refuses Keiko's data folder before Chat registration (%s)",
+    async (selection) => {
+      const fixture = await createGatewayBreakerFixture();
+      const data = join(fixture.root, selection === "explicit" ? "data" : "private-memory");
+      mkdirSync(data, { recursive: true });
+      if (selection !== "explicit") vi.stubEnv("KEIKO_MEMORY_DIR", data);
+      const sink = createBufferedServerLogSink();
+      setServerLogger(createServerLogger({ sink, level: "info" }));
+      if (selection === "program") vi.stubEnv("KEIKO_LAUNCH_FROM_PROGRAM_FOLDER", "1");
+      const cwd = vi
+        .spyOn(process, "cwd")
+        .mockReturnValue(selection === "explicit" ? fixture.projectPath : data);
+      try {
+        fixture.deps.store.deleteProject(fixture.projectPath);
+        if (selection === "registered") fixture.deps.store.createProject(data, "previous");
+        const before = fixture.deps.store.listProjects();
+        const body = selection === "explicit" ? { projectPath: data } : {};
+        const replay =
+          selection === "replay"
+            ? { creationRequestId: "6f3a5db7-9adc-4944-9560-85978b395193" }
+            : {};
+        const result = await handleCreateDesktopChat(
+          requestContext({ ...body, ...replay }, "chat-folder-selection"),
+          fixture.deps,
+        );
+        expect(result.status).toBe(403);
+        expect(fixture.deps.store.listProjects()).toEqual(before);
+        const denials = sink.events.filter((event) => event.op === "workspace.root.denied");
+        expect(denials).toHaveLength(1);
+        expect(denials[0]).toMatchObject({
+          correlationId: "chat-folder-selection",
+          errorKind: "authority-denied",
+          extra: { reason: "keiko-data-folder" },
+        });
+        expect(JSON.stringify(sink.events)).not.toContain(data);
+      } finally {
+        cwd.mockRestore();
+        resetServerLogger();
+        vi.unstubAllEnvs();
+        await disposeGatewayBreakerFixture(fixture);
+      }
+    },
+  );
+
+  it("checks a registered Chat alias inside the data folder before adopting it", async () => {
+    const fixture = await createGatewayBreakerFixture();
+    try {
+      const link = join(fixture.root, "data", "link");
+      symlinkSync(fixture.root, link, process.platform === "win32" ? "junction" : "dir");
+      fixture.deps.store.deleteProject(fixture.projectPath);
+      const alias = join(link, "repo");
+      fixture.deps.store.createProject(alias, "old");
+      const result = await handleCreateDesktopChat(
+        requestContext({ projectPath: fixture.projectPath }),
+        fixture.deps,
+      );
+      expect(result.status).toBe(403);
+      expect(fixture.deps.store.listChats(alias)).toEqual([]);
+    } finally {
+      await disposeGatewayBreakerFixture(fixture);
+    }
+  });
 
   // ADR-0121 D9: a folder package and a desktop installation run inside their program folder. A
   // person who has chosen no folder still gets a Chat there (refusing it left New chat dead on

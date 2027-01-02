@@ -2196,6 +2196,99 @@ describe("ChatWindow repository file focus picker", () => {
     });
   });
 
+  it.each([
+    ["@readme later", "@README.md later"],
+    ["before @readme", "before @README.md "],
+    ["switch chat", "@readme"],
+    ["rewritten", "rewritten"],
+    ["@server", "@server"],
+    ["@readme @readme", "@readme @readme"],
+  ])("keeps edits during file connection: %s", async (live, expected) => {
+    const user = userEvent.setup();
+    const replaceChat = vi.fn();
+    const rootScope = {
+      kind: "workspace-root" as const,
+      root: "/repo",
+      relativePaths: [],
+      connectedAtMs: 1,
+    };
+    fetchFilesSearchMock.mockResolvedValue({
+      root: "/repo",
+      query: "readme",
+      results: [
+        {
+          root: "/repo",
+          path: "README.md",
+          name: "README.md",
+          directory: "",
+          extension: "md",
+          sizeBytes: 12,
+          modifiedAt: 456,
+        },
+      ],
+      truncated: false,
+      scannedFileCount: 5,
+    });
+    let finish!: () => void;
+    updateChatMock.mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = (): void => resolve({ chat: makeChat() });
+      }),
+    );
+    const setDraft = vi.fn();
+
+    const session = makeSession({
+      activeChat: makeChat({
+        projectPath: "/repo",
+        connectedScopes: [rootScope],
+        connectedScope: rootScope,
+      }),
+      draft: "@readme",
+      replaceChat,
+      setDraft,
+    });
+    function Host({ id }: { readonly id: string }): React.JSX.Element {
+      const [draft, setText] = useState("");
+      const change = (text: string): void => {
+        setDraft(text);
+        setText(text);
+      };
+      return (
+        <ChatSessionProvider
+          value={{
+            ...session,
+            draft,
+            setDraft: change,
+            activeChat: makeChat({ ...session.activeChat, id }),
+          }}
+        >
+          <ChatWindow />
+        </ChatSessionProvider>
+      );
+    }
+    const mounted = render(<Host id="chat-1" />);
+    const input = screen.getByRole("textbox", { name: "Chat message" });
+    await user.type(input, "@readme");
+    await user.click(await findRepositoryResultOption("Reference README.md"));
+
+    expect(updateChatMock).toHaveBeenCalledOnce();
+    setDraft.mockClear();
+    if (live === "switch chat") mounted.rerender(<Host id="chat-2" />);
+    else {
+      await user.clear(input);
+      await user.type(input, live);
+    }
+    await act(async () => finish());
+    if (live === "switch chat") {
+      expect(replaceChat).toHaveBeenCalledWith(expect.objectContaining({ id: "chat-1" }));
+      expect(setDraft).not.toHaveBeenCalled();
+      return;
+    }
+    expect(replaceChat).toHaveBeenCalledOnce();
+    expect(input).toHaveTextContent(expected.trim());
+    expect(setDraft).not.toHaveBeenCalledWith("@README.md ");
+  });
+
   it("does not open repository search for connector-only grounding", () => {
     renderWindow(
       makeSession({
@@ -4020,6 +4113,46 @@ describe("ChatWindow compact responsive controls (#1216)", () => {
       );
     },
   );
+
+  it("keeps a model chip press when the Chat composer moves before release", () => {
+    narrowRow();
+    const model = { ...chatModelCapability("test-chat-1"), workflowEligible: true };
+    render(
+      <ChatSessionProvider
+        value={makeSession({
+          models: [model],
+          selectedModel: model.id,
+          activeChat: makeChat({ selectedModel: model.id }),
+        })}
+      >
+        <ChatWindow compact controlsNarrow workflowCompact />
+      </ChatSessionProvider>,
+    );
+
+    const trigger = screen.getByRole("combobox", { name: "Chat model: test-chat-1" });
+    const capture = vi.fn();
+    Object.defineProperty(trigger, "setPointerCapture", { value: capture });
+    const original = Object.getOwnPropertyDescriptor(document, "elementFromPoint");
+    let bounds = new DOMRect(10, 10, 40, 30);
+    vi.spyOn(trigger, "getBoundingClientRect").mockImplementation(() => bounds);
+    Object.defineProperty(document, "elementFromPoint", {
+      configurable: true,
+      value: (x: number) => (x >= bounds.left && x < bounds.right ? trigger : document.body),
+    });
+    try {
+      const mouse = { pointerType: "mouse", isPrimary: true, pointerId: 7, button: 0 };
+      fireEvent.pointerDown(trigger, { ...mouse, clientX: 20, clientY: 25 });
+      bounds = new DOMRect(80, 10, 40, 30);
+      const target = capture.mock.calls.length === 0 ? document.body : trigger;
+      fireEvent.pointerUp(target, { ...mouse, clientX: 20, clientY: 25 });
+      fireEvent.click(target, { detail: 1, clientX: 20, clientY: 25 });
+      expect(trigger).toHaveAttribute("aria-expanded", "true");
+      expect(capture).toHaveBeenCalledExactlyOnceWith(7);
+    } finally {
+      if (original === undefined) Reflect.deleteProperty(document, "elementFromPoint");
+      else Object.defineProperty(document, "elementFromPoint", original);
+    }
+  });
 
   it("opens a readable model menu without search for a short list", async () => {
     narrowRow();

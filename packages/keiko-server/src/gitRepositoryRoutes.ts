@@ -484,6 +484,7 @@ export interface CloneRun {
   readonly filterRecoveryRunner?: GitProcessRunner | undefined;
   /** The checkout neutralized configured filter drivers (Git LFS): large files may be pointers. */
   readonly onFiltersSkipped?: (() => void) | undefined;
+  readonly onRedirect?: ((address: string) => void) | undefined;
 }
 
 export type CloneConnectionHint = boolean | "ambiguous" | "outdated";
@@ -531,6 +532,7 @@ const cloneRepository: CloneRepositoryRunner = async function cloneRepository(
     timeoutMs: CLONE_DISCOVERY_TIMEOUT_MS,
     stallTimeoutMs: CLONE_STALL_TIMEOUT_MS,
     ...(reader === undefined ? {} : { onOutput: reader }),
+    ...(run.onRedirect === undefined ? {} : { onRedirect: run.onRedirect }),
     ...(run.signal === undefined ? {} : { abortSignal: run.signal }),
     ...(run.githubCredentialWebUrls === undefined
       ? {}
@@ -847,6 +849,7 @@ interface CloneEffects {
   readonly activityLog: ServerLogSink;
   readonly signal: AbortSignal;
   readonly onProgress?: ((progress: CloneProgress) => void) | undefined;
+  readonly onRedirect?: ((address: string) => void) | undefined;
 }
 
 const CREDENTIAL_UNAVAILABLE_MESSAGE =
@@ -955,6 +958,7 @@ async function runClone(
   const run: CloneRun = {
     signal: effects.signal,
     onProgress: effects.onProgress,
+    onRedirect: effects.onRedirect,
     onFiltersSkipped: (): void => {
       filtersSkipped = true;
     },
@@ -1245,6 +1249,9 @@ async function streamClone(
     signal: controller.signal,
     onProgress: (progress) => {
       frame("progress", progress);
+    },
+    onRedirect: (address) => {
+      frame("redirect", { address });
     },
   });
   if (!res.destroyed) {

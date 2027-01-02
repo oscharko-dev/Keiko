@@ -5,6 +5,7 @@ import {
 import type { ContextProfile } from "@oscharko-dev/keiko-contracts";
 import type { GroundedConversationContinuity } from "./grounded-conversation-continuity.js";
 
+import { logGroundedContinuityDegradation } from "./chat-continuity-log.js";
 import type { ChatToolTurnPort } from "./chat-tool-turn.js";
 import { groundedToolTurnGuidance } from "./grounded-plural-synthesis.js";
 import { CHAT_ASK_HUMAN_GUIDANCE } from "./ask-human/model-guidance.js";
@@ -24,7 +25,10 @@ export function groundedTurnOverhead(
   );
 }
 
+const MAX_HISTORY_ATTEMPTS = 3;
+
 export interface GroundedHistoryPlan {
+  readonly correlationId?: string | undefined;
   readonly overhead: (accounting: ContextProfile["tokenAccounting"]) => number;
   readonly initial: GroundedConversationContinuity;
   readonly assemble: (budget: number) => GroundedConversationContinuity;
@@ -62,18 +66,25 @@ export function fitGroundedHistory<T extends GatewayPromptTokenInput>(
     countGatewayPromptTokens(input, window.tokenAccounting, {
       contextWindow: window.maxInputTokens,
     });
-  const limit = window.effectiveInputBudget - plan.overhead(window.tokenAccounting);
+  const limit = Math.max(0, window.effectiveInputBudget - plan.overhead(window.tokenAccounting));
   const baseTokens = count(baseline);
   const recent = count({ messages: [{ role: "user", content: plan.initial.answerContext }] });
   let budget = limit - baseTokens + recent;
   // A turn serialized as reference JSON can cost more than its chat representation.
-  for (let attempt = 0; attempt < 3 && budget > recent; attempt += 1) {
+  let reason: "empty" | "budget-exceeded" = "budget-exceeded";
+  let attempts = 0;
+  let over = 0;
+  while (attempts < MAX_HISTORY_ATTEMPTS && budget > recent) {
+    attempts += 1;
     const history = plan.assemble(budget);
-    if (history.answerContext.length === 0) return baseline;
+    if (history.answerContext.length === 0) {
+      reason = "empty";
+      break;
+    }
     const candidate = render(plan.question(history.answerContext));
     const tokens = count(candidate);
     const extraBytes = byteExcess(window, candidate);
-    const over = Math.max(tokens - limit, extraBytes);
+    over = Math.max(tokens - limit, extraBytes);
     if (over <= 0) {
       plan.selected = history;
       return candidate;
@@ -85,5 +96,10 @@ export function fitGroundedHistory<T extends GatewayPromptTokenInput>(
     const excessShare = extraBytes > 0 ? Math.ceil((budget * extraBytes) / bytes) : 0;
     budget -= Math.max(1, excessShare, tokens - limit);
   }
+  logGroundedContinuityDegradation(limit, plan.correlationId, {
+    reason,
+    attempts,
+    over,
+  });
   return baseline;
 }

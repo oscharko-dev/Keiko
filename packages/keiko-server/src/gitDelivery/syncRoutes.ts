@@ -64,6 +64,7 @@ import {
   type GitDeliveryAuthorityGate as GitDeliveryAuthorityGateResult,
   type GitDeliveryAuthorityIdentity,
   type GitDeliveryWorktreeErrorCode,
+  busyRefusal,
 } from "./requestPreparation.js";
 import {
   buildClientPullPreview,
@@ -164,8 +165,8 @@ export const createHandleSyncPreview = (
         ? buildClientPullPreview(workspace.root, remote, seams)
         : buildSyncPreview(operation, workspace.root, remote, seams));
       return { status: 200, body: deps.redactor(preview) };
-    } catch {
-      return SYNC_REQUEST_ERRORS.worktreeUnavailable;
+    } catch (error) {
+      return busyRefusal(error) ?? SYNC_REQUEST_ERRORS.worktreeUnavailable;
     }
   };
 };
@@ -542,8 +543,8 @@ async function handleSyncExecute(
   let before: GitSyncPreview;
   try {
     before = await buildSyncPreview(operation, workspace.root, remote, seams);
-  } catch {
-    return SYNC_REQUEST_ERRORS.worktreeUnavailable;
+  } catch (error) {
+    return busyRefusal(error) ?? SYNC_REQUEST_ERRORS.worktreeUnavailable;
   }
   return finishSyncExecute({
     ctx,

@@ -1999,6 +1999,22 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
         </details>
       </section>
 
+      <section>
+        <h2>A redirected address</h2>
+        <p>
+          When the person's Git settings redirect the address of a clone, the Add repository dialog
+          names where Keiko really connects, while the clone runs and if it fails: "Your Git
+          settings redirect this address. Keiko connects to https://git.example.com/team/app.git."
+          ("Deine Git-Einstellungen leiten diese Adresse um. Keiko verbindet sich mit
+          https://git.example.com/team/app.git.") It is plain secondary text in the dialog, not a
+          notice with a level, and it never shows a sign-in part of an address. The push
+          confirmation already names the address the commits go to. Under the sync button, a remote
+          that is redirected carries the same kind of line: "Your Git settings redirect this remote.
+          Keiko connects to …" ("Deine Git-Einstellungen leiten dieses Remote um. Keiko verbindet
+          sich mit …").
+        </p>
+      </section>
+
       <section class="sec" id="initialize">
         <h2>A folder that is not a repository</h2>
         <p>
@@ -2126,6 +2142,20 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
       </section>
 
       <section class="sec" id="send">
+        <p>
+          Fetch and Pull share a general Git error for several causes. Include the setup hint
+          without claiming which setting was present. “Git reported an error. Keiko ignores proxy
+          settings saved only in this repository. If you need a proxy, set it in your user or system
+          Git settings, then retry.” (“Git hat einen Fehler gemeldet. Keiko übernimmt keinen Proxy,
+          der nur im Repository steht. Falls du einen brauchst, lege ihn in den Benutzer- oder
+          Systemeinstellungen von Git fest und versuche es erneut.”)
+        </p>
+        <p>
+          If the branch or commit changes between the status and sync reads, hold Sync and offer
+          Retry. “The Git reads disagree. Retry to check sync for the current branch.” (“Die
+          Git-Abfragen stimmen nicht überein. Prüfe mit „Erneut versuchen“ die Synchronisierung für
+          den aktuellen Branch.”)
+        </p>
         <h2>Sending commits</h2>
         <p>
           While the repository has no remote, Create pull request and Merge are disabled and one
@@ -2147,7 +2177,7 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           computer. Each dialog names the repository, server, branch and head commit. A push shows
           the number and subjects of commits when the last fetch establishes them. A pull request
           shows its title and target branch. Focus starts on Cancel; where the dialog has to scroll,
-          it starts on the dialog at its title, so the question is read first.
+          it starts on the scrollable panel at its title so the arrow keys can scroll the question.
         </p>
         <p>
           Without a known state of the server's branch the title is "Push this branch?" ("Diesen
@@ -2417,6 +2447,30 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <div class="c-msg-act"><button class="c-btn">Try again</button></div>
               </div>
             </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Keiko is still busy with other Git work</div>
+                <p class="c-msg-tx">Nothing was sent. Try again in a moment.</p>
+                <div class="c-msg-act"><button class="c-btn">Try again</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Git was still waiting for your sign-in</div>
+                <p class="c-msg-tx">
+                  Keiko stopped the push. Your commits are safe on this computer. Confirm the system
+                  window if one is open, or, for a GitHub server, connect it in Keiko, then try
+                  again.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Try again</button></div>
+              </div>
+            </div>
             <div class="c-msg c-msg--danger c-msg--compact">
               <span class="c-msg-ico" aria-hidden="true"
                 ><span class="ico" data-licon="error" data-size="16"></span
@@ -2530,6 +2584,30 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
                 <p class="c-msg-tx">
                   Es wurde nichts gesendet. Prüfe die Proxy- und Zertifikatseinstellungen von Git
                   und von Keiko und versuche es erneut.
+                </p>
+                <div class="c-msg-act"><button class="c-btn">Erneut versuchen</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Keiko ist noch mit anderen Git-Aufgaben beschäftigt</div>
+                <p class="c-msg-tx">Es wurde nichts gesendet. Versuche es gleich erneut.</p>
+                <div class="c-msg-act"><button class="c-btn">Erneut versuchen</button></div>
+              </div>
+            </div>
+            <div class="c-msg c-msg--warn c-msg--compact">
+              <span class="c-msg-ico" aria-hidden="true"
+                ><span class="ico" data-licon="alert" data-size="16"></span
+              ></span>
+              <div class="c-msg-bd">
+                <div class="c-msg-tt">Git hat noch auf deine Anmeldung gewartet</div>
+                <p class="c-msg-tx">
+                  Keiko hat den Push beendet. Deine Commits sind auf diesem Computer sicher.
+                  Bestätige ein offenes Systemfenster oder verbinde bei einem GitHub-Server diesen
+                  in Keiko und versuche es erneut.
                 </p>
                 <div class="c-msg-act"><button class="c-btn">Erneut versuchen</button></div>
               </div>
@@ -3192,9 +3270,11 @@ export function textDiffEquals(a: TextDiff, b: TextDiff) {</pre>
           </table>
         </div>
         <p>
-          A stage, unstage, commit or branch step that meets a locked repository says that nothing
-          was changed and that waiting helps. Keiko removes a lock only when a crash of its own left
-          it. For any other lock it also names the file a person can delete once no Git is running.
+          When switching would overwrite local work, use the warning in
+          <a href="messages.html#mapping">Messages</a>. Keep the file names out of the notice. A
+          stage, unstage, commit or branch step that meets a locked repository says that nothing was
+          changed and that waiting helps. Keiko removes a lock only when a crash of its own left it.
+          For any other lock it also names the file a person can delete once no Git is running.
         </p>
         <div class="gw-ask-pair">
           <div class="gw-ask-says" lang="en">

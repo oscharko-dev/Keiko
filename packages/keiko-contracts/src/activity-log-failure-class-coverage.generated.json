@@ -1,8 +1,8 @@
 {
   "schemaVersion": 1,
   "releaseExpectation": "100%-complete",
-  "supportedClassCount": 472,
-  "completeClassCount": 472,
+  "supportedClassCount": 473,
+  "completeClassCount": 473,
   "completeness": "complete",
   "classes": [
     {
@@ -5433,6 +5433,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "attempts",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
               "name": "inputBudget",
               "type": "integer",
               "dataClass": "count",
@@ -5443,6 +5449,12 @@
               "type": "integer",
               "dataClass": "count",
               "required": true
+            },
+            {
+              "name": "over",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
             },
             {
               "name": "reason",
@@ -7132,6 +7144,12 @@
           "causal": "none",
           "analyzerProjection": "timeline",
           "safeContextFields": [
+            {
+              "name": "boundedReviewCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
             {
               "name": "capsuleCount",
               "type": "integer",
@@ -17596,6 +17614,18 @@
               "required": false
             },
             {
+              "name": "relayPythonConfigCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "relayPythonIndexEnvironment",
+              "type": "boolean",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
               "name": "relayPythonIndexOwner",
               "type": "string",
               "dataClass": "closed-enum",
@@ -17987,6 +18017,12 @@
             },
             {
               "name": "sessionRelation",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": false
+            },
+            {
+              "name": "shellLine",
               "type": "string",
               "dataClass": "closed-enum",
               "required": false
@@ -44538,6 +44574,12 @@
           "analyzerProjection": "timeline",
           "safeContextFields": [
             {
+              "name": "addedRewriteCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": true
+            },
+            {
               "name": "destinationCount",
               "type": "integer",
               "dataClass": "count",
@@ -51315,6 +51357,12 @@
             },
             {
               "name": "lexicalPartialCoverageCount",
+              "type": "integer",
+              "dataClass": "count",
+              "required": false
+            },
+            {
+              "name": "namedMarkerCount",
               "type": "integer",
               "dataClass": "count",
               "required": false
@@ -70173,6 +70221,80 @@
             "causeChain": false
           },
           "proofIds": ["project.workspace.reconnect.outcome"],
+          "replayReferences": [],
+          "missingObligations": []
+        }
+      ],
+      "missingObligations": [],
+      "completeness": "complete"
+    },
+    {
+      "failureClass": "workspace-registry-login",
+      "requirementContract": "workspace-registry-login",
+      "productSurfaces": ["keiko-server"],
+      "lifecycleTransitions": ["state"],
+      "lifecycleOperations": {
+        "start": [],
+        "state": ["workspace.registry-login"],
+        "end": [],
+        "failure": [],
+        "loss": []
+      },
+      "causalEdges": [
+        {
+          "op": "workspace.registry-login",
+          "mode": "correlation"
+        }
+      ],
+      "lossSignals": [],
+      "resourceSignals": ["workspace.registry-login"],
+      "replayReferences": [],
+      "operations": [
+        {
+          "op": "workspace.registry-login",
+          "owner": "keiko-server",
+          "category": "security",
+          "lifecycle": "state",
+          "causal": "correlation",
+          "analyzerProjection": "timeline",
+          "safeContextFields": [
+            {
+              "name": "causeChain",
+              "type": "string-array",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "failureKind",
+              "type": "string",
+              "dataClass": "error-kind",
+              "required": false
+            },
+            {
+              "name": "frames",
+              "type": "string-array",
+              "dataClass": "safe-platform-class",
+              "required": false
+            },
+            {
+              "name": "kind",
+              "type": "string",
+              "dataClass": "closed-enum",
+              "required": true
+            }
+          ],
+          "evidenceClasses": [
+            "closed-enum",
+            "completeness-state",
+            "error-kind",
+            "loss-state",
+            "safe-platform-class"
+          ],
+          "frameCauseEvidence": {
+            "frames": true,
+            "causeChain": true
+          },
+          "proofIds": ["workspace.registry-login.line"],
           "replayReferences": [],
           "missingObligations": []
         }

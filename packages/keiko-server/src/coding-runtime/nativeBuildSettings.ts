@@ -35,6 +35,7 @@ import { gradleRelayInitScript, mavenWrapperRelayEnvironment } from "./nativeRel
 import { OPENCODE_NATIVE_NPM_RELAY_ENV } from "./opencodeNativePolicyPlugin.js";
 import { mergedNpmConfig } from "../repository-relay/npmPackageSource.js";
 import {
+  packageSourceEnvValue,
   packageSourceFileReader,
   readPackageSettings,
   readNpmConfigFiles,
@@ -349,6 +350,9 @@ const NATIVE_BUILD_SETTINGS_OPERATION = defineActivityLogOperation({
     relayNpmBoundCount: { type: "integer", dataClass: "count", required: false },
     // Python indexes of the person's pip and uv configuration on the relay (#4877).
     relayPypiBoundCount: { type: "integer", dataClass: "count", required: false },
+    // Inputs seen, including overridden ones. Keep paths and index addresses out of the evidence.
+    relayPythonConfigCount: { type: "integer", dataClass: "count", required: false },
+    relayPythonIndexEnvironment: { type: "boolean", dataClass: "closed-enum", required: false },
     // Whose configuration named them: a tool without one borrows the other's (#4885).
     relayPythonIndexOwner: {
       type: "string",
@@ -559,7 +563,7 @@ export function prepareNativeBuildSettings(
     ...droppedCounts(maven, npm, gradle),
     ...(bound === undefined ? {} : { relay: relaySummary(bound, input, python?.configuredBy) }),
   };
-  recordNativeBuildSettingsAdmitted(input, result);
+  recordNativeBuildSettingsAdmitted(input, result, python);
   return result;
 }
 
@@ -817,6 +821,7 @@ function droppedCounts(
 function recordNativeBuildSettingsAdmitted(
   input: NativeBuildSettingsInput,
   result: NativeBuildSettingsResult,
+  python: PythonSettings | undefined,
 ): void {
   const mode = NATIVE_BUILD_MODES.find((value) => value === input.mode);
   (input.activityLog ?? processServerLogSink()).write(
@@ -833,7 +838,7 @@ function recordNativeBuildSettingsAdmitted(
         mavenWrapper: readOnlyDisposition(input.mode, input.readOnlyMavenWrapperDists),
         strippedElementCount: result.strippedElementCount,
         droppedLineCount: result.droppedLineCount,
-        ...relayCounts(result.relay),
+        ...relayCounts(result.relay, python),
       },
     ),
   );
@@ -865,12 +870,17 @@ function relaySummary(
   };
 }
 
-function relayCounts(relay: NativeRelayBindingSummary | undefined): Record<string, unknown> {
+function relayCounts(
+  relay: NativeRelayBindingSummary | undefined,
+  python: PythonSettings | undefined,
+): Record<string, unknown> {
   if (relay === undefined) return {};
   return {
     relayMavenBoundCount: relay.mavenBoundCount,
     relayNpmBoundCount: relay.npmBoundCount,
     relayPypiBoundCount: relay.pypiBoundCount,
+    relayPythonConfigCount: python?.configCount ?? 0,
+    relayPythonIndexEnvironment: python?.indexEnvironment ?? false,
     ...(relay.pythonIndexOwner === undefined
       ? {}
       : { relayPythonIndexOwner: relay.pythonIndexOwner }),
@@ -917,15 +927,32 @@ function npmConfigSource(input: NativeBuildSettingsInput): Source {
   return { state: "read", text: mergedNpmConfig(files) };
 }
 
+interface PythonSettings extends PythonIndexResolution {
+  readonly configCount: number;
+  readonly indexEnvironment: boolean;
+}
+
 /** The person's pip and uv indexes, resolved only for a run that is offered the relay. */
-function pythonIndexResolution(input: NativeBuildSettingsInput): PythonIndexResolution | undefined {
+function pythonIndexResolution(input: NativeBuildSettingsInput): PythonSettings | undefined {
   const relay = input.repositoryRelay;
   if (relay === undefined) return undefined;
   const files = readPythonConfigFiles(
     packageSourceLocation(input),
     input.packageSourceRead ?? packageSourceFileReader(input.runId),
   );
-  return resolvePythonIndexes(files, relay.env, relay.origin);
+  const indexEnvironment = [
+    "PIP_INDEX_URL",
+    "PIP_EXTRA_INDEX_URL",
+    "UV_DEFAULT_INDEX",
+    "UV_INDEX_URL",
+    "UV_INDEX",
+    "UV_EXTRA_INDEX_URL",
+  ].some((key) => packageSourceEnvValue(relay.env, key) !== undefined);
+  return {
+    ...resolvePythonIndexes(files, relay.env, relay.origin),
+    configCount: files.pip.length + files.uv.length,
+    indexEnvironment,
+  };
 }
 
 /**

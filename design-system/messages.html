@@ -579,6 +579,21 @@
                   >
                 </td>
                 <td class="ex">
+                  In first setup, keep saving disabled while the connection check is pending or its
+                  result is unknown. A failed request says “Keiko could not check the saved
+                  connection settings. Restart Keiko to check again before saving.”
+                  <span lang="de"
+                    >„Keiko konnte die gespeicherten Verbindungseinstellungen nicht prüfen. Starte
+                    Keiko neu, um sie vor dem Speichern erneut zu prüfen.“</span
+                  >
+                  A refused branch switch uses the same warning when Git would overwrite files.
+                  “Switching branches would overwrite local changes or untracked files. Commit your
+                  changes or move the affected files outside the repository, then try again.”
+                  <span lang="de"
+                    >„Ein Branchwechsel würde lokale Änderungen oder unversionierte Dateien
+                    überschreiben. Committe deine Änderungen oder verschiebe die betroffenen Dateien
+                    aus dem Repository. Versuche es dann erneut.“</span
+                  >
                   An approval to give, a change that may already have been made, a merge conflict, a
                   check that could not start, the context almost full, a conversation too long for
                   the model, or a worktree that is gone and needs a new place to work. An answer
@@ -1045,7 +1060,9 @@
           <p class="muted-cap" style="margin-top: 18px">
             Technical details for IT fold away under <span class="cls">.c-msg-details</span>, a
             native disclosure that starts closed. A package source that refuses a login, a right or
-            its certificate is a warning, not an error: nothing was downloaded and nothing is lost.
+            its certificate is a warning. A request limit asks the person to wait and retry. A proxy
+            that refuses a connection asks them to check their proxy sign-in or ask IT for access.
+            Show the source and next step in the notice. Keep HTTP status in the folded details.
           </p>
           <p class="muted-cap" style="margin-top: 18px">
             <span class="cls">.c-msg</span> +
@@ -1178,6 +1195,21 @@
             </div>
           </div>
         </div>
+      </section>
+
+      <section class="sec" id="registry-login">
+        <h2>Registry sign-in</h2>
+        <p>
+          In the workspace notice row, show a closable information notice once per installation and
+          registry on the first direct internal HTTP sign-in. Use the info icon, neutral surface and
+          polite announcement below. Say “Your registry uses HTTP” and “Your sign-in travels
+          unencrypted on the internal network. Switch the registry URL to HTTPS.”
+        </p>
+        <p>
+          A refused sign-in is a separate setup hint. Say “Registry sign-in needs HTTPS” and “Keiko
+          stopped the request. Switch the registry URL to HTTPS.” Keep the address and account out
+          of both messages.
+        </p>
       </section>
 
       <section class="sec" id="notices">

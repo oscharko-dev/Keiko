@@ -6,6 +6,9 @@ import { clientErrorEvidence } from "@/lib/client-error-evidence";
 import { correlationIdOf } from "@/lib/client-error-summary";
 import { bffRequestErrorKind } from "@/lib/http";
 import type { Chat, ChatMessage } from "@/lib/types";
+import { restoredTurnPollDelayMs } from "./abortable-sleep";
+
+export { restoredTurnPollDelayMs } from "./abortable-sleep";
 
 export type PublishRestoredTurn = (
   message: ChatMessage,
@@ -42,25 +45,14 @@ export async function restoredTurnSnapshot(
     return undefined;
   return { message: canonical, persisted: full.messages };
 }
-/** Poll spacing is 1 s for 14 polls, then 2 s, 4 s and 8 s for 15 polls each, then holds at 10 s. */
-const RESTORED_TURN_POLL_BASE_MS = 1000;
-const RESTORED_TURN_POLL_MAX_DELAY_MS = 10_000;
-const RESTORED_TURN_POLLS_PER_STEP = 15;
 /**
- * Hard guard. The schedule above spans about 494 minutes, longer than the 480-minute Chat tool turn
+ * Hard guard. The shared poll schedule spans about 494 minutes, longer than the 480-minute Chat tool turn
  * (owner decision 2026-11-24) and its 60-minute approval lifetime, so a live turn, a long review
  * included, is always observed to its end. The server settles a turn whose worker died (database
  * recovery fails every pending turn), which ends the observation as a terminal state; this cap only
  * covers an unreachable or silent server.
  */
 export const RESTORED_TURN_POLL_MAX_ATTEMPTS = 3_000;
-
-export function restoredTurnPollDelayMs(attempt: number): number {
-  return Math.min(
-    RESTORED_TURN_POLL_MAX_DELAY_MS,
-    RESTORED_TURN_POLL_BASE_MS * 2 ** Math.floor(attempt / RESTORED_TURN_POLLS_PER_STEP),
-  );
-}
 
 function reportObservationAbandoned(onAbandoned: () => void): void {
   reportClientDiagnostic("Restored chat turn observation gave up.", { kind: "other" });

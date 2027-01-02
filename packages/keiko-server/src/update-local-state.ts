@@ -1205,6 +1205,39 @@ function sessionPhaseForLifecycle(lifecyclePhase: unknown): string {
   return lifecyclePhase === "confirmed" || lifecyclePhase === "preparing" ? "preparing" : "running";
 }
 
+function validReleaseCause(cause: unknown, status: unknown): boolean {
+  if (status === undefined)
+    return enumValue(
+      [
+        "unreachable",
+        "proxy-blocked",
+        "proxy-auth-required",
+        "certificate-unknown",
+        "certificate-invalid",
+      ],
+      cause,
+    );
+  if (cause === "rate-limited") return status === 403 || status === 429;
+  if (cause === "access-denied") return status === 403;
+  return (
+    cause === "unreachable" &&
+    typeof status === "number" &&
+    Number.isInteger(status) &&
+    status >= 500 &&
+    status <= 599
+  );
+}
+
+function validReleaseFailure(value: unknown): boolean {
+  if (
+    !isRecord(value) ||
+    !hasOnlyKeys(value, ["releaseSource", "packageSourceCause", "packageSourceHttpStatus"])
+  )
+    return false;
+  if (value.releaseSource !== "github" && value.releaseSource !== "mirror") return false;
+  return validReleaseCause(value.packageSourceCause, value.packageSourceHttpStatus);
+}
+
 // eslint-disable-next-line complexity, max-lines-per-function
 function validSession(value: unknown): boolean {
   if (
@@ -1220,6 +1253,7 @@ function validSession(value: unknown): boolean {
       "phase",
       "lifecycle",
       "failureReason",
+      "releaseFailure",
       "packageManager",
       "portableStage",
       "portableActivation",
@@ -1245,6 +1279,10 @@ function validSession(value: unknown): boolean {
     validLifecycle(value.lifecycle) &&
     sessionPhaseMatchesLifecycle(value.phase, (value.lifecycle as Record<string, unknown>).phase) &&
     enumValue(UPDATE_SESSION_FAILURE_REASONS, value.failureReason) &&
+    (value.releaseFailure === undefined ||
+      (value.phase === "failed" &&
+        value.failureReason === "portable-download-failed" &&
+        validReleaseFailure(value.releaseFailure))) &&
     validOptional(value.packageManager, (entry): entry is string =>
       enumValue(UPDATE_INSTALL_PACKAGE_MANAGERS, entry),
     ) &&

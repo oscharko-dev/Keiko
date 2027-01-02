@@ -8,6 +8,7 @@ import { FirstRunGatewaySetup } from "./FirstRunGatewaySetup";
 
 vi.mock("@/lib/api", async (importOriginal) => ({
   ...(await importOriginal<typeof import("@/lib/api")>()),
+  fetchConfig: vi.fn().mockResolvedValue({ configPresent: false }),
   setupGateway: vi.fn(),
   fetchModels: vi.fn(),
   fetchGatewayCertificate: vi.fn().mockResolvedValue({ added: false }),

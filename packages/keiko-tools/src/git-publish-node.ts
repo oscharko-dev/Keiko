@@ -15,6 +15,7 @@
 // Lives on the `./internal/git-mutation` subpath (re-exported by git-mutation-node.ts) because it carries
 // the Node execution effect; the pure port, builder, and rules it implements are on the package barrel.
 
+import { randomUUID } from "node:crypto";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import {
   withGitPublishView,
@@ -28,6 +29,7 @@ import {
   hostCredentialConfigArgs,
   isAdmittedPushDestination,
   isHostedGitHubHostname,
+  HOOKS_OFF_ARGS,
 } from "@oscharko-dev/keiko-git";
 import { sha256Hex } from "@oscharko-dev/keiko-security/hashing";
 import { CommandCancelledError } from "./errors.js";
@@ -43,6 +45,7 @@ import {
 import {
   buildPushArgv,
   buildReadPublishHostCredentials,
+  buildReadRewrittenAddress,
   buildSetUpstreamToArgv,
   buildTrackingRefPreparation,
   buildUpstreamRead,
@@ -67,6 +70,12 @@ import {
   type CommandTerminationEvidence,
   type SpawnFn,
 } from "./exec.js";
+import {
+  createSignInWatch,
+  type SignInWatch,
+  SIGN_IN_TRACE_ENV,
+  withoutSignInTrace,
+} from "./git-push-sign-in-watch.js";
 import { type CommandResult, type SandboxPolicy } from "./types.js";
 
 export interface NodeGitPublishAdapterDeps {
@@ -146,8 +155,7 @@ type RunContext = GitDeliveryCommandContext & {
 const GOVERNED_GIT_PUBLISH_CONFIG_ARGS: readonly string[] = [
   "-c",
   "core.fsmonitor=false",
-  "-c",
-  `core.hooksPath=${process.platform === "win32" ? "NUL" : "/dev/null"}`,
+  ...HOOKS_OFF_ARGS,
   "-c",
   "core.pager=cat",
   "-c",
@@ -217,7 +225,18 @@ async function runPushExec(
   return (await runPush(ctx, argv)).exec;
 }
 
-function runPublishGit(ctx: RunContext, argv: readonly string[]): Promise<CommandResult> {
+// A push that ran out of time while Git waited for the sign-in is not a network fault.
+function namingSignIn(exec: GitPublishExecResult, signIn: SignInWatch): GitPublishExecResult {
+  return exec.errorCode === "timeout" && signIn.waiting()
+    ? { ...exec, rejectionReason: "sign-in-waiting" }
+    : exec;
+}
+
+function runPublishGit(
+  ctx: RunContext,
+  argv: readonly string[],
+  onStdoutBytes?: (bytes: Uint8Array) => void,
+): Promise<CommandResult> {
   return runCommand(
     {
       command: "git",
@@ -225,6 +244,7 @@ function runPublishGit(ctx: RunContext, argv: readonly string[]): Promise<Comman
       cwd: undefined,
       timeoutMs: ctx.timeoutMs,
       signal: ctx.signal,
+      onStdoutBytes,
     },
     ctx.runDeps,
   );
@@ -234,7 +254,11 @@ function runPublishGit(ctx: RunContext, argv: readonly string[]): Promise<Comman
 // branch's current upstream all spawn through it, with the same sandbox, rules and evidence.
 // Git reports pack progress only after negotiating with the peer. Keep a single bit across
 // timeout teardown, when the command supervisor deliberately discards all captured output.
-function observeTransfer(ctx: RunContext, transfer: { started: boolean }): RunContext {
+function observeTransfer(
+  ctx: RunContext,
+  transfer: { started: boolean },
+  signIn: SignInWatch,
+): RunContext {
   const { spawn } = ctx.runDeps;
   const watch: SpawnFn = (command, args, options) => {
     const child = spawn(command, args, options);
@@ -244,6 +268,7 @@ function observeTransfer(ctx: RunContext, transfer: { started: boolean }): RunCo
       if (/Writing objects:|Total \d+ \(delta |remote failed to report status/u.test(text))
         transfer.started = true;
       tail = text.slice(-32);
+      signIn.read(chunk.toString("utf8"));
     });
     return child;
   };
@@ -258,24 +283,24 @@ async function runPush(
   // A connector can update a ref silently. Only the machine route opts into the
   // pre-dispatch deadline verdict, with forced progress to observe a pack.
   const transfer = { started: !argv.includes("--progress") };
+  const signIn = createSignInWatch();
   try {
-    result = await runPublishGit(observeTransfer(ctx, transfer), argv);
+    const raw = await runPublishGit(observeTransfer(ctx, transfer, signIn), argv);
+    result = { ...raw, stderr: withoutSignInTrace(raw.stderr) };
   } catch (error) {
-    return {
-      exec: gitDeliveryInvocationFailure(
-        error,
-        0,
-        transfer.started ? "no-answer" : "remote-unavailable",
-      ),
-      stdout: "",
-    };
+    const exec = gitDeliveryInvocationFailure(
+      error,
+      0,
+      transfer.started ? "no-answer" : "remote-unavailable",
+    );
+    return { exec: namingSignIn(exec, signIn), stdout: "" };
   }
   if (result.exitCode === 0) {
     return { exec: executionResult("succeeded", result.durationMs), stdout: result.stdout };
   }
   // The matcher returns only a closed verdict. A short login can match ordinary
   // diagnostic words, so classify privately before discarding both streams.
-  return { exec: rejectionFromExit(result, transfer.started), stdout: "" };
+  return { exec: namingSignIn(rejectionFromExit(result, transfer.started), signIn), stdout: "" };
 }
 
 export function createNodeGitPublishAdapter(
@@ -453,18 +478,102 @@ async function readForeignPushHelpers(
       commandRules,
     },
   };
-  const result = await runPublishGit(inspection, argv);
+  // A helper line may hold the account's own secret, and Git must get the line unchanged: the
+  // scrubbed result would hand the push a placeholder as password. The unscrubbed bytes only become
+  // arguments of that push. Nothing the adapter returns or reports carries them; the push's own
+  // CommandResult.args holds them and must not leave the adapter.
+  let listing = "";
+  const result = await runPublishGit(inspection, argv, (bytes) => {
+    listing = Buffer.from(bytes).toString("utf8");
+  });
   if (result.timedOut || result.truncated || (result.exitCode !== 0 && result.exitCode !== 1))
     throw new Error("git-publish-credential-config-unavailable");
-  const helpers = hostCredentialConfigArgs(result.stdout);
+  const helpers = hostCredentialConfigArgs(listing);
   if (helpers === undefined) throw new Error("git-publish-credential-config-unavailable");
   return helpers;
+}
+
+// A push over HTTP(S) reads the account's own Git file, as the fetch does: its credential settings,
+// certificates and headers, and the helper sees it too. An exact rule keeps each admitted address
+// where it is; the file's rewrites already applied when the address was read.
+function accountFileView(
+  pinned: Readonly<Record<string, string>>,
+  remotes: readonly string[],
+): Readonly<Record<string, string>> {
+  if (!remotes.every((url) => /^https?:\/\//iu.test(url))) return pinned;
+  const view = Object.fromEntries(
+    Object.entries(pinned).filter(([key]) => key !== "GIT_CONFIG_GLOBAL"),
+  );
+  const count = Number(view.GIT_CONFIG_COUNT ?? "0");
+  remotes.forEach((url, index) => {
+    // The account's own entry for an address would outrank the generic refusal of redirects.
+    const rules = [
+      [`url.${url}.insteadOf`, url],
+      [`http.${url}.followRedirects`, "false"],
+    ] as const;
+    rules.forEach(([key, value], position) => {
+      const slot = String(count + index * rules.length + position);
+      view[`GIT_CONFIG_KEY_${slot}`] = key;
+      view[`GIT_CONFIG_VALUE_${slot}`] = value;
+    });
+  });
+  view.GIT_CONFIG_COUNT = String(count + remotes.length * 2);
+  return view;
+}
+
+// A rule of the file that ties with the exact one would lead elsewhere than admitted.
+async function keepsAdmittedAddresses(
+  dispatch: RunContext,
+  remotes: readonly string[],
+): Promise<boolean> {
+  for (const url of remotes) {
+    const { argv, commandRules } = buildReadRewrittenAddress(url);
+    let answer = "";
+    const inspection = {
+      ...dispatch,
+      runDeps: { ...dispatch.runDeps, spawn: nodeSpawnFn, commandRules },
+    };
+    const result = await runPublishGit(inspection, argv, (bytes) => {
+      answer = Buffer.from(bytes).toString("utf8");
+    });
+    if (result.exitCode !== 0 || result.truncated || answer.trimEnd() !== url) return false;
+  }
+  return true;
+}
+
+function foreignPushArgv(
+  helpers: readonly string[],
+  transportArgs: readonly string[],
+  remotes: readonly string[],
+  refspec: string,
+): readonly string[] {
+  // No account file can name this remote ahead of the push and add addresses to it.
+  const remote = `keiko-publish-${randomUUID()}`;
+  return [
+    ...helpers,
+    ...transportArgs,
+    ...remotes.flatMap((url) => ["-c", `remote.${remote}.pushurl=${url}`]),
+    "-c",
+    "http.followRedirects=false",
+    // Only the approved commit goes out: the account's habits add nothing and run nothing.
+    "-c",
+    "push.followTags=false",
+    "-c",
+    "push.pushOption=",
+    "-c",
+    "push.gpgSign=false",
+    "push",
+    "--progress",
+    remote,
+    refspec,
+  ];
 }
 
 function accountDispatch(
   base: RunContext,
   resolved: NonNullable<Awaited<ReturnType<typeof machineGitTransport>>>,
   current: () => boolean,
+  remotes: readonly string[],
 ): RunContext {
   const scrub = Object.fromEntries(
     resolved.secrets.map((value, index) => [`KEIKO_PRIVATE_PROXY_${String(index)}`, value]),
@@ -477,11 +586,15 @@ function accountDispatch(
         processEnv: { ...base.runDeps.processEnv, ...scrub },
         policy: {
           ...base.runDeps.policy,
-          pinnedEnv: {
-            ...base.runDeps.policy.pinnedEnv,
-            ...resolved.env,
-            GIT_ALLOW_PROTOCOL: "file:http:https:git:ssh",
-          },
+          pinnedEnv: accountFileView(
+            {
+              ...base.runDeps.policy.pinnedEnv,
+              ...resolved.env,
+              ...SIGN_IN_TRACE_ENV,
+              GIT_ALLOW_PROTOCOL: "file:http:https:git:ssh",
+            },
+            remotes,
+          ),
         },
       },
     },
@@ -516,25 +629,20 @@ async function runForeignTransport(
       errorCode: "precondition-failed",
     });
   const helpers = await readForeignPushHelpers(ctx, remotes);
-  const destination = remotes.flatMap((url) => ["-c", `remote.keiko-publish.pushurl=${url}`]);
   return withPrivatePublishMetadata(ctx.runDeps.workspace, sha, async (view) => {
     const base = privateRunContext(ctx, view);
     const dispatch = accountDispatch(
       base,
       resolved,
       () => view.isCurrent() && deps.beforeRemoteDispatch?.() !== false,
+      remotes,
     );
-    return runPushExec(dispatch, [
-      ...helpers,
-      ...resolved.configArgs,
-      ...destination,
-      "-c",
-      "http.followRedirects=false",
-      "push",
-      "--progress",
-      "keiko-publish",
-      refspec,
-    ]);
+    if (!(await keepsAdmittedAddresses(dispatch, remotes)))
+      return executionResult("failed", 0, {
+        rejectionReason: "transport-unavailable",
+        errorCode: "precondition-failed",
+      });
+    return runPushExec(dispatch, foreignPushArgv(helpers, resolved.configArgs, remotes, refspec));
   });
 }
 

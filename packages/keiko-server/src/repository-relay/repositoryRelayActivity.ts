@@ -53,6 +53,7 @@ const REASONS = [
   "secret-invalid",
   "secret-too-short",
   "credential-unusable",
+  "registry-https-required",
   "bindings-exhausted",
   "run-aborted",
   "own-origin-invalid",

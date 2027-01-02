@@ -22,7 +22,7 @@ import {
   EDITOR_AGENT_FAILURE_CODES,
   EDITOR_AGENT_SCHEMA_VERSION,
 } from "@oscharko-dev/keiko-contracts/runtime/editor-agent";
-import { DEFAULT_SANDBOX_POLICY } from "@oscharko-dev/keiko-contracts/runtime/tools";
+import { GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS } from "@oscharko-dev/keiko-contracts/runtime/tools";
 import { isCodingSafeActivityPresentationPath } from "@oscharko-dev/keiko-contracts/runtime/coding-safe-activity";
 import {
   activityLogEvent,
@@ -432,10 +432,9 @@ function discoverPaths(
   mutationGuard: CodingToolMutationGuard,
 ): Promise<WorkspacePathDiscoveryResult> {
   const nowMs = mutationGuard.executionBudget?.nowMs ?? Date.now;
-  const deadlineAtMs = Math.min(
-    nowMs() + DEFAULT_SANDBOX_POLICY.defaultTimeoutMs,
-    mutationGuard.executionBudget?.deadlineAtMs ?? Infinity,
-  );
+  const deadlineAtMs =
+    mutationGuard.executionBudget?.deadlineAtMs ??
+    nowMs() + GOVERNED_WORKSPACE_SCAN_TOOL_MAX_DURATION_MS;
   const control = { nowMs, deadlineAtMs, ...(signal === undefined ? {} : { signal }) };
   const workspace = detectWorkspaceAt(
     resolved.root,

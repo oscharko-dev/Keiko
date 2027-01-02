@@ -194,6 +194,7 @@ interface RunDocuments {
   readonly startedAt: number | undefined;
   readonly finished: number;
   readonly total: number;
+  readonly name?: string | undefined;
 }
 
 /** The running job's document counts; nothing before the poll has read a running job. */
@@ -201,7 +202,12 @@ function runDocuments(detail: CapsuleDetail | null): RunDocuments {
   const job = detail?.indexingJobs[0];
   if (job?.status !== "running") return { startedAt: undefined, finished: 0, total: 0 };
   const total = job.totalDocuments;
-  return { startedAt: job.startedAt, finished: Math.min(total, finishedDocuments(job)), total };
+  return {
+    startedAt: job.startedAt,
+    finished: Math.min(total, finishedDocuments(job)),
+    total,
+    name: detail?.currentDocumentName,
+  };
 }
 
 /**
@@ -251,23 +257,40 @@ function passageProgress(
   );
 }
 
+/** The file in progress and its place in the run; the place alone until the name is known. */
+function RunDocumentLine({
+  name,
+  position,
+}: {
+  readonly name: string | undefined;
+  readonly position: string;
+}): ReactNode {
+  return (
+    <div className={styles.cmpRunDoc}>
+      {name === undefined ? <FilesIcon size={15} /> : <FileTypeIcon name={name} size={16} />}
+      <span className={styles.cmpName} title={name}>
+        {name ?? position}
+      </span>
+      {name === undefined ? null : <span>{position}</span>}
+    </div>
+  );
+}
+
 function documentProgress(
-  { finished, total }: RunDocuments,
+  { finished, total, name }: RunDocuments,
   large: boolean,
   t: I18nTranslate,
 ): ReactNode {
   return (
     <>
       {!large && finished < total ? (
-        <div className={styles.cmpRunDoc}>
-          <FilesIcon size={15} />
-          <span className={styles.cmpName}>
-            {t("localKnowledge.pod.meta.runDocument", {
-              current: currentDocumentNumber(finished, total),
-              total,
-            })}
-          </span>
-        </div>
+        <RunDocumentLine
+          name={name}
+          position={t("localKnowledge.pod.meta.runDocument", {
+            current: currentDocumentNumber(finished, total),
+            total,
+          })}
+        />
       ) : null}
       {/* One document has no documents bar: it would stand at 0 % while its steps advance. */}
       {total > 1 ? (

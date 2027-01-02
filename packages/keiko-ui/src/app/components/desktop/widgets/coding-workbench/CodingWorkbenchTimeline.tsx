@@ -387,12 +387,16 @@ function useShownTool(
   // The reader publishes "reading" synchronously, including queued demand. A
   // missing entry after that means its metadata also aged out of the bounded cache.
   const state = requested ? (shown ?? RELEASED) : undefined;
+  // Folding an edit releases demand. Its current cached diagnostic still explains the
+  // failure in the summary, without another read or a preview from an earlier revision.
+  const source =
+    demand === "closed" && feedTool.tool === "edit" && feedTool.state === "failed" ? shown : state;
   return useMemo(
     () => ({
-      tool: state?.status === "read" ? withToolDetail(feedTool, state.detail) : feedTool,
+      tool: source?.status === "read" ? withToolDetail(feedTool, source.detail) : feedTool,
       detail: state,
     }),
-    [feedTool, state],
+    [feedTool, source, state],
   );
 }
 

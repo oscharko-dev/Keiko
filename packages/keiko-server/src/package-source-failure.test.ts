@@ -6,6 +6,11 @@ import {
 } from "./package-source-failure.js";
 
 describe("the cause of a failed package source request", () => {
+  it("keeps a local egress refusal distinct from a proxy response", () => {
+    const error = Object.assign(new Error("private"), { code: "PROXY_BLOCKED_BY_POLICY" });
+    expect(packageSourceCauseForError(error)).toBeUndefined();
+  });
+
   it.each([
     [401, true, "login-rejected"],
     [401, false, "login-missing"],

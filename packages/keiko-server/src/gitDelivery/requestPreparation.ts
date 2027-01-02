@@ -9,6 +9,7 @@
 // composite-dispatch parameter) and share only the lower-level readParsedGitDeliveryBody guard, not
 // this scaffold.
 
+import { CommandCapacityError } from "@oscharko-dev/keiko-security/errors/tools";
 import {
   GITHUB_COM_WEB_URL,
   sameGitHubOwnerAndRepo,
@@ -275,6 +276,13 @@ export function createGitDeliveryWorktreeRequestErrors(
         }
       : {}),
   };
+}
+
+/** Keiko's own bound on running commands was full: says so instead of blaming the repository. */
+export function busyRefusal(error: unknown): RouteResult | undefined {
+  if (!(error instanceof CommandCapacityError)) return undefined;
+  const message = "Keiko is still busy with other Git work. Try again in a moment.";
+  return { status: 409, body: errorBody("GIT_DELIVERY_BUSY", message) };
 }
 
 type GitDeliveryPayloadErrors = Pick<
