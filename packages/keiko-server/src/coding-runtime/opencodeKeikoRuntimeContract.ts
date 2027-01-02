@@ -19,7 +19,7 @@ import { RETAINED_SESSION_LIMITS } from "./opencodeSessionRetention.js";
  * owner-signed runtime approval qualified under the earlier contract then stops admitting, and
  * the newer release is qualified again (#4698 review).
  */
-const KEIKO_RUNTIME_CONTRACT_REVISION = 13;
+const KEIKO_RUNTIME_CONTRACT_REVISION = 14;
 
 /**
  * The stable digest of the Keiko contract a signed OpenCode update is qualified under: the revision
