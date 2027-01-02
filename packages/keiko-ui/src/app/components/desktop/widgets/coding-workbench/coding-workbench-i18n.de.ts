@@ -162,7 +162,7 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.git.uncounted":
     "nicht committete Dateien konnten nicht gezählt werden",
   "codingWorkbench.turnSummary.git.unreadable":
-    "Git hat nicht geantwortet, der Commit-Stand ist unbekannt.",
+    "Keiko konnte den Commit-Stand nicht prüfen. Öffne Git, um den aktuellen Branch zu prüfen.",
   "codingWorkbench.turnSummary.check": "Prüfung",
   "codingWorkbench.turnSummary.checkPassed": "{verifier} bestanden",
   "codingWorkbench.turnSummary.checkFailed": "{verifier} fehlgeschlagen",

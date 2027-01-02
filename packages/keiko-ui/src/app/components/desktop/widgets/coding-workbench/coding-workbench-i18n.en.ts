@@ -150,7 +150,7 @@ export const EN_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.turnSummary.git.uncommittedBefore": "{count} of them from before",
   "codingWorkbench.turnSummary.git.uncounted": "uncommitted files could not be counted",
   "codingWorkbench.turnSummary.git.unreadable":
-    "Git did not answer, so the commit state is unknown.",
+    "Keiko could not check the commit state. Open Git to check the current branch.",
   "codingWorkbench.turnSummary.check": "Check",
   "codingWorkbench.turnSummary.checkPassed": "{verifier} passed",
   "codingWorkbench.turnSummary.checkFailed": "{verifier} failed",

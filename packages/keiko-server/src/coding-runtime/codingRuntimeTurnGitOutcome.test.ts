@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { lstat } from "node:fs/promises";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { VerifiedCommitResult } from "@oscharko-dev/keiko-contracts";
 import { defaultGitProcessRunner, type GitProcessRunner } from "@oscharko-dev/keiko-git";
@@ -25,6 +26,8 @@ import {
 } from "../../../../tests/support/activity-log-proof.js";
 import { createBufferedServerLogSink } from "../../../../tests/support/buffered-server-log.js";
 import type { CodingRuntimeTaskDispatcher } from "./productionCodingRuntimeHost.js";
+
+vi.mock("node:fs/promises", { spy: true });
 
 let root: string;
 let receipt: VerifiedCommitResult | undefined;
@@ -230,6 +233,41 @@ describe("TurnGitOutcomeLedger", () => {
       });
     },
   );
+
+  it("reads 5000 changes without exhausting simultaneous metadata requests", async () => {
+    const listing = Array.from(
+      { length: 5000 },
+      (_, index) => " M entry-" + String(index) + "\0",
+    ).join("");
+    const turns = ledger(async (args, options) => {
+      const result = await defaultGitProcessRunner(args, options);
+      return args.includes("status") ? { ...result, stdout: listing } : result;
+    });
+    let pending = 0;
+    let reads = 0;
+    const fileStat = await lstat(root);
+    const metadata = vi.mocked(lstat).mockImplementation(async () => {
+      reads += 1;
+      pending += 1;
+      const overloaded = pending > 16;
+      await Promise.resolve();
+      pending -= 1;
+      if (overloaded) throw Object.assign(new Error("resource unavailable"), { code: "EMFILE" });
+      return fileStat;
+    });
+    try {
+      await begin(turns);
+      await expect(turns.outcome("run-00000001")).resolves.toMatchObject({
+        state: "read",
+        uncommittedCount: 5000,
+        uncommittedBeforeCount: 5000,
+        changed: false,
+      });
+      expect(reads).toBe(10000);
+    } finally {
+      metadata.mockRestore();
+    }
+  });
 
   it("counts only the folder the run works in", async () => {
     mkdirSync(join(root, "sub"));

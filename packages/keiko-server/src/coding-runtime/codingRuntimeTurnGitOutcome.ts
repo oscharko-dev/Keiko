@@ -19,6 +19,7 @@ import {
   type GitProcessResult,
   type GitProcessRunner,
 } from "@oscharko-dev/keiko-git";
+import { mapWithConcurrency } from "../bounded-concurrency.js";
 import { correlationIdOrUnknown } from "../correlation.js";
 import { observedGitRunner } from "../gitProcessActivity.js";
 import { processServerLogSink } from "../process-log-sink.js";
@@ -247,8 +248,11 @@ async function stamp(top: string, path: string): Promise<string> {
 }
 
 async function stamps(top: string, paths: Iterable<string>): Promise<ReadonlyMap<string, string>> {
-  const entries = [...paths].map(async (path) => [path, await stamp(top, path)] as const);
-  return new Map(await Promise.all(entries));
+  // Keep the entire listing, but avoid submitting thousands of metadata requests at once.
+  const entries = await mapWithConcurrency([...paths], 4, async (path) => {
+    return [path, await stamp(top, path)] as const;
+  });
+  return new Map(entries);
 }
 
 async function filesChanged(
