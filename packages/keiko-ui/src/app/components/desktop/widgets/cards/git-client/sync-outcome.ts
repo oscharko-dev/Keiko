@@ -93,6 +93,7 @@ const PUBLISH_REJECTION_LABEL: Readonly<Record<string, MessageKey>> = {
   "protected-ref": "gitClientWindow.sync.rejection.protectedRef",
   "certificate-not-trusted": "gitClientWindow.sync.rejection.certificateNotTrusted",
   "remote-unavailable": "gitClientWindow.sync.rejection.remoteUnavailable",
+  "transport-unavailable": "gitClientWindow.sync.rejection.transportUnusable",
   "no-answer": "gitClientWindow.sync.rejection.noAnswer",
   unknown: "gitClientWindow.sync.rejection.unknown",
 };

@@ -155,6 +155,10 @@ describe("coding safe-activity contract", () => {
       "branch-not-local-checkout",
       "branch-executable-filters",
       "branch-preflight",
+      "verified-commit-required",
+      "remote-required",
+      "github-origin-required",
+      "github-connection-required",
       "changed",
       "not-done",
     ]);

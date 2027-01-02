@@ -1241,6 +1241,8 @@ describe("merge execute (governed)", () => {
     });
     expect(failed?.errorKind).toBe("internal");
     expect(failed?.extra).toEqual({
+      // The structure says which read failed; no message, path or file name is in it.
+      frames: expect.any(Array) as unknown,
       completeness: "complete",
       loss: "none",
       actionKind: "merge",

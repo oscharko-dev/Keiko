@@ -1427,6 +1427,8 @@ function PrDescriptionPanel({
     >
       <h3 className={styles.cmpTitle}>{t("governedPullRequestCard.description.heading")}</h3>
       <PrDescriptionFields form={form} busy={async.busy} onChange={onChange} t={t} />
+      {/* The text to approve stands before the buttons that approve it. */}
+      <PrDescriptionPanelStatus flags={flags} error={async.error} t={t} />
       <PrDescriptionButtons
         busy={async.busy}
         canRefresh={flags.canRefresh}
@@ -1439,7 +1441,6 @@ function PrDescriptionPanel({
         onApply={async.runApply}
         t={t}
       />
-      <PrDescriptionPanelStatus flags={flags} error={async.error} t={t} />
     </section>
   );
 }

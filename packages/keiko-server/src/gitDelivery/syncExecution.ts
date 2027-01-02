@@ -1,3 +1,4 @@
+import { machineTransport } from "../gitMachineTransport.js";
 import {
   isGitObjectId,
   isSafeGitRefName,
@@ -237,32 +238,26 @@ function defaultTrackingFetch(
     : network;
 }
 
-function normalizeSeams(
+interface MachineRunners {
+  readonly transport: ReturnType<typeof machineTransport>;
+  readonly pin: PinnedSyncDestination | undefined;
+  readonly readRunner: GitProcessRunner;
+  readonly fallback: GitProcessRunner;
+  readonly network: GitProcessRunner;
+  readonly sink: ServerLogSink;
+}
+
+function observedNetwork(
   seams: GitDeliverySyncSeams,
-  beforeNetworkDispatch?: () => boolean,
-  preview?: GitSyncPreview,
-  joinWitness?: PullJoinWitness,
-): NormalizedSyncSeams {
-  // Both runners are observed here, at the one place they are resolved, so every git run this
-  // module makes — the local status/remote reads AND the credential-capable fetch/pull — reports
-  // its own failure without any of the four call sites below opting in. Same helper the read-only
-  // git routes use; this is not a second logging mechanism (AGENTS.md §5).
-  const sink = seams.activityLog ?? processServerLogSink();
-  const observe = (runner: GitProcessRunner): GitProcessRunner =>
-    observedGitRunner(runner, sink, seams.correlationId);
-  const readRunner = observe(seams.runner ?? defaultGitProcessRunner);
-  const pin = syncPin(seams, readRunner, observe, sink, joinWitness);
-  // A pull with a card runs through the pin; any other pull fetches and then fast-forwards, so a
-  // file Git ignores is never replaced (`git pull` itself has no flag that keeps it).
-  const joinRunner = seams.runner === undefined ? observe(gitWorktreeWriteRunner) : readRunner;
-  const diagnostics = { activityLog: sink, correlationId: seams.correlationId };
-  const pinned = (runner: GitProcessRunner): GitProcessRunner =>
-    pin?.wrap(runner) ?? pullInTwoSteps(runner, joinRunner, readRunner, diagnostics);
-  const network = observe(defaultGitNetworkProcessRunner);
-  const fallback = pinned(defaultTrackingFetch(network, observe, pin, preview));
-  const networkRunner: NormalizedSyncSeams["networkRunner"] = (args, options) => {
+  preview: GitSyncPreview | undefined,
+  beforeNetworkDispatch: (() => boolean) | undefined,
+  { transport, pin, readRunner, fallback, network, sink }: MachineRunners,
+): NormalizedSyncSeams["networkRunner"] {
+  return (args, options) => {
     const networkOptions = {
       ...options,
+      transport,
+      checkoutRemote: preview?.remote,
       abortSignal: seams.abortSignal,
       githubCredentialWebUrls: syncGitHubWebUrls(seams),
       beforeNetworkDispatch,
@@ -282,6 +277,48 @@ function normalizeSeams(
           correlationId: seams.correlationId,
         });
   };
+}
+
+function normalizeSeams(
+  seams: GitDeliverySyncSeams,
+  beforeNetworkDispatch?: () => boolean,
+  preview?: GitSyncPreview,
+  joinWitness?: PullJoinWitness,
+): NormalizedSyncSeams {
+  // Both runners are observed here, at the one place they are resolved, so every git run this
+  // module makes — the local status/remote reads AND the credential-capable fetch/pull — reports
+  // its own failure without any of the four call sites below opting in. Same helper the read-only
+  // git routes use; this is not a second logging mechanism (AGENTS.md §5).
+  const sink = seams.activityLog ?? processServerLogSink();
+  const observe = (runner: GitProcessRunner): GitProcessRunner =>
+    observedGitRunner(runner, sink, seams.correlationId);
+  const readRunner = observe(seams.runner ?? defaultGitProcessRunner);
+  const pin = syncPin(seams, readRunner, observe, sink, joinWitness);
+  // A pull with a card runs through the pin; any other pull fetches and then fast-forwards, so a
+  // file Git ignores is never replaced (`git pull` itself has no flag that keeps it).
+  const transport = machineTransport(seams.githubNativeSync ?? {}, sink, seams.correlationId);
+  const joinRunner =
+    seams.runner === undefined
+      ? observe((args, options) => gitWorktreeWriteRunner(args, { ...options, transport }))
+      : readRunner;
+  const diagnostics = { activityLog: sink, correlationId: seams.correlationId };
+  const pinned = (runner: GitProcessRunner): GitProcessRunner =>
+    pin?.wrap(runner) ?? pullInTwoSteps(runner, joinRunner, readRunner, diagnostics);
+  const network = observe((args, options) =>
+    defaultGitNetworkProcessRunner(args, {
+      ...options,
+      transport,
+    }),
+  );
+  const fallback = pinned(defaultTrackingFetch(network, observe, pin, preview));
+  const networkRunner = observedNetwork(seams, preview, beforeNetworkDispatch, {
+    transport,
+    pin,
+    readRunner,
+    fallback,
+    network,
+    sink,
+  });
   return {
     readRunner,
     worktreeRunner: seams.runner === undefined ? joinRunner : readRunner,
@@ -559,6 +596,7 @@ const SYNC_OUTCOME_FOR_REMOTE_FAILURE: Readonly<
   "git-error": undefined,
   "output-truncated": undefined,
   "credential-discovery-unavailable": "git-error",
+  "transport-unavailable": "git-error",
   // A caller-aborted run is neither a byte-cap event nor a timeout — flow through to the
   // unresolved-remote fallback so it lands as "git-error" on the wire outcome without ever
   // being misreported as an output-cap or wall-clock stop. The typed reason survives in the

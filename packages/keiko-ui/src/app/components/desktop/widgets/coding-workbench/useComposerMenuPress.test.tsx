@@ -126,10 +126,24 @@ describe("Workbench composer menu press", () => {
     trigger.setAttribute("aria-disabled", "true");
     release(trigger);
     press(trigger);
+    release(trigger);
 
-    expect(capture).toHaveBeenCalledOnce();
     expect(activated).toHaveBeenCalledOnce();
     expect(report).not.toHaveBeenCalled();
+  });
+
+  // A background read holds the row's chips unavailable for a moment and moves them when it ends.
+  it("keeps a press that began while its button was briefly unavailable", () => {
+    const { trigger, activated, move, capture } = menuFixture();
+    trigger.setAttribute("aria-disabled", "true");
+    press(trigger);
+    trigger.removeAttribute("aria-disabled");
+    move();
+    release(trigger);
+
+    expect(capture).toHaveBeenCalledExactlyOnceWith(1);
+    expect(activated).toHaveBeenCalledOnce();
+    expect(report).toHaveBeenCalledExactlyOnceWith({ interaction: "composer-menu-press-kept" });
   });
 
   it("leaves touch and buttons without menus to their existing handlers", () => {

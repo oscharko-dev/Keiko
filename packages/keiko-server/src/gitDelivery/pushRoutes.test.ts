@@ -11,7 +11,7 @@
 
 import { captureActivityLog } from "../activityLogCapture.test-support.js";
 import type { ServerLogEvent, ServerLogSink } from "../observability/index.js";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { Readable } from "node:stream";
@@ -293,6 +293,8 @@ afterEach(() => {
   rmSync(staticRoot, { recursive: true, force: true });
 });
 
+const failingRead = (): Promise<never> => Promise.reject(new Error("git status exited 128"));
+
 describe("push routes — central enforcement", () => {
   beforeEach(async () => {
     await startBound();
@@ -319,6 +321,42 @@ describe("push routes — central enforcement", () => {
         error: { code: "GIT_DELIVERY_PUSH_WORKTREE_UNAVAILABLE" },
       });
     }
+  });
+
+  it("says the read failed, not that a repository is missing, when `.git` is there", async () => {
+    mkdirSync(join(projectId, ".git"));
+    await closeServer();
+    const activity = captureActivityLog();
+    const approvalStore = createInMemoryGitDeliveryApprovalStore();
+    const handlers = {
+      execution: seams({ snapshotReader: failingRead, activityLog: activity.sink, approvalStore }),
+    };
+    const command: GitPushCommand = {
+      kind: "push",
+      sourceBranchName: "feat/x",
+      remoteAlias: "origin",
+      remoteBranchName: "feat/x",
+      forcePush: false,
+      setUpstreamTracking: true,
+      verifiedCommitSha: "a".repeat(40),
+    };
+    for (const [handler, path] of [
+      [createHandlePushPreview(handlers), PREVIEW],
+      [createHandlePushExecute(handlers), EXECUTE],
+    ] as const) {
+      const approval =
+        path === EXECUTE ? { approval: issuePushApproval(approvalStore, command) } : {};
+      const body = pushBody({ setUpstreamTracking: true, ...approval });
+      const res = await handler(ctxFor(path, body), deps());
+      expect(res.body).toMatchObject({
+        error: { code: "GIT_DELIVERY_PUSH_REPOSITORY_READ_FAILED" },
+      });
+    }
+    expect(
+      activity
+        .withOp("git.delivery.mutation.failed")
+        .map((line) => (line.extra?.frames === undefined ? "bare" : "with-frames")),
+    ).toEqual(["with-frames", "with-frames"]);
   });
 
   it("403s without the central CSRF header", async () => {

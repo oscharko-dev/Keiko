@@ -225,6 +225,14 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Ein anderer Lauf oder Git-Schritt hat diesen Ordner gerade benutzt.",
   "codingWorkbench.turnSummary.missedWhy.git-refused":
     "Git oder eine Regel dieses Projekts hat es nicht zugelassen.",
+  "codingWorkbench.turnSummary.missedWhy.verified-commit-required":
+    "Keiko hat für diesen Lauf keinen geprüften Commit. Öffne Git, um deinen eigenen Commit zu veröffentlichen.",
+  "codingWorkbench.turnSummary.missedWhy.remote-required":
+    "Diesem Repository fehlt das Remote „origin“. Prüfe die Remotes in Git.",
+  "codingWorkbench.turnSummary.missedWhy.github-origin-required":
+    "Das Remote „origin“ muss auf ein Repository bei GitHub oder auf einem verbundenen GitHub-Server zeigen.",
+  "codingWorkbench.turnSummary.missedWhy.github-connection-required":
+    "Keiko braucht eine GitHub-Verbindung für dieses Repository.",
   "codingWorkbench.turnSummary.missedWhy.github-access":
     "Keiko hat für dieses Projekt keinen Zugang zu GitHub.",
   "codingWorkbench.turnSummary.missedWhy.message-rules":
@@ -253,6 +261,10 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Nimm einen eigenen Branch für die Aufgabe.",
   "codingWorkbench.turnSummary.missedHelp.signing":
     "Prüfe die Signatur-Einrichtung von Git. Dann versuche es erneut.",
+  "codingWorkbench.turnSummary.missedHelp.github-origin-required":
+    "In Git kannst du „origin“ prüfen. Auch ein Ziel ohne Pull Requests kann einen Push annehmen.",
+  "codingWorkbench.turnSummary.missedHelp.github-connection-required":
+    "Prüfe die GitHub-Verbindung in den Knowledge Pods. Sie muss dieses Repository enthalten.",
   "codingWorkbench.turnSummary.missedHelp.github-access":
     "Prüfe die GitHub-Verbindung in Knowledge Pods und in den Einstellungen. Dann versuche es erneut.",
   "codingWorkbench.turnSummary.missedHelp.unconfirmed":
@@ -1422,6 +1434,9 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.composer.model.setup.choose-another-model": "Modell wählen",
   "codingWorkbench.composer.model.setup.activate-model": "Modell aktivieren",
   "codingWorkbench.modelActivation.settings": "Details unter Einstellungen > Modelle",
+  "codingWorkbench.toolCheck.wait":
+    "Die letzte Prüfung blieb ohne Ergebnis. Nach einer kurzen Pause kannst du erneut prüfen.",
+  "codingWorkbench.toolCheck.retry": "Tool-Aufrufe prüfen in {seconds} s",
   "codingWorkbench.toolCheck.action": "Tool-Aufrufe prüfen",
   "codingWorkbench.toolCheck.pending":
     "Keiko prüft, ob {model} Tools aufrufen kann. Du kannst deinen Entwurf weiter bearbeiten.",
@@ -1465,6 +1480,13 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
   "codingWorkbench.controls.resumeMode.label": "Autonomie beim Fortsetzen",
   "codingWorkbench.controls.resumeMode.help":
     "Setze den Lauf mit dem serverbestätigten aktuellen oder einem strengeren Modus fort. Eine Erweiterung ist nicht verfügbar.",
+  "codingWorkbench.approval.readOn": "Weiterlesen",
+  "codingWorkbench.approval.readOnHint":
+    "Erlauben geht, sobald du das Ende der Karte gesehen hast.",
+  "codingWorkbench.approval.partShown":
+    "Angezeigt: Teil {page} von {pages}. Betroffene Dateien: {files}.",
+  "codingWorkbench.approval.otherPages": "Weitere Seiten",
+  "codingWorkbench.approval.answers": "Antworten",
   "codingWorkbench.approval.expired": "Diese Freigabeanfrage ist abgelaufen.",
   "codingWorkbench.approval.editUnconfirmedTitle": "Diese Prüfung ist abgeschlossen.",
   "codingWorkbench.approval.editUnconfirmed":
@@ -2496,6 +2518,14 @@ export const DE_CODING_WORKBENCH_MESSAGES = {
     "Nicht durchgeführt: Dieser Checkout hat ausführbare Git-Filter, daher wechselt Keiko seinen Branch nicht.",
   "codingWorkbench.activity.git.branch-preflight":
     "Nicht durchgeführt: Git meldet einen Repository-Zustand, der den Branch blockiert, zum Beispiel einen laufenden Merge.",
+  "codingWorkbench.activity.git.verified-commit-required":
+    "Keiko hat für diesen Lauf keinen geprüften Commit. Öffne Git, um deinen eigenen Commit zu veröffentlichen.",
+  "codingWorkbench.activity.git.remote-required":
+    "Diesem Repository fehlt das Remote „origin“. Prüfe die Remotes in Git.",
+  "codingWorkbench.activity.git.github-origin-required":
+    "Das Remote „origin“ muss auf ein Repository bei GitHub oder auf einem verbundenen GitHub-Server zeigen.",
+  "codingWorkbench.activity.git.github-connection-required":
+    "Keiko braucht eine GitHub-Verbindung für dieses Repository.",
   "codingWorkbench.activity.git.changed":
     "Nicht durchgeführt: Die Änderung oder das Repository hat sich verändert, nachdem dieser Schritt vorgeschlagen wurde.",
   "codingWorkbench.activity.git.not-done":

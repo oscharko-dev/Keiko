@@ -3,6 +3,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { inspectWindowsOwnerPrivateFiles } from "@oscharko-dev/keiko-security/windows-owner-private";
+import { serverDiagnosticFromError } from "./diagnostics-log.js";
 import { PROVEN_FILE_KEPT_MS, ownerPrivateReaderFor } from "./ownerPrivateStateFile.js";
 import { processServerLogSink } from "./process-log-sink.js";
 import * as observability from "./observability/index.js";
@@ -72,6 +73,33 @@ function changeAcl(path: string): void {
   }
   throw new Error("the change time never moved");
 }
+
+// The refusal the person sees stays one word; the log says which rule refused.
+describe("why a file is refused", () => {
+  it.each([
+    [FOREIGN, "ForeignWriteRefusal"],
+    ["", "MalformedDescriptorRefusal"],
+  ])("puts the rule on the emitted line, without file or account (%#)", (sddl, rule) => {
+    const path = file();
+    let refused: unknown;
+    try {
+      read(path, inspector({ sddl }));
+    } catch (error) {
+      refused = error;
+    }
+    expect(refused).toMatchObject({ reason: "not-owner-private" });
+    const line = serverDiagnosticFromError({
+      correlationId: "owner-rule",
+      operation: "gateway.activation.restore",
+      source: "model-activation-memory",
+      error: refused,
+      redact: () => "refused",
+    });
+    expect(line.causeChain).toEqual([rule]);
+    expect(JSON.stringify(line)).not.toContain(path);
+    expect(JSON.stringify(line)).not.toContain(USER);
+  });
+});
 
 describe("keeping a positive owner check", () => {
   it("inspects an unchanged file once, however often it is read", () => {

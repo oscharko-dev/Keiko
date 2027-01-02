@@ -12,7 +12,16 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { execFileSync } from "node:child_process";
 import { once } from "node:events";
-import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import {
+  appendFileSync,
+  chmodSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  writeFileSync,
+} from "node:fs";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -465,6 +474,21 @@ describe("governed remote publish (Node) — AC5", () => {
     expect(trackingFailures).toBe(1);
   });
 
+  it("reports an unanswered connection attempt before the first byte was sent", async () => {
+    const adapter = createNodeGitPublishAdapter({
+      workspace: info,
+      processEnv: { PATH: process.env.PATH ?? "" },
+      spawn: (_command, _args, options) =>
+        nodeSpawnFn(process.execPath, ["-e", "setInterval(() => {}, 1000);"], options),
+      timeoutMs: 300,
+    });
+    expect(await adapter.publish(pushCommand())).toMatchObject({
+      outcome: "failed",
+      errorCode: "timeout",
+      rejectionReason: "remote-unavailable",
+    });
+  });
+
   // The commits arrive, and what the push then prints or does is all Keiko gets to see.
   function arrivesThen(script: string): SpawnFn {
     return (_command, _args, options) => {
@@ -713,6 +737,152 @@ function interactivePublishAdapter(
     ...(onUpstreamTrackingFailure === undefined ? {} : { onUpstreamTrackingFailure }),
   });
 }
+
+it("keeps the no-connection verdict with a one-character proxy login", async () => {
+  git(work, ["remote", "set-url", "origin", "http://127.0.0.1/app.git"]);
+  const attempt = await createNodeGitPublishAdapter({
+    workspace: info,
+    processEnv: { PATH: process.env.PATH ?? "" },
+    policy: {
+      ...GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
+      pinnedEnv: { ...GOVERNED_GIT_REMOTE_SANDBOX_POLICY.pinnedEnv, GIT_CONFIG_NOSYSTEM: "1" },
+    },
+    transport: {
+      systemFile: join(work, "test-system"),
+      governed: () => ({ httpsProxy: "http://x:s@127.0.0.1" }),
+    },
+    spawn: (_command, _args, options) =>
+      nodeSpawnFn(
+        process.execPath,
+        [
+          "-e",
+          "process.stderr.write('fatal: Failed to connect to forge.invalid');process.exitCode=1;",
+        ],
+        options,
+      ),
+  }).publish(pushCommand());
+  expect(attempt.rejectionReason).toBe("remote-unavailable");
+});
+
+it("names unusable proxy settings, never an unreachable server", async () => {
+  git(work, ["remote", "set-url", "origin", "http://127.0.0.1/app.git"]);
+  const spawned: string[] = [];
+  const attempt = await createNodeGitPublishAdapter({
+    workspace: info,
+    processEnv: { PATH: process.env.PATH ?? "" },
+    transport: {
+      systemFile: join(work, "test-system"),
+      governed: () => {
+        throw new Error("git-transport-unavailable");
+      },
+    },
+    spawn: (command, args, options) => {
+      spawned.push(...args);
+      return nodeSpawnFn(command, args, options);
+    },
+  }).publish(pushCommand());
+  expect(attempt).toMatchObject({
+    outcome: "failed",
+    errorCode: "precondition-failed",
+    rejectionReason: "transport-unavailable",
+  });
+  expect(spawned).not.toContain("push");
+});
+
+it("reports a stopped run, not bad settings, when the person cancels during the lookup", async () => {
+  git(work, ["remote", "set-url", "origin", "http://127.0.0.1/app.git"]);
+  const controller = new AbortController();
+  const attempt = await createNodeGitPublishAdapter({
+    workspace: info,
+    processEnv: { PATH: process.env.PATH ?? "" },
+    signal: controller.signal,
+    transport: {
+      systemFile: join(work, "test-system"),
+      governed: () => {
+        controller.abort();
+        throw new Error("git-transport-unavailable");
+      },
+    },
+  }).publish(pushCommand());
+  expect(attempt.outcome).toBe("aborted");
+  expect(attempt.rejectionReason).toBeUndefined();
+});
+
+it.each(["global", "url", "environment", "system", "authenticated"])(
+  "routes a private push via the %s proxy",
+  async (source) => {
+    const calls: boolean[] = [];
+    const server = createServer((request, response) => {
+      if (source === "authenticated" && request.headers["proxy-authorization"] === undefined) {
+        request.resume();
+        response.setHeader("Connection", "close");
+        response.writeHead(407, { "Proxy-Authenticate": 'Basic realm="test fixture"' }).end();
+        return;
+      }
+      calls.push(request.url?.startsWith("http://127.0.0.1/remote.git/") === true);
+      response.setHeader("Connection", "close");
+      const { username, password } = FIXTURE_ACCOUNT;
+      request.headers.authorization =
+        "Basic " + Buffer.from(`${username}:${password}`).toString("base64");
+      void serveProtectedGit(request, response).catch(() => response.destroy());
+    });
+    server.listen(0, "127.0.0.1");
+    try {
+      await once(server, "listening");
+      const address = server.address();
+      if (address === null || typeof address === "string") throw new Error("Missing port");
+      const account = join(work, "..", "proxy-user");
+      mkdirSync(account);
+      const marker = source === "authenticated" ? "fixture-login:opaque-fixture@" : "";
+      const proxy = `http://${marker}127.0.0.1:${String(address.port)}`;
+      const url = "http://127.0.0.1/remote.git";
+      git(work, ["remote", "set-url", "origin", url]);
+      const file = join(account, source === "system" ? "system" : ".gitconfig");
+      const section = source === "url" ? `http "${url}"` : "http";
+      if (source !== "environment")
+        writeFileSync(file, `[${section}]\n proxy = ${proxy}\n proxyAuthMethod = basic\n`);
+      // A recording helper stands where the person's keychain would: the leading empty value
+      // drops every helper of the host, so no real credential store is reachable.
+      const stored = join(account, "stored");
+      writeFileSync(stored, "");
+      appendFileSync(
+        join(account, ".gitconfig"),
+        `[credential]\n helper =\n helper = "!f() { { echo $1; cat; } >> '${stored}'; }; f"\n`,
+      );
+      const argsSeen: string[] = [];
+
+      const result = await createNodeGitPublishAdapter({
+        workspace: info,
+        timeoutMs: 5000,
+        policy: {
+          ...GOVERNED_GIT_REMOTE_SANDBOX_POLICY,
+          pinnedEnv: { ...GOVERNED_GIT_REMOTE_SANDBOX_POLICY.pinnedEnv, GIT_CONFIG_NOSYSTEM: "1" },
+        },
+        processEnv: { PATH: process.env.PATH ?? "", HOME: account },
+        transport: {
+          systemFile: source === "system" ? file : join(account, "isolated-system"),
+          governed: () => (source === "environment" ? { httpsProxy: proxy } : undefined),
+        },
+        spawn: (command, args, options) => {
+          argsSeen.push(...args);
+          if (args.includes("push")) expect(Object.values(options.env).includes(proxy)).toBe(true);
+          return nodeSpawnFn(command, args, options);
+        },
+      }).publish(pushCommand());
+      expect(calls, JSON.stringify(result)).toContain(true);
+      expect(result.outcome).toBe("succeeded");
+      expect(JSON.stringify({ argsSeen, result })).not.toContain(proxy);
+      expect(readFileSync(stored, "utf8")).not.toMatch(/fixture-login|opaque-fixture/u);
+    } finally {
+      server.closeAllConnections();
+      await new Promise<void>((resolve) =>
+        server.close(() => {
+          resolve();
+        }),
+      );
+    }
+  },
+);
 
 const FIXTURE_ACCOUNT = { username: "fixture-account", password: "fixture-value" };
 

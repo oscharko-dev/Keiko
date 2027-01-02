@@ -82,6 +82,7 @@ export interface CodingWorkbenchSourceProjection {
   readonly runtimeSource: CodingWorkbenchRuntimeSource;
   readonly available: boolean;
   readonly unavailableReason?: string;
+  readonly toolCheckRetryAt?: number;
   /**
    * F-01: what a live probe last said about this source. `available` answers "is a source
    * configured"; this answers "did anyone confirm it answers". A never-probed source is
@@ -108,6 +109,9 @@ export function codingWorkbenchSourceFromManaged(
         runtimeSource: "keiko-sidecar",
         available: false,
         unavailableReason: profile.reason,
+        ...(profile.retryAfterMs === undefined
+          ? {}
+          : { toolCheckRetryAt: Date.now() + profile.retryAfterMs }),
         // An unavailable profile was never probed as a usable source; saying anything else would
         // attach a health claim to a source the config already rules out.
         verification: UNVERIFIED_GATEWAY,

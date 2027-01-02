@@ -21,6 +21,7 @@ import { resetServerLogger } from "../../../tests/support/activity-log-test-supp
 import { createServerLogger, setServerLogger } from "./observability/index.js";
 
 const stores: UiStore[] = [];
+
 const paths: string[] = [];
 afterEach(() => {
   resetServerLogger();
@@ -57,6 +58,24 @@ function fixture(): {
       }),
   };
 }
+
+it("records only the count of omitted source calls when capturing history", () => {
+  const { store, chatId, add } = fixture();
+  const sink = createBufferedServerLogSink();
+  setServerLogger(createServerLogger({ sink, level: "info" }));
+  const user = add("user", "Look up a fact.");
+  const call = { id: "read-id", name: "knowledge_documents", arguments: { query: "canary body" } };
+  store.updateChatToolTranscript(user.id, { kind: "started", call }, "capture-turn");
+  add("assistant", "The visible answer.");
+  captureChatHistory(store, chatId, "", profile(4096), [], undefined, {
+    correlationId: "capture-turn",
+  });
+  const event = sink.events.find((entry) => entry.op === "chat.continuity.capture");
+  expect(event?.extra?.omittedReadCount).toBe(1);
+  expect(event?.correlationId).toBe("capture-turn");
+  expectActivityLogProof("chat.continuity.capture.line", formatActivityLogProofLine(event ?? {}));
+  expect(JSON.stringify(event)).not.toContain("canary body");
+});
 
 function profile(tokens: number): ReturnType<typeof deriveContextProfile> {
   return deriveContextProfile({

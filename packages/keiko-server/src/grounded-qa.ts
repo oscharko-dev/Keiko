@@ -96,9 +96,15 @@ import { sentPromptContext, type SentGroundedPrompt } from "./grounded-prompt-co
 import { compactCurrentChatPrompt } from "./chat-prompt-compaction.js";
 import {
   groundedConversationContinuity,
+  recentGroundedHistoryReserve,
   type GroundedConversationContinuity,
 } from "./grounded-conversation-continuity.js";
 import { persistChatCompactionEvidence } from "./chat-compaction-evidence.js";
+import {
+  fitGroundedHistory,
+  groundedTurnOverhead,
+  type GroundedHistoryPlan,
+} from "./grounded-history-fit.js";
 import { countGatewayPromptTokens } from "@oscharko-dev/keiko-model-gateway/internal/prompt-token-accounting";
 // BFF route POST /api/chats/messages/grounded (Issue #185 / Epic #177). Composes the
 // orchestrator's pure pipeline with the UiStore so a single HTTP round trip persists both
@@ -992,6 +998,7 @@ export interface GroundedGatewayPromptOptions {
   readonly modelInputTokensMax?: number | undefined;
   readonly callerInputTokensMax?: number | undefined;
   readonly tokenAccounting?: ContextProfile["tokenAccounting"];
+  readonly historyPlan?: GroundedHistoryPlan | undefined;
   readonly requiredEvidencePaths?: readonly string[] | undefined;
   readonly requiredEvidenceAtomIds?: readonly string[] | undefined;
 }
@@ -1455,6 +1462,35 @@ export function promptExcerptCount(packs: readonly ConnectedContextPack[]): numb
   );
 }
 
+function expandFolderHistory(
+  question: string,
+  fitted: FittedPromptPack,
+  redactor: Redactor,
+  options: GroundedGatewayPromptOptions | undefined,
+): { readonly question: string; readonly messages: readonly GatewayChatMessage[] } {
+  const budget = withCallerPromptInputBudget(fitted.pack, options?.callerInputTokensMax).budget
+    .modelInputTokensMax;
+  return fitGroundedHistory(
+    options?.historyPlan,
+    {
+      effectiveInputBudget: budget,
+      tokenAccounting: options?.tokenAccounting,
+      byteOverage: (messages) => promptByteLength(messages) - modelInputPromptByteLimit(budget),
+    },
+    { question, messages: fitted.messages },
+    (value) => ({
+      question: value,
+      messages: buildRawGroundedGatewayMessages(
+        value,
+        fitted.pack,
+        redactor,
+        fitted.omissionPathBytes,
+        options,
+      ),
+    }),
+  );
+}
+
 /**
  * The folder prompt exactly as it is sent — fitted to the model's input budget — with the same
  * prompt rendered without excerpts, so the context meter can count the share the sources took
@@ -1473,8 +1509,9 @@ export function fittedGroundedGatewayPrompt(
     groundedPromptBuilder(options),
     options,
   );
+  const expanded = expandFolderHistory(question, fitted, redactor, options);
   return {
-    messages: fitted.messages,
+    messages: expanded.messages,
     protectedSkill:
       options?.protectedSkill === undefined
         ? undefined
@@ -1484,7 +1521,7 @@ export function fittedGroundedGatewayPrompt(
           }),
     sentEvidencePacks: [fitted.pack],
     withoutSources: buildRawGroundedGatewayMessages(
-      question,
+      expanded.question,
       { ...fitted.pack, files: [] },
       redactor,
       -1,
@@ -1905,6 +1942,10 @@ function groundedRemainingOptions(
   };
 }
 
+function synthesisHistory(ctx: GroundedGatewayAnswerContext): GroundedHistoryPlan | undefined {
+  return ctx.purpose === "citation-repair" ? undefined : ctx.deps.groundedHistory;
+}
+
 async function groundedGatewayAttempt(
   ctx: GroundedGatewayAnswerContext,
   question: string,
@@ -1918,6 +1959,7 @@ async function groundedGatewayAttempt(
   const promptOptions = groundedPromptOptions(ctx.deps, ctx.modelId, ctx.tokenAccounting);
   const sent = fittedGroundedGatewayPrompt(question, pack, currentContentRedactor(ctx.deps), {
     ...promptOptions,
+    historyPlan: synthesisHistory(ctx),
     protectedSkill:
       ctx.userMessageId === undefined
         ? undefined
@@ -2315,6 +2357,8 @@ interface PreparedGroundedAsk {
   readonly messageCountBeforeTurn?: number;
   readonly continuityStartedAt?: number;
   readonly continuity?: GroundedConversationContinuity | undefined;
+  readonly historyQuestion?: (history: string) => string;
+  readonly historyPlan?: GroundedHistoryPlan | undefined;
   readonly chat: Chat;
   readonly input: AskInput;
   readonly signal: AbortSignal;
@@ -3350,11 +3394,15 @@ async function withGroundedContinuity(
     groundedModelId(prepared),
     prepared.correlationId,
     admittedGroundedUser(prepared).content,
+    recentGroundedHistoryReserve(
+      currentContextProfileForModel(deps, groundedModelId(prepared)) ?? DEFAULT_CONTEXT_PROFILE,
+    ),
   );
   return {
     ...prepared,
     continuity,
     continuityStartedAt,
+    historyQuestion: (history: string): string => [history, content].filter(Boolean).join("\n\n"),
     input: {
       ...prepared.input,
       content,
@@ -3363,6 +3411,14 @@ async function withGroundedContinuity(
       answerContent: [continuity.answerContext, content].filter(Boolean).join("\n\n"),
     },
   };
+}
+
+// Audit a request-local summary without making it eligible for checkpoint recovery.
+function requestHistoryEvidence(
+  record: NonNullable<GroundedConversationContinuity["compaction"]>,
+): NonNullable<GroundedConversationContinuity["compaction"]> {
+  const { conversationCoverage: _coverage, ...evidence } = record;
+  return evidence;
 }
 
 function persistGroundedContinuity(
@@ -3374,7 +3430,7 @@ function persistGroundedContinuity(
   if (prepared.messageCountBeforeTurn === undefined || prepared.continuityStartedAt === undefined)
     throw new Error("Grounded continuity evidence was not admitted.");
   persistChatCompactionEvidence(deps, {
-    compaction: prepared.continuity.compaction,
+    compaction: requestHistoryEvidence(prepared.continuity.compaction),
     chatId: prepared.chat.id,
     modelId: groundedModelId(prepared),
     messageCount: prepared.messageCountBeforeTurn,
@@ -3441,6 +3497,12 @@ function withPreparedGroundedMemory(
         rememberNotice,
       ),
     },
+    historyQuestion: (history): string =>
+      groundedAnswerContent(
+        prepared.historyQuestion?.(history) ?? prepared.input.content,
+        result,
+        rememberNotice,
+      ),
     memory: {
       context,
       result,
@@ -3474,7 +3536,17 @@ function withMemoryOffRememberNotice(
   if (notice === undefined) return prepared;
   const question = prepared.input.answerContent ?? prepared.input.content;
   const answerContent = ["User question:", question, "", notice].join("\n");
-  return { ...prepared, input: { ...prepared.input, answerContent } };
+  return {
+    ...prepared,
+    historyQuestion: (history): string =>
+      [
+        "User question:",
+        prepared.historyQuestion?.(history) ?? prepared.input.content,
+        "",
+        notice,
+      ].join("\n"),
+    input: { ...prepared.input, answerContent },
+  };
 }
 
 async function prepareGroundedMemory(
@@ -3609,7 +3681,33 @@ async function prepareGroundedMemoryWithContinuity(
   admitted: PreparedGroundedAsk,
   deps: UiHandlerDeps,
 ): Promise<PreparedGroundedAsk | RouteResult> {
-  return prepareGroundedMemory(await withGroundedContinuity(admitted, deps), deps);
+  const prepared = await prepareGroundedMemory(await withGroundedContinuity(admitted, deps), deps);
+  if (
+    isRouteResult(prepared) ||
+    prepared.continuity === undefined ||
+    prepared.historyQuestion === undefined ||
+    prepared.messageCountBeforeTurn === 0
+  )
+    return prepared;
+  const user = admittedGroundedUser(prepared);
+  return {
+    ...prepared,
+    historyPlan: {
+      overhead: (accounting) => groundedTurnOverhead(deps.chatToolTurn, accounting),
+      initial: prepared.continuity,
+      selected: prepared.continuity,
+      question: prepared.historyQuestion,
+      assemble: (budget) =>
+        groundedConversationContinuity(
+          deps,
+          { ...user, content: prepared.input.content },
+          groundedModelId(prepared),
+          prepared.correlationId,
+          user.content,
+          budget,
+        ),
+    },
+  };
 }
 
 async function dispatchGroundedAnswerWithEpoch(
@@ -3632,7 +3730,11 @@ async function dispatchGroundedAnswerWithEpoch(
         epoch = bound;
       },
     },
-    { ...guarded, groundedMemoryContextAvailable: hasAnswerOnlyContext(prepared) },
+    {
+      ...guarded,
+      groundedHistory: prepared.historyPlan,
+      groundedMemoryContextAvailable: hasAnswerOnlyContext(prepared),
+    },
     runner,
     multiSource,
     hybrid,
@@ -3715,13 +3817,12 @@ async function runAdmittedGroundedAsk(
       hybrid,
     );
     stagedAssistantId = staged.stagedAssistantId;
-    const settled = await enrichAndSettleGroundedAnswer(
-      memoryPrepared,
-      deps,
-      staged.result,
-      staged.epoch,
-    );
-    persistGroundedContinuity(memoryPrepared, deps, settled);
+    const fitted = {
+      ...memoryPrepared,
+      continuity: memoryPrepared.historyPlan?.selected ?? memoryPrepared.continuity,
+    };
+    const settled = await enrichAndSettleGroundedAnswer(fitted, deps, staged.result, staged.epoch);
+    persistGroundedContinuity(fitted, deps, settled);
     return settled;
   } catch (error) {
     if (stagedAssistantId !== undefined) discardGroundedTurn(stagedAssistantId);

@@ -392,7 +392,9 @@ These are targets for controlled reproduction, not established causes of a repor
   model enrichment.
 - Model-summary input samples at most 16 turns, truncates long turns to opening/closing fragments,
   and applies an overall source bound. Its main summary text is limited to 1,200 characters.
-- Grounded conversation continuity has a separate lane capped at 8,000 tokens or a third of input.
+- A grounded request keeps the newest turns (at most 8,000 tokens or a third of input) while it
+  selects sources, then gives the history all remaining input. A summary made for one question is
+  not stored.
 - Query-based history rehydration has lexical and bounded-scan limits; short identifiers and
   indirect references need explicit tests.
 - Tool-loop token usage accumulates across model calls. Per-request occupancy must remain separate

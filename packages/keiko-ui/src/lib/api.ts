@@ -3167,6 +3167,8 @@ export interface GitDeliveryMutationResponse {
   readonly phaseReached?: string;
   readonly policyOutcome?: string;
   readonly blockReason?: string;
+  /** With `checkout-busy`: a finished Workbench run still offers Undo in this repository. */
+  readonly heldBy?: "offered-undo";
   readonly preflightFindingCodes?: readonly string[];
   readonly requiredApprovers?: readonly string[];
   readonly executionErrorCode?: string;
@@ -3181,6 +3183,8 @@ export interface GitDeliveryLocalBranchCreateInput {
   readonly startPointRefHash: string;
   /** `revision`: the branch starts at a detached HEAD's commit; `baseBranchName` only labels it. */
   readonly startPointKind?: "revision";
+  /** The caller switches to the branch next, so the server refuses both while it could not. */
+  readonly thenSwitch?: boolean;
   readonly approval?: GitDeliveryApprovalClaim;
 }
 

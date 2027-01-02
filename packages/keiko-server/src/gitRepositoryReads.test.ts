@@ -1316,6 +1316,43 @@ describe("GET /api/git/remotes", () => {
 // The local-read env is config-isolated (no user gitconfig / credential helper / SSH identity); the
 // network-sync env preserves only the account/SSH-agent state needed for credentials and never
 // prompts or inherits arbitrary process secrets.
+interface SpawnRecord {
+  readonly args: readonly string[];
+  readonly env: NodeJS.ProcessEnv;
+}
+
+function expectSpawnFloor(record: SpawnRecord): void {
+  const settings = record.args.includes("--no-includes");
+  const helperDiscovery = settings && record.args.includes("--show-scope");
+  const transfer = record.args.includes("fetch") || record.args.includes("pull");
+  // Only the bounded settings reads can read system configuration. Both remote
+  // operations restore isolation; every phase retains the same credential/secret floor.
+  expect(record.env.GIT_CONFIG_NOSYSTEM).toBe(settings ? "0" : "1");
+  if (helperDiscovery) {
+    expect(record.args.slice(-6)).toEqual([
+      "config",
+      "--null",
+      "--show-scope",
+      "--no-includes",
+      "--get-regexp",
+      String.raw`^credential(\..*)?\.helper$`,
+    ]);
+  }
+  // A local lookup of the destination opens no connection and runs with the read floor.
+  if (!helperDiscovery && !transfer) return;
+  expect(record.args).toContain("protocol.ext.allow=never");
+  expect(record.args).toContain("credential.helper=");
+  expect(record.env.GIT_TERMINAL_PROMPT).toBe("0");
+  expect(record.env.GCM_INTERACTIVE).toBe("never");
+  expect(record.env.SSH_ASKPASS_REQUIRE).toBe("never");
+  expect(record.env.GIT_SSH_COMMAND).toContain("StrictHostKeyChecking=yes");
+  expect(record.env.GIT_SSH_COMMAND).toContain("NumberOfPasswordPrompts=0");
+  expect(record.env.GIT_ASKPASS).not.toBe("/tmp/unsafe-askpass");
+  expect(record.env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+  // An HTTP(S) transfer runs without the account's file; its settings are passed in.
+  expect(record.env.GIT_CONFIG_GLOBAL).toBe(transfer ? "/dev/null" : undefined);
+}
+
 describe("git process env factories", () => {
   it("hardens the local-read env: HOME and global config point at the null device", () => {
     const env = gitEnv();
@@ -1378,6 +1415,11 @@ describe("git process env factories", () => {
         [
           'const fs = require("node:fs");',
           `fs.appendFileSync(${JSON.stringify(capturePath)}, JSON.stringify({ args: process.argv.slice(2), env: process.env }) + "\\n");`,
+          // Answers as Git does for a branch with an upstream: the transfer needs its destination.
+          'const line = process.argv.slice(2).join(" ");',
+          'if (line.includes("symbolic-ref")) process.stdout.write("main\\n");',
+          'if (line.includes("branch.main.remote")) process.stdout.write("origin\\n");',
+          'if (line.includes("remote get-url")) process.stdout.write("https://git.example.test/repository.git\\n");',
           "process.exit(0);",
         ].join("\n"),
       );
@@ -1406,38 +1448,27 @@ describe("git process env factories", () => {
         const records = (await readFile(capturePath, "utf8"))
           .trim()
           .split("\n")
-          .map((line) => JSON.parse(line) as { args: readonly string[]; env: NodeJS.ProcessEnv });
+          .map((line) => JSON.parse(line) as SpawnRecord);
+        // Each transfer names its destination, reads the machine's settings, then runs.
+        const steps = (transfer: string): readonly string[] => [
+          "symbolic-ref",
+          "config",
+          "remote",
+          "settings",
+          "settings",
+          "settings",
+          transfer,
+        ];
         expect(
           records.map((record) =>
-            record.args.find((arg) => arg === "config" || arg === "fetch" || arg === "pull"),
+            record.args.includes("--no-includes")
+              ? "settings"
+              : record.args.find((arg) =>
+                  ["symbolic-ref", "config", "remote", "fetch", "pull"].includes(arg),
+                ),
           ),
-        ).toEqual(["config", "fetch", "config", "pull"]);
-        for (const record of records) {
-          const discovery = record.args.includes("config");
-          // Only the bounded host-helper discovery can read system configuration. Both remote
-          // operations restore isolation; every phase retains the same credential/secret floor.
-          expect(record.env.GIT_CONFIG_NOSYSTEM).toBe(discovery ? "0" : "1");
-          if (discovery) {
-            expect(record.args.slice(-6)).toEqual([
-              "config",
-              "--null",
-              "--show-scope",
-              "--no-includes",
-              "--get-regexp",
-              String.raw`^credential(\..*)?\.helper$`,
-            ]);
-          }
-          expect(record.args).toContain("protocol.ext.allow=never");
-          expect(record.args).toContain("credential.helper=");
-          expect(record.env.GIT_TERMINAL_PROMPT).toBe("0");
-          expect(record.env.GCM_INTERACTIVE).toBe("never");
-          expect(record.env.SSH_ASKPASS_REQUIRE).toBe("never");
-          expect(record.env.GIT_SSH_COMMAND).toContain("StrictHostKeyChecking=yes");
-          expect(record.env.GIT_SSH_COMMAND).toContain("NumberOfPasswordPrompts=0");
-          expect(record.env.GIT_ASKPASS).not.toBe("/tmp/unsafe-askpass");
-          expect(record.env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
-          expect(record.env.GIT_CONFIG_GLOBAL).toBeUndefined();
-        }
+        ).toEqual([...steps("fetch"), ...steps("pull")]);
+        for (const record of records) expectSpawnFloor(record);
       } finally {
         vi.unstubAllEnvs();
         await rm(binDir, { recursive: true, force: true });

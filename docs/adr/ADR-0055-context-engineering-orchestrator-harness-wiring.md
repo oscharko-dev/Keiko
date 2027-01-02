@@ -201,8 +201,9 @@ by the model's conversation capacity, not a repeatedly shrinking fraction of the
 The action is unavailable until new eligible messages exist and at least 50% of the conversation
 capacity is occupied. A completed checkpoint leaves no eligible tail, so repeated requests and
 reopening the control cannot shrink it again. Connected sources and protected Skills remain
-unchanged. Automatic maintenance still starts at 90% before request dispatch and targets 70%; a
-grounded chat applies these thresholds to its dedicated conversation lane. Existing body-free
+unchanged. Automatic maintenance still starts at 90% before request dispatch and targets 70%. A
+grounded request instead gives the history all input left beside its sources and summarizes older
+messages for that question only when they no longer fit (ADR-0057, 2027-01-01). Existing body-free
 `chat.context.management` events report the saved tokens or an unchanged result.
 The context meter keeps metrics, savings and the action visible, with concise explanations in a
 collapsed disclosure. Expanding or collapsing it emits the corresponding closed activity on the

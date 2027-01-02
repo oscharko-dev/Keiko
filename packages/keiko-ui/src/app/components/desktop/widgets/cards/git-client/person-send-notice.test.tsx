@@ -41,6 +41,7 @@ const REASONS: readonly PersonSendReason[] = [
   ...GIT_PERSON_SEND_REFUSALS,
   "branch-differs",
   "server-unreachable",
+  "transport-unusable",
   "no-answer",
   "push-refused",
   "pr-exists",
@@ -180,6 +181,8 @@ describe("PersonSendNotice", () => {
     expect(pushRejectionReason("fetch-first")).toBe("server-ahead");
     expect(pushRejectionReason("destination-changed")).toBe("changed");
     expect(pushRejectionReason("no-answer")).toBe("no-answer");
+    expect(pushRejectionReason("remote-unavailable")).toBe("server-unreachable");
+    expect(pushRejectionReason("transport-unavailable")).toBe("transport-unusable");
     expect(pushRejectionReason("auth-failed")).toBeUndefined();
     expect(pushRejectionReason(undefined)).toBeUndefined();
     expect(knownRefusal("checkout-busy")).toBe("checkout-busy");

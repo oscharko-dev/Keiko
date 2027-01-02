@@ -1,3 +1,4 @@
+import { machineTransport } from "../gitMachineTransport.js";
 import { GITHUB_COM_WEB_URL } from "@oscharko-dev/keiko-contracts/runtime/coding-workbench-runtime";
 import { realpathSync } from "node:fs";
 import { resolvedLinkedIssueNumbers } from "../coding-context/codingRuntimeIssueIntake.js";
@@ -289,19 +290,8 @@ export function createProductionDraftDeliveryDependencies(
     publishSeams: (context) => ({
       activityLog: factory.log,
       beforeRemoteDispatch: () => factory.live(context),
-      publishAdapterFactory: (workspace): ReturnType<typeof createNodeGitPublishAdapter> => {
-        factory.assertWorkspace(context, workspace);
-        const verifiedRemoteUrl = factory.checkedPushUrl(context);
-        return createNodeGitPublishAdapter({
-          ...factory.adapterDeps(context),
-          ...(verifiedRemoteUrl === undefined ? {} : { verifiedRemoteUrl }),
-          prepareConnectedPush: factory.connectedPush(context, verifiedRemoteUrl),
-          beforeRemoteDispatch: () => factory.live(context),
-          onPreparationFailure: (error: unknown): void => {
-            factory.preparationFailure(context, error);
-          },
-        });
-      },
+      publishAdapterFactory: (workspace): ReturnType<typeof createNodeGitPublishAdapter> =>
+        factory.publishAdapter(context, workspace),
     }),
     pullRequestSeams: (context) => ({
       activityLog: factory.log,
@@ -746,6 +736,24 @@ class DraftDeliveryFactory {
       signal: context.signal,
       onTerminated: gitDeliveryTerminationHandler({ activityLog: this.log }, context.correlationId),
     };
+  }
+
+  public publishAdapter(
+    context: DraftDeliveryRunContext,
+    workspace: WorkspaceInfo,
+  ): ReturnType<typeof createNodeGitPublishAdapter> {
+    this.assertWorkspace(context, workspace);
+    const verifiedRemoteUrl = this.checkedPushUrl(context);
+    return createNodeGitPublishAdapter({
+      ...this.adapterDeps(context),
+      transport: machineTransport(this.deps, this.log, context.correlationId),
+      ...(verifiedRemoteUrl === undefined ? {} : { verifiedRemoteUrl }),
+      prepareConnectedPush: this.connectedPush(context, verifiedRemoteUrl),
+      beforeRemoteDispatch: () => this.live(context),
+      onPreparationFailure: (error: unknown): void => {
+        this.preparationFailure(context, error);
+      },
+    });
   }
 
   public pullRequestAdapter(

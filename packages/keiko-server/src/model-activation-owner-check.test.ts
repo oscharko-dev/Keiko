@@ -19,7 +19,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
+import { causeChain, type ServerLogEvent } from "@oscharko-dev/keiko-activity-log";
 import type { ModelProviderConfig } from "@oscharko-dev/keiko-model-gateway";
 import type { WindowsOwnerPrivateInspection } from "@oscharko-dev/keiko-security/windows-owner-private";
 import {
@@ -31,6 +31,7 @@ import { createModelChoice, MODEL_CHOICE_FILES, MODEL_CHOICE_SURFACES } from "./
 import {
   hasRefusedModelFile,
   OwnerPrivateFileRefused,
+  readModelMemoryFile,
   readOwnerPrivateFile,
 } from "./ownerPrivateStateFile.js";
 
@@ -367,6 +368,21 @@ describe("the record of activated models when Windows checks its owner (ADR-0171
       activate(running, provider({ modelId: "chat-b" }));
       host.opens = [];
       expect(asideFiles(MODEL_ACTIVATION_FILE)).toEqual([before]);
+    });
+
+    it("keeps a cause on a refused record the check can no longer judge", () => {
+      activate(memory(), provider());
+      const attempt = (check: Inspect): unknown => {
+        try {
+          onWindows(check, () => readModelMemoryFile(file, 65_536, "request"));
+        } catch (error) {
+          return error;
+        }
+        return undefined;
+      };
+      const refused = attempt(fileWritableBy(PRINCIPAL.userSid, EVERYONE));
+      expect(causeChain(refused)).toEqual(["ForeignWriteRefusal"]);
+      expect(causeChain(attempt(checkCannotRun))).toEqual(["OwnerPrivateFileUnproven"]);
     });
 
     it("sets a refused record aside although it cannot be read again", () => {

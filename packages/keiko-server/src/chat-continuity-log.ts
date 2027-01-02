@@ -88,6 +88,7 @@ export interface ChatHistoryCaptureEvidence {
   readonly timestampTies?: number;
   readonly foldedItems: number;
   readonly retainedItems: number;
+  readonly omittedReadCount?: number;
   readonly contextWindowTokens: number;
   readonly effectiveInputBudgetTokens?: number;
   readonly checkpointInputBudgetTokens?: number;
@@ -121,6 +122,7 @@ const CHAT_CONTINUITY_CAPTURE = defineActivityLogOperation({
     timestampTies: { type: "integer", dataClass: "count", required: false },
     foldedItems: { type: "integer", dataClass: "count", required: true },
     retainedItems: { type: "integer", dataClass: "count", required: true },
+    omittedReadCount: { type: "integer", dataClass: "count", required: false },
     contextWindowTokens: { type: "integer", dataClass: "count", required: true },
     effectiveInputBudgetTokens: { type: "integer", dataClass: "count", required: false },
     checkpointInputBudgetTokens: { type: "integer", dataClass: "count", required: false },

@@ -204,6 +204,7 @@ export const ACTIVITY_LOG_SURFACE_RULES = [
   { owner: "keiko-server", emitterPrefix: "gitRoutes", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitStatusBounded", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "gitProcessActivity", surface: "editor-delivery" },
+  { owner: "keiko-server", emitterPrefix: "gitMachineTransport", surface: "editor-delivery" },
   { owner: "keiko-server", emitterPrefix: "github", surface: "bff" },
   { owner: "keiko-server", emitterPrefix: "grounded-citation-log", surface: "memory-knowledge" },
   {

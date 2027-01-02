@@ -3161,13 +3161,28 @@ interface WorkbenchProbeRequest {
   readonly retryUnanswered?: boolean;
 }
 
+/** Remaining wait for an explicit Workbench retry, in the same scope as admission. */
+export function workbenchToolRetryAfterMs(
+  config: GatewayConfig,
+  modelId: string,
+): number | undefined {
+  const entry = workbenchProbes.get(deploymentProbeKey(config, modelId));
+  if (entry?.outcome !== "inconclusive") return undefined;
+  const remaining = workbenchProbeWaitMs(entry);
+  return remaining > 0 ? remaining : undefined;
+}
+
+function workbenchProbeWaitMs(entry: WorkbenchProbeEntry): number {
+  return entry.cooldownMs - (Date.now() - entry.at);
+}
+
 // A passive read runs a model's first probe, a stale one and a verdict past its cooldown; only a
 // request that asks retries a check that ended without a verdict.
 function workbenchProbeDue(entry: WorkbenchProbeEntry, retryUnanswered: boolean): boolean {
   if (!entry.settled) return false;
   if (entry.outcome === "stale") return true;
   if (entry.outcome === "inconclusive" && !retryUnanswered) return false;
-  return Date.now() - entry.at >= entry.cooldownMs;
+  return workbenchProbeWaitMs(entry) <= 0;
 }
 
 function enqueueWorkbenchProbe(

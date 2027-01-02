@@ -647,8 +647,8 @@ counts. The `inspected` `chat.context.management` line also carries the meter re
 counts: stored and projected history, knowledge-source tokens, the sent and available reference
 counts, the last knowledge request (measured and estimated), the system, summary and message shares,
 the automatic-compaction trigger, and the assumed-window and pending-probe flags. Grounded
-readings also carry the conversation lane budget and unused source capacity separately; a
-conversation checkpoint is validated against that lane, not against the entire model window.
+readings also carry the conversation budget left beside the fixed request parts and the unused source
+capacity separately; a conversation checkpoint is validated against the whole conversation profile.
 `search.entailment.judged` records, per grounded answer the judge read, the judged, unsupported and
 undecided claim counts, so the displayed "N unsupported claims" is reconstructable, and
 `hiddenProseClaimCount` counts the claims it could not judge because bracketed prose was stripped.

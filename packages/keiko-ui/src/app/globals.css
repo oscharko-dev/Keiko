@@ -19229,3 +19229,33 @@ button.figma-view-preview {
   background: var(--accent);
   color: var(--background-primary);
 }
+
+/* In a Workbench decision card nothing scrolls on its own and no line runs out of sight: the card
+   is read in one piece, so "Read on" leads past every line before a yes is offered. These rules
+   stand here because they reach the shared message and diff classes. */
+.cmp-decision-read-whole[data-decision="true"]
+  :is(.rv-body, .rv-code, .sm-pre, .sm-pre[data-long="true"], .sm-table-wrapper) {
+  max-height: none;
+  max-block-size: none;
+  overflow: visible;
+}
+
+.cmp-decision-read-whole[data-decision="true"] .sm-pre code {
+  min-width: 0;
+}
+
+.cmp-decision-read-whole[data-decision="true"] .sm-code-line {
+  grid-template-columns: calc(var(--sm-code-line-no-width, 2ch) + 24px) minmax(0, 1fr);
+}
+
+.cmp-decision-read-whole[data-decision="true"]
+  :is(.sm-code-line > *, .sm-table-wrapper td, .sm-table-wrapper th) {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.cmp-decision-read-whole[data-decision="true"] .rv-src {
+  min-inline-size: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}

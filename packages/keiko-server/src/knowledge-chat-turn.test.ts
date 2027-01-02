@@ -46,6 +46,7 @@ import {
 } from "@oscharko-dev/keiko-local-knowledge";
 import { scriptedAdapter } from "@oscharko-dev/keiko-local-knowledge/testing";
 import { deferred, mockRequest, mockResponse } from "./_support.js";
+import { groundedConversationContinuity } from "./grounded-conversation-continuity.js";
 import { handleGroundedAsk } from "./grounded-qa.js";
 import { openKnowledgeStoreForDeps } from "./local-knowledge-store-open.js";
 import { podFixture, specification, type PodFixture } from "./_requirementSupport.js";
@@ -391,6 +392,57 @@ it(
   REAL_CATALOG_TIMEOUT_MS,
 );
 
+function verifyRemovedSourceHistory(
+  deps: UiHandlerDeps,
+  user: Parameters<typeof usableGatewayTurns>[0][number],
+  answer: string,
+  clientTurnId: string,
+  view: string | undefined,
+  request: GatewayCallRequest | undefined,
+): void {
+  const marker =
+    view === "retrieve"
+      ? "Schadenmeldungen werden heute telefonisch erfasst."
+      : "knowledge-chat-pod.md";
+  expect(
+    request?.messages.some(
+      (message) => message.role === "tool" && message.content.includes(marker),
+    ),
+  ).toBe(true);
+
+  const { chatId } = user;
+  const storedTurn = deps.store.findMessageById(user.id);
+  if (storedTurn === undefined) throw new Error("Missing read transcript");
+  const attached = deps.store.findChatById(chatId)?.localKnowledgeScopes;
+  expect(attached).toHaveLength(2);
+  if (attached === undefined) throw new Error("Missing connected test Pods");
+  const reply = deps.store.createTurnAssistant(user.id, {
+    ...user,
+    role: "assistant",
+    content: answer,
+    timestamp: user.timestamp + 1,
+  });
+  expect(deps.store.completeChatTurn(chatId, clientTurnId, user.content, reply.id).kind).toBe(
+    "completed",
+  );
+  expect(JSON.stringify(storedTurn.toolTranscript)).toContain(marker);
+  for (const localKnowledgeScopes of [attached.slice(1), [], attached]) {
+    deps.store.updateChat(chatId, { localKnowledgeScopes });
+    const question = deps.store.createMessage({
+      ...user,
+      content: "Continue from the visible answer.",
+      timestamp: user.timestamp + 2,
+    });
+    const grounded = groundedConversationContinuity(deps, question, MODEL);
+    expect(grounded.answerContext).toContain(answer);
+    expect(grounded.answerContext).not.toContain(marker);
+    const plain = conversationForGateway(deps.store.listMessages(chatId));
+    expect(JSON.stringify(plain)).not.toContain(marker);
+    expect(JSON.stringify(plain)).toContain(answer);
+  }
+  expect(deps.store.findMessageById(user.id)?.toolTranscript).toEqual(storedTurn.toolTranscript);
+}
+
 function assertRuntimeContext(
   request: GatewayCallRequest | undefined,
   history: Parameters<typeof usableGatewayTurns>[0],
@@ -399,8 +451,13 @@ function assertRuntimeContext(
 ): void {
   expect(request?.messages.filter((message) => message.role === "user").at(-1)).toEqual(human);
   const projection = usableGatewayTurns(history)[0]?.content;
-  expect(projection).toContain('"role":"tool"');
-  expect(projection).toContain("knowledge-chat-pod.md");
+  expect(projection).toBe(original);
+  expect(
+    request?.messages.some(
+      (message) => message.role === "tool" && message.content.includes("knowledge-chat-pod.md"),
+    ),
+  ).toBe(true);
+  expect(JSON.stringify(conversationForGateway(history))).not.toContain("knowledge-chat-pod.md");
   expect(
     conversationForGateway(history)
       .filter((message) => message.role === "user")
@@ -509,10 +566,14 @@ it("leaves a Pod question to the plain-text path when the route searches the Pod
 it.each([
   { tool: "knowledge.requirements", args: {} },
   { tool: "knowledge.documents", args: { view: "inventory" } },
+  {
+    tool: "knowledge.documents",
+    args: { view: "retrieve", query: "Schadenmeldungen telefonisch erfasst" },
+  },
 ])(
   "executes $tool through the real MCP catalog in a Pod-only Chat",
   async ({ tool, args }) => {
-    const { pod, deps } = await fixture();
+    const { pod, deps } = await fixture(2, 1024, 16384);
     const accepted = deps.store.admitChatTurn(`human-${tool}`, {
       chatId: pod.chatId,
       role: "user",
@@ -563,6 +624,14 @@ it.each([
     ).toBe(true);
     expect(deps.store.findChatById(pod.chatId)?.jiraPodBinding).toBeUndefined();
     expect(transcript?.readGrant).toBeUndefined();
+    verifyRemovedSourceHistory(
+      deps,
+      accepted.userMessage,
+      response.content,
+      `human-${tool}`,
+      args.view,
+      calls[1],
+    );
   },
   REAL_CATALOG_TIMEOUT_MS,
 );

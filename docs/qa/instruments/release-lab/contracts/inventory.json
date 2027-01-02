@@ -6192,8 +6192,8 @@
   {
     "id": "meter-reading",
     "lines": [629, 633],
-    "sha256": "23d20f4875e0a1c618286b89a6a5e7d595da2cfaed92aeff7a0f8a1db3f5adc1",
-    "promise": "Record optional usage and separate lane and source budgets, validating checkpoints against the conversation lane.",
+    "sha256": "0540b8a5c8ac5736d0ad3196885e70dc110820a9a364047b4f4fa0d1b156b8bf",
+    "promise": "Record optional usage and separate conversation and source budgets, validating checkpoints against the conversation profile.",
     "surface": "server",
     "cases": [
       {

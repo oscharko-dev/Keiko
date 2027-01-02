@@ -208,6 +208,25 @@ stops the transfer before any credential is released: a clone or fetch is refuse
 the body-free server diagnostic `git.transport.ca-bundle` under the transfer's correlation id. A certificate Git does not trust is named
 `certificate-not-trusted` instead of an unknown failure.
 
+### Git transfers using machine credentials
+
+A machine transfer carries no connector grant. Keiko decides routing for the admitted HTTP(S)
+address with the gateway's own proxy, bypass and CA policy. A bypass is explicit even when the
+account would otherwise use a proxy. Without a decision for a setting, Git resolves direct system
+and global entries with includes off in a fresh directory outside the checkout. The adapter accepts
+only `http.proxy`, `sslCAInfo`, `sslCAPath`, `sslBackend`, `schannelUseSSLCAInfo`, `proxySSLCAInfo`,
+`proxyAuthMethod` in the HTTP section and `remote.<reviewed alias>.proxy`. A named remote
+overrides an HTTP default, including with an empty value. Keiko passes accepted settings explicitly
+in the Git child's counted environment. Invalid settings stop dispatch. Account helpers still pass
+their separate authorization check. Git never receives a trust bypass through this projection.
+
+An authenticated account proxy belongs only to machine Git. Git receives the setting through its
+environment so the process arguments carry no proxy credential. The account and password belong
+to the output scrub set. The correlation's `git.machine.transport` records only the route source,
+destination count and decision status. The connected push, fetch and clone keep their governed
+configuration and the existing refusal of embedded credentials. Local checkout filters receive
+no connector token. Recursive submodule transfers stay disabled.
+
 **Relocation of the retired `gh` regression pins (#4614, AC3 "never relaxed").** No Git Delivery
 regression test was deleted or weakened when the `gh` transport retired. The `gh` executors and argv
 builders moved to fixtures under `packages/keiko-tools/src/git-push-cli-regression/`,
@@ -440,8 +459,8 @@ it, through a check the transport supplies, so the token never leaves the transp
 
 **GitHub content never authorizes a write.** A Chat that also binds a Jira Pod offers and admits no
 Jira write while GitHub content is before the model: after a GitHub read in the current turn, and
-in every later turn while the Chat's stored history holds a GitHub result, because the
-conversation projection re-supplies those results as untrusted observations. Reads stay
+in every later turn while the Chat's stored history holds a GitHub result, because earlier
+answers and receipts may carry that content to the model, although the read itself is not replayed. Reads stay
 available. A person who wants to write to Jira after reading a pull request does so in a Chat
 without that history. A pull request the person linked stays authoritative for its number: when
 the message names that number nowhere outside the link, a read of it addresses the linked

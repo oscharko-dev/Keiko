@@ -536,6 +536,7 @@
   "git.large-files-streamed": "editor-delivery",
   "git.last-sync.omitted": "editor-delivery",
   "git.leftover-lock.released": "editor-delivery",
+  "git.machine.transport": "editor-delivery",
   "git.path.containment-unverified": "editor-delivery",
   "git.pr-description": "editor-delivery",
   "git.pr-description.receipt": "editor-delivery",

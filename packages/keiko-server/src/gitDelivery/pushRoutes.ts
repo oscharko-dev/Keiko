@@ -27,11 +27,14 @@
 // Content-free throughout: counts, flags, typed codes, branch/remote NAMES only — never command output,
 // diff content, secrets, or credentials. CSRF + JSON content type are enforced centrally by server.ts.
 
+import { existsSync } from "node:fs";
+import { dirname, join } from "node:path";
 import type { GitPushCommand, GitWorktreeSnapshot } from "@oscharko-dev/keiko-tools";
 import type { WorkspaceInfo } from "@oscharko-dev/keiko-workspace";
 import type { RouteContext, HumanRouteTableEntry, RouteResult } from "../routes.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { UNKNOWN_CORRELATION_ID } from "../correlation.js";
+import { errorBody } from "../route-error.js";
 import { processServerLogSink } from "../process-log-sink.js";
 import {
   resolveGitDeliveryApprovalRequirement,
@@ -41,7 +44,8 @@ import {
 import { approvedDeliveryResult } from "./approvalResult.js";
 import { logGitDeliveryApprovalEvent, parseVerifiedCommitSha } from "./approvalEvents.js";
 import {
-  logGitDeliveryPreconditionFailure,
+  logGitDeliveryMutationFailure,
+  isSnapshotReadFailure,
   gitDeliveryTerminationHandler,
   readWorktreeSnapshotFor,
 } from "./execution.js";
@@ -227,20 +231,44 @@ async function pushSignatureRequirement(
   }
 }
 
-/** The repository could not be read: the cause goes to the Activity Log, nothing was sent. */
+/** A repository that is there and could not be read is not "not a Git repository". */
+const REPOSITORY_READ_FAILED: RouteResult = {
+  status: 409,
+  body: errorBody(
+    "GIT_DELIVERY_PUSH_REPOSITORY_READ_FAILED",
+    "Keiko could not read the repository. Nothing was sent. Try again.",
+  ),
+};
+
+function isInsideRepository(folder: string): boolean {
+  if (existsSync(join(folder, ".git"))) return true;
+  const parent = dirname(folder);
+  return parent !== folder && isInsideRepository(parent);
+}
+
+/** What the person or run is told; only a failed read may say that nothing was sent. */
+function failedPushResult(workspace: WorkspaceInfo, error: unknown): RouteResult {
+  return isSnapshotReadFailure(error) && isInsideRepository(workspace.root)
+    ? REPOSITORY_READ_FAILED
+    : PUSH_REQUEST_ERRORS.worktreeUnavailable;
+}
+
+/** A push stopped by a throw: the cause goes to the Activity Log unless the dispatch wrote it. */
 function unreadableWorktree(
   seams: GitDeliveryPublishSeams,
+  workspace: WorkspaceInfo,
   correlationId: string,
   error: unknown,
 ): RouteResult {
-  if (!(error instanceof PersonSendDispatchError))
-    logGitDeliveryPreconditionFailure(
-      seams.activityLog ?? processServerLogSink(),
-      "push",
-      error,
-      correlationId,
-    );
-  return PUSH_REQUEST_ERRORS.worktreeUnavailable;
+  if (error instanceof PersonSendDispatchError) return failedPushResult(workspace, error.cause);
+  logGitDeliveryMutationFailure(
+    seams.activityLog ?? processServerLogSink(),
+    "push",
+    "snapshot",
+    error,
+    correlationId,
+  );
+  return failedPushResult(workspace, error);
 }
 
 type ConfirmedPush = Extract<ReturnType<typeof validate>, { readonly kind: "ok" }>["value"];
@@ -256,7 +284,7 @@ function personPushOf(
   const standing = personSendStanding(route.ctx, route.deps, route.workspace);
   const request = { ...route, projectId, command, standing, reviewDigest: person.reviewDigest };
   return run(request).catch((error: unknown) =>
-    unreadableWorktree(route.seams, route.correlationId, error),
+    unreadableWorktree(route.seams, route.workspace, route.correlationId, error),
   );
 }
 
@@ -301,7 +329,7 @@ export const createHandlePushPreview = (
           : { review: (await reviewPersonSend(personPush, request, snapshot)).review };
       return { status: 200, body: deps.redactor({ ...preview, ...review }) };
     } catch (error) {
-      return unreadableWorktree(seams, correlationId, error);
+      return unreadableWorktree(seams, workspace, correlationId, error);
     }
   };
 };
@@ -424,9 +452,17 @@ async function runPushMutation(input: PushMutationInput): Promise<RouteResult> {
     if (guarded.authorityDenialCapture.result !== undefined)
       return guarded.authorityDenialCapture.result;
     return { status: 200, body: deps.redactor(gitDeliveryPublishExecuteResponse(result)) };
-  } catch {
-    // Only the read-only snapshot step can throw (not a git repository); the gateway never throws.
-    return PUSH_REQUEST_ERRORS.worktreeUnavailable;
+  } catch (error) {
+    // A failed snapshot read wrote its own line; anything else is logged here.
+    if (!isSnapshotReadFailure(error))
+      logGitDeliveryMutationFailure(
+        seams.activityLog ?? processServerLogSink(),
+        "push",
+        "dispatch",
+        error,
+        input.correlationId,
+      );
+    return failedPushResult(workspace, error);
   }
 }
 

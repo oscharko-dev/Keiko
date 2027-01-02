@@ -101,3 +101,25 @@ describe("Git mutation outcome", () => {
     ]);
   });
 });
+
+describe("a branch step an offered Undo holds", () => {
+  it("names the Undo and the next step instead of another Git operation", () => {
+    render(
+      <MutationOutcome
+        outcome={{
+          schemaVersion: "1",
+          status: "blocked",
+          actionKind: "branch-switch",
+          blockReason: "checkout-busy",
+          heldBy: "offered-undo",
+        }}
+        error={null}
+      />,
+    );
+
+    const headline = screen.getByTestId("git-outcome-headline");
+    expect(headline.textContent).toContain("still offers Undo");
+    expect(headline.textContent).not.toContain("Another Git operation");
+    expect(screen.queryByRole("list")).toBeNull();
+  });
+});

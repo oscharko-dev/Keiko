@@ -740,6 +740,12 @@ it.each(["document", "consent"] as const)(
   async (phase) => {
     const { result } = await prepareDocument();
     const gate = hold<unknown>();
+    // The late chunk arrives complete: a following test can still be handed this module, because
+    // removing the mock does not always drop what it has already delivered.
+    const chunk =
+      phase === "document"
+        ? await vi.importActual("./documentContext")
+        : await vi.importActual("@/lib/chat-tool-consent");
     const { mock: load, called } = signalled(() => gate.promise);
     if (phase === "document") vi.doMock("./documentContext", load);
     else vi.doMock("@/lib/chat-tool-consent", load);
@@ -751,7 +757,7 @@ it.each(["document", "consent"] as const)(
     expect(load).toHaveBeenCalledOnce();
     await act(async () => {
       result.current.cancelSend();
-      gate.resolve({});
+      gate.resolve(chunk);
       await sending;
     });
     expectNoSend();

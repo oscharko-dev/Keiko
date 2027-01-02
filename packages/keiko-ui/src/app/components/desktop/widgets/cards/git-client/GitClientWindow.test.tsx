@@ -44,6 +44,8 @@ import type {
   GitDeliveryPushPreviewResponse,
 } from "@/lib/api";
 import { ApiError } from "@/lib/api";
+import { I18N_STORAGE_KEY, I18nProvider, loadLocaleMessages } from "@/lib/i18n";
+import { loadOptionalWidgetMessages } from "@/lib/optional-widget-i18n";
 import type { GitRepositoryStatusResponse } from "@/lib/types";
 import type { GitPersonPushReview } from "@oscharko-dev/keiko-contracts/runtime/git-person-send";
 import type { GitEditorDiffResponse } from "@oscharko-dev/keiko-contracts";
@@ -3896,6 +3898,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         baseBranchName: "HEAD",
         startPointRefHash: commit,
         startPointKind: "revision",
+        thenSwitch: true,
       }),
     );
     expect(client.branchSwitch).toHaveBeenCalledWith({
@@ -3937,6 +3940,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         branchName: "feature/new",
         baseBranchName: "main",
         startPointRefHash: "aaa",
+        thenSwitch: true,
       }),
     );
     expect(client.branchSwitch).toHaveBeenCalledWith({
@@ -4062,6 +4066,7 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
         branchName: "feature/new",
         baseBranchName: "main",
         startPointRefHash: "aaa",
+        thenSwitch: true,
       }),
     );
     expect(client.branchSwitch).toHaveBeenCalledWith({
@@ -4918,7 +4923,8 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
 
     expect(
       (await screen.findByText("Could not load the Git remotes.")).closest('[role="alert"]'),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(screen.getByText(/GitHub detection is unavailable/u)).toBeVisible();
     await waitFor(() =>
       expect(screen.queryByText("Git took too long, so Keiko stopped.")).not.toBeInTheDocument(),
     );
@@ -5150,13 +5156,32 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(screen.queryByText("Could not load the Git remotes.")).not.toBeInTheDocument();
   });
 
+  it("explains the unavailable GitHub detection in German", async () => {
+    const client = makeClient();
+    vi.mocked(client.getRemotes).mockResolvedValueOnce(remotesFailure("git-error"));
+    await Promise.all([loadLocaleMessages("de"), loadOptionalWidgetMessages("de")]);
+    localStorage.setItem(I18N_STORAGE_KEY, "de");
+    try {
+      render(
+        <I18nProvider>
+          <GitClientWindow projectId={REPO_A.path} client={client} />
+        </I18nProvider>,
+      );
+      expect(await screen.findByText(/GitHub-Erkennung/u)).toBeVisible();
+      expect(screen.getByRole("button", { name: /Git-Remotes laden/u })).toBeVisible();
+    } finally {
+      localStorage.removeItem(I18N_STORAGE_KEY);
+    }
+  });
+
   it("shows a failed Git answer for the remotes instead of an empty list", async () => {
     const client = makeClient();
     vi.mocked(client.getRemotes).mockResolvedValueOnce(remotesFailure("git-error"));
     render(<GitClientWindow projectId={REPO_A.path} client={client} />);
     expect(
       (await screen.findByText("Could not load the Git remotes.")).closest('[role="alert"]'),
-    ).not.toBeNull();
+    ).toBeNull();
+    expect(screen.getByText(/GitHub detection is unavailable/u)).toBeVisible();
   });
 
   it("pulls a behind branch through sync preview before execute", async () => {
@@ -5537,53 +5562,71 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(await screen.findByRole("status", { name: /Blocked: no-upstream/ })).toBeInTheDocument();
   });
 
-  it("publishes a branch with upstream tracking through the governed push route", async () => {
-    const user = userEvent.setup();
-    const client = makeClient({
-      getSummary: vi.fn(async () =>
-        makeSummary({
-          upstream: undefined,
-          ahead: 1,
-          branch: "feature/local",
-        }),
-      ),
-      pushPreview: vi.fn<GitClientSeam["pushPreview"]>(async () =>
-        makePushPreview({
+  it.each([true, false])(
+    "publishes through review with a separate remotes read failure: %s",
+    async (failed) => {
+      const user = userEvent.setup();
+      const client = makeClient({
+        ...(failed
+          ? {
+              getRemotes: vi.fn<GitClientSeam["getRemotes"]>(() =>
+                Promise.resolve(remotesFailure("git-error")),
+              ),
+            }
+          : {}),
+        getSummary: vi.fn(async () =>
+          makeSummary({
+            upstream: undefined,
+            ahead: 1,
+            branch: "feature/local",
+          }),
+        ),
+        pushPreview: vi.fn<GitClientSeam["pushPreview"]>(async () =>
+          makePushPreview({
+            remoteBranchName: "feature/local",
+            sourceBranchName: "feature/local",
+            wouldCreateRemoteBranch: true,
+          }),
+        ),
+      });
+      render(<GitClientWindow projectId={REPO_A.path} client={client} />);
+
+      await user.click(await screen.findByRole("button", { name: "Run sync: Publish upstream" }));
+      await confirmPush(user);
+      expect(
+        await screen.findByRole("status", { name: /Publish upstream: succeeded/u }),
+      ).toBeVisible();
+      if (failed) {
+        expect(await screen.findByText(/GitHub detection is unavailable/u)).toBeVisible();
+        expect(screen.queryByRole("alert")).toBeNull();
+        expect(screen.getByRole("button", { name: "Retry: Load Git remotes" })).toBeVisible();
+      }
+
+      await waitFor(() =>
+        expect(client.pushPreview).toHaveBeenCalledWith({
+          projectId: REPO_A.path,
+          remoteAlias: "origin",
           remoteBranchName: "feature/local",
           sourceBranchName: "feature/local",
-          wouldCreateRemoteBranch: true,
+          forcePush: false,
+          setUpstreamTracking: true,
+          userInitiated: true,
         }),
-      ),
-    });
-    render(<GitClientWindow projectId={REPO_A.path} client={client} />);
-
-    await user.click(await screen.findByRole("button", { name: "Run sync: Publish upstream" }));
-    await confirmPush(user);
-
-    await waitFor(() =>
-      expect(client.pushPreview).toHaveBeenCalledWith({
+      );
+      // #3394 review: `verifiedCommitSha` is captured from the preview's own `headCommitSha` and
+      // threaded through to the execute call — never independently re-derived at click time.
+      expect(client.pushPropose).toHaveBeenCalledWith({
         projectId: REPO_A.path,
         remoteAlias: "origin",
         remoteBranchName: "feature/local",
         sourceBranchName: "feature/local",
         forcePush: false,
         setUpstreamTracking: true,
-        userInitiated: true,
-      }),
-    );
-    // #3394 review: `verifiedCommitSha` is captured from the preview's own `headCommitSha` and
-    // threaded through to the execute call — never independently re-derived at click time.
-    expect(client.pushPropose).toHaveBeenCalledWith({
-      projectId: REPO_A.path,
-      remoteAlias: "origin",
-      remoteBranchName: "feature/local",
-      sourceBranchName: "feature/local",
-      forcePush: false,
-      setUpstreamTracking: true,
-      verifiedCommitSha: "a".repeat(40),
-      reviewDigest: PUSH_DIGEST,
-    });
-  });
+        verifiedCommitSha: "a".repeat(40),
+        reviewDigest: PUSH_DIGEST,
+      });
+    },
+  );
 
   function pushClient(overrides: Partial<GitClientSeam> = {}): GitClientSeam {
     return makeClient({ getSummary: vi.fn(async () => makeSummary({ ahead: 2 })), ...overrides });
@@ -5846,6 +5889,22 @@ describe("GitClientWindow — branch, history, and sync workflows (Issue #1576)"
     expect(await screen.findByRole("alertdialog")).toBeInTheDocument();
     expect(screen.queryByTestId("git-send-notice")).not.toBeInTheDocument();
     expect(client.pushPropose).toHaveBeenCalledTimes(1);
+  });
+
+  it("calmly says that the repository could not be read, and Try again asks anew", async () => {
+    const client = pushClient({
+      pushPreview: vi
+        .fn<GitClientSeam["pushPreview"]>()
+        .mockRejectedValue(
+          new ApiError("GIT_DELIVERY_PUSH_REPOSITORY_READ_FAILED", "refused", 409),
+        ),
+    });
+    const user = await pressPush(client);
+    const notice = await findResultText("git-send-notice", "couldn't read the repository");
+    expect(notice).toHaveAttribute("data-reason", "repository-unread");
+    await user.click(within(notice).getByRole("button", { name: "Try again" }));
+    await waitFor(() => expect(client.pushPreview).toHaveBeenCalledTimes(2));
+    expect(client.pushPropose).not.toHaveBeenCalled();
   });
 
   it("never pushes again by itself when the answer is missing, and Fetch looks", async () => {

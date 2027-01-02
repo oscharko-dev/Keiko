@@ -1137,6 +1137,8 @@ describe("grounded continuity evidence lifecycle", () => {
       expect(id).toMatch(/-t80$/u);
       const first = loadEvidence(evidenceStore, id);
       expect(first?.run).toMatchObject({ startedAt: NOW, finishedAt: NOW + 1000 });
+      expect(first).not.toHaveProperty("compaction.0.conversationCoverage");
+      expect(store.readChatContinuityCheckpoint(chatId)).toBeUndefined();
       persistChatCompactionEvidence(handlerDeps, {
         compaction: first?.compaction?.[0],
         chatId,

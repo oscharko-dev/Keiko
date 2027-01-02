@@ -11530,6 +11530,44 @@ describe("CodingWorkbenchWindow model selection stability (#3642)", () => {
       expect(liveActions.setSelectedModel).toHaveBeenCalledExactlyOnceWith("model-a");
     });
 
+    it("explains the quiet period and restores the action without requesting a probe", () => {
+      vi.useFakeTimers();
+      try {
+        chatCatalogMock.models = [UNCONFIRMED];
+        const source = unconfirmedSource();
+        if (source.value === null) throw new Error("Missing test model");
+        const liveActions = renderWorkbench(
+          liveState({
+            selectedModelId: MODEL_A.id,
+            canStart: false,
+            source: { ...source, value: { ...source.value, toolCheckRetryAt: Date.now() + 1_500 } },
+          }),
+        );
+        const notice = screen.getByTestId("coding-workbench-tool-check");
+        expect(notice).toHaveAttribute("data-tone", "info");
+        expect(notice.querySelector(':scope > svg[aria-hidden="true"]')).toBeVisible();
+        expect(notice).toHaveTextContent(/in 2 s/u);
+        const button = screen.getByRole("button", { name: "Check tool calling in 2 s" });
+        expect(button).toBeDisabled();
+        act(() => {
+          vi.advanceTimersByTime(500);
+        });
+        expect(button).toHaveTextContent(/in 1 s/u);
+        act(() => {
+          vi.advanceTimersByTime(999);
+        });
+        expect(button).toBeDisabled();
+        act(() => {
+          vi.advanceTimersByTime(1);
+        });
+        expect(button).toBeEnabled();
+        expect(notice).not.toHaveTextContent(/in 2 s/u);
+        expect(liveActions.setSelectedModel).not.toHaveBeenCalled();
+      } finally {
+        vi.useRealTimers();
+      }
+    });
+
     function renderToolCheck(mutations = actions()): CodingWorkbenchRuntimeActions {
       publishCatalog([UNCONFIRMED]);
       let live = mutations;

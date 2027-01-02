@@ -1039,6 +1039,37 @@ describe("CodingToolFacade", () => {
     });
   });
 
+  it.each([
+    ["push", "verified-commit-required"],
+    ["push", "remote-required"],
+    ["pull-request", "github-origin-required"],
+    ["pull-request", "github-connection-required"],
+  ] as const)("keeps the closed %s refusal %s in safe activity", async (intent, reasonCode) => {
+    const ports = facade();
+    ports.delegate.execute = vi.fn(() =>
+      Promise.resolve({ outcome: "failed" as const, reasonCode }),
+    );
+    const result = await createCodingToolFacade(ports).execute({
+      body: requestBody({
+        action: "delivery",
+        intent,
+        phase: "propose",
+        ...(intent === "push" ? {} : { title: "t" }),
+      }),
+      capability,
+    });
+    expect(result.status).toBe("failed");
+    expect(codingToolGitPresentation(result, intent)).toEqual({ gitOutcome: reasonCode });
+    expect(codingToolGitPresentation(result)).toEqual({});
+    expect(codingToolGitPresentation(result, "commit")).toEqual({});
+    expect(
+      codingToolGitPresentation(
+        { status: "failed", reasonCode: "unexpected", evidence: [] },
+        intent,
+      ),
+    ).toEqual({});
+  });
+
   // Coding Workbench live lab, 2026-10-30: an issue-free run pushed six times and each refusal reached
   // the model as a bare "failed", so it invented a "remote that is not accessible". Every reason in the
   // contract's closed vocabulary is forwarded for the delivery action, with the true cause as guidance.

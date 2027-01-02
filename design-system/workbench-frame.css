@@ -881,8 +881,9 @@
   min-width: 0;
 }
 .wf-spec-btn[aria-disabled="true"] {
-  color: var(--fg-muted);
-  cursor: default;
+  color: var(--text-disabled);
+  opacity: var(--opacity-disabled);
+  cursor: not-allowed;
 }
 .wf-spec-facts {
   display: grid;
@@ -948,7 +949,8 @@
   display: flex;
   justify-content: flex-end;
 }
-.wf-spec-large button {
+.wf-spec-large button,
+.wf-spec-part button {
   min-height: 24px;
   border: 0;
   border-radius: var(--radius-sm);
@@ -958,10 +960,12 @@
   font: 600 12px/1.4 var(--font-ui);
   cursor: pointer;
 }
-.wf-spec-large button:hover {
+.wf-spec-large button:hover,
+.wf-spec-part button:hover {
   text-decoration: underline;
 }
-.wf-spec-large button:focus-visible {
+.wf-spec-large button:focus-visible,
+.wf-spec-part button:focus-visible {
   outline: 2px solid var(--accent-text);
   outline-offset: 2px;
 }

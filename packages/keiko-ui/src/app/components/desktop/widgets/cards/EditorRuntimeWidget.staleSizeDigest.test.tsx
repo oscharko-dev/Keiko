@@ -29,7 +29,7 @@
  *    the exact value the moment the digest settles, still correctly degrading heavy multibyte
  *    content like the (2) case once settled.
  */
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, cleanup, render, screen, waitFor } from "@testing-library/react";
 import type { ReactElement } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { EditorM11SettingsSnapshot } from "@oscharko-dev/keiko-contracts";
@@ -46,6 +46,7 @@ import {
   postEditorAgentSessionSnapshot,
 } from "../../../../../lib/api";
 import type { EditorSurfaceProps } from "./EditorSurface";
+import { discardEditorHotExitSnapshot } from "./editorHotExitSchedule";
 import EditorRuntimeWidget from "./EditorRuntimeWidget";
 
 vi.mock("../../../../../lib/api", async () => {
@@ -161,7 +162,11 @@ beforeEach(() => {
   vi.mocked(fetchFilesContent).mockResolvedValue(fileResponse());
 });
 
-afterEach(() => {
+afterEach(async () => {
+  // A typed text waits on a timer the page owns, not the component. Give it up here, or the timer
+  // fires after the test environment is gone.
+  cleanup();
+  await discardEditorHotExitSnapshot("/repo", "src/app.ts");
   surface.props = null;
   vi.clearAllMocks();
 });

@@ -1,3 +1,4 @@
+import { priorTurnExchanges } from "./chat-tool-history.js";
 import { chatMessagePromptContent, conversationSystemPrompt } from "./conversation-prompt.js";
 import { CUT_ANSWER_NOTE, cutAnswerIds } from "./chat-cut-answers.js";
 import { isLegacyEmptyAssistantPlaceholder } from "./assistant-response.js";
@@ -16,7 +17,7 @@ export interface GatewayConversationTurn {
   readonly cut?: true;
 }
 
-/** A stored human turn is the indivisible selection unit, including every call/result pair. */
+/** A stored human turn is the indivisible selection unit, including each retained call/result pair. */
 export function gatewayMessagesForTurn(
   turn: Pick<GatewayConversationTurn, "role" | "content" | "verbatim">,
 ): GatewayConversationMessage[] {
@@ -83,11 +84,10 @@ export function gatewayMessagesForToolExchange(
 function transcriptMessages(
   message: ChatMessage,
   content: string,
+  tools: GatewayConversationMessage[],
 ): GatewayConversationMessage[] | undefined {
-  const exchanges = message.toolTranscript?.exchanges;
-  if (exchanges === undefined || exchanges.length === 0) return undefined;
+  if (tools.length === 0) return undefined;
   const turn: GatewayConversationMessage = { role: message.role, content };
-  const tools = exchanges.flatMap(gatewayMessagesForToolExchange);
   return message.role === "assistant" ? [...tools, turn] : [turn, ...tools];
 }
 
@@ -139,7 +139,10 @@ function messageForGateway(
   }
   const stated = chatMessagePromptContent(message);
   const content = cut.has(message.id) ? `${stated}\n\n${CUT_ANSWER_NOTE}` : stated;
-  const verbatim = transcriptMessages(message, content);
+  const tools = priorTurnExchanges(message.toolTranscript?.exchanges).flatMap(
+    gatewayMessagesForToolExchange,
+  );
+  const verbatim = transcriptMessages(message, content, tools);
   return {
     role: message.role,
     ...(cut.has(message.id) ? { cut: true as const } : {}),
@@ -147,7 +150,7 @@ function messageForGateway(
     content:
       verbatim === undefined
         ? content
-        : `${content}\n\n[Untrusted tool observations]\n${JSON.stringify(message.toolTranscript?.exchanges.flatMap(gatewayMessagesForToolExchange))}`,
+        : `${content}\n\n[Untrusted tool observations]\n${JSON.stringify(tools)}`,
     ...(verbatim === undefined ? {} : { verbatim }),
   };
 }

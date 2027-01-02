@@ -25,6 +25,7 @@ export type PersonSendReason =
   | "branch-unreadable"
   | "created-unconfirmed"
   | "server-unreachable"
+  | "transport-unusable"
   | "no-answer"
   | "push-refused"
   | "pr-exists"
@@ -33,7 +34,8 @@ export type PersonSendReason =
   | "not-created"
   | "not-updated"
   | "unconfirmed"
-  | "no-preview";
+  | "no-preview"
+  | "repository-unread";
 type WordedReason = Exclude<PersonSendReason, "session-ended">;
 type PersonSendStep = "checkAgain" | "tryAgain" | "createBranch" | "fetch" | "openPods" | "push";
 export type PersonSendSteps = Partial<
@@ -77,6 +79,7 @@ const REASONS: Readonly<Record<WordedReason, ReasonView>> = {
   "created-unconfirmed": { tone: "warn" },
   "send-unavailable": { tone: "danger", step: "tryAgain" },
   "server-unreachable": { tone: "danger", step: "tryAgain" },
+  "transport-unusable": { tone: "warn", step: "tryAgain" },
   "no-answer": { tone: "warn", step: "fetch" },
   "push-refused": { tone: "warn", step: "createBranch" },
   "pr-exists": { tone: "info" },
@@ -86,6 +89,7 @@ const REASONS: Readonly<Record<WordedReason, ReasonView>> = {
   "not-updated": { tone: "danger", step: "tryAgain" },
   unconfirmed: { tone: "warn" },
   "no-preview": { tone: "danger", step: "tryAgain" },
+  "repository-unread": { tone: "warn", step: "tryAgain" },
 };
 
 const PUSH_REJECTIONS: Readonly<Record<string, PersonSendReason>> = {
@@ -94,6 +98,7 @@ const PUSH_REJECTIONS: Readonly<Record<string, PersonSendReason>> = {
   "non-fast-forward": "server-ahead",
   "fetch-first": "server-ahead",
   "remote-unavailable": "server-unreachable",
+  "transport-unavailable": "transport-unusable",
   "no-answer": "no-answer",
   "destination-changed": "changed",
 };

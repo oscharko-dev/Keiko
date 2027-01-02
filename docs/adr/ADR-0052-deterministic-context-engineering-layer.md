@@ -233,13 +233,13 @@ the used shares are capped at the input budget. The segment ids are a closed wir
 (`ChatContextSegmentId`). A future share, such as MCP tool definitions, becomes a new id rather than
 a second meter.
 
-While a chat is grounded, the next question is planned with the source share of its latest grounded
-request. Knowledge Pod, folder, multi-source and hybrid answers all report that share. The
-conversation then receives min(8,000, one third of the input budget) tokens, with a 512-token
-floor bounded by the model's usable input budget (`groundedHistoryLaneTokens`). The meter projects the history against that lane with the same
-profile the grounded send path compacts with (`groundedConversationLaneProfile`). Retrieved sources are fetched fresh for every question and are never
-compacted. Compaction summarizes only the conversation lane; sources give way only by rank inside
-their own prompt. The latest grounded request is shown as the provider measured it, together with
+**2027-01-01.** A fixed conversation ceiling discarded early details even when the
+rendered evidence and the entire conversation fit together. Grounded requests protect recent
+turns during ranked source selection, then use the remaining usable input for conversation.
+The final fit counts the rendered request with its chosen excerpts. A summary needed for this
+question is temporary. Its audit record carries no reusable history coverage. Only conversation-wide
+maintenance writes a checkpoint. The composer estimates the next source cost from the previous
+fitted request and shows the remaining conversation budget up to the input limit. The latest grounded request is shown as the provider measured it, together with
 Keiko's estimate when the two differ.
 
 **Independent model limits and observation identity.** Discovery retains the alias, its declared

@@ -411,8 +411,9 @@ describe("bounded real-turn compaction preparation", () => {
       "compaction-mixed-after",
       "compaction-source-return",
     ]);
-    expect(rows[2].establishHistoryCheckpoint).toBe(true);
-    expect(rows.slice(3).every((row) => row.requireHistoryCheckpoint)).toBe(true);
+    // A grounded request stores no summary of its own: the campaign compacts by hand first.
+    expect(rows.findIndex((row) => row.establishHistoryCheckpoint)).toBe(3);
+    expect(rows.slice(4).every((row) => row.requireHistoryCheckpoint)).toBe(true);
     expect(rows.some((row) => row.seedHistoryBefore)).toBe(false);
   });
 
@@ -425,7 +426,7 @@ describe("bounded real-turn compaction preparation", () => {
       offsetTokens: 7,
     },
   ])(
-    "sizes each setup note in actual accounting and folds completed units with %j",
+    "sizes each setup note in actual accounting and leaves completed units for a manual compaction with %j",
     async (accounting) => {
       const profile = deriveContextProfile({
         maxInputTokens: 131072,
@@ -443,6 +444,11 @@ describe("bounded real-turn compaction preparation", () => {
         expect(row.setup.conversationLaneTokens).toBe(groundedHistoryLaneTokens(profile));
         expect(row.setup.chargedUserNoteTokens).toBeLessThan(row.setup.conversationLaneTokens);
         expect(row.setup.userNoteBytes).toBe(Buffer.byteLength(row.question));
+        // The grounded endpoint takes 256,000 bytes; two notes must reach the manual 50 %.
+        expect(row.setup.userNoteBytes).toBeLessThanOrEqual(256_000);
+        expect(2 * row.setup.chargedUserNoteTokens).toBeGreaterThanOrEqual(
+          Math.floor(row.setup.conversationLaneTokens / 2),
+        );
         expect(row.question).toContain("no more than twenty words");
         expect(row.question).not.toMatch(/<assessment>|src\/|packages\//u);
       }
@@ -454,23 +460,31 @@ describe("bounded real-turn compaction preparation", () => {
       const first = admittedNote(store, chat.id, notes[0], 1);
       completeFixtureNote(store, chat.id, notes[0], first, 2);
       const second = admittedNote(store, chat.id, notes[1], 3);
-      const continuity = groundedConversationContinuity(
+      completeFixtureNote(store, chat.id, notes[1], second, 4);
+      const status = readChatContextStatus(
         {
           store,
           evidenceStore: createNodeEvidenceStore(join(root, "evidence")),
           env: {},
           contextProfile: profile,
         },
-        second,
+        chat.id,
         "qualification-model",
-        CORRELATION,
       );
-      expect(continuity.compaction?.itemsBefore).toBeGreaterThan(0);
-      expect(continuity.compaction?.tokensBefore).toBeGreaterThan(
-        continuity.compaction?.tokensAfter,
-      );
+      expect(status.canCompact).toBe(true);
     },
   );
+
+  it("refuses a window whose notes would exceed what the grounded endpoint takes", async () => {
+    const profile = deriveContextProfile({
+      maxInputTokens: 1_000_000,
+      reservedOutputTokens: 8192,
+      safetyMarginTokens: 4096,
+    });
+    await expect(catalog.materializeCompactionCases(profile)).rejects.toThrow(
+      "compaction-note-does-not-fit",
+    );
+  });
 
   it("does not emit an oversized note when the actual conversation lane cannot fit its instructions", async () => {
     const profile = deriveContextProfile({

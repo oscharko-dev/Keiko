@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { buildUiStoreOverDatabase, openNodeUiDatabase } from "./db.js";
+import { SCHEMA_VERSION } from "./schema.js";
 import { rewindSchemaFixture } from "./legacySchemaTestFixture.js";
 
 let directory: string;
@@ -70,7 +71,7 @@ function persistedDatabase(db: DatabaseSync, version: 115 | 116): object {
 }
 
 function expectUpgradedFile(db: DatabaseSync, from: 115 | 116): void {
-  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 120 });
+  expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
   const store = buildUiStoreOverDatabase(db);
   expect(store.listMessages("chat-1")).toMatchObject([
     { id: "message-1", content: "Already sent" },
@@ -110,7 +111,7 @@ function expectUpgradedFile(db: DatabaseSync, from: 115 | 116): void {
 describe("Windows 116 and Chat 117 schema upgrade", () => {
   it("initializes a new on-disk database with the Windows and Chat migrations before Ask Human", () => {
     using db = openNodeUiDatabase(database);
-    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: 120 });
+    expect(db.prepare("PRAGMA user_version").get()).toEqual({ user_version: SCHEMA_VERSION });
     expect(db.prepare("SELECT * FROM windows_run_choice").all()).toEqual([]);
     expect(db.prepare("SELECT * FROM chat_draft_fallbacks").all()).toEqual([]);
     expect(db.prepare("PRAGMA integrity_check").get()).toEqual({ integrity_check: "ok" });

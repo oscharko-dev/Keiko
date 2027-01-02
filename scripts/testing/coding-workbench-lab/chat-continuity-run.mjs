@@ -301,7 +301,8 @@ async function probe(state, id) {
 }
 async function pressureCycle(state) {
   const cycle = state.cycles + 1,
-    mode = cycle % 2 ? "manual" : "automatic";
+    // A grounded request stores no checkpoint, so its cycles compact by hand.
+    mode = cycle % 2 || state.kind === "grounded" ? "manual" : "automatic";
   let status = await context(state);
   const original = status.compaction?.messagesCompacted ?? 0;
   status = await fillContext(state, cycle, mode, status, original);

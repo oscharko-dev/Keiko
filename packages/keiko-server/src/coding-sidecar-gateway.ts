@@ -177,6 +177,7 @@ import {
   ensureCodingWorkbenchContextWindows,
   joinRunningWorkbenchProof,
   isCodingWorkbenchProbePending,
+  workbenchToolRetryAfterMs,
   isConversationReadinessCheckRunning,
   renewConversationReadinessFromAnswer,
   withholdRunningWorkbenchProbesForLiveRun,
@@ -572,7 +573,7 @@ const CODING_SIDECAR_GATEWAY_READINESS_INSUFFICIENT_OPERATION = defineActivityLo
       type: "string",
       dataClass: "closed-enum",
       required: true,
-      values: ["passive", "pending"],
+      values: ["passive", "pending", "cooldown"],
     },
     completeness: { type: "string", dataClass: "completeness-state", required: true },
     loss: { type: "string", dataClass: "loss-state", required: true },
@@ -6261,7 +6262,7 @@ function gatewayReadinessProjection(
   if (codingContextFits(result)) return result;
   const conversation = conversationShortfall(result);
   if (conversation !== undefined) {
-    logReadinessShortfall(ctx, result, conversation, conversation === "model-verification-pending");
+    logReadinessShortfall(ctx, result, conversation);
     return result;
   }
   const shortfall =
@@ -6275,10 +6276,26 @@ function gatewayReadinessProjection(
   // #3591 (1.1.7): while the automatic probe is still running against a slow gateway the shortfall
   // is not a verdict. The profile says so, and the Workbench re-reads it instead of refusing.
   // Only the model that was asked for counts: a check of another one says nothing about it.
+  return projectModelShortfall(ctx, deps, result, modelId, shortfall);
+}
+
+type StoredModelShortfall =
+  "model-context-window-insufficient" | "no-tool-calling" | "tool-calling-unverified";
+
+function projectModelShortfall(
+  ctx: RouteContext,
+  deps: UiHandlerDeps,
+  result: CodingWorkbenchSidecarGatewayResult,
+  modelId: string | undefined,
+  shortfall: StoredModelShortfall,
+): CodingWorkbenchSidecarGatewayResult {
   const asked = result.status === "available" ? result.modelAlias : modelId;
   const pending = readinessProbePending(deps, asked);
   const reason = settledShortfallReason(shortfall, pending);
-  logReadinessShortfall(ctx, result, reason, pending, shortfall);
+  const retryAfterMs =
+    reason === "tool-calling-unverified" ? toolRetryDelay(deps, asked) : undefined;
+  logReadinessShortfall(ctx, result, reason, shortfall, retryAfterMs);
+  if (retryAfterMs !== undefined) return { status: "unavailable", reason, retryAfterMs };
   // An open verification replaces the stored shortfall for an unavailable projection too (an
   // unverified tool-calling proof whose probe is still running), or the Workbench would stop
   // reading and keep the refusal until an unrelated refresh.
@@ -6287,8 +6304,15 @@ function gatewayReadinessProjection(
   return result;
 }
 
+function toolRetryDelay(deps: UiHandlerDeps, asked: string | undefined): number | undefined {
+  const config = currentGatewayConfig(deps);
+  return config === undefined || asked === undefined
+    ? undefined
+    : workbenchToolRetryAfterMs(config, asked);
+}
+
 function settledShortfallReason(
-  shortfall: "model-context-window-insufficient" | "no-tool-calling" | "tool-calling-unverified",
+  shortfall: StoredModelShortfall,
   pending: boolean,
 ): CodingWorkbenchReadinessShortfall {
   return pending ? "model-verification-pending" : shortfall;
@@ -6408,10 +6432,11 @@ function logReadinessShortfall(
   ctx: RouteContext,
   result: CodingWorkbenchSidecarGatewayResult,
   reason: CodingWorkbenchReadinessShortfall,
-  pending: boolean,
-  storedReason?:
-    "model-context-window-insufficient" | "no-tool-calling" | "tool-calling-unverified",
+  storedReason?: StoredModelShortfall,
+  retryAfterMs?: number,
 ): void {
+  const unheldMode = reason === "model-verification-pending" ? "pending" : "passive";
+  const probeMode = retryAfterMs === undefined ? unheldMode : "cooldown";
   getServerLogger()[readinessShortfallLevel(reason)](
     activityLogEvent(
       CODING_SIDECAR_GATEWAY_READINESS_INSUFFICIENT_OPERATION,
@@ -6422,7 +6447,7 @@ function logReadinessShortfall(
       {
         reason,
         ...(storedReason !== undefined && storedReason !== reason ? { storedReason } : {}),
-        probeMode: pending ? "pending" : "passive",
+        probeMode,
         ...(result.status === "available"
           ? {
               maxPromptTokens: result.runMetadata.maxPromptTokens,

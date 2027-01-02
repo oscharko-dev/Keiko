@@ -407,6 +407,7 @@ export function productionWorkspaceMatches(
   input: ProductionWorkspaceAuthorityInput,
   context: CodingRuntimeTrustedContext,
   headMatches: typeof trustedHeadMatches = trustedHeadMatches,
+  branchMatches: typeof trustedBranchMatches = trustedBranchMatches,
 ): boolean {
   try {
     const active = input.workspaceLifecycle.getBoundWorkspace?.(context.workspaceId, context.runId);
@@ -420,7 +421,7 @@ export function productionWorkspaceMatches(
     const head = workspaceHeadOf(input, workspaceRoot, active.instance);
     return (
       trustedIdentityMatches(active.instance, context) &&
-      trustedBranchMatches(input, active.instance, context) &&
+      branchMatches(input, active.instance, context) &&
       headMatches(input, active.instance, context, head)
     );
   } catch {
@@ -432,7 +433,9 @@ export function productionWorkspaceMatches(
  * The check an undo of a settled, held run is admitted under. The person may have committed since:
  * the head then is no longer the run's. A managed worktree must still stand on the head Keiko recorded
  * for it; a Local checkout is the person's own, its recorded head is its live one, so any commit of
- * theirs is admitted. What an undo may write is proven per file, never by the head.
+ * theirs is admitted, and so is the branch they switched it to since: the Git window moves the binding
+ * along (`prepareLocalCheckoutBranchFollow`). What an undo may write is proven per file, never by the
+ * head or the branch name.
  */
 export function heldWorkspaceMatches(
   input: ProductionWorkspaceAuthorityInput,
@@ -442,7 +445,16 @@ export function heldWorkspaceMatches(
     input,
     context,
     (_input, instance, _context, head) => head !== undefined && instance.lastVerifiedHead === head,
+    heldBranchMatches,
   );
+}
+
+function heldBranchMatches(
+  input: ProductionWorkspaceAuthorityInput,
+  instance: WorkspaceInstance,
+  context: CodingRuntimeTrustedContext,
+): boolean {
+  return instance.executionLocation === "local" || trustedBranchMatches(input, instance, context);
 }
 
 function trustedIdentityMatches(

@@ -111,11 +111,8 @@ function tokensOf(segments: readonly ChatContextSegmentWire[]): number {
   return segments.reduce((sum, segment) => sum + segment.tokens, 0);
 }
 
-// A request never carries more than the usable input: the send path compacts the conversation and
-// trims the sources by rank. The sources are the share that gives way — they are trimmed per
-// question, so a share recorded under a larger window shrinks to what is left beside the exactly
-// known system and conversation shares (PR #3678 review). Only a conversation that alone exceeds
-// the budget, which the compaction projection prevents, falls back to proportional scaling.
+// A source estimate from a different model can exceed the current input budget. The last
+// request retains its own counts while the next-turn projection fits the new window.
 function fittedElasticToBudget(
   segments: readonly ChatContextSegmentWire[],
   budget: number,
@@ -154,9 +151,7 @@ function fittedToBudget(
   );
 }
 
-// Automatic compaction watches the conversation. In a grounded question the conversation has its
-// own lane beside the sources, so compaction starts once the conversation reaches the threshold of
-// that lane — not of the whole budget, which the sources may fill without anything to compact.
+// Grounded history uses all the space beside the estimated sources and instructions.
 function autoCompactionAt(
   input: ContextBreakdownInput,
   used: readonly ChatContextSegmentWire[],
@@ -168,7 +163,7 @@ function autoCompactionAt(
       (segment) => segment.id === "system" || segment.id === "knowledge" || isFixedShare(segment),
     ),
   );
-  const lane = Math.floor(input.grounded.historyLaneTokens * AUTOMATIC_COMPACTION_THRESHOLD);
+  const lane = input.grounded.historyLaneTokens;
   return Math.min(budget, beside + lane);
 }
 

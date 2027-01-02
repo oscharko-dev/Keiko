@@ -44,6 +44,7 @@ The transcript study leaves frame, long-session navigation, disclosures, interru
 - [CodingRunAgentNotice.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingRunAgentNotice.tsx)
 - [CodingRunProjectAgentsNotice.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingRunProjectAgentsNotice.tsx)
 - [CodingWorkbenchComposerMenu.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchComposerMenu.tsx)
+- [CodingWorkbenchDecisionAnswers.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDecisionAnswers.tsx)
 - [CodingWorkbenchDisclosureChevron.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchDisclosureChevron.tsx)
 - [CodingWorkbenchFrameActions.tsx](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchFrameActions.tsx)
 - [CodingWorkbenchNotice.module.css](../../packages/keiko-ui/src/app/components/desktop/widgets/coding-workbench/CodingWorkbenchNotice.module.css)

@@ -136,6 +136,17 @@ describe("the steps a request tried and that did not happen", () => {
   });
 
   // The case of 2026-12-22: the call ended, the server refused, and every line was green.
+  it.each([
+    [PUSH, "verified-commit-required", "push"],
+    [PUSH, "remote-required", "push"],
+    [PULL_REQUEST, "github-origin-required", "pullRequest"],
+    [PULL_REQUEST, "github-connection-required", "pullRequest"],
+  ] as const)("shows %s refused for %s without a delivery record", (tool, gitOutcome, step) => {
+    expect(missed([call(tool, { gitOutcome }, { state: "failed" })])).toEqual([
+      { step, cause: gitOutcome },
+    ]);
+  });
+
   it("reports a refused push whose call itself succeeded", () => {
     expect(missed([call(PUSH, { gitOutcome: "blocked" })])).toEqual([
       { step: "push", cause: "not-allowed" },
@@ -296,8 +307,22 @@ describe("the steps a request tried and that did not happen", () => {
     const pullRequest = call(PULL_REQUEST, { gitOutcome: "not-done" }, { occurredAt: LATER });
     const draftDelivery = delivery({ reason: "github-connection-required", recordedAt: LATER });
     expect(missed([push, pullRequest], { draftDelivery })).toEqual([
-      { step: "pullRequest", cause: "github-access" },
+      { step: "pullRequest", cause: "github-connection-required" },
     ]);
+  });
+
+  it("keeps a completed push beside a later refusal that wrote no new record", () => {
+    const tools = [
+      call(PUSH, { gitOutcome: "completed" }),
+      call(
+        PULL_REQUEST,
+        { gitOutcome: "github-origin-required" },
+        { occurredAt: LATER, state: "failed" },
+      ),
+    ];
+    expect(
+      missed(tools, { draftDelivery: delivery({ phase: "pushed", reason: "completed" }) }),
+    ).toEqual([{ step: "pullRequest", cause: "github-origin-required" }]);
   });
 
   it("does not give the pull request the reason of the push before it", () => {

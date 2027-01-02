@@ -259,7 +259,9 @@ pending once it settled, and the profile reports `tool-calling-unverified`, neve
 for activated models (amended 2026-11-16), and a tracked model nobody activated is reported
 `conversation-not-ready` instead of a pending check. A Workbench
 profile that explicitly asks (`check=1`, sent when the Workbench opens or a model is chosen) may
-request or join tool-calling and long-context verification after the existing one-minute quiet.
+request or join tool-calling and long-context verification after the existing one-minute quiet. The Workbench profile projects the remaining
+quiet time for that deployment on an unverified tool proof. The button counts down locally
+and becomes available again without sending a check.
 Passive profile reads, ordinary page loads and timers never retry them. A proof completed against
 a replaced configuration stays stale; current-connection initialization or an explicit check can
 verify the replacement. None of these paths starts another basic-chat readiness probe. The startup

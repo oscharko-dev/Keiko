@@ -891,6 +891,14 @@ describe("mode selection, setup plans, and mutation failures", () => {
   });
 
   it("carries the probe outcome from the sidecar profile into the source projection", () => {
+    const before = Date.now();
+    const waiting = codingWorkbenchSourceFromManaged({
+      status: "unavailable",
+      reason: "tool-calling-unverified",
+      retryAfterMs: 21_500,
+    });
+    expect(waiting.toolCheckRetryAt).toBeGreaterThanOrEqual(before + 21_500);
+    expect(waiting.toolCheckRetryAt).toBeLessThanOrEqual(Date.now() + 21_500);
     expect(codingWorkbenchSourceFromManaged(managedProfile("partial"))).toMatchObject({
       available: true,
       verification: "partial",

@@ -213,7 +213,7 @@ function checkpointStatusBound(binding, checkpoint) {
     status?.modelId === binding.modelId &&
     status.compaction?.messagesCompacted === checkpoint.itemsBefore &&
     status.compaction.tokensBefore === checkpoint.tokensBefore &&
-    status.conversationInputBudgetTokens === checkpoint.conversationCoverage?.effectiveInputBudget
+    status.inputBudgetTokens === checkpoint.conversationCoverage?.effectiveInputBudget
   );
 }
 

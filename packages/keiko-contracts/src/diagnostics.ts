@@ -2718,6 +2718,10 @@ export const CLIENT_CODING_WORKBENCH_INTERACTIONS = [
   // A run status read was bound to a Start or Retry that ended before its answer came, so the
   // window dropped the answer and read the run again (#4630). Correlated with that request.
   "run-read-superseded",
+  // A decision card was shown with text still hidden, so allowing waits; and the person moved on
+  // through it with "Read on". No content, no request id.
+  "decision-awaits-read",
+  "decision-read-on",
 ] as const;
 export type ClientCodingWorkbenchInteractionName =
   (typeof CLIENT_CODING_WORKBENCH_INTERACTIONS)[number];
@@ -2992,6 +2996,8 @@ export type ClientDiagnosticCodingWorkbenchInteraction =
     }
   | { readonly interaction: "agent-selected"; readonly agent: ClientCodingWorkbenchAgentKind }
   | { readonly interaction: "pending-decision-focused" }
+  | { readonly interaction: "decision-awaits-read" }
+  | { readonly interaction: "decision-read-on" }
   | { readonly interaction: "question-focus-kept" }
   | { readonly interaction: "question-enter-ignored" }
   | {
@@ -3143,6 +3149,8 @@ const CODING_WORKBENCH_INTERACTION_FIELDS: Readonly<
   },
   "agent-selected": { agent: (value) => isSetMember(value, CODING_WORKBENCH_AGENT_KIND_SET) },
   "pending-decision-focused": {},
+  "decision-awaits-read": {},
+  "decision-read-on": {},
   "question-focus-kept": {},
   "question-enter-ignored": {},
   "start-cancelled": {

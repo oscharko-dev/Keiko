@@ -887,6 +887,12 @@ connected outcome also records whether the fetch shared local objects or fell ba
 shallow checkout, promisor configuration, nested alternates, missing tracking tips or unavailable
 metadata. The record contains no remote, repository identity or credential data.
 
+For each machine transfer, `git.machine.transport` reports a correlation ID, destination count
+and `transportSource`. The source is `keiko` for governed settings or an explicit bypass,
+`git-config` for a host match, `none` for defaults, and `unavailable` for a failed probe or
+unsafe setting. Dispatch stops on `transport-unavailable`. The event omits all addresses,
+trust paths, configuration text, account details and child output.
+
 `github.fetch.stage-failed` records a closed refusal or failure stage for a connected fetch or
 pull. A scratch directory that cannot be made (`scratch-unavailable`) or a credential channel that
 cannot attach (`transport-unavailable`) ends the fetch as a classified failure; an authority revoked
@@ -986,6 +992,15 @@ Stopping a Pull while it waits for the native write gate releases the reservatio
 `git.delivery.dispatch.no-spawn` with `reason: cancelled`. The approval remains unused. Revoked
 run authority still reports `authority-denied`. These operations omit the checkout path and the
 peer's identity.
+
+A finished run that still offers Undo holds its checkout only against what writes a file. A Git window
+switch to a branch at the checked-out commit runs beside the offer when the Local workspace binding
+follows it (a paired person's own action), and the Undo stays admitted for that Local checkout under
+the new branch name. A switch the offer holds records `git.delivery.dispatch.no-spawn` with
+`reason: offered-undo`; a branch the Git window would switch to right after creating it is then not
+created. Residual: a program outside Keiko that moves the target branch between that proof and
+`git switch` lets the switch change files beside the offer; the Undo still proves every file before
+it writes.
 
 `git.verified-commit` carries `openFailedCheckCount` on its `verification` and
 `verification-observed` lines (the latter also for a check of a paused run or of a caller that
@@ -1326,7 +1341,10 @@ type for arguments it could not read (`invalid-arguments`), or the tool's struct
 from parsing a message. The command, its output, the tool's error message and the call
 id never reach the log; the Workbench row shows them, after the credential floor, and commands are
 told apart by a digest held in memory only. A verification or Git step keeps its own outcome
-operations and has no failure origin. `keiko support analyze` therefore shows a run's pattern, for
+operations and has no failure origin. The closed `gitOutcome` on
+`coding-runtime.tool-result-rendered` also preserves `verified-commit-required`, `remote-required`,
+`github-origin-required` and `github-connection-required` on a refused delivery, even before a
+delivery record exists. `keiko support analyze` therefore shows a run's pattern, for
 example twelve command failures and no Keiko refusal.
 
 `coding-runtime.native-tool.denied` records one native permission rejection per call.
@@ -1699,7 +1717,7 @@ agent's name), a Start waiting on readiness reads (`start-deferred`) and their c
 (`start-deferred-ready`), carrying the same client correlation ID as a cancellation of that press.
 Refresh status samples the same closed progress state again on activation, even at the same
 revision. The status and question readers report their own failures.
-A pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation, and a closed `startCancelReason`: `by-person`, `draft-changed`, `selection-changed`, `workspace-changed`, `blocked` or `window-closed`), a jump to a pending decision, the unfinished answer and focus handed to the composer when a question closed during typing (`question-focus-kept`, without the question or the text; FU-1222-04.14), an Enter that composer then ignored because the person had neither clicked into it nor left it (`question-enter-ignored`, once for each time the composer took over), a repository bound for trust (its two body-free ids)
+A pending Start or Retry cancelled explicitly or by closing its Workbench (`start-cancelled`, with the prepared request ID and a Retry's predecessor as its parent correlation, and a closed `startCancelReason`: `by-person`, `draft-changed`, `selection-changed`, `workspace-changed`, `blocked` or `window-closed`), a jump to a pending decision, a decision card whose text is not yet all in view so that allowing waits (`decision-awaits-read`, once per card) and each step the person takes through it with Read on (`decision-read-on`), the unfinished answer and focus handed to the composer when a question closed during typing (`question-focus-kept`, without the question or the text; FU-1222-04.14), an Enter that composer then ignored because the person had neither clicked into it nor left it (`question-enter-ignored`, once for each time the composer took over), a repository bound for trust (its two body-free ids)
 and a changeset received for review (`fileCount`). It also records a history task of another
 repository or workspace that was not activated (`history-repository-switched`,
 `history-workspace-switched`; #4118), a window that kept the task picked from Coding History or
@@ -2878,8 +2896,8 @@ counts. The `inspected` `chat.context.management` line also carries the meter re
 counts: stored and projected history, knowledge-source tokens, the sent and available reference
 counts, the last knowledge request (measured and estimated), the system, summary and message shares,
 the automatic-compaction trigger, and the assumed-window and pending-probe flags. Grounded
-readings also carry the conversation lane budget and unused source capacity separately; a
-conversation checkpoint is validated against that lane, not against the entire model window.
+readings also carry the conversation budget left beside the fixed request parts and the unused source
+capacity separately; a conversation checkpoint is validated against the whole conversation profile.
 `search.entailment.judged` records, per grounded answer the judge read, the judged, unsupported and
 undecided claim counts, so the displayed "N unsupported claims" is reconstructable, and
 `hiddenProseClaimCount` counts the claims it could not judge because bracketed prose was stripped.
@@ -3486,10 +3504,18 @@ only differences in milliseconds. Neither the title nor a path, window handle or
 - Windows splits the next interval into `dialogConfigMs` (stdin and decoding), `dialogFormsMs`
   (load Forms), `dialogCompileMs` (compile C#) and `dialogSetupMs` (owner and picker preparation).
 - `dialogShowCallMs` totals the time from route entry to the blocking native call on either platform.
-- Windows `dialogVisibleMs` totals the time from route entry to the first timer tick that sees a
-  visible enabled popup belonging to the owner. Subtract `dialogShowCallMs` for the wait inside the
-  modal call. The modal message loop can delay sampling. A missing field means no observation.
-  Check foreground placement separately. A window can be visible behind another window.
+- Windows `dialogVisibleMs` totals the time from route entry to the first observation of a visible
+  enabled popup belonging to the owner. A worker timer checks after a scheduled 16 ms and schedules
+  another check 16 ms after each miss, independently of the modal message loop. Scheduling can delay
+  the sample. A missing field means no observation. Check foreground placement separately.
+  A window can be visible behind another window.
+
+On Windows, open a folder three times and then a file three times, cancelling each after it appears.
+Restart the session and reverse the order. Compare first and repeat opens by `dialogMode` on the same
+machine. For each complete row, the six intervals through `dialogSetupMs` sum to `dialogShowCallMs`.
+Subtract that total from `dialogVisibleMs` to isolate the wait from the show mark to sampled visibility.
+Both modes start a fresh PowerShell process and compile the same helper on every open. A long host or
+compile interval alone cannot identify which part of that work took time or establish scanner activity.
 
 The correlated HTTP duration includes time spent choosing and validating the selection. Compare the
 click-to-request interval separately when the reported delay exceeds the server samples. Missing
@@ -3808,3 +3834,9 @@ Keiko keeps a proxy tunnel for the next request. A proxy may close it while that
 written. `http.gateway.proxy-tunnel.resent` says that a read (`GET` or `HEAD`) met such a tunnel
 before any answer and was sent once more on a new one; `endpointClass` names the kind of target. A
 request that may change something is never sent again: it fails and the person decides.
+
+## Workbench tool checks
+
+`coding-sidecar.gateway.readiness-insufficient` records `probeMode=cooldown` while a settled,
+inconclusive Workbench check holds another attempt. The profile returns the remaining milliseconds
+for the selected deployment. The log carries only the mode and the existing shortfall facts.

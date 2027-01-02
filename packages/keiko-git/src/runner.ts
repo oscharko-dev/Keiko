@@ -5,7 +5,10 @@
 // the same bounded-output behaviour.
 
 import { spawn, type ChildProcess } from "node:child_process";
-import { join } from "node:path";
+import { resolveMachineTransport, type GitTransportTarget } from "./machine-transport.js";
+import { classifyGitRemoteFailure } from "./classify.js";
+import { isAbsolute, join } from "node:path";
+import { lstat } from "node:fs/promises";
 import { Buffer } from "node:buffer";
 import { StringDecoder } from "node:string_decoder";
 import {
@@ -1345,6 +1348,13 @@ export const gitWorktreeWriteRunner: GitProcessRunner = async (args, options) =>
   if (command === "update-ref" && !isOwnedPullRequestRefRemoval(args))
     return refusedOptionResult(command, "config-override");
   if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
+  if (options.transport !== undefined && command !== "update-ref")
+    return runMachineGit(
+      args,
+      { ...options, withoutCredentialHelpers: true },
+      networkGitEnv(),
+      true,
+    );
   const env = networkGitEnv();
   return await createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS)(args, options);
 };
@@ -1411,26 +1421,298 @@ export const defaultGitNetworkProcessRunner: GitProcessRunner = async (args, opt
   if (preflight !== undefined) return preflight;
   const env = networkGitEnv();
   const run = createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS);
+  if (WORKTREE_WRITE_SUBCOMMANDS.has(gitSubcommand(args) ?? "") && options.transport !== undefined)
+    return gitWorktreeWriteRunner(args, options);
   if (!NETWORK_CREDENTIAL_SUBCOMMANDS.has(gitSubcommand(args) ?? ""))
     return await run(args, options);
+  if (options.githubCredentialWebUrls === null) return credentialDiscoveryUnavailable();
+  return await runMachineGit(args, options, env);
+};
+
+export function machineGitTransport(
+  targets: readonly GitTransportTarget[],
+  options: GitProcessOptions,
+  host: NodeJS.ProcessEnv,
+): ReturnType<typeof resolveMachineTransport> {
+  return resolveMachineTransport(targets, options, host, (env) =>
+    createGitProcessRunnerWithFixedArgs(() => env, NETWORK_CONFIG_ARGS),
+  );
+}
+
+async function defaultFetchRemote(options: GitProcessOptions): Promise<string | undefined> {
+  const local: GitProcessRunner = (args, opts) =>
+    defaultGitProcessRunner(["-C", opts.cwd, ...args], { ...opts, onOutput: undefined });
+  const branch = await local(["symbolic-ref", "-q", "--short", "HEAD"], options);
+  if (branch.exitCode === 1) return "origin";
+  if (branch.exitCode !== 0 || branch.truncated) return undefined;
+  const remote = await local(
+    ["config", "--get", `branch.${branch.stdout.trimEnd()}.remote`],
+    options,
+  );
+  if (remote.exitCode === 0 && !remote.truncated) return remote.stdout.trimEnd();
+  if (remote.exitCode !== 1) return undefined;
+  const names = await local(["remote"], options);
+  if (names.exitCode !== 0 || names.truncated) return undefined;
+  const listed = names.stdout.trimEnd().split(/\r?\n/u);
+  return listed.length === 1 ? listed[0] : "origin";
+}
+
+async function networkTarget(
+  args: readonly string[],
+  options: GitProcessOptions,
+): Promise<GitTransportTarget | undefined> {
+  if (options.transportTarget !== undefined) return options.transportTarget;
+  const index = findSubcommandIndex(args);
+  if (index === undefined) return undefined;
+  const command = args[index];
+  if (command === undefined) return undefined;
+  const name = await networkRemote(args, index, command, options);
+  if (!name) return undefined;
+  if (command === "clone") return { url: name, alias: "origin", dispatchAlias: "origin" };
+  if (name.includes(":") || /^(?:[/\\]|\.{1,2}[/\\])/u.test(name)) return { url: name };
+  return aliasDestination(name, options);
+}
+
+async function networkRemote(
+  args: readonly string[],
+  index: number,
+  command: string,
+  options: GitProcessOptions,
+): Promise<string | undefined> {
+  const explicit = WORKTREE_WRITE_SUBCOMMANDS.has(command)
+    ? undefined
+    : args.slice(index + 1).find((arg) => !arg.startsWith("-"));
+  return explicit ?? options.checkoutRemote ?? defaultFetchRemote(options);
+}
+
+async function aliasDestination(
+  name: string,
+  options: GitProcessOptions,
+): Promise<GitTransportTarget | undefined> {
+  if (/\p{Cc}/u.test(name)) return undefined;
+  const result = await defaultGitProcessRunner(
+    ["-C", options.cwd, "remote", "get-url", "--", name],
+    {
+      ...options,
+      onOutput: undefined,
+      maxBytes: 16384,
+      stallTimeoutMs: undefined,
+    },
+  );
+  if (result.exitCode !== 0 || result.truncated) return undefined;
+  const url = result.stdout.trimEnd();
+  if (url === "" || /\p{Cc}/u.test(url)) return undefined;
+  return { url, alias: name, dispatchAlias: name };
+}
+
+function transportRefusal(): GitProcessResult {
+  return {
+    ...refusedOptionResult("transport-unavailable", "transport-unavailable"),
+    transportSource: "unavailable",
+  };
+}
+
+function withoutProxyOutput(
+  result: GitProcessResult,
+  secrets: readonly string[],
+): GitProcessResult {
+  if (secrets.length === 0) return result;
+  // A bounded tail or server echo can contain a fragment. Preserve a whole listing
+  // only when it contains none of the original, encoded or decoded secret values.
+  return {
+    ...result,
+    privateFailure: classifyGitRemoteFailure(result),
+    stdout:
+      result.exitCode === 0 &&
+      !result.truncated &&
+      secrets.every((value) => !result.stdout.includes(value))
+        ? result.stdout
+        : "",
+    stderr: "",
+  };
+}
+
+// A worktree conversion inherits the child environment. Do not grant a repository-defined
+// filter or merge driver the proxy credentials admitted for a host driver.
+async function hasLocalConversionCommand(
+  args: readonly string[],
+  options: GitProcessOptions,
+): Promise<boolean> {
+  const listing = await localGitProcessRunner(configNamesArgs(args), {
+    ...options,
+    onOutput: undefined,
+    maxBytes: FILTER_LISTING_MAX_BYTES,
+  });
+  return (
+    listing.exitCode !== 0 ||
+    listing.truncated ||
+    filterDriverNames(listing.stdout).length > 0 ||
+    /^merge\..+\.driver$/imu.test(listing.stdout)
+  );
+}
+
+function unavailableRoute(options: GitProcessOptions, count: number): GitProcessResult {
+  options.transport?.report?.("unavailable", count);
+  return transportRefusal();
+}
+
+function mustResolveRemote(checkout: boolean, options: GitProcessOptions): boolean {
+  return !checkout || options.checkoutRemote !== undefined;
+}
+
+async function runMachineGit(
+  args: readonly string[],
+  options: GitProcessOptions,
+  env: NodeJS.ProcessEnv,
+  checkout = false,
+): Promise<GitProcessResult> {
+  const started = performance.now();
+  const target = await networkTarget(args, options);
+  if (target === undefined && mustResolveRemote(checkout, options)) {
+    return unavailableRoute(options, 0);
+  }
+  const transport = await machineGitTransport(
+    target === undefined ? [] : [target],
+    options,
+    process.env,
+  );
+  if (transport === undefined) return transportRefusal();
+  const converts = checkout || gitSubcommand(args) === "pull";
+  if (
+    transport.secrets.length > 0 &&
+    converts &&
+    (await hasLocalConversionCommand(args, options))
+  ) {
+    return unavailableRoute(options, 1);
+  }
+  return executeMachineTransfer(args, options, { env, target, transport, started, checkout });
+}
+
+interface MachineDispatch {
+  readonly env: NodeJS.ProcessEnv;
+  readonly target: GitTransportTarget | undefined;
+  readonly transport: NonNullable<Awaited<ReturnType<typeof machineGitTransport>>>;
+  readonly started: number;
+  readonly checkout: boolean;
+}
+
+function machineTransferPlan(
+  args: readonly string[],
+  { target, checkout, env, transport }: MachineDispatch,
+): { readonly split: boolean; readonly child: NodeJS.ProcessEnv } {
+  const isolated =
+    !checkout && /^https?:\/\//iu.test(target?.url ?? "") ? gitEnv().GIT_CONFIG_GLOBAL : undefined;
+  const child = { ...env, GIT_CONFIG_GLOBAL: isolated, ...transport.env };
+  const split = isolated !== undefined && args[0] === "clone" && !args.includes("--no-checkout");
+  return { child, split };
+}
+
+async function executeMachineTransfer(
+  args: readonly string[],
+  options: GitProcessOptions,
+  dispatch: MachineDispatch,
+): Promise<GitProcessResult> {
+  const { env, transport, started } = dispatch;
+  const { child, split } = machineTransferPlan(args, dispatch);
+  const timeoutMs = options.timeoutMs - (performance.now() - started);
+  if (timeoutMs <= 0) return timedOutProcessResult();
+  const result = await runMachineCommand(
+    split ? ["clone", "--no-checkout", ...args.slice(1)] : args,
+    {
+      ...options,
+      timeoutMs,
+      onOutput: transport.secrets.length === 0 ? options.onOutput : undefined,
+    },
+    { env, child, configArgs: transport.configArgs },
+  );
+  const outcome =
+    split && result.exitCode === 0
+      ? await checkoutMachineClone(args, options, { ...env, ...transport.env }, started, transport)
+      : result;
+  return { ...withoutProxyOutput(outcome, transport.secrets), transportSource: transport.source };
+}
+
+async function ownCloneDirectory(folder: string): Promise<boolean> {
+  if (!isAbsolute(folder)) return false;
+  const metadata = await lstat(join(folder, ".git")).catch(() => undefined);
+  return metadata?.isDirectory() === true;
+}
+
+// Isolate the HTTP transfer from account configuration. Restore normal conversion only
+// in the new clone, after Git's helpers and network-specific overrides have gone away.
+async function checkoutMachineClone(
+  args: readonly string[],
+  options: GitProcessOptions,
+  env: NodeJS.ProcessEnv,
+  started: number,
+  { secrets, configArgs }: MachineDispatch["transport"],
+): Promise<GitProcessResult> {
+  const privateProxy = secrets.length > 0;
+  const folder = args.at(-1);
+  if (!folder || !(await ownCloneDirectory(folder))) return transportRefusal();
+  // A streaming transfer spends only the stall clock. Its discovery timeout does not
+  // become a total work limit once the last pack arrives.
+  const timeoutMs =
+    options.stallTimeoutMs === undefined
+      ? options.timeoutMs - (performance.now() - started)
+      : options.timeoutMs;
+  if (timeoutMs <= 0) return timedOutProcessResult();
+  const run = createGitProcessRunnerWithFixedArgs(
+    () => ({
+      ...env,
+      GIT_DIR: join(folder, ".git"),
+      GIT_WORK_TREE: folder,
+      GIT_NO_LAZY_FETCH: "1",
+    }),
+    [...NETWORK_CONFIG_ARGS, ...configArgs],
+  );
+  const checkout = {
+    ...options,
+    cwd: folder,
+    timeoutMs,
+    onOutput: privateProxy ? undefined : options.onOutput,
+  };
+  const argsCheckout = ["checkout", "--progress", "-f"];
+  const empty = await unbornHeadResult(run, argsCheckout, { ...checkout, onOutput: undefined });
+  if (empty !== undefined) return empty;
+  const result = await run(argsCheckout, checkout);
+  if (result.exitCode === 0 || result.aborted || result.timedOut) return result;
+  return { ...result, machineCheckoutFailed: true };
+}
+
+interface MachineCommand {
+  readonly env: NodeJS.ProcessEnv;
+  readonly child: NodeJS.ProcessEnv;
+  readonly configArgs: readonly string[];
+}
+
+async function runMachineCommand(
+  args: readonly string[],
+  options: GitProcessOptions,
+  command: MachineCommand,
+): Promise<GitProcessResult> {
   if (options.withoutCredentialHelpers === true) {
+    const run = createGitProcessRunnerWithFixedArgs(
+      () => command.child,
+      [...NETWORK_CONFIG_ARGS, ...command.configArgs],
+    );
     if (options.beforeNetworkDispatch?.() === false) return abortedProcessResult();
     const result = await run(args, options);
     return { ...result, credentialHelperSource: "none" };
   }
-  return runWithHostCredentialConfig(args, options, env);
-};
+  return runWithHostCredentialConfig(args, options, command);
+}
 
 async function runWithHostCredentialConfig(
   args: readonly string[],
   options: GitProcessOptions,
-  env: NodeJS.ProcessEnv,
+  { env, child, configArgs }: MachineCommand,
 ): Promise<GitProcessResult> {
   const resets = gitHubCredentialResetArgs(options.githubCredentialWebUrls);
   if (resets === undefined) return credentialDiscoveryUnavailable();
   const startedAt = performance.now();
   const listing = await createGitProcessRunnerWithFixedArgs(
-    () => ({ ...env, GIT_CONFIG_NOSYSTEM: "0" }),
+    () => ({ ...env, GIT_CONFIG_NOSYSTEM: "0", GIT_CONFIG_SYSTEM: options.transport?.systemFile }),
     NETWORK_CONFIG_ARGS,
   )(HOST_CREDENTIAL_CONFIG_QUERY, {
     ...options,
@@ -1445,9 +1727,9 @@ async function runWithHostCredentialConfig(
   const remainingMs = networkDispatchBudget(options, listing, startedAt);
   if (typeof remainingMs !== "number") return remainingMs;
   const result = await createGitProcessRunnerWithFixedArgs(
-    () => env,
+    () => child,
     // A final origin-specific empty helper neutralizes earlier matching helper values.
-    [...NETWORK_CONFIG_ARGS, ...helpers, ...resets],
+    [...NETWORK_CONFIG_ARGS, ...helpers, ...resets, ...configArgs],
   )(args, { ...options, timeoutMs: remainingMs });
   return { ...result, credentialHelperSource: helpers.length === 0 ? "none" : "host-config" };
 }

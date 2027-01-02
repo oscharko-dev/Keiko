@@ -1183,6 +1183,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.git.reason.certificate":
     "Dieser Computer vertraut dem Zertifikat des Remote-Servers nicht. Prüft die Firma den Netzwerkverkehr, muss dieser Computer ihrem Zertifikat vertrauen (im Zertifikatsspeicher des Systems oder in den Einstellungen von Git).",
   "chat.git.reason.remoteUnreachable": "Das Remote war nicht erreichbar.",
+  "chat.git.reason.transportUnusable":
+    "Git konnte die Proxy- oder Zertifikatseinstellungen nicht verwenden. Es wurde nichts gesendet.",
   "chat.git.reason.noAnswer":
     "Die Antwort des Servers fehlt. Die Commits sind vielleicht schon dort. Rufe den Stand ab, bevor du erneut pushst.",
   "chat.git.reason.timedOut": "Git hat zu lange gebraucht, deshalb hat Keiko abgebrochen.",
@@ -4495,6 +4497,9 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.send.no-preview.title": "Die Vorschau konnte nicht geladen werden",
   "gitClientWindow.send.no-preview.body":
     "Deine Angaben sind noch da. Sieh dir die technischen Details an und versuche es dann erneut.",
+  "gitClientWindow.send.repository-unread.title": "Keiko konnte das Repository nicht lesen",
+  "gitClientWindow.send.repository-unread.body":
+    "Es wurde nichts gesendet. Versuche es erneut. Bleibt es dabei, prüfe das Repository mit Git.",
   "gitClientWindow.send.updated.title": "Pull Request #{number} aktualisiert",
   "gitClientWindow.send.updated.body": "Deine Änderungen sind auf dem Server.",
   "gitClientWindow.confirm.push.upToDate":
@@ -4590,6 +4595,10 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.send.switched-off.title": "Pushen aus Keiko ist hier abgeschaltet",
   "gitClientWindow.send.switched-off.body":
     "Deine Administration kann das ändern. Deine Commits bleiben auf diesem Computer.",
+  "gitClientWindow.send.transport-unusable.title":
+    "Keiko konnte die Proxy- oder Zertifikatseinstellungen nicht verwenden",
+  "gitClientWindow.send.transport-unusable.body":
+    "Es wurde nichts gesendet. Prüfe die Proxy- und Zertifikatseinstellungen von Git und von Keiko und versuche es erneut.",
   "gitClientWindow.send.server-unreachable.title": "Der Server ist nicht erreichbar",
   "gitClientWindow.send.server-unreachable.body":
     "Deine Commits sind auf diesem Computer sicher. Prüfe das Netzwerk und versuche es dann erneut.",
@@ -5704,7 +5713,7 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "chat.context.estimate":
     "Schätzung für die nächste Anfrage mit dem letzten Quellenanteil. Entwurf und Anhänge kommen beim Senden hinzu.",
   "chat.context.automaticGrounded":
-    "Automatisch ab 90 % des Gesprächsbudgets von {tokens} Tokens. Quellen nutzen separate Kapazität.",
+    "Ältere Nachrichten werden erst zusammengefasst, wenn sie neben den Quellen einer Frage nicht mehr passen, und nur für diese Frage.",
   "chat.context.segment.sourceCapacity": "Zusätzliche Quellenkapazität",
   "chat.context.segment.inputUnavailable": "Für Eingaben nicht verfügbar",
   "chat.context.declaredInputLimit": "Eingabegrenze des Modells: {tokens} Tokens.",
@@ -7734,6 +7743,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.sync.rejection.certificateNotTrusted":
     "dem Zertifikat des Servers wird nicht vertraut",
   "gitClientWindow.sync.rejection.remoteUnavailable": "das Remote war nicht erreichbar",
+  "gitClientWindow.sync.rejection.transportUnusable":
+    "die Proxy- oder Zertifikatseinstellungen waren nicht nutzbar",
   "gitClientWindow.sync.rejection.noAnswer":
     "die Antwort des Servers fehlt. Rufe den Stand ab, bevor du erneut pushst",
   "gitClientWindow.sync.rejection.unknown": "das Remote hat den Push abgelehnt",
@@ -8091,6 +8102,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.error": "Fehler",
   "gitClientWindow.ui.commitLateError":
     "Der Commit wurde aufgezeichnet, obwohl Git einen späten Fehler gemeldet hat. Prüfe den Repository-Zustand, bevor du erneut committest.",
+  "gitClientWindow.ui.offeredUndo":
+    "Ein fertiger Workbench-Lauf bietet in diesem Repository noch „Rückgängig“ an, und dieser Schritt würde seine Dateien ändern. Es wurde nichts geändert. „Rückgängig“ wird angeboten, bis der nächste Lauf beginnt, höchstens 30 Minuten. Ein neuer Branch vom aktuellen Branch geht sofort.",
   "gitClientWindow.ui.repositoryBusy":
     "Ein anderer Git-Vorgang hat dieses Repository gerade gesperrt oder verändert, zum Beispiel in einer anderen Workbench. Es wurde nichts geändert. Warte, bis er fertig ist, und versuche es dann erneut.",
   "gitClientWindow.ui.leftoverLock":

@@ -1417,7 +1417,7 @@ describe("hybrid grounded ask — 1 folder + 1 connector", () => {
       );
       if (compacted) seedGermanContinuity(chatId);
       const profile = deriveContextProfile({
-        maxInputTokens: 128_000,
+        maxInputTokens: 32_000,
         reservedOutputTokens: 8_000,
         safetyMarginTokens: 4_000,
       });
@@ -4145,8 +4145,8 @@ describe("AC5 routing — single connector must route to handleLocalKnowledgeGro
         chatId,
         store.chatHistoryRevision(chatId),
       );
-      expect(firstCheckpoint?.conversationCoverage?.contextWindowTokens).toBe(8000);
-      expect(firstCheckpoint?.itemsBefore).toBeGreaterThan(0);
+      expect(firstCheckpoint).toBeUndefined();
+      expect(store.readChatContinuityCheckpoint(chatId)).toBeUndefined();
       const repeated = await handleGroundedAsk(
         session.context(
           JSON.stringify({ chatId, content: "Bitte erkläre das nochmal.", modelId: CHAT_MODEL }),
@@ -4192,8 +4192,8 @@ describe("AC5 routing — single connector must route to handleLocalKnowledgeGro
           configuredDeps.evidenceStore,
           chatId,
           store.chatHistoryRevision(chatId),
-        )?.conversationCoverage?.historyRevision,
-      ).toBe(store.chatHistoryRevision(chatId));
+        ),
+      ).toBeUndefined();
     },
   );
 

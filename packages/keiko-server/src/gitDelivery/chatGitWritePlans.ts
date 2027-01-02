@@ -1,3 +1,4 @@
+import { machineTransport } from "../gitMachineTransport.js";
 import {
   type ChatGitChangeKind,
   type ChatGitWriteApprovalPreview,
@@ -1240,6 +1241,7 @@ function switchToFetchedBranch(
   context: ChatGitWriteContext,
   branch: string,
   ownedRef: string,
+  alias: string,
 ): (approval: GitWriteApproval) => Promise<ChatGitWriteResult> {
   return async (approval) => {
     const log = context.deps.activityLog ?? processServerLogSink();
@@ -1249,7 +1251,7 @@ function switchToFetchedBranch(
     try {
       return await switchFetched(
         { context, log, runWith, observe },
-        { branch, ownedRef },
+        { branch, ownedRef, alias },
         approval,
       );
     } finally {
@@ -1270,7 +1272,7 @@ interface FetchedBranchSelection {
 
 async function switchFetched(
   { context, log, runWith, observe }: FetchedBranchSelection,
-  { branch, ownedRef }: { branch: string; ownedRef: string },
+  { branch, ownedRef, alias }: { branch: string; ownedRef: string; alias: string },
   approval: GitWriteApproval,
 ): Promise<ChatGitWriteResult> {
   // The fetch's own ref, so a fetch run by anything else meanwhile cannot supply the commit.
@@ -1293,7 +1295,13 @@ async function switchFetched(
     checkCheckout: (root) => checkPullRequestCheckout(context, root, branch),
     run: (args, root) =>
       checkoutGit(context, root)(
-        observe(gitWorktreeWriteRunner),
+        observe((argv, options) =>
+          gitWorktreeWriteRunner(argv, {
+            ...options,
+            transport: machineTransport(context.deps, log, context.correlationId),
+            checkoutRemote: alias,
+          }),
+        ),
         args,
         [],
         PULL_REQUEST_SWITCH_TIMEOUT_MS,
@@ -1381,7 +1389,7 @@ async function planPullRequestCheckout(context: ChatGitWriteContext, args: Args)
     destination: review.destination,
     upstream: undefined,
     fetchRefspec: pullRequestRefspec(number, ownedRef),
-    afterFetch: switchToFetchedBranch(context, branch, ownedRef),
+    afterFetch: switchToFetchedBranch(context, branch, ownedRef, alias),
   };
   return {
     bindings: [

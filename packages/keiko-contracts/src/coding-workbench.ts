@@ -744,6 +744,8 @@ export interface CodingWorkbenchSidecarGatewayProjection {
 export interface CodingWorkbenchSidecarGatewayUnavailable {
   readonly status: "unavailable";
   readonly reason: CodingWorkbenchSidecarGatewayUnavailableReason;
+  /** Remaining quiet time for this deployment after an inconclusive tool check. */
+  readonly retryAfterMs?: number;
 }
 
 export type CodingWorkbenchSidecarGatewayResult =

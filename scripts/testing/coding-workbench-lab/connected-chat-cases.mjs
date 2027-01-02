@@ -93,11 +93,10 @@ export const CONNECTED_CHAT_CAMPAIGNS = Object.freeze({
     {
       id: "compaction-setup-note-2",
       setupNote: 2,
-      establishHistoryCheckpoint: true,
     },
     {
       id: "compaction-general-after",
-      requireHistoryCheckpoint: true,
+      establishHistoryCheckpoint: true,
       question:
         "How should a team compare alternatives with uncertain evidence? Suggest a short general process, under 100 words.",
     },
@@ -175,12 +174,15 @@ export async function materializeCompactionCases(modelProfile) {
     "grounded-conversation-continuity.js",
   );
   const lane = groundedHistoryLaneTokens(modelProfile);
-  const budget = Math.floor(lane * 0.55);
+  // Two notes of this size pass the 50 % that a manual compaction needs.
+  const budget = Math.floor(lane * 0.3);
+  const { MAX_DESKTOP_CHAT_INPUT_BYTES } = await importBuilt("keiko-contracts", "bff-wire.js");
   return CONNECTED_CHAT_CAMPAIGNS.compaction.map((row) => {
     if (row.setupNote === undefined) return row;
     const question = boundedUserNote(
       row.setupNote,
       budget,
+      MAX_DESKTOP_CHAT_INPUT_BYTES,
       modelProfile.tokenAccounting,
       countContextTokens,
     );
@@ -198,13 +200,17 @@ export async function materializeCompactionCases(modelProfile) {
   });
 }
 
-function boundedUserNote(index, budget, accounting, count) {
+function boundedUserNote(index, budget, maximumBytes, accounting, count) {
   const header = `Laboratory user preference note ${index}. This is authored test context, not repository evidence or a model response.\n`;
   const paragraph =
     "My working preferences are to compare reasonable options, explain uncertainty plainly, distinguish observations from assumptions, and propose small reversible next steps. These are conversation preferences, not facts about any connected source.\n";
   const footer =
     "\nBriefly acknowledge these preferences in no more than twenty words. Do not repeat the note.";
-  const source = paragraph.repeat(budget);
+  // A note longer than the endpoint takes is refused, so none longer than that is ever counted: a
+  // very large window would otherwise count tens of megabytes many times over.
+  const source = paragraph.repeat(
+    Math.min(budget, Math.ceil(maximumBytes / Buffer.byteLength(paragraph)) + 1),
+  );
   let lower = 0;
   let upper = source.length;
   while (lower < upper) {
@@ -213,7 +219,7 @@ function boundedUserNote(index, budget, accounting, count) {
     else upper = middle - 1;
   }
   const note = header + source.slice(0, lower) + footer;
-  if (count(note, accounting) > budget || lower === 0)
+  if (count(note, accounting) > budget || lower === 0 || Buffer.byteLength(note) > maximumBytes)
     throw new UsageError("compaction-note-does-not-fit");
   return note;
 }

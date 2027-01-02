@@ -1377,6 +1377,7 @@ export interface UiHandlerDeps
   readonly mcpChatCatalog?: McpChatCatalogRuntime;
   /** Projection of the existing Memory admission for the productive grounded phase only. */
   readonly groundedMemoryContextAvailable?: boolean;
+  readonly groundedHistory?: import("./grounded-history-fit.js").GroundedHistoryPlan | undefined;
   // Whether an operator configured the memory deployment ceiling. Only a configured
   // `governed-assist` ceiling keeps routine facts for review; the absent baseline accepts them in
   // every mode (#4206).
@@ -1418,7 +1419,7 @@ export interface UiHandlerDeps
   readonly chatAskHumanBrowserCurrent?: (() => boolean) | undefined;
   /**
    * The Chat's stored history holds a GitHub result. Set for every Chat turn, whether or not a
-   * GitHub Pod is still bound: the conversation re-supplies that content either way, and no write
+   * GitHub Pod is still bound: earlier answers may carry that content either way, and no write
    * is offered on its strength.
    */
   readonly chatRetainsGitHubObservations?: (() => boolean) | undefined;

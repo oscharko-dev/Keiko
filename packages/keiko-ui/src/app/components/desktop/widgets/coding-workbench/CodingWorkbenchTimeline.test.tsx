@@ -629,6 +629,34 @@ describe("CodingWorkbenchTimeline", () => {
     expect(passed).toHaveTextContent("The check passed.");
   });
 
+  it.each([
+    ["verified-commit-required", "verified commit for this run"],
+    ["github-origin-required", "origin remote must point"],
+    ["github-connection-required", "GitHub connection for this repository"],
+  ] as const)("names the failed delivery prerequisite %s", (gitOutcome, sentence) => {
+    const feed = feedWithGitOutcomes();
+    const tool = {
+      callId: "delivery-1",
+      tool: gitOutcome === "verified-commit-required" ? "keiko_git_push" : "keiko_pull_request",
+      state: "failed",
+      occurredAt: AT,
+      presentation: { gitOutcome, bridgeDurationMs: 9 },
+    } as const;
+    const { container } = render(
+      <Timeline
+        active
+        events={[]}
+        activity={activityLike({
+          ...feed,
+          turns: [{ turnId: "turn-branch", messages: [], tools: [tool], truncated: false }],
+        })}
+        questions={IDLE_QUESTIONS}
+      />,
+    );
+    expect(container).toHaveTextContent(sentence);
+    expect(container).not.toHaveTextContent("The tool could not complete this step.");
+  });
+
   // Lab U-24: a task branch refused as not-on-base read the generic policy sentence. Each closed
   // branch word names its own cause; the policy and authority refusals keep the generic one.
   it.each([

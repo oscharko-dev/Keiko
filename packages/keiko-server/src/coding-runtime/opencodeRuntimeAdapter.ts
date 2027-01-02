@@ -277,7 +277,7 @@ const CODING_RUNTIME_COMPACTION_OPERATION = defineActivityLogOperation({
 });
 
 // A turn the runtime ended itself, at a human's refusal of a question: it reports the interruption
-// and leaves its session inactive, and no idle message follows. One line per such turn, written when
+// and leaves its session inactive, with or without an interrupted idle record. Written once when
 // the adapter settles it, with how long the settlement took after the interruption was observed.
 const CODING_RUNTIME_TURN_INTERRUPTED_OPERATION = defineActivityLogOperation({
   ...CODING_RUNTIME_OPERATION_BASE,
@@ -363,6 +363,9 @@ export type OpenCodeSyncHint =
   | { readonly requiresHistoryIdentity: false; readonly control?: OpenCodeLiveControl };
 
 export type OpenCodeReadinessPhase = (typeof OPEN_CODE_READINESS_PHASES)[number];
+
+/** The live state of a session, or "held" while its run still has work. */
+type OpenCodeSessionHold = OpenCodeLiveControl["state"] | "held";
 
 export interface OpenCodeAdapterFailure {
   readonly ok: false;
@@ -468,7 +471,7 @@ export interface OpenCodeRuntimeAdapterPorts {
     readonly status: (
       sessionId: string,
       signal: AbortSignal,
-    ) => Promise<OpenCodeLiveControl["state"] | "held" | undefined>;
+    ) => Promise<OpenCodeSessionHold | undefined>;
   };
   readonly safety: {
     readonly revokeAudiences: () => void;
@@ -505,6 +508,7 @@ interface ReconciliationState {
   readonly evidenceCheckpoints: Map<string, number>;
   readonly terminalCheckpoints: Map<string, number>;
   readonly terminalFailureCheckpoints: Map<string, number>;
+  readonly terminalInterruptCheckpoints: Map<string, number>;
   readonly recent: Map<string, string>;
   readonly observedIds: Map<string, true>;
   readonly reconciler: OpenCodeReconciler;
@@ -520,6 +524,7 @@ export function createOpenCodeRuntimeAdapter(
     evidenceCheckpoints: new Map(),
     terminalCheckpoints: new Map(),
     terminalFailureCheckpoints: new Map(),
+    terminalInterruptCheckpoints: new Map(),
     recent: new Map(),
     observedIds: new Map(),
     reconciler: createOpenCodeReconciler(),
@@ -696,8 +701,11 @@ export function createOpenCodeRuntimeAdapter(
   }
 
   function settleTurn(generation: number, outcome: OpenCodeTurnOutcome): void {
-    if (outcome === "interrupted" && turnInterrupt !== undefined)
-      recordTurnInterrupted(ports, Date.now() - turnInterrupt.atMs);
+    if (outcome === "interrupted")
+      recordTurnInterrupted(
+        ports,
+        turnInterrupt === undefined ? 0 : Date.now() - turnInterrupt.atMs,
+      );
     turnArmed = false;
     turnActive = false;
     turnStatusTerminal = false;
@@ -841,11 +849,16 @@ export function createOpenCodeRuntimeAdapter(
     try {
       if (turnOutcome(generation, signal) === false) return settleIfCompleted(generation, signal);
       const status = await ports.control.status(sessionId, signal);
+      if (!turnCurrent(generation, signal)) return undefined;
       observeStatus(sessionId, status);
+      // A failure can become durable after the live interruption's first history read.
+      // Settle an interruption only against a complete read, in either report order.
+      const verdict = turnOutcome(generation, signal);
+      if (requiresFinalHistory(verdict, status)) {
+        if (!(await reconcileHistory(ports, state, signal)))
+          throw new Error(HISTORY_INCOMPLETE_MESSAGE);
+      }
       turnPollFailures = 0;
-      const observed = observedTurnOutcome(generation, signal);
-      if (observed !== undefined || (status !== "terminal" && status !== "held")) return observed;
-      await reconcileHistory(ports, state, signal);
       return observedTurnOutcome(generation, signal);
     } catch (error) {
       if (!turnCurrent(generation, signal)) return false;
@@ -856,6 +869,14 @@ export function createOpenCodeRuntimeAdapter(
       }
       return undefined;
     }
+  }
+
+  function requiresFinalHistory(
+    verdict: OpenCodeTurnOutcome | undefined,
+    status: OpenCodeLiveControl["state"] | "held" | undefined,
+  ): boolean {
+    if (verdict !== undefined) return verdict === "interrupted";
+    return status === "terminal" || status === "held";
   }
 
   // While the live stream is healthy its hints wake the wait, so the status poll is only a
@@ -896,25 +917,31 @@ export function createOpenCodeRuntimeAdapter(
     if (!turnCurrent(generation, signal)) return undefined;
     if (!turnStatusTerminal) return undefined;
     if (ready === undefined || turnBaselineSequence === undefined) return undefined;
-    // After an interruption the turn's verdict is whatever the history recorded since it. With
-    // none, the runtime ended the turn without one: neither a success nor a failure.
-    const verdict = causalHistoryOutcome(
-      ready.sessionId,
-      turnInterrupt === undefined ? turnBaselineSequence : turnInterrupt.atSequence,
-    );
+    const verdict = causalHistoryOutcome(ready.sessionId, turnBaselineSequence);
     const outcome = verdict ?? (turnInterrupt === undefined ? undefined : "interrupted");
     // A failure ends the run whatever else runs, because settling it reaps the tree; a success or an
     // interruption waits until nothing the run owns is running.
     return treeHeld && outcome !== false ? undefined : outcome;
   }
 
-  function causalHistoryOutcome(sessionId: string, baselineSequence: number): boolean | undefined {
+  function causalHistoryOutcome(
+    sessionId: string,
+    baselineSequence: number,
+  ): OpenCodeTurnOutcome | undefined {
     const evidenceSequence = state.evidenceCheckpoints.get(sessionId);
     if (evidenceSequence === undefined || evidenceSequence <= baselineSequence) return undefined;
-    const failureSequence = state.terminalFailureCheckpoints.get(sessionId);
-    if (failureSequence !== undefined && failureSequence > baselineSequence) return false;
-    const terminalSequence = state.terminalCheckpoints.get(sessionId);
-    return terminalSequence !== undefined && terminalSequence > baselineSequence ? true : undefined;
+    // A live interruption can race either side of the idle record. It cannot erase a genuine
+    // failure of this turn. Only a later success can supersede an interruption.
+    function checkpoint(sequences: ReadonlyMap<string, number>): number {
+      return sequences.get(sessionId) ?? -1;
+    }
+    const failureSequence = checkpoint(state.terminalFailureCheckpoints);
+    if (failureSequence > baselineSequence) return false;
+    const interrupted = checkpoint(state.terminalInterruptCheckpoints);
+    const terminal = checkpoint(state.terminalCheckpoints);
+    if (terminal > Math.max(baselineSequence, interrupted, turnInterrupt?.atSequence ?? -1))
+      return true;
+    return interrupted > baselineSequence ? "interrupted" : undefined;
   }
 
   // The backoff counts the generation's quiet polls: a notification (or abort) that ends a wait
@@ -1204,6 +1231,7 @@ async function applyHistoryPlan(
   replaceMap(state.evidenceCheckpoints, planned.evidenceCheckpoints);
   replaceMap(state.terminalCheckpoints, planned.terminalCheckpoints);
   replaceMap(state.terminalFailureCheckpoints, planned.terminalFailureCheckpoints);
+  replaceMap(state.terminalInterruptCheckpoints, planned.terminalInterruptCheckpoints);
   replaceMap(state.recent, planned.recent);
   replaceMap(state.observedIds, planned.observedIds);
   ingestHistoryActivity(ports, planned.events);
@@ -1452,6 +1480,7 @@ interface HistoryPlanDraft {
   readonly evidenceCheckpoints: Map<string, number>;
   readonly terminalCheckpoints: Map<string, number>;
   readonly terminalFailureCheckpoints: Map<string, number>;
+  readonly terminalInterruptCheckpoints: Map<string, number>;
   readonly recent: Map<string, string>;
   readonly observedIds: Map<string, true>;
   readonly fresh: OpenCodeReconciliationEvent[];
@@ -1468,6 +1497,7 @@ function planHistory(
       readonly evidenceCheckpoints: ReadonlyMap<string, number>;
       readonly terminalCheckpoints: ReadonlyMap<string, number>;
       readonly terminalFailureCheckpoints: ReadonlyMap<string, number>;
+      readonly terminalInterruptCheckpoints: ReadonlyMap<string, number>;
       readonly recent: ReadonlyMap<string, string>;
       readonly observedIds: ReadonlyMap<string, true>;
     }
@@ -1478,6 +1508,7 @@ function planHistory(
     evidenceCheckpoints: new Map(state.evidenceCheckpoints),
     terminalCheckpoints: new Map(state.terminalCheckpoints),
     terminalFailureCheckpoints: new Map(state.terminalFailureCheckpoints),
+    terminalInterruptCheckpoints: new Map(state.terminalInterruptCheckpoints),
     recent: new Map(state.recent),
     observedIds: new Map(state.observedIds),
     fresh: [],
@@ -1491,6 +1522,7 @@ function planHistory(
     evidenceCheckpoints: draft.evidenceCheckpoints,
     terminalCheckpoints: draft.terminalCheckpoints,
     terminalFailureCheckpoints: draft.terminalFailureCheckpoints,
+    terminalInterruptCheckpoints: draft.terminalInterruptCheckpoints,
     recent: draft.recent,
     observedIds: draft.observedIds,
   };
@@ -1533,6 +1565,9 @@ function setKindCheckpoint(draft: HistoryPlanDraft, event: OpenCodeReconciliatio
   if (event.kind === "terminal-failure") {
     return setCheckpoint(draft.terminalFailureCheckpoints, event.aggregateId, event.sequence);
   }
+  if (event.kind === "terminal-interrupted") {
+    return setCheckpoint(draft.terminalInterruptCheckpoints, event.aggregateId, event.sequence);
+  }
   if (event.kind === "terminal-control") return true;
   return setCheckpoint(draft.evidenceCheckpoints, event.aggregateId, event.sequence);
 }
@@ -1547,7 +1582,8 @@ function validHistoryWindow(
     state.checkpoints.size <= MAX_AGGREGATE_CHECKPOINTS &&
     state.evidenceCheckpoints.size <= MAX_AGGREGATE_CHECKPOINTS &&
     state.terminalCheckpoints.size <= MAX_AGGREGATE_CHECKPOINTS &&
-    state.terminalFailureCheckpoints.size <= MAX_AGGREGATE_CHECKPOINTS
+    state.terminalFailureCheckpoints.size <= MAX_AGGREGATE_CHECKPOINTS &&
+    state.terminalInterruptCheckpoints.size <= MAX_AGGREGATE_CHECKPOINTS
   );
 }
 

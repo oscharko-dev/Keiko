@@ -25,6 +25,7 @@ export type GitRefusalClass =
   | "config-override"
   /** Host credential configuration could not be read completely; the remote command never ran. */
   | "credential-discovery-unavailable"
+  | "transport-unavailable"
   /**
    * A `git` on PATH that resolves to a location this process must not trust — workspace-contained,
    * or group/world-writable (KEIKO-0263's planted-binary indicator). Not an argv refusal, but the
@@ -39,6 +40,9 @@ export type GitRefusalClass =
   | "untrusted-executable";
 
 export interface GitProcessResult {
+  readonly privateFailure?: import("./classify.js").GitRemoteFailureReason | undefined;
+  readonly machineCheckoutFailed?: true | undefined;
+  readonly transportSource?: import("./machine-transport.js").GitTransportSource | undefined;
   /** Content-free provenance only; helper definitions and credential values never enter evidence. */
   readonly credentialHelperSource?: "host-config" | "none" | "unavailable" | undefined;
   readonly exitCode: number | null;
@@ -78,6 +82,10 @@ export interface GitProcessResult {
 }
 
 export interface GitProcessOptions {
+  readonly checkoutRemote?: string | undefined;
+  readonly transport?: import("./machine-transport.js").MachineGitTransport | undefined;
+  /** A reviewed address may be hidden behind a one-shot private alias. */
+  readonly transportTarget?: import("./machine-transport.js").GitTransportTarget | undefined;
   readonly cwd: string;
   readonly maxBytes: number;
   /**

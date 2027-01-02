@@ -56,6 +56,7 @@ import {
   readStagedPaths,
 } from "@oscharko-dev/keiko-tools/internal/git-mutation";
 import { withReservedCodingCheckout } from "../coding-runtime/codingRunAdmission.js";
+import { switchKeepsFiles } from "./headKeepingSwitch.js";
 import type { UiHandlerDeps } from "../deps.js";
 import { invalidateGitSummaryCache } from "../gitRepositoryReads.js";
 import { withWorkbenchCheckoutClaim } from "../workbench-checkout.js";
@@ -148,7 +149,7 @@ const DISPATCH_NO_SPAWN_OPERATION = defineActivityLogOperation({
       type: "string",
       dataClass: "closed-enum",
       required: false,
-      values: ["checkout-busy", "cancelled"],
+      values: ["checkout-busy", "offered-undo", "cancelled"],
     },
   },
   causal: "correlation",
@@ -309,6 +310,7 @@ const MUTATION_COMPLETED_OPERATION = defineActivityLogOperation({
         "certificate-not-trusted",
         "repository-not-found",
         "remote-unavailable",
+        "transport-unavailable",
         "no-answer",
         "not-mergeable",
         "checks-failing",
@@ -756,6 +758,8 @@ function recordVerifiedHeadThrough(
 // refuses a dispatch, and remembers that it did so, so the terminal lifecycle can be projected as
 // the governance block it is instead of the adapter's synthetic transport abort.
 type DispatchBlockReason = "authority-denied" | "checkout-busy";
+// The log also tells an offered Undo apart from another operation that uses the checkout.
+type NoSpawnReason = DispatchBlockReason | "offered-undo" | "cancelled";
 
 interface MutationDispatchRefusal {
   readonly deny: (reason?: DispatchBlockReason) => void;
@@ -864,6 +868,7 @@ export function gitDeliveryTerminationHandler(
 const NO_SPAWN_REFUSALS = {
   "authority-denied": { status: 403, errorKind: "authority-denied" },
   "checkout-busy": { status: 409, errorKind: "conflict" },
+  "offered-undo": { status: 409, errorKind: "conflict" },
   cancelled: { status: 499, errorKind: "cancelled" },
 } as const;
 
@@ -871,7 +876,7 @@ export function logGitDeliveryNoSpawnRefusal(
   activityLog: ServerLogSink,
   operation: GitDeliveryActionKind | GitSyncOperation,
   correlationId: string | undefined,
-  reason: DispatchBlockReason | "cancelled" = "authority-denied",
+  reason: NoSpawnReason = "authority-denied",
 ): void {
   activityLog.write(
     activityLogEvent(
@@ -910,11 +915,35 @@ export function logGitDeliveryUpstreamTrackingFailed(
   );
 }
 
+const snapshotReadFailures = new WeakSet();
+
+/** True for what a repository read threw: nothing had been sent or changed at that point. */
+export function isSnapshotReadFailure(error: unknown): boolean {
+  return error instanceof Error && snapshotReadFailures.has(error);
+}
+
 export function readWorktreeSnapshotFor(
   workspace: WorkspaceInfo,
   seams: GitDeliveryExecutionSeams,
   now: () => number,
   correlationId?: string,
+): Promise<GitWorktreeSnapshot> {
+  return markingReadFailure(snapshotOf(workspace, seams, now, correlationId));
+}
+
+/** Marks what a read of the repository throws, for `isSnapshotReadFailure`. */
+export function markingReadFailure<Value>(read: Promise<Value>): Promise<Value> {
+  return read.catch((error: unknown) => {
+    if (error instanceof Error) snapshotReadFailures.add(error);
+    throw error;
+  });
+}
+
+function snapshotOf(
+  workspace: WorkspaceInfo,
+  seams: GitDeliveryExecutionSeams,
+  now: () => number,
+  correlationId: string | undefined,
 ): Promise<GitWorktreeSnapshot> {
   if (seams.snapshotReader !== undefined) return seams.snapshotReader(workspace);
   return readGitWorktreeSnapshot({
@@ -954,7 +983,7 @@ async function prepareRemoteDelivery(
       policy: gitDeliveryKernelPolicy(packs, command, now, seams.newActionId),
     };
   } catch (error) {
-    logGitDeliveryPreconditionFailure(activityLog, command.kind, error, correlationId);
+    logGitDeliveryMutationFailure(activityLog, command.kind, "snapshot", error, correlationId);
     throw error;
   }
 }
@@ -1488,6 +1517,21 @@ async function snapshotOrReportFailure(
   }
 }
 
+/** A read that precedes a mutation: its failure is recorded like the snapshot's, then rethrown. */
+export async function readOrReportFailure<T>(
+  read: () => Promise<T>,
+  activityLog: ServerLogSink,
+  actionKind: GitDeliveryActionKind,
+  correlationId: string | undefined,
+): Promise<T> {
+  try {
+    return await read();
+  } catch (error) {
+    logGitDeliveryPreconditionFailure(activityLog, actionKind, error, correlationId);
+    throw error;
+  }
+}
+
 /**
  * Runs ONE governed local mutation end-to-end: live snapshot → kernel (preflight + policy + approval +
  * execute) → evidence. Returns the kernel lifecycle result; the caller projects it into a content-free
@@ -1527,19 +1571,37 @@ export function executeGovernedMutation(
   // count in it and share one promisor verdict, which ends with this call (#4491).
   const scoped =
     seams.readSession === undefined ? { ...seams, readSession: createGitReadSession() } : seams;
-  const reserve = scoped.checkoutClaimHeld === true ? undefined : reserveMutation(command, deps);
-  return withReservedCodingCheckout(workspace.root, reserve, (admitted, effectRoot) =>
-    executeCheckoutMutation({
-      command,
-      approval,
-      workspace: effectRoot === workspace.root ? workspace : { ...workspace, root: effectRoot },
-      deps,
-      seams: reserve !== undefined && admitted ? { ...scoped, checkoutClaimHeld: true } : scoped,
+  const keeps = (): Promise<boolean> =>
+    readOrReportFailure(
+      () => switchKeepsFiles(command, workspace, scoped.signal),
+      scoped.activityLog ?? processServerLogSink(),
+      command.kind,
       correlationId,
-      repoId: workspace.root,
-      admitted,
-    }),
-  );
+    );
+  const claimed = (keepsFiles: boolean): Promise<GitMutationLifecycleResult | undefined> => {
+    const reserve =
+      scoped.checkoutClaimHeld === true ? undefined : reserveMutation(command, deps, keepsFiles);
+    return withReservedCodingCheckout(workspace.root, reserve, async (granted, effectRoot) => {
+      // Proven again under the claim: what was true before it may have moved meanwhile.
+      const admitted = granted && (!keepsFiles || (await keeps()));
+      return executeCheckoutMutation({
+        command,
+        approval,
+        workspace: effectRoot === workspace.root ? workspace : { ...workspace, root: effectRoot },
+        deps,
+        seams: reserve !== undefined && admitted ? { ...scoped, checkoutClaimHeld: true } : scoped,
+        correlationId,
+        repoId: workspace.root,
+        admitted,
+      });
+    });
+  };
+  // Only a switch whose workspace binding follows it leaves the offered Undo usable.
+  return command.kind === "branch-switch" &&
+    scoped.checkoutClaimHeld !== true &&
+    scoped.followHumanCheckoutBranch?.() === true
+    ? keeps().then(claimed)
+    : claimed(false);
 }
 
 // What a mutation cost, once it started a Git process; one that spawned nothing reports nothing.
@@ -1670,10 +1732,12 @@ function admitMutationRoot(
 function reserveMutation(
   command: GitMutationCommand,
   deps: GitDeliveryMutationDeps,
+  keepsFiles: boolean,
 ): GitDeliveryMutationDeps["reserveCodingCheckoutMutation"] {
   const reserve = deps.reserveCodingCheckoutMutation;
-  if (gitCommandMovesCheckoutHead(command)) return reserve;
-  if (command.kind !== "commit" || reserve === undefined) return undefined;
+  if (reserve === undefined) return undefined;
+  if (gitCommandMovesCheckoutHead(command) && !keepsFiles) return reserve;
+  if (command.kind !== "commit" && !keepsFiles) return undefined;
   return (root) => reserve(root, { leavesFiles: true });
 }
 
@@ -2091,6 +2155,8 @@ export interface GitDeliveryMutationResponseBody {
   readonly phaseReached: GitMutationLifecycleResult["phaseReached"];
   readonly policyOutcome: GitMutationLifecycleResult["envelope"]["policyDecision"]["outcome"];
   readonly blockReason?: string;
+  /** With `checkout-busy`: a finished Workbench run still offers Undo here. */
+  readonly heldBy?: "offered-undo";
   readonly preflightFindingCodes?: readonly string[];
   readonly requiredApprovers?: readonly string[];
   readonly executionErrorCode?: string;

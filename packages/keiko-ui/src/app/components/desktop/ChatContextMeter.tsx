@@ -403,13 +403,10 @@ function AutomaticCompactionNote({
   readonly status: ChatContextStatusWire | undefined;
 }): ReactNode {
   const t = useTranslate();
-  const locale = useLocale();
-  const tokens = status?.conversationInputBudgetTokens;
+  const grounded = status?.conversationInputBudgetTokens !== undefined;
   return (
     <p className={styles.cmpHelp}>
-      {t(tokens === undefined ? "chat.context.automatic" : "chat.context.automaticGrounded", {
-        tokens: tokens?.toLocaleString(locale) ?? "",
-      })}
+      {t(grounded ? "chat.context.automaticGrounded" : "chat.context.automatic")}
     </p>
   );
 }

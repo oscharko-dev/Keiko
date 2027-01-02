@@ -7,6 +7,7 @@ import {
   type ReactNode,
   type RefCallback,
 } from "react";
+import { Icons } from "../../Icons";
 import { useWorkbenchDomId } from "@/lib/workbench-slot";
 
 import { reportCodingWorkbenchInteraction } from "@/lib/coding-workbench-interaction";
@@ -15,6 +16,7 @@ import {
   type CodingWorkbenchRuntimeState,
 } from "@/lib/coding-workbench-live-state";
 import { useCodingWorkbenchTranslate } from "./coding-workbench-i18n";
+import { useEvidenceClock } from "./_useJourneyClock";
 import windowStyles from "./CodingWorkbenchWindow.module.css";
 
 // A readiness action may disable or remove its own button on the first update. Hand its
@@ -105,17 +107,23 @@ export function CodingWorkbenchToolCheck({
   const t = useCodingWorkbenchTranslate();
   const modelId = state.selectedModelId;
   const checking = state.checkingToolsFor === modelId;
-  const disabled = checking || state.source.status === "loading";
+  const offered = toolCheckOffered(state);
+  const seconds = useToolRetrySeconds(state, checking || !offered);
+  const waiting = seconds > 0;
+  const disabled = checking || waiting || state.source.status === "loading";
   const returnFocus = useReturningRetryFocus("tool-check", disabled);
-  useAnsweredRetry("tool-check", !checking && !toolCheckOffered(state));
-  if (modelId === null || (!checking && !toolCheckOffered(state))) return null;
+  const answered = !checking && !offered;
+  const InfoIcon = Icons.info;
+  useAnsweredRetry("tool-check", answered);
+  if (modelId === null || answered) return null;
   return (
-    <div data-testid="coding-workbench-tool-check" className={windowStyles.cmpStreamNotice}>
-      <output>
-        {checking
-          ? t("codingWorkbench.toolCheck.pending", { model: modelId })
-          : t("codingWorkbench.source.unavailableReason.tool-calling-unverified")}
-      </output>
+    <div
+      data-testid="coding-workbench-tool-check"
+      className={windowStyles.cmpStreamNotice}
+      data-tone={waiting ? "info" : undefined}
+    >
+      {waiting && <InfoIcon size={16} aria-hidden="true" />}
+      <output>{checkMessage(t, modelId, checking, waiting)}</output>
       <button
         className={`${windowStyles.button} ${windowStyles.buttonPrimary}`}
         type="button"
@@ -126,8 +134,31 @@ export function CodingWorkbenchToolCheck({
           onCheck(modelId);
         }}
       >
-        {t("codingWorkbench.toolCheck.action")}
+        {waiting
+          ? t("codingWorkbench.toolCheck.retry", { seconds })
+          : t("codingWorkbench.toolCheck.action")}
       </button>
     </div>
   );
+}
+
+// Wake at the next displayed second. Expiry only restores the action.
+function useToolRetrySeconds(state: CodingWorkbenchRuntimeState, hidden: boolean): number {
+  const retryAt = hidden ? undefined : state.source.value?.toolCheckRetryAt;
+  const seconds = retryAt === undefined ? 0 : Math.ceil((retryAt - Date.now()) / 1000);
+  useEvidenceClock(
+    retryAt === undefined || seconds <= 0 ? undefined : retryAt - (seconds - 1) * 1000,
+  );
+  return seconds;
+}
+
+function checkMessage(
+  t: ReturnType<typeof useCodingWorkbenchTranslate>,
+  modelId: string,
+  checking: boolean,
+  waiting: boolean,
+): string {
+  if (checking) return t("codingWorkbench.toolCheck.pending", { model: modelId });
+  if (waiting) return t("codingWorkbench.toolCheck.wait");
+  return t("codingWorkbench.source.unavailableReason.tool-calling-unverified");
 }

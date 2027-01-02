@@ -386,6 +386,11 @@ import { DisclosureChevron } from "./CodingWorkbenchDisclosureChevron";
 import styles from "./CodingWorkbenchWindow.module.css";
 import historyStyles from "./CodingHistory.module.css";
 import { Icons } from "../../Icons";
+import {
+  DecisionAnswers,
+  DecisionCardScope,
+  type AllowGate,
+} from "./CodingWorkbenchDecisionAnswers";
 import { InlineMessage } from "../shared/InlineMessage";
 import {
   CodingWorkbenchRunAnnouncement,
@@ -5437,7 +5442,11 @@ function WorkbenchColumns(props: WorkbenchColumnsProps): ReactNode {
           />
         </div>
         <div ref={dockEnd} className={styles.composerDock}>
-          <div ref={dock} className={styles.cmpDockNotices} data-decision={dockDecision}>
+          <div
+            ref={dock}
+            className={`${styles.cmpDockNotices} cmp-decision-read-whole`}
+            data-decision={dockDecision}
+          >
             <WorkbenchAlert notice={props.actionNotice} />
             <WaitingQuestions
               count={questionCount}
@@ -6034,7 +6043,9 @@ function DecisionSection({
       onKeyDown={activateDecisionKey}
     >
       {title}
-      <div>{children}</div>
+      <DecisionCardScope>
+        <div>{children}</div>
+      </DecisionCardScope>
     </WorkbenchSection>
   );
 }
@@ -6338,29 +6349,54 @@ function ApprovalDecisionControls({
   return (
     <>
       {evidenceBound ? null : <UnboundNote id={noteId} text={t(unboundNoteKey)} />}
-      <div className={cx(styles.controls, styles.cmpDecisionAnswers)}>
-        {denyOnly ? null : (
-          <WorkbenchDecisionButton
-            shortcut="1"
-            disabled={busy || !evidenceBound}
-            aria-busy={busy}
-            aria-describedby={evidenceBound ? undefined : noteId}
-            onClick={() => onDecision("approved")}
-          >
-            {approve}
-          </WorkbenchDecisionButton>
+      <DecisionAnswers gated={evidenceBound && !denyOnly}>
+        {(allow) => (
+          <>
+            {denyOnly ? null : (
+              <ApproveButton
+                label={approve}
+                busy={busy}
+                unboundNoteId={evidenceBound ? undefined : noteId}
+                gate={allow(() => onDecision("approved"))}
+              />
+            )}
+            <WorkbenchDecisionButton
+              shortcut="2"
+              disabled={busy}
+              aria-busy={busy}
+              aria-describedby={denyOnly ? noteId : undefined}
+              onClick={() => onDecision("denied")}
+            >
+              {deny}
+            </WorkbenchDecisionButton>
+          </>
         )}
-        <WorkbenchDecisionButton
-          shortcut="2"
-          disabled={busy}
-          aria-busy={busy}
-          aria-describedby={denyOnly ? noteId : undefined}
-          onClick={() => onDecision("denied")}
-        >
-          {deny}
-        </WorkbenchDecisionButton>
-      </div>
+      </DecisionAnswers>
     </>
+  );
+}
+
+function ApproveButton({
+  label,
+  busy,
+  unboundNoteId,
+  gate,
+}: {
+  readonly label: string;
+  readonly busy: boolean;
+  /** Set while the evidence names nothing to approve: the yes is then off, not waiting. */
+  readonly unboundNoteId: string | undefined;
+  readonly gate: AllowGate;
+}): ReactNode {
+  return (
+    <WorkbenchDecisionButton
+      shortcut="1"
+      disabled={busy || unboundNoteId !== undefined}
+      aria-busy={busy}
+      {...(unboundNoteId === undefined ? gate : { "aria-describedby": unboundNoteId })}
+    >
+      {label}
+    </WorkbenchDecisionButton>
   );
 }
 
@@ -6438,6 +6474,7 @@ export function ChangesetReviewPanel({
           <p className={styles.helpText}>{t("codingWorkbench.changesetReview.empty")}</p>
         ) : (
           <CodingWorkbenchDiffFiles
+            key={review.actionId}
             surface="changeset-review"
             files={review.diff.files}
             idPrefix="coding-workbench-changeset-review-file"
@@ -6445,42 +6482,48 @@ export function ChangesetReviewPanel({
           />
         )}
       </div>
-      <div className={cx(styles.controls, styles.cmpDecisionAnswers)}>
-        {review.deliveryFailed ? (
-          <button
-            className={cx(styles.button, styles.buttonPrimary)}
-            type="button"
-            disabled={review.deciding}
-            onClick={onRetry}
-          >
-            {t("codingWorkbench.changesetReview.retry")}
-          </button>
-        ) : (
-          <button
-            className={styles.button}
-            type="button"
-            disabled={review.deciding}
-            data-decision-key="1"
-            aria-keyshortcuts="1"
-            onClick={onApprove}
-          >
-            <kbd aria-hidden="true">1</kbd>
-            {t("codingWorkbench.changesetReview.approve")}
-          </button>
-        )}
-        <button
-          className={styles.button}
-          type="button"
-          disabled={review.deciding}
-          data-decision-key="2"
-          aria-keyshortcuts="2"
-          onClick={onDeny}
-        >
-          <kbd aria-hidden="true">2</kbd>
-          {t("codingWorkbench.changesetReview.deny")}
-        </button>
-      </div>
+      <ChangesetAnswers review={review} onApprove={onApprove} onDeny={onDeny} onRetry={onRetry} />
     </DecisionSection>
+  );
+}
+
+function ChangesetAnswers({
+  review,
+  onApprove,
+  onDeny,
+  onRetry,
+}: {
+  readonly review: CodingWorkbenchChangesetReview;
+  readonly onApprove: () => void;
+  readonly onDeny: () => void;
+  readonly onRetry: () => void;
+}): ReactNode {
+  const t = useCodingWorkbenchTranslate();
+  // Keyed: what was read of the last change says nothing about this one.
+  return (
+    <DecisionAnswers key={review.actionId} gated={!review.deliveryFailed}>
+      {(allow) => (
+        <>
+          {review.deliveryFailed ? (
+            <button
+              className={cx(styles.button, styles.buttonPrimary)}
+              type="button"
+              disabled={review.deciding}
+              onClick={onRetry}
+            >
+              {t("codingWorkbench.changesetReview.retry")}
+            </button>
+          ) : (
+            <WorkbenchDecisionButton shortcut="1" disabled={review.deciding} {...allow(onApprove)}>
+              {t("codingWorkbench.changesetReview.approve")}
+            </WorkbenchDecisionButton>
+          )}
+          <WorkbenchDecisionButton shortcut="2" disabled={review.deciding} onClick={onDeny}>
+            {t("codingWorkbench.changesetReview.deny")}
+          </WorkbenchDecisionButton>
+        </>
+      )}
+    </DecisionAnswers>
   );
 }
 

@@ -10,6 +10,7 @@ import {
   nativeActionNamesResource,
   nativeActionTitle,
 } from "./CodingWorkbenchNativeActionReview";
+import { DecisionAnswers, DecisionCardScope } from "./CodingWorkbenchDecisionAnswers";
 import { CodingWorkbenchLineCommentProvider } from "./codingWorkbenchLineComment";
 import { CodingWorkbenchOpenFileProvider } from "./codingWorkbenchOpenFile";
 import { resetClientDiagnosticWriter, setClientDiagnosticWriter } from "@/lib/client-diagnostics";
@@ -187,4 +188,36 @@ describe("CodingWorkbenchNativeEditReview", () => {
       expect(nativeActionNamesResource({ permission, resources, changes: [MODIFIED] })).toBe(true);
     },
   );
+
+  it("keeps the note about the part shown when the change was read large", async () => {
+    const user = userEvent.setup();
+    const rows = Array.from({ length: 2_500 }, (_, row) => `+line ${String(row)}\n`).join("");
+    const big = {
+      path: "src/big.ts",
+      status: "added" as const,
+      patch: `@@ -0,0 +1,2500 @@\n${rows}`,
+    };
+    const action = { permission: "edit", resources: [big.path], changes: [big] };
+    render(
+      <DecisionCardScope>
+        <section>
+          <CodingWorkbenchNativeActionReview action={action} t={en} />
+          <DecisionAnswers gated={false}>{() => null}</DecisionAnswers>
+        </section>
+      </DecisionCardScope>,
+    );
+    const answers = screen.getByRole("group", { name: "Answers" });
+    expect(answers).toHaveTextContent("Part 1 of 3 shown. Files affected: 1.");
+
+    await user.click(screen.getByRole("button", { name: "Open large" }));
+    const dialog = within(screen.getByRole("dialog"));
+    await user.click(dialog.getAllByRole("button", { name: "Next lines" })[0]!);
+    expect(answers).toHaveTextContent("Part 1 of 3 shown.");
+    await user.keyboard("{Escape}");
+    expect(answers).toHaveTextContent("Part 1 of 3 shown.");
+
+    // The way to the other parts takes the focus with it, to the file shown.
+    await user.click(within(answers).getByRole("button", { name: "Other pages" }));
+    expect(screen.getByRole("button", { pressed: true, name: /big\.ts/u })).toHaveFocus();
+  });
 });

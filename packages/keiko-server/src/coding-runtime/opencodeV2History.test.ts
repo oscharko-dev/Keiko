@@ -3608,11 +3608,12 @@ describe("OpenCode 2.1.4 background subagent reports (#3897, PR #4064)", () => {
       ).not.toContain("terminal");
   });
 
-  it("keeps a failed or interrupted idle message a terminal failure whatever is owed", () => {
-    for (const outcome of ["failed", "interrupted"])
-      expect(kinds([user, launch("ses_child"), idle("msg_idle1", outcome)]).at(-1)).toBe(
-        "terminal-failure",
-      );
+  it.each([
+    ["failed", "terminal-failure"],
+    ["interrupted", "terminal-interrupted"],
+    ["unknown", "terminal-failure"],
+  ])("preserves the %s idle outcome whatever is owed", (outcome, kind) => {
+    expect(kinds([user, launch("ses_child"), idle("msg_idle1", outcome)]).at(-1)).toBe(kind);
   });
 
   it("is stable: the idle message held in one pass stays held when the report arrives", () => {

@@ -157,6 +157,7 @@ describe("connected GitHub push preparation", () => {
     );
     await expect(prepare("origin", new AbortController().signal)).resolves.toEqual({
       kind: "refused",
+      rejection: "transport-unavailable",
     });
     expect(preparePushCredential).not.toHaveBeenCalled();
     const events = activity.events.filter(({ op }) => op === "github.push.preflight");

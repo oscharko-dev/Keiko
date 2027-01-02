@@ -3,6 +3,7 @@ import type { CodingWorkbenchNativeActionChange } from "@oscharko-dev/keiko-cont
 import { workbenchEditSessionId } from "@oscharko-dev/keiko-contracts/editor-agent";
 import { FIXTURE_RUN_ID } from "./support/coding-workbench-live-runtime-fixtures.js";
 import { installLiveCodingWorkbenchRuntime } from "./support/coding-workbench-live-runtime.js";
+import { readToEnd } from "./support/decision-card.js";
 
 // The dock is bound to a share of the window and a card opens at its title. In a laptop-sized window
 // the answers of a waiting decision were below what the dock showed, with nothing pointing at them.
@@ -169,6 +170,15 @@ async function titleCovered(dock: Locator, title: string, answer: string): Promi
   return Math.max(0, Math.round(heading.y + heading.height - row.y));
 }
 
+/** Whether a press on the button's middle lands on the button itself. */
+async function reachable(button: Locator): Promise<boolean> {
+  return button.evaluate((node) => {
+    const box = node.getBoundingClientRect();
+    const hit = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
+    return node.contains(hit);
+  });
+}
+
 for (const decision of DECISIONS) {
   for (const { width, height } of WINDOWS) {
     const size = `${String(width)}x${String(height)}`;
@@ -197,7 +207,8 @@ for (const decision of DECISIONS) {
       await expect(title).toBeInViewport({ ratio: 1 });
       expect(await titleCovered(dock, decision.title, decision.answers[0])).toBe(0);
       for (const answer of answers) await expect(answer).toBeInViewport({ ratio: 1 });
-      for (const answer of answers) await answer.click({ trial: true });
+      // Nothing lies over an answer, also over a yes that still waits for the card to be read.
+      for (const answer of answers) expect(await reachable(answer)).toBe(true);
 
       // The conversation keeps a readable rest above the dock.
       const log = await fixture.workbench.getByRole("log").boundingBox();
@@ -260,6 +271,8 @@ test("a native edit shows its whole change, also large, and is approved once @sm
   await expect(viewer).toBeHidden();
   await expect(dock.getByRole("button", { name: "Open large" })).toBeFocused();
   expect(fixture.approvalDecisionCount()).toBe(0);
+  // The change is longer than the window: its number answers once the end was in view.
+  await readToEnd(dock, dock.getByRole("button", { name: "Allow once" }));
   await page.keyboard.press("1");
   await expect.poll(() => fixture.approvalDecisionCount()).toBe(1);
 });
@@ -555,3 +568,125 @@ test("a repository of another account is named once, without a question it canno
   await expect(fixture.workbench.getByText(/could not be opened/u)).toHaveCount(0);
   expect(writes).toEqual([]);
 });
+
+// A yes is offered only for what the person could see: while text of the card is still hidden
+// behind the pinned answers, allowing waits and "Read on" leads to it.
+const ALLOW_DECISIONS = DECISIONS.filter((decision) => !decision.name.startsWith("question"));
+const SMALL_WINDOWS = [...WINDOWS, { width: 612, height: 454 }];
+
+/** Boxes in the card that hide text of their own, which "Read on" could not lead past. */
+async function hiddenBoxes(bar: Locator): Promise<string[]> {
+  return bar.evaluate((answers) => {
+    const card = answers.closest("form, section");
+    const hidden: string[] = [];
+    for (const node of card?.querySelectorAll<HTMLElement>("*") ?? []) {
+      if (node.clientHeight <= 1) continue;
+      const style = getComputedStyle(node);
+      const tall = style.overflowY !== "visible" && node.scrollHeight > node.clientHeight + 1;
+      const wide = style.overflowX !== "visible" && node.scrollWidth > node.clientWidth + 1;
+      if (tall || wide) hidden.push(node.className);
+    }
+    return hidden;
+  });
+}
+
+/** Whether the end of the card's text stands in view, above the pinned answers. */
+async function endInView(bar: Locator): Promise<boolean> {
+  return bar.evaluate((answers) => {
+    const end = answers.previousElementSibling?.matches("[data-decision-end]")
+      ? answers.previousElementSibling
+      : null;
+    const dock = answers.closest("[data-decision]");
+    if (end === null || dock === null) return false;
+    const mark = end.getBoundingClientRect();
+    const view = dock.getBoundingClientRect();
+    return mark.top >= view.top - 1 && mark.bottom <= answers.getBoundingClientRect().top + 1;
+  });
+}
+
+for (const decision of ALLOW_DECISIONS) {
+  for (const { width, height } of SMALL_WINDOWS) {
+    test(`${decision.name}: allowing waits for the end of the card ${String(width)}x${String(height)} @smoke`, async ({
+      page,
+    }) => {
+      await page.setViewportSize({ width, height });
+      const fixture = await installLiveCodingWorkbenchRuntime(page, {
+        initialState: decision.state,
+        nativeEdit: decision.nativeEdit,
+      });
+      await decision.offer?.(page);
+      await fixture.open();
+      const dock = fixture.workbench.locator('[data-decision="true"]');
+      const allow = dock.getByRole("button", { name: decision.answers[0], exact: true });
+      await expect(allow).toBeVisible();
+      const bar = allow.locator("..");
+      const readOn = dock.getByRole("button", { name: "Read on" });
+      const held = async (): Promise<boolean> =>
+        (await allow.getAttribute("aria-disabled")) === "true";
+
+      await expect.poll(async () => (await held()) || (await endInView(bar))).toBe(true);
+      expect(await hiddenBoxes(bar), "text that only its own box scrolls to").toEqual([]);
+      // The long changes never fit these windows: there the yes must wait, or this test is empty.
+      if (decision.name !== "push") expect(await held()).toBe(true);
+      if (await held()) {
+        await expect(readOn).toBeInViewport({ ratio: 1 });
+        await allow.focus();
+        await page.keyboard.press("1");
+        await page.keyboard.press("Enter");
+        await allow.click({ force: true });
+        expect(fixture.approvalDecisionCount(), "nothing is allowed unseen").toBe(0);
+        // Every step moves on; the card ends within a bounded number of them.
+        await readToEnd(dock, allow);
+        await expect(allow).not.toHaveAttribute("aria-disabled", "true");
+        await expect(readOn).toBeHidden();
+      }
+    });
+  }
+}
+
+// A change too large to show at once is paged: beside the yes it says which part is on screen.
+// Many files, so that the one shown can stand far down the file list.
+const PAGED_EDIT: readonly CodingWorkbenchNativeActionChange[] = Array.from(
+  { length: 30 },
+  (_, file) => ({
+    path: `src/generated/table-${String(file + 1)}.ts`,
+    status: "added",
+    patch: `@@ -0,0 +1,100 @@\n${"+export const ROW = 1;\n".repeat(100)}`,
+  }),
+);
+
+for (const { width, height } of SMALL_WINDOWS) {
+  test(`paged edit: the part shown is said beside the answers ${String(width)}x${String(height)} @smoke`, async ({
+    page,
+  }) => {
+    await page.setViewportSize({ width, height });
+    await page.addInitScript(() => {
+      localStorage.setItem("keiko.locale", "de");
+    });
+    const fixture = await installLiveCodingWorkbenchRuntime(page, {
+      initialState: "awaiting-approval",
+      nativeEdit: PAGED_EDIT,
+    });
+    await fixture.open();
+    const dock = fixture.workbench.locator('[data-decision="true"]');
+    const note = dock.getByText(/^Angezeigt: Teil \d+ von 30\. Betroffene Dateien: 30\.$/u);
+    const others = dock.getByRole("button", { name: "Weitere Seiten" });
+    await expect(note).toBeInViewport({ ratio: 1 });
+    await expect(others).toBeInViewport({ ratio: 1 });
+    for (const name of ["Einmal erlauben", "Ablehnen", "Weitere Seiten", "Weiterlesen"]) {
+      const button = dock.getByRole("button", { name, exact: true });
+      await expect(button).toBeInViewport({ ratio: 1 });
+      expect(await reachable(button), name).toBe(true);
+    }
+    expect(await titleCovered(dock, "Darf Keiko diese 30 Dateien ändern?", "Einmal erlauben")).toBe(
+      0,
+    );
+    const last = dock.getByRole("button", { name: /table-30\.ts/u });
+    await last.click();
+    await others.click();
+    await expect(last).toBeFocused();
+    await expect(last).toBeInViewport({ ratio: 1 });
+    expect(await reachable(last)).toBe(true);
+    await expect(note).toHaveText("Angezeigt: Teil 30 von 30. Betroffene Dateien: 30.");
+  });
+}
