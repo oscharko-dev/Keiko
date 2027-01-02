@@ -7898,6 +7898,8 @@ export const OPTIONAL_WIDGET_DE_MESSAGES = {
   "gitClientWindow.ui.boundWorkspace": "Aktiver Arbeitsbereich (gebunden)",
   "gitClientWindow.ui.repoToolbar": "Repository-Werkzeugleiste",
   "gitClientWindow.sync.sync": "Sync",
+  "gitClientWindow.sync.branchChanged":
+    "Die Git-Abfragen stimmen nicht überein. Prüfe mit „Erneut versuchen“ die Synchronisierung für den aktuellen Branch.",
   "gitClientWindow.sync.checking": "Synchronisierungsstatus wird geprüft.",
   "gitClientWindow.sync.selectRepo": "Wähle ein Repository zum Synchronisieren.",
   "gitClientWindow.sync.openRepo": "Öffne ein Git-Repository, bevor du synchronisierst.",

@@ -846,6 +846,40 @@ interface ActiveGitClientStateInput {
   readonly history: GitHistoryResponse | null;
 }
 
+// A project key survives an external checkout. Only a summary for the displayed HEAD
+// may supply the branch, tracking reference and action for a sync or a push preview.
+function checkoutChanged(
+  status: GitRepositoryStatusResponse | null,
+  summary: GitRepositorySummary | null,
+): boolean {
+  if (!status?.available || !summary?.available) return false;
+  return (
+    status.branch !== summary.branch ||
+    status.detached !== summary.detached ||
+    status.headCommit !== summary.headCommit
+  );
+}
+
+function summaryForCheckout(
+  status: GitRepositoryStatusResponse | null,
+  summary: GitRepositorySummary | null,
+  error: string | null,
+  t: OptionalWidgetTranslate,
+): {
+  readonly activeSummary: GitRepositorySummary | null;
+  readonly staleSummary: boolean;
+  readonly visibleSummaryError: string | null;
+} {
+  const staleSummary = checkoutChanged(status, summary);
+  return {
+    activeSummary: staleSummary ? null : summary,
+    staleSummary,
+    visibleSummaryError: staleSummary
+      ? t("gitClientWindow.sync.branchChanged")
+      : readErrorForDisplay(error, status),
+  };
+}
+
 function activeGitClientState(input: ActiveGitClientStateInput): ActiveGitClientState {
   const path = input.selectedPath;
   return {
@@ -2883,7 +2917,16 @@ export function GitClientWindow({
     reportedConflictRoot.current = conflictRoot;
   }, [hasActiveConflicts, selectedPath]);
   const activeBranches = active.branches;
-  const activeSummary = active.summary;
+  const { activeSummary, staleSummary, visibleSummaryError } = summaryForCheckout(
+    activeStatus,
+    active.summary,
+    summaryRead.error,
+    optionalT,
+  );
+  function retrySummary(): void {
+    if (staleSummary) statusRead.retry();
+    summaryRead.retry();
+  }
   const activeRemotes = active.remotes;
   const activeHistory = active.history;
   const selectedCommit = selectedHistoryEntry(activeHistory, selectedCommitSha);
@@ -3323,7 +3366,6 @@ export function GitClientWindow({
     />
   );
 
-  const visibleSummaryError = readErrorForDisplay(summaryRead.error, activeStatus);
   const sendSteps: SendSteps = {
     createBranch: openNewBranchDialog,
     sync: requestSync,
@@ -3371,7 +3413,7 @@ export function GitClientWindow({
         onCreateBranch={openNewBranchDialog}
         onRetryBranches={branchesRead.retry}
         onRunSync={requestSync}
-        onRetrySummary={summaryRead.retry}
+        onRetrySummary={retrySummary}
         onOpenEditor={onOpenEditor}
         onOpenFiles={onOpenFiles}
         onConnectToChat={() => setConnectToChatOpen(true)}

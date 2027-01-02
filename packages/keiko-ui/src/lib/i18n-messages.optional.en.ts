@@ -7537,6 +7537,8 @@ export const OPTIONAL_WIDGET_EN_MESSAGES = {
   "gitClientWindow.ui.boundWorkspace": "Bound active workspace",
   "gitClientWindow.ui.repoToolbar": "Repository toolbar",
   "gitClientWindow.sync.sync": "Sync",
+  "gitClientWindow.sync.branchChanged":
+    "The Git reads disagree. Retry to check sync for the current branch.",
   "gitClientWindow.sync.checking": "Checking repository sync state.",
   "gitClientWindow.sync.selectRepo": "Select a repository to sync.",
   "gitClientWindow.sync.openRepo": "Open a Git repository before syncing.",
